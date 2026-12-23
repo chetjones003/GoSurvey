@@ -164,9 +164,8 @@ def cases(rng):
         yield base, other, ring
 
 
-def main():
-    rng = random.Random(1908)
-    for base, other, ring in cases(rng):
+def write(pairs):
+    for base, other, ring in pairs:
         total = compare(base, other, ring)
         print("PAIR()")
         for name, s in (("BASE", base), ("OTHER", other)):
@@ -181,4 +180,5 @@ def main():
               f"{out(total['cut'] * volume)}, {out(total['fill'] * volume)})")
 
 
-main()
+if __name__ == "__main__":
+    write(cases(random.Random(1908)))

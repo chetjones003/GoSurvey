@@ -52,6 +52,17 @@ std::string FormatVolumeYd3(double volumeFt3, int precision) {
   return FormatLinear(volumeFt3 / kCubicFeetPerCubicYard, precision) + " yd3";
 }
 
+std::string FormatVolume(double cubicUnits, int insUnits, int precision) {
+  const double perUnit = insUnits == 6 ? 1.0 : insUnits == 4 ? 1.0e9 : insUnits == 1 ? 46656.0 : kCubicFeetPerCubicYard;
+  return FormatLinear(cubicUnits / perUnit, precision) + " " + VolumeUnitLabel(insUnits);
+}
+
+const char* VolumeUnitLabel(int insUnits) { return insUnits == 6 || insUnits == 4 ? "m3" : "yd3"; }
+
+const char* AreaUnitLabel(int insUnits) {
+  return insUnits == 6 ? "m2" : insUnits == 4 ? "mm2" : insUnits == 1 ? "in2" : "ft2";
+}
+
 namespace anglefmt_detail {
 
 double Normalize360(double degrees) {

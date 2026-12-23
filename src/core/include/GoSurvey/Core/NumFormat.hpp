@@ -27,3 +27,11 @@
 inline constexpr double kCubicFeetPerCubicYard = 27.0;
 
 [[nodiscard]] std::string FormatVolumeYd3(double volumeFt3, int precision);
+
+/// \p cubicUnits of a drawing whose unit is the INSUNITS code \p insUnits, in the unit earthwork is counted in there:
+/// cubic metres in a metric drawing, cubic yards in any other (issue #1908).
+[[nodiscard]] std::string FormatVolume(double cubicUnits, int insUnits, int precision);
+/// "yd3" or "m3", as \ref FormatVolume uses.
+[[nodiscard]] const char* VolumeUnitLabel(int insUnits);
+/// A drawing's own square unit: "ft2", "m2", "in2" or "mm2".
+[[nodiscard]] const char* AreaUnitLabel(int insUnits);

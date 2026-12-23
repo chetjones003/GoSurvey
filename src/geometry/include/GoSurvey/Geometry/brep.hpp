@@ -666,37 +666,25 @@ inline constexpr int kMaxPyramidSides = 64;
                                  Justify justify, Solid* out, Problem* outWhy);
 
 
-/// A sampled height field, and the flat plane a pad solid is built between (GitHub #150, Phase 7).
+/// Triangulated ground, and the flat plane a pad solid is built between (GitHub #150, Phase 7).
 ///
-/// The grid is regular in plan: node (i, j) sits at `origin + (i*cellW, j*cellH)` and carries the
-/// GROUND elevation there. `cellIn` marks which cells belong to the pad — that is where the site
-/// boundary and the cut/fill split have already been applied, so the kernel never needs to know what
-/// a boundary polygon is.
+/// The site boundary and the cut/fill split are already applied: the ground's own triangles are clipped to them, so the
+/// solid holds the ground and the pad's edges exactly (issue #1908).
 ///
 /// `flatIsBottom` says which way round the two surfaces are: true for a CUT, where the ground is the
 /// top and the pad floor is underneath; false for a FILL, where the pad is the top and the ground is
 /// what it rests on. The construction is the same either way.
 struct HeightField {
-  double originX = 0.0;
-  double originY = 0.0;
-  double cellW = 1.0;
-  double cellH = 1.0;
-  int cols = 0;  ///< cells across; nodes are (cols + 1) wide
-  int rows = 0;  ///< cells up;     nodes are (rows + 1) tall
-  std::vector<double> nodeZ;      ///< (cols+1) * (rows+1), row-major
-  std::vector<std::uint8_t> cellIn;  ///< cols * rows, non-zero = part of the pad
+  std::vector<ray3d::Vec3> nodes;        ///< Plan position and ground elevation.
+  std::vector<std::uint32_t> triangles;  ///< Three nodes each, counter-clockwise from above, sharing nodes along shared edges.
   double flatZ = 0.0;
   bool flatIsBottom = true;
 };
 
-/// A solid between \p hf's sampled ground and its flat plane — the earthwork a pad represents.
+/// The solid between \p hf's ground and its flat plane — the earthwork a pad represents. Where the ground meets the
+/// plane the solid closes to an edge.
 ///
-/// Cells that taper to nothing (where the ground meets the pad elevation) are left out rather than
-/// built: a zero-thickness cell contributes zero-area faces and an edge used more than twice, and
-/// the result would not be a closed solid. The volume lost is a sliver along that line, and the
-/// caller is the one that reports it.
-///
-/// Refuses \ref Problem::SlicePlaneMissesSolid when no cell has any depth at all.
+/// Refuses \ref Problem::SlicePlaneMissesSolid when no triangle has any depth.
 [[nodiscard]] bool MakeHeightFieldSolid(const HeightField& hf, Solid* out, Problem* outWhy);
 
 [[nodiscard]] bool MakeTorus(const ucs::Ucs& frame, double majorRadius, double minorRadius, Solid* out,

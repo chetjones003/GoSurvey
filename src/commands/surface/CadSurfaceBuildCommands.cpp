@@ -626,7 +626,7 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
         if (dx * dx + dy * dy < nearestD2) { nearestD2 = dx * dx + dy * dy; nearest = &basin; }
       }
       if (nearest && nearestD2 < 1.e-6) {
-        label.text = "Watershed " + FormatLinear(nearest->area2d, st.displayLinearPrecision) + " sq ft";
+        label.text = "Watershed " + FormatLinear(nearest->area2d, st.displayLinearPrecision) + " " + AreaUnitLabel(st.drawing.drawingInsUnits);
         changed = true; valueAvailable = true;
       }
     }
@@ -644,18 +644,15 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
       const WatershedResult result = ComputeWatershed(surface.tin->vertsXyz, surface.tin->indices);
       for (const WatershedBasin& basin : result.basins) {
         cells.push_back("Basin " + std::to_string(basin.id));
-        cells.push_back(FormatLinear(basin.area2d, st.displayLinearPrecision) + " sq ft");
+        cells.push_back(FormatLinear(basin.area2d, st.displayLinearPrecision) + " " + AreaUnitLabel(st.drawing.drawingInsUnits));
         cells.push_back(basin.drain == DrainKind::Depression ? "depression" : basin.drain == DrainKind::Flat ? "flat" : "boundary");
       }
     } else if (kind == "contour" && style) {
       const SurfaceStats stats = ComputeSurfaceStats(surface.tin->vertsXyz, surface.tin->indices,
                                                       static_cast<int>(surface.breaklines.size()), surface.isVolumeSurface());
       std::vector<double> levels = style->userContourFt;
-      if (levels.empty() && style->minorIntervalFt > 0.0 && stats.built) {
-        const int first = static_cast<int>(std::ceil(stats.minZ / style->minorIntervalFt));
-        const int last = static_cast<int>(std::floor(stats.maxZ / style->minorIntervalFt));
-        if (last - first < 1000) for (int n = first; n <= last; ++n) levels.push_back(n * style->minorIntervalFt);
-      }
+      if (levels.empty() && stats.built && ContourLevelCount(stats.minZ, stats.maxZ, style->minorIntervalFt) <= 1000.0)
+        ContourLevels(stats.minZ, stats.maxZ, style->minorIntervalFt, &levels);
       for (double level : levels) { cells.push_back("Contour"); cells.push_back(FormatLinear(level, st.displayLinearPrecision)); cells.push_back("—"); }
     } else if (style) {
       const bool arrows = kind == "slopearrow";

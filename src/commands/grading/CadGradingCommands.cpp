@@ -295,7 +295,7 @@ void BuildGradingDaylight(AppCommandState& st, std::vector<std::string>& log) {
       log.push_back("GRADING - choose a surface first: type S, or T for another target.");
       return;
     }
-    ground = MakeSurfaceQuery(st, *surf);
+    ground = MakeSurfaceQuery(*surf);
     if (!ground) {
       log.push_back("GRADING - \"" + surf->name + "\" has never been built; there is no ground to meet.");
       return;

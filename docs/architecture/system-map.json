@@ -14782,9 +14782,7 @@
           "SurfaceKind",
           "ISurfaceQuery",
           "TinSurfaceQuery",
-          "GridSurfaceQuery",
-          "SurfaceProfileSample",
-          "SampleSurfaceProfileLine"
+          "SurfaceProfileSample"
         ],
         "TIN construction": [
           "TinInputPoint",

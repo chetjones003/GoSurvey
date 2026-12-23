@@ -29,12 +29,12 @@ void RunVolReport(AppCommandState& st, const std::string& args, std::vector<std:
     tbl.cols = 2;
     tbl.cells = {"Item", "Value"};
     if (numbers)
-      AppendVolumeTableItemValue(*numbers, p, &tbl.cells);
+      AppendVolumeTableItemValue(st, *numbers, &tbl.cells);
     for (const auto& row : st.volumeDashboard.rows) {
       if (!row.hasResult)
         continue;
       tbl.cells.push_back(row.label.empty() ? std::string("Row") : row.label);
-      tbl.cells.push_back(FormatVolumeYd3(row.result.netFt3, p));
+      tbl.cells.push_back(FormatVolume(row.result.netFt3, st.drawing.drawingInsUnits, st.displayLinearPrecision));
     }
     if (const TextStyle* ts = ActiveTextStyle(st))
       tbl.fontFamily = ts->fontFamily;
@@ -89,11 +89,15 @@ void RunVolCsv(AppCommandState& st, const std::string& args, std::vector<std::st
     return;
   }
   const int p = st.displayLinearPrecision;
-  f << "label,base,comparison,cut_yd3,fill_yd3,net_yd3,cut_area_ft2,fill_area_ft2,common_area_ft2\n";
+  const int units = st.drawing.drawingInsUnits;
+  const std::string cubic = VolumeUnitLabel(units), square = AreaUnitLabel(units);
+  f << "label,base,comparison,cut_" << cubic << ",fill_" << cubic << ",net_" << cubic << ",cut_area_" << square
+    << ",fill_area_" << square << ",common_area_" << square << "\n";
   auto emit = [&](const std::string& label, const std::string& base, const std::string& comparison,
                   const SurfaceVolumeResult& r) {
     f << '"' << label << '"' << ',' << '"' << base << '"' << ',' << '"' << comparison << '"' << ','
-      << FormatVolumeYd3(r.cutFt3, p) << ',' << FormatVolumeYd3(r.fillFt3, p) << ',' << FormatVolumeYd3(r.netFt3, p)
+      << FormatVolume(r.cutFt3, units, p) << ',' << FormatVolume(r.fillFt3, units, p) << ','
+      << FormatVolume(r.netFt3, units, p)
       << ',' << FormatLinear(r.cutAreaFt2, p) << ',' << FormatLinear(r.fillAreaFt2, p) << ','
       << FormatLinear(r.commonAreaFt2, p) << '\n';
   };

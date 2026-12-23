@@ -447,15 +447,16 @@ TEST_CASE("TRIM keeps a sloped line on grade and cuts lines that stand in one up
 TEST_CASE("Two crossings a hair apart on an ellipse are both found", "[handmath][trims][issue1908]") {
   // The ellipse x²/100² + y²/50² = 1 and a circle of radius 10 centred above its top. By hand: a crossing at height y
   // has 10000(1 - y²/2500) + (y - h)² = 100, so 3y² + 2hy - (h² + 9900) = 0.
-  for (const double dip : {1e-3, 1e-5, 1e-6}) {
+  for (const double turn : {0.0, 0.0075}) for (const double dip : {1e-3, 1e-5, 1e-6}) {  // the turned pair falls between search steps
     const double h = 60 - dip, y = (-h + std::sqrt(4 * h * h + 29700)) / 3, x = 100 * std::sqrt((1 - y / 50) * (1 + y / 50));
     std::vector<curveisect::Hit2> hits;
-    curveisect::IntersectConicConic(curveisect::MakeEllipse(0, 0, 100, 0, 0.5), curveisect::MakeCircle(0, h, 10), &hits);
-    INFO("dip " << dip << ", crossings at x " << x);
+    const double c = std::cos(turn), s = std::sin(turn);
+    curveisect::IntersectConicConic(curveisect::MakeEllipse(0, 0, 100 * c, 100 * s, 0.5), curveisect::MakeCircle(-h * s, h * c, 10), &hits);
+    INFO("dip " << dip << ", turned " << turn << ", crossings at x " << x);
     REQUIRE(hits.size() == 2);
     for (const auto& hit : hits) {
-      CHECK(std::fabs(std::fabs(hit.p.x) - x) < 1e-7);
-      CHECK(std::fabs(hit.p.y - y) < 1e-9);
+      CHECK(std::fabs(std::fabs(hit.p.x * c + hit.p.y * s) - x) < 1e-7);
+      CHECK(std::fabs(hit.p.y * c - hit.p.x * s - y) < 1e-9);
     }
   }
 }
@@ -628,6 +629,7 @@ TEST_CASE("OVERKILL finds every double and leaves everything else exactly alone"
     t.Draw({'A', false, {0, 0, 50, 1, 2}, {}});               // on the circle in plan, 100 ft below it
     t.Draw({'A', false, {9000, 0, 5000, 1, 0.5}, {}});
     t.Draw({'A', false, {9000, 0, 5000, 1.00005, 0.5}, {}});  // a quarter of a foot further round
+    t.Draw({'A', false, {9000, 0, 5000, 1.1, 0.3}, {}});      // the same middle, both ends short
     const auto lines = t.st.drawing.userLinesFlat;
     ExecuteOverkill(t.st, t.log);
     // The curve's chords may be paired where two are one line to 0.0001 ft; the curve itself must stay.
@@ -640,7 +642,7 @@ TEST_CASE("OVERKILL finds every double and leaves everything else exactly alone"
       worst = std::max(worst, std::fabs(y - (1e3 - x * x / 2e5)));
     }
     CHECK(worst < 2.1e-4);
-    CHECK(t.st.drawing.userArcs.size() == 3);
+    CHECK(t.st.drawing.userArcs.size() == 4);
     CHECK(t.st.drawing.circleCount() == 1);
   }
   SECTION("doubles and overlaps go, and the ends that are left are ends that were drawn") {
@@ -671,6 +673,14 @@ TEST_CASE("OVERKILL finds every double and leaves everything else exactly alone"
       }
     }
     tally.Finish(500);
+  }
+  SECTION("a short steep line through a level one is not a double") {
+    Table t(false, 0, 0);
+    put(t, 0, 0, 0, 100, 0, 0);
+    put(t, 40, 0, -1, 60, 0, 1);  // over the level line in plan, touching it only at 50,0
+    const auto lines = t.st.drawing.userLinesFlat;
+    ExecuteOverkill(t.st, t.log);
+    CHECK(t.st.drawing.userLinesFlat == lines);
   }
   SECTION("the same arc drawn the other way is a double") {
     Table t(false, 0, 0);

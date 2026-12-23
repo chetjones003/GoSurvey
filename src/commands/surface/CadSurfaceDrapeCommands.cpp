@@ -5,7 +5,9 @@
 #include "CadCoordinateFrame.hpp"
 #include <GoSurvey/Terrain/contourgen.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
+#include <GoSurvey/Terrain/surfacevolume.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
+#include <GoSurvey/Terrain/tinvolume.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include <GoSurvey/IO/RasterImage.hpp>
 #include <algorithm>
@@ -522,126 +524,107 @@ void BuildPadSolids(AppCommandState& st, const std::string& surfaceName, std::ui
     log.push_back("PADSOLID - the pad elevation is not a number.");
     return;
   }
-  // The grid the pad is built on. Deliberately coarser than the volume sampler's 250,000 cells: every
-  // cell becomes four or more B-rep faces, so that resolution would be a solid with a million faces.
-  // ~1,600 cells is a few thousand faces, which measures and draws like any other solid, and the
-  // staircase it leaves on the boundary is smaller than the ring's own vertex spacing on any real
-  // site.
-  constexpr double kTargetPadCells = 1600.0;
-  double minX = ring[0].first, maxX = minX, minY = ring[0].second, maxY = minY;
-  for (const auto& p : ring) {
-    minX = std::min(minX, p.first);
-    maxX = std::max(maxX, p.first);
-    minY = std::min(minY, p.second);
-    maxY = std::max(maxY, p.second);
+  // The pad as a flat surface over the boundary: the ground clipped to it, and split where the two meet, is the
+  // earthwork itself, so the volumes are the ones hand math gives (issue #1908).
+  std::vector<TinInputPoint> corners;
+  std::vector<TinConstraint> edges;
+  double ringArea = 0.0;
+  for (size_t i = 0; i < ring.size(); ++i) {
+    const auto& a = ring[i];
+    const auto& b = ring[(i + 1) % ring.size()];
+    corners.push_back({a.first, a.second, padZ});
+    edges.push_back({a.first, a.second, padZ, b.first, b.second, padZ});
+    ringArea += 0.5 * ((a.first - ring[0].first) * (b.second - ring[0].second) - (b.first - ring[0].first) * (a.second - ring[0].second));
   }
-  const double w = maxX - minX;
-  const double h = maxY - minY;
-  if (!(w > 0.0) || !(h > 0.0)) {
+  ringArea = std::fabs(ringArea);
+  if (!(ringArea > 0.0)) {
     log.push_back("PADSOLID - the boundary encloses no area.");
     return;
   }
-  const double cell = std::max(std::sqrt((w * h) / kTargetPadCells), 1e-6);
-  const int cols = std::max(1, static_cast<int>(std::ceil(w / cell)));
-  const int rows = std::max(1, static_cast<int>(std::ceil(h / cell)));
-  const double cellW = w / static_cast<double>(cols);
-  const double cellH = h / static_cast<double>(rows);
+  TinBuildResult pad = BuildTin(corners, edges);
+  if (pad.ok())
+    TinCullByBoundaries(pad.indices, pad.vertsXyz, {{TinBoundaryKind::Outer, ring}});
+  if (!pad.ok() || pad.indices.empty()) {
+    log.push_back("PADSOLID - the boundary cannot be filled in: " + pad.message);
+    return;
+  }
+  const SurfaceVolumeResult volume =
+      ComputeSurfaceVolume(surf.tin->vertsXyz, surf.tin->indices, pad.vertsXyz, pad.indices, nullptr, nullptr, &ring);
+  if (!volume.overlapped) {
+    log.push_back("PADSOLID - the boundary is not over \"" + surf.name + "\".");
+    return;
+  }
+  const TinBuildResult depth = BuildTinVolumeSurface(pad.vertsXyz, pad.indices, surf.tin->vertsXyz, surf.tin->indices, 0.0, 0.0);
 
-  const TinSpatialIndex index = BuildTinSpatialIndex(surf.tin->vertsXyz, surf.tin->indices);
-  const auto groundAt = [&](double x, double y, double* z) {
-    return index.empty() ? TinElevationAt(surf.tin->vertsXyz, surf.tin->indices, x, y, z)
-                         : TinElevationAtIndexed(surf.tin->vertsXyz, surf.tin->indices, index, x, y, z);
+  brep::HeightField cut, fill;
+  cut.flatZ = fill.flatZ = padZ;
+  fill.flatIsBottom = false;
+  std::vector<double> above;  // each node's height over the pad
+  for (size_t v = 0; v + 2 < depth.vertsXyz.size(); v += 3) {
+    const double d = std::fabs(depth.vertsXyz[v + 2]) < 1.0e-7 ? 0.0 : depth.vertsXyz[v + 2];
+    above.push_back(d);
+    cut.nodes.push_back({depth.vertsXyz[v], depth.vertsXyz[v + 1], padZ + d});
+  }
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> meets;  // where a side crosses the pad's level
+  const auto crossing = [&](std::uint32_t a, std::uint32_t b) {
+    if (a > b)
+      std::swap(a, b);
+    const auto [it, isNew] = meets.emplace(std::make_pair(a, b), static_cast<std::uint32_t>(cut.nodes.size()));
+    if (isNew) {
+      const double t = above[a] / (above[a] - above[b]);
+      const ray3d::Vec3 p = cut.nodes[a], q = cut.nodes[b];
+      cut.nodes.push_back({p.x + t * (q.x - p.x), p.y + t * (q.y - p.y), padZ});
+    }
+    return it->second;
   };
-
-  // Node elevations first; a node the surface does not cover makes every cell touching it unbuildable,
-  // which is how the pad stops at the edge of the survey rather than extrapolating (REQ-074).
-  const int nx = cols + 1;
-  const int ny = rows + 1;
-  std::vector<double> nodeZ(static_cast<size_t>(nx) * static_cast<size_t>(ny), 0.0);
-  std::vector<std::uint8_t> nodeOk(nodeZ.size(), 0);
-  for (int j = 0; j < ny; ++j) {
-    for (int i = 0; i < nx; ++i) {
-      const size_t k = static_cast<size_t>(j) * static_cast<size_t>(nx) + static_cast<size_t>(i);
-      double z = 0.0;
-      if (groundAt(minX + cellW * i, minY + cellH * j, &z)) {
-        nodeZ[k] = z;
-        nodeOk[k] = 1;
+  for (size_t t = 0; t + 2 < depth.indices.size(); t += 3) {
+    for (brep::HeightField* part : {&cut, &fill}) {
+      const double sign = part == &cut ? 1.0 : -1.0;
+      std::vector<std::uint32_t> piece;
+      bool thick = false;
+      for (size_t k = 0; k < 3; ++k) {
+        const std::uint32_t a = depth.indices[t + k], b = depth.indices[t + (k + 1) % 3];
+        if (sign * above[a] >= 0.0)
+          piece.push_back(a);
+        thick = thick || sign * above[a] > 0.0;
+        if (above[a] * above[b] < 0.0)
+          piece.push_back(crossing(a, b));
       }
+      for (size_t k = 1; thick && k + 1 < piece.size(); ++k)
+        part->triangles.insert(part->triangles.end(), {piece[0], piece[k], piece[k + 1]});
     }
   }
+  fill.nodes = cut.nodes;
 
-  // A cell belongs to the cut or the fill by where its CENTRE sits — inside the ring, and which side
-  // of the pad elevation the ground is. Centres are what REQ-131's clip already uses, so a pad and a
-  // bounded volume over the same ring agree about which cells are in.
-  std::vector<std::uint8_t> cutIn(static_cast<size_t>(cols) * static_cast<size_t>(rows), 0);
-  std::vector<std::uint8_t> fillIn(cutIn.size(), 0);
-  int outside = 0;
-  for (int cj = 0; cj < rows; ++cj) {
-    for (int ci = 0; ci < cols; ++ci) {
-      const size_t c = static_cast<size_t>(cj) * static_cast<size_t>(cols) + static_cast<size_t>(ci);
-      bool corners = true;
-      for (int dj = 0; dj <= 1 && corners; ++dj)
-        for (int di = 0; di <= 1 && corners; ++di)
-          if (!nodeOk[(static_cast<size_t>(cj)+ dj) * static_cast<size_t>(nx) + (static_cast<size_t>(ci)+ di)])
-            corners = false;
-      if (!corners) {
-        ++outside;
-        continue;
-      }
-      const double cx = minX + cellW * (static_cast<double>(ci) + 0.5);
-      const double cy = minY + cellH * (static_cast<double>(cj) + 0.5);
-      if (!TinPointInPolygon(cx, cy, ring))
-        continue;
-      double gz = 0.0;
-      if (!groundAt(cx, cy, &gz)) {
-        ++outside;
-        continue;
-      }
-      if (gz > padZ)
-        cutIn[c] = 1;
-      else if (gz < padZ)
-        fillIn[c] = 1;
-    }
-  }
-
-  brep::HeightField hf;
-  hf.originX = minX;
-  hf.originY = minY;
-  hf.cellW = cellW;
-  hf.cellH = cellH;
-  hf.cols = cols;
-  hf.rows = rows;
-  hf.nodeZ = nodeZ;
-  hf.flatZ = padZ;
-
-  struct Made { const char* what; double volume; };
+  struct Made { const char* what; double volume; bool drawn; };
   std::vector<Made> made;
   std::vector<brep::Solid> solids;
-  const auto build = [&](std::vector<std::uint8_t>& mask, bool flatIsBottom, const char* what) {
-    if (std::find(mask.begin(), mask.end(), 1) == mask.end())
+  constexpr size_t kMaxPadTriangles = 50000;  // each becomes two or more solid faces
+  std::string notDrawn;
+  const auto build = [&](const brep::HeightField& part, double ft3, const char* what) {
+    if (part.triangles.empty())
       return;
-    hf.cellIn = mask;
-    hf.flatIsBottom = flatIsBottom;
     brep::Solid s;
     brep::Problem why = brep::Problem::Ok;
-    if (!brep::MakeHeightFieldSolid(hf, &s, &why)) {
-      log.push_back(std::string("PADSOLID - no ") + what + " solid: " + brep::ProblemText(why) + ".");
-      return;
-    }
-    const brep::MassProperties mp = brep::ComputeMassProperties(s);
-    made.push_back({what, mp.valid ? mp.volume : 0.0});
-    solids.push_back(std::move(s));
+    const bool tooMany = part.triangles.size() / 3 > kMaxPadTriangles;
+    const bool drawn = !tooMany && brep::MakeHeightFieldSolid(part, &s, &why);
+    if (!drawn)
+      notDrawn = tooMany ? "the surface has too many triangles here" : brep::ProblemText(why);
+    made.push_back({what, ft3, drawn});
+    if (drawn)
+      solids.push_back(std::move(s));
   };
-  build(cutIn, /*flatIsBottom=*/true, "cut");
-  build(fillIn, /*flatIsBottom=*/false, "fill");
+  build(cut, volume.cutFt3, "cut");
+  build(fill, volume.fillFt3, "fill");
 
-  if (solids.empty()) {
+  if (made.empty()) {
     log.push_back("PADSOLID - the ground already sits at " + FormatLinear(padZ, st.displayLinearPrecision) +
                   " across the boundary; there is nothing to cut or fill.");
     return;
   }
 
-  PushUndoSnapshot(st, "Pad solid");
+  if (!solids.empty())
+    PushUndoSnapshot(st, "Pad solid");
   for (brep::Solid& s : solids) {
     st.drawing.cadSolids.push_back(std::make_shared<brep::Solid>(std::move(s)));
     st.drawing.cadSolidAttrs.push_back(MakeNewObjectAttrs(st, ObjectLayerKind::Solid, {}));  // REQ-361
@@ -651,10 +634,10 @@ void BuildPadSolids(AppCommandState& st, const std::string& surfaceName, std::ui
 
   const int p = st.displayLinearPrecision;
   for (const Made& m : made)
-    log.push_back(std::string("PADSOLID - ") + m.what + " solid created, volume " + FormatVolumeYd3(m.volume, p) + ".");
-  if (outside > 0)
-    log.push_back("PADSOLID - " + std::to_string(outside) +
-                  " cell(s) of the boundary are not over \"" + surf.name + "\" and were left out.");
+    log.push_back(std::string("PADSOLID - ") + m.what +
+                  (m.drawn ? " solid created, volume " : " solid not drawn (" + notDrawn + "), volume ") + FormatVolume(m.volume, st.drawing.drawingInsUnits, p) + ".");
+  if (const double outside = ringArea - volume.commonAreaFt2; outside > 1.0e-6 * ringArea)
+    log.push_back("PADSOLID - " + FormatLinear(outside, p) + " " + AreaUnitLabel(st.drawing.drawingInsUnits) + " of the boundary is not over \"" + surf.name + "\" and was left out.");
 }
 
 

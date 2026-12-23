@@ -310,15 +310,13 @@ bool RefreshSurfaceProfilesForSurface(AppCommandState& st, const CadSurface& sur
       continue;
     }
     const size_t alignmentIndex = static_cast<size_t>(alignmentIt - st.drawing.alignments.begin());
-    auto query = MakeSurfaceQuery(st, surface);
-    if (!query) {
+    if (!surface.tin) {
       setStatus("Source surface unavailable.");
       continue;
     }
     std::vector<alignment::GroundPoint> sampled;
     std::string why;
-    if (!alignment::SampleGround(st.drawing.alignments[alignmentIndex], *query,
-                                profile.sampleInterval, 100000, &sampled, &why)) {
+    if (!SampleSurfaceAlong(surface, st.drawing.alignments[alignmentIndex], profile.sampleInterval, 100000, &sampled, &why)) {
       setStatus("Surface profile unavailable: " + why + ".");
       continue;
     }
@@ -419,6 +417,69 @@ void RunSurfaceProfileView(AppCommandState& st, const std::string& args, std::ve
   log.push_back("PROFILEVIEW — \"" + it->name + "\" view updated.");
 }
 
+
+bool SampleSurfaceAlong(const CadSurface& surf, const alignment::Alignment& a, double interval, int maxSamples,
+                        std::vector<alignment::GroundPoint>* out, std::string* err) {
+  const TinSurfaceQuery ground(surf.tin->vertsXyz, surf.tin->indices);
+  if (!alignment::SampleGround(a, ground, interval, maxSamples, out, err))
+    return false;
+  alignment::AddGroundBreaks(a, surf.tin->vertsXyz, surf.tin->indices,
+                             [&ground](double x, double y, double* z) { return ground.elevationAt(x, y, z); }, out);
+  return true;
+}
+
+void ShowQuickProfile(AppCommandState& st, const CadSurface& s, const alignment::Alignment& a, const std::string& along,
+                      std::vector<std::string>& log) {
+  if (!s.tin || s.tin->indices.empty()) {
+    log.push_back("QUICKPROFILE — \"" + s.name + "\" is not a built surface.");
+    return;
+  }
+  std::vector<alignment::GroundPoint> ground;
+  std::string err;
+  // A foot apart, or a few thousand even steps on a longer line; the surface's own breaks are added to either.
+  if (!SampleSurfaceAlong(s, a, std::max(1.0, a.Length() / 4000.0), 100000, &ground, &err)) {
+    log.push_back("QUICKPROFILE — " + err + ".");
+    return;
+  }
+  int hits = 0;
+  double minZ = 0.0, maxZ = 0.0;
+  std::vector<SurfaceProfileSample> samples;
+  samples.reserve(ground.size());
+  for (const alignment::GroundPoint& g : ground) {
+    samples.push_back({g.internalStation - a.StartStation(), g.point.x, g.point.y, g.ground, g.hasGround});
+    if (!g.hasGround)
+      continue;
+    minZ = hits == 0 ? g.ground : std::min(minZ, g.ground);
+    maxZ = hits == 0 ? g.ground : std::max(maxZ, g.ground);
+    ++hits;
+  }
+  if (hits == 0) {
+    log.push_back("QUICKPROFILE — no samples on the surface (outside).");
+    return;
+  }
+  st.quickProfile.open = true;
+  st.quickProfile.hasResult = true;
+  st.quickProfile.surfaceName = s.name;
+  st.quickProfile.length = a.Length();
+  st.quickProfile.onSurfaceCount = hits;
+  st.quickProfile.minZ = minZ;
+  st.quickProfile.maxZ = maxZ;
+  st.quickProfile.samples = std::move(samples);
+  const int p = st.displayLinearPrecision;
+  log.push_back("QUICKPROFILE — \"" + s.name + "\"" + along + ": length " + FormatLinear(st.quickProfile.length, p) + ", " +
+                std::to_string(st.quickProfile.samples.size()) + " sample(s), " + std::to_string(hits) +
+                " on surface, elev " + FormatLinear(minZ, p) + " to " + FormatLinear(maxZ, p) + ".");
+}
+
+void CommitQuickProfileLocal(AppCommandState& st, const CadSurface& s, double x0, double y0, double x1, double y1,
+                             std::vector<std::string>& log) {
+  alignment::Alignment line;
+  if (!(std::hypot(x1 - x0, y1 - y0) >= 1.0e-9) || !line.AppendTangent({x0, y0}, std::atan2(x1 - x0, y1 - y0), std::hypot(x1 - x0, y1 - y0))) {
+    log.push_back("QUICKPROFILE — the two points must be a finite non-zero length.");
+    return;
+  }
+  ShowQuickProfile(st, s, line, "", log);
+}
 
 void RunQuickProfile(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::vector<std::string> f = SplitCommaFields(args);
@@ -1033,16 +1094,9 @@ void ExecuteVolumesCommand(AppCommandState& st, const std::string& args, std::ve
     }
     return;
   }
-  char buf[512];
-  std::snprintf(buf, sizeof(buf),
-                "VOLUMES — \"%s\" (base) vs \"%s\" (comparison): cut %s, fill %s, net %s, "
-                "cut area %s ft2, fill area %s ft2, common area %s ft2.",
-                f[0].c_str(), f[1].c_str(), FormatVolumeYd3(r.cutFt3, p).c_str(),
-                FormatVolumeYd3(r.fillFt3, p).c_str(), FormatVolumeYd3(r.netFt3, p).c_str(),
-                FormatLinear(r.cutAreaFt2, p).c_str(), FormatLinear(r.fillAreaFt2, p).c_str(),
-                FormatLinear(r.commonAreaFt2, p).c_str());
-  log.push_back(buf);
-  st.lastVolumeReportText = buf;
+  const std::string report = "VOLUMES — \"" + f[0] + "\" (base) vs \"" + f[1] + "\" (comparison): " + VolumeSummary(st, r);
+  log.push_back(report);
+  st.lastVolumeReportText = report;
   st.hasLastVolumeResult = true;
   st.lastVolumeResult = r;
   st.lastVolumeBaseName = f[0];
@@ -1215,12 +1269,7 @@ void ExecuteVolDashCommand(AppCommandState& st, const std::string& args, std::ve
     RememberVolumeResult(st, dash.lastResult, SurfaceNameForId(st, dash.baseSurfaceId),
                          SurfaceNameForId(st, dash.comparisonSurfaceId));
     const int p = st.displayLinearPrecision;
-    log.push_back("VOLDASH — cut " + FormatVolumeYd3(dash.lastResult.cutFt3, p) + ", fill " +
-                  FormatVolumeYd3(dash.lastResult.fillFt3, p) + ", net " +
-                  FormatVolumeYd3(dash.lastResult.netFt3, p) + ", cut area " +
-                  FormatLinear(dash.lastResult.cutAreaFt2, p) + " ft2, fill area " +
-                  FormatLinear(dash.lastResult.fillAreaFt2, p) + " ft2, common area " +
-                  FormatLinear(dash.lastResult.commonAreaFt2, p) + " ft2.");
+    log.push_back("VOLDASH — " + VolumeSummary(st, dash.lastResult));
     return;
   }
 
@@ -1370,8 +1419,8 @@ void RunSurfaceStats(AppCommandState& st, const std::string& args, std::vector<s
                        FormatLinear(stt.maxSlopeDeg, 2) + " deg (mean " + FormatLinear(stt.meanSlopeDeg, 2) +
                        " deg).";
     if (s.isVolumeSurface())
-      line += " volume cut " + FormatVolumeYd3(stt.volumeCutFt3, p) + ", fill " +
-              FormatVolumeYd3(stt.volumeFillFt3, p) + ".";
+      line += " volume cut " + FormatVolume(stt.volumeCutFt3, st.drawing.drawingInsUnits, p) + ", fill " +
+              FormatVolume(stt.volumeFillFt3, st.drawing.drawingInsUnits, p) + ".";
     log.push_back(std::move(line));
   };
   if (name.empty()) {
@@ -1393,8 +1442,8 @@ void RunSurfaceStats(AppCommandState& st, const std::string& args, std::vector<s
 
 
 
-std::unique_ptr<ISurfaceQuery> MakeSurfaceQueryForCommands(const AppCommandState& st, const CadSurface& surf) {
-  return MakeSurfaceQuery(st, surf);  // REQ-497: alignment commands read the same ground the QUICKPROFILE command does
+std::unique_ptr<ISurfaceQuery> MakeSurfaceQueryForCommands(const CadSurface& surf) {
+  return MakeSurfaceQuery(surf);  // REQ-497: alignment commands read the same ground the QUICKPROFILE command does
 }
 
 bool MoveSelectedBlockRefsToSurface(AppCommandState& st, size_t surfaceIndex, std::vector<std::string>& log) {
@@ -1402,7 +1451,7 @@ bool MoveSelectedBlockRefsToSurface(AppCommandState& st, size_t surfaceIndex, st
     log.push_back("Move to Surface — the selected surface no longer exists.");
     return false;
   }
-  const auto query = MakeSurfaceQuery(st, st.drawing.cadSurfaces[surfaceIndex]);
+  const auto query = MakeSurfaceQuery(st.drawing.cadSurfaces[surfaceIndex]);
   if (!query) {
     log.push_back("Move to Surface — the selected surface has no built data.");
     return false;
@@ -1560,10 +1609,11 @@ bool SurfaceSightVisible(const CadTin& tin, double ox, double oy, double oz,
     }
     const double d0 = z0 - (oz + (tz - oz) * interval.first);
     const double d1 = z1 - (oz + (tz - oz) * interval.last);
-    if (d0 > 0.002 || d1 > 0.002 || (d0 <= 0.002 && d1 > 0.002)) {
+    constexpr double kGrazes = 1.0e-6;  // ground that only touches the line of sight doesn't hide the target
+    if (d0 > kGrazes || d1 > kGrazes) {
       double t = interval.first;
-      if (d0 <= 0.002 && d1 > 0.002 && d1 != d0)
-        t += (interval.last - interval.first) * (0.002 - d0) / (d1 - d0);
+      if (d0 < 0.0)
+        t += (interval.last - interval.first) * d0 / (d0 - d1);
       if (obstructionX) *obstructionX = ox + dx * t;
       if (obstructionY) *obstructionY = oy + dy * t;
       if (obstructionZ) (void)TinElevationAt(tin.vertsXyz, tin.indices, ox + dx * t, oy + dy * t, obstructionZ);
@@ -1595,7 +1645,7 @@ void RunSurfaceVisibility(AppCommandState& st, const std::string& args, std::vec
     return;
   }
   const CadSurface& surface = st.drawing.cadSurfaces[static_cast<size_t>(si)];
-  const auto query = MakeSurfaceQueryForCommands(st, surface);
+  const auto query = MakeSurfaceQueryForCommands(surface);
   if (!query || !surface.tin || surface.tin->indices.empty()) {
     log.push_back("SURFACEVISIBILITY — surface \"" + surface.name + "\" has no built TIN.");
     return;
@@ -1644,8 +1694,8 @@ void RunSurfaceVisibility(AppCommandState& st, const std::string& args, std::vec
       AddSurfaceResultLine(st, x0, y0, z0, bx, by, bz, "#25a55b");
       AddSurfaceResultLine(st, bx, by, bz, x1, y1, z1, "#d64545");
       log.push_back("SURFACEVISIBILITY LOS — target is obstructed; first obstruction at " +
-                    std::to_string(bx + st.drawing.worldDocumentOriginX) + ", " +
-                    std::to_string(by + st.drawing.worldDocumentOriginY) + ".");
+                    FormatLinear(bx + st.drawing.worldDocumentOriginX, st.displayLinearPrecision) + ", " +
+                    FormatLinear(by + st.drawing.worldDocumentOriginY, st.displayLinearPrecision) + ".");
     }
     BumpCadGpuCache(st);
     return;
@@ -1923,14 +1973,12 @@ void RunSurfaceLegend(AppCommandState& st, const std::string& args, std::vector<
   } else if (kind == "contour" && style) {
     std::vector<double> levels = style->userContourFt;
     const SurfaceStats stats = ComputeSurfaceStats(surface.tin->vertsXyz, surface.tin->indices, static_cast<int>(surface.breaklines.size()), surface.isVolumeSurface());
-    if (levels.empty() && stats.built && style->minorIntervalFt > 0.0) {
-      const int first = static_cast<int>(std::ceil(stats.minZ / style->minorIntervalFt)), last = static_cast<int>(std::floor(stats.maxZ / style->minorIntervalFt));
-      if (last - first < 1000) for (int n = first; n <= last; ++n) levels.push_back(n * style->minorIntervalFt);
-    }
+    if (levels.empty() && stats.built && ContourLevelCount(stats.minZ, stats.maxZ, style->minorIntervalFt) <= 1000.0)
+      ContourLevels(stats.minZ, stats.maxZ, style->minorIntervalFt, &levels);
     for (double level : levels) { table.cells.push_back("Contour"); table.cells.push_back(FormatLinear(level,p)); table.cells.push_back("—"); }
   } else if (kind == "watershed") {
     const WatershedResult result = ComputeWatershed(surface.tin->vertsXyz, surface.tin->indices);
-    for (const WatershedBasin& basin : result.basins) { table.cells.push_back("Basin " + std::to_string(basin.id)); table.cells.push_back(FormatLinear(basin.area2d,p) + " sq ft"); table.cells.push_back(basin.drain == DrainKind::Depression ? "depression" : basin.drain == DrainKind::Flat ? "flat" : "boundary"); }
+    for (const WatershedBasin& basin : result.basins) { table.cells.push_back("Basin " + std::to_string(basin.id)); table.cells.push_back(FormatLinear(basin.area2d,p) + " " + AreaUnitLabel(st.drawing.drawingInsUnits)); table.cells.push_back(basin.drain == DrainKind::Depression ? "depression" : basin.drain == DrainKind::Flat ? "flat" : "boundary"); }
   }
   if (table.cells.size() <= 3) { log.push_back("SURFACELEGEND — the requested analysis has no computed rows on surface \"" + surface.name + "\"."); return; }
   if (const TextStyle* ts = ActiveTextStyle(st)) table.fontFamily = ts->fontFamily;
@@ -2221,7 +2269,7 @@ void StartQuickProfileCommand(AppCommandState& st, const std::string& surfaceNam
     return;
   }
   const CadSurface& s = st.drawing.cadSurfaces[static_cast<size_t>(si)];
-  if (!MakeSurfaceQuery(st, s)) {
+  if (!MakeSurfaceQuery(s)) {
     log.push_back("QUICKPROFILE — \"" + s.name + "\" is not a built surface.");
     return;
   }

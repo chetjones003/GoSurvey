@@ -94,6 +94,11 @@ void GenerateContours(const std::vector<double>& vertsXyz, const std::vector<std
 /// \p out is cleared first.
 void ContourLevels(double minZ, double maxZ, double interval, std::vector<double>* out);
 
+/// How many levels ef ContourLevels gives, without making them: 0.0001 ft over a 33 ft surface is 330,000 of them, a
+/// visible stall for a caller that only checks the number. \p firstStep, when asked for, is the first as a multiple of
+/// the interval.
+[[nodiscard]] double ContourLevelCount(double minZ, double maxZ, double interval, double* firstStep = nullptr);
+
 /// Chaikin corner-cutting on display polylines (REQ-138). \p passes is clamped to 0…5. Closed
 /// contours wrap; open contours keep their endpoints.
 void SmoothContoursChaikin(ContourResult* io, int passes);

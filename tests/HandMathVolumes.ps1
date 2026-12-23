@@ -1,6 +1,7 @@
 # Second opinion on HandMathVolumes.inc, in another language and by another method: cut the ground into thin
 # cross-sections, measure cut and fill area on each, and add them up (the average-end-area idea). No triangles are cut
 # against triangles. The sections have a width, so it agrees to about a part in a hundred thousand, not to the last digit.
+param([string]$Key = 'HandMathVolumes.inc')
 Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic;
 public class Sections {
@@ -54,7 +55,7 @@ public class Sections {
 '@
 $names = 'common area', 'cut area', 'fill area', 'cut', 'fill'
 $worst = [double[]]::new(5); $pairs = 0
-foreach ($line in Get-Content (Join-Path $PSScriptRoot 'HandMathVolumes.inc')) {
+foreach ($line in Get-Content (Join-Path $PSScriptRoot $Key)) {
   if ($line -notmatch '^([A-Z_]+)\((.*)\)$') { continue }
   $kind = $matches[1]; $v = @($matches[2].Replace('LL', '') -split ', ')
   switch ($kind) {
@@ -69,6 +70,7 @@ foreach ($line in Get-Content (Join-Path $PSScriptRoot 'HandMathVolumes.inc')) {
       # Judged against the whole job: the common area, or cut and fill together.
       for ($i = 0; $i -lt 5; $i++) {
         $size = if ($i -lt 3) { [double]$v[0] } else { [double]$v[3] + [double]$v[4] }
+        if ($size -eq 0) { $size = 1 }
         $worst[$i] = [math]::Max($worst[$i], [math]::Abs($got[$i] - [double]$v[$i]) / $size)
       }
     }

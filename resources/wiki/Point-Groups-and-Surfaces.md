@@ -228,7 +228,8 @@ rotation-degrees` and `SURFDRAPE <surface>, <image-id>`.
 
 **Create Profile** samples a saved existing-ground profile along a horizontal alignment and places
 its profile view. Supply the alignment, profile name, sample interval, view origin, and positive
-horizontal and vertical scales. Profiles keep uncovered stations as gaps and refresh when the
+horizontal and vertical scales. Every triangle edge the alignment crosses is added to the
+samples, so ridges and ditches are never stepped over. Profiles keep uncovered stations as gaps and refresh when the
 surface is rebuilt. `SURFACELIST` reports the stable surface ID used by project references.
 
 **Data Shortcut** is available only in a writable project. Save the source drawing in the project,

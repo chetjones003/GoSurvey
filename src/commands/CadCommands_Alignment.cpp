@@ -1021,7 +1021,7 @@ void RunCreateSampleLines(AppCommandState& st, const std::string& args, std::vec
   size_t withGround = 0;
   if (surfaceIndex >= 0) {
     const CadSurface& surface = st.drawing.cadSurfaces[static_cast<size_t>(surfaceIndex)];
-    const std::unique_ptr<ISurfaceQuery> query = MakeSurfaceQueryForCommands(st, surface);
+    const std::unique_ptr<ISurfaceQuery> query = MakeSurfaceQueryForCommands(surface);
     if (!query) {
       log.push_back("CREATESAMPLELINES - \"" + surfaceText + "\" is not a built surface. No sample lines were created.");
       return;

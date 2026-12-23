@@ -378,7 +378,7 @@ void RunGetStationOffset(AppCommandState& st, const std::string& args, std::vect
   } else {
     const int si = FindSurfaceIndex(st, surfaceName);
     std::unique_ptr<ISurfaceQuery> ground =
-        si < 0 ? nullptr : MakeSurfaceQueryForCommands(st, st.drawing.cadSurfaces[static_cast<size_t>(si)]);
+        si < 0 ? nullptr : MakeSurfaceQueryForCommands(st.drawing.cadSurfaces[static_cast<size_t>(si)]);
     double z = 0.0;
     if (si < 0) line += " There is no surface named \"" + surfaceName + "\".";
     else if (!ground) line += " \"" + surfaceName + "\" is not a built surface.";

@@ -158,7 +158,7 @@ void RunCatchmentAt(AppCommandState& st, size_t si, double x, double y, std::vec
   st.lastCatchmentPathXyz.clear();
   AppendCatchmentBoundary(c, s.tin->vertsXyz, s.tin->indices, &st.lastCatchmentPathXyz);
   const int p = st.displayLinearPrecision;
-  log.push_back("CATCHMENT — \"" + s.name + "\": area " + FormatLinear(c.area2d, p) + " ft2, elev " +
+  log.push_back("CATCHMENT — \"" + s.name + "\": area " + FormatLinear(c.area2d, p) + " " + AreaUnitLabel(st.drawing.drawingInsUnits) + ", elev " +
                 FormatLinear(c.minZ, p) + " to " + FormatLinear(c.maxZ, p) + " mean " +
                 FormatLinear(c.meanZ, p) + ", " + std::to_string(c.triangleIds.size()) + " triangle(s).");
 }

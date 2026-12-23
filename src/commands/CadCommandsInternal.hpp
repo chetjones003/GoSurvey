@@ -333,29 +333,32 @@ namespace {
   return st.drawing.cadSurfaces[static_cast<size_t>(ix)].name;
 }
 
+/// "cut 1.00 yd3, fill 2.00 yd3, net 1.00 yd3, cut area 30.00 ft2, ..." in the drawing's units.
+std::string VolumeSummary(const AppCommandState& st, const SurfaceVolumeResult& r) {
+  const auto volume = [&st](double v) { return FormatVolume(v, st.drawing.drawingInsUnits, st.displayLinearPrecision); };
+  const auto area = [&st](double a) { return FormatLinear(a, st.displayLinearPrecision) + " " + AreaUnitLabel(st.drawing.drawingInsUnits); };
+  return "cut " + volume(r.cutFt3) + ", fill " + volume(r.fillFt3) + ", net " + volume(r.netFt3) + ", cut area " +
+         area(r.cutAreaFt2) + ", fill area " + area(r.fillAreaFt2) + ", common area " + area(r.commonAreaFt2) + ".";
+}
+
 void RememberVolumeResult(AppCommandState& st, const SurfaceVolumeResult& r, const std::string& baseName,
                           const std::string& comparisonName) {
   st.hasLastVolumeResult = true;
   st.lastVolumeResult = r;
   st.lastVolumeBaseName = baseName;
   st.lastVolumeComparisonName = comparisonName;
-  const int p = st.displayLinearPrecision;
-  char buf[512];
-  std::snprintf(buf, sizeof(buf),
-                "Volume report: cut %s, fill %s, net %s, cut area %s ft2, fill area %s ft2, common area %s ft2.",
-                FormatVolumeYd3(r.cutFt3, p).c_str(), FormatVolumeYd3(r.fillFt3, p).c_str(),
-                FormatVolumeYd3(r.netFt3, p).c_str(), FormatLinear(r.cutAreaFt2, p).c_str(),
-                FormatLinear(r.fillAreaFt2, p).c_str(), FormatLinear(r.commonAreaFt2, p).c_str());
-  st.lastVolumeReportText = buf;
+  st.lastVolumeReportText = "Volume report: " + VolumeSummary(st, r);
 }
 
-void AppendVolumeTableItemValue(const SurfaceVolumeResult& r, int p, std::vector<std::string>* cells) {
+void AppendVolumeTableItemValue(const AppCommandState& st, const SurfaceVolumeResult& r, std::vector<std::string>* cells) {
   if (!cells)
     return;
+  const int p = st.displayLinearPrecision, units = st.drawing.drawingInsUnits;
+  const std::string square = std::string(" ") + AreaUnitLabel(units);
   cells->insert(cells->end(),
-                {"Cut", FormatVolumeYd3(r.cutFt3, p), "Fill", FormatVolumeYd3(r.fillFt3, p), "Net",
-                 FormatVolumeYd3(r.netFt3, p), "Cut area", FormatLinear(r.cutAreaFt2, p) + " ft2", "Fill area",
-                 FormatLinear(r.fillAreaFt2, p) + " ft2", "Common area", FormatLinear(r.commonAreaFt2, p) + " ft2"});
+                {"Cut", FormatVolume(r.cutFt3, units, p), "Fill", FormatVolume(r.fillFt3, units, p), "Net",
+                 FormatVolume(r.netFt3, units, p), "Cut area", FormatLinear(r.cutAreaFt2, p) + square, "Fill area",
+                 FormatLinear(r.fillAreaFt2, p) + square, "Common area", FormatLinear(r.commonAreaFt2, p) + square});
 }
 
 } // namespace

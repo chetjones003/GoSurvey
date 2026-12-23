@@ -246,20 +246,6 @@ void BuildSurfaceAnalysisGeometry(const std::vector<double>& vertsXyz, const std
   }
 }
 
-/// How many levels \c ContourLevels would produce, without producing them.
-///
-/// The cap below has to be checked BEFORE the lists are built, not after: a 0.0001 ft interval over a
-/// 33 ft surface is 330,000 doubles materialised and immediately discarded, which took 2.4 s in
-/// testing — a visible stall to reach a decision that is pure arithmetic.
-double ContourLevelCount(double minZ, double maxZ, double interval) {
-  if (!std::isfinite(minZ) || !std::isfinite(maxZ) || !std::isfinite(interval) || interval <= 0.0 ||
-      maxZ < minZ)
-    return 0.0;
-  const double first = std::ceil(minZ / interval);
-  const double last = std::floor(maxZ / interval);
-  return last < first ? 0.0 : last - first + 1.0;
-}
-
 /// What a surface's style says its contours are: the levels, split by component, or the reason there
 /// are none.
 ///
@@ -313,8 +299,10 @@ void SplitContourLevels(double minZ, double maxZ, const SurfaceStyle& style,
 /// the order — or the tolerance in the removal — subtly different.
 SurfaceContourLevels ResolveSurfaceContourLevels(const CadTin& tin, const SurfaceStyle& style) {
   SurfaceContourLevels out;
-  for (size_t v = 2; v < tin.vertsXyz.size(); v += 3) {
-    const double z = static_cast<double>(tin.vertsXyz[v]);
+  for (const std::uint32_t index : tin.indices) {  // not the corners a boundary cut away
+    if (static_cast<size_t>(index) * 3 + 2 >= tin.vertsXyz.size())
+      continue;
+    const double z = tin.vertsXyz[static_cast<size_t>(index) * 3 + 2];
     if (!out.haveRange) {
       out.minZ = out.maxZ = z;
       out.haveRange = true;
