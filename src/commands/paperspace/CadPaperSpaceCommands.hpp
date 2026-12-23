@@ -148,6 +148,9 @@ bool PaperChamferEligibility(const PaperLayout& L, const PaperEntityRef& ref, do
 /// (TASK-101). Declared here for the same reason \c ClosestPointOnPaperEntity below is.
 bool ClosestPointOnEntity(const AppCommandState& st, const SelectedEntity& e, double px, double py,
                           BreakPoint* out);
+/// The part of polyline `index` that BREAK between `p1` and `p2` takes away, arcs sampled, for the live preview.
+[[nodiscard]] std::vector<ray3d::Vec3> BreakRemovedPolylinePath(const AppCommandState& st, int index, const BreakPoint& p1,
+                                                                const BreakPoint& p2);
 /// Paper-space equivalent of \c ClosestPointOnEntity (CadCommands.cpp) — projects (px,py) onto
 /// paper entity \p ref, filling \p out. Declared here (not just in the .cpp) so CadUi.cpp's paper
 /// click block can resolve BREAK's first point the same way it already calls \c PickPaperEntityAt.

@@ -29,7 +29,7 @@ function Walk($p, $s) {                                                         
   if ([math]::Max([math]::Abs($rate * $t0 * $t0 / 2), [math]::Abs($rate * ($t0 + $s) * ($t0 + $s) / 2)) -lt 4) {
     return @((((Handbook $rate ($t0 + $s)) - (Handbook $rate $t0)) * (Turn (-$rate * $t0 * $t0 / 2))), $turn)
   }
-  $n = 400; $h = $s / $n; $sum = [System.Numerics.Complex]::Zero                   # radii nearly alike: Simpson's rule
+  $n = 4000; $h = $s / $n; $sum = [System.Numerics.Complex]::Zero                   # radii nearly alike, or wound up tight: Simpson's rule
   for ($j = 0; $j -le $n; $j++) {
     $u = $j * $h; $w = if ($j -eq 0 -or $j -eq $n) { 1 } elseif ($j % 2) { 4 } else { 2 }
     $sum += (Turn (($k0 + $rate * $u / 2) * $u)) * $w

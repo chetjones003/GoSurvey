@@ -83,22 +83,15 @@ static bool FilletEligibility(const AppCommandState& st, const SelectedEntity& e
       return false;
     const bool closed =
         static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    const int numEdges = closed ? numVerts : (numVerts - 1);
-    int bestSeg = 0;
-    double bestD = -1.0;
-    for (int e2 = 0; e2 < numEdges; ++e2) {
-      const int viA = v0 + e2, viB = v0 + ((e2 + 1) % numVerts);
-      const size_t a3 = static_cast<size_t>(viA), b3 = static_cast<size_t>(viB);
-      double qx = 0.0, qy = 0.0;
-      ClosestPointOnSegment(st.drawing.vertex(a3).x, st.drawing.vertex(a3).y, st.drawing.vertex(b3).x,
-                            static_cast<double>(st.drawing.vertex(b3).y), pickX, pickY, &qx, &qy);
-      const double d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
-      if (bestD < 0.0 || d < bestD) {
-        bestD = d;
-        bestSeg = e2;
-      }
+    const PolyVerts corners = PolylineVertsOf(st, pi);
+    BreakPoint nearest;
+    NearestOnPolyline(corners, closed, pickX, pickY, &nearest);
+    if (corners[static_cast<size_t>(nearest.segIndex)].bulge != 0.0) {
+      log.push_back("FILLET — that part of the polyline is an arc; only its straight parts are supported. "
+                    "Nothing changed.");
+      return false;
     }
-    *outPolySeg = bestSeg;
+    *outPolySeg = nearest.segIndex;
     return true;
   }
   case T::Circle:
@@ -364,21 +357,20 @@ static bool ApplyFilletPolylineCorner(AppCommandState& st, int pi, int edgeA, in
   const int outNeighbourVi = aIsIncoming ? otherBVi : otherAVi;
   const double inTz = zOnSegTo(sharedVi, inNeighbourVi, inTx, inTy);
   const double outTz = zOnSegTo(sharedVi, outNeighbourVi, outTx, outTy);
-  std::vector<PolyVert> newXY;
-  newXY.reserve(static_cast<size_t>(numVerts) + 1);
-  for (int vi = v0; vi < v1; ++vi) {
-    if (vi - v0 == sharedLocal) {
-      if (radiusIsZero) {
-        newXY.push_back({cx, cy, vertZ(sharedVi)});
-      } else {
-        newXY.push_back({inTx, inTy, inTz});
-        newXY.push_back({outTx, outTy, outTz});
-      }
-    } else {
-      double x = 0.0, y = 0.0;
-      readVert(vi, &x, &y);
-      newXY.push_back({x, y, vertZ(vi)});
-    }
+  PolyVerts newXY = PolylineVertsOf(st, pi);
+  PolyVert& out = newXY[static_cast<size_t>(sharedLocal)];  // keeps the segment that leaves the corner
+  if (radiusIsZero) {
+    out.x = cx;
+    out.y = cy;
+  } else {
+    PolyVert in;
+    in.x = inTx;
+    in.y = inTy;
+    in.z = inTz;
+    out.x = outTx;
+    out.y = outTy;
+    out.z = outTz;
+    newXY.insert(newXY.begin() + sharedLocal, in);
   }
 
   PushUndoSnapshot(st, "Fillet");
@@ -1089,22 +1081,15 @@ bool PaperFilletEligibility(const PaperLayout& L, const PaperEntityRef& ref, dou
       return false;
     const bool closed =
         static_cast<size_t>(pi) < L.paperPolyClosed.size() && L.paperPolyClosed[static_cast<size_t>(pi)];
-    const int numEdges = closed ? numVerts : (numVerts - 1);
-    int bestSeg = 0;
-    double bestD = -1.0;
-    for (int e2 = 0; e2 < numEdges; ++e2) {
-      const int viA = v0 + e2, viB = v0 + ((e2 + 1) % numVerts);
-      const size_t a3 = static_cast<size_t>(viA) * 3, b3 = static_cast<size_t>(viB) * 3;
-      double qx = 0.0, qy = 0.0;
-      ClosestPointOnSegment(L.paperPolyVerts[a3], L.paperPolyVerts[a3 + 1], L.paperPolyVerts[b3],
-                            L.paperPolyVerts[b3 + 1], pickX, pickY, &qx, &qy);
-      const double d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
-      if (bestD < 0.0 || d < bestD) {
-        bestD = d;
-        bestSeg = e2;
-      }
+    const PolyVerts corners = PaperPolylineVertsOf(L, pi);
+    BreakPoint nearest;
+    NearestOnPolyline(corners, closed, pickX, pickY, &nearest);
+    if (corners[static_cast<size_t>(nearest.segIndex)].bulge != 0.0) {
+      log.push_back("FILLET — that part of the polyline is an arc; only its straight parts are supported. "
+                    "Nothing changed.");
+      return false;
     }
-    *outPolySeg = bestSeg;
+    *outPolySeg = nearest.segIndex;
     return true;
   }
   case T::Circle:
@@ -1324,21 +1309,18 @@ static bool ApplyFilletPolylineCornerPaper(AppCommandState& st, PaperLayout* L, 
   const double outTx = aIsIncoming ? tBx : tAx, outTy = aIsIncoming ? tBy : tAy;
   const bool radiusIsZero = radius < 1e-4;
 
-  std::vector<std::pair<double, double>> newXY;
-  newXY.reserve(static_cast<size_t>(numVerts) + 1);
-  for (int vi = v0; vi < v1; ++vi) {
-    if (vi - v0 == sharedLocal) {
-      if (radiusIsZero) {
-        newXY.push_back({cx, cy});
-      } else {
-        newXY.push_back({inTx, inTy});
-        newXY.push_back({outTx, outTy});
-      }
-    } else {
-      double x = 0.0, y = 0.0;
-      readVert(vi, &x, &y);
-      newXY.push_back({x, y});
-    }
+  PolyVerts newXY = PaperPolylineVertsOf(*L, pi);
+  PolyVert& out = newXY[static_cast<size_t>(sharedLocal)];  // keeps the segment that leaves the corner
+  if (radiusIsZero) {
+    out.x = cx;
+    out.y = cy;
+  } else {
+    PolyVert in;
+    in.x = inTx;
+    in.y = inTy;
+    out.x = outTx;
+    out.y = outTy;
+    newXY.insert(newXY.begin() + sharedLocal, in);
   }
 
   PushUndoSnapshot(st, "Fillet paper geometry");
@@ -1537,22 +1519,15 @@ static bool ChamferEligibility(const AppCommandState& st, const SelectedEntity& 
       return false;
     const bool closed =
         static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    const int numEdges = closed ? numVerts : (numVerts - 1);
-    int bestSeg = 0;
-    double bestD = -1.0;
-    for (int e2 = 0; e2 < numEdges; ++e2) {
-      const int viA = v0 + e2, viB = v0 + ((e2 + 1) % numVerts);
-      const size_t a3 = static_cast<size_t>(viA), b3 = static_cast<size_t>(viB);
-      double qx = 0.0, qy = 0.0;
-      ClosestPointOnSegment(st.drawing.vertex(a3).x, st.drawing.vertex(a3).y, st.drawing.vertex(b3).x,
-                            static_cast<double>(st.drawing.vertex(b3).y), pickX, pickY, &qx, &qy);
-      const double d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
-      if (bestD < 0.0 || d < bestD) {
-        bestD = d;
-        bestSeg = e2;
-      }
+    const PolyVerts corners = PolylineVertsOf(st, pi);
+    BreakPoint nearest;
+    NearestOnPolyline(corners, closed, pickX, pickY, &nearest);
+    if (corners[static_cast<size_t>(nearest.segIndex)].bulge != 0.0) {
+      log.push_back("CHAMFER — that part of the polyline is an arc; only its straight parts are supported. "
+                    "Nothing changed.");
+      return false;
     }
-    *outPolySeg = bestSeg;
+    *outPolySeg = nearest.segIndex;
     return true;
   }
   case T::Arc:
@@ -1684,21 +1659,20 @@ static bool ApplyChamferPolylineCorner(AppCommandState& st, int pi, int edgeA, i
   const int outNeighbourVi = aIsIncoming ? otherBVi : otherAVi;
   const double inZ = zOnSegTo(sharedVi, inNeighbourVi, inX, inY);
   const double outZ = zOnSegTo(sharedVi, outNeighbourVi, outX, outY);
-  std::vector<PolyVert> newXY;
-  newXY.reserve(static_cast<size_t>(numVerts) + 1);
-  for (int vi = v0; vi < v1; ++vi) {
-    if (vi - v0 == sharedLocal) {
-      if (bothZero) {
-        newXY.push_back({px, py, vertZ(sharedVi)});
-      } else {
-        newXY.push_back({inX, inY, inZ});
-        newXY.push_back({outX, outY, outZ});
-      }
-    } else {
-      double x = 0.0, y = 0.0;
-      readVert(vi, &x, &y);
-      newXY.push_back({x, y, vertZ(vi)});
-    }
+  PolyVerts newXY = PolylineVertsOf(st, pi);
+  PolyVert& out = newXY[static_cast<size_t>(sharedLocal)];  // keeps the segment that leaves the corner
+  if (bothZero) {
+    out.x = px;
+    out.y = py;
+  } else {
+    PolyVert in;
+    in.x = inX;
+    in.y = inY;
+    in.z = inZ;
+    out.x = outX;
+    out.y = outY;
+    out.z = outZ;
+    newXY.insert(newXY.begin() + sharedLocal, in);
   }
 
   PushUndoSnapshot(st, "Chamfer");
@@ -2013,22 +1987,15 @@ bool PaperChamferEligibility(const PaperLayout& L, const PaperEntityRef& ref, do
       return false;
     const bool closed =
         static_cast<size_t>(pi) < L.paperPolyClosed.size() && L.paperPolyClosed[static_cast<size_t>(pi)];
-    const int numEdges = closed ? numVerts : (numVerts - 1);
-    int bestSeg = 0;
-    double bestD = -1.0;
-    for (int e2 = 0; e2 < numEdges; ++e2) {
-      const int viA = v0 + e2, viB = v0 + ((e2 + 1) % numVerts);
-      const size_t a3 = static_cast<size_t>(viA) * 3, b3 = static_cast<size_t>(viB) * 3;
-      double qx = 0.0, qy = 0.0;
-      ClosestPointOnSegment(L.paperPolyVerts[a3], L.paperPolyVerts[a3 + 1], L.paperPolyVerts[b3],
-                            L.paperPolyVerts[b3 + 1], pickX, pickY, &qx, &qy);
-      const double d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
-      if (bestD < 0.0 || d < bestD) {
-        bestD = d;
-        bestSeg = e2;
-      }
+    const PolyVerts corners = PaperPolylineVertsOf(L, pi);
+    BreakPoint nearest;
+    NearestOnPolyline(corners, closed, pickX, pickY, &nearest);
+    if (corners[static_cast<size_t>(nearest.segIndex)].bulge != 0.0) {
+      log.push_back("CHAMFER — that part of the polyline is an arc; only its straight parts are supported. "
+                    "Nothing changed.");
+      return false;
     }
-    *outPolySeg = bestSeg;
+    *outPolySeg = nearest.segIndex;
     return true;
   }
   case T::Arc:
@@ -2125,21 +2092,18 @@ static bool ApplyChamferPolylineCornerPaper(AppCommandState& st, PaperLayout* L,
   const bool bothZero = (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4 && st.chamferDist2 < 1e-4)
                                               : (st.chamferDist1 < 1e-4);
 
-  std::vector<std::pair<double, double>> newXY;
-  newXY.reserve(static_cast<size_t>(numVerts) + 1);
-  for (int vi = v0; vi < v1; ++vi) {
-    if (vi - v0 == sharedLocal) {
-      if (bothZero) {
-        newXY.push_back({px, py});
-      } else {
-        newXY.push_back({inX, inY});
-        newXY.push_back({outX, outY});
-      }
-    } else {
-      double x = 0.0, y = 0.0;
-      readVert(vi, &x, &y);
-      newXY.push_back({x, y});
-    }
+  PolyVerts newXY = PaperPolylineVertsOf(*L, pi);
+  PolyVert& out = newXY[static_cast<size_t>(sharedLocal)];  // keeps the segment that leaves the corner
+  if (bothZero) {
+    out.x = px;
+    out.y = py;
+  } else {
+    PolyVert in;
+    in.x = inX;
+    in.y = inY;
+    out.x = outX;
+    out.y = outY;
+    newXY.insert(newXY.begin() + sharedLocal, in);
   }
 
   PushUndoSnapshot(st, "Chamfer paper geometry");

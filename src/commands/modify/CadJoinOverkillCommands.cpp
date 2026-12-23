@@ -162,13 +162,8 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
     int arcIx = -1;
   };
   std::vector<Edge> edges;
-  double tol = 1e-3;
-  double mnX = 0.;
-  double mxX = 0.;
-  double mnY = 0.;
-  double mxY = 0.;
-  if (ComputeWorldExtents(st, &mnX, &mxX, &mnY, &mxY))
-    tol = std::max(1e-5, 1e-4 * std::max(mxX - mnX, mxY - mnY));
+  // The same reach as PEDIT Join. It must not grow with the drawing: on a two-mile site that moved corners a foot.
+  const double tol = 1e-3;
 
   auto readLine = [&](int idx, double* x0, double* y0, double* z0, double* x1, double* y1, double* z1) -> bool {
     const size_t k = static_cast<size_t>(idx);
@@ -712,13 +707,9 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
     return;
   }
   PushUndoSnapshot(st, "Overkill");
-  // ── tolerance ────────────────────────────────────────────────────────────
-  double tol = 1e-3;
-  {
-    double mnX = 0., mxX = 0., mnY = 0., mxY = 0.;
-    if (ComputeWorldExtents(st, &mnX, &mxX, &mnY, &mxY))
-      tol = std::max(1e-6, 1e-4 * std::max(mxX - mnX, mxY - mnY));
-  }
+  // Two objects closer than this are the same object. It must not grow with the drawing: at a ten-thousandth of the
+  // span, a two-mile site lost every line under a foot and had its slight bends straightened.
+  constexpr double tol = 1e-4;
   const double tolSq = tol * tol;
   int nRemoved = 0;
 
@@ -842,11 +833,13 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
           // (a) Parallel?
           if (std::fabs(uxi * uyj - uyi * uxj) > 0.001) continue;
 
-          // (b) Collinear? — perpendicular distance from j.P0 to line through i
+          // (b) Collinear? — every end of the shorter one within tol of the longer one's line. Checking one end
+          // would straighten a slight bend at a shared corner.
           {
-            const double vx = segs[j].x0 - segs[i].x0;
-            const double vy = segs[j].y0 - segs[i].y0;
-            if (std::fabs(vx * uyi - vy * uxi) > tol) continue;
+            const LSeg &longer = li >= lj ? segs[i] : segs[j], &shorter = li >= lj ? segs[j] : segs[i];
+            const double ux = li >= lj ? uxi : uxj, uy = li >= lj ? uyi : uyj;
+            const auto off = [&](double x, double y) { return std::fabs((x - longer.x0) * uy - (y - longer.y0) * ux); };
+            if (off(shorter.x0, shorter.y0) > tol || off(shorter.x1, shorter.y1) > tol) continue;
           }
 
           // (d) Same elevation profile? Two collinear segments at different heights are different
@@ -1107,55 +1100,39 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
 
       // Collect this polyline's vertices, elevation included (issue 01) - the rebuild below used to
       // write every Z back as 0, flattening any polyline OVERKILL touched.
-      const std::vector<PolyVert> verts = PolylineVertsOf(st, pi);
+      const PolyVerts verts = PolylineVertsOf(st, pi);
 
-      // Remove consecutive duplicate vertices (zero-length steps)
-      std::vector<PolyVert> clean;
+      // Drop every segment that goes nowhere. A vertical step (same plan, new elevation) and a full arc back to the
+      // same spot do go somewhere.
+      const auto goesNowhere = [tol](const PolyVerts& p, size_t k) {
+        return std::hypot(PolySegmentLength(p, k), p[(k + 1) % p.size()].z - p[k].z) < tol;
+      };
+      PolyVerts clean;
       clean.reserve(verts.size());
-      clean.push_back(verts[0]);
-      for (size_t k = 1; k < verts.size(); ++k) {
-        const double dx = verts[k].x - clean.back().x;
-        const double dy = verts[k].y - clean.back().y;
-        if (dx * dx + dy * dy >= tolSq)
-          clean.push_back(verts[k]);
-        else
+      for (size_t k = 0; k < verts.size(); ++k) {
+        PolyVert v = verts[k];
+        // The first corner of a run stays put and takes over the segment that leaves the run.
+        while (k + 1 < verts.size() && goesNowhere(verts, k)) {
+          const PolyVert& next = verts[++k];
+          v.bulge = next.bulge, v.nx = next.nx, v.ny = next.ny, v.nz = next.nz;
           ++nRemoved;
-      }
-      // For closed polylines, also remove zero-length wrap (last vertex ≈ first)
-      if (closed) {
-        while (clean.size() >= 2) {
-          const double dx = clean.back().x - clean.front().x;
-          const double dy = clean.back().y - clean.front().y;
-          if (dx * dx + dy * dy < tolSq) { clean.pop_back(); ++nRemoved; }
-          else break;
         }
+        clean.push_back(v);
+      }
+      while (closed && clean.size() >= 2 && goesNowhere(clean, clean.size() - 1)) {
+        clean.pop_back();
+        ++nRemoved;
       }
 
       if (clean.size() < 2)   { polyToErase.push_back(pi); continue; }
       if (clean.size() == verts.size()) continue; // unchanged
 
-      // Replace the vertex slice [v0*3, v1*3) with cleaned data
-      const int nNew  = static_cast<int>(clean.size());
-      const int delta = nNew - (v1 - v0);
-      st.drawing.eraseVertexRange(static_cast<size_t>(v0), static_cast<size_t>(v1));
-
-      std::vector<double> newV;
-      newV.reserve(static_cast<size_t>(nNew) * 3);
-      for (const auto& p : clean) { newV.push_back(p.x); newV.push_back(p.y); newV.push_back(p.z); }
-      st.drawing.userPolylineVerts.insert(
-          st.drawing.userPolylineVerts.begin() + static_cast<std::ptrdiff_t>(v0) * 3,
-          newV.begin(), newV.end());
-
-      // Adjust all offsets after pi by the vertex delta
-      for (size_t oi = static_cast<size_t>(pi) + 1; oi < st.drawing.userPolylineOffsets.size(); ++oi)
-        st.drawing.userPolylineOffsets[oi] += delta;
+      ReplacePolylineVerts(st, pi, clean);
     }
 
     // polyToErase is in descending order (loop ran high→low, push_back is stable)
     for (int pi : polyToErase)
       ErasePolylineByIndex(st, pi);
-    SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());  // REQ-316 / ADR-047
-    SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());  // REQ-325 / ADR-053
   }
 
   // ── report ────────────────────────────────────────────────────────────────

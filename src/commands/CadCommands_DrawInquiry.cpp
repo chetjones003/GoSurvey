@@ -3,6 +3,7 @@
 #include "CadCommands.hpp"
 #include "CadCommandsInternal.hpp"
 #include "engine/StepEngine.hpp"
+#include "modify/CadPolylineSpan.hpp"
 
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
@@ -69,202 +70,120 @@ void CommitCadPointToActiveSpace(AppCommandState& st, const CadPoint& p) {
   st.drawing.cadPointAttrs.push_back(MakeNewEntityAttrs(st));
 }
 
+/// A picked line, polyline or circle as exact segments, arcs included.
 struct PathSample {
-  std::vector<spline::Vec3> pts;
+  PolyVerts corners;
   bool closed = false;
 };
 
-void AppendBulgeSegment(PathSample* out, const spline::Vec3& a, const spline::Vec3& b, double bulge) {
-  assert(out != nullptr);
-  const BulgeArcSpan span = BulgeArc(a.x, a.y, b.x, b.y, bulge);
-  if (!span.valid) {
-    out->pts.push_back(b);
-    return;
-  }
-  constexpr int kSeg = 16;
-  for (int i = 1; i <= kSeg; ++i) {
-    const double ang = span.startAngle + span.sweep * static_cast<double>(i) / static_cast<double>(kSeg);
-    out->pts.push_back({span.cx + span.radius * std::cos(ang), span.cy + span.radius * std::sin(ang), a.z});
-  }
+/// Length of one segment; an arc between two elevations climbs evenly.
+[[nodiscard]] double SegmentLength3d(const PathSample& path, size_t i) {
+  return std::hypot(PolySegmentLength(path.corners, i), path.corners[(i + 1) % path.corners.size()].z - path.corners[i].z);
 }
 
 [[nodiscard]] double PathLength(const PathSample& path) {
-  if (path.pts.size() < 2)
-    return 0.0;
   double total = 0.0;
-  const size_t n = path.pts.size();
-  const size_t segs = path.closed ? n : n - 1;
-  for (size_t i = 0; i < segs; ++i) {
-    const spline::Vec3& a = path.pts[i];
-    const spline::Vec3& b = path.pts[(i + 1) % n];
-    total += std::hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-  }
+  for (size_t i = 0; i < PolySegmentCount(path.corners, path.closed); ++i)
+    total += SegmentLength3d(path, i);
   return total;
 }
 
 bool PointAtLength(const PathSample& path, double dist, spline::Vec3* out) {
   assert(out != nullptr);
-  if (path.pts.size() < 2)
-    return false;
+  const size_t count = PolySegmentCount(path.corners, path.closed);
   const double len = PathLength(path);
   if (!(len > 1e-12) || dist < -1e-12 || dist > len + 1e-9)
     return false;
   double remain = std::max(0.0, dist);
-  const size_t n = path.pts.size();
-  const size_t segs = path.closed ? n : n - 1;
-  for (size_t i = 0; i < segs; ++i) {
-    const spline::Vec3& a = path.pts[i];
-    const spline::Vec3& b = path.pts[(i + 1) % n];
-    const double seg = std::hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-    if (remain <= seg + 1e-12) {
-      const double t = seg > 1e-12 ? remain / seg : 0.0;
-      out->x = a.x + t * (b.x - a.x);
-      out->y = a.y + t * (b.y - a.y);
-      out->z = a.z + t * (b.z - a.z);
+  for (size_t i = 0; i < count; ++i) {
+    const PolyVert &a = path.corners[i], &b = path.corners[(i + 1) % path.corners.size()];
+    const double seg = SegmentLength3d(path, i);
+    if (remain <= seg || i + 1 == count) {
+      const double t = seg > 0.0 ? std::min(1.0, remain / seg) : 0.0;
+      const BulgePoint p = PointOnBulgeSegment(a.x, a.y, b.x, b.y, a.bulge, t);
+      *out = {p.x, p.y, a.z + t * (b.z - a.z)};
       return true;
     }
     remain -= seg;
   }
-  *out = path.pts.back();
-  return true;
+  return false;
 }
 
-void FillPolyPath(const std::vector<double>& verts, const std::vector<double>& bulge, int v0, int v1, bool closed,
-                  PathSample* out) {
-  assert(out != nullptr);
-  out->pts.clear();
-  out->closed = closed;
-  if (v1 - v0 < 2)
-    return;
-  const size_t a0 = static_cast<size_t>(v0) * 3;
-  out->pts.push_back({verts[a0], verts[a0 + 1], verts[a0 + 2]});
-  const int nVert = v1 - v0;
-  const int nSeg = closed ? nVert : nVert - 1;
-  for (int s = 0; s < nSeg; ++s) {
-    const int ia = v0 + s;
-    const int ib = v0 + ((s + 1) % nVert);
-    const size_t a = static_cast<size_t>(ia) * 3;
-    const size_t b = static_cast<size_t>(ib) * 3;
-    const spline::Vec3 pa{verts[a], verts[a + 1], verts[a + 2]};
-    const spline::Vec3 pb{verts[b], verts[b + 1], verts[b + 2]};
-    const double bg = static_cast<size_t>(ia) < bulge.size() ? bulge[static_cast<size_t>(ia)] : 0.0;
-    AppendBulgeSegment(out, pa, pb, bg);
-  }
-}
-
-void FillPolyPathF(const std::vector<double>& verts, const std::vector<double>& bulge, int v0, int v1, bool closed,
-                   PathSample* out) {
-  std::vector<double> d(verts.begin(), verts.end());
-  FillPolyPath(d, bulge, v0, v1, closed, out);
-}
-
-void ReverseOpenPathIfPickNearerEnd(PathSample* path, double pickX, double pickY) {
+/// An open path is measured from the end nearest the pick.
+void StartNearPick(PathSample* path, double pickX, double pickY) {
   assert(path != nullptr);
   assert(std::isfinite(pickX) && std::isfinite(pickY));
-  if (path->closed || path->pts.size() < 2)
+  if (path->closed || path->corners.size() < 2)
     return;
-  const spline::Vec3& a = path->pts.front();
-  const spline::Vec3& b = path->pts.back();
-  const double da = (a.x - pickX) * (a.x - pickX) + (a.y - pickY) * (a.y - pickY);
-  const double db = (b.x - pickX) * (b.x - pickX) + (b.y - pickY) * (b.y - pickY);
-  if (db < da)
-    std::reverse(path->pts.begin(), path->pts.end());
+  const PolyVert &a = path->corners.front(), &b = path->corners.back();
+  if (std::hypot(b.x - pickX, b.y - pickY) < std::hypot(a.x - pickX, a.y - pickY))
+    path->corners = ReversedPolyline(path->corners, false);
 }
 
-void FillLinePath(const spline::Vec3& a, const spline::Vec3& b, double pickX, double pickY, PathSample* out) {
-  assert(out != nullptr);
-  assert(std::isfinite(pickX) && std::isfinite(pickY));
-  const double da = (a.x - pickX) * (a.x - pickX) + (a.y - pickY) * (a.y - pickY);
-  const double db = (b.x - pickX) * (b.x - pickX) + (b.y - pickY) * (b.y - pickY);
-  out->closed = false;
-  out->pts = (da <= db) ? std::vector<spline::Vec3>{a, b} : std::vector<spline::Vec3>{b, a};
-}
-
+/// A circle is two half-circle arcs, measured counter-clockwise from the pick's direction.
 void FillCirclePath(double cx, double cy, double cz, double r, double pickX, double pickY, PathSample* out) {
   assert(out != nullptr);
   assert(std::isfinite(cx) && std::isfinite(cy) && std::isfinite(r));
-  out->pts.clear();
+  out->corners.clear();
   out->closed = true;
   if (!(r > 1e-12))
     return;
   const double start = std::atan2(pickY - cy, pickX - cx);
-  constexpr int kSeg = 64;
-  for (int i = 0; i <= kSeg; ++i) {
-    const double a = start + kTwoPi * static_cast<double>(i) / static_cast<double>(kSeg);
-    out->pts.push_back({cx + r * std::cos(a), cy + r * std::sin(a), cz});
-  }
+  const double dx = r * std::cos(start), dy = r * std::sin(start);
+  out->corners = {{cx + dx, cy + dy, cz, 1.0}, {cx - dx, cy - dy, cz, 1.0}};
 }
 
 bool ModelPathFromEntity(const AppCommandState& st, const SelectedEntity& e, double pickX, double pickY,
                          PathSample* out) {
   assert(out != nullptr);
-  out->pts.clear();
-  out->closed = false;
+  *out = {};
   using T = SelectedEntity::Type;
   if (e.type == T::LineSeg) {
     const size_t li = static_cast<size_t>(e.index);
     if (li >= st.drawing.lineCount())
       return false;
     const CadLineRecord ln = st.drawing.line(li);
-    FillLinePath({ln.x0, ln.y0, ln.z0}, {ln.x1, ln.y1, ln.z1}, pickX, pickY, out);
-    return true;
-  }
-  if (e.type == T::Polyline) {
+    out->corners = {{ln.x0, ln.y0, ln.z0}, {ln.x1, ln.y1, ln.z1}};
+  } else if (e.type == T::Polyline) {
     if (e.index < 0 || static_cast<size_t>(e.index) + 1 >= st.drawing.userPolylineOffsets.size())
       return false;
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(e.index)];
-    const int v1 = st.drawing.userPolylineOffsets[static_cast<size_t>(e.index) + 1];
-    const bool closed = static_cast<size_t>(e.index) < st.drawing.userPolylineClosed.size() &&
-                        st.drawing.userPolylineClosed[static_cast<size_t>(e.index)] != 0;
-    FillPolyPath(st.drawing.userPolylineVerts, st.drawing.userPolylineVertsBulge, v0, v1, closed, out);
-    ReverseOpenPathIfPickNearerEnd(out, pickX, pickY);
-    return out->pts.size() >= 2;
-  }
-  if (e.type == T::Circle) {
+    out->corners = PolylineVertsOf(st, e.index);
+    out->closed = static_cast<size_t>(e.index) < st.drawing.userPolylineClosed.size() &&
+                  st.drawing.userPolylineClosed[static_cast<size_t>(e.index)] != 0;
+  } else if (e.type == T::Circle) {
     const size_t ci = static_cast<size_t>(e.index);
     if (ci >= st.drawing.circleCount())
       return false;
     const CadCircleRecord c = st.drawing.circle(ci);
     FillCirclePath(c.cx, c.cy, c.cz, c.r, pickX, pickY, out);
-    return !out->pts.empty();
   }
-  return false;
+  StartNearPick(out, pickX, pickY);
+  return out->corners.size() >= 2;
 }
 
 bool PaperPathFromRef(const PaperLayout& L, const PaperEntityRef& r, double pickX, double pickY, PathSample* out) {
   assert(out != nullptr);
-  out->pts.clear();
-  out->closed = false;
+  *out = {};
   if (r.type == PaperEntityRef::Type::Line) {
     const size_t k = static_cast<size_t>(r.index) * 6;
     if (k + 5 >= L.paperLines.size())
       return false;
-    FillLinePath({L.paperLines[k], L.paperLines[k + 1], L.paperLines[k + 2]},
-                 {L.paperLines[k + 3], L.paperLines[k + 4], L.paperLines[k + 5]}, pickX, pickY, out);
-    return true;
-  }
-  if (r.type == PaperEntityRef::Type::Polyline) {
+    out->corners = {{L.paperLines[k], L.paperLines[k + 1], L.paperLines[k + 2]},
+                    {L.paperLines[k + 3], L.paperLines[k + 4], L.paperLines[k + 5]}};
+  } else if (r.type == PaperEntityRef::Type::Polyline) {
     if (r.index < 0 || static_cast<size_t>(r.index) + 1 >= L.paperPolyOffsets.size())
       return false;
-    const int v0 = L.paperPolyOffsets[static_cast<size_t>(r.index)];
-    const int v1 = L.paperPolyOffsets[static_cast<size_t>(r.index) + 1];
-    const bool closed = static_cast<size_t>(r.index) < L.paperPolyClosed.size() &&
-                        L.paperPolyClosed[static_cast<size_t>(r.index)] != 0;
-    FillPolyPathF(L.paperPolyVerts, L.paperPolyVertsBulge, v0, v1, closed, out);
-    ReverseOpenPathIfPickNearerEnd(out, pickX, pickY);
-    return out->pts.size() >= 2;
-  }
-  if (r.type == PaperEntityRef::Type::Circle) {
+    out->corners = PaperPolylineVertsOf(L, r.index);
+    out->closed = static_cast<size_t>(r.index) < L.paperPolyClosed.size() &&
+                  L.paperPolyClosed[static_cast<size_t>(r.index)] != 0;
+  } else if (r.type == PaperEntityRef::Type::Circle) {
     const size_t k = static_cast<size_t>(r.index) * 3;
     if (k + 2 >= L.paperCircles.size())
       return false;
-    const double cx = L.paperCircles[k];
-    const double cy = L.paperCircles[k + 1];
-    const double rcirc = L.paperCircles[k + 2];
-    FillCirclePath(cx, cy, 0.0, rcirc, pickX, pickY, out);
-    return !out->pts.empty();
+    FillCirclePath(L.paperCircles[k], L.paperCircles[k + 1], 0.0, L.paperCircles[k + 2], pickX, pickY, out);
   }
-  return false;
+  StartNearPick(out, pickX, pickY);
+  return out->corners.size() >= 2;
 }
 
 void PlacePointsAlong(AppCommandState& st, const PathSample& path, const std::vector<double>& stations,
@@ -287,30 +206,20 @@ void PlacePointsAlong(AppCommandState& st, const PathSample& path, const std::ve
   log.push_back(std::string(verb) + " — placed " + std::to_string(placed) + " point(s).");
 }
 
-[[nodiscard]] double ShoelaceArea(const std::vector<spline::Vec3>& pts) {
-  if (pts.size() < 3)
-    return 0.0;
-  // Measured from the first corner, so large coordinates do not swamp a small area.
-  const spline::Vec3 o = pts.front();
-  double a = 0.0;
-  const size_t n = pts.size();
-  for (size_t i = 0; i < n; ++i) {
-    const spline::Vec3& p = pts[i];
-    const spline::Vec3& q = pts[(i + 1) % n];
-    a += (p.x - o.x) * (q.y - o.y) - (q.x - o.x) * (p.y - o.y);
+/// Plan area and perimeter of a closed shape. False when it encloses nothing: fewer than three corners and no arc.
+bool PlanAreaOf(const PolyVerts& corners, double* area, double* peri) {
+  std::vector<double> xyz, bulge;
+  bool curved = false;
+  for (const PolyVert& c : corners) {
+    xyz.insert(xyz.end(), {c.x, c.y, c.z});
+    bulge.push_back(c.bulge);
+    curved = curved || c.bulge != 0.0;
   }
-  return std::fabs(a) * 0.5;
-}
-
-[[nodiscard]] double Perimeter(const std::vector<spline::Vec3>& pts, bool closed) {
-  if (pts.size() < 2)
-    return 0.0;
-  double t = 0.0;
-  for (size_t i = 1; i < pts.size(); ++i)
-    t += std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-  if (closed && pts.size() >= 3)
-    t += std::hypot(pts.front().x - pts.back().x, pts.front().y - pts.back().y);
-  return t;
+  if (corners.size() < 2 || (corners.size() < 3 && !curved))
+    return false;
+  *area = std::fabs(SignedPlanArea(xyz.data(), corners.size(), bulge.data(), bulge.size()));
+  *peri = PolyPlanLength(corners, true);
+  return true;
 }
 
 void ReportArea(AppCommandState& st, double area, double peri, std::vector<std::string>& log) {
@@ -702,46 +611,45 @@ void PeditCloseOpen(AppCommandState& st, bool close, std::vector<std::string>& l
   log.push_back(close ? "PEDIT — closed." : "PEDIT — opened.");
 }
 
-void ReverseBulgeRange(std::vector<double>& bulge, int v0, int v1) {
-  if (bulge.empty() || v1 <= v0)
-    return;
-  if (static_cast<size_t>(v1) > bulge.size())
-    return;
-  std::reverse(bulge.begin() + v0, bulge.begin() + v1);
-  for (int i = v0; i < v1; ++i)
-    bulge[static_cast<size_t>(i)] = -bulge[static_cast<size_t>(i)];
-}
-
-void PeditReverse(AppCommandState& st, std::vector<std::string>& log) {
+/// Rewrites the polyline being edited: \p edit changes its corners in place.
+template <typename Edit>
+void PeditRewrite(AppCommandState& st, const char* undo, Edit&& edit) {
   const auto* ps = st.sessionAs<stepengine::PeditSession>();
   if (!ps || !PeditHasPoly(st))
     return;
-  PushUndoSnapshot(st, "PEDIT Reverse");
-  auto reverseRange = [](auto& verts, int v0, int v1) {
-    const int n = v1 - v0;
-    for (int i = 0; i < n / 2; ++i) {
-      const size_t a = static_cast<size_t>(v0 + i) * 3;
-      const size_t b = static_cast<size_t>(v1 - 1 - i) * 3;
-      std::swap(verts[a], verts[b]);
-      std::swap(verts[a + 1], verts[b + 1]);
-      std::swap(verts[a + 2], verts[b + 2]);
-    }
-  };
+  PushUndoSnapshot(st, undo);
+  const size_t i = static_cast<size_t>(ps->index);
   if (ps->paper) {
     PaperLayout* L = ActivePaperGeometryTarget(st);
     if (!L)
       return;
-    const int v0 = L->paperPolyOffsets[static_cast<size_t>(ps->index)];
-    const int v1 = L->paperPolyOffsets[static_cast<size_t>(ps->index) + 1];
-    reverseRange(L->paperPolyVerts, v0, v1);
-    ReverseBulgeRange(L->paperPolyVertsBulge, v0, v1);
+    PolyVerts corners = PaperPolylineVertsOf(*L, ps->index);
+    edit(corners, i < L->paperPolyClosed.size() && L->paperPolyClosed[i] != 0);
+    ReplacePaperPolylineVerts(L, ps->index, corners);
   } else {
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(ps->index)];
-    const int v1 = st.drawing.userPolylineOffsets[static_cast<size_t>(ps->index) + 1];
-    reverseRange(st.drawing.userPolylineVerts, v0, v1);
-    ReverseBulgeRange(st.drawing.userPolylineVertsBulge, v0, v1);
+    PolyVerts corners = PolylineVertsOf(st, ps->index);
+    edit(corners, i < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[i] != 0);
+    ReplacePolylineVerts(st, ps->index, corners);
   }
   BumpCadGpuCache(st);
+}
+
+/// Puts a corner part way along segment \p at; an arc stays the same arc in two pieces.
+void SplitSegment(PolyVerts* corners, size_t at, double part) {
+  PolyVert& a = (*corners)[at];
+  const PolyVert& b = (*corners)[(at + 1) % corners->size()];
+  const BulgePoint q = PointOnBulgeSegment(a.x, a.y, b.x, b.y, a.bulge, part);
+  PolyVert mid = a;
+  mid.x = q.x, mid.y = q.y, mid.z = a.z + (b.z - a.z) * part;
+  mid.bulge = BulgePart(a.bulge, 1.0 - part);
+  a.bulge = BulgePart(a.bulge, part);
+  corners->insert(corners->begin() + static_cast<std::ptrdiff_t>(at) + 1, mid);
+}
+
+void PeditReverse(AppCommandState& st, std::vector<std::string>& log) {
+  if (!PeditHasPoly(st))
+    return;
+  PeditRewrite(st, "PEDIT Reverse", [](PolyVerts& corners, bool closed) { corners = ReversedPolyline(corners, closed); });
   log.push_back("PEDIT — reversed.");
 }
 
@@ -785,46 +693,12 @@ void PeditFit(AppCommandState& st, std::vector<std::string>& log) {
 }
 
 void PeditSplineDensify(AppCommandState& st, std::vector<std::string>& log) {
-  const auto* ps = st.sessionAs<stepengine::PeditSession>();
-  if (!ps || !PeditHasPoly(st))
+  if (!PeditHasPoly(st))
     return;
-  PushUndoSnapshot(st, "PEDIT Spline");
-  auto densify = [](auto& verts, auto& offsets, auto& bulge, int pi) {
-    const int v0 = offsets[static_cast<size_t>(pi)];
-    const int v1 = offsets[static_cast<size_t>(pi) + 1];
-    std::vector<typename std::decay<decltype(verts[0])>::type> neu;
-    for (int vi = v0; vi < v1; ++vi) {
-      const size_t a = static_cast<size_t>(vi) * 3;
-      neu.push_back(verts[a]);
-      neu.push_back(verts[a + 1]);
-      neu.push_back(verts[a + 2]);
-      if (vi + 1 < v1) {
-        const size_t b = static_cast<size_t>(vi + 1) * 3;
-        neu.push_back((verts[a] + verts[b]) * 0.5);
-        neu.push_back((verts[a + 1] + verts[b + 1]) * 0.5);
-        neu.push_back((verts[a + 2] + verts[b + 2]) * 0.5);
-      }
-    }
-    const int oldN = v1 - v0;
-    const int newN = static_cast<int>(neu.size() / 3);
-    verts.erase(verts.begin() + static_cast<std::ptrdiff_t>(v0) * 3,
-                verts.begin() + static_cast<std::ptrdiff_t>(v1) * 3);
-    verts.insert(verts.begin() + static_cast<std::ptrdiff_t>(v0) * 3, neu.begin(), neu.end());
-    const int delta = newN - oldN;
-    for (size_t i = static_cast<size_t>(pi) + 1; i < offsets.size(); ++i)
-      offsets[i] += delta;
-    SyncPolylineBulge(bulge, verts.size());
-  };
-  if (ps->paper) {
-    PaperLayout* L = ActivePaperGeometryTarget(st);
-    if (!L)
-      return;
-    densify(L->paperPolyVerts, L->paperPolyOffsets, L->paperPolyVertsBulge, ps->index);
-  } else {
-    densify(st.drawing.userPolylineVerts, st.drawing.userPolylineOffsets, st.drawing.userPolylineVertsBulge, ps->index);
-    SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());
-  }
-  BumpCadGpuCache(st);
+  PeditRewrite(st, "PEDIT Spline", [](PolyVerts& corners, bool) {
+    for (size_t i = corners.size() - 1; i-- > 0;)
+      SplitSegment(&corners, i, 0.5);
+  });
   log.push_back("PEDIT — spline densified.");
 }
 
@@ -877,30 +751,23 @@ void PeditInsertVertex(AppCommandState& st, double x, double y, std::vector<std:
   auto* ps = st.sessionAs<stepengine::PeditSession>();
   if (!ps || !PeditHasPoly(st))
     return;
-  PushUndoSnapshot(st, "PEDIT insert");
-  const int n = PeditVertexCount(st);
-  const int vi = std::clamp(ps->vertex, 0, std::max(0, n - 1));
-  auto insertAt = [&](auto& verts, auto& offsets, auto& bulge, double z) {
-    const int v0 = offsets[static_cast<size_t>(ps->index)];
-    const size_t at = static_cast<size_t>(v0 + vi + 1) * 3;
-    verts.insert(verts.begin() + static_cast<std::ptrdiff_t>(at),
-                 {static_cast<typename std::decay<decltype(verts[0])>::type>(x),
-                  static_cast<typename std::decay<decltype(verts[0])>::type>(y),
-                  static_cast<typename std::decay<decltype(verts[0])>::type>(z)});
-    for (size_t i = static_cast<size_t>(ps->index) + 1; i < offsets.size(); ++i)
-      offsets[i] += 1;
-    SyncPolylineBulge(bulge, verts.size());
-  };
-  if (ps->paper) {
-    PaperLayout* L = ActivePaperGeometryTarget(st);
-    if (!L)
-      return;
-    insertAt(L->paperPolyVerts, L->paperPolyOffsets, L->paperPolyVertsBulge, 0.0);
-  } else {
-    insertAt(st.drawing.userPolylineVerts, st.drawing.userPolylineOffsets, st.drawing.userPolylineVertsBulge, CadCommitElevation(st));
-    SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());
-  }
-  BumpCadGpuCache(st);
+  const int vi = std::clamp(ps->vertex, 0, std::max(0, PeditVertexCount(st) - 1));
+  const double z = ps->paper ? 0.0 : CadCommitElevation(st);
+  PeditRewrite(st, "PEDIT insert", [&](PolyVerts& corners, bool closed) {
+    const size_t at = static_cast<size_t>(vi);
+    if (at < PolySegmentCount(corners, closed) && corners[at].bulge != 0.0) {
+      const PolyVert &a = corners[at], &b = corners[(at + 1) % corners.size()];
+      const BulgePoint q = ClosestPointOnBulgeSegment(a.x, a.y, b.x, b.y, a.bulge, x, y);
+      if (std::hypot(q.x - x, q.y - y) < kJoinTol) {  // a point on the arc splits it
+        SplitSegment(&corners, at, q.fraction);
+        corners[at + 1].x = x, corners[at + 1].y = y, corners[at + 1].z = z;
+        return;
+      }
+    }
+    PolyVert v;
+    v.x = x, v.y = y, v.z = z;
+    corners.insert(corners.begin() + vi + 1, v);
+  });
   ps->vertex = vi + 1;
   ps->phase = stepengine::PeditPhase::WaitVertex;
   log.push_back("PEDIT — vertex inserted. Next / Previous / Insert / Move / eXit:");
@@ -951,79 +818,26 @@ void ErasePaperPoly(PaperLayout& L, int pi) {
     L.paperPolyAttrs.erase(L.paperPolyAttrs.begin() + pi);
 }
 
-bool JoinVertexLists(std::vector<spline::Vec3>* keep, std::vector<double>* keepBulge, const std::vector<spline::Vec3>& other,
-                     const std::vector<double>& otherBulge) {
-  assert(keep != nullptr && keepBulge != nullptr);
+bool JoinVertexLists(PolyVerts* keep, PolyVerts other) {
+  assert(keep != nullptr);
   if (keep->size() < 2 || other.size() < 2)
     return false;
-  const auto d2 = [](const spline::Vec3& a, const spline::Vec3& b) {
-    return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
-  };
-  const double t2 = kJoinTol * kJoinTol;
-  const double dLfOf = d2(keep->back(), other.front());
-  const double dLfOl = d2(keep->back(), other.back());
-  const double dFfOl = d2(keep->front(), other.back());
-  const double dFfOf = d2(keep->front(), other.front());
-  double best = dLfOf;
-  int mode = 0;
-  if (dLfOl < best) {
-    best = dLfOl;
-    mode = 1;
-  }
-  if (dFfOl < best) {
-    best = dFfOl;
-    mode = 2;
-  }
-  if (dFfOf < best) {
-    best = dFfOf;
-    mode = 3;
-  }
-  if (best > t2)
+  const auto apart = [](const PolyVert& a, const PolyVert& b) { return std::hypot(a.x - b.x, a.y - b.y); };
+  const double gaps[4] = {apart(keep->back(), other.front()), apart(keep->back(), other.back()),
+                          apart(keep->front(), other.back()), apart(keep->front(), other.front())};
+  const int mode = static_cast<int>(std::min_element(gaps, gaps + 4) - gaps);
+  if (gaps[mode] > kJoinTol)
     return false;
-  std::vector<spline::Vec3> o = other;
-  std::vector<double> ob = otherBulge;
-  ob.resize(o.size(), 0.0);
-  if (mode == 1 || mode == 2) {
-    std::reverse(o.begin(), o.end());
-    std::reverse(ob.begin(), ob.end());
-    for (double& b : ob)
-      b = -b;
-  }
-  if (mode == 2 || mode == 3) {
-    std::reverse(keep->begin(), keep->end());
-    std::reverse(keepBulge->begin(), keepBulge->end());
-    for (double& b : *keepBulge)
-      b = -b;
-  }
-  keepBulge->resize(keep->size(), 0.0);
-  for (size_t i = 1; i < o.size(); ++i) {
-    keep->push_back(o[i]);
-    keepBulge->push_back(i < ob.size() ? ob[i] : 0.0);
-  }
+  if (mode == 1 || mode == 2)
+    other = ReversedPolyline(other, false);
+  if (mode == 2 || mode == 3)
+    *keep = ReversedPolyline(*keep, false);
+  // The shared corner keeps its place and takes over the other polyline's first segment.
+  PolyVert shared = other.front();
+  shared.x = keep->back().x, shared.y = keep->back().y, shared.z = keep->back().z;
+  keep->back() = shared;
+  keep->insert(keep->end(), other.begin() + 1, other.end());
   return true;
-}
-
-template <typename VT>
-void ReplacePolyRange(std::vector<VT>& verts, std::vector<double>& bulge, std::vector<int>& offsets, int keep,
-                      const std::vector<spline::Vec3>& keepPts, const std::vector<double>& keepBg) {
-  assert(keep >= 0 && static_cast<size_t>(keep) + 1 < offsets.size());
-  const int v0 = offsets[static_cast<size_t>(keep)];
-  const int v1 = offsets[static_cast<size_t>(keep) + 1];
-  verts.erase(verts.begin() + static_cast<std::ptrdiff_t>(v0) * 3,
-              verts.begin() + static_cast<std::ptrdiff_t>(v1) * 3);
-  if (bulge.size() >= static_cast<size_t>(v1))
-    bulge.erase(bulge.begin() + v0, bulge.begin() + v1);
-  std::vector<VT> flat;
-  for (const spline::Vec3& p : keepPts) {
-    flat.push_back(static_cast<VT>(p.x));
-    flat.push_back(static_cast<VT>(p.y));
-    flat.push_back(static_cast<VT>(p.z));
-  }
-  verts.insert(verts.begin() + static_cast<std::ptrdiff_t>(v0) * 3, flat.begin(), flat.end());
-  bulge.insert(bulge.begin() + v0, keepBg.begin(), keepBg.end());
-  const int delta = static_cast<int>(keepPts.size()) - (v1 - v0);
-  for (size_t i = static_cast<size_t>(keep) + 1; i < offsets.size(); ++i)
-    offsets[i] += delta;
 }
 
 void PeditJoinIndex(AppCommandState& st, int other, std::vector<std::string>& log) {
@@ -1032,69 +846,32 @@ void PeditJoinIndex(AppCommandState& st, int other, std::vector<std::string>& lo
     log.push_back("PEDIT — pick a different touching polyline.");
     return;
   }
-  std::vector<spline::Vec3> keepPts;
-  std::vector<double> keepBg;
-  std::vector<spline::Vec3> otherPts;
-  std::vector<double> otherBg;
-  auto load = [](const auto& verts, const auto& bulge, int v0, int v1, std::vector<spline::Vec3>* pts,
-                 std::vector<double>* bg) {
-    pts->clear();
-    bg->clear();
-    for (int vi = v0; vi < v1; ++vi) {
-      const size_t b = static_cast<size_t>(vi) * 3;
-      pts->push_back({static_cast<double>(verts[b]), static_cast<double>(verts[b + 1]), static_cast<double>(verts[b + 2])});
-      bg->push_back(static_cast<size_t>(vi) < bulge.size() ? static_cast<double>(bulge[static_cast<size_t>(vi)]) : 0.0);
-    }
-  };
-  if (ps->paper) {
-    PaperLayout* L = ActivePaperGeometryTarget(st);
-    if (!L || other < 0 || static_cast<size_t>(other) + 1 >= L->paperPolyOffsets.size())
-      return;
-    if (L->paperPolyClosed[static_cast<size_t>(ps->index)] || L->paperPolyClosed[static_cast<size_t>(other)]) {
-      log.push_back("PEDIT — cannot join a closed polyline.");
-      return;
-    }
-    load(L->paperPolyVerts, L->paperPolyVertsBulge, L->paperPolyOffsets[static_cast<size_t>(ps->index)],
-         L->paperPolyOffsets[static_cast<size_t>(ps->index) + 1], &keepPts, &keepBg);
-    load(L->paperPolyVerts, L->paperPolyVertsBulge, L->paperPolyOffsets[static_cast<size_t>(other)],
-         L->paperPolyOffsets[static_cast<size_t>(other) + 1], &otherPts, &otherBg);
-    if (!JoinVertexLists(&keepPts, &keepBg, otherPts, otherBg)) {
-      log.push_back("PEDIT — objects do not touch.");
-      return;
-    }
-    PushUndoSnapshot(st, "PEDIT Join");
-    const int keep = ps->index;
-    ReplacePolyRange(L->paperPolyVerts, L->paperPolyVertsBulge, L->paperPolyOffsets, keep, keepPts, keepBg);
-    int keepAfter = keep;
-    ErasePaperPoly(*L, other);
-    if (other < keepAfter)
-      --keepAfter;
-    ps->index = keepAfter;
-  } else {
-    if (other < 0 || static_cast<size_t>(other) + 1 >= st.drawing.userPolylineOffsets.size())
-      return;
-    if (st.drawing.userPolylineClosed[static_cast<size_t>(ps->index)] || st.drawing.userPolylineClosed[static_cast<size_t>(other)]) {
-      log.push_back("PEDIT — cannot join a closed polyline.");
-      return;
-    }
-    load(st.drawing.userPolylineVerts, st.drawing.userPolylineVertsBulge, st.drawing.userPolylineOffsets[static_cast<size_t>(ps->index)],
-         st.drawing.userPolylineOffsets[static_cast<size_t>(ps->index) + 1], &keepPts, &keepBg);
-    load(st.drawing.userPolylineVerts, st.drawing.userPolylineVertsBulge, st.drawing.userPolylineOffsets[static_cast<size_t>(other)],
-         st.drawing.userPolylineOffsets[static_cast<size_t>(other) + 1], &otherPts, &otherBg);
-    if (!JoinVertexLists(&keepPts, &keepBg, otherPts, otherBg)) {
-      log.push_back("PEDIT — objects do not touch.");
-      return;
-    }
-    PushUndoSnapshot(st, "PEDIT Join");
-    const int keep = ps->index;
-    ReplacePolyRange(st.drawing.userPolylineVerts, st.drawing.userPolylineVertsBulge, st.drawing.userPolylineOffsets, keep, keepPts, keepBg);
-    int keepAfter = keep;
-    EraseModelPolyline(st, other);
-    if (other < keepAfter)
-      --keepAfter;
-    ps->index = keepAfter;
-    SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());
+  PaperLayout* L = ps->paper ? ActivePaperGeometryTarget(st) : nullptr;
+  if (ps->paper && !L)
+    return;
+  const std::vector<int>& offsets = L ? L->paperPolyOffsets : st.drawing.userPolylineOffsets;
+  const std::vector<uint8_t>& closed = L ? L->paperPolyClosed : st.drawing.userPolylineClosed;
+  if (other < 0 || static_cast<size_t>(other) + 1 >= offsets.size())
+    return;
+  if (closed[static_cast<size_t>(ps->index)] || closed[static_cast<size_t>(other)]) {
+    log.push_back("PEDIT — cannot join a closed polyline.");
+    return;
   }
+  PolyVerts keep = L ? PaperPolylineVertsOf(*L, ps->index) : PolylineVertsOf(st, ps->index);
+  if (!JoinVertexLists(&keep, L ? PaperPolylineVertsOf(*L, other) : PolylineVertsOf(st, other))) {
+    log.push_back("PEDIT — objects do not touch.");
+    return;
+  }
+  PushUndoSnapshot(st, "PEDIT Join");
+  if (L) {
+    ReplacePaperPolylineVerts(L, ps->index, keep);
+    ErasePaperPoly(*L, other);
+  } else {
+    ReplacePolylineVerts(st, ps->index, keep);
+    EraseModelPolyline(st, other);
+  }
+  if (other < ps->index)
+    --ps->index;
   BumpCadGpuCache(st);
   ps->phase = stepengine::PeditPhase::WaitOption;
   log.push_back("PEDIT — joined. Close/Open/Join/Edit/Fit/Spline/Decurve/Reverse/eXit:");
@@ -1204,11 +981,7 @@ bool AreaFromPicked(const AppCommandState& st, const SelectedEntity& e, double* 
   }
   if (e.type == T::Polyline) {
     PathSample path;
-    if (!ModelPathFromEntity(st, e, 0.0, 0.0, &path) || !path.closed || path.pts.size() < 3)
-      return false;
-    *area = ShoelaceArea(path.pts);
-    *peri = Perimeter(path.pts, true);
-    return true;
+    return ModelPathFromEntity(st, e, 0.0, 0.0, &path) && path.closed && PlanAreaOf(path.corners, area, peri);
   }
   return false;
 }
@@ -1228,11 +1001,7 @@ bool AreaFromPaper(const PaperLayout& L, const PaperEntityRef& r, double* area, 
   }
   if (r.type == PaperEntityRef::Type::Polyline) {
     PathSample path;
-    if (!PaperPathFromRef(L, r, 0.0, 0.0, &path) || !path.closed || path.pts.size() < 3)
-      return false;
-    *area = ShoelaceArea(path.pts);
-    *peri = Perimeter(path.pts, true);
-    return true;
+    return PaperPathFromRef(L, r, 0.0, 0.0, &path) && path.closed && PlanAreaOf(path.corners, area, peri);
   }
   return false;
 }
@@ -1424,8 +1193,11 @@ bool HandleAreaText(const std::string& line, const std::string& opt, AppCommandS
       log.push_back("AREA — canceled (need at least three points).");
       return true;
     }
-    const double area = ShoelaceArea(as->draftPoints);
-    const double peri = Perimeter(as->draftPoints, true);
+    PolyVerts corners;
+    for (const spline::Vec3& p : as->draftPoints)
+      corners.push_back({p.x, p.y, p.z});
+    double area = 0.0, peri = 0.0;
+    PlanAreaOf(corners, &area, &peri);
     ApplyAreaValue(st, area, peri, log);
     return true;
   }

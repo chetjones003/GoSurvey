@@ -248,6 +248,7 @@ struct BreakPoint {
   double param = 0.0;
   double theta = 0.0;
   int segIndex = -1;
+  double fraction = 0.0;  ///< Polyline only: how far along that edge, 0 to 1 of its length.
 };
 
 // PaperEntityRef (selected paper-space entity) is defined in PaperSpace.hpp so header-only selection

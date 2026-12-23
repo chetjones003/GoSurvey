@@ -113,6 +113,7 @@ def paths(rng):
         (3403776, 5000000, 6480000, [(0, 403000, 0, 0, True)]),
         (3403776, 5000000, 0, [(1, 5000000, 100000000, 100000000, True), (0, 403000, 0, 0, True)]),
         (600000000, 200000000, 1234567, [(1, 314159, 60000, 60000, True)]),  # 300 degrees
+        (5000000, 5000000, 2000000, [(0, 100000, 0, 0, True), (2, 1500000, 0, 50000, True)]),  # winds 2.4 times round
     ):
         made.append(Path(e, n, az, items))
     while len(made) < 60:
@@ -147,7 +148,7 @@ def write_paths(rng, made):
                 unique = near > abs(off) / 1000 - 0.001 * max(1, path.length / 1e6)
                 skipped += not unique
                 print(f"AT({start + s}, {out(x)}, {out(y)}, {out(degrees(az))}, {off}, {out(ox)}, {out(oy)}, {str(unique).lower()})")
-            if item[0] == SPIRAL and (item[2] == 0) != (item[3] == 0):
+            if item[0] == SPIRAL and (item[2] == 0) != (item[3] == 0) and item[1] < 6 * max(item[2:4]):  # past half a turn: no SPI
                 r = D(item[2] or item[3]) / 1000
                 length = D(item[1]) / 1000
                 x, y, theta = walk(D(0), 1 / r, length, length)

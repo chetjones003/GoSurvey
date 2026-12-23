@@ -162,15 +162,10 @@ BulgeArcSpan BulgeArc(double x0, double y0, double x1, double y1, double bulge) 
   const double phi = alpha + (bulge >= 0.0 ? gamma : -gamma);
   const double cx = x0 + R * std::cos(phi);
   const double cy = y0 + R * std::sin(phi);
-  const double a0 = std::atan2(y0 - cy, x0 - cx);
-  const double a1 = std::atan2(y1 - cy, x1 - cx);
-  double sweep = a1 - a0;
-  if (bulge >= 0.0 && sweep < 0.0)
-    sweep += 2.0 * kPi;
-  if (bulge < 0.0 && sweep > 0.0)
-    sweep -= 2.0 * kPi;
-  if (std::fabs(sweep) < 1e-12)
-    return r;
+  // Back from the centre to p0, and the included angle itself: re-deriving either from the rounded centre is wrong
+  // for a nearly straight arc (centre far away) and for a nearly full circle.
+  const double a0 = std::remainder(phi + kPi, 2.0 * kPi);
+  const double sweep = std::copysign(thetaMag, bulge);
   r.valid = true;
   r.cx = cx;
   r.cy = cy;
@@ -182,17 +177,18 @@ BulgeArcSpan BulgeArc(double x0, double y0, double x1, double y1, double bulge) 
 
 double ArcBulgeThrough(double ax, double ay, double px, double py, double bx, double by) {
   constexpr double kPi = 3.14159265358979323846;
-  const double d = 2.0 * (ax * (py - by) + px * (by - ay) + bx * (ay - py));
+  // Measured from A, so large coordinates do not swamp a small arc.
+  const double pdx = px - ax, pdy = py - ay, bdx = bx - ax, bdy = by - ay;
+  const double d = 2.0 * (pdx * bdy - bdx * pdy);
   if (std::fabs(d) < 1e-9)
     return 0.0;  // collinear
-  const double a2 = ax * ax + ay * ay;
-  const double p2 = px * px + py * py;
-  const double b2 = bx * bx + by * by;
-  const double ux = (a2 * (py - by) + p2 * (by - ay) + b2 * (ay - py)) / d;
-  const double uy = (a2 * (bx - px) + p2 * (ax - bx) + b2 * (px - ax)) / d;
-  const double a0 = std::atan2(ay - uy, ax - ux);
-  const double a1 = std::atan2(by - uy, bx - ux);
-  const double ap = std::atan2(py - uy, px - ux);
+  const double p2 = pdx * pdx + pdy * pdy;
+  const double b2 = bdx * bdx + bdy * bdy;
+  const double ux = (p2 * bdy - b2 * pdy) / d;
+  const double uy = (b2 * pdx - p2 * bdx) / d;
+  const double a0 = std::atan2(-uy, -ux);
+  const double a1 = std::atan2(bdy - uy, bdx - ux);
+  const double ap = std::atan2(pdy - uy, pdx - ux);
   auto wrap2pi = [](double t) {
     while (t < 0.0) t += 2.0 * kPi;
     while (t >= 2.0 * kPi) t -= 2.0 * kPi;
@@ -238,6 +234,66 @@ double BulgeSegmentLength(double x0, double y0, double x1, double y1, double bul
   if (!a.valid)
     return std::hypot(x1 - x0, y1 - y0);
   return std::fabs(a.sweep) * a.radius;
+}
+
+double BulgePart(double bulge, double part) { return bulge == 0.0 ? 0.0 : std::tan(std::atan(bulge) * part); }
+
+BulgePoint PointOnBulgeSegment(double x0, double y0, double x1, double y1, double bulge, double fraction) {
+  const double dx = x1 - x0, dy = y1 - y0;
+  const double half = 2.0 * std::atan(bulge);  // half the arc's angle, signed
+  if (std::fabs(half) < 1e-12)
+    return {x0 + dx * fraction, y0 + dy * fraction, fraction};
+  // The chord to a point part way round turns off the full chord by half the angle still to run.
+  const double scale = std::sin(half * fraction) / std::sin(half);
+  const double turn = -half * (1.0 - fraction);
+  const double c = std::cos(turn) * scale, s = std::sin(turn) * scale;
+  return {x0 + dx * c - dy * s, y0 + dx * s + dy * c, fraction};
+}
+
+BulgePoint ClosestPointOnBulgeSegment(double x0, double y0, double x1, double y1, double bulge, double px, double py) {
+  constexpr double kPi = 3.14159265358979323846;
+  const BulgeArcSpan arc = BulgeArc(x0, y0, x1, y1, bulge);
+  double fraction = 0.0;
+  if (arc.valid) {
+    double along = std::atan2(py - arc.cy, px - arc.cx) - arc.startAngle;
+    if (arc.sweep < 0.0)
+      along = -along;
+    along = std::fmod(along, 2.0 * kPi);
+    if (along < 0.0)
+      along += 2.0 * kPi;
+    const double sweep = std::fabs(arc.sweep);
+    if (along <= sweep)
+      fraction = along / sweep;
+    else
+      fraction = std::hypot(px - x1, py - y1) < std::hypot(px - x0, py - y0) ? 1.0 : 0.0;
+  } else {
+    const double dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
+    fraction = len2 > 0.0 ? std::clamp(((px - x0) * dx + (py - y0) * dy) / len2, 0.0, 1.0) : 0.0;
+  }
+  if (fraction >= 1.0)
+    return {x1, y1, 1.0};
+  return PointOnBulgeSegment(x0, y0, x1, y1, bulge, fraction);
+}
+
+double SignedPlanArea(const double* xyz, std::size_t vertexCount, const double* bulges, std::size_t bulgeCount) {
+  double area = 0.0;
+  for (std::size_t i = 0; i < vertexCount; ++i) {
+    const double* a = xyz + i * 3;
+    const double* b = xyz + (i + 1) % vertexCount * 3;
+    // Measured from the first corner, so large coordinates do not swamp a small area.
+    area += 0.5 * ((a[0] - xyz[0]) * (b[1] - xyz[1]) - (b[0] - xyz[0]) * (a[1] - xyz[1]));
+    const double bulge = i < bulgeCount ? bulges[i] : 0.0;
+    if (bulge == 0.0)
+      continue;
+    // The strip between the arc and its chord: R^2 (angle - sin angle) / 2.
+    const double angle = 4.0 * std::atan(bulge), a2 = angle * angle;
+    const double dx = b[0] - a[0], dy = b[1] - a[1], half = std::sin(angle / 2.0);
+    const double beyond = std::fabs(angle) < 0.1 ? angle * a2 / 6.0 * (1.0 - a2 / 20.0 * (1.0 - a2 / 42.0 * (1.0 - a2 / 72.0)))
+                                                 : angle - std::sin(angle);
+    if (half != 0.0)
+      area += (dx * dx + dy * dy) * beyond / (8.0 * half * half);
+  }
+  return area;
 }
 
 void AppendLineSeg3(std::vector<float>& out, double x0, double y0, double z, double x1, double y1) {

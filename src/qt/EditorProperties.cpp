@@ -1236,7 +1236,7 @@ void EditorWindow::RefreshProperties() {
           readOnly(details, "Elevation range", fmt(lo) + " to " + fmt(hi), "propPolylineElevation");
           const int vertexCount = last - first;
           const int segmentCount = std::max(0, vertexCount - 1) + (closed && vertexCount > 1 ? 1 : 0);
-          double planLength = 0.0, spatialLength = 0.0, signedArea = 0.0;
+          double planLength = 0.0, spatialLength = 0.0;
           for (int seg = 0; seg < segmentCount; ++seg) {
             const int va = first + seg;
             const int vb = seg == vertexCount - 1 ? first : va + 1;
@@ -1248,19 +1248,17 @@ void EditorWindow::RefreshProperties() {
             const double segmentPlan = BulgeSegmentLength(x0, y0, x1, y1, bulge);
             planLength += segmentPlan;
             spatialLength += std::hypot(segmentPlan, z1 - z0);
-            if (closed) {
-              signedArea += 0.5 * (x0 * y1 - x1 * y0);
-              if (std::fabs(bulge) > 1e-12) {
-                const BulgeArcSpan arc = BulgeArc(x0, y0, x1, y1, bulge);
-                if (arc.valid) {
-                  signedArea += 0.5 * arc.radius * arc.radius * (arc.sweep - std::sin(arc.sweep));
-                }
-              }
-            }
           }
           readOnly(details, "Plan length", fmt(planLength), "propPolylinePlanLength");
           readOnly(details, "Spatial length", fmt(spatialLength), "propPolylineSpatialLength");
-          if (closed) readOnly(details, "Area", fmt(std::fabs(signedArea)), "propPolylineArea");
+          if (closed) {
+            const auto& bulge = st.drawing.userPolylineVertsBulge;
+            const size_t from = static_cast<size_t>(first);
+            const double area = SignedPlanArea(&st.drawing.userPolylineVerts[from * 3], static_cast<size_t>(vertexCount),
+                                               from < bulge.size() ? &bulge[from] : nullptr,
+                                               from < bulge.size() ? bulge.size() - from : 0);
+            readOnly(details, "Area", fmt(std::fabs(area)), "propPolylineArea");
+          }
         }
       } else if (e.type == SelectedEntity::Type::FeatureLine && valid(st.drawing.featureLineInfo.size())) {
         const auto& fl = st.drawing.featureLineInfo[static_cast<size_t>(i)];
