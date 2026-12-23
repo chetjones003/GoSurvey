@@ -2,7 +2,7 @@
 # Usage: cmake -DRES_SRC=<dir> -DCSMAP_SRC=<dir> -DOUT=<dir> -P cmake/StageResourcesFast.cmake
 file(MAKE_DIRECTORY "${OUT}/layouts")
 
-foreach(_f default-template.gst whats-new.md whats-new-bg.png splash-bg.png qt-splash-bg.png qt-splash-glow.png)
+foreach(_f default-template.gst whats-new.md whats-new-bg.png splash-bg.png qt-splash-bg.png qt-splash-glow.png qt-splash-station.png)
   if(EXISTS "${RES_SRC}/${_f}")
     configure_file("${RES_SRC}/${_f}" "${OUT}/${_f}" COPYONLY)
   endif()
