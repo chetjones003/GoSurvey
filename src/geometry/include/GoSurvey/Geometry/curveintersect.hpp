@@ -12,8 +12,8 @@
 /// **Why not tessellate.** Approximating an arc by chords and running segment×segment over the
 /// result is the cheap implementation, and it does not meet REQ-101: a 24-chord arc of radius 100
 /// deviates from the true arc by r·(1 − cos(π/24)) ≈ 0.86 ft — 86× the tolerance. Everything below
-/// is analytic except conic×conic with a non-circular member, which is bracketed and then refined
-/// by Newton to well inside tolerance.
+/// is analytic except conic×conic with a non-circular member, which is bracketed and then bisected
+/// to the last digit.
 namespace curveisect {
 
 struct Vec2 {
@@ -81,10 +81,9 @@ void IntersectSegSeg(const Seg& a, const Seg& b, std::vector<Hit2>* out);
 void IntersectSegConic(const Seg& s, const Conic& k, std::vector<Hit2>* out);
 
 /// Conic × conic. Circle×circle (both `u ⟂ v`, |u| = |v|) is solved analytically via the radical
-/// line; any other pair is bracketed by a coarse walk and refined with a 2-D Newton step on
-/// `P(u) − Q(v) = 0` until it is inside \p tol. Arc sweeps are applied after solving, so an
-/// intersection off the drawn part of the arc is dropped rather than never found.
-void IntersectConicConic(const Conic& a, const Conic& b, std::vector<Hit2>* out, double tol = 1.e-7);
+/// line; any other pair is solved along \p b, in \p a's own axes, to the limit of double precision. Arc sweeps are
+/// applied after solving, so an intersection off the drawn part of the arc is dropped rather than never found.
+void IntersectConicConic(const Conic& a, const Conic& b, std::vector<Hit2>* out);
 
 /// Project a point / segment / conic through the linear map with the given basis rows.
 ///

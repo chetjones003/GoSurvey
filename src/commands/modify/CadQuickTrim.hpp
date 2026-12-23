@@ -20,6 +20,10 @@ struct QuickTrimPlan {
 /// \p why (empty when nothing is under the pick).
 bool CadQuickTrimPlan(const AppCommandState& st, double wx, double wy, double tol, const ray3d::Ray* ray,
                       const std::vector<SelectedEntity>* onlyCutters, QuickTrimPlan* out, std::string* why);
+/// What trimming with a line drawn along the piece to remove would remove. \p inPlan ignores heights (a plan view);
+/// otherwise the line is matched to objects in space. Never erases.
+bool CadDrawnTrimPlan(const AppCommandState& st, const ray3d::Vec3& from, const ray3d::Vec3& to, bool inPlan, double tol,
+                      QuickTrimPlan* out, std::string* why);
 /// Carry \p plan out. The caller takes the undo snapshot and bumps the geometry.
 bool CadQuickTrimApply(AppCommandState& st, const QuickTrimPlan& plan);
 /// Where a fence from (x0, y0) to (x1, y1) crosses something trimmable: one pick per crossing.

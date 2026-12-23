@@ -151,8 +151,10 @@ static inline bool ApplyLengthenToPolylineEnd(AppCommandState& st, int pi, bool 
 /// Single choke point: dispatches by entity type, refusing anything not Line/Arc/open-Polyline
 
 /// exists exactly once for the paper store (as it already does for the model store).
-static inline void ApplyLengthToPaperEntityMutation(PaperLayout* L, const PaperEntityRef& ref, bool nearFirst, double curLen,
-                                             double newLen) {
+static inline bool ApplyLengthToPaperEntityMutation(AppCommandState& st, PaperLayout* L, const PaperEntityRef& ref,
+                                             bool nearFirst, double curLen, double newLen, const char* cmdName,
+                                             std::vector<std::string>& log) {
+  const std::string undoName = std::string(cmdName) + " paper geometry";
   switch (ref.type) {
   case PaperEntityRef::Type::Line: {
     const size_t k = static_cast<size_t>(ref.index) * 6;
@@ -163,6 +165,7 @@ static inline void ApplyLengthToPaperEntityMutation(PaperLayout* L, const PaperE
     const double dx = movingX - fixedX, dy = movingY - fixedY;
     const double ux = dx / curLen, uy = dy / curLen;
     const double nx = fixedX + ux * newLen, ny = fixedY + uy * newLen;
+    PushUndoSnapshot(st, undoName.c_str());
     if (nearFirst) { L->paperLines[k] = nx; L->paperLines[k + 1] = ny; }
     else { L->paperLines[k + 3] = nx; L->paperLines[k + 4] = ny; }
     break;
@@ -170,6 +173,11 @@ static inline void ApplyLengthToPaperEntityMutation(PaperLayout* L, const PaperE
   case PaperEntityRef::Type::Arc: {
     CadArc& a = L->paperArcs[static_cast<size_t>(ref.index)];
     const double newAbsSweep = newLen / a.r;
+    if (newAbsSweep >= 6.28318530717958647692 - 1e-4) {
+      log.push_back(std::string(cmdName) + " — that length would take the arc past a full circle; refused.");
+      return false;
+    }
+    PushUndoSnapshot(st, undoName.c_str());
     const double deltaTheta = std::copysign(newAbsSweep - std::fabs(a.sweepRad), a.sweepRad);
     if (nearFirst) { a.startRad -= deltaTheta; a.sweepRad += deltaTheta; }
     else { a.sweepRad += deltaTheta; }
@@ -178,13 +186,19 @@ static inline void ApplyLengthToPaperEntityMutation(PaperLayout* L, const PaperE
   case PaperEntityRef::Type::Polyline: {
     PolyVerts corners = PaperPolylineVertsOf(*L, ref.index);
     const double segLen = PolySegmentLength(corners, nearFirst ? 0 : corners.size() - 2);
-    if (segLen > 1e-9 && SetEndSegmentLength(&corners, nearFirst, std::max(segLen + (newLen - curLen), 1e-6)))
-      ReplacePaperPolylineVerts(L, ref.index, corners);
+    const double newSegLen = segLen + (newLen - curLen);
+    if (segLen <= 1e-9 || newSegLen <= 1e-6 || !SetEndSegmentLength(&corners, nearFirst, newSegLen)) {
+      log.push_back(std::string(cmdName) + " — the polyline's end segment cannot take that length; refused.");
+      return false;
+    }
+    PushUndoSnapshot(st, undoName.c_str());
+    ReplacePaperPolylineVerts(L, ref.index, corners);
     break;
   }
   default:
-    break;
+    return false;
   }
+  return true;
 }
 
 

@@ -25,11 +25,18 @@ erased. Splines and blocks cut but are not trimmed. Objects on off, frozen or lo
 ### Choosing the cutting edges
 
 Type `T` at the prompt, or set `TRIMSTATE 1` to always start this way. Click the objects that cut, press
-**Enter**, then click each piece to remove. Only the chosen edges cut, and nothing is erased.
+**Enter**, then click each piece to remove. Only the chosen edges cut, and nothing is erased. A polyline that
+crosses itself is cut there only if you choose it as an edge.
 
 ### Drawing a trim line
 
-Type `L` and draw a line along the piece to remove; the dashed part of the preview goes.
+Type `L` and draw a line along the piece to remove: from the middle of your line to the nearest crossing on
+either side. The preview shows it. An object nothing crosses is left alone.
+
+### Heights
+
+Objects cut each other where they cross in plan, at any height, and a sloped line stays on its own grade.
+Lines standing in one upright plane, as on a wall or a section, are cut where they meet on it.
 
 | `TRIMSTATE` | TRIM starts by |
 |---|---|

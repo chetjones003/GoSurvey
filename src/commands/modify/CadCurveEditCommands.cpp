@@ -5,6 +5,7 @@
 #include "modify/CadCurveEditInternal.hpp"
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Document/EntityKindSnap.hpp>
 #include <GoSurvey/Geometry/curveintersect.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include <GoSurvey/Geometry/spline.hpp>
@@ -163,43 +164,19 @@ static bool PaperPolylineIsClosed(const PaperLayout& L, int pi) {
 static bool FindExtendPolylineTarget(const std::vector<curveisect::Seg>& segs, const std::vector<curveisect::Conic>& conics,
                                      const PolyVerts& corners, bool nearFirst, double* outNewLength);
 
-/// Appends `e`'s geometry (from the MODEL-space stores) as curveisect boundary shapes. One `Seg`
-/// per Line/Polyline edge, one `Conic` for Circle/Arc/Ellipse. No existing helper produces
-/// curveisect types from a SelectedEntity — TRIM's own `CollectCutSegments` produces raw
-/// tessellated floats, not analytic shapes — so this is new, and (like LENGTHEN's length/endpoint
-/// functions) written for reuse by BREAK/FILLET (steps 4/6).
+/// Appends `e`'s geometry as boundary shapes: straight edges, and flat curves over the part that is drawn.
 static void AppendModelBoundaryShapes(const AppCommandState& st, const SelectedEntity& e,
                                       std::vector<curveisect::Seg>* segs, std::vector<curveisect::Conic>* conics) {
-  using T = SelectedEntity::Type;
-  if (e.type == T::LineSeg) {
-    const size_t k = static_cast<size_t>(e.index);
-    if (k >= st.drawing.lineCount())
-      return;
-    segs->push_back({{st.drawing.line(k).x0, st.drawing.line(k).y0},
-                     {st.drawing.line(k).x1, st.drawing.line(k).y1}});
-  } else if (e.type == T::Circle) {
-    if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.circleCount())
-      return;
-    const CadCircleRecord c = st.drawing.circle(static_cast<size_t>(e.index));
-    conics->push_back(curveisect::MakeCircle(c.cx, c.cy, c.r));
-  } else if (e.type == T::Arc) {
-    if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userArcs.size())
-      return;
-    const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
-    conics->push_back(curveisect::MakeArc(a.cx, a.cy, a.r, a.startRad, a.sweepRad));
-  } else if (e.type == T::Ellipse) {
-    if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userEllipses.size())
-      return;
-    const CadEllipse& el = st.drawing.userEllipses[static_cast<size_t>(e.index)];
-    conics->push_back(curveisect::MakeEllipse(el.cx, el.cy, el.majVx, el.majVy, el.ratio));
-  } else if (e.type == T::Polyline) {
-    const int pi = e.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
-      return;
-    AppendPolylineShapes(PolylineVertsOf(st, pi), PolylineIsClosed(st, pi), segs, conics);
-  }
-  // Annotation/FeatureLine/Surface/Mesh/PdfUnderlay/FilledRegion are refused before this is
-  // called (REQ-201) — matches TRIM's own boundary-edge refusal set.
+  const std::optional<EntityKind> kind = EntityKindForSelection(e.type);
+  if (!kind)
+    return;
+  std::vector<GoSurvey::Document::EntitySnapChord> chords;
+  std::vector<GoSurvey::Document::EntityIntersectionCurve> curves;
+  GoSurvey::Document::CollectEntityIntersectionShapes(st.drawing, EntityRef{*kind, e.index}, &chords, &curves);
+  for (const auto& c : chords)
+    segs->push_back({{c.a.x, c.a.y}, {c.b.x, c.b.y}});
+  for (const auto& k : curves)
+    conics->push_back(k.k);
 }
 
 /// Storage-agnostic: finds the nearest point along the ray from (fixedX,fixedY) through
@@ -268,7 +245,7 @@ static bool FindExtendArcTarget(const std::vector<curveisect::Seg>& segs, const 
   const double reference = nearFirst ? startRad : (startRad + sweepRad);
   const bool ccwExtend = nearFirst ? (sweepRad <= 0.0) : (sweepRad > 0.0);
   constexpr double kTwoPi = 6.28318530717958647692;
-  constexpr double kEpsAngle = 1e-6;
+  const double kEpsAngle = 1e-6 / r;  // a gap smaller than a millionth is already touching
   bool found = false;
   double bestD = 0.0;
   std::vector<curveisect::Hit2> hits;
@@ -301,7 +278,8 @@ static bool FindExtendArcTarget(const std::vector<curveisect::Seg>& segs, const 
     for (const auto& h : hits)
       consider(h.tB);
   }
-  if (!found)
+  // A crossing on the arc itself is reached only after a full turn: the arc does not get there.
+  if (!found || std::fabs(sweepRad) + bestD > kTwoPi - kEpsAngle)
     return false;
   *outNewLength = r * (std::fabs(sweepRad) + bestD);
   return true;
@@ -854,8 +832,8 @@ bool ApplyLengthenToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, 
     return false;
   }
 
-  PushUndoSnapshot(st, "Lengthen paper geometry");
-  ApplyLengthToPaperEntityMutation(L, ref, nearFirst, curLen, newLen);
+  if (!ApplyLengthToPaperEntityMutation(st, L, ref, nearFirst, curLen, newLen, "LENGTHEN", log))
+    return false;
   BumpCadGpuCache(st);
   log.push_back("LENGTHEN — paper object updated (" + std::to_string(curLen) + " -> " +
                 std::to_string(newLen) + ").");
@@ -889,6 +867,8 @@ static void AppendPaperBoundaryShapes(const PaperLayout& L, const PaperEntityRef
       return;
     const CadEllipse& el = L.paperEllipses[static_cast<size_t>(ref.index)];
     conics->push_back(curveisect::MakeEllipse(el.cx, el.cy, el.majVx, el.majVy, el.ratio));
+    conics->back().tStart = el.startRad;
+    conics->back().tSweep = el.sweepRad;
   } else if (ref.type == T::Polyline) {
     const int pi = ref.index;
     if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L.paperPolyOffsets.size())
@@ -940,8 +920,8 @@ bool ApplyExtendToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, do
     return false;
   }
 
-  PushUndoSnapshot(st, "Extend paper geometry");
-  ApplyLengthToPaperEntityMutation(L, ref, nearFirst, curLen, newLen);
+  if (!ApplyLengthToPaperEntityMutation(st, L, ref, nearFirst, curLen, newLen, "EXTEND", log))
+    return false;
   BumpCadGpuCache(st);
   log.push_back("EXTEND — paper object extended to the boundary.");
   return true;
