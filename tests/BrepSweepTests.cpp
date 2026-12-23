@@ -279,6 +279,38 @@ TEST_CASE("Revolve of a right triangle on the axis is a cone", "[brep][req314]")
   REQUIRE(m.surfaceArea == Approx(kPi * r * r + kPi * r * slant).epsilon(1e-9));
 }
 
+TEST_CASE("Each face of a cone standing on its tip lies between its own edges", "[brep][req314][issue1908]") {
+  // A right triangle with its tip at the bottom of the axis, turned all the way round: two half-turn faces.
+  Problem why = Problem::Ok;
+  ucs::Ucs xz;
+  REQUIRE(ucs::FromNormal(Vec3{0, 0, 0}, Vec3{0, 1, 0}, &xz));
+  brep::Profile pr;
+  pr.plane = xz;
+  for (const ucs::Point2D& q : {ucs::Point2D{0, 0}, ucs::Point2D{3, 4}, ucs::Point2D{0, 4}})
+    pr.vertices.push_back(ucs::PlaneToWorld(xz, q));
+  pr.edges.assign(3, brep::ProfileEdge{});
+  Solid rev;
+  REQUIRE(brep::Revolve(pr, Vec3{0, 0, 0}, Vec3{0, 0, 1}, kTwoPiTest, &rev, &why));
+  int cones = 0;
+  for (const brep::Face& f : rev.faces) {
+    if (f.surface.kind != brep::SurfaceKind::Cone) continue;
+    ++cones;
+    int onStart = 0, onEnd = 0;
+    for (const brep::EdgeUse& use : f.loops.at(0).uses)
+      for (const int v : {rev.edges.at(use.edge).v0, rev.edges.at(use.edge).v1}) {
+        const Vec3 d = ray3d::Sub(rev.vertices.at(v).p, f.surface.frame.origin);
+        const double x = ray3d::Dot(d, f.surface.frame.xAxis), y = ray3d::Dot(d, f.surface.frame.yAxis);
+        if (std::hypot(x, y) < 1e-9) continue;  // the tip has no angle
+        const auto at = [&](double u) { return std::hypot(x - 3 * std::cos(u), y - 3 * std::sin(u)) < 1e-9; };
+        CHECK((at(f.uStart) || at(f.uEnd)));
+        onStart += at(f.uStart), onEnd += at(f.uEnd);
+      }
+    CHECK(onStart > 0);
+    CHECK(onEnd > 0);
+  }
+  CHECK(cones == 2);
+}
+
 TEST_CASE("Revolve volume obeys Pappus's theorem, partial and full", "[brep][req314]") {
   Problem why = Problem::Ok;
   ucs::Ucs xz;

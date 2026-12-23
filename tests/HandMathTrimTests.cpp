@@ -401,6 +401,7 @@ TEST_CASE("EXTEND never carries an arc round onto itself", "[handmath][trims][is
     t.Draw({'L', false, ahead ? std::vector<double>{5, -5, 9, -9} : std::vector<double>{-5, 5, -9, 9}, {}});
     CadExtendEntityAt(t.st, -0.5, -std::sqrt(100 - 0.25), t.log);
     CHECK(std::fabs(t.st.drawing.userArcs.at(0).sweepRad - (ahead ? 1.75 : 1.5) * kPi) < 1e-12);
+    CHECK((t.log.back().find("does not reach a boundary edge") != std::string::npos) == !ahead);
   }
 }
 

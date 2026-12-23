@@ -3,6 +3,7 @@
 #include <GoSurvey/Survey/Alignment.hpp>
 #include <GoSurvey/Terrain/FeatureLineStations.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -34,4 +35,15 @@ TEST_CASE("Feature line stations include the PC and PT and keep every curve chor
     const double dist = std::hypot(mid.x - 100.0, mid.y);
     CHECK(100.0 - dist <= 0.01 + 1e-9);
   }
+}
+
+TEST_CASE("Feature line stations fall on whole steps however many there are", "[req498][alignment][issue1908]") {
+  // Every tenth of a foot for 10,000 ft. A tenth added up 100,000 times ends 0.00000002 ft past the end of the line.
+  alignment::Alignment a;
+  REQUIRE(a.AppendTangent({0.0, 0.0}, 0.0, 10000.0));
+  const std::vector<double> s = alignment::FeatureLineStations(a, 0.1, 0.01);
+  REQUIRE(s.size() == 100001);
+  double off = 0.0;
+  for (size_t k = 0; k < s.size(); ++k) off = std::max(off, std::fabs(s[k] - static_cast<double>(k) / 10.0));
+  CHECK(off < 1e-11);
 }
