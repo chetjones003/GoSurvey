@@ -274,12 +274,12 @@ class Water:
                 if beyond[0] == "face":
                     step = self.exit(beyond[1], self.s(beyond[1], here))
                     continue
-                if until_ditch:
+                if until_ditch and (self.p[e[0]][2] != self.p[e[1]][2] or self.parting(e) is not None):
                     return path, None, (e[0], e[1], t)
                 step = "corner", self.goes(e, t)
             v = step[1]
             path.append(self.p[v])
-            if until_ditch and any(v in e and self.ditch(e) and self.feeds(e, v) for e in self.at):
+            if until_ditch and v in self.far and any(v in e and self.ditch(e) and self.feeds(e, v) for e in self.at):
                 return path, None, v
             way = self.corner(v)
             if way[0] == "stop":

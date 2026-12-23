@@ -13,6 +13,7 @@
 #include "CadCommands.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -74,5 +75,9 @@ struct GeneralAttrs {
   bool lineweightMixed = false, transparencyMixed = false;
 };
 [[nodiscard]] GeneralAttrs ReadGeneralAttrs(const AppCommandState& st);
+
+/// The length of a line, arc, ellipse, spline or polyline, arcs and closing leg included (a spline's own length, the
+/// others' in plan). Empty for what has none.
+[[nodiscard]] std::optional<double> PlanLength(const DrawingContent& d, const SelectedEntity& e);
 
 }  // namespace propedit

@@ -385,22 +385,25 @@ TEST_CASE("A ridge a thousandth of a foot over the line of sight hides the targe
 }
 
 TEST_CASE("A profile round a curve breaks at every line it bows over", "[handmath][surfaces][issue1908]") {
-  // Ground in 1 ft squares and a half circle: it meets the line x = i where i = cx - r cos(s / r), y = j where j = r sin(s / r).
-  constexpr int kAcross = 60, kUp = 30;
+  // Ground in strips, four close together at every foot north, and a half circle: it meets the line x = i where
+  // i = cx - r cos(s / r), y = j where j = r sin(s / r). Many of the tops bow over a strip or two and back.
+  constexpr int kAcross = 60;
   constexpr double kPi = 3.14159265358979323846;
-  std::vector<double> xyz;
+  std::vector<double> rows, xyz;
+  for (int j = 0; j <= 30; ++j)
+    for (const double more : {0.0, 0.03, 0.06, 0.09}) rows.push_back(j + more);
   std::vector<std::uint32_t> faces;
-  for (int j = 0; j <= kUp; ++j)
-    for (int i = 0; i <= kAcross; ++i) xyz.insert(xyz.end(), {1.0 * i, 1.0 * j, (i * 7 + j * 5) % 4 * 0.5});
-  for (std::uint32_t j = 0; j < kUp; ++j)
+  for (size_t j = 0; j < rows.size(); ++j)
+    for (int i = 0; i <= kAcross; ++i) xyz.insert(xyz.end(), {1.0 * i, rows[j], (i * 7 + static_cast<int>(j) * 5) % 4 * 0.5});
+  for (std::uint32_t j = 0; j + 1 < rows.size(); ++j)
     for (std::uint32_t i = 0; i < kAcross; ++i) {
       const std::uint32_t a = j * (kAcross + 1) + i, b = a + 1, c = a + kAcross + 1, d = c + 1;
       faces.insert(faces.end(), {a, b, d, a, d, c});
     }
   const TinSurfaceQuery ask(xyz, faces);
   Tally breaks("breaks");
-  for (int k = 0; k < 60; ++k) {
-    const double r = 10.002 + 0.3 * k, cx = 30.0;  // some tops are just over a line
+  for (int k = 0; k < 120; ++k) {
+    const double r = k < 60 ? 9.752 + 0.3006 * k : 10.002 + 0.3 * (k - 60), cx = 30.0;
     alignment::Alignment a;
     REQUIRE(a.AppendTangent({cx - r, 0.25}, 0.0, 1e-3));
     REQUIRE(a.AppendCurveByDelta(r, kPi, true));
@@ -409,9 +412,9 @@ TEST_CASE("A profile round a curve breaks at every line it bows over", "[handmat
     REQUIRE(alignment::SampleGround(a, ask, 1000.0, 1000, &samples, &err));
     alignment::AddGroundBreaks(a, xyz, faces, [&](double x, double y, double* z) { return ask.elevationAt(x, y, z); }, &samples);
     std::vector<double> want;
-    for (int j = 1; j <= kUp; ++j) {
-      const double up = (j - 0.251) / r;
-      if (up < 1.0) want.insert(want.end(), {1e-3 + r * std::asin(up), 1e-3 + r * (kPi - std::asin(up))});
+    for (const double row : rows) {
+      const double up = (row - 0.251) / r;
+      if (up > 0.0 && up < 1.0) want.insert(want.end(), {1e-3 + r * std::asin(up), 1e-3 + r * (kPi - std::asin(up))});
     }
     for (int i = 0; i <= kAcross; ++i)
       if (std::fabs(cx - i) < r) want.push_back(1e-3 + r * std::acos((cx - i) / r));
@@ -422,7 +425,7 @@ TEST_CASE("A profile round a curve breaks at every line it bows over", "[handmat
       breaks.Near(best, 0.0, 1e-6, "radius " + std::to_string(r) + " station " + std::to_string(station));
     }
   }
-  breaks.Finish(3000);
+  breaks.Finish(20000);
 }
 
 TEST_CASE("PADSOLID gives the hand-math cut and fill, and solids to match", "[handmath][surfaces][padsolid][issue1908]") {

@@ -632,7 +632,8 @@ void EditorWindow::RefreshProperties() {
                                     const char* field, const std::string& alignmentName) {
     auto* edit = new QLineEdit(value, body);
     edit->setObjectName(name);
-    QObject::connect(edit, &QLineEdit::editingFinished, body, [this, edit, field, alignmentName]() {
+    QObject::connect(edit, &QLineEdit::editingFinished, body, [this, edit, field, alignmentName, value]() {
+      if (edit->text() == value) return;  // a station is shown rounded: leaving it alone must not round the alignment
       const std::string command = "ALIGNMENTPROPS " + alignmentName + ", " + field + ", " + edit->text().toUtf8().toStdString();
       char buf[1024];
       std::snprintf(buf, sizeof buf, "%s", command.c_str());
@@ -1311,14 +1312,7 @@ void EditorWindow::RefreshProperties() {
         constexpr double kPi = 3.14159265358979323846;
         readOnly(details, "Major-axis rotation", fmt(std::atan2(a.majVy, a.majVx) * 180.0 / kPi) + "°", "propEllipseRotation");
         readOnly(details, "Sweep", fmt(std::fabs(static_cast<double>(a.sweepRad)) * 180.0 / kPi) + "°", "propEllipseSweep");
-        int steps = std::max(32, static_cast<int>(std::ceil(std::fabs(static_cast<double>(a.sweepRad)) * 64.0)));
-        if (steps % 2 != 0) ++steps;
-        const double dt = static_cast<double>(a.sweepRad) / steps;
-        auto speed = [major, minor](double t) { return std::hypot(major * std::sin(t), minor * std::cos(t)); };
-        double integral = speed(a.startRad) + speed(static_cast<double>(a.startRad) + a.sweepRad);
-        for (int step = 1; step < steps; ++step)
-          integral += ((step % 2) ? 4.0 : 2.0) * speed(static_cast<double>(a.startRad) + step * dt);
-        readOnly(details, "Length", fmt(std::fabs(dt) * integral / 3.0), "propEllipseLength");
+        readOnly(details, "Length", fmt(propedit::PlanLength(st.drawing, e).value_or(0.0)), "propEllipseLength");
         const double area = EllipseIsFullTurn(a) ? kPi * major * minor
             : 0.5 * major * minor * (std::fabs(static_cast<double>(a.sweepRad)) - std::sin(std::fabs(static_cast<double>(a.sweepRad))));
         readOnly(details, EllipseIsFullTurn(a) ? "Area" : "Arc segment area", fmt(area), "propEllipseArea");

@@ -1,5 +1,7 @@
 #include <GoSurvey/Geometry/spline.hpp>
 
+#include <GoSurvey/Geometry/arclength.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -373,12 +375,32 @@ void Tessellate(const Spline& s, double tolerance, std::vector<Vec3>* out) {
 }
 
 double Length(const Spline& s) {
-  std::vector<Vec3> pts;
-  Tessellate(s, 1e-5, &pts);
-  double len = 0.0;
-  for (std::size_t i = 1; i < pts.size(); ++i)
-    len += Dist(pts[i], pts[i - 1]);
-  return len;
+  if (!Validate(s).empty())
+    return 0.0;
+  const int p = s.degree;
+  double length = 0.0;
+  for (std::size_t span = static_cast<std::size_t>(p); span < s.ctrl.size(); ++span) {
+    const double a = s.knots[span], b = s.knots[span + 1];
+    if (!(b > a))
+      continue;
+    std::vector<std::vector<double>> ders;
+    length += geometry::LengthAtSpeed([&](double t) {
+      BasisDerivs(static_cast<int>(span), t, p, 1, s.knots, &ders);
+      Vec3 at{}, along{};
+      double w = 0.0, dw = 0.0;
+      for (std::size_t j = 0; j <= static_cast<std::size_t>(p); ++j) {
+        const std::size_t i = span - static_cast<std::size_t>(p) + j;
+        const double weight = s.weights.empty() ? 1.0 : s.weights[i];
+        const Vec3 from = ray3d::Sub(s.ctrl[i], s.ctrl[0]);  // big coordinates would drown a small curve in rounding
+        at = ray3d::Add(at, ray3d::Scale(from, weight * ders[0][j]));
+        along = ray3d::Add(along, ray3d::Scale(from, weight * ders[1][j]));
+        w += weight * ders[0][j];
+        dw += weight * ders[1][j];
+      }
+      return ray3d::Length(ray3d::Sub(along, ray3d::Scale(at, dw / w))) / w;
+    }, a, b);
+  }
+  return length;
 }
 
 void ClosestPoint(const Spline& s, const Vec3& p, double* tOut, Vec3* pointOut, double* distOut) {

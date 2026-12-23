@@ -109,6 +109,7 @@ void AddGroundBreaks(const Alignment& a, const std::vector<double>& vertsXyz, co
     const double pieces = std::clamp(std::ceil(std::max(length / (4.0 * index.cellSize), turn / (0.25 * kPi))), 1.0, 1e6);
     const double step = length / pieces, bulge = step * turn / pieces;
     for (double k = 0.0; k < pieces; k += 1.0) {
+      // One piece ends at the very number the next starts at, or a break between the two is in neither.
       const double from = k * step, to = k + 1.0 < pieces ? (k + 1.0) * step : length;
       const Point2 p0 = a.PointAtEntityDistance(e, from), p1 = a.PointAtEntityDistance(e, to);
       for (const std::uint32_t t : geometry::TrianglesNearBox(index, std::min(p0.x, p1.x) - bulge, std::min(p0.y, p1.y) - bulge,
@@ -141,11 +142,8 @@ void AddGroundBreaks(const Alignment& a, const std::vector<double>& vertsXyz, co
           }
           for (int part = 0; part < parts; ++part) {
             const double f0 = side(cut[part]), f1 = side(cut[part + 1]);
-            // An edge through the joint of two elements can miss both by a last digit, so an end that close is on it.
-            const bool nearer = std::fabs(f0) <= std::fabs(f1);
-            const bool touches = f0 * f1 >= 0.0;
-            if (f0 == f1 || (touches && std::min(std::fabs(f0), std::fabs(f1)) > kSameBreak)) continue;
-            const double s = touches ? cut[nearer ? part : part + 1] : Crossing(side, cut[part], cut[part + 1], f0, f1);
+            if (f0 * f1 > 0.0 || f0 == f1) continue;
+            const double s = f0 == 0.0 ? cut[part] : f1 == 0.0 ? cut[part + 1] : Crossing(side, cut[part], cut[part + 1], f0, f1);
             const Point2 p = a.PointAtEntityDistance(e, s);
             const double along = dx * (p.x - ax) + dy * (p.y - ay);
             if (along < -kSameBreak || along > run + kSameBreak) continue;

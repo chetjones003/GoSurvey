@@ -171,6 +171,31 @@ TEST_CASE("WATERDROP follows the hand-math path", "[handmath][water][watershed][
   printed.Finish(400);
 }
 
+TEST_CASE("Water goes on past a corner that is notched into the surface", "[handmath][water][watershed][issue1908]") {
+  // Ground all round the origin but for the southeast quarter. Its east part falls hardest, west by south; that way is on
+  // the ground here, not off it, so water runs on down the west part, two west for one south.
+  const std::vector<double> xyz = {0, 0, 0, 10, 0, 20, 10, 10, 25, -10, 10, -5, -10, -10, -15, 0, -10, -5};
+  const std::vector<std::uint32_t> faces = {0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5};
+  const WaterDropResult d = ComputeWaterDrop(xyz, faces, 0.0, 0.0);
+  REQUIRE(d.ok);
+  REQUIRE(d.pathXyz.size() == 6);
+  CHECK(std::fabs(d.pathXyz[3] + 10.0) < 1e-9);
+  CHECK(std::fabs(d.pathXyz[4] + 5.0) < 1e-9);
+  CHECK(std::fabs(d.pathXyz[5] + 12.5) < 1e-9);
+}
+
+TEST_CASE("Low shots joined by a dead level ditch are one pond", "[handmath][water][watershed][issue1908]") {
+  // A 30 x 20 pit, level round its edge, with a level bottom line from one low shot to another.
+  const std::vector<double> xyz = {0, 0, 10, 30, 0, 10, 30, 20, 10, 0, 20, 10, 10, 10, 0, 20, 10, 0};
+  const std::vector<std::uint32_t> faces = {0, 1, 5, 0, 5, 4, 1, 2, 5, 2, 3, 4, 2, 4, 5, 3, 0, 4};
+  const WatershedResult w = ComputeWatershed(xyz, faces);
+  REQUIRE(w.basins.size() == 1);
+  CHECK(w.basins[0].drain == DrainKind::Depression);
+  CHECK(std::fabs(w.basins[0].area2d - 600.0) < 1e-9);
+  const CatchmentResult c = ComputeCatchment(xyz, faces, 5.0, 10.0);
+  CHECK(std::fabs(c.area2d - 600.0) < 1e-9);
+}
+
 TEST_CASE("CATCHMENT is the hand-math ground above the outlet", "[handmath][water][watershed][issue1908]") {
   Tally area("areas"), height("heights"), outlet("outlets");
   int in = 0, out = 0;

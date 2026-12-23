@@ -330,7 +330,7 @@ public:
         out.push_back(w.second);
       if (!out.empty())
         return out;
-      if (IsDitch(edge))
+      if (IsDitch(edge) && !Pond(edge))
         *ditch = {kNowhere, std::min(edge, other), edge < other ? share : 1.0 - share};
       if (faces_[edge / 3].level)
         return {StopLevel(edge / 3)};
@@ -356,7 +356,7 @@ public:
       at->push_back(Between(Corner(corner_[exit]), Corner(corner_[Next(exit)]), t));
     if (next.where != Water::AtCorner)
       return next;
-    if (ditch && exit != kNowhere)
+    if (ditch && exit != kNowhere && !Pond(exit))
       *ditch = {kNowhere, std::min(exit, twin_[exit]), exit < twin_[exit] ? t : 1.0 - t};
     else
       at->push_back(Corner(next.at));
@@ -446,7 +446,10 @@ private:
       return leftOfOut < -kTouch || leftOfBack > kTouch;
     return leftOfBack > kTouch && leftOfOut < -kTouch;
   }
+  /// A ditch comes down to corner \p v and goes on. At a low spot or a pond it doesn't: water stands there.
   [[nodiscard]] bool DitchEndsAt(std::uint32_t v) const {
+    if (std::isinf(toOut_[v]))
+      return false;
     for (std::uint32_t i = firstAround_[v]; i < firstAround_[v + 1]; ++i) {
       const std::uint32_t h = around_[i];
       if (IsDitch(h) && (LevelSide(h) ? Parting(h) > 0.0 : Corner(corner_[Next(h)]).z > Corner(v).z))
@@ -454,6 +457,7 @@ private:
     }
     return false;
   }
+  [[nodiscard]] bool Pond(std::uint32_t h) const { return LevelSide(h) && std::isnan(Parting(h)); }
   [[nodiscard]] bool LevelSide(std::uint32_t h) const { return Corner(corner_[h]).z == Corner(corner_[Next(h)]).z; }
   /// How far along the level ditch \p h its water parts: what joins before runs back to the start. NaN when it has no way out.
   [[nodiscard]] double Parting(std::uint32_t h) const {
@@ -639,12 +643,12 @@ private:
     // A ditch: along the side to its lower end.
     const std::uint32_t a = corner_[h], b = corner_[Next(h)];
     const double za = Corner(a).z, zb = Corner(b).z, parting = za == zb ? Parting(h) : 0.0;
-    const bool pond = std::isnan(parting), toA = za == zb ? pond || t <= parting : za < zb;
+    const bool toA = za == zb ? !(t > parting) : za < zb;  // in a pond, either end
     for (const Target& target : targets_) {
       if (target.edge != std::min(h, g))
         continue;
       const double ahead = (h < g ? target.t : 1.0 - target.t) - t;  // the outlet lies this much further on, toward b
-      if (pond || (toA ? ahead <= 1.0e-12 : ahead >= -1.0e-12))
+      if (toA ? ahead <= 1.0e-12 : ahead >= -1.0e-12)
         return {Water::Stopped, 0, 0.0, {Stop::Outlet, 0}};
     }
     return {Water::AtCorner, toA ? a : b, 0.0, {}};

@@ -4,6 +4,10 @@
 #include "CadDimStroke.hpp"
 #include "CadLinetype.hpp"
 
+#include <GoSurvey/Geometry/arclength.hpp>
+#include <GoSurvey/Geometry/geom2d.hpp>
+#include <GoSurvey/Geometry/spline.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -171,6 +175,39 @@ DimDerivedSizes ReadDimensionSizes(const AppCommandState& st, const CadAnnotatio
       : static_cast<double>(dimStyle.arrowSizeInches) * dimMup * st.viewportDimArrowScale;
   CadDimModelSpaceLabelPosition(st, ann, &out.labelX, &out.labelY);
   return out;
+}
+
+std::optional<double> PlanLength(const DrawingContent& d, const SelectedEntity& e) {
+  if (e.index < 0)
+    return std::nullopt;
+  const size_t i = static_cast<size_t>(e.index);
+  using T = SelectedEntity::Type;
+  if (e.type == T::LineSeg && i < d.lineCount()) {
+    const CadLineRecord l = d.line(i);
+    return std::hypot(l.x1 - l.x0, l.y1 - l.y0);
+  }
+  if (e.type == T::Arc && i < d.userArcs.size())
+    return d.userArcs[i].r * std::fabs(d.userArcs[i].sweepRad);
+  if (e.type == T::Ellipse && i < d.userEllipses.size()) {
+    const CadEllipse& a = d.userEllipses[i];
+    const double major = std::hypot(a.majVx, a.majVy);
+    return geometry::EllipseLength(major, major * a.ratio, a.startRad, a.sweepRad);
+  }
+  if (e.type == T::Spline && i < d.cadSplines.size())
+    return spline::Length(d.cadSplines[i]);
+  if (e.type == T::Polyline && i + 1 < d.userPolylineOffsets.size()) {
+    const size_t first = static_cast<size_t>(d.userPolylineOffsets[i]), last = static_cast<size_t>(d.userPolylineOffsets[i + 1]);
+    if (last <= first || last > d.vertexCount())
+      return std::nullopt;
+    const bool closed = i < d.userPolylineClosed.size() && d.userPolylineClosed[i] != 0;
+    double length = 0.0;
+    for (size_t v = first; v < (closed ? last : last - 1); ++v) {
+      const auto a = d.vertex(v), b = d.vertex(v + 1 < last ? v + 1 : first);
+      length += BulgeSegmentLength(a.x, a.y, b.x, b.y, v < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[v] : 0.0);
+    }
+    return length;
+  }
+  return std::nullopt;
 }
 
 GeneralAttrs ReadGeneralAttrs(const AppCommandState& st) {
