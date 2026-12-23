@@ -12,6 +12,8 @@
 [[nodiscard]] bool CadColorIsByLayer(std::string_view storage);
 [[nodiscard]] bool CadColorIsByBlock(std::string_view storage);
 
+/// Index color 7 (or "White"), which shows black on paper; a true-color white stays white.
+[[nodiscard]] bool CadColorIsPaperBlack(const std::string& storage);
 /// Writes the ACI index (1..255) when the storage maps to a palette colour
 /// (including legacy names and `#RRGGBB` via nearest-index lookup).
 [[nodiscard]] bool CadColorTryGetAci(const std::string& storage, int* outAci);

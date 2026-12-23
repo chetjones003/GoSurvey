@@ -261,7 +261,8 @@ Select one or more hatches and the same ribbon section returns, titled **Hatch (
 the controls edit the selected objects **live**, and each change is a single undo step — a slider drag applies once, when released (`Undo: Edit
 hatch`).
 
-Solid fills on a sheet use the hatch's colour and transparency in the layout and in PDF plots.
+Hatches show and plot on sheets, through viewports and inside blocks, solid or patterned. Solid fills
+use the hatch's colour and transparency in the layout and in PDF plots.
 Properties set to **ByLayer** use the hatch layer's values.
 
 ### Common problems

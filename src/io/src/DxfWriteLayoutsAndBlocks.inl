@@ -78,7 +78,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
       c.trueColor = std::to_string(explicitRgb & 0xFFFFFFu);
     else if (NamedColorToRgbPacked(at.color, &explicitRgb))
       c.trueColor = std::to_string(explicitRgb & 0xFFFFFFu);
-    c.lw = at.lineweightMm < 0.f ? std::string("-1") : std::to_string(CadDxfLineweightEnum370FromMm(at.lineweightMm));
+    c.lw = std::to_string(CadDxfLineweightEnum370FromMm(at.lineweightMm));
     int pack = 0;
     if (DxfTransparency440(EffectiveEntityTransparency01(at, FindLayerRowDxfExport(st, c.layer)), &pack)) {
       c.hasTr = true;
@@ -402,7 +402,27 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     v.push_back({20, num(fr.vertsXyz[1])});
     flush(v);
   }
-  int vpId = 2;  // id 1 is the sheet's own viewport
+  {
+    // The sheet's own viewport: AutoCAD takes a layout's first VIEWPORT as its view of the paper, and with only
+    // the model viewports there the sheet opens looking at empty space.
+    EntityAttributes own;
+    own.layer = "0";
+    const double w = L.sheetWidthIn() * 1.05, h = L.sheetHeightIn() * 1.05;
+    const double x = L.sheetWidthIn() * 0.5, y = L.sheetHeightIn() * 0.5;
+    std::vector<DxfOutPair> v;
+    begin(v, "VIEWPORT", commonOf(own));
+    v.push_back({100, "AcDbViewport"});
+    for (const auto& [code, value] : {std::pair<int, double>{10, x}, {20, y}, {30, 0.0}, {40, w}, {41, h}})
+      v.push_back({code, num(value)});
+    v.push_back({68, "1"});
+    v.push_back({69, "1"});
+    for (const auto& [code, value] : {std::pair<int, double>{12, x}, {22, y}, {16, 0.0}, {26, 0.0}, {36, 1.0},
+                                      {17, 0.0}, {27, 0.0}, {37, 0.0}, {42, 50.0}, {45, h}, {51, 0.0}})
+      v.push_back({code, num(value)});
+    v.push_back({90, "819232"});
+    flush(v);
+  }
+  int vpId = 2;  // id 1 is the sheet's own viewport, above
   for (const Viewport& gv : L.viewports) {
     std::string clipBoundaryHandle;
     if (gv.clipBoundary.size() >= 3) {
@@ -585,6 +605,19 @@ std::vector<DxfOutPair> DxfBlockDefinitionEntityPairs(const AppCommandState& st,
   for (CadAnnotation& an : block.paperTexts)  // the sheet writer writes plotted inches; a block is in drawing units
     an.plottedHeightInches = CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch);
   block.paperTextAttrs = src.cadAnnotationAttrs;
+  for (size_t i = 0; i < src.cadFilledRegions.size(); ++i) {
+    const CadFilledRegion& fill = src.cadFilledRegions[i];
+    bool flat = hatchgeom::IsFlat(fill);
+    for (size_t k = 2; k < fill.vertsXyz.size(); k += 3)
+      flat = flat && std::fabs(fill.vertsXyz[k]) <= 1e-6;
+    if (!flat || !fill.isSolid()) {
+      ++*unsupportedCount;  // the sheet writer writes flat solid fills
+      continue;
+    }
+    block.paperFilledRegions.push_back(fill);
+    block.paperFilledRegionAttrs.push_back(i < src.cadFilledRegionAttrs.size() ? src.cadFilledRegionAttrs[i]
+                                                                              : EntityAttributes{});
+  }
   block.paperBlockRefs.reserve(src.nested.size());
   for (const CadBlockNested& nested : src.nested) {
     const bool isAllowed = std::any_of(nestedBlockNames.begin(), nestedBlockNames.end(),

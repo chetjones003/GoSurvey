@@ -117,6 +117,16 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, double 
       n.xf.y -= by;
       n.xf.z -= bz;
       c->nested.push_back(std::move(n));
+    } else if (e.type == SelectedEntity::Type::FilledRegion) {
+      if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadFilledRegions.size())
+        continue;
+      CadFilledRegion fill = st.drawing.cadFilledRegions[static_cast<size_t>(e.index)];
+      hatchgeom::Translate(fill, -bx, -by, -bz);
+      c->cadFilledRegions.push_back(std::move(fill));
+      EntityAttributes a{};
+      if (static_cast<size_t>(e.index) < st.drawing.cadFilledRegionAttrs.size())
+        a = st.drawing.cadFilledRegionAttrs[static_cast<size_t>(e.index)];
+      c->cadFilledRegionAttrs.push_back(a);
     } else if (e.type == SelectedEntity::Type::Mesh) {
       if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadMeshes.size())
         continue;
@@ -155,6 +165,7 @@ void EraseSelectedSources(AppCommandState& st) {
   // alongside a block reference holding a copy of it, silently duplicating the geometry (found by
   // the `block-create-basepoint-pick` GUI test, 2026-09-23).
   std::vector<int> solids;
+  std::vector<int> fills;
   for (const SelectedEntity& e : st.selection) {
     if (e.type == SelectedEntity::Type::LineSeg)
       lines.push_back(e.index);
@@ -170,6 +181,8 @@ void EraseSelectedSources(AppCommandState& st) {
       refs.push_back(e.index);
     else if (e.type == SelectedEntity::Type::Solid)
       solids.push_back(e.index);
+    else if (e.type == SelectedEntity::Type::FilledRegion)
+      fills.push_back(e.index);
   }
   auto dropLines = [&](std::vector<int>& idx) {
     std::sort(idx.begin(), idx.end());
@@ -189,6 +202,14 @@ void EraseSelectedSources(AppCommandState& st) {
     std::sort(v.begin(), v.end());
     v.erase(std::unique(v.begin(), v.end()), v.end());
   };
+  dedup(fills);
+  for (int i = static_cast<int>(fills.size()) - 1; i >= 0; --i) {
+    const int k = fills[static_cast<size_t>(i)];
+    if (k >= 0 && static_cast<size_t>(k) < st.drawing.cadFilledRegions.size())
+      st.drawing.cadFilledRegions.erase(st.drawing.cadFilledRegions.begin() + k);
+    if (k >= 0 && static_cast<size_t>(k) < st.drawing.cadFilledRegionAttrs.size())
+      st.drawing.cadFilledRegionAttrs.erase(st.drawing.cadFilledRegionAttrs.begin() + k);
+  }
   dedup(circles);
   for (int i = static_cast<int>(circles.size()) - 1; i >= 0; --i) {
     const int k = circles[static_cast<size_t>(i)];

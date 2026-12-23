@@ -61,6 +61,9 @@ void HarvestDrawingPrimitivesIntoContent(const AppCommandState& st, CadBlockCont
   c->cadAnnotationAttrs.resize(st.drawing.cadAnnotations.size());
   c->cadMeshAttrs.resize(st.drawing.cadMeshes.size());
   c->cadSolidAttrs.resize(st.drawing.cadSolids.size());
+  c->cadFilledRegions = st.drawing.cadFilledRegions;
+  c->cadFilledRegionAttrs = st.drawing.cadFilledRegionAttrs;
+  c->cadFilledRegionAttrs.resize(c->cadFilledRegions.size());
 }
 
 bool BlockEditorHasUnsavedEdits(const AppCommandState& st) {
@@ -122,7 +125,7 @@ void StartBlockTest(AppCommandState& st, std::vector<std::string>& log) {
   if (content.lineCount() == 0 && content.circleCount() == 0 &&
       content.userArcs.empty() && content.userEllipses.empty() &&
       content.userPolylineOffsets.size() < 2 && content.cadAnnotations.empty() &&
-      content.cadMeshes.empty() && content.cadSolids.empty() &&
+      content.cadMeshes.empty() && content.cadSolids.empty() && content.cadFilledRegions.empty() &&
       content.nested.empty() && definition.attrDefs.empty()) {
     log.push_back("BTESTBLOCK — the block has no objects to test.");
     return;

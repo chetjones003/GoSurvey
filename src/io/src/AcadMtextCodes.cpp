@@ -308,13 +308,10 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
             }
           }
           listDepth = 0;
-          const std::size_t indent = v.find('i');
-          if (indent != std::string::npos && indent + 1 < v.size()) {
-            char* stop = nullptr;
-            const long amount = std::strtol(v.c_str() + indent + 1, &stop, 10);
-            if (stop != v.c_str() + indent + 1 && amount < 0)
-              listDepth = std::clamp(static_cast<int>((-amount / 3) - 1), 0, 8);
-          }
+          // The text's own indent tells the depth: 4 for AutoCAD's first level (3 in older GoSurvey files), then 3 more each.
+          const std::size_t indent = v.find('l');
+          if (v.find('i') != std::string::npos && indent != std::string::npos)
+            listDepth = std::clamp(static_cast<int>(std::strtod(v.c_str() + indent + 1, nullptr) / 3.0) - 1, 0, 8);
           i = end;
           continue;
         }
@@ -414,8 +411,8 @@ std::string AcadMtextWireFromRich(const std::string& wire, const std::string& ba
         auto& [kind, count] = numbering.back();
         if (kind != span.paraList) { kind = span.paraList; count = 0; }
         const int listNumber = ++count;
-        const int indent = (span.paraListDepth + 1) * 3;
-        out += "\\pxi-" + std::to_string(indent) + ",l" + std::to_string(indent) + ",t" +
+        const int indent = 4 + span.paraListDepth * 3;
+        out += "\\pxi-3,l" + std::to_string(indent) + ",t" +
                std::to_string(indent) + ";";
         if (span.paraList == "bullet") out += "\\U+2022";
         else if (span.paraList == "number") out += std::to_string(listNumber) + ".";

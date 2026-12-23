@@ -1,6 +1,7 @@
 #include "EditorWindow.hpp"
 #include "ProjectPoints.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "io/src/ProjectPointDb.hpp"
 #include <QCheckBox>
 #include <QDialog>
@@ -28,7 +29,7 @@ public:
   PointCoordinateDelegate(const AppCommandState& state, QObject* parent)
       : QStyledItemDelegate(parent), m_State(state) {}
   QString displayText(const QVariant& value, const QLocale&) const override {
-    return QString::number(value.toDouble(), 'f', m_State.surveyPointDisplayPrecision);
+    return QString::fromStdString(FormatLinear(value.toDouble(), m_State.surveyPointDisplayPrecision));
   }
 private:
   const AppCommandState& m_State;

@@ -257,7 +257,8 @@ TEST_CASE("Paper-space named INSERT round-trips as paperBlockRef (issue #622)", 
   CHECK(in.drawing.paperLayouts[0].paperBlockRefs[0].xf.x == Catch::Approx(1.25f));
   CHECK(in.drawing.paperLayouts[0].paperBlockRefs[0].xf.y == Catch::Approx(0.5f));
   CHECK(in.drawing.paperLayouts[0].paperBlockRefs[0].xf.rotZ == Catch::Approx(0.25f).margin(0.001f));
-  CHECK(in.drawing.paperLayouts[0].paperBlockRefs[0].annotative);
+  // A sheet reads at 1:1, so nothing on it is written as annotative: AutoCAD would hide or shrink it.
+  CHECK_FALSE(in.drawing.paperLayouts[0].paperBlockRefs[0].annotative);
   CHECK(in.drawing.cadBlockRefs.empty());
 }
 
@@ -881,6 +882,8 @@ TEST_CASE("LibreDWG layer colour: negative ACI keeps its colour", "[dwg][libredw
   // negative ACI; the pre-fix code collapsed idx < 0 to "ByLayer", losing the colour.
   CHECK(libredwgcad_detail::ColorToStorage(3, 0xc2, 0) == "#00FF00");       // ACI 3 = green
   CHECK(libredwgcad_detail::ColorToStorage(-3, 0xc2, 0) == "#00FF00");      // off layer, same green
+  CHECK(libredwgcad_detail::ColorToStorage(7, 0xc2, 0) == "White");         // index 7 is black on paper, not true white
+  CHECK(libredwgcad_detail::ColorToStorage(7, 0xc3, 0xc3000007u) == "White");
   CHECK(libredwgcad_detail::ColorToStorage(256, 0xc0, 0) == "ByLayer");
   CHECK(libredwgcad_detail::ColorToStorage(0, 0xc1, 0) == "ByBlock");
   CHECK(libredwgcad_detail::ColorToStorage(0, 0xc3, 0x1E90FFu) == "#1E90FF"); // true colour

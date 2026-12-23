@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GoSurvey/Document/cadtable.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 
 #include <cctype>
 #include <cstdint>
@@ -131,7 +132,6 @@ inline std::vector<std::string> CadPointTableCells(const CadTableStyle& style, c
   std::vector<int> precision;
   for (std::size_t column = 0; column < style.pointColumns.size(); ++column)
     precision.push_back(CadPointTableColumnPrecision(style, column, decimals));
-  char buf[64];
   for (const CadTablePointRow& r : rows) {
     for (std::size_t column = 0; column < style.pointColumns.size(); ++column) {
       const int d = precision[column];
@@ -140,16 +140,13 @@ inline std::vector<std::string> CadPointTableCells(const CadTableStyle& style, c
         cells.push_back(std::to_string(r.id));
         break;
       case CadPointTableColumn::Northing:
-        std::snprintf(buf, sizeof(buf), "%.*f", d, r.northing);
-        cells.emplace_back(buf);
+        cells.push_back(FormatLinear(r.northing, d));
         break;
       case CadPointTableColumn::Easting:
-        std::snprintf(buf, sizeof(buf), "%.*f", d, r.easting);
-        cells.emplace_back(buf);
+        cells.push_back(FormatLinear(r.easting, d));
         break;
       case CadPointTableColumn::Elevation:
-        std::snprintf(buf, sizeof(buf), "%.*f", d, r.elevation);
-        cells.emplace_back(buf);
+        cells.push_back(FormatLinear(r.elevation, d));
         break;
       case CadPointTableColumn::Description:
         cells.push_back(r.description);
@@ -236,6 +233,7 @@ inline void CadPointTableReplaceDataRows(CadTable* t, const CadTableStyle& style
     }
     if (t->rowTextHeightsInches.size() == oldRows) t->rowTextHeightsInches.resize(newRows, style.textHeightInches);
     if (t->cellTextHeightsInches.size() == oldRows * cols) t->cellTextHeightsInches.resize(newRows * cols, 0.0);
+    if (t->cellAlignments.size() == oldRows * cols) t->cellAlignments.resize(newRows * cols, 0);
   }
   t->cells.resize(header * cols);
   t->cells.insert(t->cells.end(), dataCells.begin(), dataCells.end());

@@ -179,12 +179,14 @@ TEST_CASE("DXF export writes every paper-space entity type tagged with its layou
   REQUIRE(owners.size() == 2);
   for (const std::string& owner : owners) {
     for (const char* type :
-         {"LINE", "CIRCLE", "ARC", "ELLIPSE", "LWPOLYLINE", "TEXT", "MTEXT", "VIEWPORT"}) {
+         {"LINE", "CIRCLE", "ARC", "ELLIPSE", "LWPOLYLINE", "TEXT", "MTEXT"}) {
       INFO(owner << " " << type);
       CHECK(std::count(ents.begin(), ents.end(), std::make_pair(std::string(type), owner)) == 1);
     }
+    // The sheet's own viewport and the one on it.
+    CHECK(std::count(ents.begin(), ents.end(), std::make_pair(std::string("VIEWPORT"), owner)) == 2);
   }
-  CHECK(ents.size() == 16);
+  CHECK(ents.size() == 18);
   // The model-space line is still model space (no group 67).
   const std::string text = [&] {
     std::ifstream f(p, std::ios::binary);
@@ -341,8 +343,7 @@ TEST_CASE("DXF export writes block definitions and model/paper INSERT references
   CHECK(text.find("\r\n*Paper_Space0\r\n") != std::string::npos);
   CHECK(text.find("\r\nSheet B\r\n") != std::string::npos);
 
-  // A SOLID HATCH inside a block cannot be represented by CadBlockContent today. Import must report
-  // the unsupported fill rather than silently dropping it.
+  // A solid HATCH inside a block is read into it; a SPLINE is not, and import must say so.
   const auto [titleBlock, endBlock] = DxfBlockDefinitionRange(text, "TitleBlock");
   REQUIRE(titleBlock != std::string::npos);
   REQUIRE(endBlock != std::string::npos);
@@ -368,8 +369,12 @@ TEST_CASE("DXF export writes block definitions and model/paper INSERT references
 
   AppCommandState imported;
   REQUIRE(ImportDxfFile(imported, p.c_str(), log));
-  CHECK(LogContains(log, "block definition 'TitleBlock' skipped 2 unsupported entity/entities (HATCH × 1, SPLINE × 1)"));
+  CHECK(LogContains(log, "block definition 'TitleBlock' skipped 1 unsupported entity/entities (SPLINE × 1)"));
   REQUIRE(imported.drawing.blockDefs.size() == 1);
+  const CadBlockContent& importedContent = imported.drawing.blockDefs[0].content;
+  REQUIRE(importedContent.cadFilledRegions.size() == 1);
+  CHECK(importedContent.cadFilledRegions[0].loopCount(0) == 4);
+  CHECK(importedContent.cadFilledRegionAttrs.size() == 1);
   CHECK(imported.drawing.blockDefs[0].name == "TitleBlock");
   REQUIRE(imported.drawing.cadBlockRefs.size() == 1);
   CHECK(imported.drawing.cadBlockRefs[0].defName == "TitleBlock");
@@ -959,6 +964,8 @@ TEST_CASE("DWG writes and reads a sheet dimension natively (REQ-113, issue #1010
   const auto p = (dir.path / "sheet-dim.dwg").string();
   AppCommandState st;
   OneLine(st);
+  st.drawing.modelUnitsPerPlottedInch = 50.f;  // neither the model's scale nor its origin moves a sheet's dimension
+  st.drawing.worldDocumentOriginX = 1000.0;
   PaperLayout sheet;
   sheet.name = "Sheet D";
   CadAnnotation lin;
@@ -993,6 +1000,8 @@ TEST_CASE("DWG writes and reads a sheet dimension natively (REQ-113, issue #1010
     CHECK(a.dimExt1X == Catch::Approx(2.0).margin(1e-3));
     CHECK(a.dimExt2X == Catch::Approx(10.0).margin(1e-3));
     CHECK(a.text.find("8") != std::string::npos);
+    CHECK(a.insX == Catch::Approx(6.0).margin(1e-3));
+    CHECK(a.insY == Catch::Approx(4.15).margin(0.15));
   }
   CHECK(dims == 1);
 }
@@ -2011,4 +2020,120 @@ TEST_CASE("DWG save preserves linetype embedded text and shapes (issue #1624)", 
   CHECK(battIn->embeds[0].shape == 132);
   CHECK(battIn->embeds[0].scale == Catch::Approx(0.2).margin(1e-4));
   CHECK(battIn->embeds[0].offsetX == Catch::Approx(0.05).margin(1e-4));
+}
+
+// What AutoCAD needs to show a sheet, checked in the file itself: GoSurvey's own reader forgives all of it.
+TEST_CASE("A sheet's DWG opens on the sheet in AutoCAD, with its fills, notes and leaders showing",
+          "[dwg][libredwg][paperspace]") {
+  ScratchDir dir("dwg-sheet-acad");
+  const auto p = (dir.path / "sheet.dwg").string();
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 5.f;
+  CadLayerRow frames;
+  frames.name = "Frames";
+  frames.plottable = false;
+  st.drawing.drawingLayerTable.push_back(frames);
+  PaperLayout sheet;
+  sheet.name = "S1";
+  sheet.portraitWidthIn = 11.f;
+  sheet.portraitHeightIn = 17.f;
+  sheet.landscape = true;
+  sheet.presetIdx = -1;
+  Viewport view;
+  view.paperXIn = view.paperYIn = 1.0;
+  view.paperWIn = 10.0;
+  view.paperHIn = 8.0;
+  sheet.viewports = {view};
+  sheet.paperFilledRegions = {SquareHatchRegion(1.f, 1.f, 2.f)};
+  sheet.paperFilledRegionAttrs.resize(1);
+  CadMultileader leader;
+  leader.pathXyz = {1.0, 5.0, 0.0, 3.0, 5.0, 0.0};
+  leader.annotative = true;
+  leader.labelWidthWorld = 2.0;
+  leader.labelHeightWorld = 0.1;
+  leader.label.kind = CadAnnotation::Kind::Mtext;
+  leader.label.text = "SEE NOTE 4";
+  leader.label.insX = 3.15;
+  leader.label.insY = 5.05;
+  sheet.paperMultileaders = {leader};
+  sheet.paperMultileaderAttrs.resize(1);
+  CadAnnotation note;
+  note.kind = CadAnnotation::Kind::Mtext;
+  note.annotative = true;
+  note.text = "[[list=number]]FIRST[[/list]]";
+  note.plottedHeightInches = 0.1;
+  note.insX = note.boxMinX = 12.0;
+  note.insY = note.boxMaxY = 9.0;
+  note.boxMaxX = 15.0;
+  note.boxMinY = 8.0;
+  sheet.paperTexts = {note};
+  sheet.paperTextAttrs.resize(1);
+  CadTable table;
+  table.nativeDwgTable = true;
+  table.cols = 1;
+  table.width = 2.0;
+  table.height = 1.0;
+  table.insX = 12.0;
+  table.insY = 3.0;
+  table.cells = {"A", "B"};
+  table.cellTextHeightsInches = {0.15, 0.1};
+  table.cellAlignments = {5, 0};
+  sheet.paperTables = {table};
+  sheet.paperTableAttrs.resize(1);
+  st.drawing.paperLayouts = {sheet};
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(st, p.c_str(), log, /*asDxf=*/false));
+
+  Dwg_Data dwg{};
+  REQUIRE(dwg_read_file(p.c_str(), &dwg) < DWG_ERR_CRITICAL);
+  std::vector<const Dwg_Entity_VIEWPORT*> views;
+  int fills = 0, leaders = 0, notes = 0;
+  for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
+    const Dwg_Object& o = dwg.object[i];
+    if (o.fixedtype == DWG_TYPE_VIEWPORT) views.push_back(o.tio.entity->tio.VIEWPORT);
+    if (o.fixedtype == DWG_TYPE_HATCH) {
+      ++fills;
+      CHECK(o.tio.entity->tio.HATCH->is_solid_fill == 1);
+    }
+    if (o.fixedtype == DWG_TYPE_MULTILEADER) {
+      ++leaders;
+      const Dwg_Entity_MULTILEADER& m = *o.tio.entity->tio.MULTILEADER;
+      CHECK(m.is_annotative == 0);
+      CHECK(m.ctx.base_vert.y == 1.0);  // the text faces the reader
+      REQUIRE(m.ctx.num_leaders == 1);
+      CHECK(m.ctx.leaders[0].has_lastleaderlinepoint == 1);
+      CHECK(m.ctx.leaders[0].lastleaderlinepoint.x == 3.0);
+      CHECK(m.ctx.leaders[0].dogleg_length == Catch::Approx(0.1));
+    }
+    if (o.fixedtype == DWG_TYPE_MTEXT && o.tio.entity->tio.MTEXT->text_height == 0.1 &&
+        o.tio.entity->tio.MTEXT->ins_pt.x == 12.0) {
+      ++notes;
+      CHECK(o.tio.entity->tio.MTEXT->is_not_annotative == 1);
+    }
+  }
+  REQUIRE(views.size() == 2);
+  CHECK(views[0]->center.x == Catch::Approx(8.5));  // the sheet itself comes first
+  CHECK(views[0]->center.y == Catch::Approx(5.5));
+  CHECK(views[0]->VIEWSIZE >= 11.0);
+  CHECK(fills == 1);
+  CHECK(leaders == 1);
+  CHECK(notes == 1);
+  dwg_free(&dwg);
+
+  AppCommandState in;
+  REQUIRE(ImportLibreCadFile(in, p.c_str(), log, /*asDxf=*/false));
+  REQUIRE(in.drawing.paperLayouts.size() == 1);
+  const PaperLayout& back = in.drawing.paperLayouts[0];
+  for (const CadLayerRow& row : in.drawing.drawingLayerTable)
+    CHECK(row.plottable == (row.name != "Frames"));
+  CHECK(back.viewports.size() == 1);  // the sheet's own viewport is not one of the user's
+  REQUIRE(back.paperMultileaders.size() == 1);
+  const std::vector<double>& path = back.paperMultileaders[0].pathXyz;  // with the landing the file gives it
+  REQUIRE(path.size() == leader.pathXyz.size() + 3);
+  CHECK(std::equal(leader.pathXyz.begin(), leader.pathXyz.end(), path.begin()));
+  REQUIRE(back.paperTables.size() == 1);
+  REQUIRE(back.paperTables[0].cellTextHeightsInches.size() == 2);
+  CHECK(back.paperTables[0].cellAlignments == std::vector<int>{5, 0});
+  CHECK(back.paperTables[0].cellTextHeightsInches[0] / back.paperTables[0].cellTextHeightsInches[1] ==
+        Catch::Approx(1.5));
 }

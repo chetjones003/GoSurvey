@@ -545,6 +545,9 @@ struct CadBlockContent : CadEntityStore {
   std::vector<std::string> lineVis;
   std::vector<std::string> circleVis;
   std::vector<CadBlockNested> nested;
+  /// Hatches, solid or patterned. A drawing keeps its own beside the shared store too.
+  std::vector<CadFilledRegion> cadFilledRegions;
+  std::vector<EntityAttributes> cadFilledRegionAttrs;
 };
 
 /// Pressure class tag (issue #486, D-2026-09-12 decision 1). Fixed enum, not free text, so
@@ -1254,6 +1257,10 @@ inline void CadBlockApplyActionsToPoint(const CadBlockDefinition& def, const Cad
     o.color = insert.color.empty() ? std::string("ByLayer") : insert.color;
   if (!prim.linetype.empty() && follows(prim.linetype))
     o.linetype = insert.linetype.empty() ? std::string("ByLayer") : insert.linetype;
+  if (prim.lineweightMm == kLineweightByBlockMm)
+    o.lineweightMm = insert.lineweightMm;
+  if (CadBlockEqCi(prim.plotStyleName, "ByBlock"))
+    o.plotStyleName = insert.plotStyleName;
   if (onLayer0)
     o.layer = insert.layer.empty() ? std::string("0") : insert.layer;
   o.id = insert.id;
@@ -1328,6 +1335,12 @@ inline void CadBlockShiftContent(CadBlockContent* c, double dx, double dy, doubl
     CadAnnotationPlaneDelta(t, dx, dy, dz, &px, &py, &pz);
     CadAnnotationShiftInPlane(t, px, py, pz);
   }
+  for (CadFilledRegion& f : c->cadFilledRegions)
+    for (size_t i = 0; i + 2 < f.vertsXyz.size(); i += 3) {
+      f.vertsXyz[i] += dx;
+      f.vertsXyz[i + 1] += dy;
+      f.vertsXyz[i + 2] += dz;
+    }
   for (CadBlockNested& n : c->nested) {
     n.xf.x += dx;
     n.xf.y += dy;
@@ -2010,12 +2023,108 @@ inline void CadBlockCollectSnapPoints(const std::vector<CadBlockDefinition>& def
   }
 }
 
+/// \p f as \p xf places it. \p mapPoint carries a definition point into the drawing; the plane and the pattern
+/// turn, mirror and scale with the block.
+template <class MapPoint>
+[[nodiscard]] inline CadFilledRegion CadBlockTransformFill(const CadFilledRegion& f, const CadBlockXform& xf,
+                                                           MapPoint&& mapPoint) {
+  CadFilledRegion w = f;
+  for (size_t i = 0; i + 2 < w.vertsXyz.size(); i += 3)
+    mapPoint(f.vertsXyz[i], f.vertsXyz[i + 1], f.vertsXyz[i + 2], &w.vertsXyz[i], &w.vertsXyz[i + 1], &w.vertsXyz[i + 2]);
+  const auto direction = [&xf](const ray3d::Vec3& d) {
+    double x = 0.0, y = 0.0, z = 0.0;
+    CadBlockXformPoint(xf, d.x, d.y, d.z, &x, &y, &z);
+    return ray3d::Vec3{x - xf.x, y - xf.y, z - xf.z};
+  };
+  ucs::Ucs was, now;
+  if (!ucs::FromNormal({0.0, 0.0, 0.0}, {f.nx, f.ny, f.nz}, &was))
+    return w;
+  ray3d::Vec3 normal = ray3d::Cross(direction(was.xAxis), direction(was.yAxis));
+  const double length = ray3d::Length(normal);
+  if (!(length > 1e-12) || !std::isfinite(length))
+    return w;
+  normal = ray3d::Scale(normal, 1.0 / length);
+  if (std::fabs(normal.x) <= 1e-9 && std::fabs(normal.y) <= 1e-9)
+    normal = {0.0, 0.0, 1.0};  // still in plan, mirrored or not
+  if (!ucs::FromNormal({0.0, 0.0, 0.0}, normal, &now))
+    return w;
+  w.nx = normal.x;
+  w.ny = normal.y;
+  w.nz = normal.z;
+  const double angle = f.patternAngleDeg * 0.017453292519943296;
+  const ray3d::Vec3 along = direction(
+      ray3d::Add(ray3d::Scale(was.xAxis, std::cos(angle)), ray3d::Scale(was.yAxis, std::sin(angle))));
+  w.patternAngleDeg = std::atan2(ray3d::Dot(along, now.yAxis), ray3d::Dot(along, now.xAxis)) / 0.017453292519943296;
+  w.patternScale = f.patternScale * ray3d::Length(along);
+  return w;
+}
+
+/// The hatches \p rootRef places, its own and its nested blocks', in drawing coordinates.
+inline void CadBlockCollectWorldFills(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef,
+                                      const EntityAttributes& insertAttr, std::vector<CadFilledRegion>* out,
+                                      std::vector<EntityAttributes>* outAttrs) {
+  assert(out != nullptr && outAttrs != nullptr);
+  const int root = CadBlockFindDef(defs, rootRef.defName);
+  if (root < 0)
+    return;
+  std::array<CadBlockWalkFrame, kCadBlockMaxNest> stack{};
+  int n = 0;
+  stack[static_cast<size_t>(n++)] = CadBlockWalkFrame{root, rootRef.xf, rootRef.visState, &rootRef};
+  for (int steps = 0; n > 0 && steps < kCadBlockMaxWalk; ++steps) {
+    const CadBlockWalkFrame fr = stack[static_cast<size_t>(--n)];
+    const CadBlockDefinition& def = defs[static_cast<size_t>(fr.defIndex)];
+    const CadBlockContent& c = def.content;
+    const CadBlockRef localRef = fr.ref ? *fr.ref : CadBlockRef{};
+    for (size_t i = 0; i < c.cadFilledRegions.size(); ++i) {
+      out->push_back(CadBlockTransformFill(c.cadFilledRegions[i], fr.xf,
+                                           [&](double lx, double ly, double lz, double* wx, double* wy, double* wz) {
+                                             CadBlockApplyActionsToPoint(def, localRef, &lx, &ly, "geom", {});
+                                             CadBlockXformPoint(fr.xf, lx, ly, lz, wx, wy, wz);
+                                           }));
+      outAttrs->push_back(CadBlockResolveAttr(
+          i < c.cadFilledRegionAttrs.size() ? c.cadFilledRegionAttrs[i] : EntityAttributes{}, insertAttr));
+    }
+    for (const CadBlockNested& child : c.nested) {
+      if (n >= kCadBlockMaxNest)
+        break;
+      const int ci = CadBlockFindDef(defs, child.defName);
+      if (ci < 0)
+        continue;
+      stack[static_cast<size_t>(n++)] =
+          CadBlockWalkFrame{ci, CadBlockCompose(fr.xf, child.xf), child.visState.empty() ? fr.vis : child.visState, nullptr};
+    }
+  }
+}
+
+/// Appends the boundaries of the hatches \p ref places, so a block is measured and picked by them too.
+inline void CadBlockAppendFillEdges(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& ref,
+                                    const EntityAttributes& insertAttr, std::vector<CadBlockWorldSeg>* segs) {
+  std::vector<CadFilledRegion> fills;
+  std::vector<EntityAttributes> attrs;
+  CadBlockCollectWorldFills(defs, ref, insertAttr, &fills, &attrs);
+  for (size_t f = 0; f < fills.size(); ++f) {
+    const std::vector<double>& v = fills[f].vertsXyz;
+    for (size_t loop = 0; loop < fills[f].loopStart.size(); ++loop) {
+      const int begin = fills[f].loopStart[loop], count = fills[f].loopCount(loop);
+      for (int k = 0; k < count; ++k) {
+        const size_t a = static_cast<size_t>(begin + k) * 3, b = static_cast<size_t>(begin + (k + 1) % count) * 3;
+        CadBlockWorldSeg s;
+        s.x0 = v[a]; s.y0 = v[a + 1]; s.z0 = v[a + 2];
+        s.x1 = v[b]; s.y1 = v[b + 1]; s.z1 = v[b + 2];
+        s.attr = attrs[f];
+        segs->push_back(std::move(s));
+      }
+    }
+  }
+}
+
 inline void CadBlockWorldAabb(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& ref, double* mnX,
                               double* mnY, double* mxX, double* mxY) {
   assert(mnX && mnY && mxX && mxY);
   std::vector<CadBlockWorldSeg> segs;
   EntityAttributes dummy;
   CadBlockCollectWorldLines(defs, ref, dummy, &segs);
+  CadBlockAppendFillEdges(defs, ref, dummy, &segs);
   *mnX = *mxX = ref.xf.x;
   *mnY = *mxY = ref.xf.y;
   for (const CadBlockWorldSeg& s : segs) {

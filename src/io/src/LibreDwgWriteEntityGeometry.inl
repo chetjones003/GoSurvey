@@ -178,10 +178,10 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
     hatch->extrusion.y = hatchOcs.zAxis.y;
     hatch->extrusion.z = hatchOcs.zAxis.z;
   }
+  hatch->is_solid_fill = solid ? 1 : 0;  // without it AutoCAD draws a solid fill as an empty outline
   if (!solid) {
     hatch->angle = static_cast<double>(fr.patternAngleDeg) * (kPi / 180.0);
     hatch->scale_spacing = fr.patternScale > 0.0 ? static_cast<double>(fr.patternScale) : 1.0;
-    hatch->is_solid_fill = 0;
   }
   if (r2018Write && fr.annotative && hatch->paths != nullptr) {
     for (BITCODE_BL pi = 0; pi < hatch->num_paths; ++pi)
@@ -193,6 +193,38 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
     DwgExportAttachHatchAnnotationContext(&annotCtx, hatch->parent, hatch, fr, st);
   apply(hatch->parent, at);
   return true;
+}
+
+/// Gives \p leader the landing AutoCAD draws it by. The last point of each branch is where the landing starts, and the
+/// landing runs from there to the text (\p textWidth wide). Without it AutoCAD draws no arrowhead and no landing.
+static void SetMultileaderLanding(Dwg_Entity_MULTILEADER& leader, double textWidth) {
+  Dwg_MLEADER_AnnotContext& ctx = leader.ctx;
+  const BITCODE_3BD at = ctx.content.txt.location, dir = ctx.base_dir;
+  ctx.landing_gap = ctx.text_height * 0.5;
+  ctx.text_top = ctx.text_bottom = 9;  // AutoCAD's own values for a new leader
+  for (BITCODE_BL i = 0; ctx.leaders != nullptr && i < ctx.num_leaders; ++i) {
+    Dwg_LEADER_Node& node = ctx.leaders[i];
+    if (node.num_lines == 0 || node.lines == nullptr || node.lines[0].points == nullptr || node.lines[0].num_points < 2)
+      continue;
+    Dwg_LEADER_Line& line = node.lines[0];
+    const auto last = line.points[--line.num_points];
+    const double along = (at.x - last.x) * dir.x + (at.y - last.y) * dir.y + (at.z - last.z) * dir.z;
+    const double side = along < 0.0 ? -1.0 : 1.0;  // the text may stand on either side of the leader
+    const double reach = side > 0.0 ? along : -along - textWidth;
+    node.has_lastleaderlinepoint = 1;
+    node.lastleaderlinepoint = {last.x, last.y, last.z};
+    node.has_dogleg = 1;
+    node.dogleg_vector = {side * dir.x, side * dir.y, side * dir.z};
+    node.dogleg_length = std::max(0.0, reach - ctx.landing_gap);
+    line.linewt = -2;  // ByBlock, as the leader's own
+    if (i == 0) {
+      ctx.content_base = {last.x + node.dogleg_vector.x * node.dogleg_length,
+                          last.y + node.dogleg_vector.y * node.dogleg_length,
+                          last.z + node.dogleg_vector.z * node.dogleg_length};
+      leader.has_dogleg = 1;
+      leader.landing_dist = node.dogleg_length;
+    }
+  }
 }
 
 // REQ-367 / issue #619: one multileader -> native MULTILEADER (R2010+) or LEADER + MTEXT fallback.
@@ -220,13 +252,7 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
                                           ray3d::Scale(labelPlane.yAxis, std::sin(static_cast<double>(an.rotationRad))));
   dwg_point_3d tp{};
   world(labelAt.x, labelAt.y, labelAt.z, &tp);
-  std::string wire;
-  for (char ch : MtextRichFlattenToPlain(an.text)) {
-    if (ch == '\n')
-      wire += "\\P";
-    else if (ch != '\r')
-      wire += ch;
-  }
+  const std::string wire = DwgMtextWire(an.text, an.fontFamily);
   const double width = std::max(1.0, static_cast<double>(ml.labelWidthWorld > 0.0
                                                               ? ml.labelWidthWorld
                                                               : std::fabs(an.boxMaxX - an.boxMinX)));
@@ -269,6 +295,20 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
           mld->ctx.content.txt.rotation = static_cast<double>(an.rotationRad);
           mld->ctx.base_dir = {labelDir.x, labelDir.y, labelDir.z};
           mld->ctx.base_vert = {up.x, up.y, up.z};
+        } else {
+          mld->ctx.base_vert = {-labelDir.y, labelDir.x, 0.0};  // up the page
+        }
+        SetMultileaderLanding(*mld, width);
+        // A sheet label that needs no wrapping says so with a zero width, or AutoCAD may still break its line.
+        if (mld->ctx.has_content_txt && BlockHeaderObjectHandle(hdr) != dwg_model_space_object(dwg)->handle.value) {
+          auto* font = Shx::Resolve(an.fontFamily);
+          bool wraps = false;
+          std::istringstream lines(MtextRichFlattenToPlain(an.text));
+          for (std::string line; std::getline(lines, line);)
+            wraps = wraps || width < (font != nullptr && font->valid()
+                                          ? static_cast<double>(Shx::MeasureWidthPx(*font, line, static_cast<float>(textH)))
+                                          : CadTableEstimatedTextWidth(line, textH));
+          if (!wraps) mld->ctx.content.txt.width = 0.0;
         }
         const BITCODE_BL styleId = tw.MleaderStyleObjId(ml.styleName);
         if (styleId >= 0) mld->mleaderstyle = tw.RefObjId(styleId);
@@ -279,6 +319,9 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
         }
         if (mld->ctx.has_content_txt)
           mld->ctx.content.txt.alignment = static_cast<BITCODE_BS>(std::clamp(an.mtextAttach, 1, 9));
+        // DXF group 176, which LibreDWG names an angle: how the text lines up (0 left, 1 centre, 2 right). AutoCAD
+        // extends the landing to where the first line starts, so centre here ran it through left-aligned text.
+        mld->ctx.text_angletype = static_cast<BITCODE_BS>((std::clamp(an.mtextAttach, 1, 9) - 1) % 3);
         if (r2018Write && ml.annotative && mld->parent != nullptr)
           WriteAnnotativeEntityEed(dwg, mld->parent, &ml.annotativeVisibleScaleNames);
         if (annotCtx.enabled && ml.annotative && mld->parent != nullptr)
@@ -408,7 +451,8 @@ static void WriteSplineEntities(TableWriter& tw, Dwg_Object_BLOCK_HEADER* hdr, c
 }
 
 // REQ-366 / REQ-113 (issue #1010): one dimension (aligned, linear or angular) as a native DWG DIMENSION with its
-// anonymous block. Shared by model space and sheets; \p ox / \p oy shift local -> world (0 on a sheet).
+// anonymous block. Shared by model space and sheets; \p ox / \p oy shift local -> world (0 on a sheet, which is in
+// plotted inches whatever the model's scale).
 struct DimWriteState {
   Dwg_Object_DIMSTYLE* dimStyle = nullptr;  ///< DIMSTYLE created lazily on the first dimension
   int anonCounter = 0;                       ///< last "*D<n>" anonymous block number tried
@@ -416,7 +460,7 @@ struct DimWriteState {
 
 static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, TableWriter& tw,
                                      const AppCommandState& st, const CadAnnotation& an,
-                                     const EntityAttributes* at, double ox, double oy, bool r2018Write,
+                                     const EntityAttributes* at, double ox, double oy, bool onSheet, bool r2018Write,
                                      DwgExportAnnotContext& annotCtx, DimWriteState& ds) {
   // A tilted dimension's points are in its plane's coordinates (issue #1700): AutoCAD keeps the
   // extension and dimension-line points (groups 13, 14, 10) in world coordinates, so they are placed
@@ -440,14 +484,14 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
   };
   const DimensionStyle& style = CadDimensionStyleForAnnotation(st, an);
   const CadDimStrokeParams sp = CadDimStrokeParamsFor(  // issue #1676
-      an, style, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales, st.currentAnnotationScaleIndex,
-      nullptr, true, st.viewportDimArrowScale);
+      an, style, onSheet ? 1.0 : st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
+      st.currentAnnotationScaleIndex, nullptr, !onSheet, st.viewportDimArrowScale);
   CadDimWorldStrokes strokes;
   CadDimBuildWorldStrokes(an, sp, &strokes);
   const double labelH = std::max(static_cast<double>(CadDimTextHeightWorld(an, &style, sp.modelUnitsPerPlottedInch)), 1e-3);
   Dwg_Object_BLOCK_HEADER* anonBlk = WriteDimAnonymousBlock(
-      dwg, &ds.anonCounter, strokes, static_cast<double>(an.insZ), st.drawing.worldDocumentOriginX,
-      st.drawing.worldDocumentOriginY, CadAnnotationResolvedText(st, an), labelH, &an);
+      dwg, &ds.anonCounter, strokes, static_cast<double>(an.insZ), ox, oy, CadAnnotationResolvedText(st, an), labelH, &an,
+      style.textFont.empty() ? nullptr : dwg_find_tablehandle(dwg, style.textFont.c_str(), "STYLE"));
   dwg_point_3d textMid{};
   world(strokes.ok ? strokes.labelX : an.insX, strokes.ok ? strokes.labelY : an.insY, an.insZ, &textMid);
   Dwg_DIMENSION_common* common = nullptr;
@@ -519,12 +563,16 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
       common->dimstyle = dwg_add_handleref(dwg, 5, styleRef->absolute_ref, nullptr);
     // Kept as the rich wire, written back as MTEXT contents (the import reads it as such).
     common->user_text = dwg_add_u8_input(
-        dwg, AcadMtextWireFromRich(SanitizeDwgTextSymbols(an.dimensionTextOverride), an.fontFamily, 0.0).c_str());
+        dwg, DwgMtextWire(an.dimensionTextOverride, an.fontFamily).c_str());
     // DXF 53 turns the text away from its default. A label along its line (as the DIM commands and the import
     // set it) is the default, written as 0, so an unturned dimension round-trips unchanged.
     constexpr double kSameRotationRad = 1e-4;  // float label rotation against the double geometry's
+    const bool reversed = std::isfinite(lineTextRotation) && std::cos(an.rotationRad - lineTextRotation) < 0.0;
     const bool defaultRotation =
-        std::isfinite(lineTextRotation) && std::fabs(an.rotationRad - lineTextRotation) < kSameRotationRad;
+        std::isfinite(lineTextRotation) &&
+        std::fabs(CadAngNormalizeMinusPiToPi(an.rotationRad - lineTextRotation - (reversed ? kPi : 0.0))) < kSameRotationRad;
+    // Text reading the other way was set in a turned UCS: its direction (group 51, negated) keeps it that way.
+    if (defaultRotation && reversed) common->horiz_dir = -an.rotationRad;
     common->text_rotation = defaultRotation ? 0.0 : static_cast<double>(an.rotationRad);
     common->elevation = static_cast<double>(an.insZ);
     if (tiltedDim) {

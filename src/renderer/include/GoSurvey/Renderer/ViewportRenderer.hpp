@@ -602,6 +602,23 @@ private:
     float shadedAmbient;
   };
   void DrawSolidFilledRegions(const SolidFillPassInput& in);
+  /// The hatches the block inserts place, as a view with these frozen layers at this annotation scale shows them.
+  struct BlockFills {
+    std::vector<std::string> frozenLayers;
+    double annotationScale = 1.0;
+    std::string scaleName;
+    std::vector<CadFilledRegion> regions;
+    std::vector<EntityAttributes> attrs;
+    CadHatchDisplayGeometry patterns;  ///< Parallel to \ref regions; empty for a solid one.
+  };
+  /// Finds or builds the \ref BlockFills of the view being drawn, for this pass and the pattern pass. Every set is
+  /// kept until \p revision changes, so a sheet's viewports do not rebuild each other's.
+  void RefreshBlockFills(const CadExtendedGeometryInput& extended, const std::vector<CadLayerRow>* drawingLayers,
+                         const std::vector<std::string>& frozenLayers, std::uint32_t revision);
+  std::vector<BlockFills> blockFillSets_;
+  std::size_t blockFillSet_ = 0;  ///< The one for the view being drawn.
+  std::uint64_t blockFillSerial_ = 0;
+  std::uint32_t blockFillRevision_ = ~0u;
   /// What the hatch pass (ViewportHatchPass.cpp) reads from the frame being rendered.
   struct HatchPassInput {
     const CadExtendedGeometryInput* extended;

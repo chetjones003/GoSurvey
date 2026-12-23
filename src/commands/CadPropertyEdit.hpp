@@ -53,6 +53,9 @@ inline constexpr double kDefaultPlottedTextHeightInches = 0.0625;
 [[nodiscard]] Outcome SetCircleField(AppCommandState& st, int circleIndex, CircleField field, double value);
 [[nodiscard]] Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field, double value);
 [[nodiscard]] Outcome SetTextContent(AppCommandState& st, int annotationIndex, const std::string& text);
+/// The same edits for the open sheet's text, in paper inches. The content edit also takes a multileader's label.
+[[nodiscard]] Outcome SetSheetTextNumber(AppCommandState& st, PaperEntityRef ref, TextField field, double value);
+[[nodiscard]] Outcome SetSheetTextContent(AppCommandState& st, PaperEntityRef ref, const std::string& text);
 
 /// Live model-space readout for a dimension in Properties (issue #1676): drawn text height,
 /// arrow length, and label anchor (auto-placed until dragged or edited).

@@ -1,4 +1,6 @@
 #pragma once
+
+#include <functional>
 #include <string>
 #include <QByteArray>
 #include <QCache>
@@ -26,12 +28,13 @@ class QtAnnotationTextCache {
 };
 
 struct AppCommandState;
+struct PaperLayout;
+struct Viewport;
 struct CadTable;
 struct EntityAttributes;
 /// Draw a table in paper inches using the same cells, styling and text layout as model space.
 void DrawQtPaperTable(QPainter& painter, const AppCommandState& state, const CadTable& table,
-                      const EntityAttributes* attrs, const QPointF& paperOrigin, double pixelsPerInch);
-struct Viewport;
+                      const EntityAttributes* attrs, const QPointF& paperOrigin, double pixelsPerInch, bool selected);
 struct Camera;
 struct SurveyPointMovePreview {
   int pointId;
@@ -44,6 +47,13 @@ float MeasureQtMtextHeight(float pixels, const std::string& wire, const std::str
 // TEXT as the model view draws it (issue #1624): the stroke layout for an SHX font, else MeasureQtText.
 void MeasureQtDrawnText(float pixels, const std::string& wire, const std::string& family, float* width, float* height);
 /// Draw paper text at the painter's origin in the annotation's own axes.
+/// The hatches of \p layout, its own and its block inserts', which go under its linework as in a plot: a solid one
+/// filled, a patterned one as its lines. \p project maps paper inches to the painter.
+void DrawQtSheetHatches(QPainter& painter, AppCommandState& state, const PaperLayout& layout,
+                        const std::function<QPointF(double, double)>& project);
+/// A sheet's own dimension, in \p ink unless its style sets a color. False when \p annotation is not a dimension.
+bool DrawQtPaperDimension(QPainter& painter, const AppCommandState& state, const CadAnnotation& annotation, const QColor& ink,
+                          const QPointF& paperOrigin, double pixelsPerInch);
 void DrawQtPaperAnnotationText(QPainter& painter, const CadAnnotation& annotation, double pixelsPerInch);
 void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, double width, double height,
                             QtAnnotationTextCache& surveyLabels, const SurveyPointMovePreview* preview = nullptr);
