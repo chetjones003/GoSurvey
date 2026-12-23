@@ -22,14 +22,14 @@ double ProgressAt(qint64 elapsedMs, bool updateCheckPending);
 // Neutral phase label for the elapsed time; the display time is split evenly across the phases.
 QString PhaseLabelAt(qint64 elapsedMs);
 
-/// The animated splash card. A total station turns to the artwork's boundary points one after another and measures them,
-/// the lines and lots between them fill in, and scan waves light the artwork's linework. The animation loops every
-/// kLoopMs without a jump and starts on the plain artwork. The corners outside the rounded card are transparent, so the
-/// splash window needs Qt::WA_TranslucentBackground.
+/// The animated splash card. A total station measures each corner of a lot in the artwork twice, on face 1 and, after
+/// flopping its telescope, on face 2. The lot's lines and area fill in, and scan waves light the artwork's linework. The
+/// animation loops every kLoopMs without a jump. The corners outside the rounded card are transparent, so the splash
+/// window needs Qt::WA_TranslucentBackground.
 class Scene {
  public:
-  /// `glow` is a grey mask of the artwork's linework (qt-splash-glow.png). `station` holds the instrument at every
-  /// heading (qt-splash-station.png, from tools/gen_splash_station.py). `devicePixelRatio` keeps the card sharp on HiDPI
+  /// `glow` is a grey mask of the artwork's linework (qt-splash-glow.png). `station` holds the instrument in every
+  /// pose (qt-splash-station.png, from tools/gen_splash_station.py). `devicePixelRatio` keeps the card sharp on HiDPI
   /// displays. With `animated` off (Windows "animation effects" disabled) the finished survey is shown still.
   Scene(const QPixmap& artwork, const QImage& glow, const QImage& station, const QString& version,
         qreal devicePixelRatio, bool animated);
@@ -40,13 +40,13 @@ class Scene {
   static constexpr int kLoopMs = 8000;
 
  private:
-  void DrawStation(QPainter& painter, double heading) const;
+  void DrawStation(QPainter& painter, double frame) const;
 
   qreal m_Dpr;
   bool m_Animated;
   QPixmap m_Artwork;  // card sized
   QPixmap m_Glow;     // amber linework, card sized
-  QImage m_Station;   // the instrument's headings, at card scale
+  QImage m_Station;   // the instrument's poses, at card scale
   QPixmap m_Shade;    // darkens the text side and the bottom
   QPixmap m_Text;     // wordmark, version and card outline
 };

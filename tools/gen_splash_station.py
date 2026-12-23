@@ -1,11 +1,13 @@
-"""Renders resources/qt-splash-station.png: the splash's total station at every heading it can turn to.
+"""Renders resources/qt-splash-station.png: every pose the splash's total station moves through.
 
-Run: python tools/gen_splash_station.py   (needs numpy and Pillow; about a minute)
+Run: python tools/gen_splash_station.py   (needs numpy and Pillow; a few minutes)
 
-The instrument is a signed-distance model, ray-marched with a parallel camera tilted down kTilt degrees. Units are
-pixels of qt-splash-bg.png. The sheet is a grid of cells; cell n faces FIRST + n * STEP degrees, clockwise from
-straight away from the viewer. src/qt/QtSplash.cpp repeats the layout constants below: change both together.
+The instrument is a signed-distance model, ray-marched with a parallel camera tilted down 15 degrees. Units are pixels
+of qt-splash-bg.png. The sheet is a grid of cells in the order the animation plays them: at each point a flop from
+face 1 to face 2, then a flop back to face 1 at the next point, and at the end back to the first. The points and the
+layout constants are read from src/qt/QtSplash.cpp, so rerun this after changing them there.
 """
+import re
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -13,10 +15,23 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-TILT = np.radians(15)
-FIRST, STEP, COUNT, COLUMNS = 170, 2, 80, 10
-CELL_W, CELL_H = 232, 272
-AXIS_X, AXIS_Y = 116, 236  # the cell pixel of the vertical axis at the bottom of the body
+ROOT = Path(__file__).parents[1]
+SOURCE = (ROOT / "src/qt/QtSplash.cpp").read_text(encoding="utf-8")
+
+
+def constant(name):
+    return float(re.search(rf"constexpr \w+ {name} = ([\d.]+)", SOURCE).group(1))
+
+
+def point(name):
+    return tuple(float(v) for v in re.search(rf"constexpr QPointF {name} = ArtworkPoint\(([\d.]+), ([\d.]+)\)", SOURCE).groups())
+
+
+CAMERA = np.arcsin(constant("kCameraTiltSin"))
+FLOP_FRAMES, COLUMNS = int(constant("kFlopFrames")), int(constant("kSheetColumns"))
+CELL_W, CELL_H = int(constant("kCellWidth")), int(constant("kCellHeight"))
+AXIS_X, AXIS_Y = point("kCellAxis")  # the cell pixel of the vertical axis at the bottom of the body
+PIVOT = 119  # height of the telescope's axis
 SS = 3  # samples per pixel each way
 
 BODY, DARK, SCREEN, GLASS, METAL = range(5)
@@ -37,8 +52,13 @@ def cylinder(p, centre, axis, radius, half, r=1.5):
     return np.minimum(np.maximum(along, out), 0) + np.hypot(np.maximum(along, 0), np.maximum(out, 0)) - r
 
 
-def model(p):
-    """Distance and material. x: along the trunnion axis, y: where the telescope looks, z: up."""
+def model(p, tilt):
+    """Distance and material. x: along the trunnion axis, y: where the level telescope looks, z: up. `tilt` raises the telescope."""
+    c, s = np.float32(np.cos(tilt)), np.float32(np.sin(tilt))
+    up = p[:, 2] - PIVOT
+    scope = np.stack([p[:, 0], p[:, 1] * c + up * s, up * c - p[:, 1] * s + PIVOT], 1)
+    mirrored = scope.copy()
+    mirrored[:, 0] = np.abs(mirrored[:, 0])
     m = p.copy()
     m[:, 0] = np.abs(m[:, 0])  # the instrument is symmetric left to right
     parts = []
@@ -66,18 +86,18 @@ def model(p):
     add(post, BODY)
     add(box(m, (0, 0, 210), (54, 11, 6), 4), BODY)
     # Telescope.
-    add(box(m, (0, 0, 117), (31, 35, 41), 6), BODY)
-    add(box(m, (0, 0, 117), (32, 25, 30), 3), DARK)
-    add(cylinder(m, (0, 0, 119), 0, 14, 40), DARK)
-    tube = cylinder(p, (0, 46, 119), 1, 26, 16)
-    tube = np.maximum(tube, -cylinder(p, (0, 64, 119), 1, 21.5, 7, .5))
+    add(box(mirrored, (0, 0, 117), (31, 35, 41), 6), BODY)
+    add(box(mirrored, (0, 0, 117), (32, 25, 30), 3), DARK)
+    add(cylinder(mirrored, (0, 0, 119), 0, 14, 40), DARK)
+    tube = cylinder(scope, (0, 46, 119), 1, 26, 16)
+    tube = np.maximum(tube, -cylinder(scope, (0, 64, 119), 1, 21.5, 7, .5))
     add(tube, DARK)
-    glass = np.sqrt(p[:, 0] ** 2 + (p[:, 1] - 26) ** 2 + (p[:, 2] - 119) ** 2) - 34
-    add(np.maximum(glass, np.hypot(p[:, 0], p[:, 2] - 119) - 21.5), GLASS)
-    add(cylinder(p, (0, -42, 119), 1, 17, 12), DARK)
-    add(cylinder(p, (0, -56, 119), 1, 12, 9), METAL)
-    add(cylinder(p, (0, -62, 119), 1, 9, 5), DARK)
-    add(cylinder(p, (0, 4, 163), 2, 6, 8), METAL)
+    glass = np.sqrt(scope[:, 0] ** 2 + (scope[:, 1] - 26) ** 2 + (scope[:, 2] - 119) ** 2) - 34
+    add(np.maximum(glass, np.hypot(scope[:, 0], scope[:, 2] - 119) - 21.5), GLASS)
+    add(cylinder(scope, (0, -42, 119), 1, 17, 12), DARK)
+    add(cylinder(scope, (0, -56, 119), 1, 12, 9), METAL)
+    add(cylinder(scope, (0, -62, 119), 1, 9, 5), DARK)
+    add(cylinder(scope, (0, 4, 163), 2, 6, 8), METAL)
     # Tangent screws and the turning ring under the body.
     add(cylinder(p, (70, 8, 28), 0, 12, 10, 3), DARK)
     add(cylinder(p, (-70, -8, 28), 0, 12, 10, 3), DARK)
@@ -87,12 +107,12 @@ def model(p):
     return d[best, np.arange(len(p))], np.array([q[1] for q in parts])[best]
 
 
-def march(origin, ray, far, steps=110, hit=.12):
+def march(origin, ray, far, tilt, steps=110, hit=.12):
     t = np.zeros(len(origin), np.float32)
     live = np.arange(len(origin))
     done = np.zeros(len(origin), bool)
     for _ in range(steps):
-        d = model(origin[live] + ray[live] * t[live, None])[0]
+        d = model(origin[live] + ray[live] * t[live, None], tilt)[0]
         t[live] += d * .92
         done[live[d < hit]] = True
         live = live[(d >= hit) & (t[live] < far)]
@@ -106,22 +126,21 @@ def unit(v):
     return v / np.linalg.norm(v)
 
 
-def render(heading):
-    a = np.radians(heading)
+def render(pose):
+    a, tilt = np.radians(pose[0]), np.radians(pose[1])
     # World: X right, Y away, Z up.  Columns of `turn` are the model's axes in the world.
     turn = np.array([[np.cos(a), np.sin(a), 0], [-np.sin(a), np.cos(a), 0], [0, 0, 1]], np.float32)
-    view = np.array([0, np.cos(TILT), -np.sin(TILT)], np.float32)
-    up = np.array([0, np.sin(TILT), np.cos(TILT)], np.float32)
+    view = np.array([0, np.cos(CAMERA), -np.sin(CAMERA)], np.float32)
+    up = np.array([0, np.sin(CAMERA), np.cos(CAMERA)], np.float32)
     px, py = np.meshgrid((np.arange(CELL_W * SS) + .5) / SS - AXIS_X, AXIS_Y - (np.arange(CELL_H * SS) + .5) / SS)
     origin = (np.stack([px.ravel(), 0 * px.ravel(), 0 * px.ravel()], 1) + py.ravel()[:, None] * up - 260 * view)
     local = (origin @ turn).astype(np.float32)
     ray = np.broadcast_to((view @ turn).astype(np.float32), local.shape)
-    t, hit = march(local, ray, 520)
+    t, hit = march(local, ray, 520, tilt)
     p = local[hit] + ray[hit] * t[hit, None]
-    mat = model(p)[1]
+    mat = model(p, tilt)[1]
     e = .35
-    n = np.stack([model(p + e * np.eye(3, dtype=np.float32)[i])[0] - model(p - e * np.eye(3, dtype=np.float32)[i])[0]
-                  for i in range(3)], 1)
+    n = np.stack([model(p + e * axis, tilt)[0] - model(p - e * axis, tilt)[0] for axis in np.eye(3, dtype=np.float32)], 1)
     n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
 
     def lit(direction, shadow):
@@ -132,14 +151,14 @@ def render(heading):
         if shadow:
             open_ = np.ones(len(p), np.float32)
             at = np.where(diffuse > 0)[0]
-            open_[at] = ~march(p[at] + n[at] * .8, np.broadcast_to(l, (len(at), 3)), 260, 50, .15)[1]
+            open_[at] = ~march(p[at] + n[at] * .8, np.broadcast_to(l, (len(at), 3)), 260, tilt, 50, .15)[1]
             open_ = .12 + .88 * open_
             diffuse, shine = diffuse * open_, shine * open_
         return diffuse[:, None], shine[:, None]
 
     ao = np.ones(len(p), np.float32)
     for k in (3, 8, 18):
-        ao -= np.clip(k - model(p + n * k)[0], 0, None) / k * .26
+        ao -= np.clip(k - model(p + n * k, tilt)[0], 0, None) / k * .26
     ao = np.clip(ao, .15, 1)[:, None]
     sky = (.5 + .5 * (n @ np.array([0, 0, 1], np.float32)))[:, None]
     key, key_s = lit((.95, -.16, .42), True)
@@ -159,17 +178,36 @@ def render(heading):
     return (image * 255 + .5).astype(np.uint8)
 
 
+def aim(at):
+    """Heading (clockwise from straight away from the viewer) and tilt that lay the barrel along the shot's line."""
+    foot, scope = point("kStationFoot"), point("kTelescope")
+    heading = np.arctan2(at[0] - foot[0], (foot[1] - at[1]) / constant("kGroundForeshortening"))
+    slope = (scope[1] - at[1]) / (at[0] - scope[0])  # the line's rise over run on the screen
+    tilt = np.arctan((slope * np.sin(heading) - np.cos(heading) * np.sin(CAMERA)) / np.cos(CAMERA))
+    return np.degrees(heading), np.degrees(tilt)
+
+
+def poses():
+    shots = re.search(r"kCorners\[\] = \{(.*?)\};", SOURCE, re.S).group(1)
+    face1 = [aim((float(x), float(y))) for x, y in re.findall(r"ArtworkPoint\((\d+), (\d+)\)", shots)]
+    stops = [pose for heading, tilt in face1 for pose in ((heading, tilt), (heading + 180, 180 - tilt))] + face1[:1]
+    path = []
+    for start, end in zip(stops, stops[1:]):
+        path += [tuple(np.array(start) + (np.array(end) - start) * k / FLOP_FRAMES) for k in range(FLOP_FRAMES)]
+    return path
+
+
 def main():
-    headings = [FIRST + i * STEP for i in range(COUNT)]
-    if len(sys.argv) > 2:  # preview: out.png heading...
-        Image.fromarray(np.hstack([render(float(h)) for h in sys.argv[2:]])).save(sys.argv[1])
+    path = poses()
+    if len(sys.argv) > 2:  # preview: out.png frame...
+        Image.fromarray(np.hstack([render(path[int(i)]) for i in sys.argv[2:]])).save(sys.argv[1])
         return
-    sheet = np.zeros((-(-COUNT // COLUMNS) * CELL_H, COLUMNS * CELL_W, 4), np.uint8)
+    sheet = np.zeros((-(-len(path) // COLUMNS) * CELL_H, COLUMNS * CELL_W, 4), np.uint8)
     with ProcessPoolExecutor(8) as pool:
-        for i, cell in enumerate(pool.map(render, headings)):
+        for i, cell in enumerate(pool.map(render, path)):
             row, column = divmod(i, COLUMNS)
             sheet[row * CELL_H:(row + 1) * CELL_H, column * CELL_W:(column + 1) * CELL_W] = cell
-    Image.fromarray(sheet).save(Path(__file__).parents[1] / "resources/qt-splash-station.png", optimize=True)
+    Image.fromarray(sheet).save(ROOT / "resources/qt-splash-station.png", optimize=True)
 
 
 if __name__ == "__main__":
