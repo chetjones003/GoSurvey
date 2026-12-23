@@ -70,7 +70,7 @@ void CurveRows(const TableInput& in, AlignmentTableText* out) {
     if (!in.a.CurveDataFor(i, &cd)) continue;
     Row(out, {in.tags[static_cast<size_t>(i)], Sta(in.a, in.a.EntityStartStation(i), in.station),
               Sta(in.a, in.a.EntityEndStation(i), in.station), Lin(in.precision, cd.radius),
-              FormatSweptAngle(cd.delta / kDegToRad, in.angles), Lin(in.precision, cd.arcLength),
+              FormatCurveAngle(cd.delta / kDegToRad, in.angles), Lin(in.precision, cd.arcLength),
               Lin(in.precision, cd.tangentLength), Lin(in.precision, cd.chord), Dir(in.a.Entities()[static_cast<size_t>(i)])});
   }
 }
@@ -87,7 +87,7 @@ void SpiralRows(const TableInput& in, AlignmentTableText* out) {
     Row(out, {in.tags[static_cast<size_t>(i)], Sta(in.a, in.a.EntityStartStation(i), in.station),
               Sta(in.a, in.a.EntityEndStation(i), in.station), Lin(in.precision, sd.length), Lin(in.precision, sd.parameterA),
               SpiralRadius(in.precision, sd.startRadius), SpiralRadius(in.precision, sd.endRadius),
-              FormatSweptAngle(sd.deflection / kDegToRad, in.angles), sd.right ? "Right" : "Left"});
+              FormatCurveAngle(sd.deflection / kDegToRad, in.angles), sd.right ? "Right" : "Left"});
   }
 }
 
@@ -108,11 +108,11 @@ void SegmentRows(const TableInput& in, AlignmentTableText* out) {
       Row(out, {tag, "Tangent", start, end, Lin(in.precision, e.length), Brg(in.angles, e.startAzimuth), "", "", ""});
     else if (e.kind == EntityKind::Arc && in.a.CurveDataFor(i, &cd))
       Row(out, {tag, "Curve", start, end, Lin(in.precision, cd.arcLength), "", Lin(in.precision, cd.radius),
-                FormatSweptAngle(cd.delta / kDegToRad, in.angles), Dir(e)});
+                FormatCurveAngle(cd.delta / kDegToRad, in.angles), Dir(e)});
     else if (e.kind == EntityKind::Spiral && SpiralDataFor(i, in.a, &sd))
       Row(out, {tag, "Spiral", start, end, Lin(in.precision, sd.length), "",
                 SpiralRadius(in.precision, sd.startRadius) + " - " + SpiralRadius(in.precision, sd.endRadius),
-                FormatSweptAngle(sd.deflection / kDegToRad, in.angles), Dir(e)});
+                FormatCurveAngle(sd.deflection / kDegToRad, in.angles), Dir(e)});
   }
 }
 
@@ -213,7 +213,7 @@ AlignmentTableText SliceTableRows(const AlignmentTableText& full, int firstRow, 
 std::vector<std::string> CurveLabelLines(const CurveData& c, int linearPrecision, const AngleDisplaySettings& angles) {
   // \xCE\x94 is the Greek capital delta in UTF-8, as the spec writes it. Feet, as the spec example reads (REQ-492.3);
   // metric label units are a later format setting, not this slice.
-  return {"R = " + Lin(linearPrecision, c.radius) + "'", "\xCE\x94 = " + FormatSweptAngle(c.delta / kDegToRad, angles),
+  return {"R = " + Lin(linearPrecision, c.radius) + "'", "\xCE\x94 = " + FormatCurveAngle(c.delta / kDegToRad, angles),
           "L = " + Lin(linearPrecision, c.arcLength) + "'", "T = " + Lin(linearPrecision, c.tangentLength) + "'"};
 }
 

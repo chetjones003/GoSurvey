@@ -450,7 +450,7 @@ struct SpiralData {
   double startRadius = 0.0;
   double endRadius = 0.0;
   double parameterA = 0.0;
-  double deflection = 0.0;  ///< Total heading change, radians.
+  double deflection = 0.0;  ///< Total heading change, radians (> 0; `right` gives the side).
   bool right = true;
   /// REQ-481.5a, measured from the spiral's tangent end (TS for a spiral in, ST for a spiral out) along that tangent.
   /// Zero, with `tangentEnd` false, for a spiral between two curves.

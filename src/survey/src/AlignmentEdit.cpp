@@ -68,6 +68,10 @@ Point2 EndOf(const Entity& e) {
 
 double EndAzOf(const Entity& e) { return NormAz(e.startAzimuth + HeadingChange(e)); }
 
+double AzimuthAt(const Entity& e, double s) {
+  return e.startAzimuth + (e.kind == EntityKind::Spiral ? SpiralHeadingDelta(e, s) : Curvature(e) * s);
+}
+
 bool Valid(const Entity& e) {
   if (!(e.length > 0.0) || !std::isfinite(e.length) || !std::isfinite(e.start.x) || !std::isfinite(e.start.y) ||
       !std::isfinite(e.startAzimuth))
@@ -390,6 +394,7 @@ bool RadiusForCurveParameter(EditParam param, double value, double delta, double
   assert(std::isfinite(delta));
   if (!(value > 0.0) || !std::isfinite(value) || !(delta > 0.0) || delta >= kTwoPi) return false;
   const double half = 0.5 * delta;
+  const double versine = 2.0 * std::sin(0.5 * half) * std::sin(0.5 * half);  // 1 - cos, without losing digits on flat curves
   double r = 0.0;
   switch (param) {
     case EditParam::CurveRadius: r = value; break;
@@ -397,8 +402,8 @@ bool RadiusForCurveParameter(EditParam param, double value, double delta, double
     case EditParam::CurveDegree: r = 100.0 * 180.0 / (kPi * value); break;  // arc definition, per 100 units of arc
     case EditParam::CurveTangent: r = std::fabs(std::cos(half)) > 1e-12 ? value / std::tan(half) : 0.0; break;
     case EditParam::CurveChord: r = std::sin(half) > 1e-12 ? value / (2.0 * std::sin(half)) : 0.0; break;
-    case EditParam::CurveExternal: r = std::cos(half) > 1e-12 && 1.0 / std::cos(half) - 1.0 > 1e-15 ? value / (1.0 / std::cos(half) - 1.0) : 0.0; break;
-    case EditParam::CurveMiddleOrdinate: r = 1.0 - std::cos(half) > 1e-15 ? value / (1.0 - std::cos(half)) : 0.0; break;
+    case EditParam::CurveExternal: r = std::cos(half) > 1e-12 ? value * std::cos(half) / versine : 0.0; break;
+    case EditParam::CurveMiddleOrdinate: r = value / versine; break;
     default: return false;
   }
   if (!(r > 0.0) || !std::isfinite(r)) return false;
@@ -773,11 +778,7 @@ bool Alignment::Mirror(double ax, double ay, double bx, double by) {
     const double dot = vx * ux + vy * uy;
     const double mx = 2.0 * dot * ux - vx, my = 2.0 * dot * uy - vy;  // reflected direction
     e.startAzimuth = NormAz(std::atan2(mx, my));
-    if (e.kind == EntityKind::Arc) e.right = !e.right;
-    if (e.kind == EntityKind::Spiral) {
-      e.right = !e.right;
-      std::swap(e.startRadius, e.radius);
-    }
+    if (e.kind != EntityKind::Line) e.right = !e.right;  // travel still runs start to end, so the radii stay put
   }
   return true;
 }
@@ -1012,6 +1013,39 @@ void ArcArc(const Entity& a, const Entity& b, std::vector<Cand>* out) {
   }
 }
 
+/// Newton's method on "the two paths are at the same place": moves a crossing found on a spiral's chords onto the
+/// spiral itself. Leaves \p c alone where the paths only touch, or never quite meet.
+void SettleCrossing(const Entity& a, const Entity& b, Cand* c) {
+  assert(c != nullptr);
+  double sA = std::clamp(c->sA, 0.0, a.length), sB = std::clamp(c->sB, 0.0, b.length);
+  constexpr int kMaxSteps = 20;
+  for (int step = 0; step < kMaxSteps; ++step) {
+    const Point2 da = Displacement(a, sA), db = Displacement(b, sB);
+    // Start to start first: at state-plane coordinates the sums would lose the last digits.
+    const double gx = (b.start.x - a.start.x) + (db.x - da.x), gy = (b.start.y - a.start.y) + (db.y - da.y);
+    if (std::hypot(gx, gy) < 1e-10) {
+      c->sA = sA;
+      c->sB = sB;
+      c->p = {a.start.x + da.x, a.start.y + da.y};
+      return;
+    }
+    const double azA = AzimuthAt(a, sA), azB = AzimuthAt(b, sB);
+    const double cross = std::sin(azB - azA);
+    if (std::fabs(cross) < 1e-6) return;
+    const double nextA = std::clamp(sA + (gy * std::sin(azB) - gx * std::cos(azB)) / cross, 0.0, a.length);
+    const double nextB = std::clamp(sB + (gy * std::sin(azA) - gx * std::cos(azA)) / cross, 0.0, b.length);
+    if (std::fabs(nextA - sA) + std::fabs(nextB - sB) < 1e-13) {  // stopped at an end, or as close as doubles go
+      if (std::hypot(gx, gy) > 1e-8) return;
+      c->sA = nextA;
+      c->sB = nextB;
+      c->p = {a.start.x + da.x, a.start.y + da.y};
+      return;
+    }
+    sA = nextA;
+    sB = nextB;
+  }
+}
+
 void IntersectSpiralWithEntity(const Alignment& alA, int idxA, const Alignment& alB, int idxB,
                                std::vector<Cand>* out) {
   const Entity& ea = alA.Entities()[static_cast<size_t>(idxA)];
@@ -1046,35 +1080,13 @@ void IntersectSpiralWithEntity(const Alignment& alA, int idxA, const Alignment& 
     }
     return segs;
   };
-  auto refine = [&](Point2 p, const Alignment& al, int idx, double approxS) {
-    const Entity& e = al.Entities()[static_cast<size_t>(idx)];
-    constexpr int iterations = 32;
-    double lo = std::max(0.0, approxS - 0.02);
-    double hi = std::min(e.length, approxS + 0.02);
-    if (!(hi > lo)) return std::clamp(approxS, 0.0, e.length);
-    constexpr double phi = 0.6180339887498948482;
-    double x1 = hi - phi * (hi - lo), x2 = lo + phi * (hi - lo);
-    auto distance2 = [&](double s) {
-      const Point2 q = al.PointAtEntityDistance(idx, s);
-      return (q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y);
-    };
-    double f1 = distance2(x1), f2 = distance2(x2);
-    for (int i = 0; i < iterations; ++i) {
-      if (f1 <= f2) {
-        hi = x2; x2 = x1; f2 = f1; x1 = hi - phi * (hi - lo); f1 = distance2(x1);
-      } else {
-        lo = x1; x1 = x2; f1 = f2; x2 = lo + phi * (hi - lo); f2 = distance2(x2);
-      }
-    }
-    return f1 <= f2 ? x1 : x2;
-  };
   if (ea.kind == EntityKind::Spiral && eb.kind != EntityKind::Spiral) {
     for (const auto& [seg, s0] : chordsOf(alA, idxA)) {
       std::vector<Cand> sub;
       if (eb.kind == EntityKind::Line) LineLine(seg, eb, &sub, nullptr, 0.0);
       else LineArc(seg, eb, &sub, true);
       for (Cand c : sub) {
-        c.sA = refine(c.p, alA, idxA, s0 + c.sA);
+        c.sA += s0;
         out->push_back(c);
       }
     }
@@ -1122,7 +1134,7 @@ void IntersectSpiralWithEntity(const Alignment& alA, int idxA, const Alignment& 
       if (ea.kind == EntityKind::Line) LineLine(ea, seg, &sub, nullptr, 0.0);
       else LineArc(seg, ea, &sub, false);
       for (Cand c : sub) {
-        c.sB = refine(c.p, alB, idxB, s0 + c.sB);
+        c.sB += s0;
         out->push_back(c);
       }
     }
@@ -1169,8 +1181,8 @@ void IntersectSpiralWithEntity(const Alignment& alA, int idxA, const Alignment& 
         std::vector<Cand> sub;
         LineLine(sa, sb, &sub, nullptr, 0.0);
         for (Cand c : sub) {
-          c.sA = refine(c.p, alA, idxA, s0a + c.sA);
-          c.sB = refine(c.p, alB, idxB, s0b + c.sB);
+          c.sA += s0a;
+          c.sB += s0b;
           out->push_back(c);
         }
       }
@@ -1190,9 +1202,11 @@ std::vector<Intersection> IntersectAlignments(const Alignment& a, const Alignmen
       const Entity& eb = b.Entities()[j];
       const double baseB = b.EntityStartStation(static_cast<int>(j));
       std::vector<Cand> cs;
-      if (ea.kind == EntityKind::Spiral || eb.kind == EntityKind::Spiral)
+      if (ea.kind == EntityKind::Spiral || eb.kind == EntityKind::Spiral) {
         IntersectSpiralWithEntity(a, static_cast<int>(i), b, static_cast<int>(j), &cs);
-      else if (ea.kind == EntityKind::Line && eb.kind == EntityKind::Line) LineLine(ea, eb, &cs, overlaps, baseA);
+        for (Cand& c : cs)
+          if (!c.tangential) SettleCrossing(ea, eb, &c);
+      } else if (ea.kind == EntityKind::Line && eb.kind == EntityKind::Line) LineLine(ea, eb, &cs, overlaps, baseA);
       else if (ea.kind == EntityKind::Line) LineArc(ea, eb, &cs, true);
       else if (eb.kind == EntityKind::Line) LineArc(eb, ea, &cs, false);
       else ArcArc(ea, eb, &cs);

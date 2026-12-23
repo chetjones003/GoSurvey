@@ -111,7 +111,11 @@ std::string FormatBearing(double canonicalCwNorthDeg, const AngleDisplaySettings
 std::string FormatSweptAngle(double angleDeg, const AngleDisplaySettings& settings) {
   double angle = std::fabs(angleDeg);
   angle = std::fmod(angle, 360.0);
-  if (angle > 180.0) angle = 360.0 - angle;
+  return FormatCurveAngle(angle > 180.0 ? 360.0 - angle : angle, settings);
+}
+
+std::string FormatCurveAngle(double angleDeg, const AngleDisplaySettings& settings) {
+  const double angle = std::fabs(angleDeg);
   if (settings.type == AngleDisplayType::DecimalDegrees)
     return anglefmt_detail::FormatDecimalDeg(angle, settings.precision);
   return anglefmt_detail::FormatDms(angle, settings.precision, false);

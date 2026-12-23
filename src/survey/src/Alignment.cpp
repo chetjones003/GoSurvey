@@ -1,6 +1,8 @@
 #include "GoSurvey/Survey/AlignmentModel.hpp"
 #include "GoSurvey/Survey/Clothoid.hpp"
 
+#include <GoSurvey/Core/NumFormat.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -916,9 +918,11 @@ std::vector<Point2> Alignment::SampleEntityForDisplay(int entityIndex, double ma
 // ---------------------------------------------------------------- station formatting
 
 std::string FormatStation(double station, const StationFormat& fmt) {
-  const bool neg = station < 0.0;
-  const double v = std::fabs(station);
   const int dec = std::clamp(fmt.decimals, 0, 9);
+  // Halves round up as typed (12+34.565 is 12+34.57), like every other length, and a hair below zero is 0+00.
+  const double shown = DisplayRounded(station, dec);
+  const bool neg = shown < 0.0;
+  const double v = std::fabs(shown);
   std::string body;
   if (fmt.delimiter == '\0') {
     char buf[64];
@@ -1338,7 +1342,7 @@ bool SpiralDataFor(int entityIndex, const Alignment& a, SpiralData* out) {
   out->startRadius = e.startRadius;
   out->endRadius = e.radius;
   out->right = e.right;
-  out->deflection = SpiralHeadingDelta(e, e.length);
+  out->deflection = std::fabs(SpiralHeadingDelta(e, e.length));  // `right` says which way
   const double curvatureChange = std::fabs(SpiralKappaEnd(e) - SpiralKappaStart(e));
   if (curvatureChange > 0.0) out->parameterA = std::sqrt(e.length / curvatureChange);
   const double rFinite = IsInfiniteSpiralRadius(e.radius) ? e.startRadius : e.radius;
@@ -1352,7 +1356,7 @@ bool SpiralDataFor(int entityIndex, const Alignment& a, SpiralData* out) {
   const double az = fromStart ? e.startAzimuth : NormAz(a.GetBearingAtStation(s1) + kPi);
   const double ux = std::sin(az), uy = std::cos(az);
   const double dx = curveEnd.x - origin.x, dy = curveEnd.y - origin.y;
-  const double theta = std::fabs(out->deflection);
+  const double theta = out->deflection;
   if (!(theta > 0.0 && theta < kPi) || !std::isfinite(theta)) return true;
   out->tangentEnd = true;
   out->totalX = dx * ux + dy * uy;

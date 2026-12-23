@@ -232,13 +232,13 @@ void RunAlignmentList(AppCommandState& st, const std::string& args, std::vector<
         alignment::CurveData cd;
         (void)a.CurveDataFor(ii, &cd);
         row += std::string("Curve ") + (e.right ? "right" : "left") + "  R " + Lin(st, cd.radius) + "  delta " +
-               FormatSweptAngle(cd.delta / kDegToRad, CadAngleDisplaySettings(st)) + "  L " + Lin(st, cd.arcLength) +
+               FormatCurveAngle(cd.delta / kDegToRad, CadAngleDisplaySettings(st)) + "  L " + Lin(st, cd.arcLength) +
                "  T " + Lin(st, cd.tangentLength) + "  C " + Lin(st, cd.chord);
       } else {
         alignment::SpiralData sd;
         (void)alignment::SpiralDataFor(ii, a, &sd);
         row += std::string("Spiral ") + (e.right ? "right" : "left") + "  Ls " + Lin(st, sd.length) + "  R " +
-               Lin(st, sd.endRadius) + "  theta " + FormatSweptAngle(sd.deflection / kDegToRad, CadAngleDisplaySettings(st));
+               Lin(st, sd.endRadius) + "  theta " + FormatCurveAngle(sd.deflection / kDegToRad, CadAngleDisplaySettings(st));
         if (sd.parameterA > 0.0) row += "  A " + Lin(st, sd.parameterA);
         if (sd.tangentEnd)  // REQ-481.5a
           row += "  X " + Lin(st, sd.totalX) + "  Y " + Lin(st, sd.totalY) + "  P " + Lin(st, sd.p) + "  K " +
