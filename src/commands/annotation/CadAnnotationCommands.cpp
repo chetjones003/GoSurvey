@@ -269,7 +269,7 @@ void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& styl
     double theta = 0.0;
     if (!CadDimAngularComputeFrame(*ann, &a1, &a2, &sweep, &bisx, &bisy, &theta))
       return;
-    ann->text = FormatSweptAngle(theta * (180.0 / 3.14159265358979323846), angle);
+    ann->text = FormatCurveAngle(theta * (180.0 / 3.14159265358979323846), angle);
   }
 }
 
@@ -324,6 +324,7 @@ bool CadDimAngularBuildDraft(const AppCommandState& st, double cursorWx, double 
   d.dimExt1Y = ds->e1y;
   d.dimExt2X = ds->e2x;
   d.dimExt2Y = ds->e2y;
+  CadDimAngularMeasureSideOf(&d, cursorWx, cursorWy);
   double a1 = 0.0, a2 = 0.0, sweep = 0.0, bisx = 0.0, bisy = 0.0;
   double theta = 0.0;
   if (!CadDimAngularComputeFrame(d, &a1, &a2, &sweep, &bisx, &bisy, &theta))
@@ -334,7 +335,7 @@ bool CadDimAngularBuildDraft(const AppCommandState& st, double cursorWx, double 
   d.dimSignedOffset = CadDimAngularPickRadius(vx, vy, bisx, bisy, cursorWx, cursorWy, rMin, rMax);
   d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.0e-6);
   d.fontFamily = st.drawing.activeDimensionStyle.textFont;
-  d.text = FormatSweptAngle(theta * (180.0 / 3.14159265358979323846), CadAngleDisplaySettings(st));
+  d.text = FormatCurveAngle(theta * (180.0 / 3.14159265358979323846), CadAngleDisplaySettings(st));
   CadDimAngularSyncTextPlacement(&d, st.drawing.modelUnitsPerPlottedInch);
   *out = std::move(d);
   return true;

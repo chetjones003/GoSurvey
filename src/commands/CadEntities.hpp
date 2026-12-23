@@ -482,6 +482,8 @@ struct CadAnnotation {
   /// \c Kind::DimAngular — vertex (center) of the measured angle.
   double dimAngVertexX = 0.0;
   double dimAngVertexY = 0.0;
+  /// \c Kind::DimAngular — measures the outside of its rays, over 180 degrees (issue #1908).
+  bool dimAngReflex = false;
   /// Signed distance from chord midpoint to dimension line: aligned uses N=(-T.y,T.x) with T=normalize(e2-e1); linear uses N=(-sin r, cos r) for its rotation r; angular uses arc radius (world units).
   double dimSignedOffset = 0.0;
   /// \c Kind::DimLinear only — the angle of the dimension line, AutoCAD's DIMENSION group 50 (issue
@@ -912,8 +914,8 @@ inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
       by = l1 > 1e-12 ? u1x / l1 : 1.0;
     }
     const double bl = std::hypot(bx, by);
-    bx /= bl;
-    by /= bl;
+    bx /= a.dimAngReflex ? -bl : bl;
+    by /= a.dimAngReflex ? -bl : bl;
     const ray3d::Vec3 v = plan(a.dimAngVertexX, a.dimAngVertexY);
     ray3d::Vec3 e1 = plan(a.dimExt1X, a.dimExt1Y), e2 = plan(a.dimExt2X, a.dimExt2Y);
     ray3d::Vec3 arc = plan(a.dimAngVertexX + a.dimSignedOffset * bx, a.dimAngVertexY + a.dimSignedOffset * by);

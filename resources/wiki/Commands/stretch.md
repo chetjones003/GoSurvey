@@ -19,7 +19,8 @@ the way AutoCAD's STRETCH does.
 | Spline | The fit points inside the window move and the curve is refit through them. A spline drawn with control vertices moves those instead. If the moved points can no longer make a curve (two land on each other), the spline is left as it was and the command line says why. |
 | Multileader | Each leader point inside the window moves. When the landing is inside, the text moves with it. |
 | Block insert | Moves whole when its insertion point is inside the window. |
-| Circle, ellipse, text, MTEXT, dimension, table, point | Moves whole when its centre or insertion point is inside the window. |
+| Dimension | Each measured point inside the window moves, the dimension line stays where it was unless it or its text is inside, and the number is measured again. |
+| Circle, ellipse, text, MTEXT, table, point | Moves whole when its centre or insertion point is inside the window. |
 | Hatch | Moves whole when its first boundary vertex is inside the window. |
 | PDF underlay, survey point | Moves when its insertion point or position is inside the window. |
 

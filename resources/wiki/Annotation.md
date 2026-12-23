@@ -234,13 +234,13 @@ DIMANGULAR: Arc radius (bisector) | click | X,Y | @ from vertex | ESC
 1. **Vertex**
 2. **First ray point**
 3. **Second ray point**
-4. **Arc position** — sets the radius of the dimension arc along the bisector
+4. **Arc position** — sets the radius of the dimension arc, and which side of the rays is measured
 
 ### Text and angle size
 
 Linear and aligned dimension text reads upright whichever way the extension points are picked. Angular
-dimension text is always horizontal, and an angular dimension measures up to 180 degrees. See
-[[Known Limitations]].
+dimension text is always horizontal. An angular dimension measures the side of its rays the arc is put on, so an arc
+outside them reads over 180 degrees.
 
 ### Editing dimensions
 

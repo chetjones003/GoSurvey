@@ -138,6 +138,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
     a.dimSignedOffset = std::hypot(dpx - a.dimAngVertexX, dpy - a.dimAngVertexY);
     if (a.dimSignedOffset < 1e-6)
       return false;
+    CadDimAngularMeasureSideOf(&a, dpx, dpy);
   } else {
     return false;
   }

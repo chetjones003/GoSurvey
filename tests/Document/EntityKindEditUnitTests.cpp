@@ -233,7 +233,7 @@ TEST_CASE("STRETCH refuses kinds that only move whole", "[document][entitykinded
   CHECK(s.cadPositionMarkers[0].x == 16.0);
 }
 
-TEST_CASE("STRETCH moves an angular dimension whole when its text point is inside", "[document][entitykindedit]") {
+TEST_CASE("STRETCH moves an angular dimension's text alone when only the text is inside", "[document][entitykindedit]") {
   CadDrawingEntityStore s;
   CadAnnotation a;
   a.kind = CadAnnotation::Kind::DimAngular;
@@ -245,15 +245,19 @@ TEST_CASE("STRETCH moves an angular dimension whole when its text point is insid
   a.dimExt1Y = 10.f;
   a.dimExt2X = 10.f;
   a.dimExt2Y = 30.f;
+  a.dimSignedOffset = 40.0;
   s.cadAnnotations.push_back(a);
   s.cadAnnotationAttrs.push_back(EntityAttributes{});
+  CHECK_FALSE(doc::StretchEntity(s, {EntityKind::Annotation, 0}, OracleWindow()));  // text that belongs on the arc
+  s.cadAnnotations[0].dimTextUserPlaced = true;
   REQUIRE(doc::StretchEntity(s, {EntityKind::Annotation, 0}, OracleWindow()));
   const CadAnnotation& r = s.cadAnnotations[0];
   CHECK(r.insX == Catch::Approx(21.f));
-  CHECK(r.dimAngVertexX == Catch::Approx(15.f));
-  CHECK(r.dimAngVertexY == Catch::Approx(13.f));
-  CHECK(r.dimExt1X == Catch::Approx(35.f));
-  CHECK(r.dimExt2Y == Catch::Approx(33.f));
+  CHECK(r.dimAngVertexX == 10.0);  // the angle stays where it was measured (issue #1908)
+  CHECK(r.dimAngVertexY == 10.0);
+  CHECK(r.dimExt1X == 30.0);
+  CHECK(r.dimExt2Y == 30.0);
+  CHECK(r.dimSignedOffset == Catch::Approx(40.0));
 }
 
 TEST_CASE("STRETCH moves a tilted arc whole by its centre, and a flat arc takes Z only when whole",

@@ -49,6 +49,7 @@ static inline void CommitDimAngularAt(AppCommandState& st, double wx, double wy,
   d.dimExt1Y = ds->e1y;
   d.dimExt2X = ds->e2x;
   d.dimExt2Y = ds->e2y;
+  CadDimAngularMeasureSideOf(&d, wx, wy);
   double a1 = 0.0, a2 = 0.0, sweep = 0.0, bisx = 0.0, bisy = 0.0;
   double theta = 0.0;
   if (!CadDimAngularComputeFrame(d, &a1, &a2, &sweep, &bisx, &bisy, &theta)) {
@@ -66,7 +67,7 @@ static inline void CommitDimAngularAt(AppCommandState& st, double wx, double wy,
   d.dimSignedOffset = CadDimAngularPickRadius(vx, vy, bisx, bisy, wx, wy, rMin, rMax);
   d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.0e-6);
   d.fontFamily = st.drawing.activeDimensionStyle.textFont;
-  d.text = FormatSweptAngle(theta * (180.0 / 3.14159265358979323846), CadAngleDisplaySettings(st));
+  d.text = FormatCurveAngle(theta * (180.0 / 3.14159265358979323846), CadAngleDisplaySettings(st));
   CadDimAngularSyncTextPlacement(&d, st.drawing.modelUnitsPerPlottedInch);
   EntityAttributes at = MakeNewEntityAttrs(st);
   at.color = "#e1b12c";

@@ -95,7 +95,6 @@ presets
 | **Table styles** | Styles can be created and modified in the table style manager and are stored in GoSurvey drawing data; they are not written to DWG table-style records |
 | **DATAEXTRACTION into a drawing table** | Output goes to a `.xlsx` or `.csv` file only |
 | **Linked spreadsheets (`DATALINK`)** | Not available |
-| **Reflex angles on angular dimensions** | Angles larger than 180° are not measured; the smaller angle is shown |
 | **Point table layout** | The `NameNEZD` column list has not yet been checked against Civil 3D |
 | **Native DWG reading** | Planned; today DWG needs an external converter |
 | **Associative dimensions in standard DXF exports** | Other CAD applications see lines plus text. GoSurvey restores editable dimensions from the exported definition data. |

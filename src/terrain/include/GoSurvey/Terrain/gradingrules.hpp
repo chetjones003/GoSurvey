@@ -62,8 +62,8 @@ struct GradingPlane {
 [[nodiscard]] std::optional<double> SteepestLineGradePct(const std::vector<double>& lineXyz,
                                                          const ISurfaceQuery& surface);
 
-/// The steepest grade, in percent, square to an XYZ line at any vertex, measured on \p surface from \p reachFt one side
-/// to \p reachFt the other. Empty when no vertex has both sides on it.
+/// The steepest grade, in percent, square to an XYZ line, measured on \p surface from the line out to \p reachFt on each
+/// side by itself. Looked for at each segment's ends and middle, and at least every 5 ft. Empty when neither side is on it.
 [[nodiscard]] std::optional<double> SteepestCrossSlopePct(const std::vector<double>& lineXyz,
                                                           const ISurfaceQuery& surface, double reachFt);
 

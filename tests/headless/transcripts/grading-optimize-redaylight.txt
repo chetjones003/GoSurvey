@@ -49,28 +49,28 @@ EXPECT LOG "GRADINGINFILL - added/refreshed 1 boundary member(s) in "Pad"."
 CMD SELECT
 ESC
 CMD VOLUMES Existing Ground, Pad
-EXPECT LOG "net -620.6114 yd3"
+EXPECT LOG "net -663.4317 yd3"
 CHECK ALL
 
 # --- Rigid and re-daylight answer differently: re-run slopes change the footprint, so less lift is needed ---
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Rigid, Preview
-EXPECT LOG ""Pad" raise by 0.9789 ft"
+EXPECT LOG ""Pad" raise by 0.9692 ft"
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview
-EXPECT LOG ""Pad" raise by 0.9163 ft"
+EXPECT LOG ""Pad" raise by 0.8789 ft"
 EXPECT LOG "Preview only; nothing changed."
 EXPECT ELEVATION FEATURELINE 0 104
-EXPECT VERTEX FEATURELINE 1 0 35.253967 35.253967 101.762698
+EXPECT VERTEX FEATURELINE 1 0 32.941176 32.941176 101.647059
 
 # --- Apply moves the sources: the pad edge rises and the daylight line is re-run further out -------------
 CMD GRADINGOPTIMIZE Existing Ground, Pad
-EXPECT LOG "GRADINGOPTIMIZE - "Pad" raised by 0.9163 ft"
+EXPECT LOG "GRADINGOPTIMIZE - "Pad" raised by 0.8789 ft"
 EXPECT LOG "side slopes re-run to the ground on 1 grading"
-EXPECT ELEVATION FEATURELINE 0 104.9163
-# The west corner was 2.25 ft of fill at 3:1; now 2.92 ft, it daylights 3.1 ft further out along the diagonal:
-# 104.9163 - t/3 = 102 - 0.05 t / sqrt(2) gives t = 9.787, so x = y = 40 - t / sqrt(2) = 33.0795.
-EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.653973
+EXPECT ELEVATION FEATURELINE 0 104.8789
+# Both faces at the west corner fall 3:1, so square to the pad it meets the ground t out, where
+# 104.8789 - t/3 = 102 - 0.05 t: t = 10.1609, so x = y = 40 - t = 29.8391.
+EXPECT VERTEX FEATURELINE 1 0 29.839101 29.839101 101.491955
 CMD VOLUMES Existing Ground, Pad
-EXPECT NOLOG "net -620.6114 yd3"
+EXPECT NOLOG "net -663.4317 yd3"
 CHECK ALL
 
 # A balanced group finds nothing more to move.
@@ -80,20 +80,20 @@ EXPECT LOG ""Pad" already meets the target: "
 # --- one undo puts the pad edge, the daylight line and the group back together; redo reapplies ------
 UNDO
 EXPECT ELEVATION FEATURELINE 0 104
-EXPECT VERTEX FEATURELINE 1 0 35.253967 35.253967 101.762698
+EXPECT VERTEX FEATURELINE 1 0 32.941176 32.941176 101.647059
 CMD VOLUMES Existing Ground, Pad
 EXPECT NOLOG "net 0.0002 yd3"
 REDO
-EXPECT ELEVATION FEATURELINE 0 104.9163
-EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.653973
+EXPECT ELEVATION FEATURELINE 0 104.8789
+EXPECT VERTEX FEATURELINE 1 0 29.839101 29.839101 101.491955
 CHECK ALL
 
 # --- the moved sources survive DWG save and reopen -----------------------------------------------------
 SAVEAS %OUT%/grading-optimize-redaylight.dwg
 NEW
 OPEN %OUT%/grading-optimize-redaylight.dwg
-EXPECT ELEVATION FEATURELINE 0 104.9163
-EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.653973
+EXPECT ELEVATION FEATURELINE 0 104.8789
+EXPECT VERTEX FEATURELINE 1 0 29.839101 29.839101 101.491955
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Balance, Preview
 EXPECT LOG ""Pad" already meets the target: "
 CHECK ALL
@@ -102,8 +102,8 @@ CHECK ALL
 CMD GRADINGOPTIMIZE Existing Ground, Pad, 100, Rigid
 EXPECT LOG "GRADINGOPTIMIZE - "Pad" raised by "
 EXPECT NOLOG "side slopes re-run"
-EXPECT ELEVATION FEATURELINE 0 104.9163
-EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.653973
+EXPECT ELEVATION FEATURELINE 0 104.8789
+EXPECT VERTEX FEATURELINE 1 0 29.839101 29.839101 101.491955
 CHECK ALL
 
 # --- member modes and edges (ADR-0019): List shows them; Mode/Edge set them on the selected members --------
@@ -136,8 +136,8 @@ EXPECT LOG " - auto, hard edge"
 CMD GRADINGOPTIMIZE Existing Ground, Pad, 150, Redaylight, Tolerance 5
 EXPECT LOG "1 grading moved whole, keeping the footprint"
 EXPECT NOLOG "side slopes re-run"
-# Same x and y as before; z is 101.653973 plus the 0.0779 ft lift.
-EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.731903
+# Same x and y as before; z is 101.491955 plus the lift, 50 yd3 over the 18795.49 sq ft footprint = 0.0718 ft.
+EXPECT VERTEX FEATURELINE 1 0 29.839101 29.839101 101.563784
 CHECK ALL
 
 # --- modes, edges and the Apply's settings survive DWG save and reopen ---------------------------------

@@ -38,6 +38,11 @@ TEST_CASE("DIMANGULAR kind and vertex survive annotation JSON (issue #125)", "[p
   json o;
   CadAnnotationToJson(a, o);
   REQUIRE(o.at("kind") == "dimangular");
+  CHECK(!o.contains("dimAngReflex"));
+  a.dimAngReflex = true;  // over 180 degrees (issue #1908)
+  json wide;
+  CadAnnotationToJson(a, wide);
+  CHECK(CadAnnotationFromJson(wide).dimAngReflex);
   REQUIRE(o.at("dimAngVertexX").get<float>() == Catch::Approx(10.f));
   REQUIRE(o.at("dimAngVertexY").get<float>() == Catch::Approx(20.f));
 

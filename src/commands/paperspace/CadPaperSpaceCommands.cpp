@@ -1155,8 +1155,11 @@ void ApplyStretchToPaperSelection(AppCommandState& st, double dxIn, double dyIn,
     for (const PaperRef& r : st.selectedPaperEntities) {
       CadDrawingEntityStore scratch;
       const EntityRef ref = CopyPaperEntityInto(*L, r, &scratch);
-      if (ref.valid() && GoSurvey::Document::StretchEntity(scratch, ref, w, &log))
+      if (ref.valid() && GoSurvey::Document::StretchEntity(scratch, ref, w, &log)) {
+        if (ref.kind == EntityKind::Annotation)
+          RefreshScaledDimension(st, scratch.cadAnnotations[0], 1.0);
         WritePaperEntityBack(scratch, L, r);
+      }
     }
   }
   BumpCadGpuCache(st);

@@ -7,14 +7,10 @@
 #include <cstddef>
 
 DaylightSearch GradingDaylightSearch(const CadSurface* target) {
-  // The step is scaled to the surface's own triangle spacing rather than fixed, which is what keeps REQ-398's
-  // stated known limit tracking the data instead of a constant.
   DaylightSearch search;
   search.stepFt = 1.0;
   search.maxOffsetFt = 1000.0;
   if (!target || !target->tin || target->tin->indices.size() < 3 || target->tin->vertsXyz.size() < 6) return search;
-  // Representative triangle span = sqrt(plan bbox area / triangle count), halved so the march cannot stride over a
-  // whole triangle. Clamped so a pathological surface cannot make the search either useless or unbearably slow.
   const auto& v = target->tin->vertsXyz;
   double minX = v[0], maxX = minX, minY = v[1], maxY = minY;
   for (size_t k = 0; k + 2 < v.size(); k += 3) {
@@ -23,11 +19,12 @@ DaylightSearch GradingDaylightSearch(const CadSurface* target) {
     minY = std::min(minY, v[k + 1]);
     maxY = std::max(maxY, v[k + 1]);
   }
-  const size_t tris = std::max<size_t>(target->tin->indices.size() / 3, 1);
-  const double area = std::max(1.0, (maxX - minX) * (maxY - minY));
-  const double triSpan = std::sqrt(area / static_cast<double>(tris));
-  search.stepFt = std::clamp(triSpan * 0.5, 0.05, 10.0);
-  search.maxOffsetFt = std::max(100.0, std::hypot(maxX - minX, maxY - minY));
+  search.maxOffsetFt = std::max(100.0, 2.0 * std::hypot(maxX - minX, maxY - minY));
+  auto triangles = std::make_shared<DaylightTriangles>();
+  triangles->vertsXyz = {target->tin, &target->tin->vertsXyz};
+  triangles->indices = {target->tin, &target->tin->indices};
+  triangles->index = BuildTinSpatialIndex(target->tin->vertsXyz, target->tin->indices);
+  search.triangles = std::move(triangles);
   return search;
 }
 
@@ -42,13 +39,14 @@ bool ComputeGradingDaylightLine(const CadGradingDefinition& def, const ISurfaceQ
     xy.push_back(baselineLocalXyz[k * 3 + 0]);
     xy.push_back(baselineLocalXyz[k * 3 + 1]);
   }
-  std::vector<double> nxy;
-  if (!BaselineOutwardNormals(xy, closed, def.sideLeft, &nxy)) return false;
+  std::vector<double> nxy, reach;
+  if (!BaselineOutwardNormals(xy, closed, def.sideLeft, &nxy, &reach)) return false;
 
-  SideSlopes slopes;
-  slopes.cutRun = def.cutRun;
-  slopes.fillRun = def.fillRun;
   for (size_t k = 0; k < nv; ++k) {
+    // Square to the baseline the slope is the one asked for; out along a corner it runs further (issue #1908).
+    SideSlopes slopes;
+    slopes.cutRun = def.cutRun * reach[k];
+    slopes.fillRun = def.fillRun * reach[k];
     const double bx = baselineLocalXyz[k * 3 + 0];
     const double by = baselineLocalXyz[k * 3 + 1];
     const double bz = baselineLocalXyz[k * 3 + 2];
@@ -70,19 +68,22 @@ bool ComputeGradingDaylightLine(const CadGradingDefinition& def, const ISurfaceQ
       double offset = 0.0, z = bz;
       switch (def.target) {
         case CadGradingDefinition::Target::Distance:
-          offset = def.targetValue;
-          z += offset * def.distanceGradePercent / 100.0;
+          offset = def.targetValue * reach[k];
+          z += def.targetValue * def.distanceGradePercent / 100.0;
+          d.inCut = def.distanceGradePercent > 0.0;
           break;
         case CadGradingDefinition::Target::AbsoluteElevation: {
           z = def.targetValue;
           const double delta = z - bz;
           offset = std::abs(delta) * (delta > 0.0 ? slopes.cutRun : slopes.fillRun);
+          d.inCut = delta > 0.0;
           break;
         }
         case CadGradingDefinition::Target::RelativeElevation: {
           const double delta = def.targetValue;
           z += delta;
           offset = std::abs(delta) * (delta > 0.0 ? slopes.cutRun : slopes.fillRun);
+          d.inCut = delta > 0.0;
           break;
         }
         case CadGradingDefinition::Target::Surface: break;

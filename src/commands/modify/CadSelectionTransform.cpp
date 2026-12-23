@@ -343,7 +343,8 @@ double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a) {
 void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a, double unitsPerPlottedInch) {
   if (a.kind == CadAnnotation::Kind::DimAngular) {
     const double upi = unitsPerPlottedInch > 0.0 ? unitsPerPlottedInch : st.drawing.modelUnitsPerPlottedInch;
-    CadDimAngularSyncTextPlacement(&a, upi);
+    if (!a.dimTextUserPlaced)
+      CadDimAngularSyncTextPlacement(&a, upi);
     CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), CadAngleDisplaySettings(st));
   } else if (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) {
     CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), CadAngleDisplaySettings(st));
@@ -856,7 +857,9 @@ bool BuildCadStretchPreviewScratch(const AppCommandState& cmd, double curX, doub
     const EntityRef copy = doc::CopyEntityInto(out->drawing, cmd.drawing, EntityRef{*kind, e.index});
     if (!copy.valid())
       continue;
-    doc::StretchEntity(out->drawing, copy, w);  // an entity the window misses is drawn where it is
+    // An entity the window misses is drawn where it is.
+    if (doc::StretchEntity(out->drawing, copy, w) && copy.kind == EntityKind::Annotation)
+      RefreshScaledDimension(cmd, out->drawing.cadAnnotations[static_cast<size_t>(copy.index)]);
     out->entities.push_back(SelectedEntity{e.type, copy.index});
   }
   return true;

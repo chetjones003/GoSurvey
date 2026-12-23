@@ -103,6 +103,8 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   o["dimAngVertexX"] = a.dimAngVertexX;
   o["dimAngVertexY"] = a.dimAngVertexY;
   o["dimSignedOffset"] = a.dimSignedOffset;
+  if (a.dimAngReflex)
+    o["dimAngReflex"] = true;
   if (a.kind == CadAnnotation::Kind::DimLinear)
     o["dimLinearRotation"] = a.dimLinearRotationRad;
   if (a.dimTextHeightModel > 0.0)  // issue #1676: one-off sizes, model units
@@ -195,6 +197,7 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.dimAngVertexX = o.value("dimAngVertexX", a.dimAngVertexX);
   a.dimAngVertexY = o.value("dimAngVertexY", a.dimAngVertexY);
   a.dimSignedOffset = o.value("dimSignedOffset", a.dimSignedOffset);
+  a.dimAngReflex = a.kind == CadAnnotation::Kind::DimAngular && o.value("dimAngReflex", false);
   if (a.kind == CadAnnotation::Kind::DimLinear)
     if (o.contains("dimLinearRotation")) {
       const auto& r = o["dimLinearRotation"];

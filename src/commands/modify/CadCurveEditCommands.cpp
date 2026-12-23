@@ -1673,8 +1673,9 @@ void ApplyStretchToSelection(AppCommandState& st, double dx, double dy, double d
       continue;
     }
     const std::optional<EntityKind> kind = EntityKindForSelection(e.type);
-    if (kind && GoSurvey::Document::HasEntityStretch(*kind))
-      GoSurvey::Document::StretchEntity(st.drawing, {*kind, e.index}, w, &log);
+    if (kind && GoSurvey::Document::HasEntityStretch(*kind) &&
+        GoSurvey::Document::StretchEntity(st.drawing, {*kind, e.index}, w, &log) && *kind == EntityKind::Annotation)
+      RefreshScaledDimension(st, st.drawing.cadAnnotations[static_cast<size_t>(e.index)]);
   }
   {
     std::vector<int> ix = st.selectedSurveyPointIndices;

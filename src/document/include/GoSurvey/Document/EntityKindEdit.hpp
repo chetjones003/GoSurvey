@@ -305,6 +305,83 @@ inline bool StretchSpline(CadSpline& sp, const StretchWindow& w, std::vector<std
   return moved;
 }
 
+/// A dimension under STRETCH, as AutoCAD 2025's: each measured point inside the window moves. The dimension line goes on
+/// through the spot it went through before, which moves too when the line or the text is inside. An arc is held by its
+/// middle. The caller re-measures the text from the style.
+inline bool StretchDimension(CadAnnotation& a, const StretchWindow& w) {
+  const auto in = [&](double x, double y) { return w.contains(CadAnnotationPlaneToLocal(a, x, y)); };
+  double dx = 0.0, dy = 0.0, dz = 0.0;  // in the plane of a tilted dimension (issue #1700)
+  CadAnnotationPlaneDelta(a, w.delta.x, w.delta.y, w.delta.z, &dx, &dy, &dz);
+  const bool in1 = in(a.dimExt1X, a.dimExt1Y), in2 = in(a.dimExt2X, a.dimExt2Y);
+  const bool angular = a.kind == CadAnnotation::Kind::DimAngular;
+  const bool inVertex = angular && in(a.dimAngVertexX, a.dimAngVertexY);
+  CadAnnotation b = a;
+  const auto shift = [&](bool moves, double* x, double* y) {
+    if (moves) {
+      *x += dx;
+      *y += dy;
+    }
+  };
+  shift(in1, &b.dimExt1X, &b.dimExt1Y);
+  shift(in2, &b.dimExt2X, &b.dimExt2Y);
+  if (angular) {
+    double a1 = 0, a2 = 0, sweep = 0, bx = 0, by = 0, theta = 0;
+    if (!CadDimAngularComputeFrame(a, &a1, &a2, &sweep, &bx, &by, &theta))
+      return false;
+    double x = a.dimAngVertexX + a.dimSignedOffset * bx, y = a.dimAngVertexY + a.dimSignedOffset * by;
+    const bool inArc = in(x, y);
+    const bool inOwnText = a.dimTextUserPlaced && in(a.insX, a.insY);  // text put somewhere of its own
+    if (!in1 && !in2 && !inVertex && !inArc && !inOwnText)
+      return false;
+    shift(inOwnText, &b.insX, &b.insY);
+    shift(inArc, &x, &y);
+    shift(inVertex, &b.dimAngVertexX, &b.dimAngVertexY);
+    if (in1 && in2 && inVertex && inArc) {
+      CadAnnotationShiftInPlane(a, dx, dy, dz);
+      return true;
+    }
+    CadDimAngularMeasureSideOf(&b, x, y);
+    b.dimSignedOffset = std::hypot(x - b.dimAngVertexX, y - b.dimAngVertexY);
+    if (!CadDimAngularComputeFrame(b, &a1, &a2, &sweep, &bx, &by, &theta))
+      return false;
+    a = b;
+    return true;
+  }
+  double x1 = 0, y1 = 0, x2 = 0, y2 = 0, tx = 0, ty = 0, nx = 0, ny = 0, length = 0;
+  if (!CadDimAnyGeometry(a, &x1, &y1, &x2, &y2, &tx, &ty, &nx, &ny, &length))
+    return false;
+  const bool inText = in(a.insX, a.insY);
+  const bool inLine = inText || in(x1, y1) || in(x2, y2);
+  if (!in1 && !in2 && !inLine)
+    return false;
+  if (in1 && in2 && inLine) {
+    CadAnnotationShiftInPlane(a, dx, dy, dz);
+    return true;
+  }
+  const double alongN = (a.insX - 0.5 * (x1 + x2)) * nx + (a.insY - 0.5 * (y1 + y2)) * ny;
+  const double alongT = (a.insX - 0.5 * (x1 + x2)) * tx + (a.insY - 0.5 * (y1 + y2)) * ty;
+  shift(inLine, &x2, &y2);
+  b.dimSignedOffset = 0.0;
+  double ox = 0, oy = 0;
+  if (!CadDimAnyGeometry(b, &ox, &oy, &x1, &y1, &tx, &ty, &nx, &ny, &length))
+    return false;  // the two points have come together: nothing left to measure
+  b.dimSignedOffset = (x2 - x1) * nx + (y2 - y1) * ny;
+  if (!CadDimAnyGeometry(b, &x1, &y1, &x2, &y2, &tx, &ty, &nx, &ny, &length))
+    return false;
+  if (inText && !in1 && !in2) {  // the text alone goes where it is put
+    b.insX = a.insX + dx;
+    b.insY = a.insY + dy;
+    b.dimTextUserPlaced = true;
+  } else {
+    b.insX = 0.5 * (x1 + x2) + alongN * nx + alongT * tx;
+    b.insY = 0.5 * (y1 + y2) + alongN * ny + alongT * ty;
+  }
+  if (b.kind == CadAnnotation::Kind::DimAligned)
+    b.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
+  a = b;
+  return true;
+}
+
 /// A multileader under STRETCH, as AutoCAD's: each leader point inside the window moves, and the
 /// label moves with the landing when the landing is inside.
 inline bool StretchMultileader(CadMultileader& ml, const StretchWindow& w) {
@@ -339,7 +416,7 @@ inline bool StretchMultileader(CadMultileader& ml, const StretchWindow& w) {
 }
 
 /// STRETCH one entity (REQ-103), as AutoCAD 2025 does (`tools/autocad-transform-oracle/`):
-/// - lines, polylines, splines and multileaders move each point inside the window;
+/// - lines, polylines, splines, multileaders and dimensions move each point inside the window;
 /// - an arc moves its endpoints inside the window (see \ref StretchWindow::planWindow);
 /// - circles, ellipses, text, tables, inserts and CAD points move whole when their centre or
 ///   insertion point is inside;
@@ -423,6 +500,8 @@ inline bool StretchEntity(CadDrawingEntityStore& store, const EntityRef& ref, co
     if (ix >= store.cadAnnotations.size())
       return false;
     CadAnnotation& a = store.cadAnnotations[ix];
+    if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAngular)
+      return StretchDimension(a, w);
     CadMtextSyncInsertion(a);
     // Where the insertion stands: in a tilted text's own plane (issue #1700).
     return w.contains(CadAnnotationPlaneToLocal(a, a.insX, a.insY)) && TransformEntity(store, ref, move);

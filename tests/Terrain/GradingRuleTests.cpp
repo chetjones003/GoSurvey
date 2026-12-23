@@ -108,3 +108,22 @@ TEST_CASE("Line grade and cross slope on a known plane", "[terrain][grading-rule
   CHECK_FALSE(SteepestLineGradePct({20, 20, 0, 30, 20, 0}, surface));
   CHECK_FALSE(SteepestCrossSlopePct({20, 20, 0, 30, 20, 0}, surface, 1.0));
 }
+
+TEST_CASE("Cross slope reads each side of a line by itself, all along it", "[terrain][grading-rules][issue1908]") {
+  // A road 40 long crowned at y = 0: down 2% to y = -12, down 3% to y = 12. Hand value 3%; its two sides average to 0.5%.
+  const std::vector<double> road{0, -12, 99.76, 40, -12, 99.76, 0, 0, 100, 40, 0, 100, 0, 12, 99.64, 40, 12, 99.64};
+  const std::vector<std::uint32_t> faces{0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4};
+  const TinSurfaceQuery surface(road, faces);
+  const auto crown = SteepestCrossSlopePct({0, 0, 0, 40, 0, 0}, surface, 1.0);
+  REQUIRE(crown);
+  CHECK(*crown == Approx(3.0).epsilon(1e-9));
+
+  // Level at both ends of the line and 1 high halfway, at (20,0).
+  const std::vector<double> bump{0, 0, 0, 40, 0, 0, 40, 10, 0, 0, 10, 0, 20, 0, 1};
+  const std::vector<std::uint32_t> hill{0, 4, 3, 4, 2, 3, 4, 1, 2};
+  const TinSurfaceQuery one(bump, hill);
+  // Halfway along, the ground falls 1 in 10 square to the line; at both its ends it is level.
+  const auto middle = SteepestCrossSlopePct({0, 0, 0, 40, 0, 0}, one, 1.0);
+  REQUIRE(middle);
+  CHECK(*middle == Approx(10.0).epsilon(1e-9));
+}
