@@ -1618,6 +1618,7 @@ TEST_CASE("A solid hatch inside a block on a sheet plots filled", "[plot][block]
 namespace {
 struct HatchPlot {
   int fills = 0;                // filled paths, clipped ones included
+  unsigned int fillRgb = 0;     // the last one's color
   std::vector<Bounds> strokes;  // stroked paths
   Bounds inkIn;                 // where the page is not white, in inches
   std::vector<std::string> log;
@@ -1637,8 +1638,12 @@ HatchPlot PlotHatches(AppCommandState& st, const std::string& tag) {
     FPDF_BOOL stroke = 0;
     if (FPDFPageObj_GetType(obj) != FPDF_PAGEOBJ_PATH || !FPDFPath_GetDrawMode(obj, &mode, &stroke))
       return;
-    if (mode != FPDF_FILLMODE_NONE)
+    if (mode != FPDF_FILLMODE_NONE) {
       ++out.fills;
+      unsigned int red = 0, green = 0, blue = 0, alpha = 0;
+      FPDFPageObj_GetFillColor(obj, &red, &green, &blue, &alpha);
+      out.fillRgb = (red << 16) | (green << 8) | blue;
+    }
     Bounds b;
     if (stroke && FPDFPageObj_GetBounds(obj, &b.left, &b.bottom, &b.right, &b.top))
       out.strokes.push_back(b);
@@ -1750,8 +1755,51 @@ TEST_CASE("A model hatch on a layer frozen in the viewport does not plot", "[plo
   st.drawing.cadFilledRegions.push_back(SquareHatch(0.0, 0.0, 1.0, "SOLID"));
   st.drawing.cadFilledRegionAttrs.resize(1);
   st.drawing.cadFilledRegionAttrs[0].layer = "FILL";
-  st.drawing.paperLayouts[0].viewports[0].frozenLayers = {"FILL"};
+  st.drawing.paperLayouts[0].viewports[0].frozenLayers = {"Fill"};
   CHECK(PlotHatches(st, "frozen").fills == 0);
+}
+
+TEST_CASE("Hatches on a frozen or off layer do not plot, whatever the case of its name", "[plot][hatch]") {
+  for (const bool frozen : {true, false}) {
+    for (const std::string pattern : {"SOLID", "LINES"}) {
+      CAPTURE(frozen, pattern);
+      AppCommandState st = HatchSheet();
+      CadLayerRow layer;
+      layer.name = "FILL";
+      layer.on = frozen;
+      layer.frozen = frozen;
+      st.drawing.drawingLayerTable.push_back(layer);
+      EntityAttributes attrs;
+      attrs.layer = "Fill";
+      st.drawing.cadFilledRegions.push_back(SquareHatch(0.0, 0.0, 1.0, pattern));  // through the viewport
+      st.drawing.cadFilledRegionAttrs = {attrs};
+      st.drawing.paperLayouts[0].paperFilledRegions.push_back(SquareHatch(7.0, 1.0, 1.0, pattern));  // on the sheet
+      st.drawing.paperLayouts[0].paperFilledRegionAttrs = {attrs};
+      const HatchPlot plot = PlotHatches(st, "hidden-layer");
+      CHECK(plot.fills == 0);
+      CHECK(plot.strokes.empty());
+    }
+  }
+}
+
+TEST_CASE("A viewport's color for a layer colors the hatches on it", "[plot][hatch][viewport]") {
+  AppCommandState st = HatchSheet();
+  CadLayerRow layer;
+  layer.name = "FILL";
+  layer.color = "#00ff00";
+  st.drawing.drawingLayerTable.push_back(layer);
+  Viewport viewport = st.drawing.paperLayouts[0].viewports[0];
+  SetViewportLayerColor(viewport, "FILL", "#ff0000");
+  CHECK(ViewportLayerColorOverride(viewport, "Fill") != nullptr);
+  CHECK(ViewportLayerColorOverride(viewport, "OTHER") == nullptr);
+  st.drawing.paperLayouts[0].viewports[0] = viewport;
+  EntityAttributes attrs;
+  attrs.layer = "Fill";
+  st.drawing.cadFilledRegions.push_back(SquareHatch(0.0, 0.0, 1.0, "SOLID"));
+  st.drawing.cadFilledRegionAttrs = {attrs};
+  const HatchPlot plot = PlotHatches(st, "viewport-color");
+  CHECK(plot.fills == 1);
+  CHECK(plot.fillRgb == 0xff0000u);
 }
 
 TEST_CASE("A patterned hatch on a sheet plots its lines, not a solid", "[plot][hatch]") {

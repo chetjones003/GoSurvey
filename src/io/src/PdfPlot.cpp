@@ -500,9 +500,9 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
   // Layer → plottable lookup (excludes off / frozen / non-plottable layers). Unknown layer → plottable.
   std::unordered_map<std::string, bool> layerPlot;
   for (const CadLayerRow& r : st.drawing.drawingLayerTable)
-    layerPlot[r.name] = r.on && !r.frozen && r.plottable;
+    layerPlot[cadfont::LowerAscii(r.name)] = r.on && !r.frozen && r.plottable;  // names ignore case, as in AutoCAD
   auto plottable = [&](const std::string& layer) {
-    auto it = layerPlot.find(layer);
+    auto it = layerPlot.find(layer.empty() ? std::string("0") : cadfont::LowerAscii(layer));
     return it == layerPlot.end() ? true : it->second;
   };
 
