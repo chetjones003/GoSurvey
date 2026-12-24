@@ -1412,10 +1412,8 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         case SelectedEntity::Type::Arc: {
           if (selected.index >= 0 && static_cast<std::size_t>(selected.index) < m_State.drawing.userArcs.size()) {
             const CadArc& arc = m_State.drawing.userArcs[static_cast<std::size_t>(selected.index)];
-            const double end = arc.startRad + arc.sweepRad;
-            grips.push_back({arc.cx, arc.cy, arc.z});
-            grips.push_back({arc.cx + arc.r * std::cos(arc.startRad), arc.cy + arc.r * std::sin(arc.startRad), arc.z});
-            grips.push_back({arc.cx + arc.r * std::cos(end), arc.cy + arc.r * std::sin(end), arc.z});
+            ray3d::Vec3 points[3]; ArcGripPoints(arc, points);
+            grips.assign(std::begin(points), std::end(points));
           }
           break;
         }
@@ -1553,7 +1551,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         const int gripId = i < gripIds.size() ? gripIds[i] : static_cast<int>(i);
         const int shape = i < gripShapes.size() ? gripShapes[i] : 0;
         const bool entityHot = m_State.entityGripMoveActive && m_State.entityGripType == selected.type &&
-            m_State.entityGripEntityIndex == selected.index && m_State.entityGripWhich == gripId;
+            m_State.entityGripEntityIndex == selected.index && (m_State.entityGripArcTurned ? 3 - m_State.entityGripWhich : m_State.entityGripWhich) == gripId;
         const bool dimHot = selected.type == SelectedEntity::Type::Annotation && m_State.dimGripMoveActive &&
             m_State.dimGripAnnotationIndex == selected.index && m_State.dimGripWhich == static_cast<int>(i);
         const bool mtextHot = selected.type == SelectedEntity::Type::Annotation && m_State.mtextGripMoveActive &&
@@ -2095,18 +2093,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
                 if (changed) changed(); update(); return;
               }
               PushUndoSnapshot(m_State, "Grip edit");
-              m_State.dimGripAnnotationIndex = annotationIndex; m_State.dimGripWhich = grip;
-              m_State.dimGripOrigSignedOffset = annotation.dimSignedOffset;
-              m_State.dimGripOrigExt1X = annotation.dimExt1X; m_State.dimGripOrigExt1Y = annotation.dimExt1Y;
-              m_State.dimGripOrigExt2X = annotation.dimExt2X; m_State.dimGripOrigExt2Y = annotation.dimExt2Y;
-              m_State.dimGripOrigInsX = labelX; m_State.dimGripOrigInsY = labelY;
-              m_State.dimGripOrigTextUserPlaced = annotation.dimTextUserPlaced;
-              m_State.dimGripDragNx = nx; m_State.dimGripDragNy = ny;
-              const double dmx = .5 * (sx1 + sx2), dmy = .5 * (sy1 + sy2);
-              m_State.dimGripTextAlongN = (annotation.insX - dmx) * nx + (annotation.insY - dmy) * ny;
-              m_State.dimGripTextAlongT = (annotation.insX - dmx) * tx + (annotation.insY - dmy) * ty;
-              m_State.dimGripDownWorldX = downX; m_State.dimGripDownWorldY = downY;
-              m_State.dimGripMoveActive = true;
+              BeginDimGrip(m_State, annotationIndex, grip, downX, downY);
               m_GripMovedWithButton = false;
               if (changed) changed(); update(); return;
             }
@@ -2656,12 +2643,8 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
             }
           }
         } else if (selected.type == SelectedEntity::Type::Arc && index < m_State.drawing.userArcs.size()) {
-          const auto& arc = m_State.drawing.userArcs[index];
-          // The same flat endpoints TryBeginEntityGripAtLocal grabs, so the menu arms the grip it shows.
-          const double endRad = arc.startRad + arc.sweepRad;
-          consider(selected, {arc.cx, arc.cy, arc.z}, 0);
-          consider(selected, {arc.cx + arc.r * std::cos(arc.startRad), arc.cy + arc.r * std::sin(arc.startRad), arc.z}, 1);
-          consider(selected, {arc.cx + arc.r * std::cos(endRad), arc.cy + arc.r * std::sin(endRad), arc.z}, 2);
+          ray3d::Vec3 points[3]; ArcGripPoints(m_State.drawing.userArcs[index], points);
+          for (int i = 0; i < 3; ++i) consider(selected, points[i], i);
         } else if (selected.type == SelectedEntity::Type::Ellipse && index < m_State.drawing.userEllipses.size()) {
           const auto& ellipse = m_State.drawing.userEllipses[index];
           if (EllipseHasGrips(ellipse)) {
@@ -2794,7 +2777,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     if (m_State.entityGripMoveActive) {
       if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
       ApplyEntityGripPoint(m_State, m_Cursor.x, m_Cursor.y,
-                           static_cast<double>(m_Cursor.z));
+                           CadGripDragElevation(m_State, m_Cursor.z));
       BumpCadGpuCache(m_State);
     }
     if (m_State.alignLabelDragActive) {  // REQ-492.5: the label follows the cursor

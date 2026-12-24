@@ -335,6 +335,13 @@ void CadDimAngularSyncTextPlacement(CadAnnotation* ann, double modelUnitsPerPlot
 void CadDimModelSpaceLabelPosition(const AppCommandState& st, const CadAnnotation& a, double* x, double* y);
 /// After editing extension points or dimension offset, restore text from fixed (normal, tangent) offsets vs dim mid.
 void CadDimAlignedApplyInsFromLocalOffset(CadAnnotation* ann, double alongN, double alongT);
+/// Starts dragging grip \p which of an aligned or linear dimension (0 and 1 the measured points, 2 and 3 the ends of its
+/// line, 4 its text) from (\p x, \p y), in the dimension's own plane. False when it has no geometry to drag.
+bool BeginDimGrip(AppCommandState& st, int annotation, int which, double x, double y);
+/// Moves the aligned or linear dimension grip being dragged to (\p x, \p y), in the dimension's own plane.
+void ApplyDimGripPoint(AppCommandState& st, double x, double y);
+/// Puts the dimension being dragged back exactly as it was.
+void RestoreDimGripOriginal(AppCommandState& st);
 /// Recompute dimension text from current geometry (linear / aligned / angular).
 void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& style, const AngleDisplaySettings& angle);
 [[nodiscard]] std::string CadAnnotationResolvedText(const AppCommandState& st, const CadAnnotation& ann);
@@ -1424,8 +1431,9 @@ struct AppCommandState {
 
   // Originals for RMB cancel.
   double entityGripOrigX0 = 0.0, entityGripOrigY0 = 0.0, entityGripOrigX1 = 0.0, entityGripOrigY1 = 0.0; // line
-  double entityGripOrigCx = 0.0, entityGripOrigCy = 0.0, entityGripOrigR = 0.0; // circle/arc
-  double entityGripOrigStartRad = 0.0, entityGripOrigSweepRad = 0.0; // arc
+  double entityGripOrigCx = 0.0, entityGripOrigCy = 0.0, entityGripOrigR = 0.0; // circle
+  CadArc entityGripOrigArc;
+  bool entityGripArcTurned = false;  ///< the arc was dragged inside out, so its other end is under the cursor
 
   // Polyline: moved vertex index (into vertex accessors, not the flat array).
   int entityGripOrigPolylineXIdx = -1;
@@ -1448,10 +1456,16 @@ struct AppCommandState {
     double offsetX = 0.0, offsetY = 0.0;
   };
   std::vector<GripCompanion> entityGripCompanions;
+  /// Issue #1908: the arcs of polylines whose ends move with this drag. As in AutoCAD, each still passes through the
+  /// middle it had when the grip was grabbed. RMB / Esc puts its bulge back.
+  struct GripArc {
+    int from = -1, to = -1;  ///< global vertex indices
+    double origBulge = 0.0;
+    ray3d::Vec3 middle;
+  };
+  std::vector<GripArc> entityGripArcs;
 
-  // Ellipse originals.
-  double entityGripOrigEllMajVx = 0.0, entityGripOrigEllMajVy = 0.0;
-  double entityGripOrigEllRatio = 0.0;
+  CadEllipse entityGripOrigEllipse;
 
   /// REQ-443: the whole spline as it was when a grip drag began, so RMB / Esc restores it exactly (a Fit
   /// spline's control points are re-derived on every drag step, so there is no single coordinate to put back).
@@ -1464,7 +1478,6 @@ struct AppCommandState {
   int alignLabelDragAlignment = -1;
   int alignLabelDragIndex = -1;
   alignment::StationOffsetLabel alignLabelDragOriginal;
-  double entityGripOrigEllCx = 0.0, entityGripOrigEllCy = 0.0;
   double entityGripDownWorldX = 0.0; // reserved
   double entityGripDownWorldY = 0.0; // reserved
 
@@ -1473,6 +1486,7 @@ struct AppCommandState {
   /// (REQ-047). Set when the grip is armed; only meaningful while \c entityGripMoveActive.
   double entityGripAnchorX = 0.0;
   double entityGripAnchorY = 0.0;
+  double entityGripAnchorZ = 0.0;  ///< set for the grips of arcs and ellipses, which may be tilted (issue #1908)
   /// A distance typed on the command line while a grip is armed pins the grip that far along the ORTHO axis
   /// the crosshair indicates, so the cursor stops driving it until the drag is committed or canceled.
   bool  entityGripTypedDistanceValid = false;
@@ -1528,6 +1542,37 @@ inline double DefaultAnnotationTextHeightWorld(const AppCommandState& st) {
   return st.drawing.defaultPlottedTextHeightInches * st.drawing.modelUnitsPerPlottedInch;
 }
 
+/// The plane the arc leaving polyline vertex \p va turns in, with that vertex at its origin (issue #1908). World XY
+/// unless the polyline was mirrored or tilted.
+[[nodiscard]] inline ucs::Ucs CadPolylineArcPlane(const DrawingContent& d, std::size_t va) {
+  const CadPolyVertex a = d.vertex(va);
+  const std::size_t n = va * 3;
+  const bool has = n + 2 < d.userPolylineVertsNormal.size();
+  return CurvePlane(a.x, a.y, a.z, has ? d.userPolylineVertsNormal[n] : 0.0, has ? d.userPolylineVertsNormal[n + 1] : 0.0,
+                    has ? d.userPolylineVertsNormal[n + 2] : 1.0);
+}
+
+/// The bulge that takes the arc between polyline vertices \p va and \p vb through \p p. 0 when the three are in line.
+[[nodiscard]] inline double CadPolylineBulgeThrough(const DrawingContent& d, std::size_t va, std::size_t vb, const ray3d::Vec3& p) {
+  const ucs::Ucs plane = CadPolylineArcPlane(d, va);
+  const CadPolyVertex b = d.vertex(vb);
+  const ucs::Point2D mid = ucs::WorldToPlane(plane, p), end = ucs::WorldToPlane(plane, {b.x, b.y, b.z});
+  return ArcBulgeThrough(0.0, 0.0, mid.x, mid.y, end.x, end.y);
+}
+
+/// The middle of the arc between polyline vertices \p va and \p vb. False for a straight segment.
+[[nodiscard]] inline bool CadPolylineArcMiddle(const DrawingContent& d, std::size_t va, std::size_t vb, ray3d::Vec3* out) {
+  const double bulge = va < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[va] : 0.0;
+  const ucs::Ucs plane = CadPolylineArcPlane(d, va);
+  const CadPolyVertex b = d.vertex(vb);
+  const ucs::Point2D end = ucs::WorldToPlane(plane, {b.x, b.y, b.z});
+  if (bulge == 0.0 || (end.x == 0.0 && end.y == 0.0))
+    return false;
+  // It stands half the chord times the bulge off the chord's middle, on its right.
+  *out = ucs::PlaneToWorld(plane, {0.5 * (end.x + bulge * end.y), 0.5 * (end.y - bulge * end.x)});
+  return true;
+}
+
 /// REQ-316 / ADR-047: call `fn(seg, midX, midY, midZ)` for every ARC segment of polyline `pi`, with
 /// the midpoint at the arc's apex (the point at half sweep). `seg` is the 0-based segment index —
 /// the same one `kPolyBulgeGripBase + seg` encodes. Straight segments are skipped. Shared by the
@@ -1547,20 +1592,9 @@ inline void CadForEachPolylineArcMidGrip(const AppCommandState& st, int pi, F&& 
     const int vb = (s == (v1 - v0) - 1) ? v0 : v0 + s + 1;  // wrap on the closing segment
     if (static_cast<std::size_t>(vb) * 3 + 2 >= st.drawing.userPolylineVerts.size())
       break;
-    const double bulge = static_cast<std::size_t>(va) < st.drawing.userPolylineVertsBulge.size()
-                            ? st.drawing.userPolylineVertsBulge[static_cast<std::size_t>(va)]
-                            : 0.0;
-    if (bulge == 0.0)
-      continue;
-    const std::size_t A = static_cast<std::size_t>(va), B = static_cast<std::size_t>(vb);
-    const BulgeArcSpan arc = BulgeArc(st.drawing.vertex(A).x, st.drawing.vertex(A).y,
-                                      st.drawing.vertex(B).x, st.drawing.vertex(B).y,
-                                      static_cast<double>(bulge));
-    if (!arc.valid)
-      continue;
-    const double mid = arc.startAngle + arc.sweep * 0.5;
-    fn(s, arc.cx + arc.radius * std::cos(mid),
-       static_cast<double>(arc.cy + arc.radius * std::sin(mid)), st.drawing.vertex(A).z);
+    ray3d::Vec3 mid;
+    if (CadPolylineArcMiddle(st.drawing, static_cast<std::size_t>(va), static_cast<std::size_t>(vb), &mid))
+      fn(s, mid.x, mid.y, mid.z);
   }
 }
 
@@ -2127,6 +2161,9 @@ struct SubObjectHoverRow {
 /// the mouse drag and command-line distance entry cannot drift apart. No-op when no grip is armed.
 /// Callers own the undo snapshot and \ref BumpCadGpuCache.
 void ApplyEntityGripPoint(AppCommandState& st, double x, double y, double z);
+/// The Z to hand \ref ApplyEntityGripPoint for a cursor at \p cursorZ. A cursor that snapped to nothing is on the work
+/// plane; on a level one the grip keeps its own height, as in AutoCAD, instead of falling to that plane (issue #1908).
+[[nodiscard]] double CadGripDragElevation(const AppCommandState& st, double cursorZ);
 
 void SelectSimilarToCurrentSelection(AppCommandState& st, std::vector<std::string>* log);
 

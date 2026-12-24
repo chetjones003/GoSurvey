@@ -161,10 +161,8 @@
   int dimGripWhich = -1; ///< 0 ext1, 1 ext2, 2 dim foot 1, 3 dim foot 2, 4 text
   double dimGripDownWorldX = 0.0;
   double dimGripDownWorldY = 0.0;
-  double dimGripOrigSignedOffset = 0.0;
-  double dimGripOrigExt1X = 0.0, dimGripOrigExt1Y = 0.0, dimGripOrigExt2X = 0.0, dimGripOrigExt2Y = 0.0;  // issue #1668
-  double dimGripOrigInsX = 0.0, dimGripOrigInsY = 0.0;
-  bool dimGripOrigTextUserPlaced = false;  // issue #1676: CancelGripEdit restores auto-placement
+  CadAnnotation dimGripOriginal;                           ///< the dimension when the grip was grabbed
+  double dimGripLabelX = 0.0, dimGripLabelY = 0.0;         ///< where its text was drawn then (issue #1676)
   double dimGripDragNx = 0.0, dimGripDragNy = 0.0;
   /// True after first click on a dim grip until second click commits (or RMB cancels).
   bool dimGripMoveActive = false;

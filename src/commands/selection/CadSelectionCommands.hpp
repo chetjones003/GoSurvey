@@ -15,6 +15,8 @@ bool CadGripMenuRemovePolylineVertex(AppCommandState& st, int pi, int which, std
 
 inline void ClearEntityGripInteraction(AppCommandState& st) {
   st.entityGripCompanions.clear();
+  st.entityGripArcs.clear();
+  st.entityGripArcTurned = false;
   st.entityGripInsertedPolyVertex = -1;
   st.entityGripMoveActive = false;
   st.entityGripEntityIndex = -1;
@@ -53,6 +55,9 @@ inline void RestoreEntityGripOriginal(AppCommandState& st) {
       }
     }
   }
+  for (const auto& arc : st.entityGripArcs)
+    if (static_cast<size_t>(arc.from) < st.drawing.userPolylineVertsBulge.size())
+      st.drawing.userPolylineVertsBulge[static_cast<size_t>(arc.from)] = arc.origBulge;
   const int idx = st.entityGripEntityIndex;
   switch (st.entityGripType) {
   case SelectedEntity::Type::LineSeg: {
@@ -115,23 +120,13 @@ inline void RestoreEntityGripOriginal(AppCommandState& st) {
   case SelectedEntity::Type::Arc: {
     if (idx < 0 || static_cast<size_t>(idx) >= st.drawing.userArcs.size())
       return;
-    CadArc& a = st.drawing.userArcs[static_cast<size_t>(idx)];
-    a.cx = st.entityGripOrigCx;
-    a.cy = st.entityGripOrigCy;
-    a.r = st.entityGripOrigR;
-    a.startRad = st.entityGripOrigStartRad;
-    a.sweepRad = st.entityGripOrigSweepRad;
+    st.drawing.userArcs[static_cast<size_t>(idx)] = st.entityGripOrigArc;
     break;
   }
   case SelectedEntity::Type::Ellipse: {
     if (idx < 0 || static_cast<size_t>(idx) >= st.drawing.userEllipses.size())
       return;
-    CadEllipse& el = st.drawing.userEllipses[static_cast<size_t>(idx)];
-    el.cx = st.entityGripOrigEllCx;
-    el.cy = st.entityGripOrigEllCy;
-    el.majVx = st.entityGripOrigEllMajVx;
-    el.majVy = st.entityGripOrigEllMajVy;
-    el.ratio = st.entityGripOrigEllRatio;
+    st.drawing.userEllipses[static_cast<size_t>(idx)] = st.entityGripOrigEllipse;
     break;
   }
   case SelectedEntity::Type::BlockRef: {

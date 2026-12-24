@@ -834,7 +834,8 @@ void ProcessCommandLineSubmit(char* cmdBuf, int cmdBufSize, AppCommandState& st,
         st.entityGripTypedX = st.entityGripAnchorX + ux * gripDist;
         st.entityGripTypedY = st.entityGripAnchorY + uy * gripDist;
         st.entityGripTypedDistanceValid = true;
-        ApplyEntityGripPoint(st, st.entityGripTypedX, st.entityGripTypedY, CadCommitElevation(st));
+        ApplyEntityGripPoint(st, st.entityGripTypedX, st.entityGripTypedY,
+                             CadGripDragElevation(st, CadCommitElevation(st)));
         char gripMsg[128];
         if (st.entityGripLengthenMode)
           std::snprintf(gripMsg, sizeof(gripMsg), "Grip lengthened %.6g along the line's angle.",

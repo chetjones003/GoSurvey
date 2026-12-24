@@ -334,8 +334,11 @@ Grips follow AutoCAD's set:
 - **Joined objects stretch together.** When the selected lines and polylines share an endpoint or
   vertex, dragging it moves every one of them. Points at different heights are not joined.
 - **Circles** have a centre grip (move) and four quadrant grips (radius).
+- **Arcs** have a centre grip (move) and one at each end. Drag an end and the other end stays put: the arc still
+  passes through its old middle point.
 - **Polylines, rectangles and 3D polylines** have a grip on every vertex and on the middle of every
-  straight segment. Dragging a segment grip moves the whole segment. Hover a grip for its menu:
+  straight segment. Dragging a segment grip moves the whole segment. An arc beside a moved vertex or
+  segment still passes through its old middle point. Hover a grip for its menu:
   - vertex — **Stretch Vertex**, **Add Vertex**, **Remove Vertex**;
   - segment middle — **Stretch**, **Add Vertex**.
 

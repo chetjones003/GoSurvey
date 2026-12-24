@@ -244,7 +244,9 @@ outside them reads over 180 degrees.
 
 ### Editing dimensions
 
-Select a dimension and drag its grips to move the dimension line or the text. Properties shows its
+Select a dimension and drag its grips to move the dimension line or the text. Dragging a measured point leaves the
+dimension line running through the end it had at the second point, as in AutoCAD, and leaves text you placed yourself
+where you put it. Properties shows its
 layer, colour, label position, and optional one-off **Text height** and **Arrow size** overrides in
 **model units** (leave blank to follow the dimension style). Overrides stay fixed in model units at
 every annotation scale, and undo restores any override change. See [[Properties]].

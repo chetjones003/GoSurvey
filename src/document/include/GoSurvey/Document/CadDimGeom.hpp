@@ -118,6 +118,18 @@ inline bool CadDimAnyGeometry(const CadAnnotation& a, double* sx1, double* sy1, 
   return false;
 }
 
+/// Puts an aligned or linear dimension's line through (\p x, \p y). False, changing nothing, when its two measured
+/// points have come together and there is nothing left to measure.
+[[nodiscard]] inline bool CadDimPutLineThrough(CadAnnotation* a, double x, double y) {
+  CadAnnotation b = *a;
+  b.dimSignedOffset = 0.0;
+  double x1 = 0, y1 = 0, x2 = 0, y2 = 0, tx = 0, ty = 0, nx = 0, ny = 0, length = 0;
+  if (!CadDimAnyGeometry(b, &x1, &y1, &x2, &y2, &tx, &ty, &nx, &ny, &length))
+    return false;
+  a->dimSignedOffset = (x - x2) * nx + (y - y2) * ny;
+  return true;
+}
+
 inline bool CadDimAngularComputeFrame(const CadAnnotation& a, double* a1Out, double* a2Out,
                                       double* sweepOut, double* bisx, double* bisy,
                                       double* thetaInterior) {
