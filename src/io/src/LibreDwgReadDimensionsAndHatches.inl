@@ -23,6 +23,9 @@ bool TwoLineAngularAsThreePoint(const Dwg_Entity_DIMENSION_ANG2LN& dim, BITCODE_
   return true;
 }
 
+// The dimension variables GoSurvey keeps per dimension, by the number AutoCAD's "DSTYLE" list gives them.
+constexpr int kDimClrD = 176, kDimClrE = 177, kDimClrT = 178, kDimADec = 179, kDimAUnit = 275;
+
 // A DIMENSION's own settings over its style: the "DSTYLE" list of (variable, value) pairs in its ACAD XDATA.
 CadDimOverrides ReadDimensionOverrides(Dwg_Data* dwg, const Dwg_Object_Entity* ent) {
   CadDimOverrides own;
@@ -45,11 +48,11 @@ CadDimOverrides ReadDimensionOverrides(Dwg_Data* dwg, const Dwg_Object_Entity* e
       continue;  // a size, name or handle: not one GoSurvey keeps per dimension
     const int value = static_cast<std::int16_t>(ent->eed[i + 1].data->u.eed_70.rs);
     switch (ent->eed[i].data->u.eed_70.rs) {
-      case 176: own.dimLineColor = color(value); break;
-      case 177: own.extLineColor = color(value); break;
-      case 178: own.textColor = color(value); break;
-      case 179: own.angularPrecision = std::clamp(value, -1, 8); break;
-      case 275: own.angularUnit = value >= 0 && value <= 4 ? value : -1; break;
+      case kDimClrD: own.dimLineColor = color(value); break;
+      case kDimClrE: own.extLineColor = color(value); break;
+      case kDimClrT: own.textColor = color(value); break;
+      case kDimADec: own.angularPrecision = std::clamp(value, -1, 8); break;
+      case kDimAUnit: own.angularUnit = value >= 0 && value <= 4 ? value : -1; break;
       default: break;
     }
   }
@@ -215,7 +218,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
   }
   a.dimOverrides = ReadDimensionOverrides(dwg, ownerEnt);
   const AngleDisplaySettings angle = CadAngleDisplaySettings(st);
-  CadDimRefreshMeasurementText(&a, st.drawing.activeDimensionStyle, angle);
+  CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), angle);
   // A user-overridden DIMENSION text (DXF 1) takes priority over the geometry-derived label
   // above, matching what AutoCAD itself shows for the entity.
   if (common->user_text != nullptr) {

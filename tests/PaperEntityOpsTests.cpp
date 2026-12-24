@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "CadCommands.hpp"
+#include "engine/StepEngine.hpp"
 #include "paperspace/PaperEntityStore.hpp"
 
 #include <algorithm>
@@ -172,10 +173,7 @@ TEST_CASE("Paper STRETCH moves what the crossing box holds, for every kind", "[p
   AppCommandState st = PaperState();
   SelectAll(st);
   st.paperSelBoxLastValid = true;  // a box round x in [1.5, 6.5]
-  st.paperSelBoxLastMnXIn = 1.5f;
-  st.paperSelBoxLastMxXIn = 6.5f;
-  st.paperSelBoxLastMnYIn = -0.5f;
-  st.paperSelBoxLastMxYIn = 0.5f;
+  st.paperSelBoxLast = SelectRegion::Rect(1.5, -0.5, 6.5, 0.5);
   std::vector<std::string> log;
   ApplyStretchToPaperSelection(st, 0.f, 1.f, log);
   const PaperLayout& L = Sheet(st);
@@ -186,6 +184,21 @@ TEST_CASE("Paper STRETCH moves what the crossing box holds, for every kind", "[p
   // A multileader's path points inside move (it was not stretched in paper space before).
   CHECK(L.paperMultileaders[0].pathXyz[1] == Approx(1.f));
   CHECK(L.paperMultileaders[0].pathXyz[4] == Approx(1.f));
+}
+
+TEST_CASE("Paper STRETCH after a lasso moves only what is inside its outline", "[paper][issue1926]") {
+  AppCommandState st = PaperState();
+  SelectAll(st);
+  // A triangle whose bounds hold both ends of the line, (1,0) and (2,0), and whose outline holds only the second.
+  st.selBoxLasso = {{2.5, -2.0, 0.0}, {2.5, 3.0, 0.0}, {0.5, 3.0, 0.0}};
+  st.selBoxAnchorX = 2.5;
+  st.selBoxAnchorY = -2.0;
+  std::vector<std::string> log;
+  stepengine::FinishSelectionBox(st, 0.5, 3.0, false, false, false, log);
+  REQUIRE(st.paperSelBoxLastValid);
+  ApplyStretchToPaperSelection(st, 0.f, 1.f, log);
+  CHECK(Sheet(st).paperLines[1] == Approx(0.f));
+  CHECK(Sheet(st).paperLines[4] == Approx(1.f));
 }
 
 TEST_CASE("Paper STRETCH with no box moves objects whole, arcs exactly", "[paper][issue1700]") {

@@ -29,8 +29,8 @@ Commands that need objects (MOVE, COPY, ROTATE, SCALE, DELETE, JOIN, ALIGN) beha
 - **If nothing is selected**, the prompt says **Select objects, ENTER to continue**. Click objects,
   drag a box, or click two empty corners. Selections accumulate until **Enter**; **Shift** removes hits.
   Once the first box corner is placed, the next click completes the box, including over an object.
-  Holding the button for a second while dragging draws a lasso instead, from an object as well as from
-  empty space; a click selects the object. STRETCH keeps to the box.
+  Holding the button for a second while dragging from empty space draws a lasso instead; a press on an
+  object picks it. STRETCH keeps to the box.
 
 TRIM and OFFSET are different — they take individual picks as part of their own workflow rather
 than a window.

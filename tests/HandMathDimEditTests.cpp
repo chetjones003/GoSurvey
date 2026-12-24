@@ -270,10 +270,7 @@ TEST_CASE("Paper STRETCH re-measures a dimension", "[handmath][dims][paper][issu
   s.st.activeSpaceIndex = 0;
   s.st.selectedPaperEntities = {{PaperEntityRef::Type::Text, 0}};
   s.st.paperSelBoxLastValid = true;
-  s.st.paperSelBoxLastMnXIn = 1.5f;
-  s.st.paperSelBoxLastMxXIn = 2.5f;
-  s.st.paperSelBoxLastMnYIn = -0.5f;
-  s.st.paperSelBoxLastMxYIn = 0.5f;
+  s.st.paperSelBoxLast = SelectRegion::Rect(1.5, -0.5, 2.5, 0.5);
   ApplyStretchToPaperSelection(s.st, 1.25, 0.0, s.log);
   const CadAnnotation& d = s.st.drawing.paperLayouts[0].paperTexts[0];
   CHECK(d.text == "3.2500");

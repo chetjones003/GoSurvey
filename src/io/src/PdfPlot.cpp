@@ -253,6 +253,21 @@ plotsheet::Extent SheetContentExtent(const AppCommandState& st, const PaperLayou
 }
 
 // Paper-inch rectangle a model-space stroke is clipped to (a viewport's paper rect).
+/// What one part of a dimension is plotted with: the dimension's own attributes, with the part's color override.
+struct DimensionPart {
+  EntityAttributes attrs;
+  bool set = false;            ///< the part has a color of its own
+  bool explicitColor = false;  ///< and it is a real color, which a viewport's layer color leaves alone
+};
+DimensionPart DimensionPartOf(const EntityAttributes* dimension, const std::string& ownColor) {
+  DimensionPart part{dimension ? *dimension : EntityAttributes{}};
+  part.set = !ownColor.empty() && ownColor != "ByBlock";
+  part.explicitColor = part.set && ownColor != "ByLayer";
+  if (part.set)
+    part.attrs.color = ownColor;
+  return part;
+}
+
 struct PlotRect {
   double x0, y0, x1, y1;
   std::vector<std::array<double, 2>> polygon;
@@ -1433,11 +1448,9 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           m2p(q.x + oX, q.y + oY, px, py);
         };
         const auto useColor = [&](const std::string& own) {  // the dimension's own color for this part, if it has one
-          EntityAttributes part = aa ? *aa : EntityAttributes{};
-          if (!own.empty() && own != "ByBlock")
-            part.color = own;
-          curColor = resolveRgb(layer, part.color);
-          setLineStyle(&part, layer);
+          const DimensionPart part = DimensionPartOf(aa, own);
+          curColor = resolveRgb(layer, part.attrs.color, "Normal", false, part.explicitColor);
+          setLineStyle(&part.attrs, layer);
         };
         for (const CadDimWorldSeg& seg : strokes.segs) {
           useColor(seg.kind == CadDimWorldSeg::Kind::Extension ? ann.dimOverrides.extLineColor : ann.dimOverrides.dimLineColor);
@@ -2300,12 +2313,9 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         curLinetype.clear();
         if (CadAnnotationIsDimension(a)) {
           plotSheetDimension(a, [&](const std::string& own) {
-            EntityAttributes part = at ? *at : EntityAttributes{};
-            const bool set = !own.empty() && own != "ByBlock";
-            if (set)
-              part.color = own;
-            curColor = set ? sheetRgb(part.layer, own) : rgb;
-            setLineStyle(at || set ? &part : nullptr, part.layer);
+            const DimensionPart part = DimensionPartOf(at, own);
+            curColor = part.set ? sheetRgb(part.attrs.layer, own) : rgb;
+            setLineStyle(at || part.set ? &part.attrs : nullptr, part.attrs.layer);
             curLinetype.clear();
           });
           continue;

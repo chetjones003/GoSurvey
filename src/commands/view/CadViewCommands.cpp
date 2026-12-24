@@ -1272,10 +1272,10 @@ bool TrySplitTwoTokens(const std::string& s, std::string* first, std::string* se
   return true;
 }
 
-void QueueZoomWindowRect(AppCommandState& st, double x0, double y0, double x1, double y1) {
+void QueueZoomWindowRect(AppCommandState& st, const ray3d::Vec3& corner, const ray3d::Vec3& opposite) {
   ClearPendingViewportZoom(st);
-  st.pendingZoomCorner = {x0, y0, 0.0};
-  st.pendingZoomOpposite = {x1, y1, 0.0};
+  st.pendingZoomCorner = corner;
+  st.pendingZoomOpposite = opposite;
   st.selBoxWaitingSecond = false;
   st.pendingZoomWindow = true;
 }
@@ -1759,8 +1759,7 @@ bool ProcessZoomCommandLine(AppCommandState& st, const std::string& line, std::v
     if (st.selBoxWaitingSecond) {
       ray3d::Vec3 p2{};
       if (!in.empty() && ParseZoomPointToken(st, in, &p2)) {
-        QueueZoomWindowRect(st, static_cast<double>(st.selBoxAnchorX), static_cast<double>(st.selBoxAnchorY),
-                            p2.x, p2.y);
+        QueueZoomWindowRect(st, {st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ}, p2);
         stepengine::EndSession(st);
       } else {
         log.push_back("ZOOM WINDOW — click opposite corner (or type X,Y), or ESC to cancel.");
@@ -1849,7 +1848,7 @@ bool ProcessZoomCommandLine(AppCommandState& st, const std::string& line, std::v
       ray3d::Vec3 p2{};
       if (ParseZoomPointToken(st, a, &p1, /*requireComma=*/true) &&
           ParseZoomPointToken(st, b, &p2, /*requireComma=*/true)) {
-        QueueZoomWindowRect(st, p1.x, p1.y, p2.x, p2.y);
+        QueueZoomWindowRect(st, p1, p2);
         stepengine::EndSession(st);
         return true;
       }
@@ -1857,6 +1856,7 @@ bool ProcessZoomCommandLine(AppCommandState& st, const std::string& line, std::v
     ray3d::Vec3 p1{};
     if (ParseZoomPointToken(st, in, &p1, /*requireComma=*/true)) {
       BeginSelectionBoxCorner(st, p1.x, p1.y, 0.0, 0.0);
+      st.selBoxAnchorZ = p1.z;
       sess->phase = ZPh::WaitWindowCorners;
       log.push_back("ZOOM WINDOW — specify opposite corner (click or type X,Y):");
       return true;
@@ -1880,7 +1880,7 @@ bool ProcessZoomCommandLine(AppCommandState& st, const std::string& line, std::v
         ray3d::Vec3 p2{};
         if (ParseZoomPointToken(st, a, &p1, /*requireComma=*/true) &&
             ParseZoomPointToken(st, b, &p2, /*requireComma=*/true)) {
-          QueueZoomWindowRect(st, p1.x, p1.y, p2.x, p2.y);
+          QueueZoomWindowRect(st, p1, p2);
           stepengine::EndSession(st);
           return true;
         }
@@ -1888,6 +1888,7 @@ bool ProcessZoomCommandLine(AppCommandState& st, const std::string& line, std::v
       ray3d::Vec3 p1{};
       if (ParseZoomPointToken(st, in, &p1)) {
         BeginSelectionBoxCorner(st, p1.x, p1.y, 0.0, 0.0);
+        st.selBoxAnchorZ = p1.z;
         log.push_back("ZOOM WINDOW — specify opposite corner (click or type X,Y):");
         return true;
       }
@@ -1896,8 +1897,7 @@ bool ProcessZoomCommandLine(AppCommandState& st, const std::string& line, std::v
     }
     ray3d::Vec3 p2{};
     if (ParseZoomPointToken(st, in, &p2)) {
-      QueueZoomWindowRect(st, static_cast<double>(st.selBoxAnchorX), static_cast<double>(st.selBoxAnchorY),
-                          p2.x, p2.y);
+      QueueZoomWindowRect(st, {st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ}, p2);
       stepengine::EndSession(st);
       return true;
     }

@@ -141,6 +141,10 @@ private:
   /// Whether the open box or lasso, with the pointer at \p x, takes only what lies wholly inside it.
   [[nodiscard]] bool SelectionBoxIsWindow(double x) const;
   void RefreshSelectionBoxPreview();
+  /// Closes the open selection box or lasso at \p corner, under the pointer at \p at, and selects what it takes.
+  void SubmitSelectionBox(const ray3d::Vec3& corner, QPointF at, Qt::KeyboardModifiers modifiers);
+  /// How long the left button had been down at \p event, in ms.
+  [[nodiscard]] double LeftHeldMs(const QMouseEvent& event) const;
   /// Whether the left press at m_SelectionPress has become a drag by \p event.
   [[nodiscard]] bool PressWasDrag(const QMouseEvent& event) const;
   /// A press on an object that turned into a drag: opens a selection box from where the press was.

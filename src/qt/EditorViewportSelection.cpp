@@ -30,10 +30,9 @@
 
 namespace {
 
-/// REQ-356: dismiss the grip menu once the pointer has been off it for one second. Polled rather than
-/// driven by Enter/Leave: an open popup grabs the mouse, and those events do not reliably reach it.
-/// Keeps the grip menu out of the way: a press outside it goes to the drawing, and it closes once the pointer
-/// leaves both the grip and the menu.
+/// REQ-356: keeps the grip menu out of the way. A press outside it goes to the drawing, and it closes once the
+/// pointer leaves both the grip and the menu, or has been off the menu for one second. Polled rather than driven by
+/// Enter/Leave: an open popup grabs the mouse, and those events do not reliably reach it.
 class GripMenuDismissFilter final : public QObject {
 public:
   GripMenuDismissFilter(QMenu* menu, QPoint grip, std::function<void(const QMouseEvent&)> pressOutside)
@@ -547,9 +546,21 @@ void EditorViewport::ClearTransientInput() {
   m_State.resolvedPointZValid = false;
 }
 
+double EditorViewport::LeftHeldMs(const QMouseEvent& event) const {
+  return event.timestamp() > m_LeftPressTime ? static_cast<double>(event.timestamp() - m_LeftPressTime) : 0.0;
+}
+
 bool EditorViewport::PressWasDrag(const QMouseEvent& event) const {
-  const double held = event.timestamp() > m_LeftPressTime ? static_cast<double>(event.timestamp() - m_LeftPressTime) : 0.0;
-  return ViewportPressWasDrag(QLineF(event.position(), m_SelectionPress).length(), held);
+  return ViewportPressWasDrag(QLineF(event.position(), m_SelectionPress).length(), LeftHeldMs(event));
+}
+
+void EditorViewport::SubmitSelectionBox(const ray3d::Vec3& corner, QPointF at, Qt::KeyboardModifiers modifiers) {
+  const auto ray = CadViewCamera(m_State).ScreenRay(at.x(), at.y(), width(), height());
+  SubmitViewportPick(m_State, corner.x, corner.y, m_Log, modifiers & Qt::ShiftModifier, SelectionBoxIsWindow(at.x()),
+      CadViewIsPlan(m_State) ? nullptr : &ray);
+  m_HasSelectionBoxSnapshot = false;
+  m_SelectionBeforeBox.clear();
+  m_SurveySelectionBeforeBox.clear();
 }
 
 void EditorViewport::ExtendDragPath(QPointF point) {
@@ -782,10 +793,10 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
     m_SubObjectSelectionBeforePendingClick.clear();
     m_PendingIdlePick = {};
   }
-  // Quick TRIM: a fence dragged out from empty space ends where the button is released.
+  // Quick TRIM: a fence dragged out from empty space ends where the button is released, however quick the drag.
   if (const auto* trim = m_State.sessionAs<stepengine::TrimSession>();
       event->button() == Qt::LeftButton && trim && trim->phase == stepengine::TrimPhase::Quick && trim->fence &&
-      PressWasDrag(*event)) {
+      (event->position() - m_SelectionPress).manhattanLength() > 5.0) {
     ray3d::Vec3 point;
     if (WorldPoint(event->position(), point)) {
       SubmitViewportPick(m_State, point.x, point.y, m_Log, false, false, nullptr);
@@ -796,19 +807,11 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
   if (event->button() == Qt::LeftButton && m_LeftDragSelection) {
     m_Last = event->position();
     ExtendDragPath(m_Last);
-    TryStartLasso(event->timestamp() > m_LeftPressTime ? static_cast<double>(event->timestamp() - m_LeftPressTime) : 0.0);
+    TryStartLasso(LeftHeldMs(*event));
     // A click leaves the box open for its second corner; only a real drag ends it here.
     if (m_State.selBoxWaitingSecond && (!m_State.selBoxLasso.empty() || PressWasDrag(*event))) {
       ray3d::Vec3 point;
-      if (WorldPoint(event->position(), point)) {
-        const Camera camera = CadViewCamera(m_State);
-        const auto ray = camera.ScreenRay(event->position().x(), event->position().y(), width(), height());
-        SubmitViewportPick(m_State, point.x, point.y, m_Log, event->modifiers() & Qt::ShiftModifier,
-            SelectionBoxIsWindow(event->position().x()), CadViewIsPlan(m_State) ? nullptr : &ray);
-        m_HasSelectionBoxSnapshot = false;
-        m_SelectionBeforeBox.clear();
-        m_SurveySelectionBeforeBox.clear();
-      }
+      if (WorldPoint(event->position(), point)) SubmitSelectionBox(point, event->position(), event->modifiers());
     }
     m_LeftDragSelection = false;
     RefreshSelectionBoxPreview();

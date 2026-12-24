@@ -512,6 +512,25 @@ TEST_CASE("ZOOM Object, Extents, and All fit 3D Z-extent in front-facing and iso
         Catch::Approx(0.5f * vp.paperHIn * objectScale).margin(1e-2f));
 }
 
+TEST_CASE("ZOOM Window centres on corners typed with an elevation", "[zoom][issue1926]") {
+  AppCommandState st;
+  st.viewportElevationDeg = 30.f;  // from above, the elevation of the view does not matter
+  std::vector<std::string> log;
+  const auto zoomed = [&] {
+    ProcessPendingViewportZoom(st, nullptr, nullptr, nullptr, 800, 600, 800.f / 600.f, log);
+    CHECK(st.viewportPanX == Catch::Approx(50.0));
+    CHECK(st.viewportPanY == Catch::Approx(25.0));
+    CHECK(st.viewportPanZ == Catch::Approx(100.0));
+    st.viewportPanZ = 0.0;
+  };
+  SubmitLine(st, "ZOOM W 0,0,100 100,50,100", log);
+  zoomed();
+  SubmitLine(st, "ZOOM W", log);
+  SubmitLine(st, "0,0,100", log);
+  SubmitLine(st, "100,50,100", log);
+  zoomed();
+}
+
 TEST_CASE("ZOOM Object handles mixed large CAD + survey-point selections in linear time",
           "[zoom][issue1799]") {
   AppCommandState st;

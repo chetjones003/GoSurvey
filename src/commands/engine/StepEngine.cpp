@@ -145,10 +145,7 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
       }
     }
     st.paperSelBoxLastValid = true;
-    st.paperSelBoxLastMnXIn = region.mnX;
-    st.paperSelBoxLastMxXIn = region.mxX;
-    st.paperSelBoxLastMnYIn = region.mnY;
-    st.paperSelBoxLastMxYIn = region.mxY;
+    st.paperSelBoxLast = std::move(region);
     st.selBoxWaitingSecond = false;
     log.push_back(std::string(fenceLeftToRightWindowMode ? "Window" : "Fence") + " — CAD " +
                   std::to_string(hits.size()) + ", survey 0 (" +

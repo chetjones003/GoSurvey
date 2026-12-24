@@ -1774,6 +1774,36 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   CHECK(loggedImportDims);
 }
 
+TEST_CASE("An angular dimension's own unit and precision fill in from its style", "[issue1926][annotate]") {
+  CadAnnotation a;
+  a.kind = CadAnnotation::Kind::DimAngular;
+  a.dimSignedOffset = 5.0;
+  a.dimExt1X = 10.0;
+  const double radians = (45.0 + 40.0 / 60.0 + 50.0 / 3600.0) * 3.14159265358979323846 / 180.0;
+  a.dimExt2X = 10.0 * std::cos(radians);
+  a.dimExt2Y = 10.0 * std::sin(radians);
+  DimensionStyle style;
+  const AngleDisplaySettings drawing{AngleDisplayType::DecimalDegrees, 3};
+  const auto shown = [&](int unit, int precision) {
+    a.dimOverrides.angularUnit = unit;
+    a.dimOverrides.angularPrecision = precision;
+    CadDimRefreshMeasurementText(&a, style, drawing);
+    return a.text;
+  };
+  CHECK(shown(-1, -1) == "45.681\xC2\xB0");
+  CHECK(shown(1, 0) == "46\xC2\xB0");
+  CHECK(shown(1, 1) == "45\xC2\xB0" "41'");
+  CHECK(shown(1, 2) == "45\xC2\xB0" "41'");
+  CHECK(shown(1, 3) == "45\xC2\xB0" "40'50\"");
+  CHECK(shown(1, 5) == "45\xC2\xB0" "40'50.0\"");
+  CHECK(shown(-1, 1) == "45.7\xC2\xB0");  // the style says nothing, so the drawing's unit
+  style.props["angularFormat"] = "Degrees Minutes Seconds";
+  style.props["angularPrecision"] = "0d00'";
+  CHECK(shown(-1, -1) == "45.681\xC2\xB0");  // no override: the drawing's format, as before
+  CHECK(shown(-1, 4) == "45\xC2\xB0" "40'50\"");
+  CHECK(shown(1, -1) == "45\xC2\xB0" "41'");
+}
+
 TEST_CASE("Annotate Center Mark and Centerline ribbon commands create drawing geometry", "[issue804][annotate]") {
   AppCommandState mark;
   mark.drawing.userCirclesCxCyZR = {10.0, 20.0, 0.0, 5.0};

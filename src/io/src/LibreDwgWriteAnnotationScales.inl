@@ -81,11 +81,11 @@ void AppendDimensionOverrideEed(Dwg_Data* dwg, Dwg_Object_Entity* ent, const Cad
     SetCmcFromStorage(&cmc, storage, false);
     add(variable, cmc.index);
   };
-  if (own.angularPrecision >= 0) add(179, own.angularPrecision);
-  if (own.angularUnit >= 0) add(275, own.angularUnit);
-  addColor(178, own.textColor);
-  addColor(177, own.extLineColor);
-  addColor(176, own.dimLineColor);
+  if (own.angularPrecision >= 0) add(kDimADec, own.angularPrecision);
+  if (own.angularUnit >= 0) add(kDimAUnit, own.angularUnit);
+  addColor(kDimClrT, own.textColor);
+  addColor(kDimClrE, own.extLineColor);
+  addColor(kDimClrD, own.dimLineColor);
   if (dwg == nullptr || ent == nullptr || pairs.empty())
     return;
   BITCODE_H appid = dwg_find_tablehandle(dwg, "ACAD", "APPID");

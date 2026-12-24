@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <limits>
 
 #include <GoSurvey/Geometry/geom2d.hpp>
 
@@ -127,4 +128,15 @@ TEST_CASE("polyline length: straight leg plus quarter circle R10", "[bulge]") {
   REQUIRE(straight == Approx(5.0));
   REQUIRE(arc == Approx(10.0 * kPi / 2.0));
   REQUIRE(straight + arc == Approx(5.0 + 5.0 * kPi));
+}
+
+TEST_CASE("A lasso takes nothing that has no finite place", "[geom2d][issue1926]") {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const SelectRegion lasso = SelectRegion::Lasso({{0.0, 0.0}, {nan, 5.0}, {10.0, 0.0}, {0.0, 10.0}});
+  CHECK(lasso.mxX == 10.0);  // the corner with no place is left out
+  CHECK(lasso.ContainsPoint(2.0, 2.0));
+  CHECK_FALSE(lasso.ContainsPoint(8.0, 8.0));
+  CHECK_FALSE(lasso.ContainsPoint(2.0, nan));
+  CHECK_FALSE(lasso.TouchesSegment(2.0, nan, 2.0, 2.0));
+  CHECK_FALSE(lasso.TouchesSegment(nan, nan, nan, nan));
 }

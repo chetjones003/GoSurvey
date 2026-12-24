@@ -1704,6 +1704,10 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, dou
         float trgb[3]{1, 1, 1};
         CadColorResolveRgb(own, 1, 1, 1, trgb);
         textColor = ink(QColor::fromRgbF(trgb[0], trgb[1], trgb[2]));
+      } else if (annotation.dimOverrides.textColor == "ByLayer" && attrs) {
+        float trgb[3]{1, 1, 1};
+        CadColorResolveRgb(storedColor("ByLayer", layer), 1, 1, 1, trgb);
+        textColor = ink(QColor::fromRgbF(trgb[0], trgb[1], trgb[2]));
       }
     }
     const bool selected = AnyLit(state, vp, [&](const SelectedEntity& value) {

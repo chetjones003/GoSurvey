@@ -120,6 +120,9 @@ SelectRegion SelectRegion::Rect(double xa, double ya, double xb, double yb) {
 }
 
 SelectRegion SelectRegion::Lasso(std::vector<Pt> outline) {
+  outline.erase(std::remove_if(outline.begin(), outline.end(),
+                               [](const Pt& p) { return !std::isfinite(p.x) || !std::isfinite(p.y); }),
+                outline.end());
   if (outline.empty())
     return Rect(0.0, 0.0, 0.0, 0.0);
   double x0 = outline[0].x, x1 = x0, y0 = outline[0].y, y1 = y0;
@@ -147,7 +150,7 @@ SelectRegion SelectRegion::Lasso(std::vector<Pt> outline) {
 int SelectRegion::BandOf(double y) const {
   const int last = static_cast<int>(m_Bands.size()) - 1;
   const double t = (y - mnY) / (mxY - mnY) * static_cast<double>(m_Bands.size());
-  return t <= 0.0 ? 0 : t >= last ? last : static_cast<int>(t);
+  return !(t > 0.0) ? 0 : t >= last ? last : static_cast<int>(t);
 }
 
 bool SelectRegion::ContainsPoint(double x, double y) const {
@@ -169,6 +172,8 @@ bool SelectRegion::ContainsPoint(double x, double y) const {
 }
 
 bool SelectRegion::CrossesOutline(double x0, double y0, double x1, double y1) const {
+  if (!std::isfinite(x0) || !std::isfinite(y0) || !std::isfinite(x1) || !std::isfinite(y1))
+    return false;
   if (std::max(x0, x1) < mnX || std::min(x0, x1) > mxX || std::max(y0, y1) < mnY || std::min(y0, y1) > mxY)
     return false;
   const auto side = [](double ax, double ay, double bx, double by, double px, double py) {

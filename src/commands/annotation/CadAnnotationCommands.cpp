@@ -325,19 +325,41 @@ std::string CadFormatBearingCwNorthDegMinSec(double bearingDegClockwiseFromNorth
   return std::string(buf);
 }
 
-/// The drawing's angle format with this dimension's own DIMAUNIT and DIMADEC put over it. Gradians and radians,
-/// which GoSurvey does not show, keep the drawing's format.
-static AngleDisplaySettings DimAngleSettings(const CadDimOverrides& own, AngleDisplaySettings angle) {
-  if (own.angularUnit == 2 || own.angularUnit == 3)
-    return angle;
-  if (own.angularUnit == 0)
+/// An angular dimension's value. One with its own DIMAUNIT or DIMADEC takes the other from its style, as AutoCAD
+/// does; one with neither shows the drawing's angle format. So do gradians and radians, which GoSurvey does not show.
+static std::string FormatDimAngle(double degrees, const CadDimOverrides& own, const DimensionStyle& style,
+                                  AngleDisplaySettings angle) {
+  int unit = own.angularUnit, places = own.angularPrecision;
+  if (unit < 0 && places < 0)
+    return FormatCurveAngle(degrees, angle);
+  const std::string format = StyleProperty(style.props, "angularFormat");
+  if (unit < 0 && !format.empty())
+    unit = format == "Decimal Degrees" ? 0 : format == "Gradians" ? 2 : format == "Radians" ? 3 : 1;
+  if (unit < 0)
+    unit = angle.type == AngleDisplayType::DecimalDegrees ? 0 : 1;
+  if (unit == 2 || unit == 3)
+    return FormatCurveAngle(degrees, angle);
+  const std::string precision = StyleProperty(style.props, "angularPrecision");
+  if (places < 0)
+    places = !precision.empty() ? StyleAngularPrecisionValue(precision) : unit == 0 ? angle.precision : angle.precision + 4;
+  if (unit == 0) {
     angle.type = AngleDisplayType::DecimalDegrees;
-  else if (own.angularUnit > 0)
+    angle.precision = places;
+    return FormatCurveAngle(degrees, angle);
+  }
+  if (places >= 3) {  // 3 and 4 are whole seconds
     angle.type = AngleDisplayType::DegMinSec;
-  if (own.angularPrecision >= 0)
-    angle.precision = angle.type == AngleDisplayType::DecimalDegrees ? own.angularPrecision
-                                                                     : std::max(0, own.angularPrecision - 4);
-  return angle;
+    angle.precision = std::max(0, places - 4);
+    return FormatCurveAngle(degrees, angle);
+  }
+  char text[48];
+  if (places == 0) {
+    std::snprintf(text, sizeof(text), "%.0f\xc2\xb0", DisplayRounded(std::fabs(degrees), 0));
+  } else {
+    const long long minutes = std::llround(DisplayRounded(std::fabs(degrees) * 60.0, 0));
+    std::snprintf(text, sizeof(text), "%lld\xc2\xb0%02lld'", minutes / 60, minutes % 60);
+  }
+  return text;
 }
 
 void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& style, const AngleDisplaySettings& angle) {
@@ -356,7 +378,7 @@ void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& styl
     double theta = 0.0;
     if (!CadDimAngularComputeFrame(*ann, &a1, &a2, &sweep, &bisx, &bisy, &theta))
       return;
-    ann->text = FormatCurveAngle(theta * (180.0 / 3.14159265358979323846), DimAngleSettings(ann->dimOverrides, angle));
+    ann->text = FormatDimAngle(theta * (180.0 / 3.14159265358979323846), ann->dimOverrides, style, angle);
   }
 }
 
