@@ -159,6 +159,11 @@ class FormattingTests(unittest.TestCase):
         self.assertLess(full_markdown.index("## Intro"), full_markdown.index("## New in beta"))
         self.assertLess(full_markdown.index("## New in beta"), full_markdown.index("## Key Features"))
 
+    def test_beta_goes_before_older_versions_even_with_key_features(self):
+        authored = "# GoSurvey\n\n## New in 0.8.2\n\n- Old\n\n## Key Features\n"
+        _, full_markdown = notes.format_outputs("0.8.3", authored, [])
+        self.assertLess(full_markdown.index("## New in beta 0.8.3"), full_markdown.index("## New in 0.8.2"))
+
     def test_current_whats_new_page_has_an_insertion_point(self):
         page = Path(__file__).resolve().parents[2] / "resources" / "whats-new.md"
         _, full_markdown = notes.format_outputs("0.0.0", page.read_text(encoding="utf-8"), [])

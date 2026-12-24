@@ -305,9 +305,10 @@ def format_outputs(version: str, base_markdown: str,
         notes.append("No user-facing changes.")
         whats_new.append("No user-facing changes in this beta.")
 
-    # The beta summary goes before "## Key Features" when the page has one, otherwise before its
+    # The beta is the newest version, and What's New opens on the first one listed, so the summary goes
+    # before every version section and before "## Key Features". A page with neither gets it before its
     # first section, so rewriting the release What's New page cannot block beta releases.
-    insertion = (re.search(r"(?m)^## Key Features\s*$", base_markdown)
+    insertion = (re.search(r"(?m)^## (?:Key Features\s*$|New in )", base_markdown)
                  or re.search(r"(?m)^## ", base_markdown))
     if not insertion:
         raise ValueError("resources/whats-new.md has no '## ' section to use as the insertion point")
