@@ -1279,7 +1279,9 @@ void CadPolysolidConvertObjectAt(AppCommandState& st, double wx, double wy,
     std::vector<ray3d::Vec3> pts;
     for (std::size_t v = b; v < e; ++v)
       pts.push_back({st.drawing.vertex(v).x, st.drawing.vertex(v).y, st.drawing.vertex(v).z});
-    const bool curved = b < st.drawing.userPolylineVertsBulge.size() && st.drawing.userPolylineVertsBulge[b] != 0.0;
+    bool curved = false;
+    for (std::size_t v = b; v < std::min(e, st.drawing.userPolylineVertsBulge.size()); ++v)
+      curved = curved || st.drawing.userPolylineVertsBulge[v] != 0.0;
     path.closed = i < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[i] != 0 &&
                   pts.size() >= (curved ? 2u : 3u);  // two half circles close a ring; two straights enclose nothing
     if (path.closed && pts.size() > 2 && ray3d::Length(ray3d::Sub(pts.front(), pts.back())) < 1e-7)

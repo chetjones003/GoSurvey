@@ -376,6 +376,61 @@ TEST_CASE("SWEEP says a twisted solid holds less than a true twist", "[handmath]
     r.Cmd("*PICK 0 1");
     r.Cmd("");
     REQUIRE(r.st.drawing.cadSolids.size() == 1);
-    CHECK(std::any_of(r.log.begin(), r.log.end(), [](const std::string& l) { return l.find("holds less than a true twist") != std::string::npos; }) == twisted);
+    CHECK(std::any_of(r.log.begin(), r.log.end(), [](const std::string& l) { return l.find("This is not a true twist") != std::string::npos; }) == twisted);
+  }
+}
+
+TEST_CASE("SWEEP refuses a path whose solid would overlap or twist, and says why", "[handmath][solids][sweeps][issue1908]") {
+  constexpr double kPi = 3.14159265358979323846;
+  using Points = std::vector<std::array<double, 4>>;
+  // A 2 x 2 square facing +X, or lying flat.
+  const Points standing = {{0, -1, -1, 0}, {0, 1, -1, 0}, {0, 1, 1, 0}, {0, -1, 1, 0}}, lying = {{40, 0, 0, 0}, {42, 0, 0, 0}, {42, 2, 0, 0}, {40, 2, 0, 0}};
+  const auto sweep = [](const Points& ring, bool closed, const Points& path, bool turning) {
+    Run r(Case{0.0, 0.0, {{false, true, ring}, {false, closed, path}}, {}, {}});
+    r.Cmd("*PICK");
+    r.Cmd("SWEEP");
+    if (!turning) r.Cmd("A N");
+    r.Cmd("*PICK 0 1");
+    r.Cmd("");
+    return r;
+  };
+  const auto volume = [](const Run& r) { return r.st.drawing.cadSolids.size() == 1 ? brep::ComputeMassProperties(*r.st.drawing.cadSolids[0]).volume : NAN; };
+  const auto says = [](const Run& r, const char* what) {
+    return r.st.drawing.cadSolids.empty() && std::any_of(r.log.begin(), r.log.end(), [&](const std::string& l) { return l.find(what) != std::string::npos; });
+  };
+  // Arcs of radius 10 setting off along +X: a quarter gains 10, a third of a turn comes back to 8.66.
+  const auto arc = [&](double turn) { return Points{{0, 0, 0, std::tan(turn / 4)}, {10 * std::sin(turn), 10 - 10 * std::cos(turn), 0, 0}}; };
+  CHECK(std::fabs(volume(sweep(standing, false, arc(kPi / 2), false)) - 40.0) < 1e-9);
+  CHECK(says(sweep(standing, false, arc(2 * kPi / 3), false), "come back through"));
+  CHECK(says(sweep(standing, false, {{0, 0, 0, 0}, {10, 3, 0, 0}, {5, 9, 0, 0}}, false), "come back through"));
+  // The path may set off from either side of the square.
+  CHECK(std::fabs(volume(sweep(standing, false, {{0, 0, 0, 0}, {-10, 3, 0, 0}}, false)) - 40.0) < 1e-9);
+  // So may a slot's, whose ends are arcs: 6 x 2 and two half circles, carried down 10.
+  CHECK(std::fabs(volume(sweep({{-3, -1, 0, 0}, {3, -1, 0, 1}, {3, 1, 0, 0}, {-3, 1, 0, 1}}, false, {{0, 0, 0, 0}, {2, 1, -10, 0}}, false)) - (120 + 10 * kPi)) < 1e-9);
+
+  // A level ring of straights closes; one that climbs brings the square back turned.
+  const Points level = {{0, 0, 0, 0}, {40, 0, 0, 0}, {40, 30, 0, 0}, {0, 30, 0, 0}}, climbing = {{0, 0, 0, 0}, {40, 0, 0, 0}, {40, 30, 20, 0}, {0, 30, 5, 0}};
+  CHECK(std::fabs(volume(sweep(lying, true, level, true)) - 560.0) < 1e-9);
+  CHECK(says(sweep(lying, true, climbing, true), "comes back to its start turned"));
+
+  // Slight bends between arcs add up too: a few are within reach, eighty are not.
+  Points arcs;
+  double e = 0.0, n = 0.0, facing = 0.0;
+  for (int i = 0; i <= 80; ++i, facing += 0.07 * kPi / 180.0 + 0.05) {
+    arcs.push_back({e, n, 0.0, std::tan(0.05 / 4)});
+    e += 400 * std::sin(0.025) * std::cos(facing + 0.025);
+    n += 400 * std::sin(0.025) * std::sin(facing + 0.025);
+  }
+  CHECK(says(sweep(lying, false, arcs, true), "sharp corner touching an arc"));
+
+  // A ring of two half circles, and a D from either corner, are closed paths: Pappus for the ring.
+  CHECK(std::fabs(volume(sweep(lying, true, {{0, 0, 0, 1}, {20, 0, 0, 1}}, true)) - 80 * kPi) < 1e-9);
+  for (const Points& d : {Points{{0, 0, 0, 0}, {20, 0, 0, 1}}, Points{{20, 0, 0, 1}, {0, 0, 0, 0}}}) {
+    CHECK(says(sweep(lying, true, d, true), "sharp corner touching an arc"));  // it is a ring, with two sharp corners
+    Run r(Case{0.0, 0.0, {{false, true, d}}, {}, {}});
+    for (const char* line : {"POLYSOLID", "H 5", "W 2", "J C", "O", "*TOUCH 0 0"}) r.Cmd(line);
+    // A D of radius 10: 1 further out all round, less 1 further in; the outer arc and the lines meet at sqrt(11^2 - 1).
+    const auto half = [](double radius, double off) { const double x = std::sqrt(radius * radius - off * off); return radius * radius * (3.14159265358979323846 / 2 + std::asin(off / radius)) + x * off; };
+    CHECK(std::fabs(volume(r) - 5 * (half(11, 1) - half(9, -1))) < 1e-9);
   }
 }

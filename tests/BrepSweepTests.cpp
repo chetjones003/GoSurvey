@@ -1313,7 +1313,7 @@ TEST_CASE("Sweep with fixed orientation keeps every ring a plain translation thr
   Problem why = Problem::Ok;
   const brep::Profile sq = PolyProfile(World(), {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}});  // flat in XY
   brep::SweepPath path;
-  path.points = {Vec3{0, 0, 0}, Vec3{9, 1, 4}, Vec3{3, 11, -6}, Vec3{-2, 4, 8}};  // open, non-planar
+  path.points = {Vec3{0, 0, 0}, Vec3{9, 1, 4}, Vec3{3, 11, 6}, Vec3{-2, 4, 14}};  // open, non-planar, always rising
   path.segments = {brep::SweepSegment{}, brep::SweepSegment{}, brep::SweepSegment{}};
   brep::SweepOptions opt;
   opt.alignToPath = false;

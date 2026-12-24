@@ -1132,6 +1132,30 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
     }
   }
 
+  // Without turning, the solid is the profile's area times the distance gained square to it, so long as the
+  // path never comes back. Under half a turn an arc's tangent changes side only if its ends disagree.
+  if (!options.alignToPath && !closed) {
+    double ahead = 0.0, back = 0.0;
+    for (const SweepSegGeom& g : seg) {
+      if (g.arc && std::fabs(g.sweep) > kTwoPi / 2.0 + 1e-9)
+        return Fail(Problem::SweepFoldsBack, outWhy);
+      for (const Vec3& t : {g.startTan, g.endTan}) {
+        ahead = std::max(ahead, ray3d::Dot(t, profile.plane.zAxis));
+        back = std::min(back, ray3d::Dot(t, profile.plane.zAxis));
+      }
+    }
+    if (ahead > 1e-9 && back < -1e-9)
+      return Fail(Problem::SweepFoldsBack, outWhy);
+    if (back < -1e-9) {  // the path leaves from the profile's back: the same outline, faced the other way
+      Profile faced = profile;
+      faced.plane.yAxis = ray3d::Scale(faced.plane.yAxis, -1.0);
+      faced.plane.zAxis = ray3d::Scale(faced.plane.zAxis, -1.0);
+      for (ProfileEdge& e : faced.edges)
+        e.sweep = -e.sweep;
+      return Sweep(faced, path, options, out, outWhy);
+    }
+  }
+
   // --- Carry a rotation-minimizing frame along the path ---------------------------------------
   std::vector<ucs::Ucs> frame(static_cast<std::size_t>(np));
   if (!SweepFrameAt(profile.plane, work.points[0], seg[0].startTan, options.alignToPath, 0.0,
@@ -1164,8 +1188,12 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
       continue;
     const SweepSegGeom& next = seg[static_cast<std::size_t>(k)];
     // Where two arcs meet, the ring belongs to both and each turns it about its own axis: it stays as it is.
-    if (g.arc && next.arc)
+    // Slight bends between many arcs still add up; past a corner's worth the profile is no longer square.
+    if (g.arc && next.arc) {
+      if (ray3d::Dot(running.zAxis, next.startTan) < 1.0 - 1e-6)
+        return Fail(Problem::SweepPathCorner, outWhy);
       continue;
+    }
     if (!TurnFrameToTangent(&running, next.startTan))
       return Fail(Problem::DegenerateFrame, outWhy);
     if (next.arc)  // an arc's ring stands square to the arc, whatever slight bend leads into it
@@ -1173,14 +1201,19 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
   }
   // A closed path must close its frame too: the profile orientation carried all the way around must
   // match the orientation it started with, or the seam ring would be built twice, inconsistently.
-  // A rotation-minimizing frame around a planar closed path closes by construction; this is a
-  // safety net for the general (non-planar) case, refused the same way a sharp corner is — but not
-  // when the seam is deliberately mitred, where a tangent (and so frame) discontinuity is expected.
-  if (closed && !closingMitred) {
+  // A rotation-minimizing frame around a planar closed path closes by construction; a path that climbs
+  // brings it back turned about the tangent, and joining the two would twist the last leg. A mitred seam
+  // turns the frame like any corner, so it is compared after that turn.
+  if (closed) {
     const ucs::Ucs& f0 = frame[0];
-    const ucs::Ucs& fN = frame[static_cast<std::size_t>(np - 1)];
+    ucs::Ucs fN = frame[static_cast<std::size_t>(np - 1)];
+    if (closingMitred && options.alignToPath && !TurnFrameToTangent(&fN, seg[0].startTan))
+      return Fail(Problem::DegenerateFrame, outWhy);
     if (ray3d::Dot(f0.xAxis, fN.xAxis) < 1.0 - 1e-6 || ray3d::Dot(f0.zAxis, fN.zAxis) < 1.0 - 1e-6)
-      return Fail(Problem::SweepPathCorner, outWhy);
+      return Fail(closingMitred ? Problem::SweepSeamTurned : Problem::SweepPathCorner, outWhy);
+    // The seam's ring belongs to an arc that ends there, whatever slight bend leads out of it.
+    if (!closingMitred && options.alignToPath && seg.back().arc && !seg[0].arc)
+      frame[0] = frame[static_cast<std::size_t>(np - 1)];
   }
   // Twist accumulates proportionally to distance travelled (REQ-315 2026-09-04): each ring's own
   // share is its cumulative path length so far, divided by the total — 0 at the start, `twistRad` at
@@ -1377,13 +1410,6 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
   const Problem why = Validate(s);
   if (why != Problem::Ok)
     return Fail(why, outWhy);
-  // Fixed orientation on a curved path (REQ-315 2026-09-04) carries no rotation-minimizing guarantee
-  // against the swept envelope folding over itself — unlike every aligned case, where the frame
-  // always turns with the path. Not checked: `SelfIntersects` is a narrow, torus-specific check
-  // (ADR-045 (f)'s tube-larger-than-ring case), not a general overlap detector, and a real one is a
-  // separate undertaking (checking every face against every other). A profile too large, or a path
-  // too tightly curved, for this option can build a solid that occupies the same space twice — a
-  // known, documented limitation (REQ-315 2026-09-04), not a checked-and-refused case.
   *out = std::move(s);
   return Succeed(outWhy);
 }
