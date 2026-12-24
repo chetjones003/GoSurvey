@@ -2,9 +2,11 @@
 // hand-math length (issue #1908). HandMathFiles.ps1 has AutoCAD open the same files and measure them; set
 // GOSURVEY_HANDMATH_FILES to a folder to keep them for it.
 #include <catch2/catch_test_macros.hpp>
+#include <pugixml.hpp>
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -471,4 +473,80 @@ TEST_CASE("Point files are read as written and written back rounded the way it i
       CHECK(at == got.size());
     }
   }
+}
+
+TEST_CASE("Curved feature lines go through LandXML as the arcs hand math has", "[handmath][files][landxml][issue1908]") {
+  struct Bend { double x, y, r, from, turn, along; };
+  constexpr double kTenth = 3.14159265358979323846 / 6480000.0;
+  std::vector<Bend> bends;
+#define ROUND(...)
+#define OVAL(...)
+#define FLOWING(...)
+#define THROUGH(...)
+#define BEND(x, y, mils, from, turn, along)   bends.push_back({(x) / 1000.0, (y) / 1000.0, (mils) / 1000.0, (from) * kTenth, (turn) * kTenth, along});
+#include "HandMathShapes.inc"
+#undef ROUND
+#undef OVAL
+#undef FLOWING
+#undef THROUGH
+#undef BEND
+  const Folder folder;
+  handmath::Tally centre("centres"), radius("radii"), length("lengths");
+  // The answer key's arcs as another program would write them, start, centre and end; the last is a whole circle.
+  std::string xml = "<?xml version=\"1.0\"?><LandXML xmlns=\"http://www.landxml.org/schema/LandXML-1.2\" version=\"1.2\">"
+                    "<PlanFeatures>";
+  for (const Bend& b : bends) {
+    char buf[500];
+    std::snprintf(buf, sizeof(buf),
+                  "<PlanFeature><CoordGeom><Curve rot=\"%s\"><Start>%.10f %.10f 5</Start><Center>%.10f %.10f</Center>"
+                  "<End>%.10f %.10f 7</End></Curve></CoordGeom></PlanFeature>",
+                  b.turn > 0.0 ? "ccw" : "cw", b.y + b.r * std::sin(b.from), b.x + b.r * std::cos(b.from), b.y, b.x,
+                  b.y + b.r * std::sin(b.from + b.turn), b.x + b.r * std::cos(b.from + b.turn));
+    xml += buf;
+  }
+  xml += "<PlanFeature><CoordGeom><Curve rot=\"cw\"><Start>200 110 3</Start><Center>200 100 3</Center><End>200 110 3</End>"
+         "</Curve></CoordGeom></PlanFeature></PlanFeatures></LandXML>";
+  const std::string theirs = (folder.path / "theirs.xml").string(), ours = (folder.path / "ours.xml").string();
+  std::ofstream(theirs, std::ios::binary) << xml;
+  for (const bool again : {false, true}) {  // theirs, then what GoSurvey writes for it
+    AppCommandState st;
+    std::vector<std::string> log;
+    REQUIRE(ImportLandXmlFile(st, (again ? ours : theirs).c_str(), log));
+    const DrawingContent& d = st.drawing;
+    REQUIRE(d.featureLineInfo.size() == bends.size() + 1);
+    for (size_t i = 0; i <= bends.size(); ++i) {
+      const double want = i < bends.size() ? bends[i].along : 20.0 * 3.14159265358979323846;
+      const int first = d.featureLineOffsets[i], count = d.featureLineOffsets[i + 1] - first;
+      REQUIRE(count == 2);
+      const double* v = d.featureLineVerts.data() + first * 3;
+      const CadFeatureLineInfo& info = d.featureLineInfo[i];
+      double got = BulgeSegmentLength(v[0], v[1], v[3], v[4], info.bulgeAt(0));
+      CHECK((d.featureLineClosed[i] != 0) == (i == bends.size()));
+      if (d.featureLineClosed[i] != 0) got += BulgeSegmentLength(v[3], v[4], v[0], v[1], info.bulgeAt(1));
+      // The file's points are good to a few billionths of a foot, which a short chord across a big turn magnifies.
+      const double chord = std::hypot(v[3] - v[0], v[4] - v[1]), r = i < bends.size() ? bends[i].r : 10.0;
+      length.Near(got, want, 1e-8 * std::max(1.0, r / chord), "arc " + std::to_string(i));
+    }
+    if (again) break;
+    REQUIRE(ExportLandXmlFile(st, ours.c_str(), log));
+    pugi::xml_document doc;
+    REQUIRE(doc.load_file(ours.c_str()));
+    size_t i = 0;
+    for (const pugi::xml_node feature : doc.child("LandXML").child("PlanFeatures").children("PlanFeature")) {
+      if (i == bends.size()) break;
+      const Bend& b = bends[i];
+      const pugi::xml_node curve = feature.child("CoordGeom").child("Curve");
+      const std::string what = "arc " + std::to_string(i++);
+      char* rest = nullptr;
+      const double n = std::strtod(curve.child("Center").text().as_string(), &rest), e = std::strtod(rest, nullptr);
+      const double loose = 1e-8 * std::max(1.0, 1.0 / std::fabs(std::sin(b.turn / 2.0)));
+      centre.Near(e, b.x, loose, what + " E");
+      centre.Near(n, b.y, loose, what + " N");
+      radius.Near(curve.attribute("radius").as_double(), b.r, loose, what);
+      CHECK(std::string(curve.attribute("rot").as_string()) == (b.turn > 0.0 ? "ccw" : "cw"));
+    }
+  }
+  centre.Finish(80);
+  radius.Finish(40);
+  length.Finish(82);
 }

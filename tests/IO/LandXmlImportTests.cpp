@@ -259,7 +259,7 @@ TEST_CASE("LandXML import skips and reports unsupported items and keeps the rest
   CHECK(LogMentions(log, "coordinates are not three numbers"));
   CHECK(LogMentions(log, "a surface with that name already exists"));
   CHECK(LogMentions(log, "only TIN surfaces"));
-  CHECK(LogMentions(log, "curve or other non-line geometry"));
+  CHECK(LogMentions(log, "not a line or a circular curve"));
   CHECK(LogMentions(log, "has gaps"));
   CHECK(st.drawing.cadSurfaces.size() == 1);  // the existing square is still the only surface
   CHECK(st.drawing.featureLineInfo.size() == 2);  // the gap splits the line in two

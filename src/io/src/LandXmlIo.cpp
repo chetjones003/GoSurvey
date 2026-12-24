@@ -220,7 +220,7 @@ void WriteSurfaces(const AppCommandState& st, pugi::xml_node root, ExportCounts&
   }
 }
 
-/// One `Line` per segment, in order, so a reader rebuilds the chain from consecutive Start/End
+/// One `Line` or `Curve` per segment, in order, so a reader rebuilds the chain from consecutive Start/End
 /// points; a closed feature line gets its closing segment. LandXML has no elevation-point flag
 /// (ADR-035 (a)), so flagged vertices are written as ordinary vertices of the same line.
 void WriteFeatureLines(const AppCommandState& st, pugi::xml_node root, ExportCounts& counts,
@@ -228,7 +228,6 @@ void WriteFeatureLines(const AppCommandState& st, pugi::xml_node root, ExportCou
   if (st.drawing.featureLineOffsets.size() < 2) return;
   pugi::xml_node group;
   const size_t lineCount = st.drawing.featureLineOffsets.size() - 1;
-  std::vector<ray3d::Vec3> path;
   for (size_t i = 0; i < lineCount; ++i) {
     const std::string name = i < st.drawing.featureLineInfo.size() ? st.drawing.featureLineInfo[i].name : std::string();
     const std::string label = "feature line " + (name.empty() ? std::to_string(i + 1) : "\"" + name + "\"");
@@ -240,32 +239,42 @@ void WriteFeatureLines(const AppCommandState& st, pugi::xml_node root, ExportCou
     }
     const auto* info = i < st.drawing.featureLineInfo.size() ? &st.drawing.featureLineInfo[i] : nullptr;
     const bool closed = i < st.drawing.featureLineClosed.size() && st.drawing.featureLineClosed[i] != 0;
-    SamplePlanBulgeChain(st.drawing.featureLineVerts.data() + static_cast<size_t>(first) * 3,
-                         static_cast<size_t>(last - first), closed,
-                         info ? &info->segmentBulges : nullptr, path);
-    std::vector<std::string> vertices;
+    const size_t count = static_cast<size_t>(last - first);
+    const double* xyz = st.drawing.featureLineVerts.data() + static_cast<size_t>(first) * 3;
     bool finite = true;
-    for (const auto& point : path) {
-      finite = finite && Finite(point.x, point.y, point.z);
-      if (finite) vertices.push_back(NorthEastElevation(st, point.x, point.y, point.z));
-    }
+    for (size_t v = 0; v < count; ++v)
+      finite = finite && Finite(xyz[v * 3], xyz[v * 3 + 1], xyz[v * 3 + 2]) &&
+               std::isfinite(info ? info->bulgeAt(v) : 0.0);
     if (!finite) {
       log.push_back("EXPORTLANDXML — skipped " + label + ": non-finite coordinate.");
       continue;
     }
-    if (info && std::any_of(info->segmentBulges.begin(), info->segmentBulges.end(),
-                            [](double b) { return b != 0.0; }))
-      log.push_back("EXPORTLANDXML — " + label + " uses line segments to approximate its curves.");
     if (!group) group = root.append_child("PlanFeatures");
     auto feature = group.append_child("PlanFeature");
     if (!name.empty()) feature.append_attribute("name") = XmlText(name, counts.sanitized).c_str();
     if (i < st.drawing.featureLineInfo.size() && !st.drawing.featureLineInfo[i].description.empty())
       feature.append_attribute("desc") = XmlText(st.drawing.featureLineInfo[i].description, counts.sanitized).c_str();
     auto geometry = feature.append_child("CoordGeom");
-    for (size_t v = 0; v + 1 < vertices.size(); ++v) {
-      auto line = geometry.append_child("Line");
-      line.append_child("Start").text().set(vertices[v].c_str());
-      line.append_child("End").text().set(vertices[v + 1].c_str());
+    for (size_t v = 0; v + 1 < count + (closed ? 1 : 0); ++v) {
+      const double *a = xyz + v * 3, *b = xyz + (v + 1) % count * 3;
+      const BulgeArcSpan arc = BulgeArc(a[0], a[1], b[0], b[1], info ? info->bulgeAt(v) : 0.0);
+      auto segment = geometry.append_child(arc.valid ? "Curve" : "Line");
+      if (arc.valid) {
+        std::string radius;
+        AppendNumber(radius, arc.radius);
+        segment.append_attribute("rot") = arc.sweep > 0.0 ? "ccw" : "cw";
+        segment.append_attribute("crvType") = "arc";
+        segment.append_attribute("radius") = radius.c_str();
+      }
+      segment.append_child("Start").text().set(NorthEastElevation(st, a[0], a[1], a[2]).c_str());
+      if (arc.valid) {  // a centre is a place in plan: northing and easting only
+        std::string centre;
+        AppendNumber(centre, arc.cy + st.drawing.worldDocumentOriginY);
+        centre += ' ';
+        AppendNumber(centre, arc.cx + st.drawing.worldDocumentOriginX);
+        segment.append_child("Center").text().set(centre.c_str());
+      }
+      segment.append_child("End").text().set(NorthEastElevation(st, b[0], b[1], b[2]).c_str());
     }
     ++counts.featureLines;
   }
@@ -384,9 +393,9 @@ double MetersPerDrawingUnit(const AppCommandState& st) {
   }
 }
 
-/// Exactly three numbers separated by white space.
+/// Exactly \p count numbers separated by white space.
 template <typename Number>
-bool ParseTriple(const char* text, Number out[3]) {
+bool ParseNumbers(const char* text, Number* out, int count) {
   if (!text) return false;
   const std::string_view view(text);
   const char* p = view.data();
@@ -394,7 +403,7 @@ bool ParseTriple(const char* text, Number out[3]) {
   auto skipSpace = [&] {
     while (p < end && std::isspace(static_cast<unsigned char>(*p))) ++p;
   };
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < count; ++i) {
     const char* before = p;
     skipSpace();
     if (i > 0 && p == before) return false;  // "1-2-3" and "1,2,3" are not three numbers
@@ -409,6 +418,12 @@ bool ParseTriple(const char* text, Number out[3]) {
   return p == end;
 }
 
+/// Exactly three numbers separated by white space.
+template <typename Number>
+bool ParseTriple(const char* text, Number out[3]) {
+  return ParseNumbers(text, out, 3);
+}
+
 /// True when two WORLD points coincide to within the chord tolerance used for chaining segments.
 bool SamePoint(const double* a, const double* b) {
   constexpr double kChainTolerance = 1e-6;
@@ -421,6 +436,7 @@ struct PendingFeatureLine {
   std::string name;
   std::string description;
   std::vector<double> worldXyz;
+  std::vector<double> bulges;  ///< One for each segment, 0 where it is straight.
   bool closed = false;
 };
 
@@ -625,17 +641,22 @@ bool ImportLandXmlFile(AppCommandState& st, const char* pathUtf8, std::vector<st
       }
     }
 
-    // Feature lines: consecutive Line segments that share an end form one line; a gap starts a new one; a
-    // closing segment back to the first point marks it closed. Curves and other geometry are skipped.
+    // Feature lines: consecutive Line and Curve segments that share an end form one line; a gap starts a new one; a
+    // closing segment back to the first point marks it closed. Other geometry is skipped.
     std::vector<PendingFeatureLine> newLines;
     for (pugi::xml_node group : root.children("PlanFeatures")) {
       for (pugi::xml_node feature : group.children("PlanFeature")) {
         const std::string name = feature.attribute("name").as_string();
         const std::string label = name.empty() ? std::string("feature line") : "feature line \"" + name + "\"";
-        std::vector<std::vector<double>> runs;
+        std::vector<PendingFeatureLine> runs;
         bool skippedGeometry = false;
         for (pugi::xml_node geometry : feature.child("CoordGeom").children()) {
-          if (std::string_view(geometry.name()) != "Line") {
+          const bool curve = std::string_view(geometry.name()) == "Curve";
+          const std::string_view rot = geometry.attribute("rot").as_string();
+          double centre[3] = {0.0, 0.0, 0.0};
+          const char* centreText = geometry.child("Center").text().as_string();
+          if (curve ? (rot != "cw" && rot != "ccw") || (!ParseNumbers(centreText, centre, 2) && !ParseTriple(centreText, centre))
+                    : std::string_view(geometry.name()) != "Line") {
             skippedGeometry = true;
             continue;
           }
@@ -653,29 +674,47 @@ bool ImportLandXmlFile(AppCommandState& st, const char* pathUtf8, std::vector<st
             log.push_back("IMPORTLANDXML — skipped a segment of " + label + ": its converted coordinates are not finite.");
             continue;
           }
-          if (runs.empty() || !SamePoint(&runs.back()[runs.back().size() - 3], start))
-            runs.push_back({start[0], start[1], start[2]});
-          runs.back().insert(runs.back().end(), end, end + 3);
+          if (runs.empty() || !SamePoint(&runs.back().worldXyz[runs.back().worldXyz.size() - 3], start)) {
+            runs.push_back({});
+            runs.back().worldXyz.assign(start, start + 3);
+          }
+          std::vector<double>&xyz = runs.back().worldXyz, &bulges = runs.back().bulges;
+          double bulge = 0.0;
+          if (curve) {
+            const double cx = centre[1] * factor, cy = centre[0] * factor;
+            const double ax = start[0] - cx, ay = start[1] - cy, bx = end[0] - cx, by = end[1] - cy;
+            const double way = rot == "ccw" ? 1.0 : -1.0;
+            if (std::hypot(end[0] - start[0], end[1] - start[1]) <= 1e-6) {  // a whole circle: two halves
+              xyz.insert(xyz.end(), {cx - ax, cy - ay, 0.5 * (start[2] + end[2])});
+              bulges.push_back(way);
+              bulge = way;
+            } else {
+              double turn = way * std::atan2(ax * by - ay * bx, ax * bx + ay * by);
+              if (turn < 0.0) turn += 6.28318530717958647692;
+              bulge = way * std::tan(turn / 4.0);
+            }
+          }
+          xyz.insert(xyz.end(), end, end + 3);
+          bulges.push_back(bulge);
         }
         if (skippedGeometry)
-          log.push_back("IMPORTLANDXML — skipped curve or other non-line geometry in " + label + ".");
+          log.push_back("IMPORTLANDXML — skipped geometry in " + label + " that is not a line or a circular curve with a centre.");
         if (runs.size() > 1)
           log.push_back("IMPORTLANDXML — " + label + " has gaps; it is imported as " + std::to_string(runs.size()) +
                         " feature lines.");
-        for (std::vector<double>& run : runs) {
+        for (PendingFeatureLine& line : runs) {
+          std::vector<double>& run = line.worldXyz;
           const size_t count = run.size() / 3;
           if (count < 2) {
             log.push_back("IMPORTLANDXML — skipped part of " + label + ": it has fewer than two points.");
             continue;
           }
-          PendingFeatureLine line;
           line.name = name;
           line.description = feature.attribute("desc").as_string();
           if (count >= 3 && SamePoint(&run[0], &run[run.size() - 3])) {
             line.closed = true;
             run.resize(run.size() - 3);  // the closing point repeats the first; the closed flag carries it
           }
-          line.worldXyz = std::move(run);
           newLines.push_back(std::move(line));
         }
       }
@@ -717,6 +756,8 @@ bool ImportLandXmlFile(AppCommandState& st, const char* pathUtf8, std::vector<st
       CadFeatureLineInfo info;
       info.name = line.name;
       info.description = line.description;
+      if (std::any_of(line.bulges.begin(), line.bulges.end(), [](double b) { return b != 0.0; }))
+        info.segmentBulges = line.bulges;
       st.drawing.featureLineInfo.push_back(std::move(info));
       AppendNewObjectAttrs(st, st.drawing.featureLineAttrs, st.drawing.featureLineInfo.size(), ObjectLayerKind::FeatureLine,
                            st.drawing.featureLineInfo.back().name);  // REQ-361
