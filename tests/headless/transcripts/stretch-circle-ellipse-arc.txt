@@ -37,14 +37,10 @@
 # and Ellipse's) is curve-precise. Box (905,-5)-(915,5) contains the arc's start point (910,0), so
 # the box touches the curve AND captures exactly one definition point; the end point (900,10) is
 # outside it (y=10 > 5), which is what makes this a PARTIAL stretch rather than a translation.
-# Displacement (0,0)->(5,0), dx=5 dy=0
-# -- the SAME numbers as tests/StretchGeomTests.cpp's own "quarter circle, one endpoint moved" case,
-# just offset by this arc's (900,0) center (the closed form is translation-invariant, so the
-# expected new center/radius here is that unit test's own (2.5,-2.5)/sqrt(162.5), offset by
-# (900,0): (902.5,-2.5), r=sqrt(162.5)~=12.748). The formula itself is already pinned exactly by
-# that unit test; this transcript only proves STRETCH calls it with the right box-gated endpoints
-# and writes the result back without crashing or changing the entity count (mutated in place, same
-# id — ARCS stays 1, no new CIRCLES appear).
+# Displacement (0,0)->(5,0), dx=5 dy=0. HandMathTrimTests.cpp holds the shape to hand math; this
+# transcript only proves STRETCH calls it with the right box-gated endpoints and writes the result
+# back without crashing or changing the entity count (mutated in place, same id — ARCS stays 1, no
+# new CIRCLES appear).
 #
 # Note: ARC's 3 points must be entered via PICK, not CMD x,y — unlike LINE/CIRCLE/POLYLINE, ARC has
 # no typed-coordinate handler in ProcessCommandLineSubmit (only the viewport-pick path reaches
@@ -143,7 +139,7 @@ CHECK ALL
 SAVEAS %OUT%/stretch-cea-expected.dwg
 EXPECT SAMEFILE %OUT%/stretch-cea-actual.dwg %OUT%/stretch-cea-expected.dwg
 
-# --- T4: arc true partial stretch (count/no-crash only; formula pinned by StretchGeomTests.cpp) ---
+# --- T4: arc true partial stretch (count/no-crash only; shape held by HandMathTrimTests.cpp) ---
 CMD STRETCH
 BOX 905 -5 915 5
 CLICK 0 0

@@ -461,7 +461,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     double dcz = static_cast<double>(a.z);
     if (!arcFlat) {
       ray3d::Vec3 ocs{}, wc{};
-      if (DxfWorldToOcs(dcx + st.drawing.worldDocumentOriginX, dcy + st.drawing.worldDocumentOriginY, dcz,
+      if (WorldToOcs(dcx + st.drawing.worldDocumentOriginX, dcy + st.drawing.worldDocumentOriginY, dcz,
                         static_cast<double>(a.nx), static_cast<double>(a.ny),
                         static_cast<double>(a.nz), &ocs) &&
           DxfOcsToWorld(snapWrite(ocs.x), snapWrite(ocs.y), snapWrite(ocs.z), static_cast<double>(a.nx),
@@ -1352,7 +1352,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   // point, bit for bit, and the flat path below is unchanged.
   auto ocsPointOf = [](double wx, double wy, double wz, double nx, double ny, double nz) {
     ray3d::Vec3 ocs{};
-    if (!DxfWorldToOcs(wx, wy, wz, nx, ny, nz, &ocs))
+    if (!WorldToOcs(wx, wy, wz, nx, ny, nz, &ocs))
       return ray3d::Vec3{wx, wy, wz};  // refused upstream; never a silent garbage frame (REQ-201)
     return ocs;
   };
@@ -1727,7 +1727,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.vertices.reserve(w.size());
       for (size_t i = 0; i < w.size(); ++i) {
         ray3d::Vec3 o{};
-        if (!DxfWorldToOcs(w[i].x, w[i].y, w[i].z, normal.x, normal.y, normal.z, &o))
+        if (!WorldToOcs(w[i].x, w[i].y, w[i].z, normal.x, normal.y, normal.z, &o))
           return false;
         if (i == 0)
           elev = o.z;
@@ -2516,7 +2516,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     }
     ray3d::Vec3 insertOcs;
     double nx = 0.0, ny = 0.0, nz = 1.0, rotationRad = 0.0;
-    if (!DxfInsertToOcs(ref.xf, worldX(ref.xf.x), worldY(ref.xf.y), ref.xf.z,
+    if (!InsertToOcs(ref.xf, worldX(ref.xf.x), worldY(ref.xf.y), ref.xf.z,
                         &insertOcs, &nx, &ny, &nz, &rotationRad)) {
       ++nModelBlockRefsSkipped;
       continue;

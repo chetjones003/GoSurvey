@@ -14,8 +14,8 @@ the way AutoCAD's STRETCH does.
 
 | Object | What happens |
 | --- | --- |
-| Line, polyline, feature line | Each vertex inside the window moves. |
-| Arc | Each endpoint inside the window moves, and the arc keeps its included angle, so its radius changes (AutoCAD keeps the height of the arc over its chord instead). An arc tilted out of plan, or stretched in a tilted UCS, moves whole when its centre is inside. |
+| Line, polyline, feature line | Each vertex inside the window moves. A curved segment keeps its height over the line between its ends, as in AutoCAD. |
+| Arc | Each endpoint inside the window moves, and the arc keeps its height over the line between its ends, so its radius and angle change, as in AutoCAD. An arc tilted out of plan, or stretched in a tilted UCS, moves whole when its centre is inside. |
 | Spline | The fit points inside the window move and the curve is refit through them. A spline drawn with control vertices moves those instead. If the moved points can no longer make a curve (two land on each other), the spline is left as it was and the command line says why. |
 | Multileader | Each leader point inside the window moves. When the landing is inside, the text moves with it. |
 | Block insert | Moves whole when its insertion point is inside the window. |

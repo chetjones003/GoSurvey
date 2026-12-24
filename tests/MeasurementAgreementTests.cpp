@@ -204,7 +204,23 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
         r.st.drawing.dimensionStyles.assign(1, r.st.drawing.activeDimensionStyle);
         r.st.angleDisplayType = 0;
         r.st.angleDisplayPrecision = places;
-        r.Cmds(lines);
+        for (const std::string& line : lines) {
+          if (&line == lines.end() - 1) {  // the number shown while the dimension is dragged into place
+            double x = 0, y = 0;
+            REQUIRE(std::sscanf(line.c_str(), "%lf,%lf", &x, &y) == 2);
+            x -= r.st.drawing.worldDocumentOriginX, y -= r.st.drawing.worldDocumentOriginY;
+            CadAnnotation shown;
+            const std::string& command = *lines.begin();
+            if (!(command == "DIMALIGNED"  ? CadDimAlignedBuildDraft(r.st, x, y, &shown)
+                  : command == "DIMLINEAR" ? CadDimLinearBuildDraft(r.st, x, y, &shown)
+                                           : CadDimAngularBuildDraft(r.st, x, y, &shown)))
+              return "(nothing shown while dragging) " + r.log.back();
+            r.Cmd(line);
+            if ("[" + shown.text + "]" != text(r)) return "(while dragging) " + shown.text;  // no brackets, so it never matches
+          } else {
+            r.Cmd(line);
+          }
+        }
         return text(r);
       };
       aligned.Has(c, dim({"DIMALIGNED", From(c), To(c), point(c.dE / 2 - c.dN, c.dN / 2 + c.dE)}),
@@ -214,8 +230,12 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
                                "[" + handmath::RoundedMils(std::llabs(c.dE), places) + "]");
       if (c.dN) vertical.Has(c, dim({"DIMLINEAR", From(c), To(c), point(away, c.dN / 2)}),
                              "[" + handmath::RoundedMils(std::llabs(c.dN), places) + "]");
-      if (*c.angleToPrevious && places <= 3)
-        angular.Has(c, dim({"DIMANGULAR", From(c), To(c), point(Previous(i).dE, Previous(i).dN), To(c)}),
+      // The arc goes between the legs. Opposite legs have no between, and measure 180 on either side.
+      const long long midE = c.dE + Previous(i).dE, midN = c.dN + Previous(i).dN;
+      const std::string between = midE || midN ? point(midE, midN) : point(-c.dN, c.dE);
+      if (c.angleSure & (1 << places))
+        angular.Has(c, dim({"DIMANGULAR", From(c), To(c), point(Previous(i).dE, Previous(i).dN),
+                           between}),
                     "[" + handmath::Rounded(c.angleToPrevious, places) + "\xC2\xB0]");
       if (c.dE == 0 || c.dN == 0) {  // exact in inches: a thousandth of a foot is 12 thousandths of an inch
         const long long mils = 12 * (std::llabs(c.dE) + std::llabs(c.dN));
@@ -262,4 +282,48 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
     area.Has(c, std::fabs(shown - exact) <= 0.00051 + 4e-9 * feet ? "ok" : line, "ok");
   }
   for (const Tally* t : {&aligned, &horizontal, &vertical, &angular, &feetInches, &architectural, &fractional, &area}) t->Finish();
+}
+
+TEST_CASE("DIMANGULAR reads corners of every width, inside and outside", "[precision][handmath][issue1908]") {
+  int checked = 0, wrong = 0;
+  std::string first;
+  const auto corner = [&](long long e, long long n, long long de1, long long dn1, long long de2, long long dn2, const std::string& inside,
+                          const std::string& outside) {
+    // A point between the legs: each leg brought to about the same length. The other side is straight across.
+    const double l1 = std::hypot(static_cast<double>(de1), static_cast<double>(dn1)), l2 = std::hypot(static_cast<double>(de2), static_cast<double>(dn2));
+    const long long midE = std::llround(1e6 * (static_cast<double>(de1) / l1 + static_cast<double>(de2) / l2));
+    const long long midN = std::llround(1e6 * (static_cast<double>(dn1) / l1 + static_cast<double>(dn2) / l2));
+    for (int places = 0; places <= 4; ++places) {
+      for (const bool out : {false, true}) {
+        Run r;
+        r.st.angleDisplayType = 0;
+        r.st.angleDisplayPrecision = places;
+        const auto point = [&](long long dE, long long dN) { return Typed(e + dE) + "," + Typed(n + dN); };
+        r.Cmds({"DIMANGULAR", point(0, 0), point(de1, dn1), point(de2, dn2)});
+        const long long x = out ? -midE : midE, y = out ? -midN : midN;
+        CadAnnotation shown;
+        const bool drawn = CadDimAngularBuildDraft(r.st, static_cast<double>(e + x) / 1000.0 - r.st.drawing.worldDocumentOriginX,
+                                                   static_cast<double>(n + y) / 1000.0 - r.st.drawing.worldDocumentOriginY, &shown);
+        r.Cmd(point(x, y));
+        const std::string want = handmath::Rounded(out ? outside : inside, places) + "\xC2\xB0";
+        const std::string placed = r.st.drawing.cadAnnotations.empty() ? "nothing" : r.st.drawing.cadAnnotations.back().text;
+        std::string edited = "nothing";  // what an edit writes in its place
+        if (!r.st.drawing.cadAnnotations.empty()) {
+          CadAnnotation again = r.st.drawing.cadAnnotations.back();
+          again.text.clear();
+          CadDimRefreshMeasurementText(&again, r.st.drawing.activeDimensionStyle, CadAngleDisplaySettings(r.st));
+          edited = again.text;
+        }
+        ++checked;
+        if ((!drawn || shown.text != want || placed != want || edited != want) && ++wrong <= 4)
+          first += "\n  by hand " + want + ", while dragging " + shown.text + ", placed " + placed + ", after an edit " + edited;
+      }
+    }
+  };
+#define ANGLE(...) corner(__VA_ARGS__);
+#include "HandMathAngles.inc"
+#undef ANGLE
+  INFO(wrong << " of " << checked << " wrong" << first);
+  CHECK(wrong == 0);
+  CHECK(checked == 4000);
 }

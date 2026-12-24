@@ -758,3 +758,61 @@ TEST_CASE("STRETCH refits an arc through its moved end", "[handmath][trims][issu
     tally.Finish(300);
   }
 }
+
+TEST_CASE("STRETCH keeps the height of the arcs in a polyline or feature line", "[handmath][trims][issue1908]") {
+  struct Corner { long long x, y, bulge; };
+  struct After { double x, y, bulge; };
+  struct Path { bool closed; size_t moved; long long dx, dy; std::vector<Corner> corners; std::vector<After> after; };
+  std::vector<Path> key;
+#define STRETCH_PATH(closed, moved, dx, dy, ...) key.push_back({(closed) != 0, moved, dx, dy, {__VA_ARGS__}, {}});
+#define STRETCHED_PATH(...) key.back().after = {__VA_ARGS__};
+#include "HandMathStretches.inc"
+#undef STRETCH_PATH
+#undef STRETCHED_PATH
+  REQUIRE(key.size() == 80);
+  double worst = 0.0, worstBulge = 0.0;
+  for (const bool far : {false, true})
+    for (const Path& p : key) {
+      const double e = far ? 2103403.776 : 0.0, n = far ? 13402957.25 : 0.0;
+      AppCommandState st;
+      std::vector<std::string> log;
+      DrawingContent& d = st.drawing;
+      d.userPolylineOffsets = {0, static_cast<int>(p.corners.size())};
+      d.userPolylineClosed = {static_cast<std::uint8_t>(p.closed)};
+      d.userPolylineAttrs = {{}};
+      for (const Corner& c : p.corners) {
+        d.pushVertex({c.x / 1000.0 + e, c.y / 1000.0 + n, 0.0});
+        d.userPolylineVertsBulge.push_back(c.bulge / 1e6);
+        d.userPolylineVertsNormal.insert(d.userPolylineVertsNormal.end(), {0.0, 0.0, 1.0});
+      }
+      const CadPolyVertex at = d.vertex(p.moved);
+      st.selection = {{SelectedEntity::Type::Polyline, 0}};
+      ApplyStretchToSelection(st, p.dx / 1000.0, p.dy / 1000.0, 0.0, at.x - 5, at.x + 5, at.y - 5, at.y + 5, false, log);
+      REQUIRE(d.vertexCount() == p.after.size());
+      for (size_t k = 0; k < p.after.size(); ++k) {
+        worst = std::max(worst, std::hypot(d.vertex(k).x - e - p.after[k].x, d.vertex(k).y - n - p.after[k].y));
+        if (p.closed || k + 1 < p.after.size()) worstBulge = std::max(worstBulge, std::fabs(d.userPolylineVertsBulge[k] - p.after[k].bulge));
+      }
+      // A feature line drawn on the same corners goes the same way.
+      AppCommandState line;
+      DrawingContent& f = line.drawing;
+      f.featureLineOffsets = {0, static_cast<int>(p.corners.size())};
+      f.featureLineClosed = {static_cast<std::uint8_t>(p.closed)};
+      f.featureLineAttrs = {{}};
+      f.featureLineInfo.resize(1);
+      for (const Corner& c : p.corners) {
+        f.featureLineVerts.insert(f.featureLineVerts.end(), {c.x / 1000.0 + e, c.y / 1000.0 + n, 0.0});
+        f.featureLineElevPt.push_back(0);
+        f.featureLineInfo[0].segmentBulges.push_back(c.bulge / 1e6);
+      }
+      line.selection = {{SelectedEntity::Type::FeatureLine, 0}};
+      ApplyStretchToSelection(line, p.dx / 1000.0, p.dy / 1000.0, 0.0, at.x - 5, at.x + 5, at.y - 5, at.y + 5, false, log);
+      for (size_t k = 0; k < p.after.size(); ++k) {
+        worst = std::max(worst, std::hypot(f.featureLineVerts[k * 3] - e - p.after[k].x, f.featureLineVerts[k * 3 + 1] - n - p.after[k].y));
+        if (p.closed || k + 1 < p.after.size())
+          worstBulge = std::max(worstBulge, std::fabs(f.featureLineInfo[0].bulgeAt(k) - p.after[k].bulge));
+      }
+    }
+  CHECK(worst < 1e-8);
+  CHECK(worstBulge < 1e-9);
+}

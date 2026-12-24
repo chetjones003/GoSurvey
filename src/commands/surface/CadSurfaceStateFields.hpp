@@ -191,6 +191,8 @@
   SurfaceVolumeResult lastVolumeResult;
   std::string lastVolumeBaseName;
   std::string lastVolumeComparisonName;
+  std::uint64_t lastVolumeClipEntityId = 0;  ///< The closed polyline it was worked out inside, 0 for none.
+  bool lastVolumeIsLive = false;             ///< The dashboard's, not the VOLUMES command's.
 
   /// REQ-145 Quick Profile — session graph only, never `internal document payload` (same rule as Volume Dashboard).
   struct QuickProfileState {

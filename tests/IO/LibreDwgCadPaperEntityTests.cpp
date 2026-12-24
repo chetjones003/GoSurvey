@@ -323,7 +323,7 @@ TEST_CASE("DXF export writes block definitions and model/paper INSERT references
 
   std::vector<std::string> log;
   REQUIRE(ExportDxfFile(st, p.c_str(), log));
-  CHECK(LogContains(log, "1 unsupported block member(s)"));
+  CHECK_FALSE(LogContains(log, "unsupported block member(s)"));
   if (const char* fixturePath = std::getenv("GOSURVEY_ISSUE780_FIXTURE"); fixturePath && *fixturePath) {
     const std::filesystem::path fixture(fixturePath);
     std::error_code ec;
@@ -347,7 +347,7 @@ TEST_CASE("DXF export writes block definitions and model/paper INSERT references
   const auto [titleBlock, endBlock] = DxfBlockDefinitionRange(text, "TitleBlock");
   REQUIRE(titleBlock != std::string::npos);
   REQUIRE(endBlock != std::string::npos);
-  CHECK(text.substr(titleBlock, endBlock - titleBlock).find("\r\nCIRCLE\r\n") == std::string::npos);
+  CHECK(text.substr(titleBlock, endBlock - titleBlock).find("\r\nCIRCLE\r\n") != std::string::npos);
   const std::string linearSpline =
       "0\r\nSPLINE\r\n100\r\nAcDbEntity\r\n8\r\n0\r\n100\r\nAcDbSpline\r\n"
       "70\r\n0\r\n71\r\n1\r\n72\r\n4\r\n73\r\n2\r\n74\r\n0\r\n"
@@ -372,6 +372,12 @@ TEST_CASE("DXF export writes block definitions and model/paper INSERT references
   CHECK(LogContains(log, "block definition 'TitleBlock' skipped 1 unsupported entity/entities (SPLINE × 1)"));
   REQUIRE(imported.drawing.blockDefs.size() == 1);
   const CadBlockContent& importedContent = imported.drawing.blockDefs[0].content;
+  // The block's tilted circle comes back in its own plane, measured from the block's base point at 1, 2 (issue #1908).
+  REQUIRE(importedContent.circleCount() == 1);
+  const CadCircleRecord was = st.drawing.blockDefs[0].content.circle(0), now = importedContent.circle(0);
+  CHECK(std::fabs(now.cx - (was.cx - 1.0)) + std::fabs(now.cy - (was.cy - 2.0)) + std::fabs(now.cz - was.cz) + std::fabs(now.r - was.r) < 1e-7);
+  REQUIRE(importedContent.userCircleNormals.size() == 3);
+  CHECK(std::fabs(importedContent.userCircleNormals[1] - 1.0) < 1e-9);
   REQUIRE(importedContent.cadFilledRegions.size() == 1);
   CHECK(importedContent.cadFilledRegions[0].loopCount(0) == 4);
   CHECK(importedContent.cadFilledRegionAttrs.size() == 1);

@@ -4,12 +4,18 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
 #include "CadPropertyEdit.hpp"
+#include "DwgIo.hpp"
+#include "DxfIo.hpp"
 #include "HandMath.hpp"
 #include "HandMathJob.hpp"
 #include "HandMathShapes.hpp"
@@ -402,6 +408,106 @@ TEST_CASE("Blocks place, and EXPLODE leaves, what hand math says", "[handmath][b
   }
   place.Finish(800);
   size.Finish(1500);
+}
+
+TEST_CASE("Blocks opened again from a DWG or a DXF are where hand math puts them", "[handmath][blocks][files][issue1908]") {
+  Tally place("places"), size("sizes");
+  // HandMathBlockFiles.ps1 has AutoCAD open the same files; set GOSURVEY_HANDMATH_BLOCK_FILES to a folder to keep them.
+  const char* kept = std::getenv("GOSURVEY_HANDMATH_BLOCK_FILES");
+  const std::filesystem::path folder =
+      kept != nullptr ? std::filesystem::path(kept) : std::filesystem::temp_directory_path() / "gosurvey-handmath-blocks";
+  std::filesystem::create_directories(folder);
+  for (size_t k = 0; k < TheKey().size(); ++k) {
+    const Case& c = TheKey()[k];
+    Desk desk(c.e > 1000000000);
+    const long long base[3] = {c.e, c.n, c.z};
+    desk.Draw(base, !c.inner.empty());
+    desk.Block("PARTS", base, "DELETE");
+    std::string name = "PARTS";
+    if (!c.inner.empty()) {
+      Typing t = c.inner[0];
+      t.e += c.e, t.n += c.n, t.z += c.z;
+      desk.Insert(name, t);
+      desk.SelectInsert();
+      name = "AROUND";
+      desk.Block(name, base, "DELETE");
+    }
+    desk.Insert(name, c.outer);
+    desk.SelectInsert();
+    if (!c.then.empty()) desk.Run(c.then);
+    for (const bool dxf : {false, true}) {
+      const std::string what = "case " + std::to_string(k) + (dxf ? ", DXF" : ", DWG");
+      INFO(what);
+      const std::string path = (folder / ("block" + std::to_string(k) + (dxf ? ".dxf" : ".dwg"))).string();
+      Desk back(false);
+      if (dxf) {
+        REQUIRE(ExportDxfFile(desk.st, path.c_str(), desk.log));
+        REQUIRE(ImportDxfFile(back.st, path.c_str(), back.log));
+      } else {
+        REQUIRE(ExportDwgFile(desk.st, path.c_str(), desk.log));
+        // What any other program reads: GoSurvey's own copy at the end taken off.
+        std::ifstream in(path, std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), own;
+        in.close();
+        REQUIRE(TryGoSurveyDwgPayloadFromBytes(bytes, own));
+        std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes.substr(0, bytes.find(own));
+        REQUIRE(ImportDwgFile(back.st, path.c_str(), back.log));
+      }
+      REQUIRE(back.st.drawing.cadBlockRefs.size() == 1);
+      back.SelectInsert();
+      back.Run("EXPLODE");
+      REQUIRE(back.st.drawing.cadBlockRefs.empty());
+      Check(c, back, place, size, what);
+      if (!dxf) CheckHatch(back.st.drawing, place, size, what);  // a DXF does not carry the hatches in a block
+    }
+  }
+  if (kept == nullptr) std::filesystem::remove_all(folder);
+  place.Finish(1600);
+  size.Finish(3000);
+}
+
+TEST_CASE("A polyline that climbs keeps every corner's height in a saved block", "[handmath][blocks][files][issue1908]") {
+  const std::filesystem::path folder = std::filesystem::temp_directory_path() / "gosurvey-handmath-climb";
+  std::filesystem::create_directories(folder);
+  const std::vector<double> want = {0, 0, 0, 12.125, 3.5, 5.0625, 20, -4, 10, 7, -9.75, -2.5};
+  for (const bool closed : {false, true})
+    for (const char* name : {"climb.dwg", "climb.dxf"}) {
+      CAPTURE(closed, name);
+      Desk desk(false);
+      DrawingContent& d = desk.st.drawing;
+      CadBlockDefinition def;
+      def.name = "CLIMB";
+      def.content.userPolylineOffsets = {0, 4};
+      def.content.userPolylineVerts = want;
+      def.content.userPolylineVertsBulge.assign(4, 0.0);
+      def.content.userPolylineClosed = {static_cast<std::uint8_t>(closed)};
+      def.content.userPolylineAttrs = {{}};
+      d.blockDefs.push_back(def);
+      CadBlockRef ref;
+      ref.defName = "CLIMB";
+      d.cadBlockRefs.push_back(ref);
+      d.cadBlockRefAttrs.push_back({});
+      const std::string path = (folder / name).string();
+      Desk back(false);
+      if (path.back() == 'f') {
+        REQUIRE(ExportDxfFile(desk.st, path.c_str(), desk.log));
+        REQUIRE(ImportDxfFile(back.st, path.c_str(), back.log));
+      } else {
+        REQUIRE(ExportDwgFile(desk.st, path.c_str(), desk.log));
+        std::ifstream in(path, std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), own;
+        in.close();
+        REQUIRE(TryGoSurveyDwgPayloadFromBytes(bytes, own));
+        std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes.substr(0, bytes.find(own));
+        REQUIRE(ImportDwgFile(back.st, path.c_str(), back.log));
+      }
+      const int at = CadBlockFindDef(back.st.drawing.blockDefs, "CLIMB");
+      REQUIRE(at >= 0);
+      const CadBlockContent& got = back.st.drawing.blockDefs[static_cast<size_t>(at)].content;
+      CHECK(got.userPolylineVerts == want);
+      CHECK(got.userPolylineClosed == def.content.userPolylineClosed);
+    }
+  std::filesystem::remove_all(folder);
 }
 
 TEST_CASE("A block's drawn chords and snaps stand on its real curves", "[handmath][blocks][issue1908]") {

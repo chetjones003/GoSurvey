@@ -848,9 +848,7 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
     const auto parts = LayoutSurveyPointLabelComponents(
         p, *namedStyle, markerHalfIn, st.surveyPointDisplayPrecision,
         st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY, measureIn, a.surveyLabelHasUserOffset,
-        {GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits,
-            st.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey),
-         &st.drawing.display.surveyLabelTemplates});
+        SurveyPointLabelFormatOf(st.drawing));
     if (!parts.empty()) {
       double uMinX = parts[0].minX, uMinY = parts[0].minY;
       double uMaxX = parts[0].maxX, uMaxY = parts[0].maxY;
@@ -981,6 +979,14 @@ void ResolveConflictingWorldSurveyPoints(AppCommandState& st, const std::vector<
   }
 }
 
+SurveyPointLabelFormat SurveyPointLabelFormatOf(const DrawingContent& drawing) {
+  const bool us = drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey;
+  constexpr int kInches = 1, kFeet = 2;
+  // A drawing in inches is in international ones, twelve to its foot whatever the foot definition.
+  return {GoSurvey::Core::MetersPerInsUnit(drawing.drawingInsUnits, us), &drawing.display.surveyLabelTemplates, 0.0,
+          GoSurvey::Core::MetersPerInsUnit(kFeet, us && drawing.drawingInsUnits != kInches)};
+}
+
 void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::vector<std::string>* log) {
   if (pointIndex >= st.drawing.surveyPoints.size())
     return;
@@ -1006,9 +1012,7 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
   const std::string body = useNamedStyle
       ? FormatSurveyPointWithLabelStyle(p, *namedStyle, st.surveyPointDisplayPrecision,
                                         st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY,
-                                        {GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits,
-            st.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey),
-         &st.drawing.display.surveyLabelTemplates})
+                                        SurveyPointLabelFormatOf(st.drawing))
       : FormatSurveyPointLabelPlain(p, p.labelStyle, st.drawing.display.surveyLabelTemplates, st.surveyPointDisplayPrecision,
                                     st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY);
   if (body.empty()) {

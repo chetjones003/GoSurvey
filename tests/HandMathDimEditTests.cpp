@@ -196,6 +196,15 @@ TEST_CASE("DIMLINEAR's H and V hold wherever the crosshair goes", "[handmath][di
   CHECK(twice.st.drawing.cadAnnotations[1].text == "40.0000");
 }
 
+TEST_CASE("DIMANGULAR refuses two arms in one direction", "[handmath][dims][issue1908]") {
+  for (const char* second : {"50,20", "150,60"})
+    for (const char* arc : {"25,10", "-25,-10"}) {
+      Sheet s;
+      s.Cmds({"DIMANGULAR", "0,0", "50,20", second, arc});
+      CHECK(s.st.drawing.cadAnnotations.empty());
+    }
+}
+
 TEST_CASE("DIMANGULAR measures the side of the arms the arc is put on", "[handmath][dims][issue1908]") {
   CHECK(RightAngle(false).Dim().text == "90.0000\xC2\xB0");
   CHECK(RightAngle(true).Dim().text == "270.0000\xC2\xB0");

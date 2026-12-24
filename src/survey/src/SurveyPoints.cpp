@@ -422,9 +422,8 @@ std::string FormatSurveyPointLabelExpression(const SurveyPoint& p, const std::st
         const auto length = [&](double value) {
           double target = 0.0;
           if (tok.find("Um") != std::string::npos) target = 1.0;
-          else if (tok.find("Uft") != std::string::npos)
-            target = format.metersPerDrawingUnit == 1200.0 / 3937.0 ? format.metersPerDrawingUnit : .3048;
-          else if (tok.find("Uin") != std::string::npos) target = .0254;
+          else if (tok.find("Uft") != std::string::npos) target = format.metersPerFoot;
+          else if (tok.find("Uin") != std::string::npos) target = format.metersPerFoot / 12.0;
           if (format.metersPerDrawingUnit > 0.0 && target > 0.0)
             value *= format.metersPerDrawingUnit / target;
           return FormatLinear(value, prec);

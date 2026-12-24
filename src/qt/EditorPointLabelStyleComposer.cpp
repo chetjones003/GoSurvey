@@ -1,4 +1,3 @@
-#include <GoSurvey/Core/Units.hpp>
 // Modal Civil 3D-style Label Style Composer for Point Label Styles (Toolspace -> Settings -> Point -> Label Styles).
 #include "EditorStyleDialogKit.hpp"
 #include "EditorWindow.hpp"
@@ -173,8 +172,8 @@ class LabelStylePreviewWidget : public QWidget {
                 int highlightedComponent, const AppCommandState& state) {
     m_Style = style;
     m_LegacyTemplates = state.drawing.display.surveyLabelTemplates;
-    m_MetersPerDrawingUnit = GoSurvey::Core::MetersPerInsUnit(state.drawing.drawingInsUnits,
-        state.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey);
+    m_Format = SurveyPointLabelFormatOf(state.drawing);
+    m_Format.legacyTemplates = &m_LegacyTemplates;
     m_Precision = displayPrecision;
     m_DraggedMode = draggedMode;
     m_HighlightedComponent = highlightedComponent;
@@ -380,10 +379,10 @@ class LabelStylePreviewWidget : public QWidget {
         *outW = bounds.width() / pxPerIn;
         *outH = bounds.height() / pxPerIn;
       };
+      SurveyPointLabelFormat format = m_Format;
+      format.orientationDegrees = viewAligned ? 0.0 : m_Camera->yawDeg;
       const auto parts = LayoutSurveyPointLabelComponents(pt, m_Style, markerHalfIn, m_Precision, 0.0, 0.0,
-                                                          measureIn, m_DraggedMode,
-                                                          {m_MetersPerDrawingUnit, &m_LegacyTemplates,
-                                                           viewAligned ? 0.0 : m_Camera->yawDeg});
+                                                          measureIn, m_DraggedMode, format);
       if (parts.empty()) return;
 
       QPointF origin = pos;
@@ -477,7 +476,7 @@ class LabelStylePreviewWidget : public QWidget {
   std::shared_ptr<PreviewCameraState> m_Camera;
   SurveyPointLabelStyleDefinition m_Style;
   SurveyLabelStyleTemplates m_LegacyTemplates;
-  double m_MetersPerDrawingUnit = 0.0;
+  SurveyPointLabelFormat m_Format;
   int m_Precision = 2;
   bool m_DraggedMode = false;
   int m_HighlightedComponent = -1;
@@ -555,7 +554,7 @@ void UpdatePreviewMeta(QLabel* meta, const SurveyPointLabelStyleDefinition& styl
                     .arg(Utf8(style.layer.empty() ? "0" : style.layer)));
 }
 
-bool RunTextComponentEditor(QWidget* parent, QString* contents, int displayPrecision) {
+bool RunTextComponentEditor(QWidget* parent, QString* contents, int displayPrecision, const SurveyPointLabelFormat& format) {
   const bool dark = IsDarkTheme();
   QDialog dlg(parent);
   dlg.setObjectName(QStringLiteral("pointLabelTextComponentEditor"));
@@ -684,7 +683,7 @@ bool RunTextComponentEditor(QWidget* parent, QString* contents, int displayPreci
     sample.description = "SUBGRADE";
     sample.rawDescription = "SG";
     const std::string rendered =
-        FormatSurveyPointLabelExpression(sample, StdUtf8(editor->toPlainText()), displayPrecision);
+        FormatSurveyPointLabelExpression(sample, StdUtf8(editor->toPlainText()), displayPrecision, 0.0, 0.0, format);
     previewLabel->setText(
         QStringLiteral("Sample output:  ") +
         (rendered.empty() ? QStringLiteral("(empty)") : Utf8(rendered).replace('\n', QStringLiteral("  ↵  "))));
@@ -1420,7 +1419,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   QObject::connect(compContentsBtn, &QToolButton::clicked, &dialog, [&]() {
     if (auto* cur = currentComp()) {
       QString text = Utf8(cur->contents);
-      if (RunTextComponentEditor(&dialog, &text, state.surveyPointDisplayPrecision)) {
+      if (RunTextComponentEditor(&dialog, &text, state.surveyPointDisplayPrecision, SurveyPointLabelFormatOf(state.drawing))) {
         cur->contents = StdUtf8(text);
         const QSignalBlocker block(compContentsEdit);
         compContentsEdit->setText(text);

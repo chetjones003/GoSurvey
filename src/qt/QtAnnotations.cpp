@@ -1,4 +1,3 @@
-#include <GoSurvey/Core/Units.hpp>
 #include "QtAnnotations.hpp"
 #include "QtText.hpp"
 #include <GoSurvey/Qt/QtTheme.hpp>
@@ -1865,10 +1864,8 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, dou
               : std::atan2(-east.y(), east.x()) * 180.0 / 3.14159265358979323846;
           QTransform orientation;
           orientation.rotate(-heading);
-          const SurveyPointLabelFormat format{
-              GoSurvey::Core::MetersPerInsUnit(state.drawing.drawingInsUnits,
-                  state.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey),
-              &state.drawing.display.surveyLabelTemplates, heading};
+          SurveyPointLabelFormat format = SurveyPointLabelFormatOf(state.drawing);
+          format.orientationDegrees = heading;
           const auto parts = LayoutSurveyPointLabelComponents(
               pt, *namedStyle, markerHalfIn, state.surveyPointDisplayPrecision,
               state.drawing.worldDocumentOriginX, state.drawing.worldDocumentOriginY, measurePart,

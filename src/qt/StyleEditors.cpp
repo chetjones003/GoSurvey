@@ -1,5 +1,6 @@
 #include "QtTheme.hpp"
 #include "StyleEditors.hpp"
+#include "GoSurvey/Core/Units.hpp"
 #include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
 

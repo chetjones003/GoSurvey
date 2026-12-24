@@ -56,12 +56,14 @@ void DxfTagPaperSpace(std::vector<DxfOutPair>* v, const std::string& layoutName)
 // Appends one layout's paper-space entities (REQ-113). Coordinates are paper inches and are written as
 // they are: no document-origin shift, because a sheet is not in the drawing's coordinate system.
 // Entity properties and paper-space ownership tags follow the same rules for primitives and INSERTs.
+// \p solidCircles: a block definition's circles, which unlike a sheet's have an elevation and a plane.
 void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& L, const std::string& ownerHex,
                                   const std::unordered_map<std::string, uint32_t>& layerRgbHint,
                                   const std::unordered_map<std::string, std::string>& layerHandleHex,
                                   const std::unordered_set<std::string>& blockNames,
                                   uint64_t* nextHandle, std::vector<DxfOutPair>* out, size_t* nWritten,
-                                  size_t* nBlockRefsSkipped, bool textFromTop = true) {
+                                  size_t* nBlockRefsSkipped, bool textFromTop = true,
+                                  const CadBlockContent* solidCircles = nullptr) {
   constexpr double kPiD = 3.14159265358979323846;
   auto num = [](double v) { return DxfFormatDouble(v); };
   struct Common {
@@ -108,6 +110,23 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     v.push_back({220, "0.0"});
     v.push_back({230, "1.0"});
   };
+  // A CIRCLE or ARC centre and its plane. A tilted one's centre is in the OCS its normal gives (group 210).
+  auto centreAndNormal = [&](std::vector<DxfOutPair>& v, const ray3d::Vec3& centre, double r, const ray3d::Vec3& normal) {
+    ucs::Ucs ocs;
+    const bool tilted = !IsFlatNormal(normal.x, normal.y, normal.z) && ucs::FromNormal({0.0, 0.0, 0.0}, normal, &ocs);
+    const ray3d::Vec3 at = tilted ? ucs::WorldToUcs(ocs, centre) : centre;
+    v.push_back({10, num(at.x)});
+    v.push_back({20, num(at.y)});
+    v.push_back({30, at.z == 0.0 ? std::string("0.0") : num(at.z)});
+    v.push_back({40, num(r)});
+    if (!tilted) {
+      flat(v);
+      return;
+    }
+    v.push_back({210, num(ocs.zAxis.x)});
+    v.push_back({220, num(ocs.zAxis.y)});
+    v.push_back({230, num(ocs.zAxis.z)});
+  };
   auto attrAt = [](const std::vector<EntityAttributes>& a, size_t i) {
     return i < a.size() ? a[i] : EntityAttributes{};
   };
@@ -137,11 +156,17 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     std::vector<DxfOutPair> v;
     begin(v, "CIRCLE", commonOf(attrAt(L.paperCircleAttrs, i / 3)));
     v.push_back({100, "AcDbCircle"});
-    v.push_back({10, num(L.paperCircles[i])});
-    v.push_back({20, num(L.paperCircles[i + 1])});
-    v.push_back({30, "0.0"});
-    v.push_back({40, num(L.paperCircles[i + 2])});
-    flat(v);
+    centreAndNormal(v, {L.paperCircles[i], L.paperCircles[i + 1], 0.0}, L.paperCircles[i + 2], {0.0, 0.0, 1.0});
+    flush(v);
+  }
+  for (size_t i = 0; solidCircles != nullptr && i < solidCircles->circleCount(); ++i) {
+    const CadCircleRecord c = solidCircles->circle(i);
+    ray3d::Vec3 normal{0.0, 0.0, 1.0};
+    CircleNormalAt(solidCircles->userCircleNormals, i, &normal.x, &normal.y, &normal.z);
+    std::vector<DxfOutPair> v;
+    begin(v, "CIRCLE", commonOf(attrAt(solidCircles->userCircleAttrs, i)));
+    v.push_back({100, "AcDbCircle"});
+    centreAndNormal(v, {c.cx, c.cy, c.cz}, c.r, normal);
     flush(v);
   }
   for (size_t i = 0; i < L.paperArcs.size(); ++i) {
@@ -150,11 +175,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     std::vector<DxfOutPair> v;
     begin(v, "ARC", commonOf(attrAt(L.paperArcAttrs, i)));
     v.push_back({100, "AcDbCircle"});
-    v.push_back({10, num(a.cx)});
-    v.push_back({20, num(a.cy)});
-    v.push_back({30, "0.0"});
-    v.push_back({40, num(a.r)});
-    flat(v);
+    centreAndNormal(v, {a.cx, a.cy, a.z}, a.r, {a.nx, a.ny, a.nz});
     v.push_back({100, "AcDbArc"});
     v.push_back({50, aw.startDeg});
     v.push_back({51, aw.endDeg});
@@ -168,11 +189,21 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     v.push_back({100, "AcDbEllipse"});
     v.push_back({10, num(el.cx)});
     v.push_back({20, num(el.cy)});
-    v.push_back({30, "0.0"});
-    v.push_back({11, num(ew.majVx)});
-    v.push_back({21, num(ew.majVy)});
-    v.push_back({31, "0.0"});
-    flat(v);
+    v.push_back({30, el.z == 0.0 ? std::string("0.0") : num(el.z)});
+    if (EllipseIsFlat(el)) {
+      v.push_back({11, num(ew.majVx)});
+      v.push_back({21, num(ew.majVy)});
+      v.push_back({31, "0.0"});
+      flat(v);
+    } else {  // its long axis in the drawing's axes, as in model space
+      const ray3d::Vec3 major = ucs::UcsVectorToWorld(CurvePlane(el), {ew.majVx, ew.majVy, 0.0});
+      v.push_back({11, num(major.x)});
+      v.push_back({21, num(major.y)});
+      v.push_back({31, num(major.z)});
+      v.push_back({210, num(el.nx)});
+      v.push_back({220, num(el.ny)});
+      v.push_back({230, num(el.nz)});
+    }
     v.push_back({40, num(ew.ratio)});
     v.push_back({41, num(ew.from)});
     v.push_back({42, num(ew.to)});
@@ -185,6 +216,24 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     if (b - a < 2 || static_cast<size_t>(b) * 3 > L.paperPolyVerts.size())
       continue;  // degenerate: the model writer skips these too
     const Common c = commonOf(attrAt(L.paperPolyAttrs, p));
+    if (PolylineIsStraight3d(L.paperPolyVerts, L.paperPolyVertsBulge, a, b)) {
+      std::vector<DxfOutPair> v;
+      begin(v, "POLYLINE", c);
+      const std::string handle = v[1].value;
+      const bool closed = p < L.paperPolyClosed.size() && L.paperPolyClosed[p] != 0;
+      v.insert(v.end(), {{100, "AcDb3dPolyline"}, {66, "1"}, {10, "0.0"}, {20, "0.0"}, {30, "0.0"}, {70, closed ? "9" : "8"}});
+      for (int vi = a; vi < b; ++vi) {
+        const double* at = L.paperPolyVerts.data() + static_cast<size_t>(vi) * 3;
+        begin(v, "VERTEX", c);
+        v.insert(v.end(), {{100, "AcDbVertex"}, {100, "AcDb3dPolylineVertex"}, {10, num(at[0])}, {20, num(at[1])},
+                           {30, num(at[2])}, {70, "32"}});
+      }
+      begin(v, "SEQEND", c);
+      for (size_t k = 3; k < v.size(); ++k)  // the corners belong to the polyline
+        if (v[k].code == 330) v[k].value = handle;
+      flush(v);
+      continue;
+    }
     DxfLwPolylineRecord rec;
     rec.handleHex = DxfHex((*nextHandle)++);
     rec.ownerHandleHex = ownerHex;
@@ -195,6 +244,8 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     rec.hasTransparency = c.hasTr;
     rec.transparency440 = c.tr;
     rec.closed = p < L.paperPolyClosed.size() && L.paperPolyClosed[p] != 0;
+    if (const double z = L.paperPolyVerts[static_cast<size_t>(a) * 3 + 2]; z != 0.0)
+      rec.elevation38 = num(z);
     for (int vi = a; vi < b; ++vi) {
       rec.vertices.push_back({num(L.paperPolyVerts[static_cast<size_t>(vi) * 3]),
                               num(L.paperPolyVerts[static_cast<size_t>(vi) * 3 + 1])});
@@ -339,7 +390,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     }
     ray3d::Vec3 insertOcs;
     double nx = 0.0, ny = 0.0, nz = 1.0, rotationRad = 0.0;
-    if (!DxfInsertToOcs(ref.xf, ref.xf.x, ref.xf.y, ref.xf.z, &insertOcs, &nx, &ny, &nz, &rotationRad)) {
+    if (!InsertToOcs(ref.xf, ref.xf.x, ref.xf.y, ref.xf.z, &insertOcs, &nx, &ny, &nz, &rotationRad)) {
       if (nBlockRefsSkipped)
         ++*nBlockRefsSkipped;
       continue;
@@ -578,20 +629,6 @@ std::vector<DxfOutPair> DxfBlockDefinitionEntityPairs(const AppCommandState& st,
   const CadBlockContent& src = def.content;
   block.paperLines = src.userLinesFlat;
   block.paperLineAttrs = src.userLineAttrs;
-  for (size_t circleIndex = 0; circleIndex < src.circleCount(); ++circleIndex) {
-    const CadCircleRecord c = src.circle(circleIndex);
-    double nx = 0.0, ny = 0.0, nz = 1.0;
-    CircleNormalAt(src.userCircleNormals, circleIndex, &nx, &ny, &nz);
-    if (std::fabs(c.cz) > 1e-6 || !IsFlatNormal(nx, ny, nz)) {
-      ++*unsupportedCount;  // Paper-space circle codec is planar; do not flatten elevated or tilted circles.
-      continue;
-    }
-    block.paperCircles.insert(block.paperCircles.end(), {c.cx, c.cy,
-                                                          static_cast<double>(c.r)});
-    const size_t attrIndex = circleIndex;
-    block.paperCircleAttrs.push_back(attrIndex < src.userCircleAttrs.size() ? src.userCircleAttrs[attrIndex]
-                                                                       : EntityAttributes{});
-  }
   block.paperArcs = src.userArcs;
   block.paperArcAttrs = src.userArcAttrs;
   block.paperEllipses = src.userEllipses;
@@ -635,7 +672,7 @@ std::vector<DxfOutPair> DxfBlockDefinitionEntityPairs(const AppCommandState& st,
   size_t written = 0;
   size_t skippedNestedRefs = 0;
   DxfAppendPaperLayoutEntities(st, block, ownerHex, layerRgbHint, layerHandleHex, nestedBlockNames, nextHandle, &pairs,
-                               &written, &skippedNestedRefs, /*textFromTop=*/false);
+                               &written, &skippedNestedRefs, /*textFromTop=*/false, &src);
   pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [](const DxfOutPair& p) {
                 return (p.code == 67 || p.code == 410) &&
                        (p.code != 410 || p.value.empty());

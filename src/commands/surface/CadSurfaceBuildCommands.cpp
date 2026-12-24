@@ -1198,7 +1198,7 @@ void TickVolumeDashboard(AppCommandState& st) {
       dash.mapCutTrianglesXyz = std::move(dash.job->cutTrianglesXyz);
       dash.mapFillTrianglesXyz = std::move(dash.job->fillTrianglesXyz);
       RememberVolumeResult(st, dash.lastResult, SurfaceNameForId(st, dash.baseSurfaceId),
-                           SurfaceNameForId(st, dash.comparisonSurfaceId));
+                           SurfaceNameForId(st, dash.comparisonSurfaceId), dash.resultForClipEntityId, true);
     }
     dash.job.reset();
   }

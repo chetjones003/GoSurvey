@@ -368,6 +368,7 @@ struct SurveyPointLabelFormat {
   double metersPerDrawingUnit = 0.0;
   const SurveyLabelStyleTemplates* legacyTemplates = nullptr;
   double orientationDegrees = 0.0;
+  double metersPerFoot = 0.3048;  ///< the foot labels in feet or inches are in: the drawing's foot definition
 };
 
 /// Evaluates one Civil 3D / GoSurvey label expression against a survey point.

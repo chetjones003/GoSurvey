@@ -168,15 +168,22 @@ struct StretchWindow {
   bool planWindow = true;
 };
 
-/// Re-centres \p arc on its moved endpoints, keeping its sweep (D-2026-08-24-d).
+/// Refits \p arc through its moved endpoints, keeping its height over its chord as AutoCAD does (issue #1908).
 ///
-/// C' = M' - (1/2)·cot(s/2)·Rot90CW(V'), where M' is the midpoint of the new endpoints, V' the new
-/// chord and s the sweep. Returns false, leaving the arc unchanged and adding the reason to \p log,
-/// if the sweep is degenerate, the endpoints would coincide, or the radius would collapse. Not for a
+/// The height is (c/2)·tan(s/4) for chord c and sweep s, so tan(s'/4) = tan(s/4)·c/c'. Then C' = M' - (1/2)·cot(s'/2)·Rot90CW(V'),
+/// where M' is the midpoint of the new endpoints and V' the new chord. Returns false, leaving the arc unchanged and adding
+/// the reason to \p log, if the sweep is degenerate, the endpoints would coincide, or the radius would collapse. Not for a
 /// full-circle sweep, whose endpoints coincide (see \ref StretchArc).
 inline bool RecomputeArcFromEndpoints(CadArc& arc, double newStartX, double newStartY, double newEndX, double newEndY,
                                       std::vector<std::string>* log) {
-  const double s = arc.sweepRad;
+  const double chordWas = 2.0 * arc.r * std::fabs(std::sin(0.5 * arc.sweepRad));
+  const double chordLen = std::hypot(newEndX - newStartX, newEndY - newStartY);
+  if (chordLen < 1e-4) {
+    if (log)
+      log->push_back("STRETCH — arc endpoints would coincide; object left unchanged.");
+    return false;
+  }
+  const double s = 4.0 * std::atan2(std::tan(0.25 * arc.sweepRad) * chordWas, chordLen);
   const double halfS = 0.5 * s;
   const double sinHalf = std::sin(halfS);
   if (std::fabs(sinHalf) < 1e-6) {
@@ -185,12 +192,6 @@ inline bool RecomputeArcFromEndpoints(CadArc& arc, double newStartX, double newS
     return false;
   }
   const double vx = newEndX - newStartX, vy = newEndY - newStartY;
-  const double chordLen = std::hypot(vx, vy);
-  if (chordLen < 1e-4) {
-    if (log)
-      log->push_back("STRETCH — arc endpoints would coincide; object left unchanged.");
-    return false;
-  }
   const double mx = 0.5 * (newStartX + newEndX);
   const double my = 0.5 * (newStartY + newEndY);
   const double rvx = vy, rvy = -vx;  // Rot90CW(V')
@@ -207,7 +208,8 @@ inline bool RecomputeArcFromEndpoints(CadArc& arc, double newStartX, double newS
   arc.cy = cy;
   arc.r = r;
   arc.startRad = std::atan2(newStartY - cy, newStartX - cx);
-  return true;  // the sweep is unchanged by design
+  arc.sweepRad = s;
+  return true;
 }
 
 /// What \ref StretchArc did to an arc.
@@ -482,6 +484,18 @@ inline bool StretchEntity(CadDrawingEntityStore& store, const EntityRef& ref, co
     if (ix + 1 >= store.userPolylineOffsets.size())
       return false;
     bool moved = false;
+    const std::size_t first = static_cast<std::size_t>(store.userPolylineOffsets[ix]);
+    const std::size_t end = static_cast<std::size_t>(store.userPolylineOffsets[ix + 1]);
+    const auto chord = [&](std::size_t from) {  // of the segment leaving a corner, in the plane its arc is in
+      const CadPolyVertex a = store.vertex(from), b = store.vertex(from + 1 < end ? from + 1 : first);
+      const std::size_t n = 3 * from;
+      const bool flat = n + 2 >= store.userPolylineVertsNormal.size() ||
+                        IsFlatNormal(store.userPolylineVertsNormal[n], store.userPolylineVertsNormal[n + 1], store.userPolylineVertsNormal[n + 2]);
+      return std::hypot(b.x - a.x, b.y - a.y, flat ? 0.0 : b.z - a.z);
+    };
+    std::vector<double> was;
+    for (std::size_t v = first; v < end; ++v)
+      was.push_back(chord(v));
     for (int vi = store.userPolylineOffsets[ix]; vi < store.userPolylineOffsets[ix + 1]; ++vi) {
       const std::size_t b = static_cast<std::size_t>(vi);
       const CadPolyVertex v = store.vertex(b);
@@ -492,6 +506,10 @@ inline bool StretchEntity(CadDrawingEntityStore& store, const EntityRef& ref, co
       store.vertexComponent(b, CadVertexComponent::Z) += d.z;
       moved = true;
     }
+    // Each arc keeps its height over its chord, as AutoCAD has it; a bulge is that height over half the chord.
+    for (std::size_t v = first; moved && v < end && v < store.userPolylineVertsBulge.size(); ++v)
+      if (const double now = chord(v); now != was[v - first] && now > 1e-4)
+        store.userPolylineVertsBulge[v] *= was[v - first] / now;
     return moved;
   }
   case EntityKind::Annotation: {

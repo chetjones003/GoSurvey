@@ -1064,9 +1064,10 @@ void ExecuteVolumesCommand(AppCommandState& st, const std::string& args, std::ve
 
   std::vector<std::pair<double, double>> clipRing;
   const std::vector<std::pair<double, double>>* clipPtr = nullptr;
+  unsigned long long raw = 0;
   if (f.size() == 3) {
     char* end = nullptr;
-    const unsigned long long raw = std::strtoull(f[2].c_str(), &end, 10);
+    raw = std::strtoull(f[2].c_str(), &end, 10);
     if (f[2].empty() || end == f[2].c_str() || *end != '\0') {
       log.push_back("VOLUMES — clip entity id must be an integer, not \"" + f[2] + "\".");
       return;
@@ -1083,24 +1084,13 @@ void ExecuteVolumesCommand(AppCommandState& st, const std::string& args, std::ve
   const SurfaceVolumeResult r =
       ComputeSurfaceVolume(baseTin->vertsXyz, baseTin->indices, compTin->vertsXyz, compTin->indices,
                            nullptr, nullptr, clipPtr);
-  const int p = st.displayLinearPrecision;
-  if (!r.overlapped) {
-    if (clipPtr) {
-      log.push_back("VOLUMES — \"" + f[0] + "\" and \"" + f[1] +
-                    "\" have no overlap inside the clip. Cut 0, fill 0, net 0.");
-    } else {
-      log.push_back("VOLUMES — \"" + f[0] + "\" and \"" + f[1] + "\" have no common area. Cut 0, fill "
-                    "0, net 0.");
-    }
-    return;
-  }
-  const std::string report = "VOLUMES — \"" + f[0] + "\" (base) vs \"" + f[1] + "\" (comparison): " + VolumeSummary(st, r);
+  const std::string report =
+      r.overlapped ? "VOLUMES — \"" + f[0] + "\" (base) vs \"" + f[1] + "\" (comparison): " + VolumeSummary(st, r)
+                   : "VOLUMES — \"" + f[0] + "\" and \"" + f[1] + "\" have no " +
+                         (clipPtr ? "overlap inside the clip" : "common area") + ". Cut 0, fill 0, net 0.";
   log.push_back(report);
+  RememberVolumeResult(st, r, f[0], f[1], raw, false);
   st.lastVolumeReportText = report;
-  st.hasLastVolumeResult = true;
-  st.lastVolumeResult = r;
-  st.lastVolumeBaseName = f[0];
-  st.lastVolumeComparisonName = f[1];
 }
 
 /// `VOLDASH [<verb> …]` — the command form of the Volume Dashboard panel (REQ-073 amendment,
@@ -1170,12 +1160,14 @@ void ExecuteVolDashCommand(AppCommandState& st, const std::string& args, std::ve
     SurfaceVolumeResult snap;
     std::uint64_t baseId = dash.baseSurfaceId;
     std::uint64_t compId = dash.comparisonSurfaceId;
-    if (dash.hasResult) {
+    if (dash.hasResult && dash.resultForBaseSurfaceId == baseId && dash.resultForComparisonSurfaceId == compId &&
+        dash.resultForClipEntityId == dash.clipEntityId) {
       snap = dash.lastResult;
     } else if (st.hasLastVolumeResult) {
       const std::string b = SurfaceNameForId(st, dash.baseSurfaceId);
       const std::string c = SurfaceNameForId(st, dash.comparisonSurfaceId);
-      if (!b.empty() && (b != st.lastVolumeBaseName || c != st.lastVolumeComparisonName)) {
+      if (!b.empty() && (b != st.lastVolumeBaseName || c != st.lastVolumeComparisonName ||
+                         dash.clipEntityId != st.lastVolumeClipEntityId)) {
         log.push_back("VOLDASH ADD — no landed volume result to snapshot.");
         return;
       }
@@ -1267,7 +1259,7 @@ void ExecuteVolDashCommand(AppCommandState& st, const std::string& args, std::ve
     dash.resultForClipEntityId = dash.clipEntityId;
     dash.resultHasMap = dash.showMap;
     RememberVolumeResult(st, dash.lastResult, SurfaceNameForId(st, dash.baseSurfaceId),
-                         SurfaceNameForId(st, dash.comparisonSurfaceId));
+                         SurfaceNameForId(st, dash.comparisonSurfaceId), dash.resultForClipEntityId, true);
     const int p = st.displayLinearPrecision;
     log.push_back("VOLDASH — " + VolumeSummary(st, dash.lastResult));
     return;

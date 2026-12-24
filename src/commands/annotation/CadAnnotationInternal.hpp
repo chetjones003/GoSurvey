@@ -56,10 +56,6 @@ static inline void CommitDimAngularAt(AppCommandState& st, double wx, double wy,
     log.push_back("DIMANGULAR — points are degenerate or collinear.");
     return;
   }
-  if (theta < 1e-5) {
-    log.push_back("DIMANGULAR — angle is zero (ray points coincide with vertex direction).");
-    return;
-  }
   const double vx = ds->vx, vy = ds->vy;
   const double leg = std::min(std::hypot(ds->e1x - vx, ds->e1y - vy), std::hypot(ds->e2x - vx, ds->e2y - vy));
   const double rMax = std::max(1.e-4, 0.92 * leg);

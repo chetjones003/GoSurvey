@@ -508,6 +508,27 @@ bool ObjectStyleIsAnnotative(const Dwg_Data* dwg, const Dwg_Object_Object* objec
   return {};
 }
 
+/// Where \p ins stands, in the file's coordinates and the plane its extrusion tilts or flips it to.
+CadBlockXform DwgInsertXform(const Dwg_Entity_INSERT& ins) {
+  CadBlockXform xf;
+  xf.x = ins.ins_pt.x;
+  xf.y = ins.ins_pt.y;
+  xf.z = ins.ins_pt.z;
+  xf.sx = ins.scale.x != 0.0 ? ins.scale.x : 1.0;
+  xf.sy = ins.scale.y != 0.0 ? ins.scale.y : 1.0;
+  xf.sz = ins.scale.z != 0.0 ? ins.scale.z : 1.0;
+  xf.rotZ = ins.rotation;
+  const auto& n = ins.extrusion;
+  ray3d::Vec3 at;
+  if (!IsFlatNormal(n.x, n.y, n.z) && DwgOcsToWorld(xf.x, xf.y, xf.z, n.x, n.y, n.z, &at) &&
+      InsertRotationFromOcs(n.x, n.y, n.z, ins.rotation, &xf)) {
+    xf.x = at.x;
+    xf.y = at.y;
+    xf.z = at.z;
+  }
+  return xf;
+}
+
 void CollectInsertAttributes(Dwg_Data* dwg, const Dwg_Entity_INSERT* ins, double modelUnitsPerPlottedInch,
                              std::vector<CadBlockAttrValue>& out) {
   if (ins == nullptr || ins->attribs == nullptr || ins->num_owned == 0)
@@ -526,25 +547,15 @@ void CollectInsertAttributes(Dwg_Data* dwg, const Dwg_Entity_INSERT* ins, double
     CadBlockAttrValue value;
     value.tag = tag;
     value.value = FromT(dwg, at->text_value);
-    // Its own place, against the insert as it is read: in the file's coordinates, in plan.
-    CadBlockXform xf;
-    xf.x = ins->ins_pt.x;
-    xf.y = ins->ins_pt.y;
-    xf.z = ins->ins_pt.z;
-    xf.sx = ins->scale.x != 0.0 ? static_cast<double>(ins->scale.x) : 1.0;
-    xf.sy = ins->scale.y != 0.0 ? static_cast<double>(ins->scale.y) : 1.0;
-    xf.sz = ins->scale.z != 0.0 ? static_cast<double>(ins->scale.z) : 1.0;
-    xf.rotZ = ins->rotation;
     value.ownLook = true;
     value.invisible = (at->flags & 1) != 0;
     value.attrs = AttrFromEnt(dwg, ao->tio.entity);
     value.attrs.id = 0;
     value.fontFamily = ImportTextStyleFontFamily(dwg, at->style);
-    // An insert flipped or tilted by its extrusion is not read in that plane yet, so its attributes stay with it.
-    if (IsFlatNormal(ins->extrusion.x, ins->extrusion.y, ins->extrusion.z))
-      CadBlockAttrPlace(&value, xf, {at->ins_pt.x, at->ins_pt.y, at->elevation},
+    // Its own place, against the insert as it is read, in the file's coordinates.
+    CadBlockAttrPlace(&value, DwgInsertXform(*ins), {at->ins_pt.x, at->ins_pt.y, at->elevation},
                       {at->extrusion.x, at->extrusion.y, at->extrusion.z}, at->rotation, at->height,
-                        modelUnitsPerPlottedInch);
+                      modelUnitsPerPlottedInch);
     out.push_back(std::move(value));
   }
 }
@@ -577,13 +588,9 @@ static bool ImportNamedInsertAsBlockRef(AppCommandState& st, Dwg_Data* dwg, Dwg_
   ref.defName = name;
   if (CadBlockNameIsDynamicAnonymous(name))
     ref.dynamicCanonicalName = DwgUniqueDynamicCanonicalBlockName(dwg);
-  ref.xf.x = ins->ins_pt.x - originSubtractX;
-  ref.xf.y = ins->ins_pt.y - originSubtractY;
-  ref.xf.z = ins->ins_pt.z;
-  ref.xf.sx = ins->scale.x != 0.0 ? static_cast<double>(ins->scale.x) : 1.0;
-  ref.xf.sy = ins->scale.y != 0.0 ? static_cast<double>(ins->scale.y) : 1.0;
-  ref.xf.sz = ins->scale.z != 0.0 ? static_cast<double>(ins->scale.z) : 1.0;
-  ref.xf.rotZ = ins->rotation;
+  ref.xf = DwgInsertXform(*ins);
+  ref.xf.x -= originSubtractX;
+  ref.xf.y -= originSubtractY;
   ref.annotative = ImportEedMarksAnnotative(dwg, ent);
   ImportAnnotativeVisibilityFromEntityEed(ent, &ref.annotativeVisibleScaleNames);
   CollectInsertAttributes(dwg, ins, static_cast<double>(catalog.drawing.modelUnitsPerPlottedInch), ref.attributes);
@@ -621,21 +628,17 @@ static bool ImportNestedInsertAsBlockRef(AppCommandState& st, Dwg_Data* dwg, Dwg
   if (CadBlockFindDef(catalog.drawing.blockDefs, name) < 0)
     return false;
 
-  double wx = 0.0;
-  double wy = 0.0;
-  xf.apply(ins->ins_pt.x, ins->ins_pt.y, &wx, &wy);
-  const double insSx = ins->scale.x != 0.0 ? ins->scale.x : 1.0;
-  const double insSy = ins->scale.y != 0.0 ? ins->scale.y : 1.0;
-  const double insSz = ins->scale.z != 0.0 ? ins->scale.z : 1.0;
   CadBlockRef ref;
   ref.defName = name;
+  ref.xf = DwgInsertXform(*ins);
+  double wx = 0.0;
+  double wy = 0.0;
+  xf.apply(ref.xf.x, ref.xf.y, &wx, &wy);
   ref.xf.x = wx - st.drawing.worldDocumentOriginX;
   ref.xf.y = wy - st.drawing.worldDocumentOriginY;
-  ref.xf.z = ins->ins_pt.z;
-  ref.xf.sx = insSx * xf.sx;
-  ref.xf.sy = insSy * xf.sy;
-  ref.xf.sz = insSz;
-  ref.xf.rotZ = ins->rotation + xf.ang;
+  ref.xf.sx *= xf.sx;
+  ref.xf.sy *= xf.sy;
+  TurnInsert(xf.ang, &ref.xf);
   ref.annotative = ImportEedMarksAnnotative(dwg, ent);
   ImportAnnotativeVisibilityFromEntityEed(ent, &ref.annotativeVisibleScaleNames);
   CollectInsertAttributes(dwg, ins, static_cast<double>(catalog.drawing.modelUnitsPerPlottedInch), ref.attributes);
@@ -680,6 +683,11 @@ void ExplodeInsert(AppCommandState& st, Dwg_Data* dwg, Dwg_Object_Entity* ent, i
   child.ang = ins->rotation;
   child.sx = ins->scale.x != 0.0 ? ins->scale.x : 1.0;
   child.sy = ins->scale.y != 0.0 ? ins->scale.y : 1.0;
+  if (ins->extrusion.z < 0.0 && ins->extrusion.x == 0.0 && ins->extrusion.y == 0.0) {  // flipped over: east and west trade places
+    child.ox = -child.ox;
+    child.ang = -child.ang;
+    child.sx = -child.sx;
+  }
   for (Dwg_Object* e = get_first_owned_entity(blk); e != nullptr; e = get_next_owned_entity(blk, e))
     ImportObject(st, dwg, e, child, depth + 1, skipHist, degenerateExtrusions, blockDefCatalog,
                  scaleContext);

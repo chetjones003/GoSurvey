@@ -9,7 +9,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <regex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -267,4 +270,185 @@ TEST_CASE("Surfaces that only share an edge have no common ground", "[handmath][
   const std::vector<double> flat = {0, 0, 100, 10, 0, 100, 10, 10, 100, 0, 10, 100}, past = {9, 0, 120, 19, 0, 120, 19, 10, 120, 9, 10, 120};
   const std::vector<std::uint32_t> two = {0, 1, 2, 0, 2, 3};
   CHECK(std::fabs(ComputeSurfaceVolume(flat, two, past, two).fillFt3 - 200.0) < 1e-9);
+}
+
+TEST_CASE("Volume reports print hand-math numbers under the right surfaces", "[handmath][volumes][issue1908]") {
+  Tally words("reported numbers");
+  const std::filesystem::path csv = std::filesystem::temp_directory_path() / "gosurvey-handmath-volumes.csv";
+  const std::vector<Pair> pairs = Pairs();
+  for (size_t i = 0; i < pairs.size(); ++i) {
+    const Pair& p = pairs[i];
+    CAPTURE(i);
+    const int units = std::vector<int>{2, 6, 1, 4}[i % 4];  // feet, metres, inches, millimetres
+    const double perUnit = units == 6 ? 1.0 : units == 4 ? 1.0e9 : units == 1 ? 46656.0 : 27.0;
+    const std::string cubic = units == 6 || units == 4 ? "m3" : "yd3";
+    const std::string square = units == 6 ? "m2" : units == 4 ? "mm2" : units == 1 ? "in2" : "ft2";
+    const int places = static_cast<int>(i % 7);
+    AppCommandState st;
+    st.displayLinearPrecision = places;
+    st.drawing.drawingInsUnits = units;
+    std::vector<std::string> log;
+    const auto run = [&](const std::string& text) {
+      char buf[512];
+      std::snprintf(buf, sizeof(buf), "%s", text.c_str());
+      ProcessCommandLineSubmit(buf, sizeof(buf), st, log);
+      return log.back();
+    };
+    const auto surface = [&](const char* name, const Mesh& m, std::uint64_t id) {
+      auto tin = std::make_shared<CadTin>();
+      tin->vertsXyz = m.xyz;
+      tin->indices = m.faces;
+      CadSurface s;
+      s.name = name;
+      s.tin = tin;
+      st.drawing.cadSurfaces.push_back(std::move(s));
+      EntityAttributes attrs;
+      attrs.id = id;
+      st.drawing.cadSurfaceAttrs.push_back(attrs);
+    };
+    surface("Before", p.base, 901);
+    surface("After", p.other, 902);
+    std::string clip;
+    if (!p.ring.empty()) {
+      auto& d = st.drawing;
+      if (d.userPolylineOffsets.empty()) d.userPolylineOffsets.push_back(0);
+      for (const auto& [x, y] : p.ring) d.pushVertex(CadPolyVertex{x, y, 0.0});
+      d.userPolylineOffsets.push_back(static_cast<int>(p.ring.size()));
+      d.userPolylineClosed.push_back(1);
+      EntityAttributes attrs;
+      attrs.id = 903;
+      d.userPolylineAttrs.push_back(attrs);
+      clip = "903";
+    }
+    // A printed number is right when the hand answer lies within half of its last digit.
+    const auto check = [&](const std::string& shown, double want, bool volume) {
+      const double per = volume ? perUnit : 1.0;
+      const size_t dot = shown.find('.');
+      REQUIRE((dot == std::string::npos ? 0 : static_cast<int>(shown.size() - dot - 1)) == places);
+      words.Near(std::stod(shown) * per, want, 0.5 * per * std::pow(10.0, -places) + 2.0 * (volume ? VolumeTolerance(p) : AreaTolerance(p)), i);
+    };
+    const auto six = [&](const std::vector<std::string>& shown, bool swapped) {
+      REQUIRE(shown.size() == 6);
+      check(shown[0], swapped ? p.fill : p.cut, true);
+      check(shown[1], swapped ? p.cut : p.fill, true);
+      check(shown[2], swapped ? p.cut - p.fill : p.fill - p.cut, true);
+      check(shown[3], swapped ? p.fillArea : p.cutArea, false);
+      check(shown[4], swapped ? p.cutArea : p.fillArea, false);
+      check(shown[5], p.common, false);
+    };
+    const auto numbers = [&](const std::string& text) {
+      std::vector<std::string> out;
+      const std::regex number("(-?[0-9]+(?:\\.[0-9]+)?) (" + cubic + "|" + square + ")(?![0-9a-z])");
+      for (std::sregex_iterator it(text.begin(), text.end(), number), end; it != end; ++it) out.push_back((*it)[1]);
+      return out;
+    };
+    const auto table = [&] {
+      run("VOLREPORT TABLE");
+      REQUIRE(!st.drawing.cadTables.empty());
+      std::string all;
+      for (size_t k = 2; k < 14; k += 2) all += st.drawing.cadTables.back().cells[k] + " " + st.drawing.cadTables.back().cells[k + 1] + "\n";
+      return numbers(all);
+    };
+    const auto rows = [&] {
+      run("VOLCSV " + csv.string());
+      std::ifstream f(csv);
+      std::vector<std::vector<std::string>> out;
+      for (std::string line, cell; std::getline(f, line);) {
+        out.emplace_back();
+        for (size_t at = 0; at <= line.size();) {
+          const size_t comma = std::min(line.find(',', at), line.size());
+          cell = line.substr(at, comma - at);
+          if (const size_t space = cell.find(' '); space != std::string::npos) cell.resize(space);  // its unit
+          out.back().push_back(cell);
+          at = comma + 1;
+        }
+      }
+      return out;
+    };
+    const auto tail = [](const std::vector<std::string>& row) { return std::vector<std::string>(row.begin() + 3, row.end()); };
+
+    run("VOLDASH PICK Before, After");
+    if (!clip.empty()) run("VOLDASH CLIP " + clip);
+    for (CadSurface& s : st.drawing.cadSurfaces) s.builtAtRevision = st.cadGpuRevision;
+    six(numbers(run("VOLDASH RECOMPUTE")), false);
+    run("VOLREPORT");
+    REQUIRE(st.drawing.cadAnnotations.size() == 1);
+    six(numbers(st.drawing.cadAnnotations[0].text), false);
+    six(table(), false);
+    run("VOLDASH ADD Stage");
+    // The surfaces picked the other way round, not worked out yet: the old numbers must not go under their names.
+    run("VOLDASH PICK After, Before");
+    run("VOLDASH ADD Wrong");
+    CHECK(st.volumeDashboard.rows.size() == 1);
+    auto sheet = rows();
+    REQUIRE(sheet.size() == 3);
+    for (size_t r = 1; r < 3; ++r) {
+      REQUIRE(sheet[r].size() == 9);
+      CHECK(sheet[r][1] == "\"Before\"");
+      CHECK(sheet[r][2] == "\"After\"");
+      six(tail(sheet[r]), false);
+    }
+    // VOLUMES is newer than the dashboard now, so the text, the table and the sheet all follow it.
+    six(numbers(run("VOLUMES After, Before" + (clip.empty() ? "" : ", " + clip))), true);
+    run("VOLREPORT");
+    six(numbers(st.drawing.cadAnnotations.back().text), true);
+    six(table(), true);
+    sheet = rows();
+    REQUIRE(sheet.size() == 3);
+    CHECK(sheet[2][1] == "\"After\"");
+    CHECK(sheet[1][0] == "\"Stage\"");
+    CHECK(sheet[2][0] == "\"volumes\"");
+    six(tail(sheet[2]), true);
+    six(tail(sheet[1]), false);  // the row added before keeps its own
+  }
+  std::filesystem::remove(csv);
+  words.Finish(54 * 40);
+}
+
+TEST_CASE("A volume is never kept under a boundary it was not worked out in, or shown after a newer empty one",
+          "[handmath][volumes][issue1908]") {
+  AppCommandState st;
+  st.drawing.drawingInsUnits = 2;
+  std::vector<std::string> log;
+  const auto run = [&](const std::string& text) {
+    char buf[256];
+    std::snprintf(buf, sizeof(buf), "%s", text.c_str());
+    ProcessCommandLineSubmit(buf, sizeof(buf), st, log);
+  };
+  const auto level = [&](const char* name, double x, double z, std::uint64_t id) {
+    auto tin = std::make_shared<CadTin>();
+    tin->vertsXyz = {x, 0, z, x + 30, 0, z, x + 30, 30, z, x, 30, z};
+    tin->indices = {0, 1, 2, 0, 2, 3};
+    CadSurface s;
+    s.name = name;
+    s.tin = tin;
+    st.drawing.cadSurfaces.push_back(std::move(s));
+    EntityAttributes attrs;
+    attrs.id = id;
+    st.drawing.cadSurfaceAttrs.push_back(attrs);
+  };
+  level("Low", 0, 0, 901);
+  level("High", 0, 3, 902);
+  level("Away", 500, 0, 903);
+  auto& d = st.drawing;
+  d.userPolylineOffsets = {0, 4};
+  for (const auto& [x, y] : {std::pair{0.0, 0.0}, {10.0, 0.0}, {10.0, 10.0}, {0.0, 10.0}}) d.pushVertex({x, y, 0.0});
+  d.userPolylineClosed = {1};
+  d.userPolylineAttrs = {{}};
+  d.userPolylineAttrs[0].id = 904;
+  run("VOLDASH PICK Low, High");
+  for (CadSurface& s : d.cadSurfaces) s.builtAtRevision = st.cadGpuRevision;
+  run("VOLDASH RECOMPUTE");
+  run("VOLDASH CLIP 904");
+  run("VOLDASH ADD Stale");
+  CHECK(st.volumeDashboard.rows.empty());  // 30 x 30 x 3, not the 10 x 10 x 3 inside the boundary
+  run("VOLUMES Low, High, 904");
+  run("VOLDASH ADD Inside");
+  REQUIRE(st.volumeDashboard.rows.size() == 1);
+  CHECK(std::fabs(st.volumeDashboard.rows[0].result.fillFt3 - 300.0) < 1e-9);
+  run("VOLUMES Low, Away");
+  run("VOLREPORT");
+  REQUIRE(!d.cadAnnotations.empty());
+  CHECK(d.cadAnnotations.back().text.find("no common area") != std::string::npos);
+  CHECK(st.lastVolumeResult.fillFt3 == 0.0);
 }

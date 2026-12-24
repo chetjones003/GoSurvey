@@ -7,18 +7,10 @@
 void RunVolReport(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::string verb = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(args));
   const bool wantTable = (verb == "table");
-  std::string text = st.lastVolumeReportText;
-  const int p = st.displayLinearPrecision;
-  const SurfaceVolumeResult* numbers = nullptr;
-  if (st.volumeDashboard.hasResult)
-    numbers = &st.volumeDashboard.lastResult;
-  else if (st.hasLastVolumeResult)
-    numbers = &st.lastVolumeResult;
-  if (text.empty() && numbers) {
-    RememberVolumeResult(st, *numbers, st.lastVolumeBaseName, st.lastVolumeComparisonName);
-    text = st.lastVolumeReportText;
-  }
-  if (!numbers && text.empty() && st.volumeDashboard.rows.empty()) {
+  // The newest result, whether VOLUMES or the dashboard worked it out, so the text and the table agree.
+  const std::string& text = st.lastVolumeReportText;
+  const SurfaceVolumeResult* numbers = st.hasLastVolumeResult ? &st.lastVolumeResult : nullptr;
+  if (!numbers && st.volumeDashboard.rows.empty()) {
     log.push_back(wantTable ? "VOLREPORT TABLE — no volume result to insert."
                             : "VOLREPORT — no volume result to insert.");
     return;
@@ -78,8 +70,7 @@ void RunVolCsv(AppCommandState& st, const std::string& args, std::vector<std::st
     }
     path = buf;
   }
-  const bool haveLive = st.volumeDashboard.hasResult;
-  if (!haveLive && st.volumeDashboard.rows.empty() && !st.hasLastVolumeResult) {
+  if (st.volumeDashboard.rows.empty() && !st.hasLastVolumeResult) {
     log.push_back("VOLCSV — no volume result to export.");
     return;
   }
@@ -106,10 +97,8 @@ void RunVolCsv(AppCommandState& st, const std::string& args, std::vector<std::st
       emit(row.label.empty() ? "row" : row.label, SurfaceNameForId(st, row.baseSurfaceId),
            SurfaceNameForId(st, row.comparisonSurfaceId), row.result);
   }
-  if (haveLive)
-    emit("live", SurfaceNameForId(st, st.volumeDashboard.baseSurfaceId),
-         SurfaceNameForId(st, st.volumeDashboard.comparisonSurfaceId), st.volumeDashboard.lastResult);
-  else if (st.hasLastVolumeResult)
-    emit("volumes", st.lastVolumeBaseName, st.lastVolumeComparisonName, st.lastVolumeResult);
+  if (st.hasLastVolumeResult)  // under the names it was worked out for, not whatever the dashboard shows now
+    emit(st.lastVolumeIsLive ? "live" : "volumes", st.lastVolumeBaseName, st.lastVolumeComparisonName,
+         st.lastVolumeResult);
   log.push_back("VOLCSV — wrote \"" + path + "\".");
 }
