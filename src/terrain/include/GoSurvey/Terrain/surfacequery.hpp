@@ -38,4 +38,3 @@ private:
   TinSpatialIndex index_;
   [[nodiscard]] bool triangleAt(double x, double y, double* outZ, size_t* outTri) const;
 };
-

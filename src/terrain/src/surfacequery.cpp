@@ -92,4 +92,3 @@ bool TinSurfaceQuery::aspectDegAt(double x, double y, double* outDeg) const {
   a.z2 = (*verts_)[ic * 3 + 2];
   return TriangleDownhillAspectDeg(a, 1.0e-6, outDeg);  // a sheet drained at 0.05% still falls one way
 }
-

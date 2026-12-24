@@ -47,7 +47,7 @@ public class Chords {
     // Through the points: slopes that match curvature from piece to piece and leave none at the ends, found by going round
     // until they settle.
     var h = new double[n-1]; for (int i = 0; i < n-1; i++) h[i] = Math.Sqrt(Math.Pow(pts[i+1][0]-pts[i][0],2) + Math.Pow(pts[i+1][1]-pts[i][1],2));
-    var m = new double[2][]; 
+    var m = new double[2][];
     for (int a = 0; a < 2; a++) {
       m[a] = new double[n];
       for (int turn = 0; turn < 400; turn++) {
