@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctype>
 #include <chrono>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -55,49 +56,49 @@ void ApplyTranslationToSelection(AppCommandState& st, double dx, double dy, doub
                      /*duplicate=*/false, log);
 }
 
+/// Decimal degrees, or degrees, minutes and seconds with any of the usual marks: 12d34m56s, 12°34'56", 12-34-56,
+/// 12 34 56. Text it cannot read in full is refused, never cut short: 12-34-56 must not turn an object 12 degrees.
 bool ParseAngleDegreesInternal(const std::string& raw, double* degreesOut) {
-  std::string s = StringUtil::trimCopy(raw);
-  if (s.empty())
-    return false;
-  std::string low = StringUtil::toLowerAsciiCopy(s);
-  bool neg = false;
-  if (!low.empty() && low[0] == '-') {
-    neg = true;
-    low = StringUtil::trimCopy(low.substr(1));
-  }
-  if (!low.empty() && low[0] == '+')
-    low = StringUtil::trimCopy(low.substr(1));
-  double deg = 0.0;
-  double min = 0.0;
-  double sec = 0.0;
-  size_t pd = low.find('d');
-  if (pd != std::string::npos) {
-    if (!(std::istringstream(low.substr(0, pd)) >> deg))
+  const std::string low = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(raw));
+  size_t at = 0;
+  const bool negative = !low.empty() && low[0] == '-';
+  if (negative || (!low.empty() && low[0] == '+'))
+    ++at;
+  // The marks that may follow each part, so 12d5s is not read as 12 degrees 5 minutes.
+  static constexpr const char* kMarks[3][4] = {
+      {"\xC2\xB0", "d", ":", "-"}, {"\xE2\x80\xB2", "'", "m", ":"}, {"\xE2\x80\xB3", "\"", "s", "''"}};
+  double parts[3] = {};
+  int count = 0;
+  bool wholeSoFar = true;
+  const auto skipSpaces = [&] {
+    while (at < low.size() && low[at] == ' ')
+      ++at;
+  };
+  for (skipSpaces(); at < low.size(); skipSpaces()) {
+    if (count == 3 || !wholeSoFar || !(std::isdigit(static_cast<unsigned char>(low[at])) || low[at] == '.'))
       return false;
-    std::string rest = low.substr(pd + 1);
-    size_t pm = rest.find('m');
-    if (pm != std::string::npos) {
-      if (!(std::istringstream(rest.substr(0, pm)) >> min))
+    double& part = parts[count];
+    const auto read = std::from_chars(low.data() + at, low.data() + low.size(), part);
+    if (read.ec != std::errc{} || (count > 0 && part >= 60.0))
+      return false;
+    at = static_cast<size_t>(read.ptr - low.data());
+    wholeSoFar = part == std::floor(part);
+    skipSpaces();
+    for (const char* mark : kMarks[count]) {
+      const size_t length = std::char_traits<char>::length(mark);
+      if (low.compare(at, length, mark) != 0 && !(count == 1 && low.compare(at, 1, "-") == 0 && *mark == ':'))
+        continue;
+      at += low.compare(at, length, mark) == 0 ? length : 1;
+      // A mark that only separates must have something after it.
+      if ((*mark == ':' || *mark == '-') && at >= low.size())
         return false;
-      std::string rest2 = rest.substr(pm + 1);
-      size_t ps = rest2.find('s');
-      if (ps != std::string::npos) {
-        if (!(std::istringstream(rest2.substr(0, ps)) >> sec))
-          return false;
-      } else {
-        if (!(std::istringstream(rest2) >> sec))
-          sec = 0.0;
-      }
-    } else {
-      if (!(std::istringstream(rest) >> min))
-        min = 0.0;
+      break;
     }
-    *degreesOut = (neg ? -1.0 : 1.0) * (deg + min / 60.0 + sec / 3600.0);
-    return true;
+    ++count;
   }
-  if (!(std::istringstream(low) >> deg))
+  if (count == 0)
     return false;
-  *degreesOut = neg ? -deg : deg;
+  *degreesOut = (negative ? -1.0 : 1.0) * (parts[0] + parts[1] / 60.0 + parts[2] / 3600.0);
   return true;
 }
 

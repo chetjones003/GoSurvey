@@ -2,6 +2,7 @@
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Geometry/meshgeom.hpp>
 #include <GoSurvey/Geometry/spline.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
@@ -282,26 +283,18 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
     if (EntityHiddenInViewport(vpFilter, st.drawing.userEllAttrs, elIx))
       continue;
     const CadEllipse& el = st.drawing.userEllipses[elIx];
-    // Quantize through the DXF text grid so this sweep agrees with the header sweep in
-    // DxfIo.cpp (issue #113). Without it a `ratio` like 0.3333333 loses ~3e-7 on write and
-    // moves the extents by ~1e-5; the header then describes a different drawing than the
-    // entity records, and the rebase on import shifts every coordinate by a float spacing.
-    const double qMajVx =
-        static_cast<double>(std::stod(std::to_string(static_cast<double>(el.majVx))));
-    const double qMajVy =
-        static_cast<double>(std::stod(std::to_string(static_cast<double>(el.majVy))));
-    const double qRatio =
-        static_cast<double>(std::stod(std::to_string(static_cast<double>(el.ratio))));
-    const double ma = std::hypot(static_cast<double>(qMajVx), static_cast<double>(qMajVy));
+    // The same ellipse the DXF header sweep in DxfIo.cpp uses (issue #113): the file states every
+    // value in full, so neither side rounds.
+    const double ma = std::hypot(el.majVx, el.majVy);
     if (ma < 1e-12)
       continue;
     constexpr int n = 48;
     constexpr double kTwoPi = 6.283185307179586;
-    const double ux = static_cast<double>(qMajVx) / ma;
-    const double uy = static_cast<double>(qMajVy) / ma;
+    const double ux = el.majVx / ma;
+    const double uy = el.majVy / ma;
     const double px = -uy;
     const double py = ux;
-    const double mb = ma * static_cast<double>(qRatio);
+    const double mb = ma * el.ratio;
     const double ecx = static_cast<double>(el.cx);
     const double ecy = static_cast<double>(el.cy);
     for (int i = 0; i < n; ++i) {
@@ -1099,7 +1092,7 @@ bool ApplyFovValue(AppCommandState& st, const std::string& raw, std::vector<std:
   double v = 0.0;
   if (!ParseOneFloat(raw, &v) || !std::isfinite(v) || !(v >= kMinFovDeg && v <= kMaxFovDeg)) {
     char buf[128];
-    std::snprintf(buf, sizeof(buf), "FOV - enter an angle between %.0f and %.0f degrees.",
+    PrintRounded(buf, sizeof(buf), "FOV - enter an angle between %.0f and %.0f degrees.",
                   static_cast<double>(kMinFovDeg), static_cast<double>(kMaxFovDeg));
     log.push_back(buf);
     return false;

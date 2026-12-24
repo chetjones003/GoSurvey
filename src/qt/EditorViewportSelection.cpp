@@ -1,4 +1,5 @@
 #include <GL/glew.h>
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "EditorViewport.hpp"
 #include "EditorLayerManager.hpp"
 #include "QtAnnotations.hpp"
@@ -719,7 +720,7 @@ void EditorViewport::ShowObjectHoverCard() {
     return;
   const auto text = [](const std::string& value) { return QString::fromStdString(value); };
   const auto length = [this](double value) {
-    return QString::number(value, 'f', std::clamp(m_State.displayLinearPrecision, 0, 8));
+    return QString::fromStdString(FormatLinear(value, std::clamp(m_State.displayLinearPrecision, 0, 8)));
   };
   const auto valid = [](int index, std::size_t count) {
     return index >= 0 && static_cast<std::size_t>(index) < count;

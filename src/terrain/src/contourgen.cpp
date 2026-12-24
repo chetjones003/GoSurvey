@@ -238,20 +238,33 @@ void ContourLevels(double minZ, double maxZ, double interval, std::vector<double
     return;
 
   // Measured from elevation zero, not from the surface's low point — see the header.
-  const double firstStep = std::ceil(minZ / interval);
-  const double lastStep = std::floor(maxZ / interval);
-  if (firstStep > lastStep)
-    return;
+  double firstStep = 0.0;
+  const double count = ContourLevelCount(minZ, maxZ, interval, &firstStep);
 
   // A hint, not a limit: bounding the interval against the surface's range is the caller's job
   // (REQ-070's rejection happens where the value was typed), so a wild interval must still produce
   // the levels it asks for rather than a quietly truncated list.
-  const double count = lastStep - firstStep + 1.0;
   if (count < 1.0e6)
     out->reserve(static_cast<size_t>(count));
 
-  for (double step = firstStep; step <= lastStep; step += 1.0)
-    out->push_back(step * interval);
+  // 1003 steps of a tenth is 100.30000000000001, a hair above ground shot at 100.3, and the contour around that ground
+  // would be missed (issue #1908). An interval of nine decimals or fewer gives levels of nine decimals or fewer.
+  const double nano = interval * 1.0e9;
+  const bool decimal = std::fabs(nano - std::round(nano)) <= 1.0e-9 * nano;
+  for (double k = 0.0; k < count; k += 1.0) {
+    const double level = (firstStep + k) * interval;
+    out->push_back(decimal && std::fabs(level) < 1.0e6 ? std::round(level * 1.0e9) / 1.0e9 : level);
+  }
+}
+
+double ContourLevelCount(double minZ, double maxZ, double interval, double* firstStep) {
+  if (!std::isfinite(minZ) || !std::isfinite(maxZ) || !std::isfinite(interval) || interval <= 0.0 || maxZ < minZ)
+    return 0.0;
+  constexpr double kSameStep = 1.0e-9;  // 100.3 / 0.1 computes a hair to one side of 1003
+  const double first = std::ceil(minZ / interval - kSameStep), last = std::floor(maxZ / interval + kSameStep);
+  if (firstStep)
+    *firstStep = first;
+  return std::max(0.0, last - first + 1.0);
 }
 
 namespace {

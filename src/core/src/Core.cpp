@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include <GoSurvey/Core/AngleFormat.hpp>
 #include <GoSurvey/Core/NumFormat.hpp>
@@ -41,6 +42,35 @@ double DisplayRounded(double value, int precision) {
   return std::fabs(nudged) < 0.5 * step ? 0.0 : nudged;
 }
 
+void PrintedDecimals(const char* fmt, int* decimals, std::size_t count) {
+  std::fill(decimals, decimals + count, -1);
+  std::size_t arg = 0;
+  for (const char* p = fmt; *p && arg < count; ++p) {
+    if (*p != '%') continue;
+    if (*++p == '%') continue;
+    p += std::strspn(p, "-+ #0123456789");
+    if (*p == '*') {
+      ++arg;
+      ++p;
+    }
+    int places = -1;
+    if (*p == '.') {
+      ++p;
+      if (*p == '*') {  // decimals passed as an argument: the caller rounds
+        ++arg;
+        ++p;
+      } else {
+        places = 0;
+        for (; std::isdigit(static_cast<unsigned char>(*p)); ++p) places = places * 10 + (*p - '0');
+      }
+    }
+    p += std::strspn(p, "hlLqjzt");
+    if (!*p) return;
+    // Past 8 decimals the nudge would be as large as the digits asked for.
+    if (arg < count) decimals[arg++] = *p == 'f' && places <= 8 ? places : -1;
+  }
+}
+
 std::string FormatLinear(double value, int precision) {
   char buffer[64];
   std::snprintf(buffer, sizeof(buffer), DisplayFloatFmt(precision).c_str(),
@@ -52,6 +82,17 @@ std::string FormatVolumeYd3(double volumeFt3, int precision) {
   return FormatLinear(volumeFt3 / kCubicFeetPerCubicYard, precision) + " yd3";
 }
 
+std::string FormatVolume(double cubicUnits, int insUnits, int precision) {
+  const double perUnit = insUnits == 6 ? 1.0 : insUnits == 4 ? 1.0e9 : insUnits == 1 ? 46656.0 : kCubicFeetPerCubicYard;
+  return FormatLinear(cubicUnits / perUnit, precision) + " " + VolumeUnitLabel(insUnits);
+}
+
+const char* VolumeUnitLabel(int insUnits) { return insUnits == 6 || insUnits == 4 ? "m3" : "yd3"; }
+
+const char* AreaUnitLabel(int insUnits) {
+  return insUnits == 6 ? "m2" : insUnits == 4 ? "mm2" : insUnits == 1 ? "in2" : "ft2";
+}
+
 namespace anglefmt_detail {
 
 double Normalize360(double degrees) {
@@ -60,7 +101,7 @@ double Normalize360(double degrees) {
 
 std::string FormatDms(double degrees, int secDecimals, bool wrap360) {
   secDecimals = std::clamp(secDecimals, 0, 6);
-  degrees = Normalize360(degrees);
+  if (wrap360) degrees = Normalize360(degrees);
   // Whole units of the last shown place, so seconds carry into minutes and degrees and never print as 60.
   const double perSecond = std::pow(10.0, secDecimals);
   double units = std::floor(DisplayRounded(degrees * 3600.0 * perSecond, 0) + 0.5);
@@ -111,7 +152,11 @@ std::string FormatBearing(double canonicalCwNorthDeg, const AngleDisplaySettings
 std::string FormatSweptAngle(double angleDeg, const AngleDisplaySettings& settings) {
   double angle = std::fabs(angleDeg);
   angle = std::fmod(angle, 360.0);
-  if (angle > 180.0) angle = 360.0 - angle;
+  return FormatCurveAngle(angle > 180.0 ? 360.0 - angle : angle, settings);
+}
+
+std::string FormatCurveAngle(double angleDeg, const AngleDisplaySettings& settings) {
+  const double angle = std::fabs(angleDeg);
   if (settings.type == AngleDisplayType::DecimalDegrees)
     return anglefmt_detail::FormatDecimalDeg(angle, settings.precision);
   return anglefmt_detail::FormatDms(angle, settings.precision, false);

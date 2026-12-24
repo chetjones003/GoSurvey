@@ -123,7 +123,7 @@ std::vector<DesignFinding> CheckDesign(const Alignment& a, const AlignmentCheckS
         const double maximum = RoundTo(set.maxSuperelevation, 4);
         if (required > maximum + 1e-9) {
           std::array<char, 160> text{};
-          std::snprintf(text.data(), text.size(),
+          PrintRounded(text.data(), text.size(),
                         "Required superelevation %.4f exceeds the maximum of %.4f at design speed %g mph with side friction %.4f.",
                         required, maximum, speed, set.sideFriction);
           out.push_back({number, text.data()});
@@ -157,7 +157,7 @@ std::vector<DesignFinding> CheckDesign(const Alignment& a, const AlignmentCheckS
         const double degrees = turn * 180.0 / kPi;
         if (degrees > set.maxTangentDeflection + 1e-9) {
           std::array<char, 96> text{};
-          std::snprintf(text.data(), text.size(), "Tangent intersection deflection %.4f%s exceeds the maximum of %.4f%s.",
+          PrintRounded(text.data(), text.size(), "Tangent intersection deflection %.4f%s exceeds the maximum of %.4f%s.",
                         degrees, "\xC2\xB0", set.maxTangentDeflection, "\xC2\xB0");
           out.push_back({number, text.data()});
         }
@@ -197,7 +197,7 @@ std::string CriteriaRequirementText(const Alignment& a, const AlignmentCheckSet&
     // REQ-522: the same two limits CheckDesign applies to a curve.
     if (set.maxSuperelevation > 0.0 && DesignSpeedOverEntity(a, i) > 0.0) {
       std::array<char, 32> rate{};
-      std::snprintf(rate.data(), rate.size(), "%.4f", set.maxSuperelevation);
+      PrintRounded(rate.data(), rate.size(), "%.4f", set.maxSuperelevation);
       text += (text.empty() ? "" : ", ") + std::string("e \xE2\x89\xA4 ") + rate.data();
     }
     if (set.minSightDistance > 0.0 && set.sightClearance > 0.0) {

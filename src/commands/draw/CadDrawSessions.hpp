@@ -299,7 +299,6 @@ class DimSession final : public CommandSession {
   double e2x = 0.0, e2y = 0.0;
   bool linearDraftVertical = false;
   bool linearOrientUserLock = false;
-  double lockCursorWx = 0.0, lockCursorWy = 0.0;
   /// DIMLINEAR Rotated (AutoCAD's R option): a fixed angle for the dimension line, in radians.
   bool linearRotated = false;
   double linearRotationRad = 0.0;
@@ -315,7 +314,6 @@ class DimSession final : public CommandSession {
     e1x = e1y = e2x = e2y = 0.0;
     linearDraftVertical = false;
     linearOrientUserLock = false;
-    lockCursorWx = lockCursorWy = 0.0;
     linearRotated = false;
     linearRotationRad = 0.0;
     awaitingRotationAngle = false;

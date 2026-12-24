@@ -1,4 +1,5 @@
 #include "EditorPointTableDialog.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
 #include "StyleEditors.hpp"
@@ -262,9 +263,9 @@ void ShowAddPointTableDialog(QWidget* parent, EditorViewport& viewport, AppComma
     use->setData(Qt::UserRole, p.id);
     list->setItem(r, 0, use);
     list->setItem(r, 1, new QTableWidgetItem(QString::number(p.id)));
-    list->setItem(r, 2, new QTableWidgetItem(QString::number(p.northing + state.drawing.worldDocumentOriginY, 'f', state.displayLinearPrecision)));
-    list->setItem(r, 3, new QTableWidgetItem(QString::number(p.easting + state.drawing.worldDocumentOriginX, 'f', state.displayLinearPrecision)));
-    list->setItem(r, 4, new QTableWidgetItem(QString::number(p.elevation, 'f', state.displayLinearPrecision)));
+    list->setItem(r, 2, new QTableWidgetItem(QString::fromStdString(FormatLinear(p.northing + state.drawing.worldDocumentOriginY, state.displayLinearPrecision))));
+    list->setItem(r, 3, new QTableWidgetItem(QString::fromStdString(FormatLinear(p.easting + state.drawing.worldDocumentOriginX, state.displayLinearPrecision))));
+    list->setItem(r, 4, new QTableWidgetItem(QString::fromStdString(FormatLinear(p.elevation, state.displayLinearPrecision))));
     list->setItem(r, 5, new QTableWidgetItem(FromUtf8(p.description)));
   }
   selectionLayout->addWidget(list, 1);

@@ -434,9 +434,9 @@ bool PlaceInsertImpl(AppCommandState& st, std::string_view name, CadBlockXform x
       st.drawing.cadBlockRefAttrs.pop_back();
     }
   }
-  if (!def.content.cadSolids.empty() && !CadBlockXformScaleIsUniform(r.xf))
-    log.push_back("INSERT — \"" + def.name +
-                  "\" carries a 3D solid; non-uniform scale is not supported for solid blocks.");
+  if (const int hidden = CadBlockHiddenSolids(st.drawing.blockDefs, r); hidden > 0)
+    log.push_back("INSERT — " + std::to_string(hidden) + (hidden == 1 ? " 3D solid" : " 3D solids") + " in \"" + def.name +
+                  "\" cannot be shown: non-uniform scale is not supported for solid blocks. Use one positive scale.");
   NoteRecent(st, r.defName);
   EnsureEntityIds(st);
   BumpCadGpuCache(st);

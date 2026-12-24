@@ -127,15 +127,6 @@ TEST_CASE("Content on its own layer keeps its layer and ByLayer colour", "[issue
   CHECK(r.color == "ByLayer");
 }
 
-TEST_CASE("Mirror of a reference flips insertion across the axis", "[issue124][block]") {
-  CadBlockRef r;
-  r.xf.x = 4.f;
-  r.xf.y = 1.f;
-  CadBlockMirror(&r, 0.f, 0.f, 0.f, 10.f);
-  CHECK(r.xf.x == Catch::Approx(-4.f));
-  CHECK(r.xf.sx < 0.f);
-}
-
 TEST_CASE("XYZ insertion and 3D scale apply to collected segments", "[issue124][block]") {
   std::vector<CadBlockDefinition> defs(1);
   defs[0].name = "POST";

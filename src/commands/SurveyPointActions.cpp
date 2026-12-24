@@ -260,8 +260,10 @@ bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, d
     // (REQ-066). They diverge only when the description is later edited.
     p.rawDescription = opts.defaultDescription;
     st.drawing.surveyPoints.push_back(std::move(p));
-    log.push_back("Survey point " + std::to_string(id) + " — E " + std::to_string(easting) + " N " +
-                  std::to_string(northing) + " Z " + std::to_string(elevation));
+    log.push_back("Survey point " + std::to_string(id) + " — E " +
+                  FormatLinear(easting + st.drawing.worldDocumentOriginX, st.surveyPointDisplayPrecision) + " N " +
+                  FormatLinear(northing + st.drawing.worldDocumentOriginY, st.surveyPointDisplayPrecision) + " Z " +
+                  FormatLinear(elevation, st.surveyPointDisplayPrecision));
     advanceSequential(id);
     EnsureSurveyPointLabelMtext(st, st.drawing.surveyPoints.size() - 1, &log);
   };

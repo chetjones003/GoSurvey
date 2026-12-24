@@ -10,6 +10,7 @@
 #include "CadCommands.hpp"
 #include "CadCommandsInternal.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
 #include <algorithm>
@@ -293,7 +294,7 @@ std::string DescribeUcs(const ucs::Ucs& u) {
   // Rounding noise below what is printed would show as "-0.0000".
   const auto shown = [](double v) { return std::fabs(v) < 0.00005 ? 0.0 : v; };
   char buf[224];
-  std::snprintf(buf, sizeof(buf), "origin (%.4f, %.4f, %.4f), X axis (%.4f, %.4f, %.4f)", shown(u.origin.x),
+  PrintRounded(buf, sizeof(buf), "origin (%.4f, %.4f, %.4f), X axis (%.4f, %.4f, %.4f)", shown(u.origin.x),
                 shown(u.origin.y), shown(u.origin.z), shown(u.xAxis.x), shown(u.xAxis.y), shown(u.xAxis.z));
   return buf;
 }
@@ -502,7 +503,7 @@ static bool UcsFromObjectPick(const AppCommandState& st, const ray3d::Vec3& pick
       const ray3d::Vec3 c = storageToWorld(e.cx, e.cy, e.z);
       // The ellipse's own major axis beats the pick direction here: it is an intrinsic property of
       // the entity, so the resulting frame does not depend on where the user happened to click.
-      if (!UcsAlignedToDirection(c, ray3d::Vec3{static_cast<double>(e.majVx), static_cast<double>(e.majVy), 0.0},
+      if (!UcsAlignedToDirection(c, ucs::UcsVectorToWorld(CurvePlane(e), {e.majVx, e.majVy, 0.0}),
                                  out)) {
         log.push_back("UCS Object - that ellipse has no major axis to align to.");
         return false;
@@ -682,7 +683,7 @@ static void CommitUcsRotationFromTwoPoints(AppCommandState& st, const ray3d::Vec
     return;
   }
   char buf[96];
-  std::snprintf(buf, sizeof(buf), "UCS - angle from the two points: %.4f degrees.", deg);
+  PrintRounded(buf, sizeof(buf), "UCS - angle from the two points: %.4f degrees.", deg);
   log.push_back(buf);
   ApplyUcsRotation(st, deg, log);
 }

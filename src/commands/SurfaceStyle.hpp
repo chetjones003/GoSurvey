@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -131,7 +132,7 @@ inline int CountSurfacesResolvingTo(const std::vector<CadSurface>& surfaces,
 /// follows it print the same number the same way.
 inline std::string FormatFt(double v) {
   char buf[64];
-  std::snprintf(buf, sizeof(buf), "%.4f", v);
+  PrintRounded(buf, sizeof(buf), "%.4f", v);
   std::string s(buf);
   while (!s.empty() && s.back() == '0') s.pop_back();
   if (!s.empty() && s.back() == '.') s.pop_back();

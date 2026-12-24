@@ -192,7 +192,8 @@
     double a  = 1.0, b  = 0.0;   ///< X' = a*x - b*y + tx
     double tx = 0.0, ty = 0.0;
     double scale = 1.0;
-    double rotationCwNorthDeg = 0.0;
+    double worldTx = 0.0, worldTy = 0.0;  ///< The same shift stated between typed coordinates, for display.
+    double rotationCwNorthDeg = 0.0;  ///< How far the fit turns the drawing, clockwise, 0 to 360.
     std::vector<double> pairResiduals; ///< per-pair distance residual (destination units)
     double rms = 0.0;
     int   nPairs = 0;

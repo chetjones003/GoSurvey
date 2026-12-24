@@ -83,8 +83,8 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
 /// (merged into one), duplicate circles/arcs, and arcs whose circle matches an existing full circle.
 /// Operates on the entire drawing immediately; no selection required.
 void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log);
-/// TRIM — pick cutting edges, Enter, trim clicks; or \p L then two points: draws the segment to trim (nearest edge),
-/// trims once at nearest crossing (fence disambiguates), then TRIM ends.
+/// TRIM — pick cutting edges, Enter, trim clicks; or \p L then two points: a line drawn along the piece to remove,
+/// then TRIM ends.
 bool SubmitTrimViewportPick(AppCommandState& st, double wx, double wy, double tolWorld, std::vector<std::string>& log,
                             const ray3d::Ray* pickRay = nullptr, bool extend = false);
 /// What a click (or an open fence) in TRIM would remove at (x, y), as line segments.
@@ -92,16 +92,9 @@ void CadTrimAppendQuickPreview(const AppCommandState& st, double x, double y, co
                                std::vector<float>* out);
 /// EXTEND the object at (wx, wy) to the nearest visible object, at the end nearest the pick.
 void CadExtendEntityAt(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
-/// Preview for TRIM \p L rubber phase; pass the drawn segment midpoint as \p pickPreview (same side rule as commit).
-void CadTrimAppendCutLineRemovedPreview(const AppCommandState& st, double fenceP1x, double fenceP1y, double fenceP2x,
-                                        double fenceP2y, double pickPreviewX, double pickPreviewY,
-                                        std::vector<float>* previewLinesOut);
-/// issue #399 increment 4: the orbited-view / non-world-UCS counterpart. Given the drawn trim
-/// segment in true 3D (\p f0 -> \p f1, real elevations), appends the portion the commit would remove
-/// as one XYZ line segment — resolved by the same 3D solve the commit uses (\ref Try3DDrawnLineTrim),
-/// so the dashed hint lands on the geometry, not the datum. No-op when there is no trim to make.
-void CadTrimAppendCutLineRemovedPreview3D(const AppCommandState& st, const ray3d::Vec3& f0, const ray3d::Vec3& f1,
-                                          std::vector<float>* previewLinesOut);
+/// What TRIM's drawn line from \p from to \p to would remove, as line segments; both ends alike for a hover.
+void CadTrimAppendDrawnPreview(const AppCommandState& st, const ray3d::Vec3& from, const ray3d::Vec3& to, bool inPlan,
+                               std::vector<float>* out);
 
 /// World pick tolerance for OFFSET entity selection (geometry scale + screen aperture).
 [[nodiscard]] double CadOffsetEntityPickTolWorld(const AppCommandState& st);

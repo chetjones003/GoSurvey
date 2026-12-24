@@ -32,7 +32,7 @@ constexpr RuleUnit kFeet{0.005, 0.1};
 constexpr RuleUnit kPercent{0.005, 1.0};
 constexpr RuleUnit kDegrees{0.05, 10.0};
 constexpr RuleUnit kWaterDepth{0.0, 0.1};  ///< standing water: any depth past the ponding minimum breaks it
-constexpr double kCrossReachFt = 1.0;  ///< Cross slope: sampled this far either side of the line
+constexpr double kCrossReachFt = 1.0;  ///< Cross slope: measured this far out on each side of the line
 constexpr double kDefaultValleyPct = 0.5;  ///< Valley: the least fall when the rule gives none, and Drainage's default
 constexpr size_t kFlowSamples = 256;  ///< Flow: at most this many triangles traced, evenly spread, per trial
 constexpr double kFlatGradient = 1e-4;  ///< Fall: a plane flatter than this (0.01%) falls no way at all
@@ -271,10 +271,14 @@ std::vector<double> MemberVertices(const MoveTrial& trial, const std::vector<siz
 /// The line a Grade or Cross rule measures, where the trial put it: a re-run daylight line has moved in plan.
 std::vector<double> LineInTrial(const GradingOptimizationPlan& plan, const MoveTrial& trial,
                                 const GradingResolvedRule& rule) {
+  std::vector<double> line = rule.lineXyz;
   for (size_t g = 0; g < plan.graded.size(); ++g)
-    if (plan.graded[g].daylightId == rule.lineId && g < trial.daylights.size() && !trial.daylights[g].empty())
-      return trial.daylights[g];
-  return rule.lineXyz;
+    if (plan.graded[g].daylightId == rule.lineId && g < trial.daylights.size() && !trial.daylights[g].empty()) {
+      line = trial.daylights[g];
+      break;
+    }
+  if (rule.lineClosed && line.size() >= 9) line.insert(line.end(), {line[0], line[1], line[2]});
+  return line;
 }
 
 /// Whether unit \p u may tilt at all, once its locks and rims have pinned it.
@@ -437,6 +441,8 @@ void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
         r.stale = "its feature line is gone";
       } else {
         const auto& off = st.drawing.featureLineOffsets;
+        const size_t li = static_cast<size_t>(ix);
+        r.lineClosed = li < st.drawing.featureLineClosed.size() && st.drawing.featureLineClosed[li] != 0;
         r.lineXyz.assign(st.drawing.featureLineVerts.begin() + off[static_cast<size_t>(ix)] * 3,
                          st.drawing.featureLineVerts.begin() + off[static_cast<size_t>(ix) + 1] * 3);
       }

@@ -337,59 +337,9 @@ void appendBreakRemovedSpan(std::vector<float>* out, const AppCommandState& cmd,
     return;
   }
   case SelectedEntity::Type::Polyline: {
-    const int pi = e.index;
-    if (pi < 0 || static_cast<size_t>(pi + 1) >= cmd.drawing.userPolylineOffsets.size())
-      return;
-    const int v0 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi + 1)];
-    const int n = v1 - v0;
-    if (n < 2 || static_cast<size_t>(v1 - 1) * 3 + 1 >= cmd.drawing.userPolylineVerts.size())
-      return;
-    auto vx = [&](int i) { return cmd.drawing.vertex(static_cast<size_t>(v0 + i)).x; };
-    auto vy = [&](int i) { return cmd.drawing.vertex(static_cast<size_t>(v0 + i)).y; };
-    const bool closed = static_cast<size_t>(pi) < cmd.drawing.userPolylineClosed.size() &&
-                        cmd.drawing.userPolylineClosed[static_cast<size_t>(pi)] != 0u;
-    constexpr double kZ = 0.0;  // ReplacePolylineVerts writes z 0; the preview matches it
-
-    std::vector<std::pair<double, double>> span;
-    if (!closed) {
-      const bool p1First = p1.param <= p2.param;
-      const BreakPoint& nearBp = p1First ? p1 : p2;
-      const BreakPoint& farBp = p1First ? p2 : p1;
-      span.push_back({nearBp.x, nearBp.y});
-      for (int i = nearBp.segIndex + 1; i <= farBp.segIndex && i < n; ++i)
-        span.push_back({vx(i), vy(i)});
-      span.push_back({farBp.x, farBp.y});
-    } else {
-      // Ring parameters, exactly as ApplyBreakToClosedPolyline builds them.
-      std::vector<double> vparam(static_cast<size_t>(n));
-      double ringLen = 0.0;
-      for (int i = 0; i < n; ++i) {
-        vparam[static_cast<size_t>(i)] = ringLen;
-        const int j = (i + 1) % n;
-        ringLen += std::hypot(vx(j) - vx(i), vy(j) - vy(i));
-      }
-      if (ringLen < 1e-9)
-        return;
-      // Forward FROM p1 — the complement of the span the commit keeps.
-      auto rot = [&](double param) {
-        double d = std::fmod(param - p1.param, ringLen);
-        if (d < 0.0)
-          d += ringLen;
-        return d;
-      };
-      const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4;
-      const double p2Rot = samePoint ? 0.0 : rot(p2.param);
-      span.push_back({p1.x, p1.y});
-      for (int i = 0; i < n; ++i) {
-        const double r = rot(vparam[static_cast<size_t>(i)]);
-        if (r > 1e-6 && r < p2Rot - 1e-6)
-          span.push_back({vx(i), vy(i)});
-      }
-      span.push_back({p2.x, p2.y});
-    }
+    const std::vector<ray3d::Vec3> span = BreakRemovedPolylinePath(cmd, e.index, p1, p2);
     for (size_t i = 0; i + 1 < span.size(); ++i)
-      appendPreviewSegment(out, span[i].first, span[i].second, span[i + 1].first, span[i + 1].second, kZ);
+      appendPreviewSegment(out, span[i].x, span[i].y, span[i + 1].x, span[i + 1].y, span[i].z);
     return;
   }
   default:

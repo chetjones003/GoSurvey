@@ -531,6 +531,7 @@ double Run826Leg(double distM, double vertAngleDeg, bool isZenith, bool useSlope
     td.hasStartBearing = true;
     td.applyCurvRefCorr = applyCorr;
     td.refractionCoeff = k;
+    td.metersPerUnit = 1.0;  // these cases are in metres
     TraverseLeg leg;
     leg.stationId = 2;
     leg.hasHorizAngle = true;

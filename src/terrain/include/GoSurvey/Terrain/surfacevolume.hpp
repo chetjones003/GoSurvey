@@ -7,15 +7,13 @@
 /// with no window and no GPU, beside `contourgen`/`tinbuild`/`surfaceanalysis` and for the same
 /// reason (ADR-028 (c)).
 ///
-/// **The algorithm is regular-grid sampling over the two surfaces' common footprint, not an exact
-/// TIN-TIN boolean overlay** (ASSUMPTION-1, TASK-095 §5). REQ-073 specifies no algorithm, and its own
-/// acceptance text — "within a stated tolerance" — anticipates a numerical method. Each surface is
-/// queried through its OWN \ref TinSpatialIndex rather than a full linear scan per sample, because a
-/// live recompute over two REQ-100-density surfaces (~200,000 triangles each) cannot afford
-/// `TinElevationAt`'s O(triangles) scan once per sample point.
+/// **The volume is exact** (issue #1908): each triangle of one surface is cut against the triangles of the other it
+/// overlaps. Over one such piece both surfaces are flat planes, so the volume between them is the prism formula an
+/// engineer uses by hand: plan area times the average height difference.
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <GoSurvey/Geometry/TriangleGridIndex.hpp>
 #include <utility>
 #include <vector>
@@ -55,36 +53,42 @@ struct SurfaceVolumeResult {
   double commonAreaFt2 = 0.0;
   double cutAreaFt2 = 0.0;   ///< Plan area where Base sits above Comparison (REQ-146).
   double fillAreaFt2 = 0.0;  ///< Plan area where Comparison sits above Base (REQ-146).
-  /// False when the two surfaces have no common footprint at all — sampling is not attempted, and
+  /// False when the two surfaces have no common footprint at all;
   /// every other field is 0, rather than a number derived from no common area (REQ-073).
   bool overlapped = false;
 };
 
-/// Computes \ref SurfaceVolumeResult for a Base/Comparison pair by regular-grid sampling over their
-/// common footprint (ASSUMPTION-1/2, TASK-095). Each cell queries BOTH surfaces at its four corners
-/// through \ref TinSpatialIndex. Same-sign cells integrate as a prism; mixed-sign cells split on the
-/// ΔZ = 0 contour so cut and fill are accumulated separately (REQ-147). A cell whose corners are not
-/// all covered falls back to a centre sample. A point covered by only one surface, or neither,
-/// contributes to neither the volume nor the reported common area.
-///
-/// A fast bounding-box-disjoint check runs first — two surfaces whose 2D extents do not even overlap
-/// cost nothing beyond that check, with no spatial index built and no sample taken.
+/// A corner of one overlap piece: plan position and each surface's elevation there.
+struct SurfaceOverlapPoint {
+  double x = 0.0, y = 0.0, zBase = 0.0, zComparison = 0.0;
+};
+
+/// Calls \p visit with each convex, counter-clockwise piece of plan where one Base triangle lies over one Comparison
+/// triangle (and inside \p clipRingXy when it has 3 or more corners). Both surfaces are planes over a piece.
+void ForEachSurfaceOverlap(const std::vector<double>& baseVertsXyz, const std::vector<std::uint32_t>& baseIndices,
+                           const std::vector<double>& compVertsXyz, const std::vector<std::uint32_t>& compIndices,
+                           const std::vector<std::pair<double, double>>* clipRingXy,
+                           const std::function<void(const std::vector<SurfaceOverlapPoint>&)>& visit);
+
+/// Computes \ref SurfaceVolumeResult for a Base/Comparison pair by the prism formula over every piece of
+/// \ref ForEachSurfaceOverlap. A piece where the surfaces cross is split on the ΔZ = 0 line, so cut and fill are
+/// accumulated separately (REQ-147). Ground covered by only one surface, or neither, counts toward nothing.
 ///
 /// \param outCutTrianglesXyz  when non-null, APPENDED to (not cleared first — the caller's choice,
-///        matching `AppendTriangleEdges`'s convention) with two triangles (nine floats each,
-///        `GL_TRIANGLES` layout, `x0,y0,z0,x1,y1,z1,x2,y2,z2`) per sample cell where Base sits above
+///        matching `AppendTriangleEdges`'s convention) with triangles (nine floats each,
+///        `GL_TRIANGLES` layout, `x0,y0,z0,x1,y1,z1,x2,y2,z2`) covering the ground where Base sits above
 ///        Comparison — REQ-073's cut/fill MAP, drawn at the Base surface's own elevation so it reads
 ///        as draped on the existing ground. Nothing is written, and no extra work done, when null —
 ///        a caller that does not want the map pays nothing for it.
-/// \param outFillTrianglesXyz same, for cells where Comparison sits above Base.
+/// \param outFillTrianglesXyz same, for ground where Comparison sits above Base.
 ///
-/// Both outputs, when requested, contain geometry ONLY for cells covered by BOTH surfaces — "the
+/// Both outputs, when requested, contain geometry ONLY for ground covered by BOTH surfaces — "the
 /// cut/fill map... shows nothing outside the common area" (REQ-073) is then a property of what is
 /// generated, not of what the renderer remembers to clip.
-/// \param clipRingXy  when non-null and at least 3 vertices, sample cells whose **centres** fall
-///        outside this closed plan ring contribute neither volume nor common area (REQ-131). Coordinates
+/// \param clipRingXy  when non-null and at least 3 vertices, ground outside this closed
+///        plan ring contributes neither volume nor common area (REQ-131). Coordinates
 ///        must match \p baseVertsXyz / \p compVertsXyz (TIN local XY). Null or a short ring is "no clip"
-///        — today's full-overlap behaviour.
+///        — the full overlap.
 [[nodiscard]] SurfaceVolumeResult ComputeSurfaceVolume(const std::vector<double>& baseVertsXyz,
                                                        const std::vector<std::uint32_t>& baseIndices,
                                                        const std::vector<double>& compVertsXyz,

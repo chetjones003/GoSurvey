@@ -10,6 +10,7 @@
 // Nothing here knows about a document: these are lists of what the product offers, and every
 // consumer maps them onto its own storage field.
 
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Document/Appearance.hpp>
 
 #include <cmath>
@@ -67,7 +68,7 @@ inline void SnprintLineweightPresetLabel(char* buf, size_t cap, float mm, bool l
       std::snprintf(buf, cap, "By Layer");
     return;
   }
-  std::snprintf(buf, cap, "%.2f mm", static_cast<double>(mm));
+  PrintRounded(buf, cap, "%.2f mm", static_cast<double>(mm));
 }
 
 /// Index into \ref kUiLineweightMmPresets nearest to \p mm, or 0 for the ByLayer sentinel.

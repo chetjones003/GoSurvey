@@ -25,6 +25,9 @@ CMD TEXT
 PICK 120 120 SUBTRACT
 CMD 1e+38
 CMD -0,inf
+# Not an angle, so it is asked for again.
+EXPECT LOG "could not parse angle"
+CMD 0
 CMD -inf,-0
 
 # Nothing was stored. The refusal is the correct outcome and REQ-201 requires it

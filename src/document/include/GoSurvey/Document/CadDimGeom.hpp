@@ -158,11 +158,26 @@ inline bool CadDimAngularComputeFrame(const CadAnnotation& a, double* a1Out, dou
     bx = -bx;
     by = -by;
   }
+  // The outside of the rays goes the other way round (issue #1908).
+  constexpr double kTwoPi = 6.28318530717958647692;
+  const double outside = a.dimAngReflex ? -1.0 : 1.0;
   *a1Out = a1;
   *a2Out = a2;
-  *sweepOut = sweep;
-  *bisx = bx;
-  *bisy = by;
-  *thetaInterior = theta;
+  *sweepOut = a.dimAngReflex ? sweep - std::copysign(kTwoPi, sweep) : sweep;
+  *bisx = outside * bx;
+  *bisy = outside * by;
+  *thetaInterior = a.dimAngReflex ? kTwoPi - theta : theta;
   return theta > 1.e-7;
+}
+
+/// Makes an angular dimension measure the side of its rays that (\p x, \p y) is on, as the point AutoCAD's arc passes
+/// through does. Nothing changes when the rays make no angle.
+inline void CadDimAngularMeasureSideOf(CadAnnotation* a, double x, double y) {
+  a->dimAngReflex = false;
+  double a1 = 0.0, a2 = 0.0, sweep = 0.0, bx = 0.0, by = 0.0, theta = 0.0;
+  if (!CadDimAngularComputeFrame(*a, &a1, &a2, &sweep, &bx, &by, &theta))
+    return;
+  const double px = x - a->dimAngVertexX, py = y - a->dimAngVertexY;
+  if (std::hypot(px, py) > 1.e-8)
+    a->dimAngReflex = std::fabs(CadAngNormalizeMinusPiToPi(std::atan2(py, px) - std::atan2(by, bx))) > 0.5 * theta + 1.e-9;
 }

@@ -5,6 +5,8 @@
 #include "ProjectFiles.hpp"
 #include "QtTheme.hpp"
 #include "GoSurvey/Survey/TraverseReport.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
+#include <GoSurvey/Core/Units.hpp>
 #include <QAction>
 #include <QColor>
 #include <QFile>
@@ -140,9 +142,15 @@ int DirectiveEditDistance(const QString& left, const QString& right) {
   return previous[b.size()];
 }
 
+// The traverse is in the drawing's unit; 0 when the drawing's unit has no fixed length here.
+double MetersPerTraverseUnit(const AppCommandState& state) {
+  return GoSurvey::Core::MetersPerInsUnit(state.drawing.drawingInsUnits,
+      state.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey);
+}
+
 QString AddDirectiveSuggestion(const QString& error) {
   static const QStringList commands = {"IMPORT", "STATION", "BEARING", "ENDPOINT", "LOOP", "SCALE", "ERRORS",
-      "STN", "HANG", "HDIST", "SDIST", "VANG", "DESC", "PRISM", "POLE", "TSERR", "CTRL",
+      "STN", "HANG", "HDIST", "SDIST", "VANG", "DESC", "HEIGHTS", "PRISM", "POLE", "TSERR", "CTRL",
       "ANGLE", "DIST", "AZIMUTH", "EDIF", "ZENITH", "DIR"};
   static const QRegularExpression unknown(R"(unknown directive\s+[\"']([^\"']+)[\"'])",
                                            QRegularExpression::CaseInsensitiveOption);
@@ -768,15 +776,15 @@ void AdjustmentWindow::RefreshFilesAndSummary() {
   const int stations = static_cast<int>(ids.size());
   QStringList lines{QString("Stations: %1").arg(stations)};
   if (data.closureValid) {
-    lines << QString("Misclosure: %1").arg(data.closureLinear, 0, 'f', 4);
-    lines << (data.closureLinear > 1e-6 ? QString("Precision: 1:%1").arg(data.closurePrecision, 0, 'f', 0)
+    lines << QString("Misclosure: %1").arg(QString::fromStdString(FormatLinear(data.closureLinear, 4)));
+    lines << (data.closureLinear > 1e-6 ? QString("Precision: 1:%1").arg(QString::fromStdString(FormatLinear(data.closurePrecision, 0)))
                                         : QString("Precision: perfect"));
   } else {
     lines << "No closure (open traverse or not computed).";
   }
   const auto& result = m_State.traverseLsaResult;
   if (m_State.traverseLsaComputed && result.ok) {
-    lines << QString("Std dev of unit weight: %1").arg(result.refStdDev, 0, 'f', 4);
+    lines << QString("Std dev of unit weight: %1").arg(QString::fromStdString(FormatLinear(result.refStdDev, 4)));
     lines << QString("Redundancy: %1").arg(result.redundancy);
   } else if (m_State.traverseLsaComputed) {
     lines << "LSA: " + QString::fromUtf8(result.message.c_str());
@@ -912,6 +920,7 @@ void AdjustmentWindow::WriteScaleDirective() {
 void AdjustmentWindow::ApplyOptionsToData() {
   m_Data.applyCurvRefCorr = m_CurvRefr->isChecked();
   m_Data.refractionCoeff = m_RefractionK->value();
+  if (const double metersPerUnit = MetersPerTraverseUnit(m_State); metersPerUnit > 0.0) m_Data.metersPerUnit = metersPerUnit;
 }
 
 // Refreshes everything the bar shows that depends on the drawing or on the other fields. A factor
@@ -936,7 +945,7 @@ void AdjustmentWindow::RefreshOptionsBar() {
       m_ScaleKind->currentIndex() == 1 ? TraverseData::ScaleFactorKind::GridOnly : TraverseData::ScaleFactorKind::Combined, &factor);
   if (reason.empty()) {
     m_ScaleReadout->setStyleSheet({});
-    m_ScaleReadout->setText(QString("k = %1").arg(factor, 0, 'f', 6));
+    m_ScaleReadout->setText(QString("k = %1").arg(QString::fromStdString(FormatLinear(factor, 6))));
   } else {
     m_ScaleReadout->setStyleSheet("color:" + QString(QtAccentFor(!qApp->property("cadLightTheme").toBool()).warn) + ";");
     m_ScaleReadout->setText("(" + QString::fromUtf8(reason.c_str()) + ")");
@@ -1027,6 +1036,17 @@ bool AdjustmentWindow::LoadFile(const QString& path, QString& reason) {
     else error = file.errorString().toUtf8().toStdString();
   }
   if (!ok) { reason = QString::fromUtf8(error.c_str()); return false; }
+  // A job saved in another drawing's unit comes in as this drawing's, the same lengths on the ground.
+  if (suffix == "gstrav" && data.unitKnown) {
+    const double factor = TraverseConvertImportedUnits(data, MetersPerTraverseUnit(m_State));
+    for (double* length : {&weights.sigmaDistConstFt, &weights.sigmaVertConstFt, &weights.sigmaLevelFt, &weights.centeringInstrumentFt,
+                           &weights.centeringTargetFt, &weights.centeringVerticalFt})
+      *length *= factor;
+    if (factor != 1.0)
+      m_Log.push_back("TRAVERSE — the job was saved in another unit; its lengths were converted to this drawing's (1 unit = " +
+                      FormatLinear(factor, 6) + " here).");
+  }
+  data.unitKnown = true;
   m_Data = data; m_Weights = weights;
   m_SyncingOptions = true;
   m_CurvRefr->setChecked(data.applyCurvRefCorr);
@@ -1078,6 +1098,11 @@ int AdjustmentWindow::ImportFiles(const QStringList& paths, QStringList& failure
       continue;
     }
 
+    const double drawingUnit = MetersPerTraverseUnit(m_State);
+    TraverseConvertImportedUnits(imported, drawingUnit);
+    if (!(drawingUnit > 0.0))
+      m_Log.push_back("TRAVERSE — this drawing has no unit, so the traverse's lengths are in feet. Set one with UNITS before "
+                      "importing to get them in that unit.");
     const std::size_t importedLegs = imported.legs.size();
     TraverseAppendImported(m_Data, std::move(imported));
     m_Data.importedFiles.push_back(utf8.toStdString());
@@ -1185,9 +1210,9 @@ void AdjustmentWindow::PresentResult() {
   m_Coordinates->setRowCount(static_cast<int>(result.stationIds.size()));
   for (int row = 0; row < static_cast<int>(result.stationIds.size()); ++row) {
     const QStringList cells = {QString::number(result.stationIds[row]),
-        QString::number(result.adjEasting[row], 'f', 6), QString::number(result.adjNorthing[row], 'f', 6),
+        QString::fromStdString(FormatLinear(result.adjEasting[row], 6)), QString::fromStdString(FormatLinear(result.adjNorthing[row], 6)),
         TraverseAdjustmentHasElevations(result) && row < static_cast<int>(result.adjElevation.size()) ?
-          QString::number(result.adjElevation[row], 'f', 6) : "--"};
+          QString::fromStdString(FormatLinear(result.adjElevation[row], 6)) : "--"};
     for (int col = 0; col < cells.size(); ++col) m_Coordinates->setItem(row, col, new QTableWidgetItem(cells[col]));
   }
   m_Residuals->setRowCount(static_cast<int>(result.measResiduals.size()));

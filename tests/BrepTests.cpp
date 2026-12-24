@@ -1022,25 +1022,22 @@ TEST_CASE("Isolines make a curved face read as curved", "[brep][req313]") {
 
 namespace {
 
-/// A height field over `n` x `n` cells of 1 unit, with every cell included and the ground given by
-/// `f(x, y)`.
+/// Ground over `n` x `n` cells of 1 unit, two triangles each, with its height given by `f(x, y)`. Cells where
+/// `within(column)` is false are left out.
 template <class F>
-brep::HeightField FieldOf(int n, double flatZ, bool flatIsBottom, F f) {
+brep::HeightField FieldOf(int n, double flatZ, bool flatIsBottom, F f, bool (*within)(int) = nullptr) {
   brep::HeightField hf;
-  hf.originX = 0.0;
-  hf.originY = 0.0;
-  hf.cellW = 1.0;
-  hf.cellH = 1.0;
-  hf.cols = n;
-  hf.rows = n;
   hf.flatZ = flatZ;
   hf.flatIsBottom = flatIsBottom;
-  hf.nodeZ.resize(static_cast<size_t>(n + 1) * static_cast<size_t>(n + 1));
   for (int j = 0; j <= n; ++j)
     for (int i = 0; i <= n; ++i)
-      hf.nodeZ[static_cast<size_t>(j) * static_cast<size_t>(n + 1) + static_cast<size_t>(i)] =
-          f(static_cast<double>(i), static_cast<double>(j));
-  hf.cellIn.assign(static_cast<size_t>(n) * static_cast<size_t>(n), 1);
+      hf.nodes.push_back({static_cast<double>(i), static_cast<double>(j), f(static_cast<double>(i), static_cast<double>(j))});
+  for (int j = 0; j < n; ++j)
+    for (int i = 0; i < n; ++i) {
+      if (within && !within(i)) continue;
+      const auto a = static_cast<std::uint32_t>(j * (n + 1) + i), d = a + static_cast<std::uint32_t>(n) + 1;
+      hf.triangles.insert(hf.triangles.end(), {a, a + 1, d + 1, a, d + 1, d});
+    }
   return hf;
 }
 
@@ -1093,11 +1090,7 @@ TEST_CASE("Only the marked cells are built, walls and all", "[brep][issue150][pa
   // Half the footprint, so the volume halves and the solid still closes — the walls appear along the
   // new inside edge, which is what makes an L-shaped or clipped pad possible at all.
   Problem why = Problem::Ok;
-  brep::HeightField hf = FieldOf(8, 0.0, true, [](double, double) { return 10.0; });
-  for (int cj = 0; cj < hf.rows; ++cj)
-    for (int ci = 0; ci < hf.cols; ++ci)
-      if (ci >= 4)
-        hf.cellIn[static_cast<size_t>(cj) * static_cast<size_t>(hf.cols) + static_cast<size_t>(ci)] = 0;
+  const brep::HeightField hf = FieldOf(8, 0.0, true, [](double, double) { return 10.0; }, [](int column) { return column < 4; });
   brep::Solid s;
   REQUIRE(brep::MakeHeightFieldSolid(hf, &s, &why));
   const brep::MassProperties mp = brep::ComputeMassProperties(s);
@@ -1107,6 +1100,25 @@ TEST_CASE("Only the marked cells are built, walls and all", "[brep][issue150][pa
   brep::Tessellation t;
   REQUIRE(brep::Tessellate(s, 0.02, &t, &why));
   RequireMeshWatertight(t);
+}
+
+TEST_CASE("A pad closes to an edge where the ground meets it", "[brep][issue150][padsolid][issue1908]") {
+  // Ground rises from the pad's level at x=0 to 8 above it at x=8: a wedge, 8 * 8 * 8 / 2.
+  Problem why = Problem::Ok;
+  brep::Solid s;
+  REQUIRE(brep::MakeHeightFieldSolid(FieldOf(8, 5.0, true, [](double x, double) { return 5.0 + x; }), &s, &why));
+  CHECK(brep::Validate(s) == Problem::Ok);
+  CHECK(brep::ComputeMassProperties(s).volume == Approx(256.0).epsilon(1e-9));
+  // A valley down to the pad's level along the middle, and two corners that touch at one point only.
+  REQUIRE(brep::MakeHeightFieldSolid(FieldOf(8, 5.0, true, [](double x, double) { return 5.0 + std::fabs(x - 4.0); }), &s, &why));
+  CHECK(brep::Validate(s) == Problem::Ok);
+  CHECK(brep::ComputeMassProperties(s).volume == Approx(128.0).epsilon(1e-9));
+  brep::HeightField touching;
+  touching.nodes = {{0, 0, 3}, {1, 0, 3}, {1, 1, 3}, {2, 1, 3}, {2, 2, 3}, {0, 1, 3}};
+  touching.triangles = {0, 1, 2, 2, 3, 4};
+  REQUIRE(brep::MakeHeightFieldSolid(touching, &s, &why));
+  CHECK(brep::Validate(s) == Problem::Ok);
+  CHECK(brep::ComputeMassProperties(s).volume == Approx(3.0).epsilon(1e-9));
 }
 
 TEST_CASE("A pad with no depth anywhere is refused, by name", "[brep][issue150][padsolid]") {

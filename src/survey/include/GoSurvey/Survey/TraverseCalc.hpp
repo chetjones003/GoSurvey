@@ -85,6 +85,10 @@ struct TraverseLeg {
     // reduced and has no slope-distance step to correct.
     double prismConstant = 0.0;
     bool   hasPrismConstant = false;
+    /// Instrument and target heights above their stations, in the traverse's unit. The elevation
+    /// difference between the marks is the sighted one plus (instrument - target). Both 0 when unknown.
+    double instrumentHeight = 0.0;
+    double targetHeight = 0.0;
     // The remaining three are pure a-priori uncertainty contributions for this
     // leg's least-squares distance weight — there is no deterministic correction
     // for a prism's rated accuracy or a pole's centering/plumb error, matching
@@ -135,6 +139,10 @@ struct TraverseSideShot {
     double horizDist = 0.0;
     double slopeDist = 0.0;
     double vertAngleDeg = 0.0;
+    /// Instrument and target heights above their stations, in the traverse's unit. The elevation
+    /// difference between the marks is the sighted one plus (instrument - target). Both 0 when unknown.
+    double instrumentHeight = 0.0;
+    double targetHeight = 0.0;
     /// The known coordinates to check against, if given (e.g. the backsight's,
     /// or another control point's). Comparison is skipped when not supplied —
     /// the shot still computes and displays normally.
@@ -396,6 +404,13 @@ struct TraverseData {
     bool useFace1Face2 = false;   ///< When true, use F1/F2 averages instead of single observations.
     bool isClosedLoop = false;    ///< When true, compute closure back to starting station.
     bool applyCurvRefCorr = true; ///< Apply combined earth curvature + refraction correction to dZ (#826).
+    /// Length of one traverse unit in metres. Every distance and coordinate here is in that unit; the
+    /// earth's radius (curvature) and GPS baselines (metres) are converted with it.
+    double metersPerUnit = 0.3048;
+    /// \ref metersPerUnit came with the data: false when a .gstrav was saved before its unit was kept.
+    bool unitKnown = true;
+    /// The source file was in metres, so its feet are exact conversions rather than numbers as written.
+    bool importedFromMetric = false;
     double refractionCoeff = 0.14;///< Refraction coefficient k (typical range -2..+2); 0.14 = average conditions.
 
     /// REQ-401: which drawing-settings scale factor the UI resolves into \ref scaleFactor when
@@ -419,6 +434,17 @@ struct TraverseData {
     double closurePrecision = 0.0;    ///< 1/(perimeter/linear) — larger is better; 0 if closed perfectly.
     bool closureValid = false;
 };
+
+/// Converts an imported traverse from its own unit to one of \p metersPerUnit metres. Feet written in a
+/// file stay exactly as written in a drawing in feet, whichever foot either one uses. Returns what the lengths
+/// were multiplied by.
+double TraverseConvertImportedUnits(TraverseData& td, double metersPerUnit);
+
+/// Mean of circle readings in degrees [0, 360). Readings either side of 0 average across it.
+double TraverseMeanCircleDeg(const std::vector<double>& readingsDeg);
+
+/// Mean earth radius, metres.
+inline constexpr double kTraverseEarthRadiusM = 6371000.0;
 
 /// Parse angle from user string (decimal degrees or DdMmSs). Returns false on failure.
 bool TraverseParseAngle(const std::string& raw, double* degreesOut);

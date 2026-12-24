@@ -23,9 +23,8 @@ struct WatershedBasin {
 struct WatershedResult {
   bool ok = false;  ///< False for a null / empty TIN; \ref error names the refusal.
   std::string error;
-  std::vector<int> triangleBasinId;
-  std::vector<int> successor;  ///< Neighbour triangle ordinal, or -1 at a drain.
   std::vector<WatershedBasin> basins;
+  std::vector<double> outlines;  ///< Lines between basins, and the border: x, y, z of both ends of each.
 };
 
 struct WaterDropResult {
@@ -40,7 +39,9 @@ struct CatchmentResult {
   bool outside = false;
   double area2d = 0.0;
   double minZ = 0.0, maxZ = 0.0, meanZ = 0.0;
-  std::vector<int> triangleIds;
+  bool inDitch = false;  ///< The outlet is in a ditch. Otherwise it is a low spot, level ground or the border.
+  double outletX = 0.0, outletY = 0.0, outletZ = 0.0;
+  std::vector<std::vector<double>> rings;  ///< The catchment's outline: closed rings of x, y, z.
 };
 
 /// A marked outlet in drawing-local plan coordinates. Coincident ends identify a point.
@@ -79,25 +80,21 @@ struct GradingRunoffAreas {
     const std::vector<GradingRunoffOutlet>& outlets,
     const GradingRunoffFilter& accepts = {});
 
-/// Drain graph and basins. Empty indices → \c ok false, error "null TIN".
+/// The surface divided by where its water ends up, cut along the lines where it parts rather than triangle by triangle
+/// (issue #1908): a run of border it leaves over, a border corner a ditch leaves at, a low spot, or level ground. Empty
+/// indices → \c ok false, error "null TIN".
 [[nodiscard]] WatershedResult ComputeWatershed(const std::vector<double>& vertsXyz,
                                                const std::vector<std::uint32_t>& indices);
 
-/// Downhill walk from plan (\p x, \p y) until a REQ-132 drain. Outside → \c outside true, empty path.
+/// The path of water put down at plan (\p x, \p y): down each face, and along a ditch once it meets one, until it reaches a
+/// REQ-132 drain. Outside → \c outside true, empty path.
 [[nodiscard]] WaterDropResult ComputeWaterDrop(const std::vector<double>& vertsXyz,
                                                const std::vector<std::uint32_t>& indices, double x, double y);
 
-/// Reverse-flow set of every triangle covering (\p x, \p y). Shared-edge (ridge) picks union both.
+/// The ground whose water passes the outlet. The outlet is (\p x, \p y) if that is in a ditch; otherwise it is where water
+/// from there first joins a ditch, or else everything that ends where it does. On a ridge, both sides.
 [[nodiscard]] CatchmentResult ComputeCatchment(const std::vector<double>& vertsXyz,
                                                const std::vector<std::uint32_t>& indices, double x, double y);
-
-/// Unique edges between different basin ids, plus remaining border edges. `GL_LINES` (six floats/seg).
-void AppendWatershedBasinOutlines(const WatershedResult& w, const std::vector<double>& vertsXyz,
-                                  const std::vector<std::uint32_t>& indices, std::vector<float>* out);
-
-/// Border of the catchment triangle set. `GL_LINES`.
-void AppendCatchmentBoundary(const CatchmentResult& c, const std::vector<double>& vertsXyz,
-                             const std::vector<std::uint32_t>& indices, std::vector<double>* out);
 
 /// Path as `GL_LINES` segments (skip if fewer than two vertices).
 void AppendPathAsLines(const std::vector<double>& pathXyz, std::vector<double>* out);

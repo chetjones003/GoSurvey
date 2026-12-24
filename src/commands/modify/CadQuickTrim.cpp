@@ -1,15 +1,18 @@
 // Quick TRIM (issue #1624): the piece of an object under the cursor, between the nearest crossings on either
 // side of it, is the piece to remove. Crossings are exact (curveintersect.hpp), so a trimmed arc or circle
-// ends on the object that cut it, not on a chord. Crossings are taken in plan, as AutoCAD's PROJMODE does.
+// ends on the object that cut it, not on a chord. Crossings are taken in plan, as AutoCAD's PROJMODE does; objects
+// that lie in one upright or tilted plane, where plan shows no crossing, are cut where they really meet.
 
 #include "modify/CadQuickTrim.hpp"
 
 #include "CadCommandsInternal.hpp"
 #include <GoSurvey/Document/EntityKindEdit.hpp>
 #include <GoSurvey/Document/EntityKindSnap.hpp>
+#include <GoSurvey/Document/cadblockentities.hpp>
 #include <GoSurvey/Geometry/curveintersect.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include <GoSurvey/Geometry/spline.hpp>
+#include <GoSurvey/Math/ucs.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +23,7 @@ namespace {
 namespace doc = GoSurvey::Document;
 
 constexpr double kTwoPi = 6.283185307179586;
+constexpr double kMeetTolerance = 0.001;  // objects this close in space meet
 
 /// One edge of the object being trimmed. Its parameter runs 0..1 from its start to its end.
 struct Piece {
@@ -111,7 +115,7 @@ bool BuildChain(const AppCommandState& st, const SelectedEntity& e, Chain* out, 
         return false;
       }
       const double bulge = a < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[a] : 0.0;
-      const BulgeArcSpan arc = std::fabs(bulge) > 1e-6 ? BulgeArc(A.x, A.y, B.x, B.y, bulge) : BulgeArcSpan{};
+      const BulgeArcSpan arc = bulge != 0.0 ? BulgeArc(A.x, A.y, B.x, B.y, bulge) : BulgeArcSpan{};
       if (arc.valid) {
         Piece p;
         p.curve = true;
@@ -171,18 +175,41 @@ bool BuildChain(const AppCommandState& st, const SelectedEntity& e, Chain* out, 
   return !out->pieces.empty();
 }
 
+/// A straight cutting edge, or one chord of a spline (the crossing is then moved on to the spline itself).
+struct CutSeg {
+  ray3d::Vec3 a, b;
+  const spline::Spline* curve = nullptr;
+};
+/// A curve that does not lie flat, in its own plane.
+struct TiltedCutter {
+  ucs::Ucs plane;
+  curveisect::Conic conic;
+};
 /// The linework that can cut, off and frozen layers and isolated-out objects excluded.
 struct Cutters {
-  std::vector<curveisect::Seg> segs;
+  std::vector<CutSeg> segs;
   std::vector<curveisect::Conic> conics;
+  std::vector<TiltedCutter> tilted;
 };
+
+void CollectTilted(const CadDrawingEntityStore& d, EntityKind kind, std::size_t i, Cutters* out) {
+  if (kind == EntityKind::Circle && !CircleIsFlat(d.userCircleNormals, i)) {
+    const CadCircleRecord c = d.circle(i);
+    double nx = 0.0, ny = 0.0, nz = 1.0;
+    CircleNormalAt(d.userCircleNormals, i, &nx, &ny, &nz);
+    out->tilted.push_back({CurvePlane(c.cx, c.cy, c.cz, nx, ny, nz), curveisect::MakeCircle(0.0, 0.0, c.r)});
+  } else if (kind == EntityKind::Arc) {
+    const CadArc& a = d.userArcs[i];
+    if (!IsFlatNormal(a.nx, a.ny, a.nz))
+      out->tilted.push_back({CurvePlane(a), curveisect::MakeArc(0.0, 0.0, a.r, a.startRad, a.sweepRad)});
+  }
+}
 
 void CollectCutters(const AppCommandState& st, const SelectedEntity& target, const std::vector<SelectedEntity>* only,
                     Cutters* out) {
   std::vector<doc::EntitySnapChord> chords;
   std::vector<doc::EntityIntersectionCurve> curves;
   std::vector<ray3d::Vec3> pts;
-  std::vector<CadBlockWorldSeg> blockSegs;
   doc::ForEachDocumentKind([&](EntityKind kind) {
     if (kind != EntityKind::Line && kind != EntityKind::Polyline && kind != EntityKind::Circle &&
         kind != EntityKind::Arc && kind != EntityKind::Ellipse && kind != EntityKind::Spline &&
@@ -208,13 +235,24 @@ void CollectCutters(const AppCommandState& st, const SelectedEntity& target, con
           continue;
       }
       if (kind == EntityKind::BlockRef) {
-        blockSegs.clear();
-        const EntityAttributes refAttr = attrs && i < attrs->size() ? (*attrs)[i] : EntityAttributes{};
-        CadBlockCollectWorldLines(st.drawing.blockDefs, st.drawing.cadBlockRefs[i], refAttr, &blockSegs);
-        for (const CadBlockWorldSeg& s : blockSegs) {
-          const CadLayerRow* layer = FindDrawingLayerRowCi(st, s.attr.layer);
-          if (!layer || (layer->on && !layer->frozen))
-            out->segs.push_back({{s.x0, s.y0}, {s.x1, s.y1}});
+        CadDrawingEntityStore inside;
+        CadBlockCollectWorldEntities(st.drawing.blockDefs, st.drawing.cadBlockRefs[i],
+                                     attrs && i < attrs->size() ? (*attrs)[i] : EntityAttributes{}, &inside);
+        for (const EntityKind part : {EntityKind::Line, EntityKind::Polyline, EntityKind::Circle, EntityKind::Arc, EntityKind::Ellipse}) {
+          const std::vector<EntityAttributes>& partAttrs = *doc::EntityAttrsForKind(inside, part);
+          for (std::size_t k = 0; k < partAttrs.size(); ++k) {
+            const CadLayerRow* layer = FindDrawingLayerRowCi(st, partAttrs[k].layer);
+            if (layer && (!layer->on || layer->frozen))
+              continue;
+            chords.clear();
+            curves.clear();
+            doc::CollectEntityIntersectionShapes(inside, EntityRef{part, static_cast<int>(k)}, &chords, &curves);
+            for (const doc::EntitySnapChord& c : chords)
+              out->segs.push_back({c.a, c.b});
+            for (const doc::EntityIntersectionCurve& c : curves)
+              out->conics.push_back(c.k);
+            CollectTilted(inside, part, k, out);
+          }
         }
         continue;
       }
@@ -222,33 +260,98 @@ void CollectCutters(const AppCommandState& st, const SelectedEntity& target, con
         pts.clear();
         spline::Tessellate(st.drawing.cadSplines[i], kSplineSampleTolerance, &pts);
         for (std::size_t k = 1; k < pts.size(); ++k)
-          out->segs.push_back({{pts[k - 1].x, pts[k - 1].y}, {pts[k].x, pts[k].y}});
+          out->segs.push_back({pts[k - 1], pts[k], &st.drawing.cadSplines[i]});
         continue;
       }
       chords.clear();
       curves.clear();
       doc::CollectEntityIntersectionShapes(st.drawing, EntityRef{kind, static_cast<int>(i)}, &chords, &curves);
       for (const doc::EntitySnapChord& c : chords)
-        out->segs.push_back({{c.a.x, c.a.y}, {c.b.x, c.b.y}});
+        out->segs.push_back({c.a, c.b});
       for (const doc::EntityIntersectionCurve& k : curves)
         out->conics.push_back(k.k);
+      CollectTilted(st.drawing, kind, i, out);
     }
   });
 }
 
+/// Where two straight edges that run together in plan meet in space, as a place on the first; false if they do not.
+bool MeetInSpace(const ray3d::Vec3& a, const ray3d::Vec3& b, const CutSeg& s, double* t) {
+  using namespace ray3d;
+  const Vec3 d = Sub(b, a), e = Sub(s.b, s.a), w = Sub(a, s.a);
+  const double dd = Dot(d, d), ee = Dot(e, e), de = Dot(d, e), denom = dd * ee - de * de;
+  if (denom <= 1e-14 * dd * ee)
+    return false;
+  const double u = (de * Dot(e, w) - ee * Dot(d, w)) / denom, v = (dd * Dot(e, w) - de * Dot(d, w)) / denom;
+  if (u < -1e-9 || u > 1.0 + 1e-9 || v < -1e-9 || v > 1.0 + 1e-9 ||
+      Length(Sub(Add(a, Scale(d, u)), Add(s.a, Scale(e, v)))) > kMeetTolerance)
+    return false;
+  *t = std::clamp(u, 0.0, 1.0);
+  return true;
+}
+
+/// The place on \p p where \p curve really crosses it, from \p t, where one of the curve's chords did.
+double OntoSpline(const Piece& p, const spline::Spline& curve, double t) {
+  ray3d::Vec3 q;
+  double s = 0.0, off = 0.0;
+  // How far the curve is to one side of the edge, and how far along it.
+  const auto side = [&](double at, double* along) {
+    q = spline::Evaluate(curve, at);
+    if (!p.curve) {
+      const double dx = p.seg.b.x - p.seg.a.x, dy = p.seg.b.y - p.seg.a.y, len = std::hypot(dx, dy);
+      const double wx = q.x - p.seg.a.x, wy = q.y - p.seg.a.y;
+      *along = (wx * dx + wy * dy) / (len * len);
+      return (dx * wy - dy * wx) / len;
+    }
+    const curveisect::Conic& k = p.conic;
+    const double wx = q.x - k.c.x, wy = q.y - k.c.y, det = k.u.x * k.v.y - k.u.y * k.v.x;
+    const double c = (wx * k.v.y - wy * k.v.x) / det, sn = (k.u.x * wy - k.u.y * wx) / det;
+    *along = p.ofAngle(std::atan2(sn, c));
+    return (std::hypot(c, sn) - 1.0) * std::hypot(k.u.x, k.u.y);
+  };
+  const ray3d::Vec3 from = p.at(t);
+  spline::ClosestPoint(curve, {from.x, from.y, spline::Evaluate(curve, spline::DomainMin(curve)).z}, &s, &q, &off);
+  const double lo = spline::DomainMin(curve), hi = spline::DomainMax(curve);
+  double s0 = s, along = t, g0 = side(s0, &along);
+  double s1 = s0 + (s0 + (hi - lo) * 1e-6 <= hi ? 1.0 : -1.0) * (hi - lo) * 1e-6;
+  for (int i = 0; i < 30; ++i) {
+    const double g1 = side(s1, &along);
+    if (std::fabs(g1) < 1e-10)
+      break;
+    if (g1 == g0)
+      return t;
+    const double next = std::clamp(s1 - g1 * (s1 - s0) / (g1 - g0), lo, hi);
+    s0 = s1;
+    g0 = g1;
+    s1 = next;
+  }
+  const ray3d::Vec3 to = p.at(std::clamp(along, 0.0, 1.0));
+  const bool near = std::hypot(to.x - from.x, to.y - from.y) < 100.0 * kSplineSampleTolerance;
+  return near && std::fabs(side(s1, &along)) < 1e-8 ? std::clamp(along, 0.0, 1.0) : t;
+}
+
 /// Where the chain is crossed, as places on it, sorted and each once.
-std::vector<double> Crossings(const Chain& chain, const Cutters& cutters) {
+std::vector<double> Crossings(const Chain& chain, const Cutters& cutters, bool cutsItself) {
   std::vector<double> u;
   std::vector<curveisect::Hit2> hits;
-  const auto withSeg = [&](const Piece& p, const curveisect::Seg& s, double base) {
+  const auto withSeg = [&](const Piece& p, const CutSeg& s, double base) {
     hits.clear();
+    const curveisect::Seg flat{{s.a.x, s.a.y}, {s.b.x, s.b.y}};
     if (p.curve) {
-      curveisect::IntersectSegConic(s, p.conic, &hits);
-      for (const auto& h : hits) u.push_back(base + p.ofAngle(h.tB));
+      curveisect::IntersectSegConic(flat, p.conic, &hits);
+      for (auto& h : hits) h.tA = p.ofAngle(h.tB);
     } else {
-      curveisect::IntersectSegSeg(p.seg, s, &hits);
-      for (const auto& h : hits) u.push_back(base + std::clamp(h.tA, 0.0, 1.0));
+      const double dx = p.seg.b.x - p.seg.a.x, dy = p.seg.b.y - p.seg.a.y;
+      const double ex = s.b.x - s.a.x, ey = s.b.y - s.a.y;
+      if (std::fabs(dx * ey - dy * ex) <= 1e-7 * std::hypot(dx, dy) * std::hypot(ex, ey)) {
+        double t = 0.0;
+        if (MeetInSpace(p.at(0.0), p.at(1.0), s, &t)) u.push_back(base + t);
+        return;
+      }
+      curveisect::IntersectSegSeg(p.seg, flat, &hits);
     }
+    for (const auto& h : hits)
+      u.push_back(base + (s.curve ? OntoSpline(p, *s.curve, h.tA) : h.tA));
   };
   const auto withConic = [&](const Piece& p, const curveisect::Conic& k, double base) {
     hits.clear();
@@ -257,8 +360,18 @@ std::vector<double> Crossings(const Chain& chain, const Cutters& cutters) {
       for (const auto& h : hits) u.push_back(base + p.ofAngle(h.tA));
     } else {
       curveisect::IntersectSegConic(p.seg, k, &hits);
-      for (const auto& h : hits) u.push_back(base + std::clamp(h.tA, 0.0, 1.0));
+      for (const auto& h : hits) u.push_back(base + h.tA);
     }
+  };
+  const auto withTilted = [&](const Piece& p, const TiltedCutter& k, double base) {
+    const ray3d::Vec3 a = p.at(0.0), b = p.at(1.0);
+    if (p.curve || std::fabs(ucs::SignedDistanceToPlane(k.plane, a)) > kMeetTolerance ||
+        std::fabs(ucs::SignedDistanceToPlane(k.plane, b)) > kMeetTolerance)
+      return;
+    const ucs::Point2D pa = ucs::WorldToPlane(k.plane, a), pb = ucs::WorldToPlane(k.plane, b);
+    hits.clear();
+    curveisect::IntersectSegConic({{pa.x, pa.y}, {pb.x, pb.y}}, k.conic, &hits);
+    for (const auto& h : hits) u.push_back(base + h.tA);
   };
   const std::size_t n = chain.pieces.size();
   for (std::size_t i = 0; i < n; ++i) {
@@ -266,13 +379,14 @@ std::vector<double> Crossings(const Chain& chain, const Cutters& cutters) {
     const double base = static_cast<double>(i);
     for (const auto& s : cutters.segs) withSeg(p, s, base);
     for (const auto& k : cutters.conics) withConic(p, k, base);
+    for (const auto& k : cutters.tilted) withTilted(p, k, base);
     // The object's own crossings cut it too, but not the corners where its edges meet.
-    for (std::size_t j = 0; j < n; ++j) {
+    for (std::size_t j = 0; cutsItself && j < n; ++j) {
       const std::size_t gap = i > j ? i - j : j - i;
       if (gap <= 1 || (chain.closed && gap == n - 1))
         continue;
       if (chain.pieces[j].curve) withConic(p, chain.pieces[j].conic, base);
-      else withSeg(p, chain.pieces[j].seg, base);
+      else withSeg(p, {chain.pieces[j].at(0.0), chain.pieces[j].at(1.0)}, base);
     }
   }
   const double top = chain.end();
@@ -285,35 +399,33 @@ std::vector<double> Crossings(const Chain& chain, const Cutters& cutters) {
   for (double v : u) {
     if (!once.empty()) {
       const ray3d::Vec3 a = chain.at(once.back()), b = chain.at(v);
-      if (v - once.back() < 0.5 && std::hypot(a.x - b.x, a.y - b.y) < 1e-6)
+      if (v - once.back() < 0.5 && ray3d::Length(ray3d::Sub(a, b)) < 1e-6)
         continue;
     }
     once.push_back(v);
   }
   if (chain.closed && once.size() > 1) {
     const ray3d::Vec3 a = chain.at(once.back()), b = chain.at(once.front());
-    if (std::hypot(a.x - b.x, a.y - b.y) < 1e-6)
+    if (top - once.back() + once.front() < 0.5 && ray3d::Length(ray3d::Sub(a, b)) < 1e-6)
       once.pop_back();
   } else if (!chain.closed) {  // a cut at the very end removes nothing
     const ray3d::Vec3 start = chain.at(0.0), end = chain.at(top);
     once.erase(std::remove_if(once.begin(), once.end(), [&](double v) {
                  const ray3d::Vec3 p = chain.at(v);
-                 return (v < 0.5 && std::hypot(p.x - start.x, p.y - start.y) < 1e-6) ||
-                        (v > top - 0.5 && std::hypot(p.x - end.x, p.y - end.y) < 1e-6);
+                 return (v < 0.5 && ray3d::Length(ray3d::Sub(p, start)) < 1e-6) ||
+                        (v > top - 0.5 && ray3d::Length(ray3d::Sub(p, end)) < 1e-6);
                }), once.end());
   }
   return once;
 }
 
-/// The place on the chain nearest the pick: in plan, or nearest the pick ray when the view is orbited.
-double NearestPlace(const Chain& chain, double wx, double wy, const ray3d::Ray* ray) {
-  const auto distance = [&](double u) {
-    const ray3d::Vec3 p = chain.at(u);
-    return ray ? ray3d::RayPointDistance(*ray, p) : std::hypot(p.x - wx, p.y - wy);
-  };
+/// The place on the chain where \p distanceTo(point) is least, and that distance.
+template <typename DistanceTo>
+double NearestPlace(const Chain& chain, const DistanceTo& distanceTo, double* least = nullptr) {
+  const auto distance = [&](double u) { return distanceTo(chain.at(u)); };
   double best = 0.0, bestD = std::numeric_limits<double>::max();
   for (std::size_t i = 0; i < chain.pieces.size(); ++i) {
-    const int samples = chain.pieces[i].curve ? 64 : 8;
+    const int samples = chain.pieces[i].curve ? 64 : 1;
     for (int k = 0; k < samples; ++k) {
       // Narrow each span by golden section: distance to one short span has a single minimum.
       double lo = static_cast<double>(i) + static_cast<double>(k) / samples;
@@ -330,6 +442,8 @@ double NearestPlace(const Chain& chain, double wx, double wy, const ray3d::Ray* 
       }
     }
   }
+  if (least)
+    *least = bestD;
   return best;
 }
 
@@ -380,27 +494,40 @@ EntityAttributes AttrsOf(const AppCommandState& st, const SelectedEntity& e) {
   return all && static_cast<std::size_t>(e.index) < all->size() ? (*all)[static_cast<std::size_t>(e.index)] : EntityAttributes{};
 }
 
-} // namespace
-
-bool CadQuickTrimPlan(const AppCommandState& st, double wx, double wy, double tol, const ray3d::Ray* ray,
-                      const std::vector<SelectedEntity>* onlyCutters, QuickTrimPlan* out, std::string* why) {
-  *out = QuickTrimPlan{};
-  why->clear();
-  SelectedEntity hit{};
-  if (!PickClosestCadEntity(st, wx, wy, tol, &hit, nullptr, ray))
-    return false;
-  const CadLayerRow* layer = FindDrawingLayerRowCi(st, AttrsOf(st, hit).layer);
-  if (layer && layer->locked) {
-    *why = "that object is on a locked layer";
-    return false;
-  }
+/// Every visible, unlocked object TRIM can cut, as its chain.
+template <typename Visit>
+void ForEachTrimmable(const AppCommandState& st, const Visit& visit) {
+  std::string why;
   Chain chain;
-  if (!BuildChain(st, hit, &chain, why))
-    return false;
+  for (const EntityKind kind : {EntityKind::Line, EntityKind::Polyline, EntityKind::Circle, EntityKind::Arc, EntityKind::Ellipse}) {
+    const std::size_t n = doc::EntityCountForKind(st.drawing, kind);
+    const std::vector<EntityAttributes>* attrs = doc::EntityAttrsForKind(st.drawing, kind);
+    for (std::size_t i = 0; i < n; ++i) {
+      if (attrs && i < attrs->size()) {
+        if (CadEntityIdHidden(&st.hiddenEntityIds, (*attrs)[i].id))
+          continue;
+        const CadLayerRow* layer = FindDrawingLayerRowCi(st, (*attrs)[i].layer);
+        if (layer && (!layer->on || layer->frozen || layer->locked))
+          continue;
+      }
+      SelectedEntity e{};
+      e.type = SelectionTypeForEntityKind(kind);
+      e.index = static_cast<int>(i);
+      if (BuildChain(st, e, &chain, &why))
+        visit(e, chain);
+    }
+  }
+}
+
+/// The piece of \p hit around \p at, between the nearest crossings on either side of it.
+bool PlanAround(const AppCommandState& st, const SelectedEntity& hit, const Chain& chain, double at,
+                const std::vector<SelectedEntity>* onlyCutters, bool mayErase, QuickTrimPlan* out, std::string* why) {
   Cutters cutters;
   CollectCutters(st, hit, onlyCutters, &cutters);
-  const std::vector<double> cuts = Crossings(chain, cutters);
-  const double at = NearestPlace(chain, wx, wy, ray);
+  const bool cutsItself = !onlyCutters || std::any_of(onlyCutters->begin(), onlyCutters->end(), [&](const SelectedEntity& c) {
+    return c.type == hit.type && c.index == hit.index;
+  });
+  const std::vector<double> cuts = Crossings(chain, cutters, cutsItself);
   const double top = chain.end();
   out->target = hit;
   out->lo = 0.0;
@@ -424,7 +551,7 @@ bool CadQuickTrimPlan(const AppCommandState& st, double wx, double wy, double to
       out->lo = *(after - 1);
     out->whole = cuts.empty();
   }
-  if (out->whole && onlyCutters) {  // chosen edges cut; they never erase
+  if (out->whole && !mayErase) {
     *why = "segment does not cross a cutting edge";
     return false;
   }
@@ -442,6 +569,80 @@ bool CadQuickTrimPlan(const AppCommandState& st, double wx, double wy, double to
     u = next;
   }
   return true;
+}
+
+} // namespace
+
+bool CadQuickTrimPlan(const AppCommandState& st, double wx, double wy, double tol, const ray3d::Ray* ray,
+                      const std::vector<SelectedEntity>* onlyCutters, QuickTrimPlan* out, std::string* why) {
+  *out = QuickTrimPlan{};
+  why->clear();
+  SelectedEntity hit{};
+  if (!PickClosestCadEntity(st, wx, wy, tol, &hit, nullptr, ray))
+    return false;
+  const CadLayerRow* layer = FindDrawingLayerRowCi(st, AttrsOf(st, hit).layer);
+  if (layer && layer->locked) {
+    *why = "that object is on a locked layer";
+    return false;
+  }
+  Chain chain;
+  if (!BuildChain(st, hit, &chain, why))
+    return false;
+  const double at = NearestPlace(chain, [&](const ray3d::Vec3& p) {
+    return ray ? ray3d::RayPointDistance(*ray, p) : std::hypot(p.x - wx, p.y - wy);
+  });
+  return PlanAround(st, hit, chain, at, onlyCutters, onlyCutters == nullptr, out, why);  // chosen edges never erase
+}
+
+bool CadDrawnTrimPlan(const AppCommandState& st, const ray3d::Vec3& from, const ray3d::Vec3& to, bool inPlan, double tol,
+                      QuickTrimPlan* out, std::string* why) {
+  using namespace ray3d;
+  *out = QuickTrimPlan{};
+  why->clear();
+  const auto drop = [&](Vec3 p) {
+    if (inPlan) p.z = 0.0;
+    return p;
+  };
+  const Vec3 a = drop(from), d = Sub(drop(to), a), middle = Add(a, Scale(d, 0.5));
+  const double len2 = Dot(d, d);
+  const auto toStroke = [&](const Vec3& p) {
+    const Vec3 w = Sub(drop(p), a);
+    return Length(Sub(w, Scale(d, len2 > 0.0 ? std::clamp(Dot(w, d) / len2, 0.0, 1.0) : 0.0)));
+  };
+  const auto toMiddle = [&](const Vec3& p) { return Length(Sub(drop(p), middle)); };
+  const double x0 = std::min(from.x, to.x) - tol, x1 = std::max(from.x, to.x) + tol;
+  const double y0 = std::min(from.y, to.y) - tol, y1 = std::max(from.y, to.y) + tol;
+  const auto nearby = [&](const Piece& p) {
+    if (p.curve) {
+      const curveisect::Conic& k = p.conic;
+      const double rx = std::hypot(k.u.x, k.v.x), ry = std::hypot(k.u.y, k.v.y);
+      return k.c.x + rx >= x0 && k.c.x - rx <= x1 && k.c.y + ry >= y0 && k.c.y - ry <= y1;
+    }
+    return std::max(p.seg.a.x, p.seg.b.x) >= x0 && std::min(p.seg.a.x, p.seg.b.x) <= x1 &&
+           std::max(p.seg.a.y, p.seg.b.y) >= y0 && std::min(p.seg.a.y, p.seg.b.y) <= y1;
+  };
+  // Of the objects the drawn line touches, the one its middle is nearest.
+  SelectedEntity target{};
+  Chain chain;
+  double best = std::numeric_limits<double>::max();
+  ForEachTrimmable(st, [&](const SelectedEntity& e, const Chain& c) {
+    if (std::none_of(c.pieces.begin(), c.pieces.end(), nearby))
+      return;
+    double touch = 0.0, off = 0.0;
+    (void)NearestPlace(c, toStroke, &touch);
+    if (touch > tol)
+      return;
+    (void)NearestPlace(c, toMiddle, &off);
+    if (off >= best)
+      return;
+    best = off;
+    target = e;
+    chain = c;
+  });
+  if (chain.pieces.empty())
+    return false;
+  const double at = NearestPlace(chain, toMiddle);
+  return PlanAround(st, target, chain, at, nullptr, false, out, why);
 }
 
 bool CadQuickTrimApply(AppCommandState& st, const QuickTrimPlan& plan) {
@@ -555,32 +756,14 @@ std::vector<ray3d::Vec3> CadQuickTrimFenceHits(const AppCommandState& st, double
   std::vector<ray3d::Vec3> out;
   const curveisect::Seg fence{{x0, y0}, {x1, y1}};
   std::vector<curveisect::Hit2> hits;
-  std::string why;
-  Chain chain;
-  for (const EntityKind kind : {EntityKind::Line, EntityKind::Polyline, EntityKind::Circle, EntityKind::Arc, EntityKind::Ellipse}) {
-    const std::size_t n = doc::EntityCountForKind(st.drawing, kind);
-    const std::vector<EntityAttributes>* attrs = doc::EntityAttrsForKind(st.drawing, kind);
-    for (std::size_t i = 0; i < n; ++i) {
-      if (attrs && i < attrs->size()) {
-        if (CadEntityIdHidden(&st.hiddenEntityIds, (*attrs)[i].id))
-          continue;
-        const CadLayerRow* layer = FindDrawingLayerRowCi(st, (*attrs)[i].layer);
-        if (layer && (!layer->on || layer->frozen || layer->locked))
-          continue;
-      }
-      SelectedEntity e{};
-      e.type = SelectionTypeForEntityKind(kind);
-      e.index = static_cast<int>(i);
-      if (!BuildChain(st, e, &chain, &why))
-        continue;
-      for (const Piece& p : chain.pieces) {
-        hits.clear();
-        if (p.curve) curveisect::IntersectSegConic(fence, p.conic, &hits);
-        else curveisect::IntersectSegSeg(fence, p.seg, &hits);
-        for (const auto& h : hits)
-          out.push_back({h.p.x, h.p.y, p.z0});
-      }
+  ForEachTrimmable(st, [&](const SelectedEntity&, const Chain& chain) {
+    for (const Piece& p : chain.pieces) {
+      hits.clear();
+      if (p.curve) curveisect::IntersectSegConic(fence, p.conic, &hits);
+      else curveisect::IntersectSegSeg(fence, p.seg, &hits);
+      for (const auto& h : hits)
+        out.push_back({h.p.x, h.p.y, p.z0});
     }
-  }
+  });
   return out;
 }

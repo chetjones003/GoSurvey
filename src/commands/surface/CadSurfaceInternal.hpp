@@ -1,6 +1,7 @@
 #include "CadCommandsInternal.hpp"
+#include "GoSurvey/Survey/AlignmentGroundModel.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Terrain/contourgen.hpp>
-#include <GoSurvey/Terrain/gridsurface.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
 #include <GoSurvey/Terrain/tinvolume.hpp>
@@ -40,6 +41,7 @@ struct SurfaceBuildInputs {
   std::vector<TinConstraint> constraints;
   std::vector<std::uint64_t> constraintSourceIds;  ///< Stable source entity ID parallel to each constraint.
   std::vector<TinBoundaryLoop> cullLoops;
+  std::vector<std::vector<std::pair<double, double>>> flatRings;  ///< Boundaries drawn with no elevation.
   double originX = 0.0, originY = 0.0;
   /// A linked point file could not be read (REQ-086). The build is ABANDONED rather than run on what
   /// is left: a surface whose file went missing must keep its last good triangulation, not quietly
@@ -117,65 +119,17 @@ static inline void ApplyDefinitionPointEdits(const CadSurface& surface, SurfaceB
 bool RefreshSurfaceProfilesForSurface(AppCommandState& st, const CadSurface& surface, bool invalidateCache = true,
                                       std::uint64_t alignmentId = 0);
 
-static std::unique_ptr<ISurfaceQuery> MakeSurfaceQuery(const AppCommandState& st, const CadSurface& surf) {
-  if ((surf.kind == SurfaceKind::Grid || surf.kind == SurfaceKind::GridVolume) &&
-      GridIndexValid(surf.gridCols, surf.gridRows, surf.gridZ)) {
-    return std::make_unique<GridSurfaceQuery>(
-        surf.gridOriginX - st.drawing.worldDocumentOriginX, surf.gridOriginY - st.drawing.worldDocumentOriginY, surf.gridSpacingX,
-        surf.gridSpacingY, surf.gridCols, surf.gridRows, surf.gridZ);
-  }
-  if (surf.tin)
-    return std::make_unique<TinSurfaceQuery>(surf.tin->vertsXyz, surf.tin->indices);
-  return nullptr;
+/// A grid surface is read from the triangles it is drawn with, like its contours and volumes, so one spot has one
+/// elevation in every command (issue #1908).
+static std::unique_ptr<ISurfaceQuery> MakeSurfaceQuery(const CadSurface& surf) {
+  return surf.tin ? std::make_unique<TinSurfaceQuery>(surf.tin->vertsXyz, surf.tin->indices) : nullptr;
 }
 
-
-static inline void CommitQuickProfileLocal(AppCommandState& st, const CadSurface& s, double x0, double y0, double x1,
-                                    double y1, std::vector<std::string>& log) {
-  auto q = MakeSurfaceQuery(st, s);
-  if (!q) {
-    log.push_back("QUICKPROFILE — \"" + s.name + "\" is not a built surface.");
-    return;
-  }
-  std::vector<SurfaceProfileSample> samples;
-  if (!SampleSurfaceProfileLine(*q, x0, y0, x1, y1, kQuickProfileStepFt, kQuickProfileMaxSamples, &samples)) {
-    log.push_back("QUICKPROFILE — the two points must be a finite non-zero length.");
-    return;
-  }
-  int hits = 0;
-  double minZ = 0.0;
-  double maxZ = 0.0;
-  bool anyZ = false;
-  for (const SurfaceProfileSample& p : samples) {
-    if (!p.onSurface)
-      continue;
-    ++hits;
-    if (!anyZ) {
-      minZ = maxZ = p.z;
-      anyZ = true;
-    } else {
-      minZ = std::min(minZ, p.z);
-      maxZ = std::max(maxZ, p.z);
-    }
-  }
-  if (hits == 0) {
-    log.push_back("QUICKPROFILE — no samples on the surface (outside).");
-    return;
-  }
-  st.quickProfile.open = true;
-  st.quickProfile.hasResult = true;
-  st.quickProfile.surfaceName = s.name;
-  st.quickProfile.length = samples.back().station;
-  st.quickProfile.onSurfaceCount = hits;
-  st.quickProfile.minZ = minZ;
-  st.quickProfile.maxZ = maxZ;
-  st.quickProfile.samples = std::move(samples);
-  const int p = st.displayLinearPrecision;
-  log.push_back("QUICKPROFILE — \"" + s.name + "\": length " + FormatLinear(st.quickProfile.length, p) + ", " +
-                std::to_string(st.quickProfile.samples.size()) + " sample(s), " + std::to_string(hits) +
-                " on surface, elev " + FormatLinear(minZ, p) + " to " + FormatLinear(maxZ, p) + ".");
-}
-
+/// The ground along \p a every \p interval and at every edge of \p surf it crosses.
+bool SampleSurfaceAlong(const CadSurface& surf, const alignment::Alignment& a, double interval, int maxSamples,
+                        std::vector<alignment::GroundPoint>* out, std::string* err);
+void CommitQuickProfileLocal(AppCommandState& st, const CadSurface& s, double x0, double y0, double x1, double y1,
+                             std::vector<std::string>& log);
 
 // --- REQ-074 spot elevation and grade, REQ-089 rollover readout ---------------------------------
 
@@ -274,15 +228,7 @@ static inline void ReportSurfaceElevationAt(AppCommandState& st, double x, doubl
   for (const SurfaceCoverage& c : SurfacesCovering(st, x, y)) {
     const CadSurface& surf = st.drawing.cadSurfaces[c.surfaceIndex];
     std::string line = "SURFELEV — " + surf.name + ": elevation " + FormatLinear(c.z, p);
-    std::unique_ptr<ISurfaceQuery> q;
-    if ((surf.kind == SurfaceKind::Grid || surf.kind == SurfaceKind::GridVolume) &&
-        GridIndexValid(surf.gridCols, surf.gridRows, surf.gridZ)) {
-      q = std::make_unique<GridSurfaceQuery>(
-          surf.gridOriginX - st.drawing.worldDocumentOriginX, surf.gridOriginY - st.drawing.worldDocumentOriginY,
-          surf.gridSpacingX, surf.gridSpacingY, surf.gridCols, surf.gridRows, surf.gridZ);
-    } else if (surf.tin) {
-      q = std::make_unique<TinSurfaceQuery>(surf.tin->vertsXyz, surf.tin->indices);
-    }
+    const std::unique_ptr<ISurfaceQuery> q = MakeSurfaceQuery(surf);
     if (q) {
       double pct = 0.0, ang = 0.0, asp = 0.0;
       if (q->slopePercentAt(x, y, &pct) && q->slopeAngleDegAt(x, y, &ang))
@@ -336,7 +282,7 @@ static inline void ReportSurfaceGradeTo(AppCommandState& st, double x, double y,
                     FormatLinear(run, p).c_str(), FormatLinear(rise, p).c_str());
     } else {
       // Both conventions, because both are used: percent for the grade, run:rise for the slope.
-      std::snprintf(buf, sizeof(buf), "SURFELEV — %s: grade %.2f%%  slope %.2f:1  horiz %s  vert %s",
+      PrintRounded(buf, sizeof(buf), "SURFELEV — %s: grade %.2f%%  slope %.2f:1  horiz %s  vert %s",
                     name.c_str(), slopePct, run / std::abs(rise), FormatLinear(run, p).c_str(),
                     FormatLinear(rise, p).c_str());
     }

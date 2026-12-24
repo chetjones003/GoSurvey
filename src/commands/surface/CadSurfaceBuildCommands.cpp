@@ -6,6 +6,7 @@
 #include <GoSurvey/Terrain/surfacestats.hpp>
 #include <GoSurvey/Terrain/surfacevolume.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
+#include <GoSurvey/Geometry/geom2d.hpp>
 #include <GoSurvey/Terrain/tinvolume.hpp>
 #include "GoSurvey/Survey/AlignmentGroundModel.hpp"
 #include <GoSurvey/IO/SurveyCsv.hpp>
@@ -74,14 +75,21 @@ bool ResolveDefinitionChain(const AppCommandState& st, std::uint64_t id, bool re
     const int vBegin = st.drawing.userPolylineOffsets[pi], vEnd = st.drawing.userPolylineOffsets[pi + 1];
     if (vEnd - vBegin < 2)
       return false;
-    for (int v = vBegin; v < vEnd; ++v) {
-      const size_t base = static_cast<size_t>(v);
-      if (base >= st.drawing.vertexCount())
-        return false;
-      out.verts.push_back({static_cast<double>(st.drawing.vertex(base).x) + st.drawing.worldDocumentOriginX,
-                           static_cast<double>(st.drawing.vertex(base).y) + st.drawing.worldDocumentOriginY,
-                           static_cast<double>(st.drawing.vertex(base).z)});
+    if (static_cast<size_t>(vEnd) > st.drawing.vertexCount())
+      return false;
+    std::vector<double> corners, bulges;
+    for (size_t v = static_cast<size_t>(vBegin); v < static_cast<size_t>(vEnd); ++v) {
+      corners.insert(corners.end(), {st.drawing.vertex(v).x, st.drawing.vertex(v).y, st.drawing.vertex(v).z});
+      bulges.push_back(v < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[v] : 0.0);
     }
+    // Curved segments follow the arc (issue #1908), not its chord.
+    std::vector<ray3d::Vec3> path;
+    SamplePlanBulgeChain(corners.data(), bulges.size(), closed, &bulges, path);
+    if (closed && path.size() > 1)
+      path.pop_back();  // the repeated first point
+    for (const auto& point : path)
+      out.verts.push_back({point.x + st.drawing.worldDocumentOriginX, point.y + st.drawing.worldDocumentOriginY,
+                           point.z});
     out.closed = closed;
     return true;
   }
@@ -150,6 +158,34 @@ bool VolumeClipRingLocalXy(const AppCommandState& st, std::uint64_t entityId,
   out->clear();
   if (entityId == 0)
     return true;
+  // A polyline's arcs become chords whose middle corners sit just outside the arc, by exactly enough that the ring's
+  // area is the true area: a curved clip gives the hand-math volume (issue #1908).
+  if (const EntityRef ref = FindEntityById(st, entityId); ref.valid() && ref.kind == EntityKind::Polyline) {
+    const auto pi = static_cast<size_t>(ref.index);
+    const auto& d = st.drawing;
+    if (pi + 1 < d.userPolylineOffsets.size() && pi < d.userPolylineClosed.size() && d.userPolylineClosed[pi]) {
+      const auto begin = static_cast<size_t>(d.userPolylineOffsets[pi]);
+      const auto end = std::min(static_cast<size_t>(d.userPolylineOffsets[pi + 1]), d.vertexCount());
+      for (size_t v = begin; v < end; ++v) {
+        const auto from = d.vertex(v), to = d.vertex(v + 1 < end ? v + 1 : begin);
+        out->push_back({from.x, from.y});
+        const double bulge = v < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[v] : 0.0;
+        const BulgeArcSpan arc = BulgeArc(from.x, from.y, to.x, to.y, bulge);
+        if (!arc.valid)
+          continue;
+        const int pieces = PlanBulgeArcSegmentCount(arc);
+        const double half = 0.5 * arc.sweep / pieces;
+        const double outer = arc.radius * half / std::sin(half);
+        for (int k = 1; k < 2 * pieces; ++k) {
+          const double angle = arc.startAngle + half * k, r = k % 2 ? outer : arc.radius;
+          out->push_back({arc.cx + r * std::cos(angle), arc.cy + r * std::sin(angle)});
+        }
+      }
+      if (out->size() >= 3)
+        return true;
+      out->clear();
+    }
+  }
   ResolvedChain chain;
   if (!ResolveDefinitionChain(st, entityId, /*requireClosed=*/true, chain) || chain.verts.size() < 3) {
     if (err)
@@ -294,6 +330,16 @@ TinBuildResult RunSurfaceBuild(const SurfaceBuildInputs& in) {
     return BuildTinVolumeSurface(in.volumeBaseVertsXyz, in.volumeBaseIndices, in.volumeCompVertsXyz,
                                  in.volumeCompIndices, in.originX, in.originY);
   TinBuildResult r = BuildTin(in.pts, in.constraints);
+  if (!in.flatRings.empty()) {
+    // A boundary drawn with no elevation says where the surface stops, not how high it is there (issue #1908):
+    // lay it on the ground the points make, then build again with it as an edge.
+    std::vector<TinConstraint> edges = in.constraints;
+    for (const auto& ring : in.flatRings) {
+      const std::vector<TinConstraint> laid = r.ok() ? TinRingOnSurface(r, ring) : TinRingAtDatum(ring);
+      edges.insert(edges.end(), laid.begin(), laid.end());
+    }
+    r = BuildTin(in.pts, edges);
+  }
   if (r.ok())
     TinCullByBoundaries(r.indices, r.vertsXyz, in.cullLoops);
   return r;
@@ -580,7 +626,7 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
         if (dx * dx + dy * dy < nearestD2) { nearestD2 = dx * dx + dy * dy; nearest = &basin; }
       }
       if (nearest && nearestD2 < 1.e-6) {
-        label.text = "Watershed " + FormatLinear(nearest->area2d, st.displayLinearPrecision) + " sq ft";
+        label.text = "Watershed " + FormatLinear(nearest->area2d, st.displayLinearPrecision) + " " + AreaUnitLabel(st.drawing.drawingInsUnits);
         changed = true; valueAvailable = true;
       }
     }
@@ -598,18 +644,15 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
       const WatershedResult result = ComputeWatershed(surface.tin->vertsXyz, surface.tin->indices);
       for (const WatershedBasin& basin : result.basins) {
         cells.push_back("Basin " + std::to_string(basin.id));
-        cells.push_back(FormatLinear(basin.area2d, st.displayLinearPrecision) + " sq ft");
+        cells.push_back(FormatLinear(basin.area2d, st.displayLinearPrecision) + " " + AreaUnitLabel(st.drawing.drawingInsUnits));
         cells.push_back(basin.drain == DrainKind::Depression ? "depression" : basin.drain == DrainKind::Flat ? "flat" : "boundary");
       }
     } else if (kind == "contour" && style) {
       const SurfaceStats stats = ComputeSurfaceStats(surface.tin->vertsXyz, surface.tin->indices,
                                                       static_cast<int>(surface.breaklines.size()), surface.isVolumeSurface());
       std::vector<double> levels = style->userContourFt;
-      if (levels.empty() && style->minorIntervalFt > 0.0 && stats.built) {
-        const int first = static_cast<int>(std::ceil(stats.minZ / style->minorIntervalFt));
-        const int last = static_cast<int>(std::floor(stats.maxZ / style->minorIntervalFt));
-        if (last - first < 1000) for (int n = first; n <= last; ++n) levels.push_back(n * style->minorIntervalFt);
-      }
+      if (levels.empty() && stats.built && ContourLevelCount(stats.minZ, stats.maxZ, style->minorIntervalFt) <= 1000.0)
+        ContourLevels(stats.minZ, stats.maxZ, style->minorIntervalFt, &levels);
       for (double level : levels) { cells.push_back("Contour"); cells.push_back(FormatLinear(level, st.displayLinearPrecision)); cells.push_back("—"); }
     } else if (style) {
       const bool arrows = kind == "slopearrow";
@@ -1512,7 +1555,6 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
       continue;
     }
     resolvedBoundaries.push_back(b);
-    AppendChainConstraints(chain, /*forceClosed=*/true, in.constraints, &in.constraintSourceIds, b.entityId);
     TinBoundaryLoop loop;
     loop.kind = b.kind == CadBoundaryKind::Outer ? TinBoundaryKind::Outer
               : b.kind == CadBoundaryKind::Hide  ? TinBoundaryKind::Hide
@@ -1521,6 +1563,17 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
                                                  : TinBoundaryKind::Clip;
     for (const auto& v : chain.verts)
       loop.ring.push_back({v[0], v[1]});
+    if (std::all_of(chain.verts.begin(), chain.verts.end(), [](const auto& v) { return v[2] == 0.0; })) {
+      std::vector<std::pair<double, double>> ring;
+      if (VolumeClipRingLocalXy(st, b.entityId, &ring, nullptr)) {  // holds the true area where the boundary curves
+        for (auto& p : ring)
+          p = {p.first + in.originX, p.second + in.originY};
+        loop.ring = std::move(ring);
+      }
+      in.flatRings.push_back(loop.ring);
+    } else {
+      AppendChainConstraints(chain, /*forceClosed=*/true, in.constraints, &in.constraintSourceIds, b.entityId);
+    }
     in.cullLoops.push_back(std::move(loop));
   }
   surface.boundaries = std::move(resolvedBoundaries);
@@ -1534,7 +1587,8 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
       if (loop.kind == TinBoundaryKind::Clip)
         clips.push_back(&loop);
     }
-    if (!clips.empty()) {
+    // A clip with no elevation needs the shots outside it too: they give the ground along its edge.
+    if (!clips.empty() && in.flatRings.empty()) {
       std::vector<TinInputPoint> kept;
       kept.reserve(in.pts.size());
       for (const TinInputPoint& p : in.pts) {

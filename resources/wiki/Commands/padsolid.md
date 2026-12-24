@@ -12,6 +12,11 @@ Builds cut and fill solids between a building pad and a surface.
 
 Or give both on one line: `PADSOLID <surface>, <pad elevation>`.
 
+Cut and fill are exact: the surface's own triangles are clipped to the boundary and split where the ground meets the
+pad, and the volume of each piece is added up. They match `VOLUMES` for the same pad. If part of the boundary is not
+over the surface, that part is left out and the command says how much. Over 50,000 triangles the volumes are still
+reported but the solids are not drawn.
+
 ---
 
 ## Related

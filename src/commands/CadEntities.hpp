@@ -487,6 +487,8 @@ struct CadAnnotation {
   /// \c Kind::DimAngular — vertex (center) of the measured angle.
   double dimAngVertexX = 0.0;
   double dimAngVertexY = 0.0;
+  /// \c Kind::DimAngular — measures the outside of its rays, over 180 degrees (issue #1908).
+  bool dimAngReflex = false;
   /// Signed distance from chord midpoint to dimension line: aligned uses N=(-T.y,T.x) with T=normalize(e2-e1); linear uses N=(-sin r, cos r) for its rotation r; angular uses arc radius (world units).
   double dimSignedOffset = 0.0;
   /// \c Kind::DimLinear only — the angle of the dimension line, AutoCAD's DIMENSION group 50 (issue
@@ -917,8 +919,8 @@ inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
       by = l1 > 1e-12 ? u1x / l1 : 1.0;
     }
     const double bl = std::hypot(bx, by);
-    bx /= bl;
-    by /= bl;
+    bx /= a.dimAngReflex ? -bl : bl;
+    by /= a.dimAngReflex ? -bl : bl;
     const ray3d::Vec3 v = plan(a.dimAngVertexX, a.dimAngVertexY);
     ray3d::Vec3 e1 = plan(a.dimExt1X, a.dimExt1Y), e2 = plan(a.dimExt2X, a.dimExt2Y);
     ray3d::Vec3 arc = plan(a.dimAngVertexX + a.dimSignedOffset * bx, a.dimAngVertexY + a.dimSignedOffset * by);
@@ -1524,6 +1526,51 @@ struct CadEllipse {
 /// elliptical arc only the part it was cut to.
 [[nodiscard]] inline double EllipseSpanAngleAt(const CadEllipse& e, double t) {
   return static_cast<double>(e.startRad) + static_cast<double>(e.sweepRad) * t;
+}
+
+/// The ellipse through centre + \p major cos t + \p minor sin t for t from \p from to \p to, all in world axes, whatever
+/// angle the two make: a stretched block turns an ellipse's axes into directions that are no longer square to each other.
+/// \p centre is in the drawing's own coordinates. False when the two are in line, which is no ellipse.
+[[nodiscard]] inline bool EllipseFromAxes(const ray3d::Vec3& centre, ray3d::Vec3 major, ray3d::Vec3 minor, double from, double to,
+                                          CadEllipse* out) {
+  constexpr double kTurn = 6.28318530717958647692;
+  double sweep = std::fmod(to - from, kTurn);
+  if (sweep < 0.0) sweep += kTurn;
+  const bool whole = sweep < 1e-9 || kTurn - sweep < 1e-6;
+  const double mm = ray3d::Dot(major, major), nn = ray3d::Dot(minor, minor), mn = ray3d::Dot(major, minor);
+  // Square and longest first already: leave the numbers exactly as they came.
+  if (std::fabs(mn) > 1e-12 * std::sqrt(mm * nn) || nn > mm * (1.0 + 1e-12)) {
+    const double turn = 0.5 * std::atan2(2.0 * mn, mm - nn);
+    const ray3d::Vec3 m = major, n = minor;
+    major = ray3d::Add(ray3d::Scale(m, std::cos(turn)), ray3d::Scale(n, std::sin(turn)));
+    minor = ray3d::Add(ray3d::Scale(m, -std::sin(turn)), ray3d::Scale(n, std::cos(turn)));
+    from -= turn;
+  }
+  ray3d::Vec3 normal = ray3d::Cross(major, minor);
+  const double size = ray3d::Length(normal);
+  if (!(size > 1e-24) || !std::isfinite(size)) return false;
+  normal = ray3d::Scale(normal, 1.0 / size);
+  if (std::fabs(normal.x) + std::fabs(normal.y) < 1e-12) {
+    if (normal.z < 0.0) from = -(from + sweep);  // seen from below it runs the other way
+    normal = {0.0, 0.0, 1.0};
+  }
+  CadEllipse e;
+  e.cx = centre.x;
+  e.cy = centre.y;
+  e.z = centre.z;
+  e.nx = normal.x;
+  e.ny = normal.y;
+  e.nz = normal.z;
+  const ucs::Ucs plane = CurvePlane(e);
+  e.majVx = ray3d::Dot(major, plane.xAxis);
+  e.majVy = ray3d::Dot(major, plane.yAxis);
+  e.ratio = ray3d::Length(minor) / ray3d::Length(major);
+  if (!whole) {
+    e.startRad = from;
+    e.sweepRad = sweep;
+  }
+  *out = e;
+  return true;
 }
 
 /// Whether \p e offers grips at all, and \ref EllipseGripPoints their three world positions: the

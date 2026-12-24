@@ -194,6 +194,15 @@ StepDescriptor LineSession::currentStep(const AppCommandState& st) const {
   return StepDescriptor::Point(prompt, dyn, BlankEnterPolicy::Custom);
 }
 
+/// A distance typed along a bearing or an ortho axis is a level one: 100 ft from a point at elevation 10 ends at
+/// elevation 10, not on the work plane (issue #1908).
+static void StayLevelWithAnchor(AppCommandState& st) {
+  if (!CadWorkPlaneIsWorldXy(st)) return;
+  st.resolvedPointZ = st.anchorZ;
+  st.resolvedPointZValid = st.resolvedPointZTyped = true;
+  st.viewportSnapPickValid = false;
+}
+
 StepSubmitResult LineSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                      std::vector<std::string>& log) {
   const bool allowRel = (phase == LinePhase::NeedNextPoint);
@@ -219,8 +228,10 @@ StepSubmitResult LineSession::onText(AppCommandState& st, const std::string& tri
     if (ParseDistanceToken(trimmedLine, &dist)) {
       if (std::fabs(dist) < 1e-20)
         log.push_back("LINE — distance must be non-zero.");
-      else
+      else {
+        StayLevelWithAnchor(st);
         SubmitLineVertex(st, st.anchorX + angle.lockUx * dist, st.anchorY + angle.lockUy * dist, log);
+      }
       return StepSubmitResult::Handled;
     }
   }
@@ -234,8 +245,10 @@ StepSubmitResult LineSession::onText(AppCommandState& st, const std::string& tri
         double ux = 0.0, uy = 0.0;
         if (!OrthoUnitTowardUiCursorFromAnchor(st, &ux, &uy))
           log.push_back("Ortho distance needs cursor direction — move crosshair away from anchor, then enter distance.");
-        else
+        else {
+          StayLevelWithAnchor(st);
           SubmitLineVertex(st, st.anchorX + ux * dist, st.anchorY + uy * dist, log);
+        }
       } else {
         if (!OrthoUcsDirectDistancePoint(st, dist, &px, &py))
           log.push_back("Ortho distance needs cursor direction — move crosshair away from anchor, then enter distance.");
@@ -445,8 +458,10 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
     if (ParseDistanceToken(trimmedLine, &dist)) {
       if (std::fabs(dist) < 1e-20)
         log.push_back("POLYLINE — distance must be non-zero.");
-      else
+      else {
+        StayLevelWithAnchor(st);
         SubmitPolylineVertex(st, st.anchorX + angle.lockUx * dist, st.anchorY + angle.lockUy * dist, log);
+      }
       return st.active == CadCommandKind::None ? StepSubmitResult::Finished : StepSubmitResult::Handled;
     }
   }
@@ -460,8 +475,10 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
         double ux = 0.0, uy = 0.0;
         if (!OrthoUnitTowardUiCursorFromAnchor(st, &ux, &uy))
           log.push_back("Ortho distance needs cursor direction — move crosshair away from anchor, then enter distance.");
-        else
+        else {
+          StayLevelWithAnchor(st);
           SubmitPolylineVertex(st, st.anchorX + ux * dist, st.anchorY + uy * dist, log);
+        }
       } else {
         if (!OrthoUcsDirectDistancePoint(st, dist, &px, &py))
           log.push_back("Ortho distance needs cursor direction — move crosshair away from anchor, then enter distance.");
@@ -1217,7 +1234,6 @@ StepSubmitResult DimSession::onText(AppCommandState& st, const std::string& trim
     return StepSubmitResult::Handled;
   }
   if (linear && phase == DimPhase::WaitDimLinePt && (dimLow == "h" || dimLow == "v")) {
-    linearRotated = false;
     CadDimLinearApplyHVHotkey(st, dimLow == "v", log);
     return StepSubmitResult::Handled;
   }

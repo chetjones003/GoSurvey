@@ -333,29 +333,32 @@ namespace {
   return st.drawing.cadSurfaces[static_cast<size_t>(ix)].name;
 }
 
+/// "cut 1.00 yd3, fill 2.00 yd3, net 1.00 yd3, cut area 30.00 ft2, ..." in the drawing's units.
+std::string VolumeSummary(const AppCommandState& st, const SurfaceVolumeResult& r) {
+  const auto volume = [&st](double v) { return FormatVolume(v, st.drawing.drawingInsUnits, st.displayLinearPrecision); };
+  const auto area = [&st](double a) { return FormatLinear(a, st.displayLinearPrecision) + " " + AreaUnitLabel(st.drawing.drawingInsUnits); };
+  return "cut " + volume(r.cutFt3) + ", fill " + volume(r.fillFt3) + ", net " + volume(r.netFt3) + ", cut area " +
+         area(r.cutAreaFt2) + ", fill area " + area(r.fillAreaFt2) + ", common area " + area(r.commonAreaFt2) + ".";
+}
+
 void RememberVolumeResult(AppCommandState& st, const SurfaceVolumeResult& r, const std::string& baseName,
                           const std::string& comparisonName) {
   st.hasLastVolumeResult = true;
   st.lastVolumeResult = r;
   st.lastVolumeBaseName = baseName;
   st.lastVolumeComparisonName = comparisonName;
-  const int p = st.displayLinearPrecision;
-  char buf[512];
-  std::snprintf(buf, sizeof(buf),
-                "Volume report: cut %s, fill %s, net %s, cut area %s ft2, fill area %s ft2, common area %s ft2.",
-                FormatVolumeYd3(r.cutFt3, p).c_str(), FormatVolumeYd3(r.fillFt3, p).c_str(),
-                FormatVolumeYd3(r.netFt3, p).c_str(), FormatLinear(r.cutAreaFt2, p).c_str(),
-                FormatLinear(r.fillAreaFt2, p).c_str(), FormatLinear(r.commonAreaFt2, p).c_str());
-  st.lastVolumeReportText = buf;
+  st.lastVolumeReportText = "Volume report: " + VolumeSummary(st, r);
 }
 
-void AppendVolumeTableItemValue(const SurfaceVolumeResult& r, int p, std::vector<std::string>* cells) {
+void AppendVolumeTableItemValue(const AppCommandState& st, const SurfaceVolumeResult& r, std::vector<std::string>* cells) {
   if (!cells)
     return;
+  const int p = st.displayLinearPrecision, units = st.drawing.drawingInsUnits;
+  const std::string square = std::string(" ") + AreaUnitLabel(units);
   cells->insert(cells->end(),
-                {"Cut", FormatVolumeYd3(r.cutFt3, p), "Fill", FormatVolumeYd3(r.fillFt3, p), "Net",
-                 FormatVolumeYd3(r.netFt3, p), "Cut area", FormatLinear(r.cutAreaFt2, p) + " ft2", "Fill area",
-                 FormatLinear(r.fillAreaFt2, p) + " ft2", "Common area", FormatLinear(r.commonAreaFt2, p) + " ft2"});
+                {"Cut", FormatVolume(r.cutFt3, units, p), "Fill", FormatVolume(r.fillFt3, units, p), "Net",
+                 FormatVolume(r.netFt3, units, p), "Cut area", FormatLinear(r.cutAreaFt2, p) + square, "Fill area",
+                 FormatLinear(r.fillAreaFt2, p) + square, "Common area", FormatLinear(r.commonAreaFt2, p) + square});
 }
 
 } // namespace
@@ -383,9 +386,44 @@ int AppendXyzPathAsPolyline(AppCommandState& st, const std::vector<double>& xyz,
 
 namespace {
 
+/// The arc a polyline's vertex \p vi carries on its way from \p p0 to \p p1, turning about the vertex's
+/// own normal. \p isArc is false for a straight segment. Returns false when the stored arc cannot be
+/// real: one held flat whose ends stand at different heights.
+bool PolylineArcEdge(const DrawingContent& d, size_t vi, const ray3d::Vec3& p0, const ray3d::Vec3& p1, bool* isArc,
+                     ray3d::Vec3* centre, ray3d::Vec3* normal, double* sweep) {
+  *isArc = false;
+  const double bulge = vi < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[vi] : 0.0;
+  if (bulge == 0.0)
+    return true;
+  *normal = {0.0, 0.0, 1.0};
+  if (vi * 3 + 2 < d.userPolylineVertsNormal.size())
+    *normal = {d.userPolylineVertsNormal[vi * 3], d.userPolylineVertsNormal[vi * 3 + 1],
+               d.userPolylineVertsNormal[vi * 3 + 2]};
+  if (IsFlatNormal(normal->x, normal->y, normal->z)) {
+    if (std::fabs(p0.z - p1.z) > 1e-6)
+      return false;
+    *normal = {0.0, 0.0, 1.0};
+    const BulgeArcSpan span = BulgeArc(0.0, 0.0, p1.x - p0.x, p1.y - p0.y, bulge);
+    *isArc = span.valid;
+    *centre = {p0.x + span.cx, p0.y + span.cy, p0.z};
+    *sweep = span.sweep;
+    return true;
+  }
+  ucs::Ucs plane;
+  if (!ucs::FromNormal(p0, *normal, &plane))
+    return false;
+  *normal = plane.zAxis;
+  const ucs::Point2D end = ucs::WorldToPlane(plane, p1);
+  const BulgeArcSpan span = BulgeArc(0.0, 0.0, end.x, end.y, bulge);
+  *isArc = span.valid;
+  *centre = ucs::PlaneToWorld(plane, ucs::Point2D{span.cx, span.cy});
+  *sweep = span.sweep;
+  return true;
+}
+
 /// Build a `brep::Profile` (storage coordinates — ADR-025 D2) from one selected entity, or return
-/// false if it is not an eligible extrude profile. Increment 1b accepts a **closed polyline**
-/// (straight segments) and a **circle**; arcs-in-polylines and multi-loop regions are later work.
+/// false if it is not an eligible profile: a **closed polyline**, whose arcs stay arcs, or a
+/// **circle**. Multi-loop regions are later work.
 bool ExtrudeProfileFromSelection(const AppCommandState& st, const SelectedEntity& sel,
                                  brep::Profile* out) {
   constexpr double kPiLocal = 3.14159265358979323846;
@@ -411,8 +449,18 @@ bool ExtrudeProfileFromSelection(const AppCommandState& st, const SelectedEntity
     // A closed polyline may or may not repeat its first vertex at the end.
     if (pts.size() >= 2 && ray3d::Length(ray3d::Sub(pts.front(), pts.back())) < 1e-7)
       pts.pop_back();
-    if (pts.size() < 3)
+    if (pts.size() < 2)
       return false;
+    std::vector<brep::ProfileEdge> edges(pts.size());
+    std::vector<ray3d::Vec3> arcNormals(pts.size());
+    int firstArc = -1;
+    for (size_t i = 0; i < pts.size(); ++i) {
+      if (!PolylineArcEdge(st.drawing, static_cast<size_t>(vB) + i, pts[i], pts[(i + 1) % pts.size()], &edges[i].arc,
+                           &edges[i].centre, &arcNormals[i], &edges[i].sweep))
+        return false;
+      if (edges[i].arc && firstArc < 0)
+        firstArc = static_cast<int>(i);
+    }
 
     // Fit the profile plane by Newell's method — robust for a non-planar-ish ring, and it gives the
     // area-weighted normal. Orient it "up" for a roughly-horizontal profile so `EXTRUDE 10` rises.
@@ -426,6 +474,8 @@ bool ExtrudeProfileFromSelection(const AppCommandState& st, const SelectedEntity
       nrm.z += (a.x - b.x) * (a.y + b.y);
       centroid = ray3d::Add(centroid, a);
     }
+    if (firstArc >= 0)
+      nrm = arcNormals[static_cast<size_t>(firstArc)];  // the corners alone may be in line, as two half circles are
     if (ray3d::Length(nrm) < 1e-12)
       return false;  // collinear / degenerate
     nrm = ray3d::Normalize(nrm);
@@ -436,9 +486,16 @@ bool ExtrudeProfileFromSelection(const AppCommandState& st, const SelectedEntity
     ucs::Ucs plane;
     if (!ucs::FromNormal(centroid, nrm, &plane))
       return false;
+    for (size_t i = 0; i < edges.size(); ++i) {
+      const double facing = edges[i].arc ? ray3d::Dot(arcNormals[i], plane.zAxis) : 1.0;
+      if (std::fabs(facing) < 1.0 - 1e-9)
+        return false;  // an arc leaning out of the outline's plane
+      if (facing < 0.0)
+        edges[i].sweep = -edges[i].sweep;
+    }
     out->plane = plane;
     out->vertices = std::move(pts);
-    out->edges.assign(out->vertices.size(), brep::ProfileEdge{});
+    out->edges = std::move(edges);
     return true;
   }
 

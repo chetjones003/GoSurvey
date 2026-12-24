@@ -27,7 +27,7 @@ grading's baseline. Points are typed in drawing coordinates. Slopes and grades a
 | `Below, <member>, <other>, <ft>[, <x>, <y>, <other x>, <other y>]` | The member sits at least that far below the other, where they are closest or between the two points. Refused when the two are one feature, since they move together |
 | `Depth, <member>, <ft>` | The member cuts or fills no deeper than that |
 | `Grade, <feature line>, <max %>` | No segment of the line is steeper than that |
-| `Cross, <feature line>, <max %>` | The grade square to the line, measured 1 ft either side, is no steeper than that. A grade break within that foot reads as steep |
+| `Cross, <feature line>, <max %>` | The grade square to the line is no steeper than that on either side. Each side is measured by itself over the first 1 ft, at the ends of every segment and at least every 5 ft along it |
 | `Same, <x1>, <y1>, <x2>, <y2>` | The grade is the same at both points |
 | `Drain` | No low area on the group holds water. Water that reaches a [[Commands/drain]] drains away |
 | `Flow, <member>` | Water from every part of the member reaches a drain or a marked outlet ([[Commands/gradinggroup]]). Measured as the share of its area that drains nowhere |

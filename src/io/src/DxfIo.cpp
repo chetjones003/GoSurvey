@@ -6,6 +6,7 @@
 #include "CadCommands.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "PolylineTiltedArc.hpp"
+#include "CurveExchange.hpp"
 #include "CadDimStroke.hpp"  // one source for dimension geometry, shared with the viewport and the plot
 #include "CadLinetype.hpp"
 #include "DxfColors.hpp"
@@ -241,13 +242,18 @@ struct DxfEllipseAsWritten {
   double majVx = 0.0;
   double majVy = 0.0;
   double ratio = 0.0;
+  double from = 0.0, to = 0.0;  ///< Groups 41 and 42: the span drawn, a full turn for a closed ellipse.
 };
 
-DxfEllipseAsWritten DxfEllipseToWrite(const CadEllipse& el) {
+DxfEllipseAsWritten DxfEllipseToWrite(const CadEllipse& drawn) {
+  const CadEllipse el = EllipseForExchange(drawn);
   DxfEllipseAsWritten w{};
   w.majVx = DxfStatedValue(el.majVx);
   w.majVy = DxfStatedValue(el.majVy);
   w.ratio = DxfStatedValue(el.ratio);
+  const bool whole = EllipseIsFullTurn(el);
+  w.from = whole ? 0.0 : DxfStatedValue(el.startRad);
+  w.to = whole ? 2.0 * kPi : DxfStatedValue(el.startRad + el.sweepRad);
   return w;
 }
 

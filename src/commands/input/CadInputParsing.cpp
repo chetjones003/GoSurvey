@@ -171,8 +171,9 @@ static bool PeelOptionalPointZ(const std::string& raw, std::string* outXy, doubl
 // A typed Z (REQ-354 / D-2026-09-28-j) is read at every prompt that comes through here: `x,y,z` puts
 // the point at elevation z whatever ELEV is (a UCS Z under a tilted UCS, #1797), and `@dx,dy,dz`
 // lifts it dz from the base — the caller's \p baseWorldZ when it has one (LINE's anchor), the work
-// plane otherwise. The Z reaches the ~29 commit sites the way a tilted plane's already does, through
-// resolvedPointZ, and it beats a leftover mouse snap: the user just typed it.
+// plane otherwise. `@dx,dy` stays at a \p baseWorldZ, as in AutoCAD (issue #1908). The Z reaches
+// the ~29 commit sites the way a tilted plane's already does, through resolvedPointZ, and it beats a leftover
+// mouse snap: the user just typed it.
 // The double-output core (issue #1668). Points are stored in double; a float local
 // coordinate near 5,000 ft is only good to ~0.0005 ft — a minute of arc over a 1 ft ray.
 static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, double* lx, double* ly,
@@ -227,7 +228,7 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
       // what makes a relative move from a snapped point stay where the user put it.
       const ray3d::Vec3 baseUcs = ucs::WorldToUcs(
           st.activeUcs,
-          {baseWx, baseWy, hasZ ? baseZ : static_cast<double>(CadWorkPlaneElevation(st))});
+          {baseWx, baseWy, baseZ});
       world = ucs::UcsToWorld(st.activeUcs, {baseUcs.x + a, baseUcs.y + b, baseUcs.z + (hasZ ? typedZ : 0.0)});
     } else {
       // A typed Z on a level frame is the elevation itself, whatever ELEV is (#1797); without one
@@ -264,7 +265,7 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
   CadCoord::LocalFromWorld(st, wx, wy, lx, ly);
   if (!validLocal(*lx) || !validLocal(*ly))
     return false;
-  if (hasZ) {
+  if (hasZ || (relText && baseWorldZ)) {
     const double z = relText ? baseZ + typedZ : typedZ;
     if (!validLocal(z))
       return false;

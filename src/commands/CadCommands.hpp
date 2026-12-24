@@ -248,6 +248,7 @@ struct BreakPoint {
   double param = 0.0;
   double theta = 0.0;
   int segIndex = -1;
+  double fraction = 0.0;  ///< Polyline only: how far along that edge, 0 to 1 of its length.
 };
 
 // PaperEntityRef (selected paper-space entity) is defined in PaperSpace.hpp so header-only selection
@@ -315,7 +316,7 @@ bool CadDimAlignedBuildDraft(const AppCommandState& st, double cursorWx, double 
 /// Updates \p st.dimLinearDraftVertical from cursor vs chord midpoint unless user locked with H/V.
 void CadDimLinearUpdateDraftOrientation(AppCommandState& st, double cursorWx, double cursorWy);
 /// \p vertical true = measure |ΔY| (vertical dimension line); false = measure |ΔX| (horizontal dim line).
-/// Locks orientation until the crosshair moves enough to clear the user lock.
+/// Holds until the dimension is placed, as in AutoCAD; the other letter or R changes it.
 void CadDimLinearApplyHVHotkey(AppCommandState& st, bool vertical, std::vector<std::string>& log);
 /// Live DIMLINEAR preview (\p st.active == DimLinear, \p st.dimPhase == WaitDimLinePt).
 bool CadDimLinearBuildDraft(AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
@@ -594,6 +595,7 @@ struct CadClipboard {
   std::string srcProjectFolder;         ///< UTF-8; tells apart two open projects that share a name (issue #726)
   std::string srcZone;                 ///< CS-MAP code of the source drawing; empty = none
   double      srcMetersPerUnit = 0.0;   ///< the source drawing's unit in meters; 0 = unknown
+  bool        srcTransformApplied = false;  ///< the source drawing is on ground coordinates (REQ-360), not its zone's grid
   double      srcOriginX = 0.0, srcOriginY = 0.0;  ///< the source drawing's document origin: world = local + origin
 
   bool empty() const {

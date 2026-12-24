@@ -51,7 +51,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
     }
   }
   for (size_t i = 0; i < content.userArcs.size(); ++i) {
-    const CadArc& arc = content.userArcs[i];
+    const CadArc arc = ArcForExchange(content.userArcs[i]);
     dwg_point_3d c{arc.cx, arc.cy, arc.z};
     const double a0 = static_cast<double>(arc.startRad);
     const double a1 = a0 + static_cast<double>(arc.sweepRad);
@@ -74,22 +74,14 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
     }
   }
   for (size_t i = 0; i < content.userEllipses.size(); ++i) {
-    const CadEllipse& el = content.userEllipses[i];
+    const CadEllipse el = EllipseForExchange(content.userEllipses[i]);
     dwg_point_3d c{el.cx, el.cy, el.z};
     const double majLen = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
     if (majLen < 1e-12)
       continue;
-    double ratio = static_cast<double>(el.ratio);
-    if (ratio <= 0.0 || ratio > 1.0)
-      ratio = 1.0;
-    if (Dwg_Entity_ELLIPSE* e = dwg_add_ELLIPSE(blkhdr, &c, majLen, ratio)) {
+    if (Dwg_Entity_ELLIPSE* e = dwg_add_ELLIPSE(blkhdr, &c, majLen, el.ratio)) {
       apply(e->parent, AttrAt(content.userEllAttrs, i));
-      e->sm_axis.x = static_cast<double>(el.majVx);
-      e->sm_axis.y = static_cast<double>(el.majVy);
-      e->sm_axis.z = 0.0;
-      e->axis_ratio = ratio;
-      e->start_angle = 0.0;
-      e->end_angle = 2.0 * kPi;
+      SetDwgEllipse(e, el);
     }
   }
   for (size_t i = 0; i + 1 < content.userPolylineOffsets.size(); ++i) {

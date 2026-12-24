@@ -3,6 +3,7 @@
 #include "blocks/CadBlockCreateInternal.hpp"
 #include "connect/CadBlockConnectInternal.hpp"
 #include "CadCommands.hpp"
+#include <GoSurvey/Document/EntityKindOps.hpp>
 #include "engine/CommandRegistry.hpp"
 #include "ProjectWarnings.hpp"
 #include <GoSurvey/Core/StringUtil.hpp>
@@ -263,6 +264,32 @@ int PickCadBlockRefAt(double wx, double wy, const AppCommandState& st, float ort
   return best;
 }
 
+/// The point typed in one line as separate X, Y and, when \p z is given, Z: read as any typed point is, in the UCS and
+/// the drawing's coordinates. Without a Z it is at 0, or on the plane of a UCS that is set.
+static bool TypedBlockPoint(AppCommandState& st, const std::string& x, const std::string& y, const std::string* z, double* px,
+                            double* py, double* pz) {
+  double number = 0.0;
+  if (!TryParseF(x, number) || !TryParseF(y, number) || (z && !TryParseF(*z, number)))
+    return false;
+  double at[3] = {};
+  const bool ok = ParseStoragePointZ(st, x + "," + y + (z ? "," + *z : std::string()), &at[0], &at[1], &at[2], false, 0.0, 0.0);
+  st.resolvedPointZValid = false;  // the elevation is this command's own, not the next point's
+  st.resolvedPointZTyped = false;
+  if (!ok)
+    return false;
+  *px = at[0];
+  *py = at[1];
+  *pz = z || !ucs::IsWorld(st.activeUcs) ? at[2] : 0.0;
+  return true;
+}
+
+/// Turns, scales or mirrors the selected inserts as ROTATE, SCALE and MIRROR do.
+static void TransformSelectedInserts(AppCommandState& st, const GoSurvey::Document::SimilarityTransform& xf) {
+  for (const SelectedEntity& e : st.selection)
+    if (e.type == SelectedEntity::Type::BlockRef && e.index >= 0 && static_cast<size_t>(e.index) < st.drawing.cadBlockRefs.size())
+      GoSurvey::Document::TransformEntity(st.drawing, EntityRef{EntityKind::BlockRef, e.index}, xf);
+}
+
 bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, std::istream& args,
                              std::vector<std::string>& log) {
   const std::string tok = StringUtil::toLowerAsciiCopy(plotTok);
@@ -301,8 +328,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     double bx = 0.0, by = 0.0, bz = 0.0;
-    if (!TryParseF(f[1], bx) || !TryParseF(f[2], by) ||
-        (f.size() == 5 && !TryParseF(f[4], bz))) {
+    if (!TypedBlockPoint(st, f[1], f[2], f.size() == 5 ? &f[4] : nullptr, &bx, &by, &bz)) {
       log.push_back("BLOCK — base point must be numbers.");
       return true;
     }
@@ -316,12 +342,8 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     PushUndoSnapshot(st, "Block");
     CadBlockDefinition def;
     def.name = f[0];
-    def.baseX = bx;
-    def.baseY = by;
-    def.baseZ = bz;
     def.units = CadDrawingInsUnitsName(st.drawing.drawingInsUnits);
     CaptureSelectionInto(st, &def.content, bx, by, bz, &log, "BLOCK");
-    CadBlockBakeBasePoint(&def);
     for (const CadBlockNested& n : def.content.nested) {
       if (CadBlockWouldCycle(st.drawing.blockDefs, def.name, n.defName)) {
         log.push_back("BLOCK — refused: nested block would create a circular reference.");
@@ -360,18 +382,14 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     CadBlockXform xf;
-    double x = 0.0, y = 0.0, z = 0.0, rotationDeg = 0.0;
-    if (!TryParseF(f[1], x) || !TryParseF(f[2], y) ||
+    double rotationDeg = 0.0;
+    if (!TypedBlockPoint(st, f[1], f[2], f.size() == 8 ? &f[7] : nullptr, &xf.x, &xf.y, &xf.z) ||
         (f.size() >= 5 && (!TryParseF(f[3], xf.sx) || !TryParseF(f[4], xf.sy))) ||
         (f.size() >= 6 && !TryParseF(f[5], rotationDeg)) ||
-        (f.size() >= 7 && !TryParseF(f[6], xf.sz)) ||
-        (f.size() == 8 && !TryParseF(f[7], z))) {
+        (f.size() >= 7 && !TryParseF(f[6], xf.sz))) {
       log.push_back("INSERT — coordinates and scales must be numbers.");
       return true;
     }
-    xf.x = x;
-    xf.y = y;
-    xf.z = z;
     if (f.size() >= 6)
       xf.rotZ = InsertRotZFromCwNorthDeg(rotationDeg);
     std::snprintf(st.insertBlockName, sizeof(st.insertBlockName), "%s", f[0].c_str());
@@ -564,12 +582,8 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     double bx = 0.0, by = 0.0, bz = 0.0;
-    if (!TryParseF(f[1], bx) || !TryParseF(f[2], by)) {
+    if (!TypedBlockPoint(st, f[1], f[2], f.size() >= 4 ? &f[3] : nullptr, &bx, &by, &bz)) {
       log.push_back("BLOCKREDEF — base point must be numbers.");
-      return true;
-    }
-    if (f.size() >= 4 && !TryParseF(f[3], bz)) {
-      log.push_back("BLOCKREDEF — base Z must be a number.");
       return true;
     }
     CadBlockContent c;
@@ -1314,13 +1328,13 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
-    if (!TryParseF(f[0], x0) || !TryParseF(f[1], y0) ||
-        !TryParseF(f[2], x1) || !TryParseF(f[3], y1)) {
+    double z0 = 0.0, z1 = 0.0;
+    if (!TypedBlockPoint(st, f[0], f[1], nullptr, &x0, &y0, &z0) || !TypedBlockPoint(st, f[2], f[3], nullptr, &x1, &y1, &z1)) {
       log.push_back("MKLINE — coordinates must be numbers.");
       return true;
     }
     PushUndoSnapshot(st, "Mkline");
-    st.drawing.pushLine(CadLineRecord{x0, y0, 0.0, x1, y1, 0.0});
+    st.drawing.pushLine(CadLineRecord{x0, y0, z0, x1, y1, z1});
     st.drawing.userLineAttrs.push_back(NewBlockAttr(st));
     EnsureEntityIds(st);
     BumpCadGpuCache(st);
@@ -1420,20 +1434,14 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("ROTATESEL — usage: ROTATESEL <baseX>, <baseY>, <deg>.");
       return true;
     }
-    double bx = 0.0, by = 0.0, degrees = 0.0;
-    if (!TryParseF(f[0], bx) || !TryParseF(f[1], by) || !TryParseF(f[2], degrees)) {
+    double bx = 0.0, by = 0.0, bz = 0.0, degrees = 0.0;
+    if (!TypedBlockPoint(st, f[0], f[1], nullptr, &bx, &by, &bz) || !TryParseF(f[2], degrees)) {
       log.push_back("ROTATESEL — values must be numbers.");
       return true;
     }
     const double rad = degrees * 0.017453292519943296;
     PushUndoSnapshot(st, "Rotatesel");
-    for (const SelectedEntity& e : st.selection) {
-      if (e.type != SelectedEntity::Type::BlockRef)
-        continue;
-      if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
-        continue;
-      CadBlockRotateZ(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], bx, by, rad);
-    }
+    TransformSelectedInserts(st, GoSurvey::Document::SimilarityTransform::RotationZ(bx, by, rad));
     BumpCadGpuCache(st);
     log.push_back("ROTATESEL — done.");
     return true;
@@ -1445,19 +1453,13 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("SCALESEL — usage: SCALESEL <baseX>, <baseY>, <factor>.");
       return true;
     }
-    double bx = 0.0, by = 0.0, sc = 0.0;
-    if (!TryParseF(f[0], bx) || !TryParseF(f[1], by) || !TryParseF(f[2], sc)) {
+    double bx = 0.0, by = 0.0, bz = 0.0, sc = 0.0;
+    if (!TypedBlockPoint(st, f[0], f[1], nullptr, &bx, &by, &bz) || !TryParseF(f[2], sc)) {
       log.push_back("SCALESEL — values must be numbers.");
       return true;
     }
     PushUndoSnapshot(st, "Scalesel");
-    for (const SelectedEntity& e : st.selection) {
-      if (e.type != SelectedEntity::Type::BlockRef)
-        continue;
-      if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
-        continue;
-      CadBlockScaleAbout(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], bx, by, sc);
-    }
+    TransformSelectedInserts(st, GoSurvey::Document::SimilarityTransform::UniformScale({bx, by, bz}, sc));
     BumpCadGpuCache(st);
     log.push_back("SCALESEL — done.");
     return true;
@@ -1470,19 +1472,13 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
-    if (!TryParseF(f[0], x0) || !TryParseF(f[1], y0) ||
-        !TryParseF(f[2], x1) || !TryParseF(f[3], y1)) {
+    double z = 0.0;
+    if (!TypedBlockPoint(st, f[0], f[1], nullptr, &x0, &y0, &z) || !TypedBlockPoint(st, f[2], f[3], nullptr, &x1, &y1, &z)) {
       log.push_back("MIRRORSEL — coordinates must be numbers.");
       return true;
     }
     PushUndoSnapshot(st, "Mirrorsel");
-    for (const SelectedEntity& e : st.selection) {
-      if (e.type != SelectedEntity::Type::BlockRef)
-        continue;
-      if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
-        continue;
-      CadBlockMirror(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], x0, y0, x1, y1);
-    }
+    TransformSelectedInserts(st, GoSurvey::Document::SimilarityTransform::ReflectionAcrossLineXY(x0, y0, x1, y1));
     BumpCadGpuCache(st);
     log.push_back("MIRRORSEL — done.");
     return true;

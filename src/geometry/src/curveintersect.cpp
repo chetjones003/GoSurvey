@@ -182,52 +182,7 @@ void IntersectSegConic(const Seg& s, const Conic& k, std::vector<Hit2>* out) {
   }
 }
 
-namespace {
-
-/// One 2-D Newton step set: solve P(u) − Q(v) = 0 from a bracketed guess.
-///
-/// The Jacobian is [P'(u), −Q'(v)]; it goes singular exactly where the curves are tangent, which is
-/// also where a snap is least useful, so a singular step abandons the root rather than nudging it
-/// somewhere arbitrary.
-bool RefineConicConic(const Conic& a, const Conic& b, double* ua, double* vb, double tol) {
-  for (int iter = 0; iter < 40; ++iter) {
-    const Vec2 pa = a.point(*ua);
-    const Vec2 pb = b.point(*vb);
-    const double fx = pa.x - pb.x;
-    const double fy = pa.y - pb.y;
-    if (std::fabs(fx) <= tol && std::fabs(fy) <= tol)
-      return true;
-    // Solve J·[du dv]ᵀ = −F with J = [ P'(u)  −Q'(v) ] as columns, by Cramer's rule.
-    const Vec2 da = a.tangent(*ua);
-    const Vec2 db = b.tangent(*vb);
-    const double det = -da.x * db.y + da.y * db.x;
-    if (std::fabs(det) < 1.e-14)
-      return false;  // tangent curves: no isolated root to converge on
-    const double du = (fx * db.y - fy * db.x) / det;
-    const double dv = (fx * da.y - fy * da.x) / det;
-    *ua += du;
-    *vb += dv;
-  }
-  return false;
-}
-
-/// Segment × segment returning parameters only — no container, so it can sit in the bracketing
-/// loop below without allocating on every one of its thousands of iterations.
-bool SegSegParams(const Vec2& a0, const Vec2& a1, const Vec2& b0, const Vec2& b1, double* t, double* u) {
-  const Vec2 r = Sub(a1, a0);
-  const Vec2 s = Sub(b1, b0);
-  const double denom = Cross(r, s);
-  if (std::fabs(denom) < kEps)
-    return false;
-  const Vec2 d = Sub(b0, a0);
-  *t = Cross(d, s) / denom;
-  *u = Cross(d, r) / denom;
-  return *t >= -1.e-9 && *t <= 1.0 + 1.e-9 && *u >= -1.e-9 && *u <= 1.0 + 1.e-9;
-}
-
-} // namespace
-
-void IntersectConicConic(const Conic& a, const Conic& b, std::vector<Hit2>* out, double tol) {
+void IntersectConicConic(const Conic& a, const Conic& b, std::vector<Hit2>* out) {
   if (!out)
     return;
 
@@ -240,8 +195,8 @@ void IntersectConicConic(const Conic& a, const Conic& b, std::vector<Hit2>* out,
     const double dist = std::hypot(delta.x, delta.y);
     if (dist < kEps || dist > ra + rb + 1.e-9 || dist < std::fabs(ra - rb) - 1.e-9)
       return;
-    const double aa = (ra * ra - rb * rb + dist * dist) / (2.0 * dist);
-    const double h2 = ra * ra - aa * aa;
+    const double aa = ((ra - rb) * (ra + rb) + dist * dist) / (2.0 * dist);
+    const double h2 = (ra - aa) * (ra + aa);
     const double h = h2 > 0.0 ? std::sqrt(h2) : 0.0;
     const Vec2 mid{a.c.x + delta.x * aa / dist, a.c.y + delta.y * aa / dist};
     const Vec2 perp{-delta.y / dist, delta.x / dist};
@@ -258,49 +213,66 @@ void IntersectConicConic(const Conic& a, const Conic& b, std::vector<Hit2>* out,
     return;
   }
 
-  // General case — at least one ellipse, or a projected circle, so no closed form applies. Bracket
-  // by walking both curves as chords and looking for chord crossings, then refine each bracket with
-  // Newton. 72 chords per curve keeps the bracket fine enough that two conics of any realistic
-  // aspect cannot cross twice within one cell, while staying cheap enough for the snap loop: the
-  // points are computed once (2 × 73 trig pairs) and the inner test is an AABB reject followed by a
-  // segment crossing with no allocation.
-  constexpr int kSteps = 72;
-  const double spanA = a.isFullTurn() ? kTwoPi : std::fabs(a.tSweep);
-  const double baseA = a.isFullTurn() ? 0.0 : std::min(a.tStart, a.tStart + a.tSweep);
-  const double spanB = b.isFullTurn() ? kTwoPi : std::fabs(b.tSweep);
-  const double baseB = b.isFullTurn() ? 0.0 : std::min(b.tStart, b.tStart + b.tSweep);
-
-  Vec2 pa[kSteps + 1];
-  Vec2 pb[kSteps + 1];
-  for (int i = 0; i <= kSteps; ++i) {
-    pa[i] = a.point(baseA + spanA * static_cast<double>(i) / kSteps);
-    pb[i] = b.point(baseB + spanB * static_cast<double>(i) / kSteps);
+  // General case — at least one ellipse, or a projected circle. Measured along \p a's own axes, \p b stays a
+  // conic and \p a becomes the unit circle, so b meets a where g(t) = |b(t)|² − 1 changes sign. g is a sum of
+  // waves of one and two turns: it is smooth, has at most four roots, and between neighbouring samples has at
+  // most one turning point, which is looked at too, so a pair of close crossings is never stepped over.
+  const double det = Cross(a.u, a.v);
+  if (std::fabs(det) < kEps)
+    return;
+  const auto inA = [&](const Vec2& d) { return Vec2{Cross(d, a.v) / det, Cross(a.u, d) / det}; };
+  const Vec2 c = inA(Sub(b.c, a.c)), u = inA(b.u), v = inA(b.v);
+  const auto g = [&](double t) {
+    const double cs = std::cos(t), sn = std::sin(t);
+    const double x = c.x + u.x * cs + v.x * sn, y = c.y + u.y * cs + v.y * sn;
+    return x * x + y * y - 1.0;
+  };
+  const double size = std::max(std::hypot(a.u.x, a.u.y), std::hypot(a.v.x, a.v.y));
+  const double touching = 2.e-9 / size;  // g of a point 1e-9 off the curve
+  const auto add = [&](double t) {
+    Hit2 hit;
+    hit.p = b.point(t);
+    hit.tA = AngleOf(a, hit.p);
+    hit.tB = Wrap2Pi(t);
+    if (a.containsAngle(hit.tA) && b.containsAngle(hit.tB))
+      PushUnique(out, hit, 1.e-9);
+  };
+  const auto root = [&](double lo, double hi) {
+    const bool low = g(lo) < 0.0;
+    for (int i = 0; i < 60; ++i) {
+      const double mid = 0.5 * (lo + hi);
+      ((g(mid) < 0.0) == low ? lo : hi) = mid;
+    }
+    add(0.5 * (lo + hi));
+  };
+  constexpr int kSteps = 360;
+  constexpr double kStep = kTwoPi / kSteps;
+  double at[kSteps + 2];
+  double most = 0.0;
+  for (int i = 0; i < kSteps + 2; ++i) {
+    at[i] = g(kStep * i);
+    most = std::max(most, std::fabs(at[i]));
   }
-
+  if (most < touching)
+    return;  // the same curve: a shared stretch, not a point
   for (int i = 0; i < kSteps; ++i) {
-    const double axMin = std::min(pa[i].x, pa[i + 1].x);
-    const double axMax = std::max(pa[i].x, pa[i + 1].x);
-    const double ayMin = std::min(pa[i].y, pa[i + 1].y);
-    const double ayMax = std::max(pa[i].y, pa[i + 1].y);
-    for (int j = 0; j < kSteps; ++j) {
-      if (std::max(pb[j].x, pb[j + 1].x) < axMin || std::min(pb[j].x, pb[j + 1].x) > axMax ||
-          std::max(pb[j].y, pb[j + 1].y) < ayMin || std::min(pb[j].y, pb[j + 1].y) > ayMax)
-        continue;
-      double ta = 0.0;
-      double tb = 0.0;
-      if (!SegSegParams(pa[i], pa[i + 1], pb[j], pb[j + 1], &ta, &tb))
-        continue;
-      double ua = baseA + spanA * (static_cast<double>(i) + ta) / kSteps;
-      double vb = baseB + spanB * (static_cast<double>(j) + tb) / kSteps;
-      if (!RefineConicConic(a, b, &ua, &vb, tol))
-        continue;
-      if (!a.containsAngle(ua) || !b.containsAngle(vb))
-        continue;
-      Hit2 hit;
-      hit.p = a.point(ua);
-      hit.tA = Wrap2Pi(ua);
-      hit.tB = Wrap2Pi(vb);
-      PushUnique(out, hit, 1.e-6);
+    if ((at[i] < 0.0) != (at[i + 1] < 0.0))
+      root(kStep * i, kStep * (i + 1));
+    const double sign = at[i + 1] < 0.0 ? -1.0 : 1.0;
+    if ((at[i] < 0.0) != (at[i + 1] < 0.0) || (at[i + 2] < 0.0) != (at[i + 1] < 0.0) ||
+        sign * at[i + 1] > sign * at[i] || sign * at[i + 1] > sign * at[i + 2])
+      continue;
+    double lo = kStep * i, hi = kStep * (i + 2);
+    for (int k = 0; k < 60; ++k) {
+      const double p = hi - 0.6180339887498949 * (hi - lo), q = lo + 0.6180339887498949 * (hi - lo);
+      (sign * g(p) < sign * g(q) ? hi : lo) = sign * g(p) < sign * g(q) ? q : p;
+    }
+    const double turn = 0.5 * (lo + hi);
+    if (std::fabs(g(turn)) <= touching) {
+      add(turn);
+    } else if (sign * g(turn) < 0.0) {
+      root(kStep * i, turn);
+      root(turn, kStep * (i + 2));
     }
   }
 }

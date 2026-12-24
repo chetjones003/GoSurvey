@@ -148,6 +148,7 @@ gosurvey_library(gosurvey_terrain GoSurvey::Terrain INCLUDE src/terrain/include
     src/terrain/src/surfacevolume.cpp
     src/terrain/src/tinbuild.cpp
     src/terrain/src/tinvolume.cpp
+    src/terrain/src/waterflow.cpp
     src/terrain/src/watershed.cpp
   DEPS GoSurvey::Core GoSurvey::Math GoSurvey::Geometry GoSurvey::Survey)
 set_source_files_properties(src/terrain/src/surfacestats.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)

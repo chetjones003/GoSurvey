@@ -77,6 +77,9 @@
 //       Slope (EDM) distance; reduced using the leg's vertical angle.
 //   VANG <at> <to> <angle-deg> [ZENITH|ELEV]
 //       Vertical angle; ZENITH (90° level) is assumed when omitted.
+//   HEIGHTS <at> <to> <instrument> <target>
+//       Instrument and target heights above their stations. The elevation
+//       difference is the sighted one plus (instrument - target).
 //   DESC <at> <to> <text to end of line>
 //       Station description / field notes for this leg.
 //   PRISM <at> <to> <constant> <error>

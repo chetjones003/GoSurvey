@@ -777,7 +777,7 @@ inline void CadBlockXformInversePoint(const CadBlockXform& xf, double wx, double
   *lz = over(z, xf.sz);
 }
 
-/// Rotation part of \ref CadBlockXformPoint — scale then rotZ/rotY/rotX, no translation.
+/// \ref CadBlockXformPoint without the move: scaled, then turned about Z, Y and X.
 inline void CadBlockXformDirection(const CadBlockXform& xf, double lx, double ly, double lz, double* wx, double* wy,
                                    double* wz) {
   assert(wx != nullptr);
@@ -817,21 +817,17 @@ inline void CadBlockXformDirection(const CadBlockXform& xf, double lx, double ly
 
 namespace cadblock_detail {
 
-/// Extracts the rotZ/rotY/rotX Euler angles (`CadBlockXformDirection`'s own rotZ-then-rotY-then-rotX
-/// order) from a 3x3 rotation matrix, \p m[row][col]. Shared by `RotationFromUnitToUnit` (built from
-/// a single-axis rotation) and `RotationAligningTwoDirections` (built from two orthonormal frames) —
-/// one decomposition, so the two callers can never disagree about which Euler convention this
-/// codebase uses.
+/// The angles of rotation matrix \p m[row][col] in the order \ref CadBlockXformPoint turns by them: Z first, then Y,
+/// then X, so \p m = Rx * Ry * Rz.
 inline void EulerXYZFromMatrix(const double m[3][3], CadBlockXform* xf) {
-  const double sy = std::sqrt(m[0][0] * m[0][0] + m[1][0] * m[1][0]);
-  if (sy > 1e-6) {
-    xf->rotZ = std::atan2(m[1][0], m[0][0]);
-    xf->rotY = std::atan2(-m[2][0], sy);
-    xf->rotX = std::atan2(m[2][1], m[2][2]);
-  } else {
-    xf->rotZ = std::atan2(-m[0][1], m[1][1]);
-    xf->rotY = std::atan2(-m[2][0], sy);
-    xf->rotX = 0.0;
+  const double cy = std::hypot(m[0][0], m[0][1]);
+  xf->rotY = std::atan2(m[0][2], cy);
+  if (cy > 1e-9) {
+    xf->rotX = std::atan2(-m[1][2], m[2][2]);
+    xf->rotZ = std::atan2(-m[0][1], m[0][0]);
+  } else {  // turned square on: X and Z turn the same way, so X takes both
+    xf->rotX = std::atan2(m[2][1], m[1][1]);
+    xf->rotZ = 0.0;
   }
 }
 
@@ -862,7 +858,7 @@ inline void RotationFromUnitToUnit(double ax, double ay, double az, double bx, d
     axis = Normalize(Cross(a, perp));
   } else {
     axis = Normalize(axis);
-    angle = std::acos(std::clamp(cl, -1.0, 1.0));
+    angle = std::atan2(ray3d::Length(Cross(a, b)), cl);
   }
   const auto rotCol = [&](double vx, double vy, double vz, int col, double m[3][3]) {
     const Vec3 v = RotateVectorAboutAxis({static_cast<double>(vx), static_cast<double>(vy), static_cast<double>(vz)},
@@ -1010,20 +1006,65 @@ inline void CadBlockApplyConnectionModeOffset(const CadBlockConnection& src, con
   xf->z += wnz * mode->engagementLength;
 }
 
-[[nodiscard]] inline CadBlockXform CadBlockCompose(const CadBlockXform& parent, const CadBlockXform& child) {
-  double wx = 0.0, wy = 0.0, wz = 0.0;
-  CadBlockXformPoint(parent, child.x, child.y, child.z, &wx, &wy, &wz);
-  CadBlockXform out = parent;
-  out.x = wx;
-  out.y = wy;
-  out.z = wz;
-  out.sx *= child.sx;
-  out.sy *= child.sy;
-  out.sz *= child.sz;
-  out.rotX += child.rotX;
-  out.rotY += child.rotY;
-  out.rotZ += child.rotZ;
-  return out;
+/// Where a block's own axes and origin go in the drawing. It can also say what a \ref CadBlockXform cannot: a block
+/// turned inside one stretched unevenly comes out leaning, its corners no longer square.
+struct CadBlockPlacement {
+  ray3d::Vec3 x{1.0, 0.0, 0.0}, y{0.0, 1.0, 0.0}, z{0.0, 0.0, 1.0}, origin{0.0, 0.0, 0.0};
+
+  [[nodiscard]] ray3d::Vec3 direction(const ray3d::Vec3& v) const {
+    return ray3d::Add(ray3d::Add(ray3d::Scale(x, v.x), ray3d::Scale(y, v.y)), ray3d::Scale(z, v.z));
+  }
+};
+
+[[nodiscard]] inline CadBlockPlacement CadBlockPlacementOf(const CadBlockXform& xf) {
+  CadBlockPlacement p;
+  CadBlockXformDirection(xf, 1.0, 0.0, 0.0, &p.x.x, &p.x.y, &p.x.z);
+  CadBlockXformDirection(xf, 0.0, 1.0, 0.0, &p.y.x, &p.y.y, &p.y.z);
+  CadBlockXformDirection(xf, 0.0, 0.0, 1.0, &p.z.x, &p.z.y, &p.z.z);
+  p.origin = {xf.x, xf.y, xf.z};
+  return p;
+}
+
+/// \p child as placed inside \p parent. False when the result leans, so that no insert can say it: \p out is then the
+/// nearest insert to it, and \ref CadBlockPlacement the truth.
+[[nodiscard]] inline bool CadBlockCompose(const CadBlockXform& parent, const CadBlockXform& child, CadBlockXform* out) {
+  assert(out != nullptr);
+  *out = parent;
+  CadBlockXformPoint(parent, child.x, child.y, child.z, &out->x, &out->y, &out->z);
+  out->sx *= child.sx;
+  out->sy *= child.sy;
+  out->sz *= child.sz;
+  const bool turned = child.rotX != 0.0 || child.rotY != 0.0 || child.rotZ != 0.0;
+  if (!turned)
+    return true;
+  const bool inPlan = parent.rotX == 0.0 && parent.rotY == 0.0 && child.rotX == 0.0 && child.rotY == 0.0;
+  if (inPlan && parent.sx == parent.sy) {
+    out->rotZ += child.rotZ;
+    return true;
+  }
+  const CadBlockPlacement p = CadBlockPlacementOf(parent), c = CadBlockPlacementOf(child);
+  ray3d::Vec3 axis[3] = {p.direction(c.x), p.direction(c.y), p.direction(c.z)};
+  double* const scale[3] = {&out->sx, &out->sy, &out->sz};
+  double size[3];
+  for (int i = 0; i < 3; ++i) {
+    size[i] = ray3d::Length(axis[i]);
+    if (!(size[i] > 1e-300))
+      return false;
+  }
+  bool square = true;
+  for (int i = 0; i < 3; ++i)
+    square = square && std::fabs(ray3d::Dot(axis[i], axis[(i + 1) % 3])) <= 1e-12 * size[i] * size[(i + 1) % 3];
+  for (int i = 0; i < 3; ++i) {
+    *scale[i] = std::copysign(size[i], *scale[i]);
+    axis[i] = ray3d::Scale(axis[i], 1.0 / *scale[i]);
+  }
+  if (!square) {  // the nearest: X as it is, and Y and Z squared up to it
+    axis[2] = ray3d::Normalize(ray3d::Cross(axis[0], axis[1]));
+    axis[1] = ray3d::Cross(axis[2], axis[0]);
+  }
+  const double m[3][3] = {{axis[0].x, axis[1].x, axis[2].x}, {axis[0].y, axis[1].y, axis[2].y}, {axis[0].z, axis[1].z, axis[2].z}};
+  cadblock_detail::EulerXYZFromMatrix(m, out);
+  return square;
 }
 
 inline bool CadBlockNameIsMatchline(std::string_view name) {
@@ -1388,7 +1429,48 @@ struct CadBlockWalkFrame {
   CadBlockXform xf;
   std::string vis;
   const CadBlockRef* ref = nullptr;
+  bool leans = false;       ///< \ref placed is the truth and \ref xf only near it.
+  CadBlockPlacement placed;
+
+  void point(double lx, double ly, double lz, double* wx, double* wy, double* wz) const {
+    if (!leans) {
+      CadBlockXformPoint(xf, lx, ly, lz, wx, wy, wz);
+      return;
+    }
+    const ray3d::Vec3 p = ray3d::Add(placed.origin, placed.direction({lx, ly, lz}));
+    *wx = p.x;
+    *wy = p.y;
+    if (wz)
+      *wz = p.z;
+  }
+  void direction(double lx, double ly, double lz, double* wx, double* wy, double* wz) const {
+    if (!leans) {
+      CadBlockXformDirection(xf, lx, ly, lz, wx, wy, wz);
+      return;
+    }
+    const ray3d::Vec3 d = placed.direction({lx, ly, lz});
+    *wx = d.x;
+    *wy = d.y;
+    if (wz)
+      *wz = d.z;
+  }
 };
+
+/// The frame of \p child, definition \p defIndex, inside \p parent.
+[[nodiscard]] inline CadBlockWalkFrame CadBlockChildFrame(const CadBlockWalkFrame& parent, const CadBlockNested& child, int defIndex) {
+  CadBlockWalkFrame f;
+  f.defIndex = defIndex;
+  f.vis = child.visState.empty() ? parent.vis : child.visState;
+  f.leans = !CadBlockCompose(parent.xf, child.xf, &f.xf) || parent.leans;
+  if (f.leans) {
+    const CadBlockPlacement p = parent.leans ? parent.placed : CadBlockPlacementOf(parent.xf), c = CadBlockPlacementOf(child.xf);
+    f.placed = {p.direction(c.x), p.direction(c.y), p.direction(c.z), ray3d::Add(p.origin, p.direction(c.origin))};
+    f.xf.x = f.placed.origin.x;
+    f.xf.y = f.placed.origin.y;
+    f.xf.z = f.placed.origin.z;
+  }
+  return f;
+}
 
 [[nodiscard]] inline std::string CadBlockAttrGet(const CadBlockRef& r, const CadBlockDefinition& def,
                                                  std::string_view tag);
@@ -1414,7 +1496,7 @@ inline void CadBlockCollectWorldLines(const std::vector<CadBlockDefinition>& def
     return;
   std::array<CadBlockWalkFrame, kCadBlockMaxNest> stack{};
   int n = 0;
-  stack[static_cast<size_t>(n++)] = CadBlockWalkFrame{root, rootRef.xf, rootRef.visState, &rootRef};
+  stack[static_cast<size_t>(n++)] = CadBlockWalkFrame{root, rootRef.xf, rootRef.visState, &rootRef, false, {}};
   int steps = 0;
   while (n > 0 && steps < kCadBlockMaxWalk) {
     ++steps;
@@ -1428,7 +1510,7 @@ inline void CadBlockCollectWorldLines(const std::vector<CadBlockDefinition>& def
       double ax = lx;
       double ay = ly;
       CadBlockApplyActionsToPoint(def, localRef, &ax, &ay, "geom", {});
-      CadBlockXformPoint(fr.xf, ax, ay, lz, wx, wy, wz);
+      fr.point(ax, ay, lz, wx, wy, wz);
     };
     const size_t nSeg = c.lineCount();
     for (size_t i = 0; i < nSeg; ++i) {
@@ -1568,12 +1650,7 @@ inline void CadBlockCollectWorldLines(const std::vector<CadBlockDefinition>& def
       const int ci = CadBlockFindDef(defs, child.defName);
       if (ci < 0)
         continue;
-      CadBlockWalkFrame nf;
-      nf.defIndex = ci;
-      nf.xf = CadBlockCompose(fr.xf, child.xf);
-      nf.vis = child.visState.empty() ? fr.vis : child.visState;
-      nf.ref = nullptr;
-      stack[static_cast<size_t>(n++)] = nf;
+      stack[static_cast<size_t>(n++)] = CadBlockChildFrame(fr, child, ci);
     }
   }
 }
@@ -1588,7 +1665,7 @@ inline void CadBlockCollectWorldCenters(const std::vector<CadBlockDefinition>& d
     return;
   std::array<CadBlockWalkFrame, kCadBlockMaxNest> stack{};
   int n = 0;
-  stack[static_cast<size_t>(n++)] = CadBlockWalkFrame{root, rootRef.xf, rootRef.visState, &rootRef};
+  stack[static_cast<size_t>(n++)] = CadBlockWalkFrame{root, rootRef.xf, rootRef.visState, &rootRef, false, {}};
   int steps = 0;
   while (n > 0 && steps < kCadBlockMaxWalk) {
     ++steps;
@@ -1603,7 +1680,7 @@ inline void CadBlockCollectWorldCenters(const std::vector<CadBlockDefinition>& d
       double ay = ly;
       CadBlockApplyActionsToPoint(def, localRef, &ax, &ay, "geom", {});
       CadBlockWorldPoint p;
-      CadBlockXformPoint(fr.xf, ax, ay, lz, &p.x, &p.y, &p.z);
+      fr.point(ax, ay, lz, &p.x, &p.y, &p.z);
       out->push_back(p);
     };
     for (size_t i = 0; i < c.circleCount(); ++i) {
@@ -1620,12 +1697,7 @@ inline void CadBlockCollectWorldCenters(const std::vector<CadBlockDefinition>& d
       const int ci = CadBlockFindDef(defs, child.defName);
       if (ci < 0)
         continue;
-      CadBlockWalkFrame nf;
-      nf.defIndex = ci;
-      nf.xf = CadBlockCompose(fr.xf, child.xf);
-      nf.vis = child.visState.empty() ? fr.vis : child.visState;
-      nf.ref = nullptr;
-      stack[static_cast<size_t>(n++)] = nf;
+      stack[static_cast<size_t>(n++)] = CadBlockChildFrame(fr, child, ci);
     }
   }
 }
@@ -1663,7 +1735,7 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
     return;
   std::array<CadBlockWalkFrame, kCadBlockMaxNest> stack{};
   int n = 0;
-  stack[static_cast<size_t>(n++)] = CadBlockWalkFrame{root, rootRef.xf, rootRef.visState, &rootRef};
+  stack[static_cast<size_t>(n++)] = CadBlockWalkFrame{root, rootRef.xf, rootRef.visState, &rootRef, false, {}};
   int steps = 0;
   while (n > 0 && steps < kCadBlockMaxWalk) {
     ++steps;
@@ -1676,7 +1748,7 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
       double ax = lx;
       double ay = ly;
       CadBlockApplyActionsToPoint(def, localRef, &ax, &ay, "labels", group);
-      CadBlockXformPoint(fr.xf, ax, ay, lz, wx, wy, wz);
+      fr.point(ax, ay, lz, wx, wy, wz);
     };
     // Out of plan (issue #1700): the text stands in the plane the insert carries its own plane to, after the
     // block's label actions when it lies in plan in the definition.
@@ -1693,7 +1765,7 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
       const auto carried = [&](double x, double y) {
         const ray3d::Vec3 d = ray3d::Sub(local(a.insX + x, a.insY + y), at);
         double wx = 0.0, wy = 0.0, wz = 0.0;
-        CadBlockXformDirection(fr.xf, d.x, d.y, d.z, &wx, &wy, &wz);
+        fr.direction(d.x, d.y, d.z, &wx, &wy, &wz);
         return ray3d::Vec3{wx, wy, wz};
       };
       const ray3d::Vec3 along = carried(std::cos(r), std::sin(r)), up = carried(-std::sin(r), std::cos(r));
@@ -1710,7 +1782,7 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
         n = {0.0, 0.0, 1.0};  // turned back into plan, exactly
       const double width = CadMtextFrameWidth(a), height = CadMtextFrameHeight(a);
       double wx = 0.0, wy = 0.0, wz = 0.0;
-      CadBlockXformPoint(fr.xf, at.x, at.y, at.z, &wx, &wy, &wz);
+      fr.point(at.x, at.y, at.z, &wx, &wy, &wz);
       a.nx = n.x;
       a.ny = n.y;
       a.nz = n.z;
@@ -1730,7 +1802,7 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
     };
     const bool mirrors = (fr.xf.sx < 0.0) != (fr.xf.sy < 0.0);
     const bool uneven = std::fabs(std::fabs(fr.xf.sx) - std::fabs(fr.xf.sy)) > 1.0e-6 * std::fabs(fr.xf.sx);
-    const bool outOfPlan = fr.xf.rotX != 0.0 || fr.xf.rotY != 0.0 || (shownAttrs != nullptr ? mirrors || uneven : uneven && !mirrors);
+    const bool outOfPlan = fr.leans || fr.xf.rotX != 0.0 || fr.xf.rotY != 0.0 || (shownAttrs != nullptr ? mirrors || uneven : uneven && !mirrors);
     for (size_t ti = 0; ti < def.content.cadAnnotations.size(); ++ti) {
       const CadAnnotation& t = def.content.cadAnnotations[ti];
       const bool text = t.kind == CadAnnotation::Kind::Text || t.kind == CadAnnotation::Kind::Mtext;
@@ -1764,9 +1836,9 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
         CadBlockApplyActionsToPoint(def, localRef, &wx, &wy, "labels", group);
         CadBlockApplyActionsToPoint(def, localRef, &hx, &hy, "labels", group);
         double wdx = 0.0, wdy = 0.0, hdx = 0.0, hdy = 0.0;
-        CadBlockXformDirection(fr.xf, wx - ix, wy - iy, 0.0,
+        fr.direction(wx - ix, wy - iy, 0.0,
                                &wdx, &wdy, nullptr);
-        CadBlockXformDirection(fr.xf, hx - ix, hy - iy, 0.0,
+        fr.direction(hx - ix, hy - iy, 0.0,
                                &hdx, &hdy, nullptr);
         a.rotationRad = std::atan2(wdy, wdx);
         CadMtextPlaceFrame(a, CadMtextFrameWidth(t) * std::hypot(wdx, wdy),
@@ -1845,12 +1917,7 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
       const int ci = CadBlockFindDef(defs, child.defName);
       if (ci < 0)
         continue;
-      CadBlockWalkFrame nf;
-      nf.defIndex = ci;
-      nf.xf = CadBlockCompose(fr.xf, child.xf);
-      nf.vis = child.visState.empty() ? fr.vis : child.visState;
-      nf.ref = nullptr;
-      stack[static_cast<size_t>(n++)] = nf;
+      stack[static_cast<size_t>(n++)] = CadBlockChildFrame(fr, child, ci);
     }
   }
 }
@@ -1955,15 +2022,16 @@ inline void CadBlockSetLocalZAxis(CadBlockXform* xf, double nx, double ny, doubl
 /// nested blocks', with the composed transform that carries it into the drawing. The definition's
 /// solid is NOT transformed here: a caller that only needs to measure it can transform points instead
 /// of copying and rotating the whole B-rep (issue #1800). The order is the order
-/// \ref CadBlockCollectWorldSolids produces its solids in.
+/// \ref CadBlockCollectWorldSolids produces its solids in. Solids that would lean are left out and added to \p leaning.
 template <class Fn>
-inline void CadBlockForEachSolid(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef, Fn&& fn) {
+inline void CadBlockForEachSolid(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef, Fn&& fn,
+                                 int* leaning = nullptr) {
   const int root = CadBlockFindDef(defs, rootRef.defName);
   if (root < 0)
     return;
   std::array<CadBlockWalkFrame, kCadBlockMaxNest> stack{};
   int n = 0;
-  stack[static_cast<size_t>(n++)] = CadBlockWalkFrame{root, rootRef.xf, rootRef.visState, &rootRef};
+  stack[static_cast<size_t>(n++)] = CadBlockWalkFrame{root, rootRef.xf, rootRef.visState, &rootRef, false, {}};
   int steps = 0;
   while (n > 0 && steps < kCadBlockMaxWalk) {
     ++steps;
@@ -1973,22 +2041,29 @@ inline void CadBlockForEachSolid(const std::vector<CadBlockDefinition>& defs, co
     const CadBlockDefinition& def = defs[static_cast<size_t>(fr.defIndex)];
     const CadBlockContent& c = def.content;
     for (size_t si = 0; si < c.cadSolids.size(); ++si)
-      if (c.cadSolids[si])
+      if (c.cadSolids[si] && !fr.leans)  // a solid cannot lean, any more than it can stretch unevenly
         fn(c, si, fr.xf);
+      else if (c.cadSolids[si] && leaning != nullptr)
+        ++*leaning;
     for (const CadBlockNested& child : c.nested) {
       if (n >= kCadBlockMaxNest)
         break;
       const int ci = CadBlockFindDef(defs, child.defName);
       if (ci < 0)
         continue;
-      CadBlockWalkFrame nf;
-      nf.defIndex = ci;
-      nf.xf = CadBlockCompose(fr.xf, child.xf);
-      nf.vis = child.visState.empty() ? fr.vis : child.visState;
-      nf.ref = nullptr;
-      stack[static_cast<size_t>(n++)] = nf;
+      stack[static_cast<size_t>(n++)] = CadBlockChildFrame(fr, child, ci);
     }
   }
+}
+
+/// How many of the solids \p ref places, nested ones too, cannot be shown because the insert stretches them unevenly
+/// or turns them inside out (see \ref CadBlockTransformSolid).
+[[nodiscard]] inline int CadBlockHiddenSolids(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& ref) {
+  int hidden = 0, leaning = 0;
+  CadBlockForEachSolid(defs, ref, [&](const CadBlockContent&, size_t, const CadBlockXform& xf) {
+    hidden += !CadBlockXformScaleIsUniform(xf) || !(xf.sx > 0.0);
+  }, &leaning);
+  return hidden + leaning;
 }
 
 inline void CadBlockCollectWorldSolids(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef,
@@ -2023,18 +2098,18 @@ inline void CadBlockCollectSnapPoints(const std::vector<CadBlockDefinition>& def
   }
 }
 
-/// \p f as \p xf places it. \p mapPoint carries a definition point into the drawing; the plane and the pattern
+/// \p f as \p frame places it. \p mapPoint carries a definition point into the drawing; the plane and the pattern
 /// turn, mirror and scale with the block.
 template <class MapPoint>
-[[nodiscard]] inline CadFilledRegion CadBlockTransformFill(const CadFilledRegion& f, const CadBlockXform& xf,
+[[nodiscard]] inline CadFilledRegion CadBlockTransformFill(const CadFilledRegion& f, const CadBlockWalkFrame& frame,
                                                            MapPoint&& mapPoint) {
   CadFilledRegion w = f;
   for (size_t i = 0; i + 2 < w.vertsXyz.size(); i += 3)
     mapPoint(f.vertsXyz[i], f.vertsXyz[i + 1], f.vertsXyz[i + 2], &w.vertsXyz[i], &w.vertsXyz[i + 1], &w.vertsXyz[i + 2]);
-  const auto direction = [&xf](const ray3d::Vec3& d) {
-    double x = 0.0, y = 0.0, z = 0.0;
-    CadBlockXformPoint(xf, d.x, d.y, d.z, &x, &y, &z);
-    return ray3d::Vec3{x - xf.x, y - xf.y, z - xf.z};
+  const auto direction = [&frame](const ray3d::Vec3& d) {
+    ray3d::Vec3 turned{};
+    frame.direction(d.x, d.y, d.z, &turned.x, &turned.y, &turned.z);
+    return turned;
   };
   ucs::Ucs was, now;
   if (!ucs::FromNormal({0.0, 0.0, 0.0}, {f.nx, f.ny, f.nz}, &was))
@@ -2069,17 +2144,17 @@ inline void CadBlockCollectWorldFills(const std::vector<CadBlockDefinition>& def
     return;
   std::array<CadBlockWalkFrame, kCadBlockMaxNest> stack{};
   int n = 0;
-  stack[static_cast<size_t>(n++)] = CadBlockWalkFrame{root, rootRef.xf, rootRef.visState, &rootRef};
+  stack[static_cast<size_t>(n++)] = CadBlockWalkFrame{root, rootRef.xf, rootRef.visState, &rootRef, false, {}};
   for (int steps = 0; n > 0 && steps < kCadBlockMaxWalk; ++steps) {
     const CadBlockWalkFrame fr = stack[static_cast<size_t>(--n)];
     const CadBlockDefinition& def = defs[static_cast<size_t>(fr.defIndex)];
     const CadBlockContent& c = def.content;
     const CadBlockRef localRef = fr.ref ? *fr.ref : CadBlockRef{};
     for (size_t i = 0; i < c.cadFilledRegions.size(); ++i) {
-      out->push_back(CadBlockTransformFill(c.cadFilledRegions[i], fr.xf,
+      out->push_back(CadBlockTransformFill(c.cadFilledRegions[i], fr,
                                            [&](double lx, double ly, double lz, double* wx, double* wy, double* wz) {
                                              CadBlockApplyActionsToPoint(def, localRef, &lx, &ly, "geom", {});
-                                             CadBlockXformPoint(fr.xf, lx, ly, lz, wx, wy, wz);
+                                             fr.point(lx, ly, lz, wx, wy, wz);
                                            }));
       outAttrs->push_back(CadBlockResolveAttr(
           i < c.cadFilledRegionAttrs.size() ? c.cadFilledRegionAttrs[i] : EntityAttributes{}, insertAttr));
@@ -2090,8 +2165,7 @@ inline void CadBlockCollectWorldFills(const std::vector<CadBlockDefinition>& def
       const int ci = CadBlockFindDef(defs, child.defName);
       if (ci < 0)
         continue;
-      stack[static_cast<size_t>(n++)] =
-          CadBlockWalkFrame{ci, CadBlockCompose(fr.xf, child.xf), child.visState.empty() ? fr.vis : child.visState, nullptr};
+      stack[static_cast<size_t>(n++)] = CadBlockChildFrame(fr, child, ci);
     }
   }
 }
@@ -2214,45 +2288,6 @@ inline void CadBlockTranslate(CadBlockRef* r, double dx, double dy, double dz) {
   r->xf.x += dx;
   r->xf.y += dy;
   r->xf.z += dz;
-}
-
-inline void CadBlockRotateZ(CadBlockRef* r, double baseX, double baseY, double rad) {
-  assert(r != nullptr);
-  const double c = std::cos(rad);
-  const double s = std::sin(rad);
-  const double dx = r->xf.x - baseX;
-  const double dy = r->xf.y - baseY;
-  r->xf.x = baseX + dx * c - dy * s;
-  r->xf.y = baseY + dx * s + dy * c;
-  r->xf.rotZ += rad;
-}
-
-inline void CadBlockScaleAbout(CadBlockRef* r, double baseX, double baseY, double factor) {
-  assert(r != nullptr);
-  r->xf.x = baseX + (r->xf.x - baseX) * factor;
-  r->xf.y = baseY + (r->xf.y - baseY) * factor;
-  r->xf.sx = static_cast<double>(r->xf.sx) * factor;
-  r->xf.sy = static_cast<double>(r->xf.sy) * factor;
-  r->xf.sz = static_cast<double>(r->xf.sz) * factor;
-}
-
-inline void CadBlockMirror(CadBlockRef* r, double ax, double ay, double bx, double by) {
-  assert(r != nullptr);
-  double dx = bx - ax;
-  double dy = by - ay;
-  const double len2 = dx * dx + dy * dy;
-  if (len2 < 1.0e-20)
-    return;
-  dx /= std::sqrt(len2);
-  dy /= std::sqrt(len2);
-  const double px = r->xf.x - ax;
-  const double py = r->xf.y - ay;
-  const double along = px * dx + py * dy;
-  const double qx = ax + along * dx;
-  const double qy = ay + along * dy;
-  r->xf.x = 2.0 * qx - r->xf.x;
-  r->xf.y = 2.0 * qy - r->xf.y;
-  r->xf.sx = -r->xf.sx;
 }
 
 [[nodiscard]] inline std::string CadBlockAttrGet(const CadBlockRef& r, const CadBlockDefinition& def,

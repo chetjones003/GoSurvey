@@ -34,7 +34,7 @@ At any prompt that asks for a point:
 | **A click** | The cursor position, snapped if a snap fires | — |
 | `X,Y` | Absolute world coordinates | `1543268.25,483112.90` |
 | `X Y` | Same, space separated | `1543268.25 483112.90` |
-| `@dx,dy` | **Relative** to the previous point | `@100,0` |
+| `@dx,dy` | **Relative** to the previous point, at its elevation in LINE and POLYLINE | `@100,0` |
 | `@dx dy` | Same, space separated | `@100 0` |
 
 Relative entry is only accepted where a previous point exists to measure from — the second point of

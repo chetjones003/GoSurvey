@@ -1,3 +1,4 @@
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorWindow.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
@@ -583,8 +584,10 @@ void EditorWindow::ShowSettings() {
     return field;
   };
   auto floatField = [&](QFormLayout *form, const char *name, const QString &title, auto *value, double lo, double hi, double step, int decimals, const QString &suffix = {}) {
-    auto *field = new QDoubleSpinBox(dialog);
-    field->setObjectName(name); field->setRange(lo, hi); field->setDecimals(decimals);
+    // OK writes back what the box holds, so a box for a full-precision setting must not round it.
+    constexpr bool exact = std::is_same_v<std::remove_pointer_t<decltype(value)>, double>;
+    QDoubleSpinBox *field = exact ? new FullPrecisionSpinBox(dialog) : new QDoubleSpinBox(dialog);
+    field->setObjectName(name); field->setRange(lo, hi); field->setDecimals(exact ? 12 : decimals);
     field->setMinimumHeight(24);
     field->setSingleStep(step); field->setSuffix(suffix); field->setValue(static_cast<double>(*value));
     field->setKeyboardTracking(false);
@@ -1122,7 +1125,7 @@ void EditorWindow::ShowAlignResultsDialog() {
 
   const int linearPrecision = m_State.displayLinearPrecision;
   auto formatLinear = [linearPrecision](double value) {
-    return QString::number(value, 'f', linearPrecision);
+    return QString::fromStdString(FormatLinear(value, linearPrecision));
   };
   std::function<void()> refreshUi;
   refreshUi = [&] {
@@ -1134,8 +1137,8 @@ void EditorWindow::ShowAlignResultsDialog() {
                            .arg(res.nPairs)
                            .arg(QString::number(res.scale, 'f', 8))
                            .arg(QString::fromUtf8(CadFormatBearingCwNorthDegMinSec(res.rotationCwNorthDeg).c_str()))
-                           .arg(formatLinear(res.tx))
-                           .arg(formatLinear(res.ty))
+                           .arg(formatLinear(res.worldTx))
+                           .arg(formatLinear(res.worldTy))
                            .arg(formatLinear(res.rms)));
       apply->setEnabled(true);
     } else if (m_State.alignControlPts.empty()) {
@@ -1169,10 +1172,10 @@ void EditorWindow::ShowAlignResultsDialog() {
         item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         return item;
       };
-      table->setItem(i, 2, makeItem(formatLinear(cp.srcX)));
-      table->setItem(i, 3, makeItem(formatLinear(cp.srcY)));
-      table->setItem(i, 4, makeItem(formatLinear(cp.dstX)));
-      table->setItem(i, 5, makeItem(formatLinear(cp.dstY)));
+      table->setItem(i, 2, makeItem(formatLinear(cp.srcX + m_State.drawing.worldDocumentOriginX)));
+      table->setItem(i, 3, makeItem(formatLinear(cp.srcY + m_State.drawing.worldDocumentOriginY)));
+      table->setItem(i, 4, makeItem(formatLinear(cp.dstX + m_State.drawing.worldDocumentOriginX)));
+      table->setItem(i, 5, makeItem(formatLinear(cp.dstY + m_State.drawing.worldDocumentOriginY)));
       table->setItem(i, 6, makeItem(res.valid ? formatLinear(resid) : QString("—")));
     }
   };
@@ -2157,7 +2160,7 @@ void EditorWindow::ShowUnits() {
   auto* transformOn = new QCheckBox("Apply transform settings", transformPage); transformOn->setChecked(staged.transform.apply);
   auto* seaLevel = new QCheckBox("Apply sea level scale factor", transformPage); seaLevel->setChecked(staged.transform.applySeaLevel);
   auto number = [transformPage](const QString& name, double value) {
-    auto* field = new QDoubleSpinBox(transformPage); field->setObjectName(name); field->setRange(-1.e12, 1.e12); field->setDecimals(8); field->setValue(value);
+    auto* field = new FullPrecisionSpinBox(transformPage); field->setObjectName(name); field->setRange(-1.e12, 1.e12); field->setDecimals(14); field->setValue(value);
     field->setMinimumWidth(90);  // five share a row; their full-range size hints would set the dialog's minimum width
     return field;
   };

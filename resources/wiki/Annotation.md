@@ -177,8 +177,8 @@ DIMLINEAR — distance between extension points along the dimension line; third 
 1. **First extension point**
 2. **Second extension point**
 3. **Dimension line position** — a live dimension preview follows the cursor. Moving the cursor chooses
-   the orientation. Typing **`H`** locks it horizontal and **`V`** locks it vertical; moving the cursor
-   again unlocks.
+   the orientation. Typing **`H`** locks it horizontal and **`V`** locks it vertical, wherever the
+   cursor goes, until you place the dimension, type the other letter, or type `R`.
    Typing **`R`** (Rotated) asks for the **angle of the dimension line**; the dimension then measures
    the distance along that angle, wherever you place the line.
 
@@ -234,13 +234,13 @@ DIMANGULAR: Arc radius (bisector) | click | X,Y | @ from vertex | ESC
 1. **Vertex**
 2. **First ray point**
 3. **Second ray point**
-4. **Arc position** — sets the radius of the dimension arc along the bisector
+4. **Arc position** — sets the radius of the dimension arc, and which side of the rays is measured
 
 ### Text and angle size
 
 Linear and aligned dimension text reads upright whichever way the extension points are picked. Angular
-dimension text is always horizontal, and an angular dimension measures up to 180 degrees. See
-[[Known Limitations]].
+dimension text is always horizontal. An angular dimension measures the side of its rays the arc is put on, so an arc
+outside them reads over 180 degrees.
 
 ### Editing dimensions
 

@@ -10,13 +10,10 @@
 
 /// Builds a difference TIN from two triangulations in the **same local storage frame**.
 ///
-/// Each unique plan vertex of either surface that is covered by **both** triangulations becomes
-/// a point whose Z is `zComparison - zBase` (Civil 3D's volume-surface convention: positive is
-/// fill). The result is unconstrained Delaunay of those points (world XY if \p originX/\p originY
-/// are the document origin — same as \ref BuildTin callers).
+/// Its corners are both surfaces' corners plus every place their edges cross, as Civil 3D's TIN volume surface has, so
+/// it is exact everywhere: Z is `zComparison - zBase` (positive is fill). XY gains \p originX / \p originY.
 ///
-/// An empty result is `TooFewPoints` when fewer than three overlapping samples exist — never a
-/// crash, never a silent zero TIN.
+/// `TooFewPoints` when the surfaces have no common ground: never a crash, never a silent zero TIN.
 [[nodiscard]] TinBuildResult BuildTinVolumeSurface(const std::vector<double>& baseVertsXyz,
                                                    const std::vector<std::uint32_t>& baseIndices,
                                                    const std::vector<double>& comparisonVertsXyz,

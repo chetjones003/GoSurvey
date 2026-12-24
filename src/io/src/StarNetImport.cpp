@@ -192,6 +192,7 @@ struct NamedDist {
     std::string from, to;
     double dist = 0.0;
     double sig = 0.0;
+    bool slopeIfZenith = false;  // a D line in 3D data: a slope distance when its sight has a zenith angle
     std::string code;
     int sourceOrder = 0;
 };
@@ -292,6 +293,8 @@ bool StarNetImport(const char* path, TraverseData& td, std::string& errorMsg) {
     std::vector<std::string> skippedInlineOptions;
     bool dataOn = true;
     double linearToFeet = 1.0;
+    double metersPerFoot = 0.3048;
+    bool is2D = false;  // .2D: no zeniths, and every distance is horizontal.
     bool inDirectionSet = false;
     int currentSetId = -1;
     std::string directionAt;
@@ -441,12 +444,12 @@ bool StarNetImport(const char* path, TraverseData& td, std::string& errorMsg) {
                 if (toks.size() >= 2 && ToUpper(toks[1]).rfind("MET", 0) == 0)
                     linearToFeet = 1.0 / 0.3048;
                 else if (toks.size() < 2 || ToUpper(toks[1]).rfind("FEET", 0) == 0 || ToUpper(toks[1]) == "FT")
-                    linearToFeet = 1.0;
+                    { linearToFeet = 1.0; metersPerFoot = toks.size() >= 2 && ToUpper(toks[1]) == "FEETUS" ? 1200.0 / 3937.0 : 0.3048; }
                 else
                     skippedInlineOptions.push_back(stripped);
                 continue;
             }
-            if (code == ".2D" || code == ".3D") { continue; }
+            if (code == ".2D" || code == ".3D") { is2D = (code == ".2D"); continue; }
             if (code == ".DELTA") {
                 deltaOn = toks.size() < 2 || ToUpper(toks[1]) != "OFF";
                 continue;
@@ -695,6 +698,13 @@ bool StarNetImport(const char* path, TraverseData& td, std::string& errorMsg) {
             return ParseDoubleTok(tok, sigma) && *sigma > 0.0;
         };
 
+        // "5.12/4.98": instrument and target heights. True when the token is that pair.
+        auto parseHeights = [&](const std::string& tok, double* hi, double* ht) {
+            const size_t slash = tok.find('/');
+            return slash != std::string::npos && ParseDoubleTok(tok.substr(0, slash), hi) &&
+                   ParseDoubleTok(tok.substr(slash + 1), ht);
+        };
+
         if (code == "DB" || code == "DE" || code == "DM" || code == "DN") {
             if (code == "DE") { inDirectionSet = false; continue; }
             if (code == "DB") {
@@ -791,9 +801,12 @@ bool StarNetImport(const char* path, TraverseData& td, std::string& errorMsg) {
                 distObs.from = names[0];
                 distObs.to = names[1];
                 distObs.dist = dist * linearToFeet;
+                distObs.slopeIfZenith = !is2D && !deltaOn;
                 if (toks.size() >= 4 && toks[3] == "*") continue;
                 if (toks.size() >= 4 && !observationSigma(toks[3], &distObs.sig))
                     return fail("D: unrecognized standard error \"" + toks[3] + "\"");
+                if (toks.size() >= 5) return fail("D: instrument/target heights are only supported on M, BM, DV and DM lines");
+                distObs.sig *= linearToFeet;
                 tag(distObs);
                 rawDists.push_back(distObs);
                 continue;
@@ -839,6 +852,8 @@ bool StarNetImport(const char* path, TraverseData& td, std::string& errorMsg) {
                 } else if (toks.size() >= 4 && toks[3] == "*") {
                     continue;
                 }
+                if (code == "V" && toks.size() >= 5)
+                    return fail("V: instrument/target heights are only supported on M, BM, DV and DM lines");
                 if (asAngle) {
                     NamedZenith zenith;
                     zenith.from = names[0];
@@ -852,101 +867,107 @@ bool StarNetImport(const char* path, TraverseData& td, std::string& errorMsg) {
                     diff.from = names[0];
                     diff.to = names[1];
                     diff.dz = value * linearToFeet;
-                    diff.sig = sig;
+                    diff.sig = sig * linearToFeet;
                     diff.isLevelRun = (code == "L");
                     tag(diff);
                     rawEdifs.push_back(diff);
                 }
                 continue;
             }
-            if (code == "DV") {
-                double dist = 0.0;
-                if (!ParseDoubleTok(toks[2], &dist)) return fail("DV: unrecognized distance");
-                NamedDist distObs;
-                distObs.from = names[0];
-                distObs.to = names[1];
-                distObs.dist = dist * linearToFeet;
-                tag(distObs);
-                rawDists.push_back(distObs);
-                if (toks.size() >= 4) {
-                    double vertical = 0.0;
-                    if (deltaOn) {
-                        if (!ParseDoubleTok(toks[3], &vertical)) return fail("DV: unrecognized elevation difference");
-                        NamedEdif diff;
-                        diff.from = names[0];
-                        diff.to = names[1];
-                        diff.dz = vertical * linearToFeet;
-                        tag(diff);
-                        rawEdifs.push_back(diff);
-                    } else if (ParseStarNetAngle(toks[3], &vertical)) {
-                        NamedZenith zenith;
-                        zenith.from = names[0];
-                        zenith.to = names[1];
-                        zenith.deg = vertical;
-                        tag(zenith);
-                        rawZeniths.push_back(zenith);
-                    }
-                }
-                continue;
-            }
-            // M or BM
-            double first = 0.0;
-            double dist = 0.0;
+            // DV, M and BM carry a distance and, unless the data is .2D, a vertical: a zenith angle with a
+            // slope distance, or under .DELTA ON an elevation difference with a horizontal one. Then come
+            // optional standard errors in the same order, then optional HI/HT.
+            NamedAngle angle;
+            NamedAzimuth azimuth;
+            NamedDist distObs;
+            size_t at = 2;
             if (code == "M") {
-                if (!ParseStarNetAngle(toks[2], &first)) return fail("M: unrecognized angle");
-            } else if (!ParseStarNetBearingOrAzimuth(toks[2], &first) && !ParseStarNetAngle(toks[2], &first)) {
-                return fail("BM: unrecognized bearing");
-            }
-            if (toks.size() < 4 || !ParseDoubleTok(toks[3], &dist))
-                return fail(code + ": unrecognized distance");
-            if (code == "M") {
-                NamedAngle angle;
+                if (!ParseStarNetAngle(toks[at++], &angle.deg)) return fail("M: unrecognized angle");
                 if (fromAtTo) { angle.from = names[0]; angle.at = names[1]; angle.to = names[2]; }
                 else { angle.at = names[0]; angle.from = names[1]; angle.to = names[2]; }
-                angle.deg = first;
-                tag(angle);
-                rawAngles.push_back(angle);
-                NamedDist distObs;
                 distObs.from = angle.at;
                 distObs.to = angle.to;
-                distObs.dist = dist * linearToFeet;
-                tag(distObs);
-                rawDists.push_back(distObs);
             } else {
-                NamedAzimuth azimuth;
-                azimuth.from = names[0];
-                azimuth.to = names[1];
-                azimuth.deg = first;
-                tag(azimuth);
-                rawAzimuths.push_back(azimuth);
-                NamedDist distObs;
                 distObs.from = names[0];
                 distObs.to = names[1];
+                if (code == "BM") {
+                    if (!ParseStarNetBearingOrAzimuth(toks[at], &azimuth.deg) && !ParseStarNetAngle(toks[at], &azimuth.deg))
+                        return fail("BM: unrecognized bearing");
+                    ++at;
+                    azimuth.from = names[0];
+                    azimuth.to = names[1];
+                }
+            }
+            double dist = 0.0;
+            if (toks.size() <= at || !ParseDoubleTok(toks[at++], &dist))
+                return fail(code + ": unrecognized distance");
+
+            double hi = 0.0, ht = 0.0;
+            size_t end = toks.size();
+            const bool haveHeights = end > at && parseHeights(toks[end - 1], &hi, &ht);
+            if (haveHeights) --end;
+            double vertical = 0.0;
+            const bool haveVertical = !is2D && at < end;
+            if (haveVertical && !(deltaOn ? ParseDoubleTok(toks[at], &vertical) : ParseStarNetAngle(toks[at], &vertical)))
+                return fail(code + ": unrecognized vertical \"" + toks[at] + "\"");
+            if (haveVertical) ++at;
+
+            double angleSig = 0.0, distSig = 0.0, vertSig = 0.0;
+            bool useAngle = code != "DV", useDist = true, useVertical = haveVertical;
+            auto takeSigma = [&](double* sigma, bool* use) {
+                if (at >= end) return true;
+                const std::string& tok = toks[at++];
+                if (tok == "*") { *use = false; return true; }  // STAR*NET "free": the measurement is not used
+                return observationSigma(tok, sigma);
+            };
+            if ((code != "DV" && !takeSigma(&angleSig, &useAngle)) || !takeSigma(&distSig, &useDist) ||
+                (haveVertical && !takeSigma(&vertSig, &useVertical)) || at < end)
+                return fail(code + ": unrecognized standard errors");
+
+            if (haveVertical && !deltaOn) {
+                if (!(vertical > 0.0 && vertical < 180.0))
+                    return fail(code + ": zenith must be between 0 and 180 degrees");
+                const double horiz = dist * std::sin(vertical * (kPi / 180.0));
+                if (hi != ht)
+                    vertical = std::atan2(horiz, dist * std::cos(vertical * (kPi / 180.0)) + hi - ht) * (180.0 / kPi);
+                dist = horiz;
+            } else if (haveVertical) {
+                vertical += hi - ht;
+            } else if (hi != ht) {
+                return fail(code + ": instrument/target heights need a vertical measurement");
+            }
+
+            if (code == "M" && useAngle) {
+                angle.sigSec = angleSig;
+                tag(angle);
+                rawAngles.push_back(angle);
+            } else if (code == "BM" && useAngle) {
+                azimuth.sigSec = angleSig;
+                tag(azimuth);
+                rawAzimuths.push_back(azimuth);
+            }
+            if (useDist) {
                 distObs.dist = dist * linearToFeet;
+                distObs.sig = distSig * linearToFeet;
                 tag(distObs);
                 rawDists.push_back(distObs);
             }
-            if (toks.size() >= 5) {
-                double vertical = 0.0;
-                const bool verticalIsAngle = !deltaOn && ParseStarNetAngle(toks[4], &vertical);
-                if (verticalIsAngle || (deltaOn && ParseDoubleTok(toks[4], &vertical))) {
-                    if (verticalIsAngle) {
-                        NamedZenith zenith;
-                        zenith.from = (code == "M") ? (fromAtTo ? names[1] : names[0]) : names[0];
-                        zenith.to = (code == "M") ? names[2] : names[1];
-                        if (code == "M" && !fromAtTo) zenith.from = names[0];
-                        zenith.deg = vertical;
-                        tag(zenith);
-                        rawZeniths.push_back(zenith);
-                    } else {
-                        NamedEdif diff;
-                        diff.from = (code == "BM") ? names[0] : (fromAtTo ? names[1] : names[0]);
-                        diff.to = (code == "BM" || fromAtTo) ? names.back() : names[2];
-                        diff.dz = vertical * linearToFeet;
-                        tag(diff);
-                        rawEdifs.push_back(diff);
-                    }
-                }
+            if (useVertical && !deltaOn) {
+                NamedZenith zenith;
+                zenith.from = distObs.from;
+                zenith.to = distObs.to;
+                zenith.deg = vertical;
+                zenith.sigSec = vertSig;
+                tag(zenith);
+                rawZeniths.push_back(zenith);
+            } else if (useVertical) {
+                NamedEdif diff;
+                diff.from = distObs.from;
+                diff.to = distObs.to;
+                diff.dz = vertical * linearToFeet;
+                diff.sig = vertSig * linearToFeet;
+                tag(diff);
+                rawEdifs.push_back(diff);
             }
             continue;
         }
@@ -955,6 +976,17 @@ bool StarNetImport(const char* path, TraverseData& td, std::string& errorMsg) {
                     "\" (supported records are C, A, D, V, B, M, BM, DV, L, TB, T, TE, and G0-G3)");
     }
     if (havePendingG1) rawGpsVectors.push_back(pendingGv);
+
+    // A D line's slope distance becomes horizontal when a V line gives the zenith of the same sight.
+    for (NamedDist& dist : rawDists) {
+        if (!dist.slopeIfZenith) continue;
+        for (const NamedZenith& zenith : rawZeniths) {
+            if (!((zenith.from == dist.from && zenith.to == dist.to) ||
+                  (zenith.from == dist.to && zenith.to == dist.from))) continue;
+            dist.dist *= std::sin(zenith.deg * (kPi / 180.0));
+            break;
+        }
+    }
 
     const bool hasNetworkRecords = !rawAngles.empty() || !rawDists.empty() || !rawAzimuths.empty() ||
                                    !rawZeniths.empty() || !rawEdifs.empty() || !rawDirs.empty();
@@ -1007,6 +1039,8 @@ bool StarNetImport(const char* path, TraverseData& td, std::string& errorMsg) {
     }
 
     td = TraverseData{};
+    td.metersPerUnit = metersPerFoot;
+    td.importedFromMetric = linearToFeet != 1.0;
     if (sawAnyTraverse) td.startStationId = GetId(firstOccupied);
     {
         const auto it = knownPts.find(firstOccupied);

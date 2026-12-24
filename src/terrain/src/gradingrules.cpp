@@ -111,18 +111,25 @@ std::optional<double> SteepestLineGradePct(const std::vector<double>& lineXyz, c
 
 std::optional<double> SteepestCrossSlopePct(const std::vector<double>& lineXyz, const ISurfaceQuery& surface,
                                             double reachFt) {
+  constexpr double kStepFt = 5.0;
   std::optional<double> worst;
-  const size_t n = lineXyz.size() / 3;
-  for (size_t i = 0; i < n; ++i) {
-    const size_t a = i > 0 ? i - 1 : i, b = i + 1 < n ? i + 1 : i;
-    const double dx = lineXyz[b * 3] - lineXyz[a * 3], dy = lineXyz[b * 3 + 1] - lineXyz[a * 3 + 1];
+  for (size_t i = 0; i + 5 < lineXyz.size(); i += 3) {
+    const double x1 = lineXyz[i], y1 = lineXyz[i + 1];
+    const double dx = lineXyz[i + 3] - x1, dy = lineXyz[i + 4] - y1;
     const double len = std::hypot(dx, dy);
-    if (len < 1e-9) continue;
-    const double x = lineXyz[i * 3], y = lineXyz[i * 3 + 1];
+    if (len < 1e-6) continue;
     const double px = -dy / len * reachFt, py = dx / len * reachFt;
-    double z1 = 0.0, z2 = 0.0;
-    if (!surface.elevationAt(x + px, y + py, &z1) || !surface.elevationAt(x - px, y - py, &z2)) continue;
-    worst = std::max(worst.value_or(0.0), std::abs(z1 - z2) / (2.0 * reachFt) * 100.0);
+    const int steps = std::max(2, static_cast<int>(std::ceil(std::min(len / kStepFt, 10000.0))));
+    for (int k = 0; k <= steps; ++k) {
+      const double t = static_cast<double>(k) / steps;
+      const double x = x1 + dx * t, y = y1 + dy * t;
+      double z = 0.0;
+      if (!surface.elevationAt(x, y, &z)) continue;
+      // Each side on its own: a crown that falls 2% both ways slopes 2%, not the 0% its two sides average to.
+      for (const double side : {1.0, -1.0})
+        if (double zs = 0.0; surface.elevationAt(x + side * px, y + side * py, &zs))
+          worst = std::max(worst.value_or(0.0), std::abs(zs - z) / reachFt * 100.0);
+    }
   }
   return worst;
 }

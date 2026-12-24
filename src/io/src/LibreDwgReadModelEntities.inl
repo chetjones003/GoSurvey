@@ -215,8 +215,13 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       double cx = 0, cy = 0;
       xf.apply(e->center.x, e->center.y, &cx, &cy);
       const double sc = std::max(std::fabs(xf.sx), std::fabs(xf.sy));
-      LocalArc(st, cx, cy, e->radius * sc, e->start_angle + xf.ang, e->end_angle + xf.ang, e->center.z, at,
-               ex, ey, ez);
+      double from = e->start_angle, to = e->end_angle;
+      if (xf.sx * xf.sy < 0.0) {  // mirrored: the ends change places
+        from = -e->end_angle;
+        to = -e->start_angle;
+      }
+      if (xf.sx < 0.0) from += kPi, to += kPi;
+      LocalArc(st, cx, cy, e->radius * sc, from + xf.ang, to + xf.ang, e->center.z, at, ex, ey, ez);
       return;
     }
     ray3d::Vec3 w{};
@@ -242,25 +247,22 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
   }
   if (ty == DWG_TYPE_ELLIPSE && ent->tio.ELLIPSE != nullptr) {
     const Dwg_Entity_ELLIPSE* e = ent->tio.ELLIPSE;
-    double span = e->end_angle - e->start_angle;
-    while (span < 0.0)
-      span += 2.0 * kPi;
-    const bool full = span < 1e-9 || std::fabs(span - 2.0 * kPi) < 1e-6;
-    if (!full) {
-      if (ImportTrimmedEllipseAsPolyline(st, e, xf, at))
-        return;
-      NoteSkip(skipHist, "ELLIPSE(trimmed)");
-      return;
-    }
     double cx = 0, cy = 0;
     xf.apply(e->center.x, e->center.y, &cx, &cy);
+    // The axes are directions in the world, the minor one square to the major and the ellipse's own normal.
+    const auto turned = [&](const ray3d::Vec3& v) {
+      double x = 0, y = 0;
+      xf.apply(v.x, v.y, &x, &y);
+      return ray3d::Vec3{x - xf.ox, y - xf.oy, v.z};
+    };
+    const ray3d::Vec3 major{e->sm_axis.x, e->sm_axis.y, e->sm_axis.z};
+    const ray3d::Vec3 minor = ray3d::Scale(ray3d::Cross({e->extrusion.x, e->extrusion.y, e->extrusion.z}, major), e->axis_ratio);
     CadEllipse el{};
-    el.cx = cx - st.drawing.worldDocumentOriginX;
-    el.cy = cy - st.drawing.worldDocumentOriginY;
-    el.majVx = e->sm_axis.x * xf.sx;
-    el.majVy = e->sm_axis.y * xf.sy;
-    el.ratio = e->axis_ratio;
-    el.z = e->center.z;
+    if (!EllipseFromAxes({cx - st.drawing.worldDocumentOriginX, cy - st.drawing.worldDocumentOriginY, e->center.z}, turned(major),
+                         turned(minor), e->start_angle, e->end_angle, &el)) {
+      NoteSkip(skipHist, "ELLIPSE(degenerate)");
+      return;
+    }
     st.drawing.userEllipses.push_back(el);
     st.drawing.userEllAttrs.push_back(at);
     return;

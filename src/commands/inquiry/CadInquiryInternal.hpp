@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "engine/StepEngine.hpp"
 #include "CadCoordinateFrame.hpp"
 #include <cmath>
@@ -105,7 +106,7 @@ static inline void CommitDistSecondPoint(AppCommandState& st, double lx1, double
     std::snprintf(buf, sizeof(buf), "DIST — level (0.00%%)  horiz %s  vert %s", FormatLinear(run, p).c_str(),
                   FormatLinear(rise, p).c_str());
   } else {
-    std::snprintf(buf, sizeof(buf), "DIST — grade %.2f%%  slope %.2f:1  horiz %s  vert %s", rise / run * 100.0,
+    PrintRounded(buf, sizeof(buf), "DIST — grade %.2f%%  slope %.2f:1  horiz %s  vert %s", rise / run * 100.0,
                   run / std::abs(rise), FormatLinear(run, p).c_str(), FormatLinear(rise, p).c_str());
   }
   log.push_back(buf);

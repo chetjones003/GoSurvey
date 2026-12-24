@@ -2,9 +2,11 @@
 
 #include <GoSurvey/Core/StringUtil.hpp>
 #include "SurfaceStyle.hpp"
+#include <GoSurvey/Terrain/surfacestats.hpp>
 
 #include <algorithm>
 #include <cassert>
+#include <cstdio>
 #include <utility>
 
 namespace surfedit {
@@ -90,15 +92,12 @@ std::string NextSurfaceName(const AppCommandState& cmd) {
 }
 
 bool ElevationRange(const CadSurface& s, double* lo, double* hi) {
-  if (!s.tin || s.tin->vertsXyz.size() < 3)
+  if (!s.tin)
     return false;
-  *lo = *hi = static_cast<double>(s.tin->vertsXyz[2]);
-  for (size_t i = 2; i < s.tin->vertsXyz.size(); i += 3) {
-    const double z = static_cast<double>(s.tin->vertsXyz[i]);
-    *lo = std::min(*lo, z);
-    *hi = std::max(*hi, z);
-  }
-  return true;
+  const SurfaceStats stats = ComputeSurfaceStats(s.tin->vertsXyz, s.tin->indices);
+  *lo = stats.minZ;
+  *hi = stats.maxZ;
+  return stats.built;
 }
 
 std::string CreateSurface(AppCommandState& cmd, const CreateRequest& req, std::vector<std::string>& log) {
@@ -129,11 +128,10 @@ std::string CreateSurface(AppCommandState& cmd, const CreateRequest& req, std::v
   case CreateKind::Grid: {
     if (req.gridSpacingX <= 0.0 || req.gridSpacingY <= 0.0)
       return "Grid spacing must be positive.";
-    SubmitLine(cmd, log,
-               "SURFACECREATEGRID " + req.name + ", " + std::to_string(req.gridOriginX) + ", " +
-                   std::to_string(req.gridOriginY) + ", " + std::to_string(req.gridSpacingX) + ", " +
-                   std::to_string(req.gridSpacingY) + ", " + std::to_string(req.gridCols) + ", " +
-                   std::to_string(req.gridRows));
+    char grid[160];
+    std::snprintf(grid, sizeof(grid), ", %.17g, %.17g, %.17g, %.17g, %d, %d", req.gridOriginX, req.gridOriginY,
+                  req.gridSpacingX, req.gridSpacingY, req.gridCols, req.gridRows);
+    SubmitLine(cmd, log, "SURFACECREATEGRID " + req.name + grid);
     if (FindSurfaceIndex(cmd, req.name) < 0)
       return lastLog("Could not create the grid surface.");
     break;

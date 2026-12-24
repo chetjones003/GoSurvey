@@ -63,6 +63,9 @@ constexpr const char* kUnsupportedPointElements[] = {
     "StationAndOffset", "PhotogrammetryObs", "PointOnPlane",
 };
 
+struct StationRec { double height = 0.0, ppm = 0.0; bool hasHeight = false; };
+struct TargetRec { double height = 0.0, prismConstant = 0.0; bool hasHeight = false; };
+
 struct BackBearingRec { std::string backSight; double face1Hz = 0.0; bool hasFace1 = false; };
 
 // One already-classified terrestrial observation (a Circle face reading, or an
@@ -72,7 +75,8 @@ struct BackBearingRec { std::string backSight; double face1Hz = 0.0; bool hasFac
 struct ShotObs {
     std::string name, stationIdAttr, backBearingIdAttr, face;
     double hz = 0.0, va = 90.0, sd = 0.0;
-    bool hasVa = false, isMta = false;
+    double targetHeight = 0.0;
+    bool hasVa = false, isMta = false, hasTargetHeight = false;
 };
 
 // Every ShotObs sharing one (stationIdAttr, name): a physical sight, possibly
@@ -87,6 +91,8 @@ struct ShotGroup {
     double mtaHz = 0.0, mtaVa = 90.0, mtaSd = 0.0;
     bool mtaHasVa = false;
     std::vector<TraverseMeasSet> rawSets;
+    double targetHeight = 0.0;
+    bool hasTargetHeight = false;
 };
 
 bool ReduceGroup(const ShotGroup& g, const std::unordered_map<std::string, BackBearingRec>& backBearings,
@@ -190,6 +196,9 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
     std::unordered_map<std::string, BackBearingRec> backBearings;    // BackBearingRecord ID -> rec
     std::vector<std::pair<std::string, std::string>> stationSeq;     // (StationRecord ID, name), in order.
     std::vector<ShotObs> shots;
+    std::unordered_map<std::string, double> atmospherePpm;           // AtmosphereRecord ID -> ppm still to apply
+    std::unordered_map<std::string, StationRec> stationRecs;         // StationRecord ID -> height, ppm
+    std::unordered_map<std::string, TargetRec> targets;              // TargetRecord ID -> height, constant
 
     for (const pugi::xml_node child : fieldBook.children()) {
         const std::string tag = child.name();
@@ -204,11 +213,34 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
             return false;
         };
 
+        // The schema says circle distances carry neither the prism constant nor (unless the record says
+        // so) the atmospheric ppm: the reader applies both.
+        if (tag == "AtmosphereRecord") {
+            double ppm = 0.0;
+            if (ChildDouble(child, "PPM", &ppm) && ChildText(child, "ApplyPPMToRawDistances") != "false")
+                atmospherePpm[idAttr] = ppm;
+            else
+                atmospherePpm[idAttr] = 0.0;
+            continue;
+        }
+        if (tag == "TargetRecord") {
+            TargetRec t;
+            t.hasHeight = ChildDouble(child, "TargetHeight", &t.height);
+            ChildDouble(child, "PrismConstant", &t.prismConstant);
+            targets[idAttr] = t;
+            continue;
+        }
+
         if (tag == "StationRecord") {
             const std::string name = ChildText(child, "StationName");
             if (name.empty()) return fail("missing StationName");
             stationNames[idAttr] = name;
             stationSeq.emplace_back(idAttr, name);
+            StationRec rec;
+            rec.hasHeight = ChildDouble(child, "TheodoliteHeight", &rec.height);
+            if (const auto it = atmospherePpm.find(ChildText(child, "AtmosphereID")); it != atmospherePpm.end())
+                rec.ppm = it->second;
+            stationRecs[idAttr] = rec;
             continue;
         }
 
@@ -285,6 +317,14 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
             obs.backBearingIdAttr = backBearingId;
             obs.hz = hz;
             obs.sd = sd;
+            if (const auto it = targets.find(ChildText(child, "TargetID")); it != targets.end()) {
+                obs.sd += it->second.prismConstant;
+                obs.targetHeight = it->second.height;
+                obs.hasTargetHeight = it->second.hasHeight;
+            }
+            // Trimble corrects only the reduced coordinates of a JobXML file; its observations, averaged (MTA)
+            // ones too, still want the prism constant and ppm.
+            obs.sd *= 1.0 + stationRecs[stationId].ppm * 1e-6;
             obs.va = 90.0;
             obs.hasVa = ChildDouble(obsNode, "VerticalCircle", &obs.va);
             obs.isMta = (obsNode == mtaNode);
@@ -317,6 +357,8 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
             ShotGroup g;
             g.stationIdAttr = s.stationIdAttr;
             g.name = s.name;
+            g.targetHeight = s.targetHeight;
+            g.hasTargetHeight = s.hasTargetHeight;
             g.backBearingIdAttr = s.backBearingIdAttr;  // first member's orientation context wins.
             groups.push_back(std::move(g));
             idx = groups.size() - 1;
@@ -344,6 +386,14 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
     auto findGroup = [&](const std::string& stationIdAttr, const std::string& name) -> const ShotGroup* {
         const auto it = groupIndex.find(stationIdAttr + "\x1f" + name);
         return it == groupIndex.end() ? nullptr : &groups[it->second];
+    };
+
+    // Heights change the elevation only as a pair; with one missing, neither is applied.
+    auto applyHeights = [&](auto& shot, const ShotGroup& g) {
+        const StationRec& st = stationRecs[g.stationIdAttr];
+        if (!st.hasHeight || !g.hasTargetHeight) return;
+        shot.instrumentHeight = st.height * kMetersToFeet;
+        shot.targetHeight = g.targetHeight * kMetersToFeet;
     };
 
     // ---------- sequential integer id map: backbone station names first, so a
@@ -414,6 +464,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
         leg.horizAngleBuf = TraverseFormatDist(hz);
         leg.hasSlopeDist = true;
         leg.slopeDist = sd * kMetersToFeet;
+        applyHeights(leg, *g);
         if (hasVa) {
             leg.hasVertAngle = true;
             leg.vertAngleDeg = va;
@@ -459,6 +510,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
                     leg.horizAngleBuf = TraverseFormatDist(hz);
                     leg.hasSlopeDist = true;
                     leg.slopeDist = sd * kMetersToFeet;
+                    applyHeights(leg, *g);
                     if (hasVa) {
                         leg.hasVertAngle = true;
                         leg.vertAngleDeg = va;
@@ -510,6 +562,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
         ss.horizAngleBuf = TraverseFormatDist(hz);
         ss.hasSlopeDist = true;
         ss.slopeDist = sd * kMetersToFeet;
+        applyHeights(ss, g);
         if (hasVa) {
             ss.hasVertAngle = true;
             ss.vertAngleDeg = va;
@@ -527,6 +580,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
 
     // ---------- assemble ------------------------------------------------------
     TraverseData newTd;
+    newTd.importedFromMetric = true;
     newTd.startStationId = GetId(firstOccupied);
     {
         const auto it = knownPts.find(firstOccupied);

@@ -29,6 +29,9 @@ std::string ApplyPrintfFormat(std::string_view fmt, double value) {
   char buf[128];
   std::string f = "%";
   f.append(fmt);
+  // ".3f": round as every other readout does, so 0.0625 reads 0.063 here too.
+  if (int places = 0; fmt.back() == 'f' && std::sscanf(f.c_str(), "%%.%d", &places) == 1)
+    value = DisplayRounded(value, places);
   const int n = std::snprintf(buf, sizeof(buf), f.c_str(), value);
   if (n <= 0 || n >= static_cast<int>(sizeof(buf)))
     return "----";
@@ -63,37 +66,13 @@ double PolylineSignedAreaPlan(const AppCommandState& st, int pi) {
   const int v1 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi + 1)];
   const bool closed = static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() &&
                       st.drawing.userPolylineClosed[static_cast<size_t>(pi)] != 0;
-  if (!closed || (v1 - v0) < 3)
+  if (!closed || v0 < 0 || static_cast<size_t>(v1) > st.drawing.vertexCount())
     return 0.0;
-  double area = 0.0;
-  const int nvert = v1 - v0;
-  for (int s = 0; s < nvert; ++s) {
-    const int va = v0 + s;
-    const int vb = (s == nvert - 1) ? v0 : v0 + s + 1;
-    const size_t A = static_cast<size_t>(va);
-    const size_t B = static_cast<size_t>(vb);
-    if (B >= st.drawing.vertexCount())
-      break;
-    const double x0 = st.drawing.vertex(A).x;
-    const double y0 = st.drawing.vertex(A).y;
-    const double x1 = st.drawing.vertex(B).x;
-    const double y1 = st.drawing.vertex(B).y;
-    const double bulge = static_cast<size_t>(va) < st.drawing.userPolylineVertsBulge.size()
-                            ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)]
-                            : 0.0;
-    if (std::fabs(static_cast<double>(bulge)) < 1e-12) {
-      area += 0.5 * (x0 * y1 - x1 * y0);
-      continue;
-    }
-    const BulgeArcSpan arc = BulgeArc(x0, y0, x1, y1, static_cast<double>(bulge));
-    if (!arc.valid) {
-      area += 0.5 * (x0 * y1 - x1 * y0);
-      continue;
-    }
-    area += 0.5 * arc.radius * arc.radius * arc.sweep;
-    area += 0.5 * (arc.cx * (y0 - y1) + x0 * (y1 - arc.cy) + x1 * (arc.cy - y0));
-  }
-  return area;
+  const std::vector<double>& bulge = st.drawing.userPolylineVertsBulge;
+  const size_t first = static_cast<size_t>(v0);
+  return SignedPlanArea(st.drawing.userPolylineVerts.data() + first * 3, static_cast<size_t>(v1 - v0),
+                        first < bulge.size() ? bulge.data() + first : nullptr,
+                        first < bulge.size() ? bulge.size() - first : 0);
 }
 
 double PolylinePathLength(const AppCommandState& st, int pi) {

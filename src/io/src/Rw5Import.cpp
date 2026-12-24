@@ -1,5 +1,6 @@
 #include <GoSurvey/IO/Rw5ImportPublic.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -60,6 +61,22 @@ bool FindFieldNum(const std::vector<std::string>& fields, const char* header, do
     return FindFieldStr(fields, header, &s) && ParseDoubleTok(s, valueOut);
 }
 
+// Angles are written DDD.MMSSs: 57.1630 is 57d16'30". (Carlson's own direct/reverse samples prove it:
+// zeniths 89.4305 and 270.1548 make a full circle only as degrees-minutes-seconds.)
+bool FindFieldAngle(const std::vector<std::string>& fields, const char* header, double* degOut) {
+    std::string s;
+    double packed = 0.0;
+    if (!FindFieldStr(fields, header, &s) || !ParseDoubleTok(s, &packed)) return false;
+    const double a = std::abs(packed);
+    const double deg = std::floor(a + 1e-9);
+    const double mmss = std::max(0.0, (a - deg) * 100.0);
+    const double min = std::floor(mmss + 1e-7);
+    const double sec = std::max(0.0, (mmss - min) * 100.0);
+    if (min >= 60.0 || sec > 60.0 - 1e-5) return false;  // not DDD.MMSS
+    *degOut = std::copysign(deg + min / 60.0 + sec / 3600.0, packed);
+    return true;
+}
+
 struct KnownPt { double n = 0.0, e = 0.0, z = 0.0; bool has = false, hasZ = false; };
 
 }  // namespace
@@ -90,6 +107,13 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
     std::string firstOccupied;
     bool haveFirstOccupied = false;
 
+    double toFeet = 1.0;
+    double metersPerFoot = 0.3048;
+    bool metric = false;
+    double instrumentHeight = 0.0, targetHeight = 0.0;  // LS values stay in force until changed.
+    bool haveInstrumentHeight = false, haveTargetHeight = false;
+    double backCircleDeg = 0.0;  // BK's BC: the circle reading on the backsight.
+
     std::vector<TraverseLeg> legs;
 
     std::string line;
@@ -116,8 +140,29 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
 
         if (code == "MO") {
             std::string un;
-            if (FindFieldStr(fields, "UN", &un) && un == "1")
-                return fail("MO declares meters (UN1) — this importer assumes feet/US feet");
+            if (FindFieldStr(fields, "UN", &un)) {  // without it the units already in force stay
+                metric = un == "1";
+                toFeet = metric ? 1.0 / 0.3048 : 1.0;
+                metersPerFoot = un == "2" ? 1200.0 / 3937.0 : 0.3048;
+            }
+            // Settings that change what the numbers mean, which this importer cannot honour: stop
+            // rather than read the file wrongly without saying so.
+            double value = 0.0;
+            if (FindFieldNum(fields, "AD", &value) && value != 0.0)
+                return fail("MO declares south azimuths (AD1) — not supported");
+            if (FindFieldNum(fields, "AU", &value) && value != 0.0)
+                return fail("MO declares grads (AU1) — not supported");
+            if (FindFieldNum(fields, "SF", &value) && value != 1.0)
+                return fail("MO declares a scale factor — not supported; set SF to 1 and use the editor's Scale factor option");
+            if (FindFieldNum(fields, "EO", &value) && value != 0.0)
+                return fail("MO declares an EDM offset (EO) — not supported");
+            continue;
+        }
+
+        if (code == "LS") {
+            double height = 0.0;
+            if (FindFieldNum(fields, "HI", &height)) { instrumentHeight = height * toFeet; haveInstrumentHeight = true; }
+            if (FindFieldNum(fields, "HR", &height)) { targetHeight = height * toFeet; haveTargetHeight = true; }
             continue;
         }
 
@@ -128,11 +173,11 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
                 !FindFieldNum(fields, "E", &e))
                 return fail("expected SP with PN, N, and E fields");
             KnownPt kp;
-            kp.n = n;
-            kp.e = e;
+            kp.n = n * toFeet;
+            kp.e = e * toFeet;
             kp.has = true;
             double el;
-            if (FindFieldNum(fields, "EL", &el)) { kp.z = el; kp.hasZ = true; }
+            if (FindFieldNum(fields, "EL", &el)) { kp.z = el * toFeet; kp.hasZ = true; }
             knownPts[pn] = kp;
             continue;
         }
@@ -151,11 +196,11 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
             double n, e;
             if (FindFieldNum(fields, "N", &n) && FindFieldNum(fields, "E", &e)) {
                 KnownPt kp;
-                kp.n = n;
-                kp.e = e;
+                kp.n = n * toFeet;
+                kp.e = e * toFeet;
                 kp.has = true;
                 double el;
-                if (FindFieldNum(fields, "EL", &el)) { kp.z = el; kp.hasZ = true; }
+                if (FindFieldNum(fields, "EL", &el)) { kp.z = el * toFeet; kp.hasZ = true; }
                 knownPts[op] = kp;
             }
             continue;
@@ -177,7 +222,12 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
             std::string bp;
             const bool haveBp = FindFieldStr(fields, "BP", &bp);
             double bs;
-            const bool haveBs = FindFieldNum(fields, "BS", &bs);
+            const bool haveBs = FindFieldAngle(fields, "BS", &bs);
+            std::string text;
+            if (!haveBs && FindFieldStr(fields, "BS", &text)) return fail("BK: BS is not a DDD.MMSS angle");
+            backCircleDeg = 0.0;
+            if (FindFieldStr(fields, "BC", &text) && !FindFieldAngle(fields, "BC", &backCircleDeg))
+                return fail("BK: BC is not a DDD.MMSS angle");
 
             currentBackPoint = bp;
             haveCurrentBackPoint = haveBp;
@@ -246,24 +296,24 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
             }
 
             double ar = 0.0, al = 0.0;
-            const bool haveAr = FindFieldNum(fields, "AR", &ar);
-            const bool haveAl = (!haveAr) && FindFieldNum(fields, "AL", &al);
+            const bool haveAr = FindFieldAngle(fields, "AR", &ar);
+            const bool haveAl = (!haveAr) && FindFieldAngle(fields, "AL", &al);
             if (!haveAr && !haveAl) {
                 std::string dummy;
                 if (FindFieldStr(fields, "AZ", &dummy) || FindFieldStr(fields, "BR", &dummy) ||
                     FindFieldStr(fields, "DR", &dummy) || FindFieldStr(fields, "DL", &dummy))
                     return fail("TR uses an AZ/BR/DR/DL angle field — only AR/AL are supported");
-                return fail("expected a TR angle field (AR or AL)");
+                return fail("expected a TR angle field (AR or AL) in DDD.MMSS");
             }
 
             double ze = 0.0, va = 0.0;
-            const bool haveZe = FindFieldNum(fields, "ZE", &ze);
-            const bool haveVa = (!haveZe) && FindFieldNum(fields, "VA", &va);
+            const bool haveZe = FindFieldAngle(fields, "ZE", &ze);
+            const bool haveVa = (!haveZe) && FindFieldAngle(fields, "VA", &va);
             if (!haveZe && !haveVa) {
                 std::string dummy;
                 if (FindFieldStr(fields, "CE", &dummy))
                     return fail("TR uses a CE (change-elevation) field — not supported, no angle to reduce");
-                return fail("expected a TR vertical field (ZE or VA)");
+                return fail("expected a TR vertical field (ZE or VA) in DDD.MMSS");
             }
 
             double sd = 0.0, hd = 0.0;
@@ -274,12 +324,21 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
             TraverseLeg leg;
             leg.description = fp;
             leg.hasHorizAngle = true;
-            leg.horizAngleDeg = haveAr ? ar : TraverseNormBearing(360.0 - al);
+            // AR is the circle reading; the turned angle is measured from the backsight's reading.
+            leg.horizAngleDeg = TraverseNormBearing(haveAr ? ar - backCircleDeg : 360.0 - al);
             leg.hasVertAngle = true;
             leg.isZenithAngle = haveZe;
             leg.vertAngleDeg = haveZe ? ze : va;
-            if (haveSd) { leg.slopeDist = sd; leg.hasSlopeDist = (sd > 0.0); }
-            else { leg.horizDist = hd; leg.hasHorizDist = (hd > 0.0); }
+            if (haveZe && ze > 180.0) {  // read on face 2: bring both circles onto the face-1 frame.
+                leg.vertAngleDeg = 360.0 - ze;
+                leg.horizAngleDeg = TraverseNormBearing(leg.horizAngleDeg + 180.0);
+            }
+            if (haveInstrumentHeight && haveTargetHeight) {
+                leg.instrumentHeight = instrumentHeight;
+                leg.targetHeight = targetHeight;
+            }
+            if (haveSd) { leg.slopeDist = sd * toFeet; leg.hasSlopeDist = (sd > 0.0); }
+            else { leg.horizDist = hd * toFeet; leg.hasHorizDist = (hd > 0.0); }
 
             legs.push_back(std::move(leg));
             continue;
@@ -314,6 +373,8 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
     for (auto& leg : legs) leg.stationId = GetId(leg.description);
 
     td = TraverseData{};
+    td.metersPerUnit = metric ? 0.3048 : metersPerFoot;
+    td.importedFromMetric = metric;
     td.startStationId = GetId(firstOccupied);
     {
         const auto it = knownPts.find(firstOccupied);

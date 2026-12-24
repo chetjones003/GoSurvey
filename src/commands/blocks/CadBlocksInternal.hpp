@@ -1,5 +1,6 @@
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
+#include <GoSurvey/Document/cadblockentities.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <string>
@@ -14,14 +15,15 @@ double InsertRotZFromCwNorthDeg(double deg) { return -deg * 0.017453292519943296
 /// on-screen scale pick. Uses true 3D distance so a solid fitting scaled along a pipe axis matches
 
 void ExplodeRef(AppCommandState& st, const CadBlockRef& ref, const EntityAttributes& insertAttr) {
-  std::vector<CadBlockWorldSeg> segs;
-  CadBlockCollectWorldLines(st.drawing.blockDefs, ref, insertAttr, &segs);
-  for (const CadBlockWorldSeg& s : segs) {
-    st.drawing.pushLine(CadLineRecord{s.x0, s.y0, s.z0, s.x1, s.y1, s.z1});
-    EntityAttributes a = s.attr;
-    a.id = 0;
-    st.drawing.userLineAttrs.push_back(a);
-  }
+  DrawingContent& d = st.drawing;
+  EnsureCircleNormals(d.userCircleNormals, d.circleCount());
+  CadBlockCollectWorldEntities(d.blockDefs, ref, insertAttr, &d);
+  SyncPolylineBulge(d.userPolylineVertsBulge, d.userPolylineVerts.size());
+  SyncPolylineNormal(d.userPolylineVertsNormal, d.userPolylineVerts.size());
+  // The pieces are new objects: they carried the insert's id.
+  for (std::vector<EntityAttributes>* attrs : {&d.userLineAttrs, &d.userCircleAttrs, &d.userArcAttrs, &d.userEllAttrs, &d.userPolylineAttrs, &d.cadMeshAttrs})
+    for (auto a = attrs->rbegin(); a != attrs->rend() && a->id == insertAttr.id; ++a)
+      a->id = 0;
   std::vector<EntityAttributes> fillAttrs;
   CadBlockCollectWorldFills(st.drawing.blockDefs, ref, insertAttr, &st.drawing.cadFilledRegions, &fillAttrs);
   for (EntityAttributes& a : fillAttrs) {

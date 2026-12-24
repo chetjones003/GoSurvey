@@ -1,4 +1,5 @@
 #include "GoSurvey/Survey/TraverseReport.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 
 #include "GoSurvey/Survey/TraverseCalc.hpp"
 
@@ -96,7 +97,7 @@ std::string BuildReportText(const TraverseData& td, const LsaWeights& w, const L
     out << hdr;
     for (const LsaMeasResidual& row : result.measResiduals) {
         char line[200];
-        std::snprintf(line, sizeof(line), "  %-10s %6s %6s %6s %12.5f %12.5f %10.4f %10.2f %s\n",
+        PrintRounded(line, sizeof(line), "  %-10s %6s %6s %6s %12.5f %12.5f %10.4f %10.2f %s\n",
                      LsaMeasKindName(row.kind), IdOrDash(row.atStationId).c_str(),
                      IdOrDash(row.fromStationId).c_str(), IdOrDash(row.toStationId).c_str(), row.adjusted,
                      row.residual, row.stdError, row.stdResidual, row.flagged ? "*" : "");
@@ -108,7 +109,7 @@ std::string BuildReportText(const TraverseData& td, const LsaWeights& w, const L
         out << "Summary by Measurement Kind\n" << Line('-', 50) << "\n";
         for (const LsaKindSummary& s : result.kindSummaries) {
             char line[160];
-            std::snprintf(line, sizeof(line), "  %-10s  count=%-4d  sum-sq-std-resid=%-10.3f  error-factor=%.4f\n",
+            PrintRounded(line, sizeof(line), "  %-10s  count=%-4d  sum-sq-std-resid=%-10.3f  error-factor=%.4f\n",
                          LsaMeasKindName(s.kind), s.count, s.sumSqStdResidual, s.errorFactor);
             out << line;
         }
@@ -119,7 +120,7 @@ std::string BuildReportText(const TraverseData& td, const LsaWeights& w, const L
         const LsaChiSquare& cs = result.chiSquare;
         out << "Chi-Square Test (5%, two-tailed)\n" << Line('-', 50) << "\n";
         char line[200];
-        std::snprintf(line, sizeof(line),
+        PrintRounded(line, sizeof(line),
                      "  error factor=%.4f  bounds=[%.4f, %.4f]  %s\n", cs.errorFactor, cs.lowerFactor,
                      cs.upperFactor, cs.passed ? "PASS" : (cs.exceededUpper ? "FAIL (exceeds upper bound)"
                                                                            : "FAIL (below lower bound)"));
@@ -136,10 +137,10 @@ std::string BuildReportText(const TraverseData& td, const LsaWeights& w, const L
         for (size_t i = 0; i < result.stationIds.size(); ++i) {
             char line2[120];
             if (result.usedGpsVectors) {
-                std::snprintf(line2, sizeof(line2), "  %-10d %14.5f %14.5f %14.5f\n", result.stationIds[i],
+                PrintRounded(line2, sizeof(line2), "  %-10d %14.5f %14.5f %14.5f\n", result.stationIds[i],
                              result.adjEasting[i], result.adjNorthing[i], result.adjElevation[i]);
             } else {
-                std::snprintf(line2, sizeof(line2), "  %-10d %14.5f %14.5f\n", result.stationIds[i],
+                PrintRounded(line2, sizeof(line2), "  %-10d %14.5f %14.5f\n", result.stationIds[i],
                              result.adjEasting[i], result.adjNorthing[i]);
             }
             out << line2;

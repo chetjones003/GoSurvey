@@ -7215,38 +7215,10 @@
       "system": "Renderer",
       "concern": "GL_LINES display builders for watershed results",
       "symbols": [
-        "AppendWatershedBasinOutlines",
-        "AppendCatchmentBoundary",
         "AppendPathAsLines",
         "AppendPathFlowArrows"
       ],
       "note": "Build display lines from watershed results. The header says the buffers are never stored in the document payload. The analysis itself (ComputeCatchment, watershed solve) stays Terrain. Mapped ambiguous."
-    },
-    {
-      "path": "src/util/watershed.cpp",
-      "lines": [
-        543,
-        574
-      ],
-      "system": "Renderer",
-      "concern": "GL_LINES basin outline builder",
-      "symbols": [
-        "AppendWatershedBasinOutlines"
-      ],
-      "note": "Implementation declared in watershed.hpp."
-    },
-    {
-      "path": "src/util/watershed.cpp",
-      "lines": [
-        576,
-        608
-      ],
-      "system": "Renderer",
-      "concern": "GL_LINES catchment boundary builder",
-      "symbols": [
-        "AppendCatchmentBoundary"
-      ],
-      "note": "Implementation declared in watershed.hpp."
     },
     {
       "path": "src/util/watershed.cpp",
@@ -14782,9 +14754,7 @@
           "SurfaceKind",
           "ISurfaceQuery",
           "TinSurfaceQuery",
-          "GridSurfaceQuery",
-          "SurfaceProfileSample",
-          "SampleSurfaceProfileLine"
+          "SurfaceProfileSample"
         ],
         "TIN construction": [
           "TinInputPoint",

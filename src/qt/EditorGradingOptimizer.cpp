@@ -549,8 +549,8 @@ private:
   // Drawing-local to typed world coordinates, "x, y".
   QString World(double x, double y, const QString& sep = ", ") const {
     const int p = std::max(m_State.displayLinearPrecision, 3);
-    return QString::number(x + m_State.drawing.worldDocumentOriginX, 'f', p) + sep +
-           QString::number(y + m_State.drawing.worldDocumentOriginY, 'f', p);
+    return QString::fromStdString(FormatLinear(x + m_State.drawing.worldDocumentOriginX, p)) + sep +
+           QString::fromStdString(FormatLinear(y + m_State.drawing.worldDocumentOriginY, p));
   }
 
   QString NextDrainName() const {

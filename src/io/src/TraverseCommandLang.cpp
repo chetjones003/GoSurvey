@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
@@ -12,10 +13,19 @@
 namespace travcmd {
 namespace {
 
+// `prec` decimals when they hold the value exactly, else every digit needed: this text is read back
+// as the measurement, so it must not round it.
 std::string Fmt(double v, int prec = 6) {
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%.*f", prec, v);
-    return buf;
+    if (std::strtod(buf, nullptr) == v) return buf;
+    const auto full = std::to_chars(buf, buf + sizeof(buf), v);
+    return std::string(buf, full.ptr);
+}
+
+void AppendHeights(std::ostream& out, int at, int to, double instrument, double target) {
+    if (instrument != 0.0 || target != 0.0)
+        out << "HEIGHTS " << at << " " << to << " " << Fmt(instrument, 4) << " " << Fmt(target, 4) << "\n";
 }
 
 std::string ToUpper(std::string s) {
@@ -264,6 +274,7 @@ static void AppendOrderedBody(std::ostringstream& out, const TraverseData& td) {
         if (leg.hasVertAngle)
             block << "VANG " << at << " " << to << " " << Fmt(leg.vertAngleDeg)
                   << " " << (leg.isZenithAngle ? "ZENITH" : "ELEV") << "\n";
+        AppendHeights(block, at, to, leg.instrumentHeight, leg.targetHeight);
         if (!leg.description.empty())
             block << "DESC " << at << " " << to << " " << leg.description << "\n";
         if (leg.hasPrismConstant || leg.hasPrismError)
@@ -305,6 +316,7 @@ static void AppendOrderedBody(std::ostringstream& out, const TraverseData& td) {
         if (ss.hasVertAngle)
             block << "VANG " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.vertAngleDeg)
                   << " " << (ss.isZenithAngle ? "ZENITH" : "ELEV") << "\n";
+        AppendHeights(block, ss.atStationId, ss.stationId, ss.instrumentHeight, ss.targetHeight);
         if (!ss.description.empty())
             block << "DESC " << ss.atStationId << " " << ss.stationId << " " << ss.description << "\n";
         add(ss.sourceOrder, 1, block.str());
@@ -440,6 +452,7 @@ std::string Serialize(const TraverseData& td, const LsaWeights& weights) {
         if (leg.hasVertAngle)
             out << "VANG " << at << " " << to << " " << Fmt(leg.vertAngleDeg)
                 << " " << (leg.isZenithAngle ? "ZENITH" : "ELEV") << "\n";
+        AppendHeights(out, at, to, leg.instrumentHeight, leg.targetHeight);
         if (!leg.description.empty())
             out << "DESC " << at << " " << to << " " << leg.description << "\n";
         if (leg.hasPrismConstant || leg.hasPrismError)
@@ -480,6 +493,7 @@ std::string Serialize(const TraverseData& td, const LsaWeights& weights) {
         if (ss.hasVertAngle)
             out << "VANG " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.vertAngleDeg)
                 << " " << (ss.isZenithAngle ? "ZENITH" : "ELEV") << "\n";
+        AppendHeights(out, ss.atStationId, ss.stationId, ss.instrumentHeight, ss.targetHeight);
         if (!ss.description.empty())
             out << "DESC " << ss.atStationId << " " << ss.stationId << " " << ss.description << "\n";
     }
@@ -732,7 +746,7 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
             }
         } else if (directive == "HANG" || directive == "HDIST" || directive == "SDIST" ||
                    directive == "VANG" || directive == "DESC" || directive == "PRISM" ||
-                   directive == "POLE" || directive == "TSERR") {
+                   directive == "POLE" || directive == "TSERR" || directive == "HEIGHTS") {
             // All of these share the same <at> <to> addressing, at a different token
             // offset for HANG (which carries <from> first).
             const size_t atPos = (directive == "HANG") ? 2 : 1;
@@ -841,6 +855,12 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 const std::string desc = (pos < line.size()) ? line.substr(pos) : "";
                 if (legPtr) legPtr->description = desc;
                 else sidePtr->description = desc;
+            } else if (directive == "HEIGHTS") {
+                double instrument, target;
+                if (toks.size() < 5 || !ParseDoubleTok(toks[3], &instrument) || !ParseDoubleTok(toks[4], &target))
+                    return fail("expected HEIGHTS <at> <to> <instrument> <target>");
+                (legPtr ? legPtr->instrumentHeight : sidePtr->instrumentHeight) = instrument;
+                (legPtr ? legPtr->targetHeight : sidePtr->targetHeight) = target;
             } else if (directive == "PRISM") {
                 double constant, error;
                 if (toks.size() < 5 || !ParseDoubleTok(toks[3], &constant) || !ParseDoubleTok(toks[4], &error))

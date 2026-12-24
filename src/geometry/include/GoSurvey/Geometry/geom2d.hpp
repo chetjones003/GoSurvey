@@ -82,6 +82,22 @@ void ForEachBulgeChord(double x0, double y0, double x1, double y1, double bulge,
 /// Arc length of the segment p0->p1 carrying `bulge`; the plain chord length when it is straight.
 [[nodiscard]] double BulgeSegmentLength(double x0, double y0, double x1, double y1, double bulge);
 
+/// The bulge of \p part (0 to 1) of an arc whose whole bulge is \p bulge.
+[[nodiscard]] double BulgePart(double bulge, double part);
+
+/// A point on the segment p0->p1 and how far along its length it lies (0 at p0, 1 at p1).
+struct BulgePoint {
+  double x = 0.0, y = 0.0, fraction = 0.0;
+};
+[[nodiscard]] BulgePoint PointOnBulgeSegment(double x0, double y0, double x1, double y1, double bulge, double fraction);
+[[nodiscard]] BulgePoint ClosestPointOnBulgeSegment(double x0, double y0, double x1, double y1, double bulge, double px,
+                                                    double py);
+
+/// Exact plan area of a closed polyline with arcs, positive counter-clockwise. \p xyz is packed XYZ;
+/// segments past \p bulgeCount are straight.
+[[nodiscard]] double SignedPlanArea(const double* xyz, std::size_t vertexCount, const double* bulges,
+                                    std::size_t bulgeCount);
+
 /// The DXF bulge for an arc from (ax,ay) to (bx,by) that also passes through (px,py) — used when a
 /// grip drags an arc segment's midpoint. 0 when the three points are collinear or degenerate.
 [[nodiscard]] double ArcBulgeThrough(double ax, double ay, double px, double py, double bx, double by);

@@ -718,8 +718,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         m_PointerInside && trimHover &&
         trimHover->phase == stepengine::TrimPhase::CuttingLine_WaitP1 &&
         InModel()) {
-      const double x = m_Cursor.x, y = m_Cursor.y;
-      CadTrimAppendCutLineRemovedPreview(m_State, x, y, x, y, x, y, &trimRemovalLines);
+      CadTrimAppendDrawnPreview(m_State, m_Cursor, m_Cursor, CadViewIsPlan(m_State), &trimRemovalLines);
     }
     if (const auto* trimQuick = m_State.sessionAs<stepengine::TrimSession>(); m_PointerInside && trimQuick && InModel()) {
       const auto ray = camera.ScreenRay(m_Last.x(), m_Last.y(),
@@ -748,15 +747,8 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       }
       AppendDashedPreviewSegment(rubber, trimSess->cutInfP1x, trimSess->cutInfP1y,
           trimSess->cutInfP1z, p2x, p2y, p2z, camera.orthoHalfH, h);
-      if (trim3d) {
-        CadTrimAppendCutLineRemovedPreview3D(m_State,
-            {trimSess->cutInfP1x, trimSess->cutInfP1y, trimSess->cutInfP1z},
-            {p2x, p2y, p2z}, &trimRemovalLines);
-      } else {
-        CadTrimAppendCutLineRemovedPreview(m_State, trimSess->cutInfP1x, trimSess->cutInfP1y,
-            p2x, p2y, .5 * (trimSess->cutInfP1x + p2x),
-            .5 * (trimSess->cutInfP1y + p2y), &trimRemovalLines);
-      }
+      CadTrimAppendDrawnPreview(m_State, {trimSess->cutInfP1x, trimSess->cutInfP1y, trimSess->cutInfP1z},
+          {p2x, p2y, p2z}, !trim3d, &trimRemovalLines);
     }
     BuildTransformPreview(m_State, m_Cursor.x, m_Cursor.y,
         &preview, &previewCircles, camera.orthoHalfH, h);

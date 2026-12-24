@@ -30,21 +30,12 @@ namespace {
 
 constexpr double kLockMatchFt = 1e-6;  ///< a lock holds the vertex at exactly the point it was placed on
 
-std::shared_ptr<const RedaylightTarget> MakeTarget(const AppCommandState& st, const CadSurface& s) {
+std::shared_ptr<const RedaylightTarget> MakeTarget(const CadSurface& s) {
+  if (!s.tin) return nullptr;
   auto t = std::make_shared<RedaylightTarget>();
   t->search = GradingDaylightSearch(&s);
-  if ((s.kind == SurfaceKind::Grid || s.kind == SurfaceKind::GridVolume) &&
-      GridIndexValid(s.gridCols, s.gridRows, s.gridZ)) {
-    t->gridZ = s.gridZ;
-    t->query = std::make_unique<GridSurfaceQuery>(s.gridOriginX - st.drawing.worldDocumentOriginX,
-                                                  s.gridOriginY - st.drawing.worldDocumentOriginY, s.gridSpacingX,
-                                                  s.gridSpacingY, s.gridCols, s.gridRows, t->gridZ);
-  } else if (s.tin) {
-    t->tin = s.tin;
-    t->query = std::make_unique<TinSurfaceQuery>(t->tin->vertsXyz, t->tin->indices);
-  } else {
-    return nullptr;
-  }
+  t->tin = s.tin;
+  t->query = std::make_unique<TinSurfaceQuery>(t->tin->vertsXyz, t->tin->indices);
   return t;
 }
 
@@ -794,7 +785,7 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
     if (const auto it = targets.find(surfaceId); it != targets.end()) return it->second;
     std::shared_ptr<const RedaylightTarget> made;
     for (size_t i = 0; i < st.drawing.cadSurfaces.size() && i < st.drawing.cadSurfaceAttrs.size(); ++i)
-      if (st.drawing.cadSurfaceAttrs[i].id == surfaceId) made = MakeTarget(st, st.drawing.cadSurfaces[i]);
+      if (st.drawing.cadSurfaceAttrs[i].id == surfaceId) made = MakeTarget(st.drawing.cadSurfaces[i]);
     targets[surfaceId] = made;
     return made;
   };

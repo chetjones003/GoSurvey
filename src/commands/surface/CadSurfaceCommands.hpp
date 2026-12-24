@@ -86,7 +86,10 @@ void BuildSurfaceHoverRows(const AppCommandState& st, double x, double y,
 /// can be changed, and an erased name can be taken by a different surface.
 [[nodiscard]] int FindSurfaceIndex(const AppCommandState& st, const std::string& name);
 /// REQ-497: the elevation reader for a built surface, in drawing-local coordinates; null when the surface is not built.
-[[nodiscard]] std::unique_ptr<ISurfaceQuery> MakeSurfaceQueryForCommands(const AppCommandState& st, const CadSurface& surf);
+[[nodiscard]] std::unique_ptr<ISurfaceQuery> MakeSurfaceQueryForCommands(const CadSurface& surf);
+/// Shows the ground along \p a as the Quick Profile. \p along is added to the line it reports.
+void ShowQuickProfile(AppCommandState& st, const CadSurface& s, const alignment::Alignment& a, const std::string& along,
+                      std::vector<std::string>& log);
 /// REQ-512: atomically move selected block references to the sampled surface elevations.
 bool MoveSelectedBlockRefsToSurface(AppCommandState& st, size_t surfaceIndex, std::vector<std::string>& log);
 /// REQ-508: select viewport triangle detail for one surface; records one undoable drawing change.

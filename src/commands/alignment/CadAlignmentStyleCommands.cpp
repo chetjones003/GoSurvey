@@ -914,7 +914,7 @@ void RunAlignmentSurface(AppCommandState& st, const std::string& args, std::vect
     log.push_back("ALIGNMENTSURFACE - no surface named \"" + f[1] + "\".");
     return;
   }
-  std::unique_ptr<ISurfaceQuery> ground = MakeSurfaceQueryForCommands(st, st.drawing.cadSurfaces[static_cast<size_t>(si)]);
+  std::unique_ptr<ISurfaceQuery> ground = MakeSurfaceQueryForCommands(st.drawing.cadSurfaces[static_cast<size_t>(si)]);
   if (!ground) {
     log.push_back("ALIGNMENTSURFACE - \"" + f[1] + "\" is not a built surface.");
     return;
@@ -1188,7 +1188,7 @@ bool BuildFeatureLineVerts(const AppCommandState& st, const alignment::Alignment
       if (why) *why = "the surface \"" + info.surfaceName + "\" is not in the drawing";
       return false;
     }
-    ground = MakeSurfaceQueryForCommands(st, st.drawing.cadSurfaces[static_cast<size_t>(si)]);
+    ground = MakeSurfaceQueryForCommands(st.drawing.cadSurfaces[static_cast<size_t>(si)]);
     if (!ground) {
       if (why) *why = "the surface \"" + info.surfaceName + "\" is not a built surface";
       return false;
@@ -1332,8 +1332,8 @@ void RunFeatureLineFromAlignment(AppCommandState& st, const std::string& args, s
 // REQ-500: the profile seam, and QUICKPROFILE along an alignment (issue #121 Phase 5).
 // ======================================================================================================
 
-// QUICKPROFILE <surface>, <alignment>   (REQ-500 AC3). Samples the surface along the alignment from its start to its end,
-// one foot at a time (REQ-497.3), and stores the result in the same session graph the two-point command uses. Returns false
+// QUICKPROFILE <surface>, <alignment>   (REQ-500 AC3). Samples the surface along the alignment from its start to its end
+// and stores the result in the same session graph the two-point command uses. Returns false
 // only when no alignment has that name, so the caller can report its usage line instead.
 bool RunQuickProfileAlongAlignment(AppCommandState& st, const std::string& surfaceName, const std::string& alignmentName,
                                    std::vector<std::string>& log) {
@@ -1355,51 +1355,7 @@ bool RunQuickProfileAlongAlignment(AppCommandState& st, const std::string& surfa
     log.push_back("QUICKPROFILE - \"" + a.name + "\" has no geometry to sample.");
     return true;
   }
-  std::unique_ptr<ISurfaceQuery> ground = MakeSurfaceQueryForCommands(st, st.drawing.cadSurfaces[static_cast<size_t>(si)]);
-  if (!ground) {
-    log.push_back("QUICKPROFILE - \"" + surfaceName + "\" is not a built surface.");
-    return true;
-  }
-  std::vector<alignment::GroundPoint> groundSamples;
-  std::string err;
-  if (!alignment::SampleGround(a, *ground, kQuickProfileStepFt, kQuickProfileMaxSamples, &groundSamples, &err)) {
-    log.push_back("QUICKPROFILE - " + err + ".");
-    return true;
-  }
-  std::vector<SurfaceProfileSample> samples;
-  samples.reserve(groundSamples.size());
-  int hits = 0;
-  double minZ = 0.0, maxZ = 0.0;
-  for (const alignment::GroundPoint& g : groundSamples) {
-    SurfaceProfileSample p;
-    p.station = g.internalStation - a.StartStation();
-    p.x = g.point.x;
-    p.y = g.point.y;
-    p.z = g.ground;
-    p.onSurface = g.hasGround;
-    if (p.onSurface) {
-      minZ = hits == 0 ? p.z : std::min(minZ, p.z);
-      maxZ = hits == 0 ? p.z : std::max(maxZ, p.z);
-      ++hits;
-    }
-    samples.push_back(p);
-  }
-  if (hits == 0) {
-    log.push_back("QUICKPROFILE - no samples on the surface (outside).");
-    return true;
-  }
-  const int p = st.displayLinearPrecision;
-  st.quickProfile.open = true;
-  st.quickProfile.hasResult = true;
-  st.quickProfile.surfaceName = surfaceName;
-  st.quickProfile.length = samples.back().station;
-  st.quickProfile.onSurfaceCount = hits;
-  st.quickProfile.minZ = minZ;
-  st.quickProfile.maxZ = maxZ;
-  st.quickProfile.samples = std::move(samples);
-  log.push_back("QUICKPROFILE - \"" + surfaceName + "\" along \"" + a.name + "\": length " + FormatLinear(st.quickProfile.length, p) +
-                ", " + std::to_string(st.quickProfile.samples.size()) + " sample(s), " + std::to_string(hits) +
-                " on surface, elev " + FormatLinear(minZ, p) + " to " + FormatLinear(maxZ, p) + ".");
+  ShowQuickProfile(st, st.drawing.cadSurfaces[static_cast<size_t>(si)], a, " along \"" + a.name + "\"", log);
   return true;
 }
 

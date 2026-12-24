@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <numeric>
 
 double TinOrient2D(double ax, double ay, double bx, double by, double cx, double cy) {
   return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
@@ -94,6 +95,135 @@ struct Tri {
 };
 
 } // namespace
+
+namespace {
+
+/// A finished triangulation, held as three half-edges per triangle. Half-edge h runs from corner[h] to the next corner of
+/// its triangle; twin[h] is the same side seen from the triangle across it, or kNone on the border.
+struct HalfEdges {
+  const std::vector<double>& xs;
+  const std::vector<double>& ys;
+  std::vector<std::uint32_t>& corner;
+  std::vector<std::uint32_t> twin;
+
+  static std::uint32_t Next(std::uint32_t h) { return h % 3 == 2 ? h - 2 : h + 1; }
+  static std::uint32_t Prev(std::uint32_t h) { return h % 3 == 0 ? h + 2 : h - 1; }
+  static std::uint64_t Side(std::uint32_t a, std::uint32_t b) {
+    return (static_cast<std::uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
+  }
+  double Turn(std::uint32_t a, std::uint32_t b, std::uint32_t c) const {
+    return TinOrient2D(xs[a], ys[a], xs[b], ys[b], xs[c], ys[c]);
+  }
+  void Link(std::uint32_t a, std::uint32_t b) {
+    twin[a] = b;
+    if (b != kNone)
+      twin[b] = a;
+  }
+  void LinkAll() {
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> sides;
+    sides.reserve(corner.size());
+    for (std::uint32_t h = 0; h < corner.size(); ++h)
+      sides.push_back({Side(corner[h], corner[Next(h)]), h});
+    std::sort(sides.begin(), sides.end());
+    twin.assign(corner.size(), kNone);
+    for (size_t i = 1; i < sides.size(); ++i)
+      if (sides[i].first == sides[i - 1].first)
+        Link(sides[i].second, sides[i - 1].second);
+  }
+
+  /// Fills the shallow notches left along a nearly straight border, so the surface reaches the shots' outer limits. The
+  /// super-triangle is only 1000 spans away, which drops a border triangle flatter than a span over 8000: 0.12 ft deep
+  /// along a 1000 ft side. A notch no deeper than kTinPlanEpsilon is a straight side and stays. Needs LinkAll; returns
+  /// true when it added triangles, which are not linked.
+  bool FillBorder() {
+    const std::uint32_t n = static_cast<std::uint32_t>(xs.size());
+    std::vector<std::uint32_t> after(n, kNone);  // the next corner along the border
+    for (std::uint32_t h = 0; h < corner.size(); ++h) {
+      if (twin[h] != kNone)
+        continue;
+      if (after[corner[h]] != kNone)
+        return false;  // two pieces of ground that touch at a point
+      after[corner[h]] = corner[Next(h)];
+    }
+    // The outer limits, counter-clockwise; the points are already in order of x, then y.
+    std::vector<std::uint32_t> hull;
+    for (const bool upper : {false, true}) {
+      const size_t base = hull.size();
+      for (std::uint32_t i = 0; i < n; ++i) {
+        const std::uint32_t v = upper ? n - 1 - i : i;
+        while (hull.size() >= base + 2 && Turn(hull[hull.size() - 2], hull.back(), v) <= 0.0)
+          hull.pop_back();
+        hull.push_back(v);
+      }
+      hull.pop_back();
+    }
+    bool added = false;
+    std::vector<std::uint32_t> run;
+    for (size_t i = 0; i < hull.size(); ++i) {
+      const std::uint32_t a = hull[i], b = hull[(i + 1) % hull.size()];
+      const double length = std::hypot(xs[b] - xs[a], ys[b] - ys[a]);
+      double depth = 0.0;
+      run.clear();
+      for (std::uint32_t v = a; v != b; v = after[v]) {
+        if (v == kNone || run.size() > n)
+          return added;
+        run.push_back(v);
+        depth = std::max(depth, Turn(a, b, v) / length);
+      }
+      run.push_back(b);
+      if (depth <= kTinPlanEpsilon)
+        continue;
+      std::vector<std::uint32_t> kept;
+      for (const std::uint32_t v : run) {
+        while (kept.size() >= 2 && Turn(kept[kept.size() - 2], kept.back(), v) < 0.0) {
+          corner.insert(corner.end(), {kept[kept.size() - 2], v, kept.back()});
+          kept.pop_back();
+          added = true;
+        }
+        kept.push_back(v);
+      }
+    }
+    return added;
+  }
+
+  /// Swaps every side whose two triangles would be better shaped the other way, except the \p fixed ones (sorted): the
+  /// Delaunay triangles, held to the breaklines. Working a breakline in leaves its neighbours in whatever shape the last
+  /// swap gave them, and that depends on the order the shots came in.
+  void Improve(const std::vector<std::uint64_t>& fixed) {
+    std::vector<std::uint32_t> check(corner.size());
+    std::iota(check.begin(), check.end(), 0u);
+    while (!check.empty()) {
+      const std::uint32_t a = check.back();
+      check.pop_back();
+      const std::uint32_t b = twin[a];
+      if (b == kNone)
+        continue;
+      const std::uint32_t u = corner[a], v = corner[Next(a)], p = corner[Prev(a)], q = corner[Prev(b)];
+      // The angles facing the side add up to more than half a turn. Four shots on one circle are left as they are.
+      const auto facing = [&](std::uint32_t at, std::uint32_t from, std::uint32_t to, double* sine, double* cosine) {
+        const double fx = xs[from] - xs[at], fy = ys[from] - ys[at], tx = xs[to] - xs[at], ty = ys[to] - ys[at];
+        const double size = std::hypot(fx, fy) * std::hypot(tx, ty);
+        *sine = (fx * ty - fy * tx) / size;
+        *cosine = (fx * tx + fy * ty) / size;
+      };
+      double sp = 0.0, cp = 0.0, sq = 0.0, cq = 0.0;
+      facing(p, u, v, &sp, &cp);
+      facing(q, v, u, &sq, &cq);
+      if (!(sp * cq + cp * sq < -1.0e-12) || !(Turn(u, q, p) > 0.0) || !(Turn(q, v, p) > 0.0) ||
+          std::binary_search(fixed.begin(), fixed.end(), Side(u, v)))
+        continue;
+      corner[a] = q;
+      corner[b] = p;
+      Link(a, twin[Prev(b)]);
+      Link(b, twin[Prev(a)]);
+      Link(Prev(a), Prev(b));
+      for (const std::uint32_t h : {a, Next(a), b, Next(b)})
+        check.push_back(h);
+    }
+  }
+};
+
+}  // namespace
 
 TinBuildResult BuildTin(const std::vector<TinInputPoint>& points, const std::vector<TinConstraint>& constraints) {
   TinBuildResult r;
@@ -401,6 +531,7 @@ TinBuildResult BuildTin(const std::vector<TinInputPoint>& points, const std::vec
   // that was itself 4x the triangle count: a constraint that could not be enforced took about four
   // seconds on a 20k-triangle surface, and a surface rebuilds on every drawing edit. Cost is now
   // proportional to the ground the breakline crosses rather than to the size of the surface.
+  std::vector<std::uint64_t> fixed;  // the breakline sides of the finished mesh
   if (!constraints.empty()) {
     // uniq is sorted by (x,y) from step 1; every constraint endpoint was folded into pts in step 0,
     // so this recovers WHICH uniq index it landed at rather than searching for something that might
@@ -726,13 +857,16 @@ TinBuildResult BuildTin(const std::vector<TinInputPoint>& points, const std::vec
     // elevations, where TinFindCrossingConflicts stays silent by design because the elevations
     // agree. Checking the finished mesh is the only count that matches what the message claims.
     for (const std::vector<std::uint32_t>& chain : chains) {
+      bool missing = false;
       for (size_t i = 0; i + 1 < chain.size(); ++i) {
-        if (!edgeExists(chain[i], chain[i + 1])) {
-          ++r.constraintsUnresolved;
-          break;  // one constraint, counted once, however many of its links are missing
-        }
+        if (edgeExists(chain[i], chain[i + 1]))
+          fixed.push_back(HalfEdges::Side(chain[i], chain[i + 1]));
+        else
+          missing = true;
       }
+      r.constraintsUnresolved += missing ? 1 : 0;  // one constraint, counted once, however many of its links are missing
     }
+    std::sort(fixed.begin(), fixed.end());
   }
 
   // --- 6. Strip the super-triangle and emit -----------------------------------------------------
@@ -751,6 +885,15 @@ TinBuildResult BuildTin(const std::vector<TinInputPoint>& points, const std::vec
     r.indices.push_back(t.v[1]);
     r.indices.push_back(t.v[2]);
   }
+  xs.resize(nPts);
+  ys.resize(nPts);
+  HalfEdges mesh{xs, ys, r.indices, {}};
+  mesh.LinkAll();
+  const bool filled = mesh.FillBorder();
+  if (filled)
+    mesh.LinkAll();
+  if (filled || !fixed.empty())
+    mesh.Improve(fixed);
 
   if (r.indices.empty()) {
     // Defensive: the collinear check above should already have caught the only way this happens.
@@ -796,12 +939,19 @@ bool TinTriangleElevationAt(const std::vector<double>& vertsXyz, std::uint32_t i
   // emits counter-clockwise triangles, so all three are >= 0 for a point inside or on an edge —
   // but both signs are accepted, because a surface read from a file was not necessarily written
   // by us and a clockwise triangle should read its elevation, not report a hole.
-  const double wA = TinOrient2D(bx, by, cx, cy, x, y);
-  const double wB = TinOrient2D(cx, cy, ax, ay, x, y);
-  const double wC = TinOrient2D(ax, ay, bx, by, x, y);
-  const bool inside = (wA >= 0.0 && wB >= 0.0 && wC >= 0.0) || (wA <= 0.0 && wB <= 0.0 && wC <= 0.0);
-  if (!inside)
+  double wA = TinOrient2D(bx, by, cx, cy, x, y);
+  double wB = TinOrient2D(cx, cy, ax, ay, x, y);
+  double wC = TinOrient2D(ax, ay, bx, by, x, y);
+  // A point on an edge computes a hair to either side of it, so a spot on the surface's border, or on an edge two
+  // triangles share, could fall in neither (issue #1908). Within this distance it is on the edge.
+  constexpr double kOnEdgeFt = 1.0e-7;
+  const double turn = wA + wB + wC < 0.0 ? -1.0 : 1.0;
+  if (turn * wA < -kOnEdgeFt * std::hypot(cx - bx, cy - by) || turn * wB < -kOnEdgeFt * std::hypot(ax - cx, ay - cy) ||
+      turn * wC < -kOnEdgeFt * std::hypot(bx - ax, by - ay))
     return false;
+  wA = turn * std::max(turn * wA, 0.0);
+  wB = turn * std::max(turn * wB, 0.0);
+  wC = turn * std::max(turn * wC, 0.0);
 
   // Twice the signed area. Zero means a degenerate (collinear) triangle: it covers no area, so
   // there is no plane to evaluate and dividing by it would produce an infinity that looks like an
@@ -824,6 +974,59 @@ bool TinElevationAt(const std::vector<double>& vertsXyz, const std::vector<std::
       return true;
   }
   return false;
+}
+
+std::vector<TinConstraint> TinRingAtDatum(const std::vector<std::pair<double, double>>& ring) {
+  std::vector<TinConstraint> out;
+  for (size_t i = 0; i < ring.size(); ++i) {
+    const auto& a = ring[i];
+    const auto& b = ring[(i + 1) % ring.size()];
+    out.push_back({a.first, a.second, 0.0, b.first, b.second, 0.0});
+  }
+  return out;
+}
+
+std::vector<TinConstraint> TinRingOnSurface(const TinBuildResult& tin, const std::vector<std::pair<double, double>>& ring) {
+  std::vector<TinConstraint> out;
+  const std::vector<double>& v = tin.vertsXyz;
+  for (size_t t = 0; t + 2 < tin.indices.size(); t += 3) {
+    const double* p[3] = {&v[tin.indices[t] * 3], &v[tin.indices[t + 1] * 3], &v[tin.indices[t + 2] * 3]};
+    const double area2 = TinOrient2D(p[0][0], p[0][1], p[1][0], p[1][1], p[2][0], p[2][1]);
+    if (!(area2 > 0.0))
+      continue;
+    const auto [minX, maxX] = std::minmax({p[0][0], p[1][0], p[2][0]});
+    const auto [minY, maxY] = std::minmax({p[0][1], p[1][1], p[2][1]});
+    for (size_t i = 0; i < ring.size(); ++i) {
+      const double ax = ring[i].first, ay = ring[i].second;
+      const double bx = ring[(i + 1) % ring.size()].first, by = ring[(i + 1) % ring.size()].second;
+      if (std::max(ax, bx) < minX || std::min(ax, bx) > maxX || std::max(ay, by) < minY || std::min(ay, by) > maxY)
+        continue;
+      // Clip the ring's edge to the triangle, corner weights running evenly along it.
+      double first = 0.0, last = 1.0, wa[3], wb[3];
+      for (int k = 0; k < 3; ++k) {
+        const double *q = p[(k + 1) % 3], *r = p[(k + 2) % 3];
+        wa[k] = TinOrient2D(q[0], q[1], r[0], r[1], ax, ay) / area2;
+        wb[k] = TinOrient2D(q[0], q[1], r[0], r[1], bx, by) / area2;
+        if (wa[k] < 0.0 && wb[k] < 0.0)
+          last = -1.0;
+        else if (wa[k] < 0.0)
+          first = std::max(first, wa[k] / (wa[k] - wb[k]));
+        else if (wb[k] < 0.0)
+          last = std::min(last, wa[k] / (wa[k] - wb[k]));
+      }
+      if ((last - first) * std::hypot(bx - ax, by - ay) < 1.0e-6)
+        continue;
+      const auto z = [&](double s) {
+        double sum = p[0][2];
+        for (int k = 1; k < 3; ++k)
+          sum += (wa[k] + s * (wb[k] - wa[k])) * (p[k][2] - p[0][2]);
+        return sum;
+      };
+      const auto along = [](double from, double to, double s) { return s == 1.0 ? to : from + s * (to - from); };
+      out.push_back({along(ax, bx, first), along(ay, by, first), z(first), along(ax, bx, last), along(ay, by, last), z(last)});
+    }
+  }
+  return out;
 }
 
 void TinCullByBoundaries(std::vector<std::uint32_t>& indices, const std::vector<double>& vertsXyz,

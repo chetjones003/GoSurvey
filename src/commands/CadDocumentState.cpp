@@ -466,6 +466,18 @@ EntityAttributes MakeNewEntityAttrs(const AppCommandState& st) {
   return a;
 }
 
+/// True when nothing but a foot, degree or percent sign is left after a number. Anything else means the number was cut
+/// short (5'6" is not 5, and 30,40 is a point), so the caller must refuse the text.
+static bool OnlyAUnitIsLeft(std::istringstream& iss) {
+  std::string rest;
+  iss.clear();
+  iss >> rest;
+  const std::string unit = StringUtil::toLowerAsciiCopy(rest);
+  iss.clear();
+  std::string more;
+  return (unit.empty() || unit == "'" || unit == "ft" || unit == "%" || unit == "\xC2\xB0") && !(iss >> more);
+}
+
 bool ParseTwoDoubles(std::string s, double* x, double* y) {
   for (char& c : s) {
     if (c == ',')
@@ -476,13 +488,23 @@ bool ParseTwoDoubles(std::string s, double* x, double* y) {
     return false;
   if (!(iss >> *y))
     return false;
-  return true;
+  // Callers that take a third number read it themselves; what follows may only be that or a unit.
+  double third = 0.0;
+  const std::istringstream::pos_type here = iss.eof() ? std::istringstream::pos_type(-1) : iss.tellg();
+  if (here == std::istringstream::pos_type(-1))
+    return true;
+  if (std::isspace(iss.peek()) && iss >> third)
+    return true;
+  iss.clear();
+  iss.seekg(here);
+  return OnlyAUnitIsLeft(iss);
 }
 
+/// The whole of \p s as one number.
 bool ParseOneFloat(const std::string& s, double* v) {
   std::istringstream iss(StringUtil::trimCopy(s));
   // Refuses a number no viewport buffer can hold, as reading it into a float used to.
-  return static_cast<bool>(iss >> *v) && std::fabs(*v) <= std::numeric_limits<float>::max();
+  return static_cast<bool>(iss >> *v) && std::fabs(*v) <= std::numeric_limits<float>::max() && OnlyAUnitIsLeft(iss);
 }
 
 bool ActiveProjectPointsReadOnly(const AppCommandState& st) {

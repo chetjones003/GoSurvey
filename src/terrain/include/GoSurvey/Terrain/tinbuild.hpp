@@ -147,6 +147,13 @@ struct TinBoundaryLoop {
 void TinCullByBoundaries(std::vector<std::uint32_t>& indices, const std::vector<double>& vertsXyz,
                          const std::vector<TinBoundaryLoop>& loops);
 
+/// The parts of a closed plan \p ring that lie on \p tin, as edges at the surface's own elevation: one per triangle
+/// crossed, so building with them trims the surface along the ring without changing its shape.
+[[nodiscard]] std::vector<TinConstraint> TinRingOnSurface(const TinBuildResult& tin,
+                                                          const std::vector<std::pair<double, double>>& ring);
+/// The same ring at elevation 0, for a surface that has nothing but its boundary.
+[[nodiscard]] std::vector<TinConstraint> TinRingAtDatum(const std::vector<std::pair<double, double>>& ring);
+
 /// Plan containment by ray casting (winding-independent). Empty ring is outside.
 [[nodiscard]] bool TinPointInPolygon(double px, double py, const std::vector<std::pair<double, double>>& ring);
 

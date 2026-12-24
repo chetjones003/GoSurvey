@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "engine/StepEngine.hpp"
 #include "CadCoordinateFrame.hpp"
 
@@ -510,7 +511,7 @@ void CadReportSolids(const AppCommandState& st, std::vector<std::string>& log) {
     char buf[420];
     // Volume and area come from the topology, never from the recipe (ADR-045 (c)) — so a solid whose
     // recipe somehow disagreed with its geometry reports what it actually IS.
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "  [%d] %s on layer %s — volume %.4f, area %.4f, %d vertices, %d edges, %d faces%s",
                   static_cast<int>(i), brep::PrimitiveKindName(sp->recipe.kind), layer, mp.volume,
                   mp.surfaceArea, static_cast<int>(sp->vertices.size()),
@@ -519,23 +520,24 @@ void CadReportSolids(const AppCommandState& st, std::vector<std::string>& log) {
     log.push_back(buf);
     if (mp.valid && mp.centroidValid) {
       char cbuf[220];
-      std::snprintf(cbuf, sizeof(cbuf), "       centroid (%.4f, %.4f, %.4f)", mp.centroid.x,
-                    mp.centroid.y, mp.centroid.z);
+      PrintRounded(cbuf, sizeof(cbuf), "       centroid (%.4f, %.4f, %.4f)",
+                    CadCoord::WorldXFromLocal(st, mp.centroid.x), CadCoord::WorldYFromLocal(st, mp.centroid.y),
+                    mp.centroid.z);
       log.push_back(cbuf);
     }
     if (mp.valid && mp.inertiaValid) {
       char ibuf[420];
-      std::snprintf(ibuf, sizeof(ibuf),
+      PrintRounded(ibuf, sizeof(ibuf),
                     "       inertia about centroid (unit density): Ixx %.4f Iyy %.4f Izz %.4f Ixy %.4f Ixz %.4f Iyz %.4f",
                     mp.Ixx, mp.Iyy, mp.Izz, mp.Ixy, mp.Ixz, mp.Iyz);
       log.push_back(ibuf);
       char pbuf[420];
-      std::snprintf(pbuf, sizeof(pbuf),
+      PrintRounded(pbuf, sizeof(pbuf),
                     "       principal moments %.4f %.4f %.4f", mp.principalI1, mp.principalI2,
                     mp.principalI3);
       log.push_back(pbuf);
       char abuf[420];
-      std::snprintf(abuf, sizeof(abuf),
+      PrintRounded(abuf, sizeof(abuf),
                     "       principal axes: (%.4f,%.4f,%.4f) (%.4f,%.4f,%.4f) (%.4f,%.4f,%.4f)",
                     mp.principalAxis1.x, mp.principalAxis1.y, mp.principalAxis1.z,
                     mp.principalAxis2.x, mp.principalAxis2.y, mp.principalAxis2.z,
@@ -590,32 +592,36 @@ void CadReportMassProperties(const AppCommandState& st, std::vector<std::string>
       continue;
     }
     char vbuf[320];
-    std::snprintf(vbuf, sizeof(vbuf), "       volume %.6f  area %.6f  centroid (%.6f, %.6f, %.6f)%s",
-                  mp.volume, mp.surfaceArea, mp.centroid.x, mp.centroid.y, mp.centroid.z,
-                  mp.centroidValid ? "" : " — centroid unavailable");
+    if (mp.centroidValid)
+      PrintRounded(vbuf, sizeof(vbuf), "       volume %.6f  area %.6f  centroid (%.6f, %.6f, %.6f)", mp.volume,
+                    mp.surfaceArea, CadCoord::WorldXFromLocal(st, mp.centroid.x),
+                    CadCoord::WorldYFromLocal(st, mp.centroid.y), mp.centroid.z);
+    else
+      PrintRounded(vbuf, sizeof(vbuf), "       volume %.6f  area %.6f  centroid unavailable", mp.volume, mp.surfaceArea);
     log.push_back(vbuf);
     if (!mp.inertiaValid) {
       log.push_back("       inertia about centroid: unavailable (face shape not covered in this increment).");
       continue;
     }
     char ibuf[420];
-    std::snprintf(ibuf, sizeof(ibuf),
+    PrintRounded(ibuf, sizeof(ibuf),
                   "       inertia about centroid: Ixx %.6f Iyy %.6f Izz %.6f Ixy %.6f Ixz %.6f Iyz %.6f",
                   mp.Ixx, mp.Iyy, mp.Izz, mp.Ixy, mp.Ixz, mp.Iyz);
     log.push_back(ibuf);
     // Also show tensor about world origin as a demonstration of parallel-axis.
-    const brep::InertiaTensor Io = brep::InertiaAboutPoint(mp, ray3d::Vec3{0, 0, 0});
+    const brep::InertiaTensor Io = brep::InertiaAboutPoint(
+        mp, ray3d::Vec3{-CadCoord::WorldOriginX(st), -CadCoord::WorldOriginY(st), 0});
     char obuf[420];
-    std::snprintf(obuf, sizeof(obuf),
+    PrintRounded(obuf, sizeof(obuf),
                   "       inertia about world origin: Ixx %.6f Iyy %.6f Izz %.6f Ixy %.6f Ixz %.6f Iyz %.6f",
                   Io.xx, Io.yy, Io.zz, Io.xy, Io.xz, Io.yz);
     log.push_back(obuf);
     char pbuf[420];
-    std::snprintf(pbuf, sizeof(pbuf), "       principal moments %.6f %.6f %.6f", mp.principalI1,
+    PrintRounded(pbuf, sizeof(pbuf), "       principal moments %.6f %.6f %.6f", mp.principalI1,
                   mp.principalI2, mp.principalI3);
     log.push_back(pbuf);
     char abuf[420];
-    std::snprintf(abuf, sizeof(abuf),
+    PrintRounded(abuf, sizeof(abuf),
                   "       principal axes (world, orthonormal, right-handed):\n"
                   "         X1 (%.6f, %.6f, %.6f)  X2 (%.6f, %.6f, %.6f)  X3 (%.6f, %.6f, %.6f)",
                   mp.principalAxis1.x, mp.principalAxis1.y, mp.principalAxis1.z,

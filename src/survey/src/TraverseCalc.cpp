@@ -1,4 +1,5 @@
 #include "GoSurvey/Survey/TraverseCalc.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 
 #include "GoSurvey/Survey/EcefTransform.hpp"
 
@@ -75,7 +76,7 @@ bool TraverseParseAngle(const std::string& raw, double* degreesOut) {
     double deg = 0.0, min = 0.0, sec = 0.0;
     if (!readNum(&deg))
         return false;
-    if (!skipDelim("dD°\xc2"))
+    if (!skipDelim("dD"))
         return false;
 
     if (!readNum(&min))
@@ -148,6 +149,13 @@ StatSummary ComputeStats(const std::vector<double>& samples) {
     return s;
 }
 
+double TraverseMeanCircleDeg(const std::vector<double>& readingsDeg) {
+    if (readingsDeg.empty()) return 0.0;
+    double sum = 0.0;
+    for (double r : readingsDeg) sum += std::remainder(r - readingsDeg.front(), 360.0);
+    return TraverseNormBearing(readingsDeg.front() + sum / static_cast<double>(readingsDeg.size()));
+}
+
 double TraverseAverageFaceHoriz(double face1Deg, double face2Deg) {
     // F2 should be ~ F1 ± 180°. Adjust F2 by +180° to bring it onto the same scale as F1.
     double adj2 = std::fmod(face2Deg + 180.0, 360.0);
@@ -179,13 +187,13 @@ std::string TraverseFormatBearing(double bearingDeg) {
     // Whole tenths of a second, so seconds carry and never print as 60.0.
     const int tenths = static_cast<int>(std::lround(b * 36000.0)) % 12960000;
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%03d\xc2\xb0%02d'%04.1f\"", tenths / 36000, tenths / 600 % 60, (tenths % 600) / 10.0);
+    PrintRounded(buf, sizeof(buf), "%03d\xc2\xb0%02d'%04.1f\"", tenths / 36000, tenths / 600 % 60, (tenths % 600) / 10.0);
     return std::string(buf);
 }
 
 std::string TraverseFormatDist(double val) {
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.4f", val);
+    PrintRounded(buf, sizeof(buf), "%.4f", val);
     return std::string(buf);
 }
 
@@ -225,8 +233,8 @@ void ReduceLegFromSets(TraverseLeg& leg) {
     const double bs = leg.hasBacksightCircle ? leg.backsightCircleDeg : 0.0;
 
     // --- Horizontal: face-average circle readings, then subtract backsight. ---
-    const double avgF1Hz = meanOf(f1Hz);
-    const double avgF2Hz = meanOf(f2Hz);
+    const double avgF1Hz = TraverseMeanCircleDeg(f1Hz);
+    const double avgF2Hz = TraverseMeanCircleDeg(f2Hz);
     double faceHz;
     if (hasF1 && hasF2)
         faceHz = TraverseAverageFaceHoriz(avgF1Hz, avgF2Hz);
@@ -256,7 +264,7 @@ void ReduceLegFromSets(TraverseLeg& leg) {
     else if (hasF1)
         leg.vertAngleDeg = avgF1Va;
     else
-        leg.vertAngleDeg = avgF2Va;
+        leg.vertAngleDeg = 360.0 - avgF2Va;  // F2 only: onto the F1 frame, as for the circle above.
     leg.isZenithAngle = true;
     leg.hasVertAngle  = true;
     leg.vertAngleBuf  = TraverseFormatDist(leg.vertAngleDeg);
@@ -273,6 +281,32 @@ void ReduceLegFromSets(TraverseLeg& leg) {
     } else {
         leg.hasSlopeDist = false;
     }
+}
+
+
+double TraverseConvertImportedUnits(TraverseData& td, double metersPerUnit) {
+    if (!(metersPerUnit > 0.0)) return 1.0;
+    auto isFoot = [](double m) { return std::abs(m - 0.3048) < 1e-5; };  // international or US survey
+    const double f = !td.importedFromMetric && isFoot(td.metersPerUnit) && isFoot(metersPerUnit)
+                         ? 1.0 : td.metersPerUnit / metersPerUnit;
+    td.metersPerUnit = metersPerUnit;
+    if (f == 1.0) return f;
+    auto scale = [f](auto&... v) { ((v *= f), ...); };
+    scale(td.startEasting, td.startNorthing, td.startElevation, td.endEasting, td.endNorthing, td.endElevation);
+    for (TraverseLeg& leg : td.legs) {
+        scale(leg.horizDist, leg.slopeDist, leg.prismConstant, leg.prismError, leg.poleError,
+              leg.instrumentHeight, leg.targetHeight);
+        if (leg.hasTsWeights) scale(leg.tsWeights.sigmaDistConstFt);
+        for (TraverseMeasSet& s : leg.rawSets) scale(s.f1Sd, s.f2Sd);
+    }
+    for (TraverseSideShot& ss : td.sideShots)
+        scale(ss.horizDist, ss.slopeDist, ss.knownEasting, ss.knownNorthing, ss.instrumentHeight, ss.targetHeight);
+    for (NetworkStation& st : td.networkStations)
+        scale(st.easting.value, st.easting.stdError, st.northing.value, st.northing.stdError,
+              st.elevation.value, st.elevation.stdError);
+    for (NetworkDistObs& d : td.networkDists) scale(d.distance, d.stdError);
+    for (NetworkElevDiffObs& d : td.networkElevDiffs) scale(d.deltaZ, d.stdError);
+    return f;
 }
 
 
@@ -339,6 +373,7 @@ void ComputeTraverse(TraverseData& td) {
         return;
     }
 
+    const double earthRadius = kTraverseEarthRadiusM / td.metersPerUnit;
     double curE = td.startEasting;
     double curN = td.startNorthing;
     double curZ = td.startElevation;
@@ -455,9 +490,10 @@ void ComputeTraverse(TraverseData& td) {
         // and slope-distance paths. Applied only when a vertical angle was
         // resolved: legs with no vertical observation keep legacy flat behavior.
         if (td.applyCurvRefCorr && hasVA) {
-            constexpr double kEarthRadiusM = 6371000.0;  // mean earth radius
-            dz += (1.0 - td.refractionCoeff) * hd * hd / (2.0 * kEarthRadiusM);
+            dz += (1.0 - td.refractionCoeff) * hd * hd / (2.0 * earthRadius);
         }
+
+        if (hasVA) dz += leg.instrumentHeight - leg.targetHeight;
 
         // --- Coordinate increments ---
         const double bearingRad = fwdBearing * kDeg2Rad;
@@ -476,8 +512,10 @@ void ComputeTraverse(TraverseData& td) {
 
         td.closurePerimeter += gridHd;
 
-        setups[leg.stationId] = {leg.computedEasting, leg.computedNorthing, leg.computedElevation,
-                                  TraverseNormBearing(fwdBearing + 180.0), true};
+        // A station keeps its first setup: the leg that closes a loop must not re-orient the start station,
+        // whose side shots were turned from the starting backsight.
+        setups.emplace(leg.stationId, StationSetup{leg.computedEasting, leg.computedNorthing, leg.computedElevation,
+                                                   TraverseNormBearing(fwdBearing + 180.0), true});
 
         curE = leg.computedEasting;
         curN = leg.computedNorthing;
@@ -537,9 +575,10 @@ void ComputeTraverse(TraverseData& td) {
         }
 
         if (td.applyCurvRefCorr && hasVA) {
-            constexpr double kEarthRadiusM = 6371000.0;
-            dz += (1.0 - td.refractionCoeff) * hd * hd / (2.0 * kEarthRadiusM);
+            dz += (1.0 - td.refractionCoeff) * hd * hd / (2.0 * earthRadius);
         }
+
+        if (hasVA) dz += ss.instrumentHeight - ss.targetHeight;
 
         const double fwdBearing = TraverseNormBearing(it->second.backBearingDeg + ss.horizAngleDeg);
         const double bearingRad = fwdBearing * kDeg2Rad;
@@ -568,7 +607,7 @@ void ComputeTraverse(TraverseData& td) {
     // (start station, a computed leg station, or another already-resolved GPS
     // vector's end station, in file order) — a GPS-only sub-network with no tie
     // into the conventional traverse is a defined gap, not a guess.
-    constexpr double kMetersToFeet = 1.0 / 0.3048;  // exact international foot.
+    const double unitsPerMeter = 1.0 / td.metersPerUnit;
     for (auto& gv : td.gpsVectors) {
         gv.computed = false;
         gv.errorMsg.clear();
@@ -589,9 +628,9 @@ void ComputeTraverse(TraverseData& td) {
         geo::EcefDeltaToEnu(gv.deltaXEcefM, gv.deltaYEcefM, gv.deltaZEcefM,
                             td.gpsOriginLatDeg, td.gpsOriginLonDeg, &eastM, &northM, &upM);
 
-        gv.computedDeltaEastFt = eastM * kMetersToFeet;
-        gv.computedDeltaNorthFt = northM * kMetersToFeet;
-        gv.computedDeltaUpFt = upM * kMetersToFeet;
+        gv.computedDeltaEastFt = eastM * unitsPerMeter;
+        gv.computedDeltaNorthFt = northM * unitsPerMeter;
+        gv.computedDeltaUpFt = upM * unitsPerMeter;
         gv.computedToEasting = it->second.e + gv.computedDeltaEastFt;
         gv.computedToNorthing = it->second.n + gv.computedDeltaNorthFt;
         gv.computedToElevation = it->second.z + gv.computedDeltaUpFt;

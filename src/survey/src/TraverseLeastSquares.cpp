@@ -13,7 +13,6 @@ namespace {
 constexpr double kPi      = 3.14159265358979323846;
 constexpr double kDeg2Rad = kPi / 180.0;
 constexpr double kRad2Sec = 180.0 * 3600.0 / kPi;
-constexpr double kMetersToFeet = 1.0 / 0.3048;
 
 bool IsCancelled(const std::atomic<bool>* cancelRequested) {
     return cancelRequested && cancelRequested->load(std::memory_order_acquire);
@@ -293,21 +292,19 @@ double HorizDistFt(const NetSt& a, const NetSt& b) {
     return std::sqrt(de * de + dn * dn);
 }
 
-// Mean earth radius, feet (used only by the curvature+refraction correction, REQ-422).
-constexpr double kEarthRadiusFt = 20902231.0;
-
 // Curvature+refraction correction (radians) added to a geometric (flat-ENU) zenith angle to
 // get the zenith a real instrument would read over a level sight of horizDistFt, with
 // coefficient of refraction k (REQ-422). Derived from the standard elevation formula
 // deltaElev = S*cosZ + (1-k)*S^2*sin^2(Z)/(2R): for a near-level sight, S*sinZ ~= horizDist,
 // so the correction simplifies to a term independent of Z: (1-k)*horizDist/(2R).
-double CurvatureRefractionCorrectionRad(double horizDistFt, double refractionCoefficient) {
-    return (1.0 - refractionCoefficient) * horizDistFt / (2.0 * kEarthRadiusFt);
+double CurvatureRefractionCorrectionRad(double horizDist, double refractionCoefficient, double earthRadius) {
+    return (1.0 - refractionCoefficient) * horizDist / (2.0 * earthRadius);
 }
 
-double ComputedZenithRefracted(const NetSt& from, const NetSt& to, double refractionCoefficient) {
+double ComputedZenithRefracted(const NetSt& from, const NetSt& to, double refractionCoefficient,
+                               double earthRadius) {
     return ComputedZenith(from, to) +
-           CurvatureRefractionCorrectionRad(HorizDistFt(from, to), refractionCoefficient);
+           CurvatureRefractionCorrectionRad(HorizDistFt(from, to), refractionCoefficient, earthRadius);
 }
 
 
@@ -315,6 +312,7 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
                         const std::atomic<bool>* cancelRequested) {
     LsaResult result;
     if (IsCancelled(cancelRequested)) return CancelledResult();
+    const double earthRadius = kTraverseEarthRadiusM / td.metersPerUnit;
     bool solveUp = !td.networkElevDiffs.empty() || !td.networkZeniths.empty();
     for (const NetworkStation& station : td.networkStations)
         if (station.elevation.present) solveUp = true;
@@ -612,7 +610,7 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
         for (const NetworkZenithObs& zenith : zeniths) {
             if (IsCancelled(cancelRequested)) return CancelledResult();
             const double computed = ComputedZenithRefracted(stations[zenith.fromId], stations[zenith.toId],
-                                                             w.refractionCoefficient);
+                                                             w.refractionCoefficient, earthRadius);
             std::vector<Term> row;
             AddZenithPartials(row, stations, colOf, zenith.fromId, zenith.toId);
             const double horizDist = HorizDistFt(stations[zenith.fromId], stations[zenith.toId]);
@@ -741,7 +739,7 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
     for (const NetworkZenithObs& zenith : zeniths) {
         if (IsCancelled(cancelRequested)) return CancelledResult();
         const double computed = ComputedZenithRefracted(stations[zenith.fromId], stations[zenith.toId],
-                                                         w.refractionCoefficient);
+                                                         w.refractionCoefficient, earthRadius);
         const double horizDist = HorizDistFt(stations[zenith.fromId], stations[zenith.toId]);
         const double vert = CenteringSec(w.centeringVerticalFt, horizDist);
         const double baseCentering = centeringExtraSec(horizDist);
@@ -972,7 +970,7 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
         double covEnuFt2[3][3];
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j)
-                covEnuFt2[i][j] = covEnuM2[i][j] * kMetersToFeet * kMetersToFeet;
+                covEnuFt2[i][j] = covEnuM2[i][j] / (td.metersPerUnit * td.metersPerUnit);
         GpsEdge e{};
         e.gi = gi;
         e.fromId = gv.fromStationId;

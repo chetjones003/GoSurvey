@@ -8,6 +8,7 @@
 
 #include "CadCommands.hpp"
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Survey/LocalGridTransform.hpp>
 
 #include <algorithm>
@@ -32,7 +33,7 @@ std::string FormatDms(double deg, char pos, char neg) {
   const long long m = rem / (60LL * static_cast<long long>(kSecScale));
   const double sec = static_cast<double>(rem % (60LL * static_cast<long long>(kSecScale))) / kSecScale;
   char buf[64];
-  std::snprintf(buf, sizeof(buf), "%lld\xC2\xB0%02lld'%08.5f\"%c", d, m, sec, hemi);
+  PrintRounded(buf, sizeof(buf), "%lld\xC2\xB0%02lld'%08.5f\"%c", d, m, sec, hemi);
   return buf;
 }
 
@@ -376,10 +377,14 @@ bool ParseGeoAngleDegrees(const std::string& raw, bool latitude, double* outDeg)
     return false;
   if (n > 1 && (f[1] < 0.0 || f[1] >= 60.0 || (n == 3 && (f[2] < 0.0 || f[2] >= 60.0))))
     return false;
-  if (hemi && f[0] < 0.0)
+  // Only the last field may have decimals: 30.5 17 0 is a typing slip, not an angle.
+  if ((n > 1 && f[0] != std::trunc(f[0])) || (n > 2 && f[1] != std::trunc(f[1])))
+    return false;
+  const bool minus = std::signbit(f[0]);  // -0 30 0 is half a degree south or west
+  if (hemi && minus)
     return false;  // "-97W" is ambiguous: a sign OR a hemisphere letter, not both
   double deg = std::fabs(f[0]) + f[1] / 60.0 + f[2] / 3600.0;
-  if (f[0] < 0.0)
+  if (minus)
     deg = -deg;
   deg *= sign;
   if (std::fabs(deg) > (latitude ? 90.0 : 180.0))
@@ -493,7 +498,7 @@ void ApplyDwgGeoData(AppCommandState& st, const DwgGeoData& g, std::vector<std::
   ds.transform = t;
 
   char buf[200];
-  std::snprintf(buf, sizeof(buf), "GEODATA — geographic marker at %.3f, %.3f, north %.4f\xC2\xB0 from the X axis.",
+  PrintRounded(buf, sizeof(buf), "GEODATA — geographic marker at %.3f, %.3f, north %.4f\xC2\xB0 from the X axis.",
                 g.designX, g.designY, north);
   log.push_back(buf);
   if (code.empty())
@@ -652,7 +657,7 @@ bool SetGeographicMarker(AppCommandState& st, double localX, double localY, doub
   st.drawing.drawingSettings.markerNorthDeg = north;
   BumpCadGpuCache(st);
   char buf[160];
-  std::snprintf(buf, sizeof(buf), "Geographic marker — design point set; north is %.4f\xC2\xB0 from the X axis.", north);
+  PrintRounded(buf, sizeof(buf), "Geographic marker — design point set; north is %.4f\xC2\xB0 from the X axis.", north);
   log.push_back(buf);
   return true;
 }
@@ -752,7 +757,7 @@ int PlacePositionMarkerAtLatLong(AppCommandState& st, double latitudeDeg, double
   }
   const int ix = PlacePositionMarkerAtLocal(st, local.x, local.y, log);
   if (ix >= 0) {
-    // Keep exactly what the user typed, not the inverse of the float-rounded grid (and the label).
+    // Keep exactly what the user typed, not the inverse of its grid (and the label).
     CadPositionMarker& m = st.drawing.cadPositionMarkers[static_cast<size_t>(ix)];
     m.latitudeDeg = latitudeDeg;
     m.longitudeDeg = longitudeDeg;
@@ -851,12 +856,10 @@ bool StartDrawingSettingsPick(AppCommandState& st, AppCommandState::DrawingSetti
 
 namespace {
 
-/// The survey point at a picked LOCAL point (a Survey point snap lands on it), or 0. A typed point
-/// arrives through float (ParseStoragePoint), so the match allows float rounding at that magnitude.
+/// The survey point at a picked LOCAL point (a Survey point snap lands on it), or 0.
 int SurveyPointNumberAt(const AppCommandState& st, double localX, double localY) {
-  const double tol = std::max(1e-6, 4.0 * 1.1920929e-7 * std::max(std::fabs(localX), std::fabs(localY)));
   int best = 0;
-  double bestD = tol;
+  double bestD = 1e-6;
   for (const SurveyPoint& p : st.drawing.surveyPoints) {
     const double d = std::hypot(p.easting - localX, p.northing - localY);
     if (d <= bestD) {

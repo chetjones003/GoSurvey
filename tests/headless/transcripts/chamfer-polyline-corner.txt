@@ -1,8 +1,8 @@
 # REQ-103 step 6b (TASK-103) — CHAMFER, Case A: two adjacent segments of the SAME polyline. Same
 # corner tests/FilletGeomTests.cpp and fillet-polyline-corner.txt use, built as one polyline
 # (-10,0)->(0,0)->(0,-10) instead of two lines. CHAMFER splices the shared vertex at the origin
-# into the two chamfer points and inserts a new Line connector — the polyline's own entity count
-# stays 1 (mutated in place, ReplacePolylineVerts), only its vertex count grows.
+# into the two chamfer points; the edge between them is the polyline's own, as in AutoCAD, so nothing
+# is drawn beside it.
 #
 # Driven with CLICK — same reason as chamfer-lines-basic.txt.
 
@@ -28,7 +28,9 @@ CLICK 0 -5
 
 EXPECT LOG "CHAMFER — polyline corner chamfered."
 EXPECT POLYLINES 1
-EXPECT LINES 1
+EXPECT LINES 0
+EXPECT POLYVERT 0 1 -3 0 0
+EXPECT POLYVERT 0 2 0 -3 0
 CHECK ALL
 
 SAVEAS %OUT%/chamfer-poly-b.dwg
@@ -39,12 +41,13 @@ EXPECT POLYLINES 1
 EXPECT LINES 0
 CHECK ALL
 SAVEAS %OUT%/chamfer-poly-c.dwg
-# Not SAMEFILE against "a": the connector Line minted a fresh entity id (REQ-076) — same reasoning
-# fillet-polyline-corner.txt documents.
+EXPECT SAMEFILE %OUT%/chamfer-poly-a.dwg %OUT%/chamfer-poly-c.dwg
 
 REDO
 EXPECT POLYLINES 1
-EXPECT LINES 1
+EXPECT LINES 0
+EXPECT POLYVERT 0 1 -3 0 0
+EXPECT POLYVERT 0 2 0 -3 0
 CHECK ALL
 SAVEAS %OUT%/chamfer-poly-d.dwg
 EXPECT SAMEFILE %OUT%/chamfer-poly-b.dwg %OUT%/chamfer-poly-d.dwg
@@ -65,7 +68,7 @@ EXPECT POLYLINES 1
 EXPECT LINES 0
 CHECK ALL
 
-UNDO
+# Nothing changed, so there is nothing to undo.
 
 # Identical segment picked twice must refuse, not silently misapply.
 CMD CHAMFER

@@ -232,13 +232,13 @@ void RunAlignmentList(AppCommandState& st, const std::string& args, std::vector<
         alignment::CurveData cd;
         (void)a.CurveDataFor(ii, &cd);
         row += std::string("Curve ") + (e.right ? "right" : "left") + "  R " + Lin(st, cd.radius) + "  delta " +
-               FormatSweptAngle(cd.delta / kDegToRad, CadAngleDisplaySettings(st)) + "  L " + Lin(st, cd.arcLength) +
-               "  T " + Lin(st, cd.tangentLength) + "  C " + Lin(st, cd.chord);
+               FormatCurveAngle(cd.delta / kDegToRad, CadAngleDisplaySettings(st)) + "  L " + Lin(st, cd.arcLength) +
+               "  T " + alignment::CurveTangentText(cd, st.displayLinearPrecision) + "  C " + Lin(st, cd.chord);
       } else {
         alignment::SpiralData sd;
         (void)alignment::SpiralDataFor(ii, a, &sd);
         row += std::string("Spiral ") + (e.right ? "right" : "left") + "  Ls " + Lin(st, sd.length) + "  R " +
-               Lin(st, sd.endRadius) + "  theta " + FormatSweptAngle(sd.deflection / kDegToRad, CadAngleDisplaySettings(st));
+               Lin(st, sd.endRadius) + "  theta " + FormatCurveAngle(sd.deflection / kDegToRad, CadAngleDisplaySettings(st));
         if (sd.parameterA > 0.0) row += "  A " + Lin(st, sd.parameterA);
         if (sd.tangentEnd)  // REQ-481.5a
           row += "  X " + Lin(st, sd.totalX) + "  Y " + Lin(st, sd.totalY) + "  P " + Lin(st, sd.p) + "  K " +
@@ -947,7 +947,7 @@ void RunCreateSheets(AppCommandState& st, const std::string& args, std::vector<s
   }
   BumpCadGpuCache(st);
   char resize[320];
-  std::snprintf(resize, sizeof(resize),
+  PrintRounded(resize, sizeof(resize),
                 " The view frames of \"%s\" were resized to the usable area inside the margin, %.2f x %.2f in at the "
                 "same scale: %zu frame(s), was %zu (REQ-518, D-2026-11-08-f).",
                 a->name.c_str(), inner.width(), inner.height(), sized.frames.size(), framesBefore);
@@ -1021,7 +1021,7 @@ void RunCreateSampleLines(AppCommandState& st, const std::string& args, std::vec
   size_t withGround = 0;
   if (surfaceIndex >= 0) {
     const CadSurface& surface = st.drawing.cadSurfaces[static_cast<size_t>(surfaceIndex)];
-    const std::unique_ptr<ISurfaceQuery> query = MakeSurfaceQueryForCommands(st, surface);
+    const std::unique_ptr<ISurfaceQuery> query = MakeSurfaceQueryForCommands(surface);
     if (!query) {
       log.push_back("CREATESAMPLELINES - \"" + surfaceText + "\" is not a built surface. No sample lines were created.");
       return;

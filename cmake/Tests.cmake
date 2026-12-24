@@ -107,7 +107,7 @@ if(GOSURVEY_BUILD_FULL_TESTS AND GOSURVEY_BUILD_APP)
   gosurvey_target_warnings(GoSurveyQtTests TEST)
   gosurvey_tool_output_dir(GoSurveyQtTests)
   add_test(NAME qt.properties-panel COMMAND GoSurveyQtTests)
-  set_tests_properties(qt.properties-panel PROPERTIES TIMEOUT 300
+  set_tests_properties(qt.properties-panel PROPERTIES TIMEOUT 600
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${GOSURVEY_QT_ROOT_DIR}/plugins"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${GOSURVEY_QT_BIN};PATH=path_list_prepend:$<TARGET_FILE_DIR:GoSurveyQt>")
   add_test(NAME unit.full

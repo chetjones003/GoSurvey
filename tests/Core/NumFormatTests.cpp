@@ -40,6 +40,17 @@ TEST_CASE("Halves round as by hand, however the value was computed", "[numformat
     REQUIRE(FormatLinear(0.123456789012, 12) == "0.123456789012");
 }
 
+TEST_CASE("A printed sentence rounds halves as by hand", "[numformat][issue1908]") {
+    char buf[200];
+    PrintRounded(buf, sizeof(buf), "%s %zu at %.3f, 100%% of %8.2f and %-9.1f|%d %.12f %g", "PI", size_t{7}, 100.0625, 23.244999999999891, -0.04, 3,
+                 0.125, 0.5);
+    REQUIRE(std::string(buf) == "PI 7 at 100.063, 100% of    23.25 and 0.0      |3 0.125000000000 0.5");
+    PrintRounded(buf, sizeof(buf), "%.*f %.2f %5d %.0f", 1, 0.25, 0.125, 12, 2.5);
+    REQUIRE(std::string(buf) == "0.2 0.13    12 3");
+    PrintRounded(buf, sizeof(buf), "nothing to round");
+    REQUIRE(std::string(buf) == "nothing to round");
+}
+
 // Civil 3D prints these with halves to the even digit (.16, .92, .16); GoSurvey rounds halves up by decision.
 TEST_CASE("Survey coordinates round halves up", "[numformat]") {
     CHECK(FormatLinear(2100512.165, 2) == "2100512.17");

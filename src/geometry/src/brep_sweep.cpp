@@ -53,33 +53,114 @@ namespace {
   return acc;
 }
 
-/// A cheap self-intersection screen: do any two non-adjacent profile CHORDS cross? It misses an
-/// overlap that only the arc bulges create — which is why \ref Validate still gates the result — but
-/// it turns the common figure-eight into a clear message rather than a puzzling topology error.
-[[nodiscard]] bool ProfileChordsCross(const Profile& pr) {
+/// Do any two edges of the profile meet anywhere but at the corner they share? Two straight edges must
+/// properly cross; an arc is met exactly, on its own circle.
+[[nodiscard]] bool ProfileCrossesItself(const Profile& pr) {
+  using ucs::Point2D;
   const ucs::Ucs& fr = pr.plane;
   const int n = static_cast<int>(pr.vertices.size());
-  auto pt = [&](int i) { return ucs::WorldToPlane(fr, pr.vertices[static_cast<std::size_t>(i % n)]); };
-  auto cr = [](const ucs::Point2D& o, const ucs::Point2D& a, const ucs::Point2D& b) {
+  struct Piece {
+    Point2D a, b, c;
+    double r = 0.0, sweep = 0.0;
+    bool arc = false;
+  };
+  std::vector<Piece> pieces;
+  double size = 0.0;
+  for (int i = 0; i < n; ++i) {
+    const ProfileEdge& e = pr.edges[static_cast<std::size_t>(i)];
+    Piece p;
+    p.a = ucs::WorldToPlane(fr, pr.vertices[static_cast<std::size_t>(i)]);
+    p.b = ucs::WorldToPlane(fr, pr.vertices[static_cast<std::size_t>((i + 1) % n)]);
+    p.arc = e.arc;
+    if (e.arc) {
+      p.c = ucs::WorldToPlane(fr, e.centre);
+      p.r = std::hypot(p.a.x - p.c.x, p.a.y - p.c.y);
+      p.sweep = e.sweep;
+    }
+    size = std::max(size, std::hypot(p.a.x - p.b.x, p.a.y - p.b.y));
+    pieces.push_back(p);
+  }
+  const double touch = 1e-6 * size;
+  auto cr = [](const Point2D& o, const Point2D& a, const Point2D& b) {
     return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
   };
-  auto segCross = [&](const ucs::Point2D& p1, const ucs::Point2D& p2, const ucs::Point2D& p3,
-                      const ucs::Point2D& p4) {
-    return ((cr(p3, p4, p1) > 0.0) != (cr(p3, p4, p2) > 0.0)) &&
-           ((cr(p1, p2, p3) > 0.0) != (cr(p1, p2, p4) > 0.0));
+  auto apart = [&](const Point2D& p, const Point2D& q) { return std::hypot(p.x - q.x, p.y - q.y) > touch; };
+  // Whether a point already on the piece's line or circle lies between its ends.
+  auto on = [](const Piece& p, const Point2D& q) {
+    if (!p.arc) {
+      const double ux = p.b.x - p.a.x, uy = p.b.y - p.a.y;
+      const double t = (q.x - p.a.x) * ux + (q.y - p.a.y) * uy;
+      return t >= 0.0 && t <= ux * ux + uy * uy;
+    }
+    double turn = std::atan2(q.y - p.c.y, q.x - p.c.x) - std::atan2(p.a.y - p.c.y, p.a.x - p.c.x);
+    if (p.sweep < 0.0)
+      turn = -turn;
+    while (turn < 0.0)
+      turn += kTwoPi;
+    return turn <= std::fabs(p.sweep);
+  };
+  // Where the line or circle of one meets that of the other; at least one is an arc.
+  auto meet = [&](const Piece& p, const Piece& q, const Point2D* shared) {
+    std::vector<Point2D> at;
+    const Piece& round = p.arc ? p : q;
+    const Piece& other = p.arc ? q : p;
+    Point2D foot;            // the middle of the two meeting points
+    double ux = 0, uy = 0;   // the direction from one to the other
+    double half2 = 0;        // half the distance between them, squared
+    if (!other.arc) {
+      const double len = std::hypot(other.b.x - other.a.x, other.b.y - other.a.y);
+      if (!(len > 0.0))
+        return at;
+      ux = (other.b.x - other.a.x) / len;
+      uy = (other.b.y - other.a.y) / len;
+      const double t = (round.c.x - other.a.x) * ux + (round.c.y - other.a.y) * uy;
+      foot = {other.a.x + t * ux, other.a.y + t * uy};
+    } else {
+      const double dx = other.c.x - round.c.x, dy = other.c.y - round.c.y, d = std::hypot(dx, dy);
+      if (!(d > touch))
+        return at;  // one centre: the same circle, or two that never meet
+      const double t = (d * d + round.r * round.r - other.r * other.r) / (2.0 * d);
+      foot = {round.c.x + t * dx / d, round.c.y + t * dy / d};
+      ux = -dy / d;
+      uy = dx / d;
+    }
+    if (shared) {
+      // One meeting point is the shared corner, so the other is its mirror image. Solving for it instead
+      // would put a tangent arc's single touch at two places a square root of the rounding apart.
+      const double t = (shared->x - foot.x) * ux + (shared->y - foot.y) * uy;
+      at.push_back({shared->x - 2.0 * t * ux, shared->y - 2.0 * t * uy});
+      return at;
+    }
+    const double fx = foot.x - round.c.x, fy = foot.y - round.c.y;
+    half2 = round.r * round.r - (fx * fx + fy * fy);
+    if (half2 > 0.0) {
+      const double h = std::sqrt(half2);
+      at.push_back({foot.x + h * ux, foot.y + h * uy});
+      at.push_back({foot.x - h * ux, foot.y - h * uy});
+    }
+    return at;
   };
   for (int i = 0; i < n; ++i) {
     for (int j = i + 1; j < n; ++j) {
-      if ((i + 1) % n == j || (j + 1) % n == i)
-        continue;  // adjacent chords legitimately share a vertex
-      if (segCross(pt(i), pt(i + 1), pt(j), pt(j + 1)))
-        return true;
+      const Piece& p = pieces[static_cast<std::size_t>(i)];
+      const Piece& q = pieces[static_cast<std::size_t>(j)];
+      const bool endToStart = (i + 1) % n == j, startToEnd = (j + 1) % n == i;
+      if (!p.arc && !q.arc) {
+        if (!endToStart && !startToEnd && (cr(q.a, q.b, p.a) > 0.0) != (cr(q.a, q.b, p.b) > 0.0) &&
+            (cr(p.a, p.b, q.a) > 0.0) != (cr(p.a, p.b, q.b) > 0.0))
+          return true;
+        continue;
+      }
+      for (const Point2D& m : meet(p, q, endToStart ? &q.a : startToEnd ? &p.a : nullptr)) {
+        if ((endToStart && !apart(m, q.a)) || (startToEnd && !apart(m, p.a)))
+          continue;
+        if (on(p, m) && on(q, m))
+          return true;
+      }
     }
   }
   return false;
 }
-
-
 
 // ---------------------------------------------------------------------------------------------
 // Recognising a feature result that IS a cylinder or cone (GitHub issue #515, D-2026-09-16-c).
@@ -300,7 +381,7 @@ bool Extrude(const Profile& profile, double distance, Solid* out, Problem* outWh
     if (ray3d::Length(ray3d::Sub(expectedEnd, profile.vertices[static_cast<std::size_t>((i + 1) % n)])) > planeEps)
       return Fail(Problem::NotClosed, outWhy);
   }
-  if (ProfileChordsCross(profile))
+  if (ProfileCrossesItself(profile))
     return Fail(Problem::ProfileSelfIntersects, outWhy);
 
   const double areaZ = ProfilePlaneSignedArea(profile);
@@ -517,7 +598,7 @@ struct LoftProfilePrep {
     if (ray3d::Length(ray3d::Sub(expectedEnd, pr.vertices[static_cast<std::size_t>((i + 1) % n)])) > planeEps)
       return Fail(Problem::NotClosed, outWhy);
   }
-  if (ProfileChordsCross(pr))
+  if (ProfileCrossesItself(pr))
     return Fail(Problem::ProfileSelfIntersects, outWhy);
   const double areaZ = ProfilePlaneSignedArea(pr);
   if (std::fabs(areaZ) <= lenEps * lenEps)
@@ -1460,7 +1541,7 @@ bool Revolve(const Profile& profile, const Vec3& axisPoint, const Vec3& axisDir,
     if (std::fabs(ucs::SignedDistanceToPlane(pl, v)) > planeEps)
       return Fail(Problem::ProfilePointOffPlane, outWhy);
   }
-  if (ProfileChordsCross(profile))
+  if (ProfileCrossesItself(profile))
     return Fail(Problem::ProfileSelfIntersects, outWhy);
 
   // Axis: normalised, sweep sense folded into its direction so `ang` is positive.
@@ -1684,6 +1765,17 @@ bool Revolve(const Profile& profile, const Vec3& axisPoint, const Vec3& axisDir,
         f.surface.inward = h1 < h0;
         f.uStart = static_cast<double>(t) * dth;
         f.uEnd = static_cast<double>(t + 1) * dth;
+        if (axw[static_cast<std::size_t>(h0 <= h1 ? k : k1)]) {
+          // A cone's base is its open end, never its tip. With the tip at the bottom, stand the frame on the
+          // top and look down the axis, so angles run back from the end of the sweep.
+          f.surface.frame.origin = ray3d::Add(axisPoint, ray3d::Scale(adir, std::max(h0, h1)));
+          f.surface.frame.xAxis = ray3d::Add(ray3d::Scale(rad, std::cos(ang)), ray3d::Scale(yc, std::sin(ang)));
+          f.surface.frame.zAxis = ray3d::Scale(adir, -1.0);
+          f.surface.frame.yAxis = ray3d::Cross(f.surface.frame.zAxis, f.surface.frame.xAxis);
+          std::swap(f.surface.radius, f.surface.radius2);
+          f.uStart = static_cast<double>(segs - 1 - t) * dth;
+          f.uEnd = static_cast<double>(segs - t) * dth;
+        }
         Loop lp;
         lp.uses = std::move(uses);
         f.loops.push_back(std::move(lp));

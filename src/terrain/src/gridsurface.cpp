@@ -1,5 +1,4 @@
 #include <GoSurvey/Terrain/gridsurface.hpp>
-#include <GoSurvey/Terrain/surfacequery.hpp>
 
 #include <cmath>
 #include <limits>
@@ -8,12 +7,6 @@ bool GridIndexValid(int cols, int rows, const std::vector<double>& z) {
   if (cols < 2 || rows < 2)
     return false;
   return z.size() == static_cast<size_t>(cols) * static_cast<size_t>(rows);
-}
-
-bool GridElevationAt(double originX, double originY, double spacingX, double spacingY, int cols, int rows,
-                     const std::vector<double>& z, double x, double y, double* outZ) {
-  const GridSurfaceQuery q(originX, originY, spacingX, spacingY, cols, rows, z);
-  return q.elevationAt(x, y, outZ);
 }
 
 void GridBuildDisplayTin(double originX, double originY, double spacingX, double spacingY, int cols, int rows,
@@ -42,12 +35,11 @@ void GridBuildDisplayTin(double originX, double originY, double spacingX, double
       const std::uint32_t b = a + 1;
       const std::uint32_t c = static_cast<std::uint32_t>((j + 1) * cols + i);
       const std::uint32_t d = c + 1;
-      out->indices.push_back(a);
-      out->indices.push_back(b);
-      out->indices.push_back(d);
-      out->indices.push_back(a);
-      out->indices.push_back(d);
-      out->indices.push_back(c);
+      const auto has = [&z](std::uint32_t node) { return std::isfinite(z[node]); };
+      if (has(a) && has(b) && has(d))
+        out->indices.insert(out->indices.end(), {a, b, d});
+      if (has(a) && has(d) && has(c))
+        out->indices.insert(out->indices.end(), {a, d, c});
     }
   }
   out->status = TinBuildStatus::Ok;

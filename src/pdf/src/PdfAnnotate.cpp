@@ -41,12 +41,14 @@ bool Annot::operator==(const Annot& o) const {
 // ---------------------------------------------------------------------------------------------------
 
 double PathLengthPt(const std::vector<std::pair<float, float>>& pts, bool closed) {
-  double sum = 0.0;
+  double sum = 0.0;  // subtracted in double: a float difference would round again (issue #1908)
+  const auto between = [](const std::pair<float, float>& p, const std::pair<float, float>& q) {
+    return std::hypot(static_cast<double>(q.first) - p.first, static_cast<double>(q.second) - p.second);
+  };
   for (size_t i = 1; i < pts.size(); ++i)
-    sum += std::hypot(static_cast<double>(pts[i].first - pts[i - 1].first), static_cast<double>(pts[i].second - pts[i - 1].second));
+    sum += between(pts[i - 1], pts[i]);
   if (closed && pts.size() > 2)
-    sum += std::hypot(static_cast<double>(pts.back().first - pts.front().first),
-                      static_cast<double>(pts.back().second - pts.front().second));
+    sum += between(pts.back(), pts.front());
   return sum;
 }
 
@@ -65,11 +67,8 @@ double AngleDegrees(const std::vector<std::pair<float, float>>& pts) {
     return 0.0;
   const double ax = static_cast<double>(pts[0].first) - pts[1].first, ay = static_cast<double>(pts[0].second) - pts[1].second;
   const double bx = static_cast<double>(pts[2].first) - pts[1].first, by = static_cast<double>(pts[2].second) - pts[1].second;
-  const double la = std::hypot(ax, ay), lb = std::hypot(bx, by);
-  if (la <= 0.0 || lb <= 0.0)
-    return 0.0;
-  const double c = std::clamp((ax * bx + ay * by) / (la * lb), -1.0, 1.0);
-  return std::acos(c) * 180.0 / 3.14159265358979323846;
+  // By sine and cosine together: a cosine alone loses angles near 0 and 180 degrees (issue #1908).
+  return std::atan2(std::fabs(ax * by - ay * bx), ax * bx + ay * by) * 180.0 / 3.14159265358979323846;
 }
 
 bool DimensionComplete(const Annot& a) {

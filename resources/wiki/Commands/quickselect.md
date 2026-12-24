@@ -27,6 +27,10 @@ QUICKSELECT — filter entities by type and property.
 | **Value:** | A dropdown where the property has known values (the named colour palette, the layers present in the drawing, Yes/No) or a typed value otherwise |
 | **How to apply:** | Include in new selection · Exclude from new selection · Append to current selection |
 
+**Length** is the length Properties shows: a polyline's arcs and closing leg count, and arcs, ellipses and splines have
+one too. Objects without a length or radius never match one. **Easting** and **Northing** are the drawing's coordinates.
+A number within 0.00001 of the value counts as equal to it.
+
 Press **Select All** to apply, or **Cancel** to close without changing the selection.
 
 ### Example — select every line on the `TOPO` layer

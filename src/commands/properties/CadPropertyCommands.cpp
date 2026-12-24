@@ -1,7 +1,8 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "CadColor.hpp"
 #include "CadLinetype.hpp"
-#include <GoSurvey/Geometry/spline.hpp>
+#include "CadPropertyEdit.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -471,7 +473,7 @@ bool ChPropApplyValue(AppCommandState& st, const std::string& value, std::vector
     }
     changed = CadApplyLineweightToSelection(st, mm, &skipped);
     char buf[32];
-    std::snprintf(buf, sizeof(buf), mm < 0.f ? "ByLayer" : "%.2f mm", mm);
+    PrintRounded(buf, sizeof(buf), mm < 0.f ? "ByLayer" : "%.2f mm", mm);
     what = std::string("lineweight ") + buf;
     break;
   }
@@ -880,38 +882,16 @@ void ExecuteQuickSelect(AppCommandState& cmd, std::vector<std::string>& log) {
       return false;
     }
     case QP::Length: {
-      double len = 0.0;
-      if (e.type == T::LineSeg) {
-        const size_t k = (size_t)e.index;
-        if (k < cmd.drawing.lineCount())
-          len = std::hypot(cmd.drawing.line(k).x1 - cmd.drawing.line(k).x0,
-                           cmd.drawing.line(k).y1 - cmd.drawing.line(k).y0);
-      } else if (e.type == T::Polyline) {
-        const int np = (int)cmd.drawing.userPolylineOffsets.size();
-        if (e.index >= 0 && e.index + 1 < np) {
-          const int sv = cmd.drawing.userPolylineOffsets[(size_t)e.index];
-          const int ev = cmd.drawing.userPolylineOffsets[(size_t)e.index + 1];
-          for (int vi = sv; vi + 1 < ev; ++vi) {
-            const size_t nextVi = (size_t)vi + 1;
-            if (nextVi < cmd.drawing.vertexCount())
-              len += std::hypot(cmd.drawing.vertex(nextVi).x - cmd.drawing.vertex(vi).x,
-                                cmd.drawing.vertex(nextVi).y - cmd.drawing.vertex(vi).y);
-          }
-        }
-      } else if (e.type == T::Spline && e.index >= 0 && static_cast<size_t>(e.index) < cmd.drawing.cadSplines.size()) {
-        len = spline::Length(cmd.drawing.cadSplines[static_cast<size_t>(e.index)]);
-      }
-      return matchNum(len);
+      // The length Properties shows. What has none, such as text, is never a match for one.
+      const std::optional<double> length = propedit::PlanLength(cmd.drawing, e);
+      return length ? matchNum(*length) : cmd.qsOperator == QO::SelectAll;
     }
     case QP::Radius: {
-      double r = 0.0;
-      if (e.type == T::Spline) return false;
-      if (e.type == T::Circle) {
-        if ((size_t)e.index < cmd.drawing.circleCount()) r = cmd.drawing.circle((size_t)e.index).r;
-      } else if (e.type == T::Arc && (size_t)e.index < cmd.drawing.userArcs.size()) {
-        r = cmd.drawing.userArcs[(size_t)e.index].r;
-      }
-      return matchNum(r);
+      if (e.type == T::Circle && (size_t)e.index < cmd.drawing.circleCount())
+        return matchNum(cmd.drawing.circle((size_t)e.index).r);
+      if (e.type == T::Arc && (size_t)e.index < cmd.drawing.userArcs.size())
+        return matchNum(cmd.drawing.userArcs[(size_t)e.index].r);
+      return e.type != T::Spline && cmd.qsOperator == QO::SelectAll;
     }
     case QP::Closed:
       if (e.type == T::Polyline && (size_t)e.index < cmd.drawing.userPolylineClosed.size()) {
@@ -951,12 +931,9 @@ void ExecuteQuickSelect(AppCommandState& cmd, std::vector<std::string>& log) {
     switch (cmd.qsProperty) {
     case QP::Layer:       return matchStr(sp.layer);
     case QP::Id:          return matchNum(sp.id);
-    // ADR-054 Phase F made these `double` on SurveyPoint; `matchNum` compares against the float
-    // parsed from the QUICKSELECT dialog's text box, so the narrowing is at the comparison and is
-    // upstream's own (#447/#461), carried across the relocation rather than reverted by it.
     case QP::Elevation:   return matchNum(sp.elevation);
-    case QP::Easting:     return matchNum(sp.easting);
-    case QP::Northing:    return matchNum(sp.northing);
+    case QP::Easting:     return matchNum(CadCoord::WorldXFromLocal(cmd, sp.easting));
+    case QP::Northing:    return matchNum(CadCoord::WorldYFromLocal(cmd, sp.northing));
     case QP::Description: return matchStr(sp.description);
     default:              return cmd.qsOperator == QO::SelectAll;
     }

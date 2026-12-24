@@ -1,4 +1,5 @@
 #include "AdjustmentEditor.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include <QFontMetrics>
 #include <QFontMetricsF>
@@ -37,7 +38,7 @@ namespace {
 bool IsKeyword(const QString& upper) {
   static const char* const keywords[] = {
       "STATION", "BEARING", "ENDPOINT", "LOOP", "SCALE", "ERRORS", "STN", "HANG", "HDIST", "SDIST", "VANG",
-      "DESC", "PRISM", "POLE", "TSERR", "CTRL", "ANGLE", "DIST", "AZIMUTH", "EDIF", "DIR", "ON", "OFF",
+      "DESC", "HEIGHTS", "PRISM", "POLE", "TSERR", "CTRL", "ANGLE", "DIST", "AZIMUTH", "EDIF", "DIR", "ON", "OFF",
       "ZENITH", "ELEV", "SIDE", "CHECK", "COMBINED", "GRID", "REF"};
   for (const char* keyword : keywords) if (upper == QLatin1String(keyword)) return true;
   return false;
@@ -452,8 +453,8 @@ QString AdjustmentPlanView::TooltipAt(const QPoint& position) const {
   if (!station->hasEllipse)
     return QString("Station %1 — no error ellipse (run the least-squares adjustment).").arg(station->id);
   return QString("Station %1 — 1-sigma error ellipse\nSemi-major: %2 %5\nSemi-minor: %3 %5\nAzimuth: %4°")
-      .arg(station->id).arg(station->semiMajor, 0, 'f', 4).arg(station->semiMinor, 0, 'f', 4)
-      .arg(station->azimuthDeg, 0, 'f', 1).arg(m_Unit);
+      .arg(station->id).arg(QString::fromStdString(FormatLinear(station->semiMajor, 4))).arg(QString::fromStdString(FormatLinear(station->semiMinor, 4)))
+      .arg(QString::fromStdString(FormatLinear(station->azimuthDeg, 1))).arg(m_Unit);
 }
 
 void AdjustmentPlanView::paintEvent(QPaintEvent*) {

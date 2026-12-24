@@ -193,7 +193,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
   /// transform can shear a circle into an ellipse and an ellipse into one this entity cannot state,
   /// so a transformed one tessellates there rather than being stored wrongly here.
   auto appendTiltedEllipseXF = [&](double cx, double cy, double cz, double majx, double majy, double majz,
-                                   double nx, double ny, double nz, double ratio,
+                                   double nx, double ny, double nz, double ratio, double t0, double t1,
                                    const EntityAttributes& at) {
     const double a = std::sqrt(majx * majx + majy * majy + majz * majz);
     if (a < 1e-12 || !xf.isIdentity())
@@ -217,6 +217,12 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     el.majVx = major2d.x - centre2d.x;
     el.majVy = major2d.y - centre2d.y;
     el.ratio = ratio;
+    double span = std::fmod(t1 - t0, 2.0 * kPi);  // the part drawn: a full turn unless 41 and 42 say otherwise
+    if (span < 0.0) span += 2.0 * kPi;
+    if (span > 1e-9 && 2.0 * kPi - span > 1e-6) {
+      el.startRad = t0;
+      el.sweepRad = span;
+    }
     st.drawing.userEllipses.push_back(el);
     st.drawing.userEllAttrs.push_back(at);
   };
@@ -1016,7 +1022,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
           std::fabs(mz) <= 1e-12) {
         appendEllipseXF(cx, cy, mx, my, ratio, t0, t1, base.makeAttr(layerRgb, plotStyleNamesByHandle), cz);  // group 30 (REQ-057)
       } else {
-        appendTiltedEllipseXF(cx, cy, cz, mx, my, mz, enx, eny, enz, ratio, base.makeAttr(layerRgb, plotStyleNamesByHandle));
+        appendTiltedEllipseXF(cx, cy, cz, mx, my, mz, enx, eny, enz, ratio, t0, t1, base.makeAttr(layerRgb, plotStyleNamesByHandle));
       }
       i = j;
       continue;

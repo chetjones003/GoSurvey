@@ -1634,6 +1634,10 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   angular.dimSignedOffset = 12.f;                     // arc radius
   st.drawing.cadAnnotations.push_back(angular);
   st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  angular.dimAngReflex = true;  // the same arms the long way round, 270 degrees (issue #1908)
+  angular.insZ = 7.0;
+  st.drawing.cadAnnotations.push_back(angular);
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
 
   for (CadAnnotation& a : st.drawing.cadAnnotations)
     DimensionStyles::BakeTextOntoDimension(a, st.drawing.activeDimensionStyle);
@@ -1686,7 +1690,7 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   for (const CadAnnotation& a : in.drawing.cadAnnotations)
     if (CadAnnotationIsDimension(a))
       dims.push_back(&a);
-  REQUIRE(dims.size() == 5);
+  REQUIRE(dims.size() == 6);
 
   auto findLinear = [&](double rotation) -> const CadAnnotation* {
     for (const CadAnnotation* a : dims)
@@ -1736,6 +1740,15 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   CHECK(bg->dimExt2Y + in.drawing.worldDocumentOriginY == Catch::Approx(20.0).margin(0.02));
   CHECK(bg->dimSignedOffset == Catch::Approx(12.0).margin(0.05));
   CHECK(!bg->text.empty());
+  int between = 0, outside = 0;
+  for (const CadAnnotation& a : in.drawing.cadAnnotations) {
+    if (a.kind != CadAnnotation::Kind::DimAngular)
+      continue;
+    (a.dimAngReflex ? outside : between)++;
+    CHECK(a.text.rfind(a.dimAngReflex ? "270" : "90", 0) == 0);
+  }
+  CHECK(between == 1);
+  CHECK(outside == 1);
 
   bool loggedImportDims = false;
   for (const auto& l : log)

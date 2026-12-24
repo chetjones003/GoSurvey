@@ -663,7 +663,8 @@ void EditorWindow::RefreshProperties() {
                                     const char* field, const std::string& alignmentName) {
     auto* edit = new QLineEdit(value, body);
     edit->setObjectName(name);
-    QObject::connect(edit, &QLineEdit::editingFinished, body, [this, edit, field, alignmentName]() {
+    QObject::connect(edit, &QLineEdit::editingFinished, body, [this, edit, field, alignmentName, value]() {
+      if (edit->text() == value) return;  // a station is shown rounded: leaving it alone must not round the alignment
       const std::string command = "ALIGNMENTPROPS " + alignmentName + ", " + field + ", " + edit->text().toUtf8().toStdString();
       char buf[1024];
       std::snprintf(buf, sizeof buf, "%s", command.c_str());
@@ -1118,7 +1119,7 @@ void EditorWindow::RefreshProperties() {
     if (dz != 0.0) {
       readOnly(derived, "Length (slope)", withUnit(std::sqrt(dx * dx + dy * dy + dz * dz)), "propDerivedSlope");
       readOnly(derived, "Rise", withUnit(dz), "propDerivedRise");
-      if (horizontal > 1e-6) readOnly(derived, "Grade", QString::asprintf("%.2f%%", dz / horizontal * 100.0), "propDerivedGrade");
+      if (horizontal > 1e-6) readOnly(derived, "Grade", QString::fromStdString(FormatLinear(dz / horizontal * 100.0, 2)) + "%", "propDerivedGrade");
     }
     readOnly(derived, "Rotation rel. north", bearing(dx, dy), "propDerivedBearing");
   } else if (circles.size() == 1 && static_cast<size_t>(circles[0].index) < circleCount) {
@@ -1298,7 +1299,7 @@ void EditorWindow::RefreshProperties() {
           readOnly(details, "Elevation range", fmt(lo) + " to " + fmt(hi), "propPolylineElevation");
           const int vertexCount = last - first;
           const int segmentCount = std::max(0, vertexCount - 1) + (closed && vertexCount > 1 ? 1 : 0);
-          double planLength = 0.0, spatialLength = 0.0, signedArea = 0.0;
+          double planLength = 0.0, spatialLength = 0.0;
           for (int seg = 0; seg < segmentCount; ++seg) {
             const int va = first + seg;
             const int vb = seg == vertexCount - 1 ? first : va + 1;
@@ -1310,19 +1311,17 @@ void EditorWindow::RefreshProperties() {
             const double segmentPlan = BulgeSegmentLength(x0, y0, x1, y1, bulge);
             planLength += segmentPlan;
             spatialLength += std::hypot(segmentPlan, z1 - z0);
-            if (closed) {
-              signedArea += 0.5 * (x0 * y1 - x1 * y0);
-              if (std::fabs(bulge) > 1e-12) {
-                const BulgeArcSpan arc = BulgeArc(x0, y0, x1, y1, bulge);
-                if (arc.valid) {
-                  signedArea += 0.5 * arc.radius * arc.radius * (arc.sweep - std::sin(arc.sweep));
-                }
-              }
-            }
           }
           readOnly(details, "Plan length", fmt(planLength), "propPolylinePlanLength");
           readOnly(details, "Spatial length", fmt(spatialLength), "propPolylineSpatialLength");
-          if (closed) readOnly(details, "Area", fmt(std::fabs(signedArea)), "propPolylineArea");
+          if (closed) {
+            const auto& bulge = st.drawing.userPolylineVertsBulge;
+            const size_t from = static_cast<size_t>(first);
+            const double area = SignedPlanArea(&st.drawing.userPolylineVerts[from * 3], static_cast<size_t>(vertexCount),
+                                               from < bulge.size() ? &bulge[from] : nullptr,
+                                               from < bulge.size() ? bulge.size() - from : 0);
+            readOnly(details, "Area", fmt(std::fabs(area)), "propPolylineArea");
+          }
         }
       } else if (e.type == SelectedEntity::Type::FeatureLine && valid(st.drawing.featureLineInfo.size())) {
         const auto& fl = st.drawing.featureLineInfo[static_cast<size_t>(i)];
@@ -1375,14 +1374,7 @@ void EditorWindow::RefreshProperties() {
         constexpr double kPi = 3.14159265358979323846;
         readOnly(details, "Major-axis rotation", fmt(std::atan2(a.majVy, a.majVx) * 180.0 / kPi) + "°", "propEllipseRotation");
         readOnly(details, "Sweep", fmt(std::fabs(static_cast<double>(a.sweepRad)) * 180.0 / kPi) + "°", "propEllipseSweep");
-        int steps = std::max(32, static_cast<int>(std::ceil(std::fabs(static_cast<double>(a.sweepRad)) * 64.0)));
-        if (steps % 2 != 0) ++steps;
-        const double dt = static_cast<double>(a.sweepRad) / steps;
-        auto speed = [major, minor](double t) { return std::hypot(major * std::sin(t), minor * std::cos(t)); };
-        double integral = speed(a.startRad) + speed(static_cast<double>(a.startRad) + a.sweepRad);
-        for (int step = 1; step < steps; ++step)
-          integral += ((step % 2) ? 4.0 : 2.0) * speed(static_cast<double>(a.startRad) + step * dt);
-        readOnly(details, "Length", fmt(std::fabs(dt) * integral / 3.0), "propEllipseLength");
+        readOnly(details, "Length", fmt(propedit::PlanLength(st.drawing, e).value_or(0.0)), "propEllipseLength");
         const double area = EllipseIsFullTurn(a) ? kPi * major * minor
             : 0.5 * major * minor * (std::fabs(static_cast<double>(a.sweepRad)) - std::sin(std::fabs(static_cast<double>(a.sweepRad))));
         readOnly(details, EllipseIsFullTurn(a) ? "Area" : "Arc segment area", fmt(area), "propEllipseArea");
@@ -1473,7 +1465,9 @@ void EditorWindow::RefreshProperties() {
       } else if (e.type == SelectedEntity::Type::PositionMarker && valid(st.drawing.cadPositionMarkers.size())) {
         const auto& marker = st.drawing.cadPositionMarkers[static_cast<size_t>(i)];
         readOnly(details, "Position", fmt(marker.x + ox) + ", " + fmt(marker.y + oy) + ", " + fmt(marker.z), "propPositionMarkerPosition");
-        readOnly(details, "Latitude / longitude", fmt(marker.latitudeDeg) + ", " + fmt(marker.longitudeDeg), "propPositionMarkerLatLong");
+        // Degrees, not drawing units: two decimals of a degree would be off by thousands of feet.
+        readOnly(details, "Latitude / longitude", QString::number(marker.latitudeDeg, 'f', 9) + ", " + QString::number(marker.longitudeDeg, 'f', 9),
+                 "propPositionMarkerLatLong");
         readOnly(details, "Label", Text(marker.label.text), "propPositionMarkerLabel");
       }
     }

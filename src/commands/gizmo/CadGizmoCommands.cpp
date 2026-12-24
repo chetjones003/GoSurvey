@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"
@@ -701,7 +702,7 @@ static bool CommitGizmoDragImpl(AppCommandState& st, std::vector<std::string>& l
     else
       ApplyRotationAboutAxis(st, anchor, u, dist, log);
     char rbuf[128];
-    std::snprintf(rbuf, sizeof(rbuf), "Gizmo rotate: %.4f degrees about the UCS %s axis.",
+    PrintRounded(rbuf, sizeof(rbuf), "Gizmo rotate: %.4f degrees about the UCS %s axis.",
                   dist * 180.0 / 3.14159265358979323846, axis == 0 ? "X" : axis == 1 ? "Y" : "Z");
     log.push_back(rbuf);
     return true;
@@ -711,7 +712,7 @@ static bool CommitGizmoDragImpl(AppCommandState& st, std::vector<std::string>& l
     ApplyUniformScaleAboutBase(st, anchor.x, anchor.y,
                                static_cast<double>(anchor.z), dist, log);
     char sbuf[128];
-    std::snprintf(sbuf, sizeof(sbuf), "Gizmo scale: %.4f about the selection centre.", dist);
+    PrintRounded(sbuf, sizeof(sbuf), "Gizmo scale: %.4f about the selection centre.", dist);
     log.push_back(sbuf);
     return true;
   }
@@ -732,7 +733,7 @@ static bool CommitGizmoDragImpl(AppCommandState& st, std::vector<std::string>& l
       if (!CadApplyMoveVertex(st, face, ray3d::Scale(u, dist), log))
         return false;
       char vBuf[128];
-      std::snprintf(vBuf, sizeof(vBuf), "Gizmo move vertex: %.4f along %s.", dist,
+      PrintRounded(vBuf, sizeof(vBuf), "Gizmo move vertex: %.4f along %s.", dist,
                     axis == 0 ? "X" : axis == 1 ? "Y" : "Z");
       log.push_back(vBuf);
       return true;
@@ -741,7 +742,7 @@ static bool CommitGizmoDragImpl(AppCommandState& st, std::vector<std::string>& l
       if (!CadApplyMoveEdge(st, face, ray3d::Scale(u, dist), log))
         return false;
       char eBuf[128];
-      std::snprintf(eBuf, sizeof(eBuf), "Gizmo move edge: %.4f along face %d's normal.", dist,
+      PrintRounded(eBuf, sizeof(eBuf), "Gizmo move edge: %.4f along face %d's normal.", dist,
                     axis);
       log.push_back(eBuf);
       return true;
@@ -749,7 +750,7 @@ static bool CommitGizmoDragImpl(AppCommandState& st, std::vector<std::string>& l
     if (!CadApplyPushPull(st, face, dist, log))
       return false;  // refused by the kernel and already reported; the document is untouched
     char faceBuf[128];
-    std::snprintf(faceBuf, sizeof(faceBuf), "Gizmo push/pull: %.4f along the face normal.", dist);
+    PrintRounded(faceBuf, sizeof(faceBuf), "Gizmo push/pull: %.4f along the face normal.", dist);
     log.push_back(faceBuf);
     return true;
   }
@@ -765,10 +766,10 @@ static bool CommitGizmoDragImpl(AppCommandState& st, std::vector<std::string>& l
   char buf[128];
   if (axis >= kGizmoPlaneHandleFirst) {
     const int p = axis - kGizmoPlaneHandleFirst;
-    std::snprintf(buf, sizeof(buf), "Gizmo move: %.4f in the UCS %s plane.", dist,
+    PrintRounded(buf, sizeof(buf), "Gizmo move: %.4f in the UCS %s plane.", dist,
                   p == 0 ? "XY" : p == 1 ? "YZ" : "ZX");
   } else {
-    std::snprintf(buf, sizeof(buf), "Gizmo move: %.4f along %s.", dist,
+    PrintRounded(buf, sizeof(buf), "Gizmo move: %.4f along %s.", dist,
                   axis == 0 ? "X" : axis == 1 ? "Y" : "Z");
   }
   log.push_back(buf);

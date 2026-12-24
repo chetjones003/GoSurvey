@@ -1,6 +1,7 @@
 #pragma once
 #include "CadCommandsInternal.hpp"
 #include "CadCoordinateFrame.hpp"
+#include "modify/CadPathOffset.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -20,17 +21,7 @@ static void ResetOffsetSelectionForNextPick(AppCommandState& st) {
   }
 }
 
-// Every function below (except ClosestPointOnSegment, kept `float` — it is also reused by BREAK
-// via `using OffsetCmd::ClosestPointOnSegment` at this file's BREAK section, so widening it would
-// ripple into an unrelated command) works in `double`, matching the `double` storage of
-// userLinesFlat / userCirclesCxCyZR / userPolylineVerts / CadArc::cx,cy,r / CadEllipse::cx,cy
-// (REQ-101). Reading those into `float` locals here used to narrow to ~float32 precision (~0.1-0.2
-// units at state-plane / UTM magnitudes of 1e6+) BEFORE doing the perpendicular-offset math, so
-// every repeated OFFSET rebuilt its normal from an already-truncated previous line and the error
-// compounded in a consistent direction across a chain of offsets (issue: OFFSET distance drift /
-// skew on non-axis-aligned geometry at large coordinate magnitude). The typed offset distance
-// itself stays `float` — it is always a small number, so it loses no meaningful precision being
-// added to a `double` base coordinate.
+// Everything below works in `double`, matching the store (REQ-101).
 static void ClosestPointOnSegment(double ax, double ay, double bx, double by, double px, double py, double* qx,
                                   double* qy) {
   const double vx = bx - ax;
@@ -44,19 +35,6 @@ static void ClosestPointOnSegment(double ax, double ay, double bx, double by, do
   const double t = std::clamp(((px - ax) * vx + (py - ay) * vy) / len2, 0.0, 1.0);
   *qx = ax + t * vx;
   *qy = ay + t * vy;
-}
-
-static bool LineLineIntersectInf(double ax, double ay, double bx, double by, double cx, double cy, double dx,
-                                 double dy, double* ox, double* oy) {
-  const double rx = bx - ax, ry = by - ay;
-  const double sx = dx - cx, sy = dy - cy;
-  const double det = rx * sy - ry * sx;
-  if (std::fabs(det) < 1e-12 * std::max(1.0, std::hypot(rx, ry) * std::hypot(sx, sy)))
-    return false;
-  const double t = ((cx - ax) * sy - (cy - ay) * sx) / det;
-  *ox = ax + t * rx;
-  *oy = ay + t * ry;
-  return true;
 }
 
 /// REQ-329 increment 7: project a point into the active UCS plane's local 2D frame, so an OFFSET
@@ -225,131 +203,51 @@ static bool CommitOffsetArc(AppCommandState& st, int ai, double signedD, std::ve
 static bool CommitOffsetEllipse(AppCommandState& st, int ei, double signedD, std::vector<std::string>& log) {
   if (ei < 0 || static_cast<size_t>(ei) >= st.drawing.userEllipses.size())
     return false;
-  PushUndoSnapshot(st, "Offset ellipse");
-  const CadEllipse& e = st.drawing.userEllipses[static_cast<size_t>(ei)];
+  CadEllipse e = st.drawing.userEllipses[static_cast<size_t>(ei)];
   const double ma = std::hypot(e.majVx, e.majVy);
-  if (ma < 1e-8) {
-    log.push_back("OFFSET — degenerate ellipse.");
+  if (e.ratio == 1.0 && ma + signedD > 1e-6) {  // a circle in disguise: its parallel is another one
+    PushUndoSnapshot(st, "Offset ellipse");
+    e.majVx *= (ma + signedD) / ma;
+    e.majVy *= (ma + signedD) / ma;
+    st.drawing.userEllipses.push_back(e);
+    PushOffsetCopyAttrs(st, st.drawing.userEllAttrs, ei);
+    BumpCadGpuCache(st);
+    return true;
+  }
+  spline::Spline parallel;
+  std::string why;
+  if (!pathoffset::OffsetEllipse(e, signedD, &parallel, &why)) {
+    log.push_back("OFFSET — " + why + " Nothing changed.");
     return false;
   }
-  const double f = (ma + signedD) / ma;
-  if (ma + signedD <= 1e-6) {
-    log.push_back("OFFSET — resulting ellipse too small.");
-    return false;
-  }
-  CadEllipse o = e;
-  o.majVx *= f;
-  o.majVy *= f;
-  st.drawing.userEllipses.push_back(o);
-  PushOffsetCopyAttrs(st, st.drawing.userEllAttrs, ei);
+  PushUndoSnapshot(st, "Offset ellipse");
+  const EntityAttributes source = static_cast<size_t>(ei) < st.drawing.userEllAttrs.size()
+                                      ? st.drawing.userEllAttrs[static_cast<size_t>(ei)]
+                                      : MakeNewEntityAttrs(st);
+  st.drawing.cadSplines.push_back(std::move(parallel));
+  st.drawing.cadSplineAttrs.push_back(source);
+  st.drawing.cadSplineAttrs.back().id = 0;
   BumpCadGpuCache(st);
+  log.push_back("OFFSET — the parallel of an ellipse is not an ellipse, so it was drawn as a spline.");
   return true;
 }
 
 static bool CommitOffsetPolyline(AppCommandState& st, int pi, double signedD, std::vector<std::string>& log) {
-  if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
+  if (pi < 0 || (static_cast<size_t>(pi) + 1) >= st.drawing.userPolylineOffsets.size())
     return false;
-  const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-  const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-  const int nv = v1 - v0;
-  if (nv < 2) {
-    log.push_back("OFFSET — polyline needs at least two vertices.");
-    return false;
-  }
-  const bool closed =
-      static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-
-  std::vector<std::pair<double, double>> v;
-  v.reserve(static_cast<size_t>(nv));
-  for (int i = v0; i < v1; ++i) {
-    v.push_back({st.drawing.vertex(i).x, st.drawing.vertex(i).y});
-  }
-
-  const int n = static_cast<int>(v.size());
-  const int nEdges = closed ? n : n - 1;
-  if (nEdges < 1) {
-    log.push_back("OFFSET — not enough edges.");
+  const bool closed = static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() &&
+                      st.drawing.userPolylineClosed[static_cast<size_t>(pi)] != 0;
+  PolyVerts moved;
+  std::string why;
+  if (!pathoffset::OffsetPolyline(PolylineVertsOf(st, pi), closed, signedD, &moved, &why)) {
+    log.push_back("OFFSET — " + why + " Nothing changed.");
     return false;
   }
-
-  std::vector<std::pair<double, double>> pa(static_cast<size_t>(nEdges)), pb(static_cast<size_t>(nEdges));
-  for (int ei = 0; ei < nEdges; ++ei) {
-    const int ia = ei;
-    const int ib = closed ? (ei + 1) % n : ei + 1;
-    const double ax = v[static_cast<size_t>(ia)].first;
-    const double ay = v[static_cast<size_t>(ia)].second;
-    const double bx = v[static_cast<size_t>(ib)].first;
-    const double by = v[static_cast<size_t>(ib)].second;
-    double nx = 0.0, ny = 0.0;
-    UnitLeftNormal(ax, ay, bx, by, &nx, &ny);
-    pa[static_cast<size_t>(ei)] = {ax + nx * signedD, ay + ny * signedD};
-    pb[static_cast<size_t>(ei)] = {bx + nx * signedD, by + ny * signedD};
-  }
-
-  std::vector<std::pair<double, double>> out;
-  if (!closed) {
-    if (nEdges == 1) {
-      out.push_back(pa[0]);
-      out.push_back(pb[0]);
-    } else {
-      out.push_back(pa[0]);
-      for (int ei = 0; ei < nEdges - 1; ++ei) {
-        const auto& a0 = pa[static_cast<size_t>(ei)];
-        const auto& b0 = pb[static_cast<size_t>(ei)];
-        const auto& a1 = pa[(static_cast<size_t>(ei)+ 1)];
-        const auto& b1 = pb[(static_cast<size_t>(ei)+ 1)];
-        double ix = 0.0, iy = 0.0;
-        if (LineLineIntersectInf(a0.first, a0.second, b0.first, b0.second, a1.first, a1.second, b1.first, b1.second,
-                                  &ix, &iy))
-          out.push_back({ix, iy});
-        else {
-          const double mx = 0.5 * (b0.first + a1.first);
-          const double my = 0.5 * (b0.second + a1.second);
-          out.push_back({mx, my});
-        }
-      }
-      out.push_back(pb[(static_cast<size_t>(nEdges)- 1)]);
-    }
-  } else {
-    out.resize(static_cast<size_t>(nEdges));
-    for (int ei = 0; ei < nEdges; ++ei) {
-      const int en = (ei + 1) % nEdges;
-      const auto& a0 = pa[static_cast<size_t>(ei)];
-      const auto& b0 = pb[static_cast<size_t>(ei)];
-      const auto& a1 = pa[static_cast<size_t>(en)];
-      const auto& b1 = pb[static_cast<size_t>(en)];
-      double ix = 0.0, iy = 0.0;
-      if (LineLineIntersectInf(a0.first, a0.second, b0.first, b0.second, a1.first, a1.second, b1.first, b1.second, &ix,
-                               &iy))
-        out[static_cast<size_t>(ei)] = {ix, iy};
-      else
-        out[static_cast<size_t>(ei)] = {0.5 * (b0.first + a1.first), 0.5 * (b0.second + a1.second)};
-    }
-  }
-
-  if (out.size() < 2) {
-    log.push_back("OFFSET — could not build offset polyline.");
-    return false;
-  }
-
   PushUndoSnapshot(st, "Offset polyline");
-  if (st.drawing.userPolylineOffsets.empty())
-    st.drawing.userPolylineOffsets.push_back(0);
-  const int baseVert = st.drawing.userPolylineOffsets.back();
-  // Carry the source's elevations rather than flattening (REQ-057). The offset is rebuilt from
-  // edge intersections, so its vertex count only usually matches the source; when it does, Z maps
-  // 1:1, and when it does not the first vertex's Z is used for the whole run — never 0, which
-  // would silently drop a sloped polyline onto the datum.
-  std::vector<double> srcZ;  // captured before appending, so the reads never alias the writes
-  srcZ.reserve(static_cast<size_t>(nv));
-  for (int i = v0; i < v1; ++i)
-    srcZ.push_back(st.drawing.vertex(i).z);
-  const bool zMaps1to1 = out.size() == srcZ.size();
-  const double fallbackZ = srcZ.empty() ? 0.0 : srcZ.front();
-  for (size_t oi = 0; oi < out.size(); ++oi) {
-    st.drawing.pushVertex(CadPolyVertex{out[oi].first, out[oi].second, zMaps1to1 ? srcZ[oi] : fallbackZ});
-  }
-  st.drawing.userPolylineOffsets.push_back(baseVert + static_cast<int>(out.size()));
+  SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
+  SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());
+  st.drawing.userPolylineOffsets.push_back(st.drawing.userPolylineOffsets.back());
+  ReplacePolylineVerts(st, static_cast<int>(st.drawing.userPolylineOffsets.size()) - 2, moved);
   st.drawing.userPolylineClosed.push_back(closed ? 1u : 0u);
   PushOffsetCopyAttrs(st, st.drawing.userPolylineAttrs, pi);
   BumpCadGpuCache(st);
@@ -529,67 +427,13 @@ static void HandleOffsetSidePick(AppCommandState& st, double px, double py, std:
       return;
     }
     if (e.type == SelectedEntity::Type::Polyline) {
-      const int pi = e.index;
-      if (pi >= 0 && (static_cast<size_t>(pi)+ 1) < st.drawing.userPolylineOffsets.size()) {
-        const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-        const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-        double best = 1e30;
-        double bestS = 1.0;
-        for (int vi = v0; vi + 1 < v1; ++vi) {
-          const double ax = st.drawing.vertex(vi).x;
-          const double ay = st.drawing.vertex(vi).y;
-          const double bx = st.drawing.vertex(static_cast<size_t>(vi + 1)).x;
-          const double by = st.drawing.vertex(static_cast<size_t>(vi + 1)).y;
-          const double sd = SignedSideLine(ax, ay, bx, by, px, py);
-          // Closest point on the SEGMENT (clamped), only to pick which edge is nearest the click —
-          // this only decides which edge's sign wins, never a stored coordinate, so the shared
-          // (float) ClosestPointOnSegment is precise enough here.
-          double qx = 0.0, qy = 0.0;
-          ClosestPointOnSegment(ax, ay, bx,
-                                static_cast<double>(by), px, py, &qx, &qy);
-          const double dx = px - qx;
-          const double dy = py - qy;
-          const double dist2 = dx * dx + dy * dy;
-          if (dist2 < best) {
-            best = dist2;
-            bestS = sd >= 0.0 ? 1.0 : -1.0;
-          }
-        }
-        sgn = bestS;
-      }
+      if (e.index < 0 || static_cast<size_t>(e.index) + 1 >= st.drawing.userPolylineOffsets.size())
+        return;
+      const bool closed = static_cast<size_t>(e.index) < st.drawing.userPolylineClosed.size() &&
+                          st.drawing.userPolylineClosed[static_cast<size_t>(e.index)] != 0;
+      sgn = pathoffset::PolylineSide(PolylineVertsOf(st, e.index), closed, px, py);
     } else if (e.index >= 0 && static_cast<size_t>(e.index) < st.drawing.userEllipses.size()) {
-      const CadEllipse& el = st.drawing.userEllipses[static_cast<size_t>(e.index)];
-      const double ma = std::hypot(el.majVx, el.majVy);
-      if (ma >= 1e-8) {
-        const double ux = el.majVx / ma;
-        const double uy = el.majVy / ma;
-        const double pxn = -uy;
-        const double pyn = ux;
-        const double mb = ma * el.ratio;
-        constexpr double twopi = 6.28318530718;
-        double best = 1e30;
-        double bx = el.cx, by = el.cy;
-        for (int i = 0; i <= 48; ++i) {
-          const double ang = twopi * static_cast<double>(i) / 48.0;
-          const double c0 = std::cos(ang);
-          const double s0 = std::sin(ang);
-          const double ex = el.cx + static_cast<double>(ux * (ma * c0) + pxn * (mb * s0));
-          const double ey = el.cy + static_cast<double>(uy * (ma * c0) + pyn * (mb * s0));
-          const double dx = px - ex;
-          const double dy = py - ey;
-          const double dist2 = dx * dx + dy * dy;
-          if (dist2 < best) {
-            best = dist2;
-            bx = ex;
-            by = ey;
-          }
-        }
-        const double ox = bx - el.cx;
-        const double oy = by - el.cy;
-        const double inX = px - el.cx;
-        const double inY = py - el.cy;
-        sgn = (inX * ox + inY * oy) >= 0.0 ? 1.0 : -1.0;
-      }
+      sgn = pathoffset::EllipseSide(st.drawing.userEllipses[static_cast<size_t>(e.index)], px, py);
     }
     break;
   }
@@ -618,6 +462,7 @@ static inline bool CommitPaperOffset(AppCommandState& st, double px, double py, 
   staged.drawing.userCirclesCxCyZR.clear(); staged.drawing.userCircleAttrs.clear(); staged.drawing.userCircleNormals.clear();
   staged.drawing.userArcs.clear(); staged.drawing.userArcAttrs.clear();
   staged.drawing.userEllipses.clear(); staged.drawing.userEllAttrs.clear();
+  staged.drawing.cadSplines.clear(); staged.drawing.cadSplineAttrs.clear();
   staged.drawing.userPolylineOffsets.clear(); staged.drawing.userPolylineVerts.clear(); staged.drawing.userPolylineVertsBulge.clear();
   staged.drawing.userPolylineVertsNormal.clear(); staged.drawing.userPolylineClosed.clear(); staged.drawing.userPolylineAttrs.clear();
   auto stagedOfs = std::make_unique<stepengine::OffsetSession>();
@@ -670,7 +515,8 @@ static inline bool CommitPaperOffset(AppCommandState& st, double px, double py, 
     staged.drawing.userPolylineOffsets = {0, v1 - v0};
     for (int v = v0; v < v1; ++v) {
       staged.drawing.pushVertex(CadPolyVertex{sourceLayout.paperPolyVerts[static_cast<size_t>(v) * 3], sourceLayout.paperPolyVerts[static_cast<size_t>(v) * 3 + 1], 0.0});
-      staged.drawing.userPolylineVertsBulge.push_back(0.0);
+      staged.drawing.userPolylineVertsBulge.push_back(
+          static_cast<size_t>(v) < sourceLayout.paperPolyVertsBulge.size() ? sourceLayout.paperPolyVertsBulge[static_cast<size_t>(v)] : 0.0);
       staged.drawing.userPolylineVertsNormal.insert(staged.drawing.userPolylineVertsNormal.end(), {0.0, 0.0, 1.0});
     }
     staged.drawing.userPolylineClosed.push_back(static_cast<size_t>(index) < sourceLayout.paperPolyClosed.size() ? sourceLayout.paperPolyClosed[index] : 0);
@@ -688,6 +534,7 @@ static inline bool CommitPaperOffset(AppCommandState& st, double px, double py, 
     HandleOffsetSidePick(staged, px, py, stagedLog, false);
   const bool produced = staged.drawing.userLinesFlat.size() > 6 || staged.drawing.circleCount() > 1 ||
                         staged.drawing.userArcs.size() > 1 || staged.drawing.userEllipses.size() > 1 ||
+                        !staged.drawing.cadSplines.empty() ||
                         staged.drawing.userPolylineOffsets.size() > 2;
   if (!produced) {
     log.insert(log.end(), stagedLog.begin(), stagedLog.end());
@@ -708,15 +555,24 @@ static inline bool CommitPaperOffset(AppCommandState& st, double px, double py, 
   case SelectedEntity::Type::Arc:
     updated.paperArcs.push_back(staged.drawing.userArcs.back()); updated.paperArcAttrs.push_back(inherited); break;
   case SelectedEntity::Type::Ellipse:
-    updated.paperEllipses.push_back(staged.drawing.userEllipses.back()); updated.paperEllAttrs.push_back(inherited); break;
+    if (staged.drawing.cadSplines.empty()) {
+      updated.paperEllipses.push_back(staged.drawing.userEllipses.back());
+      updated.paperEllAttrs.push_back(inherited);
+    } else {
+      updated.paperSplines.push_back(staged.drawing.cadSplines.back());
+      updated.paperSplineAttrs.push_back(inherited);
+    }
+    break;
   case SelectedEntity::Type::Polyline: {
     const int oldEnd = updated.paperPolyOffsets.empty() ? 0 : updated.paperPolyOffsets.back();
     const int start = staged.drawing.userPolylineOffsets[1];
     const int end = staged.drawing.userPolylineOffsets[2];
+    SyncPolylineBulge(updated.paperPolyVertsBulge, updated.paperPolyVerts.size());
     for (int v = start; v < end; ++v) {
       updated.paperPolyVerts.push_back(staged.drawing.vertex(v).x);
       updated.paperPolyVerts.push_back(staged.drawing.vertex(v).y);
       updated.paperPolyVerts.push_back(0.0);
+      updated.paperPolyVertsBulge.push_back(staged.drawing.userPolylineVertsBulge[static_cast<size_t>(v)]);
     }
     if (updated.paperPolyOffsets.empty()) updated.paperPolyOffsets.push_back(oldEnd);
     updated.paperPolyOffsets.push_back(oldEnd + end - start);

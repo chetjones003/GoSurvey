@@ -20,7 +20,6 @@
 /// A daylight target surface, owned so a worker can query it after the drawing moves on.
 struct RedaylightTarget {
   std::shared_ptr<const CadTin> tin;
-  std::vector<double> gridZ;
   std::unique_ptr<ISurfaceQuery> query;
   DaylightSearch search;
 };
@@ -33,6 +32,7 @@ struct GradingResolvedRule {
   std::string type, appliesTo, value;  ///< the label in columns
   std::vector<size_t> membersA, membersB;  ///< member indices the rule measures
   std::vector<double> lineXyz;  ///< Grade and Cross: the line's vertices, drawing-local
+  bool lineClosed = false;      ///< the line runs back to its first vertex, which is not repeated
   std::uint64_t lineId = 0;
   std::string stale;            ///< set when what the rule names is gone; the rule then counts as broken
   /// Fall: the member's drawn plane, fitted to its source lines, and the unit whose tilt adds to it (-1: none).

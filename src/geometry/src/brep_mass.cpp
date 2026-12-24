@@ -986,13 +986,14 @@ struct PatchPoint {
 /// Everything is referenced to `q` only through `c`, so no term is squared at survey magnitude.
 [[nodiscard]] FaceMoment PlanarFaceMoment(const Solid& s, const Face& f, const Vec3& q) {
   FaceMoment out;
-  if (f.loops.size() != 1)
-    return out;  // a hole needs the loops summed with sign; increment 2 (ADR-055 (d))
+  if (f.loops.empty())
+    return out;
   const Surface& sf = f.surface;
   const GaussRule& g = Gauss16();
 
   double A = 0.0, Sa = 0.0, Sb = 0.0, Saa = 0.0, Sab = 0.0, Sbb = 0.0;
-  for (const EdgeUse& u : f.loops.front().uses) {
+  // A hole's loop runs the other way round, so summing the loops takes the hole out.
+  for (const Loop& lp : f.loops) for (const EdgeUse& u : lp.uses) {
     const Edge& e = s.edges[static_cast<std::size_t>(u.edge)];
     for (int i = 0; i < 16; ++i) {
       const double tRaw = 0.5 * (g.x[i] + 1.0);
@@ -1094,7 +1095,7 @@ struct PatchPoint {
 ///
 /// **What is deliberately NOT covered in this increment** (ADR-055 (d)), each refused rather than
 /// approximated: a face carrying a general trim loop (`paramLoops`, ADR-052), a `Nurbs` surface
-/// (REQ-315 lofts), a face with holes, and any boundary edge that is an `Ellipse` or an
+/// (REQ-315 lofts), a curved face with holes, and any boundary edge that is an `Ellipse` or an
 /// `Intersection` curve — the procedural cases a Phase 4 boolean produces. Those are exactly the
 /// faces whose *domain* is not a rectangle or a simple loop, and each needs the same treatment
 /// `IntegrateFace` already gives them for the volume. Reporting a centroid computed as though they
@@ -1143,13 +1144,14 @@ struct FaceSecondMoment {
 /// same six scalars `PlanarFaceMoment` already computes: `A, Sa, Sb, Saa, Sab, Sbb`.
 [[nodiscard]] FaceSecondMoment PlanarFaceSecondMoment(const Solid& s, const Face& f, const Vec3& q) {
   FaceSecondMoment out;
-  if (f.loops.size() != 1)
+  if (f.loops.empty())
     return out;
   const Surface& sf = f.surface;
   const GaussRule& g = Gauss16();
 
   double A = 0.0, Sa = 0.0, Sb = 0.0, Saa = 0.0, Sab = 0.0, Sbb = 0.0;
-  for (const EdgeUse& u : f.loops.front().uses) {
+  // A hole's loop runs the other way round, so summing the loops takes the hole out.
+  for (const Loop& lp : f.loops) for (const EdgeUse& u : lp.uses) {
     const Edge& e = s.edges[static_cast<std::size_t>(u.edge)];
     for (int i = 0; i < 16; ++i) {
       const double tRaw = 0.5 * (g.x[i] + 1.0);
