@@ -524,3 +524,26 @@ TEST_CASE("INSERT says when a block's solids cannot be shown", "[handmath][block
   CHECK(hidden("2, 1, 0, 1") == 2);
   CHECK(hidden("-1, 1, 0, 1") == 2);
 }
+
+TEST_CASE("A turned block inside a stretched one leans as by hand", "[handmath][blocks][issue1908]") {
+  // INNER's 10 ft line along X, turned 45 degrees, runs (7.0711, 7.0711); OUTER then doubles X: (14.1421, 7.0711).
+  // Its line along Y runs (-7.0711, 7.0711), and then (-14.1421, 7.0711).
+  CadBlockDefinition inner, outer;
+  inner.name = "INNER", outer.name = "OUTER";
+  inner.content.pushLine({0, 0, 0, 10, 0, 0});
+  inner.content.pushLine({0, 0, 0, 0, 10, 0});
+  inner.content.userLineAttrs.assign(2, {});
+  CadBlockNested child;
+  child.defName = "INNER";
+  child.xf.rotZ = 3.14159265358979323846 / 4;
+  outer.content.nested.push_back(child);
+  CadBlockRef ref;
+  ref.defName = "OUTER";
+  ref.xf.sx = 2.0;
+  std::vector<CadBlockWorldSeg> segs;
+  CadBlockCollectWorldLines({inner, outer}, ref, {}, &segs);
+  REQUIRE(segs.size() == 2);
+  const double half = 10 * std::sqrt(0.5);
+  CHECK(Off({segs[0].x1, segs[0].y1, segs[0].z1}, {2 * half, half, 0}) < 1e-12);
+  CHECK(Off({segs[1].x1, segs[1].y1, segs[1].z1}, {-2 * half, half, 0}) < 1e-12);
+}

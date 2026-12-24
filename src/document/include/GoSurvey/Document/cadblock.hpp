@@ -777,7 +777,7 @@ inline void CadBlockXformInversePoint(const CadBlockXform& xf, double wx, double
   *lz = over(z, xf.sz);
 }
 
-/// Rotation part of \ref CadBlockXformPoint — scale then rotZ/rotY/rotX, no translation.
+/// \ref CadBlockXformPoint without the move: scaled, then turned about Z, Y and X.
 inline void CadBlockXformDirection(const CadBlockXform& xf, double lx, double ly, double lz, double* wx, double* wy,
                                    double* wz) {
   assert(wx != nullptr);

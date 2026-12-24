@@ -738,11 +738,16 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
 
     // Longest first: every shorter line that lies on it and touches it, or touches one already taken in, joins it.
     // Each is measured against the long line itself, so a chain of slight bends is never straightened.
+    // Lines as long as the longest left, within the tolerance, go in the order they were drawn.
     std::vector<size_t> order(segs.size());
     std::iota(order.begin(), order.end(), size_t{0});
-    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-      return Length(Sub(segs[a].b, segs[a].a)) > Length(Sub(segs[b].b, segs[b].a)) + tol;
-    });
+    const auto length = [&](size_t i) { return Length(Sub(segs[i].b, segs[i].a)); };
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return length(a) > length(b); });
+    for (auto tied = order.begin(); tied != order.end();) {
+      const auto shorter = std::find_if(tied, order.end(), [&](size_t i) { return length(i) < length(*tied) - tol; });
+      std::sort(tied, shorter);
+      tied = shorter;
+    }
     std::vector<Vec3> low(segs.size()), high(segs.size());  // the box of each line
     for (size_t i = 0; i < segs.size(); ++i) {
       const Vec3 &a = segs[i].a, &b = segs[i].b;

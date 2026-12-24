@@ -251,3 +251,20 @@ TEST_CASE("A flat boundary trims a surface without pulling it down", "[handmath]
     }
   }
 }
+
+TEST_CASE("Surfaces that only share an edge have no common ground", "[handmath][volumes][issue1908]") {
+  // Two triangles either side of a sloping line, 20 ft apart in height; the second one's corner lies part way along it.
+  int overlapped = 0;
+  for (int k = 0; k < 200; ++k) {
+    const double x = 40000.0 + 7.3 * k, y = 90000.0 - 3.1 * k, dx = 300.0 + k / 7.0, dy = 170.0 + k / 3.0, u = (k + 1) / 211.0;
+    const std::vector<double> base = {x, y, 100, x + dx, y + dy, 100, x - dy, y + dx, 100};
+    const std::vector<double> comp = {x + u * dx, y + u * dy, 120, x + dy, y - dx, 120, x + dx, y + dy, 120};
+    const SurfaceVolumeResult r = ComputeSurfaceVolume(base, {0, 1, 2}, comp, {0, 1, 2});
+    overlapped += r.overlapped || r.cutFt3 != 0.0 || r.fillFt3 != 0.0;
+  }
+  CHECK(overlapped == 0);
+  // One foot of real overlap is still measured: a strip 1 ft by 10 ft, 20 ft deep.
+  const std::vector<double> flat = {0, 0, 100, 10, 0, 100, 10, 10, 100, 0, 10, 100}, past = {9, 0, 120, 19, 0, 120, 19, 10, 120, 9, 10, 120};
+  const std::vector<std::uint32_t> two = {0, 1, 2, 0, 2, 3};
+  CHECK(std::fabs(ComputeSurfaceVolume(flat, two, past, two).fillFt3 - 200.0) < 1e-9);
+}

@@ -669,6 +669,24 @@ TEST_CASE("OVERKILL finds every double and leaves everything else exactly alone"
     CHECK(t.st.drawing.userArcs.size() == 4);
     CHECK(t.st.drawing.circleCount() == 1);
   }
+  SECTION("of lines as long as each other, the first drawn is kept") {
+    // Each is 0.00008 ft longer than the one before and the tolerance is 0.0001 ft, so only the longest two tie.
+    for (const int n : {2, 3, 30, 31, 32, 33, 64, 65, 500, 501})
+      for (const bool longestFirst : {false, true}) {
+        Table t(false, 0, 0);
+        for (int i = 0; i < n; ++i) {
+          const int size = longestFirst ? n - 1 - i : i;
+          put(t, 0, 0, 0, 100 + 8e-5 * size, 0, 0);
+          t.st.drawing.userLineAttrs.back().layer = std::to_string(size);
+        }
+        ExecuteOverkill(t.st, t.log);
+        INFO(n << (longestFirst ? " lines, longest first" : " lines, shortest first"));
+        REQUIRE(t.st.drawing.lineCount() == 1);
+        const int kept = longestFirst ? n - 1 : n - 2;
+        CHECK(t.st.drawing.userLineAttrs.at(0).layer == std::to_string(kept));
+        CHECK(std::fabs(t.st.drawing.line(0).x1 - (100 + 8e-5 * kept)) < 1e-9);
+      }
+  }
   SECTION("doubles and overlaps go, and the ends that are left are ends that were drawn") {
     Dice dice;
     Tally tally("OVERKILL");
