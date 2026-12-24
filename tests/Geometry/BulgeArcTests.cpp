@@ -139,4 +139,41 @@ TEST_CASE("A lasso takes nothing that has no finite place", "[geom2d][issue1926]
   CHECK_FALSE(lasso.ContainsPoint(2.0, nan));
   CHECK_FALSE(lasso.TouchesSegment(2.0, nan, 2.0, 2.0));
   CHECK_FALSE(lasso.TouchesSegment(nan, nan, nan, nan));
+  CHECK_FALSE(lasso.TouchesSegment(2.0, 2.0, nan, 2.0));
+  CHECK_FALSE(lasso.TouchesBox(nan, 1.0, 2.0, 2.0));
+  CHECK_FALSE(lasso.TouchesCircle(2.0, 2.0, nan));
+}
+
+TEST_CASE("A lasso with no usable outline takes nothing", "[geom2d][issue1926]") {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (const SelectRegion& none : {SelectRegion::Lasso({{nan, nan}, {nan, nan}, {nan, nan}}), SelectRegion::Lasso({}),
+                                   SelectRegion::Lasso({{-1.0, -1.0}, {nan, 0.0}, {1.0, 1.0}})}) {
+    CHECK_FALSE(none.ContainsPoint(0.0, 0.0));
+    CHECK_FALSE(none.TouchesSegment(-1.0, 0.0, 1.0, 0.0));
+    CHECK_FALSE(none.TouchesBox(-1.0, -1.0, 1.0, 1.0));
+    CHECK_FALSE(none.TouchesCircle(0.0, 0.0, 1.0));
+    CHECK_FALSE(none.ContainsBox(0.0, 0.0, 0.0, 0.0));
+    CHECK_FALSE(none.ContainsCircle(0.0, 0.0, 1.0));
+  }
+}
+
+TEST_CASE("A lasso's outline is part of its area, and only leaving it counts as outside", "[geom2d][issue1926]") {
+  const SelectRegion square = SelectRegion::Lasso({{0.0, 0.0}, {10.0, 0.0}, {10.0, 10.0}, {0.0, 10.0}});
+  for (const auto& p : {SelectRegion::Pt{0.0, 0.0}, {10.0, 10.0}, {5.0, 0.0}, {5.0, 10.0}, {0.0, 5.0}, {10.0, 5.0}})
+    CHECK(square.ContainsPoint(p.x, p.y));
+  CHECK(square.ContainsSegment(1.0, 1.0, 10.0, 1.0));   // ends on a side
+  CHECK(square.ContainsSegment(0.0, 0.0, 10.0, 0.0));   // lies along one
+  CHECK(square.ContainsSegment(0.0, 0.0, 10.0, 10.0));  // corner to corner
+  CHECK(square.ContainsBox(0.0, 0.0, 10.0, 10.0));
+  CHECK(square.ContainsCircle(5.0, 5.0, 5.0));  // touches all four sides
+  CHECK_FALSE(square.ContainsSegment(1.0, 1.0, 10.1, 1.0));
+  CHECK_FALSE(square.ContainsCircle(5.0, 5.0, 5.1));
+  // An L: from arm to arm the straight way leaves it, though both ends are on its outline.
+  const SelectRegion ell =
+      SelectRegion::Lasso({{0.0, 0.0}, {10.0, 0.0}, {10.0, 4.0}, {4.0, 4.0}, {4.0, 10.0}, {0.0, 10.0}});
+  CHECK_FALSE(ell.ContainsSegment(10.0, 4.0, 4.0, 10.0));
+  CHECK(ell.ContainsSegment(8.0, 0.0, 0.0, 8.0));   // through the inner corner's near side
+  CHECK(ell.ContainsSegment(10.0, 4.0, 0.0, 4.0));  // along the inner side, then across
+  CHECK_FALSE(ell.ContainsBox(1.0, 1.0, 5.0, 5.0));
+  CHECK_FALSE(ell.ContainsCircle(4.0, 4.0, 1.0));
 }

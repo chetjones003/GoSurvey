@@ -1797,6 +1797,10 @@ TEST_CASE("An angular dimension's own unit and precision fill in from its style"
   CHECK(shown(1, 3) == "45\xC2\xB0" "40'50\"");
   CHECK(shown(1, 5) == "45\xC2\xB0" "40'50.0\"");
   CHECK(shown(-1, 1) == "45.7\xC2\xB0");  // the style says nothing, so the drawing's unit
+  CHECK(shown(2, 2) == "50.76g");
+  CHECK(shown(3, 4) == "0.7973r");
+  style.props["angularFormat"] = "Radians";
+  CHECK(shown(-1, 3) == "0.797r");
   style.props["angularFormat"] = "Degrees Minutes Seconds";
   style.props["angularPrecision"] = "0d00'";
   CHECK(shown(-1, -1) == "45.681\xC2\xB0");  // no override: the drawing's format, as before

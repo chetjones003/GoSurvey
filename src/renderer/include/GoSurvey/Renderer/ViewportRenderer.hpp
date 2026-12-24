@@ -667,6 +667,8 @@ private:
   int cachedFbHeight_ = -1;
 
   unsigned int gridProgram_ = 0;
+  unsigned int vaoGuide_ = 0;  ///< the guides' own: the grid's buffer is kept from frame to frame
+  unsigned int vboGuide_ = 0;
   unsigned int vaoGrid_ = 0;
   unsigned int vboGrid_ = 0;
   int gridVertexCount_ = 0;

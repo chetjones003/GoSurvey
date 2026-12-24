@@ -6,7 +6,6 @@
 #include "QtTheme.hpp"
 #include <QLabel>
 #include "QtViewCube.hpp"
-#include "ViewportPickPolicy.hpp"
 #include <QApplication>
 #include <QCursor>
 #include <QPainterPath>
@@ -26,6 +25,7 @@
 #include <cassert>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 
 namespace {
@@ -551,7 +551,7 @@ double EditorViewport::LeftHeldMs(const QMouseEvent& event) const {
 }
 
 bool EditorViewport::PressWasDrag(const QMouseEvent& event) const {
-  return ViewportPressWasDrag(QLineF(event.position(), m_SelectionPress).length(), LeftHeldMs(event));
+  return IsDrag(QLineF(event.position(), m_SelectionPress).length(), LeftHeldMs(event));
 }
 
 void EditorViewport::SubmitSelectionBox(const ray3d::Vec3& corner, QPointF at, Qt::KeyboardModifiers modifiers) {
@@ -565,6 +565,7 @@ void EditorViewport::SubmitSelectionBox(const ray3d::Vec3& corner, QPointF at, Q
 
 void EditorViewport::ExtendDragPath(QPointF point) {
   constexpr double kStepPx = 3.0;
+  m_DragReach = std::max(m_DragReach, QLineF(point, m_SelectionPress).length());
   if (!m_DragPath.empty() && QLineF(point, m_DragPathEnd).length() < kStepPx) return;
   ray3d::Vec3 place;
   if (!WorldPoint(point, place) && !ViewPoint(point, place)) return;
@@ -577,9 +578,9 @@ void EditorViewport::TryStartLasso(double heldMs) {
   if (!LassoPending()) return;
   // A click made in passing is over sooner than this, and should not flash an outline.
   constexpr double kShowAfterMs = 150.0;
-  const double moved = QLineF(m_Last, m_SelectionPress).length();
-  if (heldMs >= kShowAfterMs && ViewportPressWasDrag(moved, kViewportDragHoldMs)) m_DragShown = true;
-  if (!ViewportPressWasDrag(moved, heldMs)) return;
+  // The farthest the pointer went, not where it is: a loop comes back round to where it began.
+  if (heldMs >= kShowAfterMs && IsDrag(m_DragReach, std::numeric_limits<double>::infinity())) m_DragShown = true;
+  if (!IsDrag(m_DragReach, heldMs)) return;
   if (m_PendingIdleSelectionClick) TurnPendingClickIntoBox();
   if (m_State.selBoxWaitingSecond) m_State.selBoxLasso = m_DragPath;
 }
@@ -1145,6 +1146,11 @@ void EditorViewport::NoteCameraShown() {
   m_LastCameraPanY = m_State.viewportPanY;
   m_LastCameraPanZ = m_State.viewportPanZ;
   m_LastCameraZoom = static_cast<double>(m_State.viewportZoom);
+}
+
+void EditorViewport::StartViewAnimationClock() {
+  m_ViewAnimClock.start();
+  if (!m_ViewAnimTimer.isActive()) m_ViewAnimTimer.start();
 }
 
 void EditorViewport::StartPanZoomAnimation(double targetPanX, double targetPanY, double targetPanZ,

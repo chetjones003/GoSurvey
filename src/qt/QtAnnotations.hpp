@@ -51,9 +51,9 @@ void MeasureQtDrawnText(float pixels, const std::string& wire, const std::string
 /// filled, a patterned one as its lines. \p project maps paper inches to the painter.
 void DrawQtSheetHatches(QPainter& painter, AppCommandState& state, const PaperLayout& layout,
                         const std::function<QPointF(double, double)>& project);
-/// A sheet's own dimension, in \p ink unless its style sets a color. False when \p annotation is not a dimension.
-bool DrawQtPaperDimension(QPainter& painter, const AppCommandState& state, const CadAnnotation& annotation, const QColor& ink,
-                          const QPointF& paperOrigin, double pixelsPerInch);
+/// A sheet's own dimension, in \p ink unless it or its style sets a color. \p attrs gives its layer. False when \p annotation is not a dimension.
+bool DrawQtPaperDimension(QPainter& painter, const AppCommandState& state, const CadAnnotation& annotation,
+                          const EntityAttributes* attrs, const QColor& ink, const QPointF& paperOrigin, double pixelsPerInch);
 void DrawQtPaperAnnotationText(QPainter& painter, const CadAnnotation& annotation, double pixelsPerInch);
 void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, double width, double height,
                             QtAnnotationTextCache& surveyLabels, const SurveyPointMovePreview* preview = nullptr);

@@ -4,8 +4,6 @@
 // EditorViewport.cpp, which owns the paint that calls in here.
 #include <GL/glew.h>
 #include "EditorViewport.hpp"
-#include <GoSurvey/Renderer/ViewportRenderer.hpp>
-#include "CadCoordinateFrame.hpp"
 #include <QApplication>
 #include <QOpenGLFramebufferObject>
 #include <QOpenGLPaintDevice>

@@ -27,8 +27,9 @@ class SelectRegion {
   };
   /// The rectangle with these opposite corners, in any order.
   [[nodiscard]] static SelectRegion Rect(double xa, double ya, double xb, double yb);
-  /// The area inside \p outline, closed from its last point to its first. An outline that crosses itself covers
-  /// every part it goes round.
+  /// The area inside \p outline and the outline itself, closed from its last point to its first. An outline that
+  /// crosses itself covers every part it goes round. Points with no finite place are left out; fewer than three
+  /// left cover nothing.
   [[nodiscard]] static SelectRegion Lasso(std::vector<Pt> outline);
 
   double mnX = 0.0, mxX = 0.0, mnY = 0.0, mxY = 0.0;  ///< bounds; exactly the area when it is a rectangle

@@ -1318,7 +1318,8 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       const QPointF origin = project(annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMinX : annotation.insX,
                                       annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMaxY : annotation.insY);
       const float fontPx = static_cast<float>(std::clamp(annotation.plottedHeightInches * pxPerInch, 1.0, 160.0));
-      if (DrawQtPaperDimension(painter, m_State, annotation, ink, project(0, 0), pxPerInch)) continue;
+      if (DrawQtPaperDimension(painter, m_State, annotation, blockText ? &blockText->attr : attrAt(layout.paperTextAttrs, ti),
+                               ink, project(0, 0), pxPerInch)) continue;
       if (annotation.kind == CadAnnotation::Kind::Table && annotation.tableCols > 0) {
         const QRectF box(project(annotation.boxMinX, annotation.boxMinY), project(annotation.boxMaxX, annotation.boxMaxY));
         const int rows = std::max(1, static_cast<int>((annotation.tableCells.size() + annotation.tableCols - 1) / annotation.tableCols));
@@ -1716,6 +1717,88 @@ QColor EditorViewport::ModelBackgroundColor() const {
   return QtDefaultModelBackground();
 }
 
+bool EditorViewport::IsDrag(double movedPx, double heldMs) { return ViewportPressWasDrag(movedPx, heldMs); }
+
+bool EditorViewport::CursorHeldOnPoint() const {
+  return (m_Snap.valid || m_Tracking.valid) && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State));
+}
+
+std::optional<QCursor> EditorViewport::NativeCrosshair() {
+  constexpr double kMaxCursorPx = 255.0;  // larger cursors are not drawn by the display hardware
+  if (!m_Ready || CursorHeldOnPoint()) return std::nullopt;
+  const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, width(), height());
+  const double dpr = devicePixelRatioF();
+  const double arm = shape.arms ? shape.armLengthPx * 0.5 : 0.0;
+  const int reach = qCeil(std::max(arm, static_cast<double>(shape.pickHalfPx)) * dpr);
+  if ((shape.arms && shape.fullViewport) || 2.0 * reach + 1.0 > kMaxCursorPx) return std::nullopt;
+  const std::array<double, 7> key{shape.arms ? 1.0 : 0.0, arm, shape.pickHalfPx, m_State.viewportCrosshairR,
+                                  m_State.viewportCrosshairG, m_State.viewportCrosshairB, dpr};
+  if (m_CrosshairCursor && key == m_CrosshairCursorKey) return m_CrosshairCursor;
+  // Qt takes the hotspot in whole logical pixels; pick one that is also a whole device pixel.
+  int hotspot = qCeil(reach / dpr);
+  for (int extra = 0; extra < 8; ++extra) {
+    const double device = (hotspot + extra) * dpr;
+    if (std::abs(device - std::round(device)) < 1e-6) { hotspot += extra; break; }
+  }
+  const int centre = qRound(hotspot * dpr);
+  QPixmap pixmap(2 * centre + 1, 2 * centre + 1);
+  pixmap.fill(Qt::transparent);
+  {
+    QPainter painter(&pixmap);
+    painter.setPen(QPen(QColor::fromRgbF(std::clamp(m_State.viewportCrosshairR, 0.f, 1.f),
+                                         std::clamp(m_State.viewportCrosshairG, 0.f, 1.f),
+                                         std::clamp(m_State.viewportCrosshairB, 0.f, 1.f)), 1));
+    if (shape.arms) {
+      const int length = qRound(arm * dpr);
+      painter.drawLine(centre - length, centre, centre + length, centre);
+      painter.drawLine(centre, centre - length, centre, centre + length);
+    }
+    const int half = qRound(shape.pickHalfPx * dpr);
+    painter.drawRect(centre - half, centre - half, 2 * half, 2 * half);
+  }
+  pixmap.setDevicePixelRatio(dpr);
+  m_CrosshairCursor = QCursor(pixmap, hotspot, hotspot);
+  m_CrosshairCursorKey = key;
+  return m_CrosshairCursor;
+}
+
+// REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
+void EditorViewport::DrawCursor(QPainter& painter) {
+  const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, width(), height());
+  const QColor color = QColor::fromRgbF(std::clamp(m_State.viewportCrosshairR, 0.f, 1.f),
+                                        std::clamp(m_State.viewportCrosshairG, 0.f, 1.f),
+                                        std::clamp(m_State.viewportCrosshairB, 0.f, 1.f));
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, false);
+  painter.setPen(QPen(color, 0));
+  painter.setBrush(Qt::NoBrush);
+  double x = std::floor(m_Last.x()) + 0.5;
+  double y = std::floor(m_Last.y()) + 0.5;
+  if (CursorHeldOnPoint()) {
+    const Camera camera = CadViewCamera(m_State);
+    double sx = 0.0, sy = 0.0;
+    camera.WorldToScreen(m_Cursor.x, m_Cursor.y, m_Cursor.z,
+        width(), height(), &sx, &sy);
+    if (std::isfinite(sx) && std::isfinite(sy)) {
+      x = std::floor(static_cast<double>(sx)) + 0.5;
+      y = std::floor(static_cast<double>(sy)) + 0.5;
+    }
+  }
+  const double half = static_cast<double>(shape.pickHalfPx);
+  if (shape.arms) {
+    if (shape.fullViewport) {
+      painter.drawLine(QPointF(0, y), QPointF(width(), y));
+      painter.drawLine(QPointF(x, 0), QPointF(x, height()));
+    } else {
+      const double arm = static_cast<double>(shape.armLengthPx) * 0.5;
+      painter.drawLine(QPointF(x - arm, y), QPointF(x + arm, y));
+      painter.drawLine(QPointF(x, y - arm), QPointF(x, y + arm));
+    }
+  }
+  painter.drawRect(QRectF(x - half, y - half, half * 2.0, half * 2.0));
+  painter.restore();
+}
+
 void EditorViewport::enterEvent(QEnterEvent* event) {
   m_PointerInside = true;
   m_Last = event->position();
@@ -1796,6 +1879,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     m_DragPath.clear();
     m_DragShown = false;
     ExtendDragPath(event->position());
+    m_DragReach = 0.0;  // measured from this press, whose place is noted further down
     m_LassoTimer.start();
     m_GripMenuTimer.stop();  // a press is under way: the grip menu must not open over it
   }
@@ -2875,11 +2959,6 @@ void EditorViewport::keyReleaseEvent(QKeyEvent* event) {
   QOpenGLWidget::keyReleaseEvent(event);
 }
 
-void EditorViewport::StartViewAnimationClock() {
-  m_ViewAnimClock.start();
-  if (!m_ViewAnimTimer.isActive()) m_ViewAnimTimer.start();
-}
-
 // A click on a viewport's frame selects it; Shift adds or removes it. Any other click on the sheet clears them.
 bool EditorViewport::SelectViewportFrameAt(QPointF point, bool toggle) {
   const auto& layout = m_State.drawing.paperLayouts[static_cast<std::size_t>(m_State.activeSpaceIndex)];
@@ -2908,23 +2987,6 @@ bool EditorViewport::SelectViewportFrameAt(QPointF point, bool toggle) {
     m_State.selectedViewportIndex = m_State.selectedViewportLayout = -1;
   }
   return false;
-}
-
-bool EditorViewport::OverViewCube(QPointF point) const {
-  return !CadViewIsSheet(m_State) && viewcube::Contains(CubeScene(), point.x(), point.y());  // a sheet has no cube
-}
-
-viewcube::Scene EditorViewport::CubeScene() const {
-  const viewcube::Point origin = viewcube::OriginFor(width());
-  return viewcube::BuildScene(CadViewCamera(m_State), origin.x, origin.y, CadUcsViewAzimuthOffsetDeg(m_State));
-}
-
-void EditorViewport::ClickViewCube(QPointF point) {
-  const viewcube::Scene scene = CubeScene();
-  viewcube::Target target;
-  if (viewcube::TargetFor(viewcube::HitTest(scene, point.x(), point.y()), CadViewCamera(m_State),
-                          scene.ucsAzimuthOffsetDeg, &target))
-    AnimateToOrientation(target.azimuthDeg, target.elevationDeg);
 }
 
 void EnsureQtHatchPatternLibrary(AppCommandState& state) {

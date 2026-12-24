@@ -686,8 +686,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       verts.insert(verts.end(), {x, y, static_cast<float>(guides[i + 2])});
     }
     glDisable(GL_CLIP_DISTANCE0);  // an aid, like the grid
-    glBindVertexArray(vaoGrid_);
-    glBindBuffer(GL_ARRAY_BUFFER, vboGrid_);
+    glBindVertexArray(vaoGuide_);
+    glBindBuffer(GL_ARRAY_BUFFER, vboGuide_);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(verts.size() * sizeof(float)), verts.data(), GL_DYNAMIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(float) * 3, nullptr);

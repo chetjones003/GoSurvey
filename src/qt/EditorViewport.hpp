@@ -143,6 +143,8 @@ private:
   void RefreshSelectionBoxPreview();
   /// Closes the open selection box or lasso at \p corner, under the pointer at \p at, and selects what it takes.
   void SubmitSelectionBox(const ray3d::Vec3& corner, QPointF at, Qt::KeyboardModifiers modifiers);
+  /// Whether a press that moved \p movedPx and lasted \p heldMs is a drag rather than a click.
+  [[nodiscard]] static bool IsDrag(double movedPx, double heldMs);
   /// How long the left button had been down at \p event, in ms.
   [[nodiscard]] double LeftHeldMs(const QMouseEvent& event) const;
   /// Whether the left press at m_SelectionPress has become a drag by \p event.
@@ -290,6 +292,7 @@ private:
   QPointF m_SelectionPress;
   std::vector<ray3d::Vec3> m_DragPath;  ///< places in the drawing the pointer passed since the left press
   QPointF m_DragPathEnd;                ///< where on screen the last of them was taken
+  double m_DragReach = 0.0;             ///< the farthest it has been from that press, in pixels
   bool m_DragShown = false;             ///< the press has moved and lasted enough to draw that path
   QTimer m_LassoTimer;                  ///< starts the lasso when the hold is long enough and the pointer rests
   quint64 m_LeftPressTime = 0;  ///< QInputEvent::timestamp() of the last left press, in ms

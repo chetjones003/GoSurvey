@@ -1506,8 +1506,8 @@ void DrawQtSheetHatches(QPainter& painter, AppCommandState& state, const PaperLa
   }
 }
 
-bool DrawQtPaperDimension(QPainter& painter, const AppCommandState& state, const CadAnnotation& annotation, const QColor& ink,
-                          const QPointF& paperOrigin, double pixelsPerInch) {
+bool DrawQtPaperDimension(QPainter& painter, const AppCommandState& state, const CadAnnotation& annotation,
+                          const EntityAttributes* attrs, const QColor& ink, const QPointF& paperOrigin, double pixelsPerInch) {
   if (!CadAnnotationIsDimension(annotation)) return false;
   const DimensionStyle& style = CadDimensionStyleForAnnotation(state, annotation);
   const auto colors = DimensionStyles::ColorsOf(annotation, style);
@@ -1516,20 +1516,25 @@ bool DrawQtPaperDimension(QPainter& painter, const AppCommandState& state, const
   CadDimWorldStrokes strokes;
   if (!CadDimBuildWorldStrokes(annotation, parameters, &strokes)) return true;
   const auto at = [&](double x, double y) { return paperOrigin + QPointF(x * pixelsPerInch, -y * pixelsPerInch); };
-  const auto pen = [&](const std::string& color, const char* weight) {
-    QPen own = AnnotationStylePen(color == "ByLayer" ? "" : color, StyleProperty(style.props, weight), nullptr, ink, false);
+  // A style's ByLayer keeps the dimension's ink; the dimension's own takes its layer's color whatever that ink is.
+  const CadLayerRow* layer = FindDrawingLayerRowCi(state, attrs == nullptr || attrs->layer.empty() ? "0" : attrs->layer);
+  const CadDimOverrides& set = annotation.dimOverrides;
+  const auto pen = [&](const std::string& color, const std::string& itsOwn, const char* weight) {
+    const bool ownLayer = itsOwn == "ByLayer" && layer != nullptr;
+    QPen own = AnnotationStylePen(ownLayer ? CadColorEffectiveStorage("ByLayer", layer->color) : color == "ByLayer" ? "" : color,
+                                  StyleProperty(style.props, weight), nullptr, ink, false);
     if (own.color().red() > 220 && own.color().green() > 220 && own.color().blue() > 220) own.setColor(QColor("#20252a"));
     return own;
   };
   painter.save();
   painter.setBrush(Qt::NoBrush);
   for (const CadDimWorldSeg& segment : strokes.segs) {
-    painter.setPen(segment.kind == CadDimWorldSeg::Kind::Extension ? pen(colors.extLine, "extLineWeight")
-                   : segment.kind == CadDimWorldSeg::Kind::Arrow   ? pen(colors.arrow, "dimLineWeight")
-                                                                   : pen(colors.dimLine, "dimLineWeight"));
+    painter.setPen(segment.kind == CadDimWorldSeg::Kind::Extension ? pen(colors.extLine, set.extLineColor, "extLineWeight")
+                   : segment.kind == CadDimWorldSeg::Kind::Arrow   ? pen(colors.arrow, set.dimLineColor, "dimLineWeight")
+                                                                   : pen(colors.dimLine, set.dimLineColor, "dimLineWeight"));
     painter.drawLine(at(segment.x0, segment.y0), at(segment.x1, segment.y1));
   }
-  const QPen arrowPen = pen(colors.arrow, "");
+  const QPen arrowPen = pen(colors.arrow, set.dimLineColor, "");
   painter.setPen(arrowPen);
   painter.setBrush(arrowPen.color());
   for (const auto& arrow : strokes.arrows)
@@ -1548,7 +1553,7 @@ bool DrawQtPaperDimension(QPainter& painter, const AppCommandState& state, const
     const TextStyle* textStyle = TextStyles::Find(state.drawing.textStyles, style.textFont);
     label.fontFamily = textStyle ? textStyle->fontFamily : style.textFont;
   }
-  painter.setPen(pen(colors.text, ""));
+  painter.setPen(pen(colors.text, set.textColor, ""));
   painter.setBrush(Qt::NoBrush);
   painter.translate(at(strokes.labelX, strokes.labelY));
   painter.rotate(-strokes.labelRotRad * 180.0 / 3.14159265358979323846);
