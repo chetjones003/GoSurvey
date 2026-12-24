@@ -46,6 +46,9 @@ internet connection the check is skipped. If an update exists, its offer appears
 after the main window opens, and *"What's New"* does not open automatically on that launch (you can
 still open it from the **Help** menu).
 
+*"What's New"* groups the changes by topic. Pick another version from the list on the left to read its
+notes, or **Feature overview** for a summary of what GoSurvey can do.
+
 Nothing downloads or installs on its own. When an update exists you choose **Update Now**,
 **Remind Me Later**, or **Skip This Version**. Choosing to update downloads the installer, verifies
 it against a SHA-256 published with the release, prompts you to save open drawings, then installs

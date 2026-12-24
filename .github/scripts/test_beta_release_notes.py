@@ -1,5 +1,6 @@
 import argparse
 import json
+import re
 import tempfile
 import unittest
 import urllib.error
@@ -15,14 +16,28 @@ class ValidateModelChangesTests(unittest.TestCase):
 
     def test_accepts_one_plain_text_result_for_each_source_index(self):
         result = notes.validate_model_changes(self.items, {"changes": [
-            {"source_index": 0, "user_facing": True,
+            {"source_index": 0, "user_facing": True, "area": "Survey and points", "title": "CSV export !.",
              "release_note": "Export survey points to a CSV file.",
              "whats_new": "Save survey points as CSV."}
         ]})
         self.assertEqual(result[0]["source_index"], 0)
+        self.assertEqual(result[0]["title"], "CSV export")
+
+    def test_rejects_an_unknown_area_and_a_missing_title(self):
+        record = {"source_index": 0, "user_facing": True, "area": "Survey and points", "title": "CSV export",
+                  "release_note": "Export points.", "whats_new": "Export points."}
+        with self.assertRaisesRegex(ValueError, "unknown area"):
+            notes.validate_model_changes(self.items, {"changes": [{**record, "area": "Misc"}]})
+        with self.assertRaisesRegex(ValueError, "too long"):
+            notes.validate_model_changes(self.items, {"changes": [{**record, "title": "x" * 81}]})
+        notes.validate_model_changes(self.items, {"changes": [{**record, "title": "x" * 80}]})
+        for title in ("", "."):
+            with self.subTest(title=title), self.assertRaisesRegex(ValueError, "missing a note"):
+                notes.validate_model_changes(self.items, {"changes": [{**record, "title": title}]})
 
     def test_rejects_missing_duplicate_and_unknown_source_indices(self):
-        record = {"source_index": 0, "user_facing": False, "release_note": "", "whats_new": ""}
+        record = {"source_index": 0, "user_facing": False, "area": "Interface and performance", "title": "",
+                  "release_note": "", "whats_new": ""}
         with self.assertRaisesRegex(ValueError, "exactly one"):
             notes.validate_model_changes(self.items, {"changes": []})
         with self.assertRaisesRegex(ValueError, "duplicated"):
@@ -33,13 +48,13 @@ class ValidateModelChangesTests(unittest.TestCase):
 
     def test_rejects_markup_links_and_newlines(self):
         for value in ("<img src=x>", "See https://example.com", "first\nsecond", "# Heading"):
-            record = {"source_index": 0, "user_facing": True,
+            record = {"source_index": 0, "user_facing": True, "area": "Survey and points", "title": "CSV export",
                       "release_note": value, "whats_new": "Short summary."}
             with self.subTest(value=value), self.assertRaises(ValueError):
                 notes.validate_model_changes(self.items, {"changes": [record]})
 
     def test_non_user_facing_record_must_not_include_notes(self):
-        record = {"source_index": 0, "user_facing": False,
+        record = {"source_index": 0, "user_facing": False, "area": "Survey and points", "title": "",
                   "release_note": "A note", "whats_new": ""}
         with self.assertRaisesRegex(ValueError, "must have empty"):
             notes.validate_model_changes(self.items, {"changes": [record]})
@@ -50,6 +65,7 @@ class RequestOpenAITests(unittest.TestCase):
     def test_uses_luna_responses_strict_schema_and_only_title_description(self, urlopen):
         items = [{"title": "Fix drawing save", "description": "Saving keeps the layer color."}]
         output = {"changes": [{"source_index": 0, "user_facing": True,
+                               "area": "Files, import and export", "title": "Layer colors",
                                "release_note": "Layer colors now persist when you save.",
                                "whats_new": "Layer colors persist on save."}]}
 
@@ -95,7 +111,7 @@ class FormattingTests(unittest.TestCase):
     def test_inserts_beta_summary_and_preserves_authored_markdown(self):
         authored = "# GoSurvey 0.7.8\n\nIntro.\n\n## Key Features\n\n- Keep me\n\n![Map](whats-new:maps.png)\n"
         items = [{"title": "Add export", "description": "Export points."}]
-        changes = [{"source_index": 0, "user_facing": True,
+        changes = [{"source_index": 0, "user_facing": True, "area": "Survey and points", "title": "CSV export",
                     "release_note": "Export survey points as CSV.",
                     "whats_new": "Save survey points as CSV."}]
         release_text, full_markdown = notes.format_outputs("0.7.9", authored, changes)
@@ -104,6 +120,18 @@ class FormattingTests(unittest.TestCase):
         self.assertIn("## Key Features\n\n- Keep me", full_markdown)
         self.assertIn("![Map](whats-new:maps.png)", full_markdown)
         self.assertEqual(full_markdown.count("## New in beta"), 1)
+
+    def test_groups_changes_by_area_with_bold_titles(self):
+        def change(area, title):
+            return {"user_facing": True, "area": area, "title": title,
+                    "release_note": f"Long {title}.", "whats_new": f"Short {title}."}
+        changes = [change("Interface and performance", "Icons"), change("Survey and points", "Tables"),
+                   change("Interface and performance", "Zoom")]
+        release_text, full_markdown = notes.format_outputs("0.7.9", "# GoSurvey\n\n## Key Features\n", changes)
+        self.assertEqual(release_text, "## 0.7.9\n\n### Survey and points\n\n- **Tables:** Long Tables.\n\n"
+                         "### Interface and performance\n\n- **Icons:** Long Icons.\n- **Zoom:** Long Zoom.\n")
+        self.assertIn("- **Zoom:** Short Zoom.\n\n---\n\n## Key Features", full_markdown)
+        self.assertNotIn("### 3D modeling", full_markdown)
 
     def test_empty_pr_range_has_deterministic_content(self):
         release_text, full_markdown = notes.format_outputs("0.7.9", "# GoSurvey\n\n## Key Features\n", [])
@@ -135,6 +163,13 @@ class FormattingTests(unittest.TestCase):
         page = Path(__file__).resolve().parents[2] / "resources" / "whats-new.md"
         _, full_markdown = notes.format_outputs("0.0.0", page.read_text(encoding="utf-8"), [])
         self.assertIn("## New in beta 0.0.0", full_markdown)
+
+    def test_generated_heading_is_one_the_whats_new_window_recognizes(self):
+        source = Path(__file__).resolve().parents[2] / "src" / "qt" / "ReleaseNotes.cpp"
+        pattern = re.search(r'versionHeading\(R"\((.*)\)"\);', source.read_text(encoding="utf-8")).group(1)
+        _, full_markdown = notes.format_outputs("0.8.3-dev.4", "# GoSurvey\n\n## Overview\n", [])
+        match = re.search(pattern, full_markdown, re.MULTILINE)
+        self.assertEqual(match.groups(), ("beta ", "0.8.3-dev.4"))
 
     def test_missing_insertion_point_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "insertion point"):

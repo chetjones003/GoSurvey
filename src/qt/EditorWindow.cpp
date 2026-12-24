@@ -1,4 +1,5 @@
 #include <GoSurvey/Qt/QtTheme.hpp>
+#include <GoSurvey/Qt/ReleaseNotes.hpp>
 #include "EditorWindow.hpp"
 #include "EditorViewFrameDialog.hpp"  // REQ-517.1
 #include "EditorSheetsDialog.hpp"  // REQ-518.1
@@ -1774,56 +1775,55 @@ void EditorWindow::ShowWhatsNew() {
   dialog->setObjectName("whatsNewDialog");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("What's New in GoSurvey");
-  dialog->resize(680, 500);
+  dialog->resize(760, 540);
   auto* layout = new QVBoxLayout(dialog);
   layout->setContentsMargins(14, 12, 14, 12);
   layout->setSpacing(8);
-  auto* heading = new QLabel("What's new in " + QString::fromUtf8(GOSURVEY_VERSION_FULL), dialog);
+  auto* heading = new QLabel(dialog);
   heading->setObjectName("whatsNewHeading");
   heading->setProperty("dialogTitle", true);
   layout->addWidget(heading);
+
+  std::vector<ReleaseNotesPage> pages;
+  if (QFile markdown(QtAsset("whats-new.md")); markdown.open(QIODevice::ReadOnly))
+    pages = SplitReleaseNotes(QString::fromUtf8(markdown.readAll()).remove('\r'));
+  const QString running = QString::fromUtf8(GOSURVEY_VERSION_FULL);
+  if (pages.empty())
+    pages.push_back({running, false,
+                     "What's New content could not be loaded from resources/whats-new.md for GoSurvey " + running +
+                         ". You can view the release notes online below."});
+
+  auto* content = new QHBoxLayout();
+  content->setSpacing(8);
+  auto* versions = new QListWidget(dialog);
+  versions->setObjectName("whatsNewVersions");
+  versions->setAccessibleName("Versions");
+  versions->setVisible(pages.size() > 1);
+  int runningRow = 0;
+  for (const auto& page : pages) {
+    if (page.version == running) runningRow = versions->count();
+    versions->addItem(page.version.isEmpty() ? QString("Feature overview") : page.beta ? page.version + " beta" : page.version);
+  }
+  versions->ensurePolished();
+  versions->setFixedWidth(std::max(136, versions->sizeHintForColumn(0) + 2 * versions->frameWidth() + 8));
+  content->addWidget(versions);
   auto* card = new QFrame(dialog);
   card->setProperty("card", true);
   auto* cardLayout = new QVBoxLayout(card);
-  cardLayout->setContentsMargins(6, 6, 6, 6);
-  auto* browser = new QTextBrowser(card);
-  // The card is the frame; the text keeps only a focus outline, for keyboard scrolling.
-  browser->setStyleSheet("QTextBrowser { background:transparent; border-color:transparent; }");
+  cardLayout->setContentsMargins(10, 8, 6, 8);
+  auto* browser = new ReleaseNotesBrowser(card);
   browser->setObjectName("whatsNewReleaseNotes");
-  browser->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  QFile markdown(QtAsset("whats-new.md"));
-  QString notes;
-  QStringList imageNames;
-  if (markdown.open(QIODevice::ReadOnly)) {
-    notes = QString::fromUtf8(markdown.readAll());
-    // The dialog's title already names the product and this version.
-    notes.remove(QRegularExpression(R"(^\s*# [^\n]*\n)"));
-    notes.remove(QRegularExpression(R"(^\s*## New in )" + QRegularExpression::escape(GOSURVEY_VERSION_FULL) + R"(\s*\n)"));
-    // QTextBrowser has no handler for the Markdown's custom `whats-new:` image URLs.
-    const QRegularExpression imageUrl(R"(whats-new:([A-Za-z0-9_.-]+))");
-    auto match = imageUrl.globalMatch(notes);
-    while (match.hasNext()) {
-      const auto found = match.next();
-      const QString name = found.captured(1);
-      if (!imageNames.contains(name)) imageNames.push_back(name);
-    }
-  }
-  if (notes.trimmed().isEmpty())
-    notes = "What's New content could not be loaded from resources/whats-new.md for GoSurvey " +
-            QString::fromUtf8(GOSURVEY_VERSION_FULL) + ". You can view the release notes online below.";
-  browser->setMarkdown(notes);
-  // setMarkdown clears document resources, so install bundled images afterward. Scaling wide
-  // screenshots keeps them inside the release-notes pane.
-  for (const auto& name : imageNames) {
-    QImage image(QtAsset("whats-new/" + name));
-    if (image.isNull()) continue;
-    if (image.width() > 460) image = image.scaledToWidth(460, Qt::SmoothTransformation);
-    browser->document()->addResource(QTextDocument::ImageResource, QUrl("whats-new:" + name), image);
-  }
-  browser->document()->markContentsDirty(0, browser->document()->characterCount());
-  browser->setOpenExternalLinks(true);
+  browser->setAccessibleName("Release notes");
   cardLayout->addWidget(browser);
-  layout->addWidget(card, 1);
+  content->addWidget(card, 1);
+  layout->addLayout(content, 1);
+  connect(versions, &QListWidget::currentRowChanged, dialog, [heading, browser, pages = std::move(pages)](int row) {
+    if (row < 0) return;
+    const auto& page = pages[static_cast<size_t>(row)];
+    heading->setText(page.version.isEmpty() ? QString("What GoSurvey can do") : "What's new in " + page.version);
+    browser->SetNotes(page.markdown);
+  });
+  versions->setCurrentRow(runningRow);
   auto* releases = new QLabel(
       "<a href=\"https://github.com/chetjones003/GoSurvey/releases\">View all GoSurvey releases</a>", dialog);
   releases->setObjectName("whatsNewReleasesLink");
@@ -1855,6 +1855,31 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   }
   if (const QString capture = qEnvironmentVariable("GOSURVEY_CAPTURE_START_PNG"); !capture.isEmpty())
     grab().save(capture);
+  const auto betaPages = SplitReleaseNotes(
+      "# GoSurvey\n\n## New in beta 9.8.7\n\n- A\n\n---\n\n## New in 9.8.6\n\n- B\n\n## Overview\n\n- C\n");
+  if (betaPages.size() != 3 || betaPages[0].version != "9.8.7" || !betaPages[0].beta || betaPages[0].markdown.trimmed() != "- A" ||
+      betaPages[1].version != "9.8.6" || betaPages[1].beta || !betaPages[2].version.isEmpty() || !SplitReleaseNotes("").empty()) {
+    error = "Release notes were not split into one page per version";
+    return false;
+  }
+  ShowWhatsNew();
+  auto* whatsNew = findChild<QDialog*>("whatsNewDialog");
+  auto* whatsNewVersions = whatsNew ? whatsNew->findChild<QListWidget*>("whatsNewVersions") : nullptr;
+  auto* whatsNewNotes = whatsNew ? whatsNew->findChild<QTextBrowser*>("whatsNewReleaseNotes") : nullptr;
+  if (!whatsNewVersions || !whatsNewNotes || whatsNewVersions->count() < 2) {
+    error = "What's New did not list the versions in whats-new.md";
+    return false;
+  }
+  if (const QString capture = qEnvironmentVariable("GOSURVEY_CAPTURE_WHATS_NEW_PNG"); !capture.isEmpty())
+    whatsNew->grab().save(capture);
+  for (int row = 0; row < whatsNewVersions->count(); ++row) {
+    whatsNewVersions->setCurrentRow(row);
+    if (whatsNewNotes->toPlainText().trimmed().isEmpty()) {
+      error = "What's New has an empty page for " + whatsNewVersions->item(row)->text();
+      return false;
+    }
+  }
+  delete whatsNew;  // Not closed: closing saves the user's "Don't show this again" choice.
   auto* cardsButton = findChild<QToolButton*>("recentGridMode");
   auto* listButton = findChild<QToolButton*>("recentListMode");
   if (!cardsButton || !listButton || !cardsButton->isChecked()) {

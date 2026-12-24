@@ -9,6 +9,10 @@ update. Write them for surveyors, not for developers.
   and task numbers, file and function names, compiler behaviour.
 - One line per change. If a change needs a paragraph to explain, it probably needs a shorter one.
 - Keep the newest version at the top.
+- Group the changes under `### ` topic headings, using the topics in `AREAS` in
+  `.github/scripts/beta_release_notes.py`, and start each line with a short bold name for what
+  changed: `- **Point tables:** Civil 3D point tables now import as editable tables.` Use the same
+  form in `resources/whats-new.md`.
 
 The heading must be the plain three-part version (`## 0.5.0`). Every beta in that cycle shows the
 same section, because a beta is a preview of that release. A version with no section here shows a
@@ -21,13 +25,21 @@ time. Current GoSurvey drawings use DWG.
 
 ## 0.8.84
 
-- Typed Z coordinates now use the absolute elevation in level frames and the UCS Z in tilted frames, and solid and pipe commands correctly place points in a tilted UCS.
-- ORTHO now follows the screen-aware UCS axes in orbited views, and drafting guides no longer obscure the line from its start point to the cursor.
-- Center object snaps can now find circular and elliptical solid rims, including through the Shift+right-click Center override.
-- REVOLVE can create hollow solids from straight-edged profiles, and SUBTRACT supports coaxial stepped bores and socket cuts in cylindrical, stepped, or tapered flanges.
-- In 2D Wireframe, picks now favor the object nearest the cursor; during SUBTRACT, picking skips the source solids so you can select cutters or start a selection window.
-- Tab-locked dynamic input now remains available through viewport refreshes while the shortcut menu is opening or being dismissed.
-- The Start workspace and Settings have been refreshed with drawing cards, previews, project actions, more preferences, and a model background color setting; the window chrome and crosshair have also been refined.
+### Drafting and editing
+
+- **ORTHO:** ORTHO now follows the screen-aware UCS axes in orbited views, and drafting guides no longer obscure the line from its start point to the cursor.
+- **Dynamic input:** Tab-locked dynamic input now remains available through viewport refreshes while the shortcut menu is opening or being dismissed.
+
+### 3D modeling
+
+- **Solid placement:** Typed Z coordinates now use the absolute elevation in level frames and the UCS Z in tilted frames, and solid and pipe commands correctly place points in a tilted UCS.
+- **Hollow solids:** REVOLVE can create hollow solids from straight-edged profiles, and SUBTRACT supports coaxial stepped bores and socket cuts in cylindrical, stepped, or tapered flanges.
+- **Solid picking:** In 2D Wireframe, picks now favor the object nearest the cursor; during SUBTRACT, picking skips the source solids so you can select cutters or start a selection window.
+- **Center snaps:** Center object snaps can now find circular and elliptical solid rims, including through the Shift+right-click Center override.
+
+### Interface and performance
+
+- **Refreshed look:** The Start workspace and Settings have been refreshed with drawing cards, previews, project actions, more preferences, and a model background color setting; the window chrome and crosshair have also been refined.
 
 ## 0.8.66
 
