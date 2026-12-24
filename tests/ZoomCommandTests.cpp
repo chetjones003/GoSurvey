@@ -194,6 +194,25 @@ TEST_CASE("ZOOM All includes outliers and source limits; Window, Center, Scale, 
   CHECK(st.viewportPanX == Catch::Approx(100.0).margin(1e-3));
   CHECK(st.viewportPanY == Catch::Approx(50.0).margin(1e-3));
   const float winZoom = st.viewportZoom;
+  CHECK(100.0 / winZoom * 800.0 / 600.0 == Catch::Approx(200.0).epsilon(1e-5));  // exactly as wide as the window
+
+  // A small window is not widened, and one drawn in a turned view is measured along the screen.
+  SubmitLine(st, "ZOOM W 10,10 10.02,10.03", log);
+  ProcessPendingViewportZoom(st, nullptr, nullptr, nullptr, 800, 600, 800.f / 600.f, log);
+  CHECK(100.0 / st.viewportZoom == Catch::Approx(0.03).epsilon(1e-4));
+  st.viewportAzimuthDeg = 90.f;
+  SubmitLine(st, "ZOOM W 0,0 30,200", log);
+  ProcessPendingViewportZoom(st, nullptr, nullptr, nullptr, 800, 600, 800.f / 600.f, log);
+  CHECK(100.0 / st.viewportZoom == Catch::Approx(150.0).epsilon(1e-5));  // its 200 lies across the screen
+  st.viewportAzimuthDeg = 0.f;
+
+  // The same spot twice marks no window.
+  const float zoomBeforeEmpty = st.viewportZoom;
+  SubmitLine(st, "ZOOM W 5,5 5,5", log);
+  ProcessPendingViewportZoom(st, nullptr, nullptr, nullptr, 800, 600, 800.f / 600.f, log);
+  CHECK(st.viewportZoom == zoomBeforeEmpty);
+  SubmitLine(st, "ZOOM W 0,0 200,100", log);
+  ProcessPendingViewportZoom(st, nullptr, nullptr, nullptr, 800, 600, 800.f / 600.f, log);
 
   // ZOOM direct scale factor (2X, 0.5X, 1/2X) and invalid factor rejection.
   SubmitLine(st, "Z 2X", log);
@@ -343,6 +362,7 @@ TEST_CASE("ZOOM in floating paper-space viewport supports XP, Extents, All, Wind
   ProcessPendingViewportZoom(st, nullptr, nullptr, nullptr, 0, 0, 1.f, log);
   CHECK(st.drawing.paperLayouts[0].viewports[0].modelCenterX == Catch::Approx(20.0).margin(1e-2));
   CHECK(st.drawing.paperLayouts[0].viewports[0].modelCenterY == Catch::Approx(10.0).margin(1e-2));
+  CHECK(st.drawing.paperLayouts[0].viewports[0].scaleModelPerPaperIn == Catch::Approx(5.0).epsilon(1e-5));
 
   // ZOOM P steps back to extents, then back to 1/50XP state (500,500, scale 50).
   SubmitLine(st, "Z P", log);

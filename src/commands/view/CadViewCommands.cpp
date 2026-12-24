@@ -1274,10 +1274,8 @@ bool TrySplitTwoTokens(const std::string& s, std::string* first, std::string* se
 
 void QueueZoomWindowRect(AppCommandState& st, double x0, double y0, double x1, double y1) {
   ClearPendingViewportZoom(st);
-  st.pendingZoomMnX = std::min(x0, x1);
-  st.pendingZoomMxX = std::max(x0, x1);
-  st.pendingZoomMnY = std::min(y0, y1);
-  st.pendingZoomMxY = std::max(y0, y1);
+  st.pendingZoomCorner = {x0, y0, 0.0};
+  st.pendingZoomOpposite = {x1, y1, 0.0};
   st.selBoxWaitingSecond = false;
   st.pendingZoomWindow = true;
 }
@@ -1330,6 +1328,74 @@ bool ApplyFrameRect2dToCamera(AppCommandState& st, double mnX, double mxX, doubl
     *panY = st.viewportPanY;
   if (zoom)
     *zoom = st.viewportZoom;
+  return true;
+}
+
+/// ZOOM Window: the rectangle the user drew becomes the view. It was drawn square to the screen, so it is
+/// measured along the camera's own axes, which holds in a rotated or orbited view as well as in plan.
+struct ZoomWindowFrame {
+  ray3d::Vec3 center;
+  ray3d::Vec3 back;  ///< from the target toward the eye
+  double halfU = 0.0, halfV = 0.0;
+  /// False for two clicks on the same spot, which mark no rectangle.
+  [[nodiscard]] bool drawn() const { return std::max(halfU, halfV) > 0.5 * zoomframing::kWindowFit.minSpan; }
+};
+
+ZoomWindowFrame ZoomWindowInView(const AppCommandState& st, const Camera& cam) {
+  float rot[16];
+  cam.ViewRotation(rot);
+  const ray3d::Vec3 across = ray3d::Sub(st.pendingZoomOpposite, st.pendingZoomCorner);
+  ZoomWindowFrame f;
+  f.center = ray3d::Add(st.pendingZoomCorner, ray3d::Scale(across, 0.5));
+  f.back = {rot[2], rot[6], rot[10]};
+  f.halfU = 0.5 * std::fabs(ray3d::Dot(across, {rot[0], rot[4], rot[8]}));
+  f.halfV = 0.5 * std::fabs(ray3d::Dot(across, {rot[1], rot[5], rot[9]}));
+  return f;
+}
+
+bool ApplyZoomWindowToCamera(AppCommandState& st, float viewportAspect, double* panX, double* panY, float* zoom) {
+  const ZoomWindowFrame f = ZoomWindowInView(st, CadViewCamera(st));
+  double u = 0.0, v = 0.0;
+  float nextZoom = st.viewportZoom;
+  if (!std::isfinite(f.center.x) || !std::isfinite(f.center.y) || !std::isfinite(f.center.z) || !f.drawn() ||
+      !zoomframing::FrameWorldRect(-f.halfU, f.halfU, -f.halfV, f.halfV, viewportAspect, &u, &v, &nextZoom,
+                                   zoomframing::kWindowFit))
+    return false;
+  PushViewHistory(st);
+  st.viewportPanX = f.center.x;
+  st.viewportPanY = f.center.y;
+  if (!CadViewIsPlan(st))
+    st.viewportPanZ = f.center.z;
+  st.viewportZoom = nextZoom;
+  BumpCadGpuCache(st);
+  if (panX)
+    *panX = st.viewportPanX;
+  if (panY)
+    *panY = st.viewportPanY;
+  if (zoom)
+    *zoom = st.viewportZoom;
+  return true;
+}
+
+bool ApplyZoomWindowToFloatingViewport(AppCommandState& st, Viewport& vp) {
+  Camera cam;
+  cam.azimuthDeg = st.viewportAzimuthDeg;
+  cam.elevationDeg = st.viewportElevationDeg;
+  cam.rollDeg = st.viewportRollDeg;
+  const ZoomWindowFrame f = ZoomWindowInView(st, cam);
+  ray3d::Vec3 center = f.center;
+  if (std::fabs(f.back.z) > 1e-4)  // a viewport looks at elevation 0: slide there along the line of sight
+    center = ray3d::Sub(center, ray3d::Scale(f.back, center.z / f.back.z));
+  double u = 0.0, v = 0.0, scale = vp.scaleModelPerPaperIn;
+  if (!std::isfinite(center.x) || !std::isfinite(center.y) || !f.drawn() ||
+      !zoomframing::FrameWorldRectInViewport(-f.halfU, f.halfU, -f.halfV, f.halfV, vp.paperWIn, vp.paperHIn, &u, &v,
+                                             &scale, zoomframing::kWindowFit))
+    return false;
+  PushViewHistory(st);
+  vp.modelCenterX = center.x + st.drawing.worldDocumentOriginX;
+  vp.modelCenterY = center.y + st.drawing.worldDocumentOriginY;
+  vp.scaleModelPerPaperIn = scale;
+  BumpCadGpuCache(st);
   return true;
 }
 
@@ -2078,16 +2144,13 @@ void ProcessPendingViewportZoom(AppCommandState& st, double* panX, double* panY,
         mnY = bmn.y;
         mxY = bmx.y;
       }
-    } else if (doWindow) {
-      mnX = st.pendingZoomMnX;
-      mxX = st.pendingZoomMxX;
-      mnY = st.pendingZoomMnY;
-      mxY = st.pendingZoomMxY;
     }
-    const bool framed = frame3d ? ApplyFrameBox3dToFloatingViewport(st, *vp, bmn, bmx)
+    const bool framed = doWindow  ? ApplyZoomWindowToFloatingViewport(st, *vp)
+                        : frame3d ? ApplyFrameBox3dToFloatingViewport(st, *vp, bmn, bmx)
                                 : ApplyFrameRectToFloatingViewport(st, *vp, mnX, mxX, mnY, mxY);
     if (!framed) {
-      log.push_back(std::string(verb) + " — the drawing extents are not a finite rectangle; view unchanged.");
+      log.push_back(std::string(verb) + (doWindow ? " — those corners do not make a rectangle; view unchanged."
+                                                  : " — the drawing extents are not a finite rectangle; view unchanged."));
       return;
     }
     if (doExtents) {
@@ -2260,9 +2323,8 @@ void ProcessPendingViewportZoom(AppCommandState& st, double* panX, double* panY,
 
   if (st.pendingZoomWindow) {
     st.pendingZoomWindow = false;
-    if (!ApplyFrameRect2dToCamera(st, st.pendingZoomMnX, st.pendingZoomMxX, st.pendingZoomMnY,
-                                  st.pendingZoomMxY, viewportAspect, panX, panY, zoom)) {
-      log.push_back("ZOOM WINDOW — that window is not a finite rectangle; view unchanged.");
+    if (!ApplyZoomWindowToCamera(st, viewportAspect, panX, panY, zoom)) {
+      log.push_back("ZOOM WINDOW — those corners do not make a rectangle; view unchanged.");
       return;
     }
     log.push_back("Zoom window applied.");

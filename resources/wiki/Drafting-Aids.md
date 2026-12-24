@@ -12,9 +12,8 @@ Constrains picks and rubber-band previews to **horizontal or vertical** from the
 Which of the two you get follows the cursor: move mostly sideways and you get horizontal, mostly up
 or down and you get vertical.
 
-A dashed green guide shows the direction Ortho has locked. It runs out to the edge of the view from
-both ends of the line you are drawing, but not over the line itself, so you can still see where the
-line ends.
+A faint line shows the direction Ortho has locked. It runs across the whole view, underneath the
+drawing, so it never hides the line you are drawing.
 
 In an orbited 3D view, Ortho picks the UCS axis that is closest **on screen** to the cursor.
 Under the World UCS, the line stays at the same height as its first point. Under a tilted UCS, it

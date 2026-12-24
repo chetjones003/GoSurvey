@@ -1632,6 +1632,7 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   angular.dimExt1X = 20.f; angular.dimExt1Y = 10.f;   // 0 rad from vertex
   angular.dimExt2X = 10.f; angular.dimExt2Y = 20.f;   // pi/2 rad from vertex
   angular.dimSignedOffset = 12.f;                     // arc radius
+  angular.dimOverrides = {"#FF0000", "#00FFFF", "ByLayer", 1, 4};  // its own colors and whole seconds
   st.drawing.cadAnnotations.push_back(angular);
   st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
   angular.dimAngReflex = true;  // the same arms the long way round, 270 degrees (issue #1908)
@@ -1656,6 +1657,15 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
     if (l.find("REQ-366") != std::string::npos && l.find("export") != std::string::npos)
       loggedDims = true;
   CHECK(loggedDims);
+
+  {  // GoSurvey's own data keeps the angular dimensions' overrides too
+    AppCommandState own;
+    std::vector<std::string> ownLog;
+    REQUIRE(ImportDwgFile(own, p.c_str(), ownLog));
+    REQUIRE(own.drawing.cadAnnotations.size() == 6);
+    CHECK(own.drawing.cadAnnotations[4].dimOverrides.dimLineColor == "#00FFFF");
+    CHECK(own.drawing.cadAnnotations[4].dimOverrides.angularPrecision == 4);
+  }
 
   // Strip the GoSurvey JSON trailer (ADR-044) so the import below is FORCED through the real DWG
   // DIMENSION entities this test exists to verify, not GoSurvey's own lossless trailer shortcut
@@ -1710,6 +1720,8 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   const CadAnnotation* ba = findKind(CadAnnotation::Kind::DimAligned, false);
   REQUIRE(ba != nullptr);
   CHECK(ba->dimensionStyleName == "GSDIM");
+  CHECK(ba->dimOverrides.textColor.empty());
+  CHECK(ba->dimOverrides.angularUnit == -1);
   CHECK(ba->dimExt1X + in.drawing.worldDocumentOriginX == Catch::Approx(0.0).margin(0.02));
   CHECK(ba->dimExt1Y + in.drawing.worldDocumentOriginY == Catch::Approx(0.0).margin(0.02));
   CHECK(ba->dimExt2X + in.drawing.worldDocumentOriginX == Catch::Approx(30.0).margin(0.02));
@@ -1745,7 +1757,12 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
     if (a.kind != CadAnnotation::Kind::DimAngular)
       continue;
     (a.dimAngReflex ? outside : between)++;
-    CHECK(a.text.rfind(a.dimAngReflex ? "270" : "90", 0) == 0);
+    CHECK(a.text == (a.dimAngReflex ? "270\xC2\xB0" "00'00\"" : "90\xC2\xB0" "00'00\""));
+    CHECK(a.dimOverrides.textColor == "#FF0000");
+    CHECK(a.dimOverrides.dimLineColor == "#00FFFF");
+    CHECK(a.dimOverrides.extLineColor == "ByLayer");
+    CHECK(a.dimOverrides.angularUnit == 1);
+    CHECK(a.dimOverrides.angularPrecision == 4);
   }
   CHECK(between == 1);
   CHECK(outside == 1);

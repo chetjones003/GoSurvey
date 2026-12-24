@@ -111,12 +111,15 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
                         bool fenceLeftToRightWindowMode, bool includeSurvey,
                         std::vector<std::string>& log) {
   if (PaperLayout* paper = ActivePaperGeometryTarget(st)) {
-    const double mnX = std::min(st.selBoxAnchorX, wx);
-    const double mxX = std::max(st.selBoxAnchorX, wx);
-    const double mnY = std::min(st.selBoxAnchorY, wy);
-    const double mxY = std::max(st.selBoxAnchorY, wy);
+    SelectRegion region = SelectRegion::Rect(st.selBoxAnchorX, st.selBoxAnchorY, wx, wy);
+    if (st.selBoxLasso.size() >= 3) {
+      std::vector<SelectRegion::Pt> outline;
+      for (const ray3d::Vec3& p : st.selBoxLasso)
+        outline.push_back({p.x, p.y});
+      region = SelectRegion::Lasso(std::move(outline));
+    }
     std::vector<PaperEntityRef> hits;
-    SelectPaperEntitiesInBox(*paper, mnX, mnY, mxX, mxY, fenceLeftToRightWindowMode, hits,
+    SelectPaperEntitiesInBox(*paper, region, fenceLeftToRightWindowMode, hits,
                              &st.drawing.blockDefs);
     hits.erase(std::remove_if(hits.begin(), hits.end(),
                               [&](const PaperEntityRef& hit) { return !PaperEntityLayerShown(st, *paper, hit); }),
@@ -142,10 +145,10 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
       }
     }
     st.paperSelBoxLastValid = true;
-    st.paperSelBoxLastMnXIn = mnX;
-    st.paperSelBoxLastMxXIn = mxX;
-    st.paperSelBoxLastMnYIn = mnY;
-    st.paperSelBoxLastMxYIn = mxY;
+    st.paperSelBoxLastMnXIn = region.mnX;
+    st.paperSelBoxLastMxXIn = region.mxX;
+    st.paperSelBoxLastMnYIn = region.mnY;
+    st.paperSelBoxLastMxYIn = region.mxY;
     st.selBoxWaitingSecond = false;
     log.push_back(std::string(fenceLeftToRightWindowMode ? "Window" : "Fence") + " — CAD " +
                   std::to_string(hits.size()) + ", survey 0 (" +
@@ -158,7 +161,7 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
   ComputeSelectionFromRect(st, st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ,
                            static_cast<double>(wx), wy, st.uiCursorWorldZ,
                            windowSelectionSubtract, fenceLeftToRightWindowMode, includeSurvey,
-                           boxSelCam, st.uiViewportWidthPx, st.uiViewportHeightPx);
+                           boxSelCam, st.uiViewportWidthPx, st.uiViewportHeightPx, &st.selBoxLasso);
   st.selBoxWaitingSecond = false;
   st.subObjectSelection.clear();
   log.push_back("Fence — CAD " + std::to_string(st.selection.size()) + ", survey " +

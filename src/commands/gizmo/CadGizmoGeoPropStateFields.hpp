@@ -135,11 +135,14 @@
   /// window vs crossing mode.
   double selBoxAnchorScreenX = 0.0;
   double selBoxAnchorScreenY = 0.0;
+  /// The outline of a lasso being dragged, as places in the drawing starting at the first corner. Empty while the
+  /// box is a rectangle.
+  std::vector<ray3d::Vec3> selBoxLasso;
   /// REQ-370: what releasing the box now would select (live preview). Filled by
   /// `UpdateSelectionBoxPreview`; `selBoxPreviewKey` is the input set it was computed from, so an
   /// idle cursor costs one comparison per frame instead of a whole-drawing hit test.
   std::vector<SelectedEntity> selBoxPreview;
-  std::array<double, 11> selBoxPreviewKey{};
+  std::array<double, 12> selBoxPreviewKey{};
   bool selBoxPreviewKeyValid = false;
 
   /// MTEXT box corner grips (viewport): two-click edit — fixed diagonal corner while resizing box.

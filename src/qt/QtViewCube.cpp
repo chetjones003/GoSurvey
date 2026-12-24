@@ -9,9 +9,8 @@
 #include <QRadialGradient>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <cstring>
+#include <iterator>
 
 namespace {
 
@@ -165,97 +164,66 @@ FaceVisual VisualForFace(int face) {
   }
 }
 
-QPointF ProjectUnitAxis(const viewcube::Scene& s, double nx, double ny, double nz, double radius, double* outDepth) {
-  const double az = s.cameraAzimuthDeg * kDeg;
-  const double el = s.cameraElevationDeg * kDeg;
-  const double rx = std::cos(az), ry = -std::sin(az), rz = 0.0;
-  const double fx = -std::sin(az) * std::cos(el), fy = -std::cos(az) * std::cos(el), fz = std::sin(el);
-  const double ux = std::sin(az) * std::sin(el), uy = std::cos(az) * std::sin(el), uz = std::cos(el);
-  const double sx = nx * rx + ny * ry + nz * rz;
-  const double sy = nx * ux + ny * uy + nz * uz;
-  const double sz = nx * fx + ny * fy + nz * fz;  // positive = closer to eye
-  if (outDepth) *outDepth = sz;
-  return QPointF(s.center.x + sx * radius, s.center.y - sy * radius);
+QColor WithAlpha(QColor color, double alpha) {
+  color.setAlphaF(static_cast<float>(std::clamp(alpha, 0.0, 1.0)));
+  return color;
 }
 
-void DrawGreatCircle(QPainter& painter, const viewcube::Scene& s, double radius, int planeAxis, const QColor& color) {
-  constexpr int kSteps = 48;
-  QPainterPath path;
-  for (int i = 0; i <= kSteps; ++i) {
-    const double t = (2.0 * kPi * i) / kSteps;
-    const double c = std::cos(t), sn = std::sin(t);
-    double x = 0.0, y = 0.0, z = 0.0;
-    if (planeAxis == 0) { y = c; z = sn; }
-    else if (planeAxis == 1) { x = c; z = sn; }
-    else { x = c; y = sn; }
-    const QPointF pt = ProjectUnitAxis(s, x, y, z, radius, nullptr);
-    if (i == 0) path.moveTo(pt);
-    else path.lineTo(pt);
-  }
+QColor Mix(const QColor& a, const QColor& b, double t) {
+  const auto part = [t](int x, int y) { return static_cast<int>(std::lround(x + (y - x) * t)); };
+  return {part(a.red(), b.red()), part(a.green(), b.green()), part(a.blue(), b.blue())};
+}
+
+// A great circle through the poles and two opposite level nodes; its near half is drawn stronger than its far half.
+void DrawMeridian(QPainter& painter, const QPointF& center, const viewcube::AxisNode& level,
+                  const viewcube::AxisNode& pole) {
+  constexpr int kSteps = 72;
+  const QPointF a = ToQt(level.at) - center, b = ToQt(pole.at) - center;
   painter.setBrush(Qt::NoBrush);
-  painter.setPen(QPen(color, 0.9));
-  painter.drawPath(path);
-}
-
-void DrawHorizonTicks(QPainter& painter, const QPolygonF& ring, const QPointF& center, bool belowHorizon) {
-  const int n = static_cast<int>(ring.size());
-  if (n < 12) return;
-  constexpr int kTicks = 36;
-  for (int i = 0; i < kTicks; ++i) {
-    const int idx = (i * n) / kTicks;
-    const QPointF p = ring[idx];
-    const QPointF dir = p - center;
-    const double len = std::hypot(dir.x(), dir.y());
-    if (len < 10.0) continue;
-    const bool cardinal = (i % 9) == 0;
-    const bool major = (i % 3) == 0;
-    const double tickLen = cardinal ? 5.0 : major ? 3.2 : 1.8;
-    const QPointF inner = p - dir * (tickLen / len);
-    const QColor col = belowHorizon
-        ? (cardinal ? QColor(214, 134, 108, 175) : QColor(166, 104, 86, 100))
-        : (cardinal ? QColor(146, 150, 160, 170) : QColor(103, 107, 116, 95));
-    painter.setPen(QPen(col, cardinal ? 1.2 : 0.85));
-    painter.drawLine(inner, p);
+  QPointF from = center + a;
+  for (int i = 1; i <= kSteps; ++i) {
+    const double t = 2.0 * kPi * i / kSteps, c = std::cos(t), s = std::sin(t);
+    const QPointF to = center + a * c + b * s;
+    const double depth = level.depth * c + pole.depth * s;
+    painter.setPen(QPen(QColor(126, 131, 142, static_cast<int>(std::lround(38.0 + 30.0 * depth))), 0.9,
+                        Qt::SolidLine, Qt::FlatCap));
+    painter.drawLine(from, to);
+    from = to;
   }
 }
 
-void DrawNorthPointer(QPainter& painter, const viewcube::Scene& scene, const QColor& accent) {
-  for (const auto& label : scene.compass) {
-    if (!label.shown || std::strcmp(label.text, "N") != 0) continue;
-    const QPointF at = ToQt(label.at);
-    const QPointF c = ToQt(scene.center);
-    const QPointF dir = at - c;
-    const double len = std::hypot(dir.x(), dir.y());
-    if (len <= 4.0) continue;
-    const QPointF u = dir / len;
-    const QPointF perp(-u.y(), u.x());
-    const QPointF tip = at + u * 8.5;
-    const QPointF base = at + u * 2.5;
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(accent);
-    painter.drawPolygon(QPolygonF({tip, base + perp * 3.4, base - perp * 3.4}));
-    break;
-  }
-}
-
-// Translucent ground plane disc: cool solid slate-teal when viewed from above,
-// warm dashed subterranean underside tint when viewed from below horizontal.
-void DrawGroundPlaneDisc(QPainter& painter, const QPolygonF& ring, const QPointF& center, bool belowHorizon) {
-  if (ring.size() < 8) return;
-  QPolygonF innerDisc;
-  innerDisc.reserve(ring.size());
-  for (const QPointF& p : ring) innerDisc << (center + (p - center) * 0.96);
-
+// The level plane through the hub: a glass disc, its rim with degree ticks, and the north mark. The plane holds the
+// hub, so a point part way along a spoke is that part of the spoke on screen too.
+void DrawHorizon(QPainter& painter, const viewcube::Scene& scene, const QPointF& center, bool belowHorizon,
+                 const QColor& accent) {
+  constexpr int kSegments = viewcube::Scene::kRingSegments;
+  QPolygonF ring;
+  for (const auto& p : scene.ring) ring << ToQt(p);
   painter.setPen(Qt::NoPen);
-  painter.setBrush(belowHorizon ? QColor(88, 46, 36, 105) : QColor(48, 51, 60, 115));
-  painter.drawPolygon(innerDisc);
-
-  QPen rimPen(belowHorizon ? QColor(214, 126, 98, 195) : QColor(106, 110, 119, 185), belowHorizon ? 1.25 : 1.15);
-  if (belowHorizon) rimPen.setStyle(Qt::DashLine);
-  painter.setPen(rimPen);
+  painter.setBrush(belowHorizon ? QColor(88, 46, 36, 95) : QColor(58, 62, 73, 105));
+  painter.drawPolygon(ring);
+  painter.setPen(QPen(belowHorizon ? QColor(214, 126, 98, 190) : QColor(118, 123, 134, 190), 1.15));
   painter.setBrush(Qt::NoBrush);
   painter.drawPolygon(ring);
-  DrawHorizonTicks(painter, ring, center, belowHorizon);
+
+  // Edge-on the ticks crowd into a smear, so they go as the ring closes.
+  const double open = std::clamp((std::fabs(std::sin(scene.cameraElevationDeg * kDeg)) - 0.08) / 0.25, 0.0, 1.0);
+  if (open > 0.0)
+    for (int i = 0; i < kSegments; i += 2) {
+      const bool cardinal = i % (kSegments / 4) == 0, major = i % 6 == 0;
+      const double part = cardinal ? 0.11 : major ? 0.075 : 0.045;
+      const QColor col = belowHorizon ? QColor(214, 134, 108) : QColor(150, 155, 166);
+      painter.setPen(QPen(WithAlpha(col, (cardinal ? 0.75 : major ? 0.5 : 0.32) * open), cardinal ? 1.2 : 0.85,
+                          Qt::SolidLine, Qt::FlatCap));
+      painter.drawLine(center + (ring[i] - center) * (1.0 - part), ring[i]);
+    }
+
+  // North: a mark lying in the plane with its point on the rim. ring[0] is north, ring[18] east.
+  const QPointF north = ring[0] - center, east = ring[kSegments / 4] - center;
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(accent);
+  painter.drawPolygon(QPolygonF({center + north * 1.0, center + north * 0.85 + east * 0.085,
+                                 center + north * 0.85 - east * 0.085}));
 }
 
 }  // namespace
@@ -265,7 +233,6 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   const QtAccent& accent = QtAccentFor(true);
   const QColor amber(accent.strong);  // #f29b44
   const QPointF center = ToQt(scene.center);
-  const double gimbalR = static_cast<double>(scene.gimbalRadius);
   const bool belowHorizon = scene.cameraElevationDeg < 0.0f;
 
   painter.save();
@@ -286,75 +253,66 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   painter.setBrush(Qt::NoBrush);
   painter.drawEllipse(center, bezelR, bezelR);
 
-  QPolygonF ring;
-  for (const auto& p : scene.ring) ring << ToQt(p);
-
   // 2. Subtle vertical meridian rings.
-  DrawGreatCircle(painter, scene, gimbalR, 0, QColor(106, 110, 120, 38));
-  DrawGreatCircle(painter, scene, gimbalR, 1, QColor(106, 110, 120, 38));
+  const auto nodeOf = [&](int face) -> const viewcube::AxisNode& {
+    return *std::find_if(std::begin(scene.nodes), std::end(scene.nodes),
+                         [face](const viewcube::AxisNode& n) { return n.face == face; });
+  };
+  DrawMeridian(painter, center, nodeOf(3), nodeOf(0));
+  DrawMeridian(painter, center, nodeOf(5), nodeOf(0));
 
-  // 3. Paint the 6 orbital nodes from scene.nodes (exact same coordinates as viewcube::HitTest).
-  auto drawNode = [&](const viewcube::AxisNode& node, bool behindGround) {
+  // 3. Paint the 6 orbital nodes from scene.nodes (exact same coordinates as viewcube::HitTest). A node loses size
+  // and strength with its distance from the eye.
+  const QColor glass(17, 20, 27);
+  auto drawNode = [&](const viewcube::AxisNode& node) {
     const FaceVisual vis = VisualForFace(node.face);
     const QPointF screen = ToQt(node.at);
     const bool isHot = hover.part == Part::Face && hover.face == node.face;
-    const bool frontFacing = node.depth >= -0.05f;
+    const double shown = isHot ? 1.0 : node.shown;
+    if (shown <= 0.0) return;
     const QPointF vec = screen - center;
     const double dist = std::hypot(vec.x(), vec.y());
-    const bool prominent = isHot || (node.positive && !behindGround) || (belowHorizon && node.nz < -0.5f);
-    const double orbR = isHot ? 10.5 : (prominent ? 8.8 : 6.8);
-    const double dimFactor = behindGround && !isHot ? 0.48 : 1.0;
+    const bool solid = isHot || node.positive;
+    const double near = 0.5 + 0.5 * node.depth;  // 0 far, 1 near
+    const double orbR = isHot ? 10.5 : (solid ? 8.8 : 7.6) * (0.86 + 0.18 * near);
+    const QColor color = isHot ? amber : Mix(glass, vis.color, 0.68 + 0.32 * near);
 
+    painter.setOpacity(shown);
     if (dist > orbR + 3.5) {
       const QPointF u = vec / dist;
-      const QPointF start = center + u * 3.5;
-      const QPointF end = screen - u * orbR;
-      QColor rayColor = isHot ? amber : vis.color;
-      rayColor.setAlpha(static_cast<int>((isHot ? 245 : (prominent ? 195 : 95)) * dimFactor));
-      painter.setPen(QPen(rayColor, isHot ? 2.2 : (prominent ? 1.7 : 1.1),
-                          behindGround && !isHot ? Qt::DashLine : Qt::SolidLine, Qt::RoundCap));
-      painter.drawLine(start, end);
+      painter.setPen(QPen(WithAlpha(color, solid ? 0.85 : 0.5), isHot ? 2.2 : solid ? 1.8 : 1.2, Qt::SolidLine,
+                          Qt::FlatCap));
+      painter.drawLine(center + u * 3.5, screen - u * orbR);
     }
-
-    if (prominent) {
-      const double auraR = isHot ? 16.5 : 13.0;
+    if (solid) {
+      const double auraR = orbR + (isHot ? 6.0 : 4.0);
       QRadialGradient aura(screen, auraR);
-      const QColor c = isHot ? amber : vis.color;
-      aura.setColorAt(0.0, QColor(c.red(), c.green(), c.blue(), isHot ? 115 : 55));
-      aura.setColorAt(1.0, QColor(c.red(), c.green(), c.blue(), 0));
+      aura.setColorAt(0.0, WithAlpha(color, isHot ? 0.45 : 0.22));
+      aura.setColorAt(1.0, WithAlpha(color, 0.0));
       painter.setPen(Qt::NoPen);
       painter.setBrush(aura);
       painter.drawEllipse(screen, auraR, auraR);
-
-      const QColor fill = isHot ? amber : vis.color;
-      painter.setPen(QPen(isHot ? QColor("#fff2de") : QColor(17, 20, 27, 210), isHot ? 1.5 : 1.0));
-      painter.setBrush(fill);
-      painter.drawEllipse(screen, orbR, orbR);
-      DrawTextCentered(painter, screen, QString::fromLatin1(vis.shortLabel),
-                       QColor("#12141a"), isHot ? 8.0 : 7.4, QFont::Bold, 0.2);
-    } else {
-      QColor rim = vis.color;
-      rim.setAlpha(static_cast<int>((frontFacing ? 195 : 125) * dimFactor));
-      painter.setPen(QPen(rim, 1.3));
-      painter.setBrush(QColor(16, 23, 29, behindGround ? 150 : 225));
-      painter.drawEllipse(screen, orbR, orbR);
-      if (frontFacing || behindGround) {
-        DrawTextCentered(painter, screen, QString::fromLatin1(vis.shortLabel), rim, 6.4, QFont::DemiBold, 0.2);
-      }
     }
+    // A dark edge keeps a node apart from the one it passes in front of.
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(glass);
+    painter.drawEllipse(screen, orbR + 1.2, orbR + 1.2);
+    painter.setPen(solid ? (isHot ? QPen(QColor("#fff2de"), 1.5) : QPen(Qt::NoPen)) : QPen(color, 1.3));
+    painter.setBrush(solid ? color : Mix(glass, vis.color, 0.10));
+    painter.drawEllipse(screen, orbR, orbR);
+    DrawTextCentered(painter, screen, QString::fromLatin1(vis.shortLabel), solid ? QColor("#12141a") : color,
+                     isHot ? 8.0 : solid ? 7.4 : 6.6, solid ? QFont::Bold : QFont::DemiBold, 0.2);
+    painter.setOpacity(1.0);
   };
 
-  // Nodes strictly behind the ground plane first:
-  for (const auto& node : scene.nodes) {
-    const bool behindGround = belowHorizon ? (node.nz > 0.5f) : (node.nz < -0.5f);
-    if (behindGround) drawNode(node, true);
-  }
+  // The pole on the far side of the level plane shows through it, so it goes first.
+  const auto beyondPlane = [&](const viewcube::AxisNode& node) {
+    return belowHorizon ? node.nz > 0.5 : node.nz < -0.5;
+  };
+  for (const auto& node : scene.nodes)
+    if (beyondPlane(node)) drawNode(node);
+  DrawHorizon(painter, scene, center, belowHorizon, amber);
 
-  // Translucent ground plane disc + horizon ticks + North pointer!
-  DrawGroundPlaneDisc(painter, ring, center, belowHorizon);
-  DrawNorthPointer(painter, scene, amber);
-
-  // Horizontal (XY) nodes and the near-side vertical node:
   bool hubDrawn = false;
   const auto drawHub = [&] {
     if (hubDrawn) return;
@@ -366,12 +324,10 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
     painter.setBrush(belowHorizon ? QColor("#e07a5f") : amber);
     painter.drawEllipse(center, 1.3, 1.3);
   };
-
   for (const auto& node : scene.nodes) {
-    const bool behindGround = belowHorizon ? (node.nz > 0.5f) : (node.nz < -0.5f);
-    if (behindGround) continue;
-    if (node.depth >= 0.0f) drawHub();
-    drawNode(node, false);
+    if (beyondPlane(node)) continue;
+    if (node.depth >= 0.0) drawHub();
+    drawNode(node);
   }
   drawHub();
 

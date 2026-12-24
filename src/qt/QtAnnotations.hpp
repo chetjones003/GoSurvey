@@ -57,6 +57,8 @@ bool DrawQtPaperDimension(QPainter& painter, const AppCommandState& state, const
 void DrawQtPaperAnnotationText(QPainter& painter, const CadAnnotation& annotation, double pixelsPerInch);
 void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, double width, double height,
                             QtAnnotationTextCache& surveyLabels, const SurveyPointMovePreview* preview = nullptr);
+/// The dimension or table a command is placing, at the cursor.
+void DrawQtAnnotationDrafts(QPainter& painter, const AppCommandState& state, double width, double height);
 /// The model's text, dimensions, multileaders and tables as \p viewport shows them on its sheet, into a
 /// \p width x \p height area, through \p camera. Near-white ink is drawn dark, as the sheet's linework is.
 void DrawQtViewportAnnotations(QPainter& painter, const AppCommandState& state, const Viewport& viewport,

@@ -676,6 +676,31 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     glBindVertexArray(0);
     clipForGeometry();  // REQ-341: back on for the model geometry below
   }
+  if (tuning.guideLines && tuning.guideLines->size() >= 6) {
+    const std::vector<double>& guides = *tuning.guideLines;
+    std::vector<float> verts;
+    verts.reserve(guides.size());
+    for (std::size_t i = 0; i + 2 < guides.size(); i += 3) {
+      float x = 0.f, y = 0.f;
+      WorldToViewRelativeFloat(guides[i], guides[i + 1], viewAnchorX, viewAnchorY, &x, &y);
+      verts.insert(verts.end(), {x, y, static_cast<float>(guides[i + 2])});
+    }
+    glDisable(GL_CLIP_DISTANCE0);  // an aid, like the grid
+    glBindVertexArray(vaoGrid_);
+    glBindBuffer(GL_ARRAY_BUFFER, vboGrid_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(verts.size() * sizeof(float)), verts.data(), GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(float) * 3, nullptr);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);  // leaves no depth, so geometry on the same line draws over it
+    glUniform4f(locCol, tuning.guideR, tuning.guideG, tuning.guideB, tuning.guideA);
+    DrawLines(0, static_cast<int>(verts.size() / 3));
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glBindVertexArray(0);
+    clipForGeometry();
+  }
 
   // --- Imported meshes (REQ-063) -----------------------------------------------------------------
   // Drawn only in Shaded: a two-million-triangle model rendered as edges is a black rectangle, and

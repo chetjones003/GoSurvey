@@ -90,7 +90,8 @@ struct Hit {
 /// (LINE previous point, circle center while sizing radius, prior 3P picks, etc.) so the snap
 /// lies at the foot from that reference onto each segment—not under the cursor along the line.
 /// \p commandActive retained for callers; perpendicular logic ignores it when no reference applies.
-/// Identifies a single entity whose snap candidates should be suppressed in FindBest.
+/// Identifies a single entity whose snap candidates should be suppressed in FindBest. The objects a grip drag is
+/// reshaping are left out without it.
 struct SnapExclude {
   bool valid = false;
   SelectedEntity::Type type = SelectedEntity::Type::LineSeg;

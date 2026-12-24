@@ -325,6 +325,21 @@ std::string CadFormatBearingCwNorthDegMinSec(double bearingDegClockwiseFromNorth
   return std::string(buf);
 }
 
+/// The drawing's angle format with this dimension's own DIMAUNIT and DIMADEC put over it. Gradians and radians,
+/// which GoSurvey does not show, keep the drawing's format.
+static AngleDisplaySettings DimAngleSettings(const CadDimOverrides& own, AngleDisplaySettings angle) {
+  if (own.angularUnit == 2 || own.angularUnit == 3)
+    return angle;
+  if (own.angularUnit == 0)
+    angle.type = AngleDisplayType::DecimalDegrees;
+  else if (own.angularUnit > 0)
+    angle.type = AngleDisplayType::DegMinSec;
+  if (own.angularPrecision >= 0)
+    angle.precision = angle.type == AngleDisplayType::DecimalDegrees ? own.angularPrecision
+                                                                     : std::max(0, own.angularPrecision - 4);
+  return angle;
+}
+
 void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& style, const AngleDisplaySettings& angle) {
   if (!ann || !ann->dimensionTextOverride.empty())
     return;
@@ -341,7 +356,7 @@ void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& styl
     double theta = 0.0;
     if (!CadDimAngularComputeFrame(*ann, &a1, &a2, &sweep, &bisx, &bisy, &theta))
       return;
-    ann->text = FormatCurveAngle(theta * (180.0 / 3.14159265358979323846), angle);
+    ann->text = FormatCurveAngle(theta * (180.0 / 3.14159265358979323846), DimAngleSettings(ann->dimOverrides, angle));
   }
 }
 

@@ -242,6 +242,17 @@ struct ViewportCursorShape {
   float pickHalfPx = 4.f;  ///< Half the pickbox square's width.
 };
 
+/// How long a left press is held before it can be a drag.
+inline constexpr double kViewportDragHoldMs = 1000.0;
+
+/// Whether a left press that travelled \p movedPx and lasted \p heldMs was a drag rather than a click.
+/// Boxes are nearly always drawn with two clicks, and a click made while the hand is moving travels a long way.
+/// Read as a drag, it would open and close a box at once and lose the first corner, so a drag has to be held.
+inline bool ViewportPressWasDrag(double movedPx, double heldMs) {
+  constexpr double kClickSlopPx = 8.0;  ///< a press that stays within this is always a click
+  return movedPx >= kClickSlopPx && heldMs >= kViewportDragHoldMs;
+}
+
 inline ViewportCursorShape ViewportCursorShapeFor(const AppCommandState& cmd, double viewW, double viewH) {
   ViewportCursorShape shape;
   shape.arms = !(ViewportIsObjectSelectionStep(cmd) || PaperIsObjectSelectionStep(cmd));

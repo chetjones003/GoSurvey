@@ -392,11 +392,17 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
     p->y = static_cast<double>(ly) + originY;
     p->z = z;
   };
+  // The dimension's own colors: AutoCAD shows this block until it next regenerates the dimension.
+  const CadDimOverrides own = plane != nullptr ? plane->dimOverrides : CadDimOverrides{};
+  const auto paint = [](auto* e, const std::string& color) {
+    if (e != nullptr && !color.empty())
+      SetEntityColorFromStorage(&e->parent->color, color, false);
+  };
   for (const CadDimWorldSeg& s : strokes.segs) {
     dwg_point_3d a{}, b{};
     w(s.x0, s.y0, &a);
     w(s.x1, s.y1, &b);
-    dwg_add_LINE(bh, &a, &b);
+    paint(dwg_add_LINE(bh, &a, &b), s.kind == CadDimWorldSeg::Kind::Extension ? own.extLineColor : own.dimLineColor);
   }
   // Arrow triangles: three LINEs per triangle (same primitive set WriteBlockDefinitionGeometry
   // already uses elsewhere — no filled-triangle entity is needed for a correct picture).
@@ -405,9 +411,9 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
     w(t.x0, t.y0, &p0);
     w(t.x1, t.y1, &p1);
     w(t.x2, t.y2, &p2);
-    dwg_add_LINE(bh, &p0, &p1);
-    dwg_add_LINE(bh, &p1, &p2);
-    dwg_add_LINE(bh, &p2, &p0);
+    paint(dwg_add_LINE(bh, &p0, &p1), own.dimLineColor);
+    paint(dwg_add_LINE(bh, &p1, &p2), own.dimLineColor);
+    paint(dwg_add_LINE(bh, &p2, &p0), own.dimLineColor);
   }
   if (strokes.ok && !labelText.empty()) {
     dwg_point_3d lp{};
@@ -415,6 +421,7 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
     // MTEXT centred on the label point, as AutoCAD writes it, so fractions stack and codes are read.
     if (Dwg_Entity_MTEXT* e = dwg_add_MTEXT(bh, &lp, 0.0, DwgMtextWire(labelText, plane ? plane->fontFamily : "").c_str())) {
       e->text_height = std::max(labelHeight, 1e-3);
+      paint(e, own.textColor);
       e->attachment = 5;
       e->x_axis_dir = {std::cos(strokes.labelRotRad), std::sin(strokes.labelRotRad), 0.0};
       if (textStyle != nullptr)

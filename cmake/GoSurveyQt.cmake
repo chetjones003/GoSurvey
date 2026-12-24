@@ -36,6 +36,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorViewport.cpp
   src/qt/EditorViewportSelection.cpp
   src/qt/EditorViewportTracking.cpp
+  src/qt/EditorViewportAnnotationLayer.cpp
   src/qt/EditorViewportControls.cpp
   src/qt/EditorProjects.cpp
   src/qt/EditorProjectSettings.cpp
@@ -119,6 +120,7 @@ gosurvey_target_warnings(gosurvey_qt_frontend)
 set_source_files_properties(
   src/qt/EditorViewport.cpp src/qt/EditorViewportSelection.cpp
   src/qt/EditorViewportTracking.cpp src/qt/EditorViewportControls.cpp
+  src/qt/EditorViewportAnnotationLayer.cpp
   src/qt/EditorStartPage.cpp
   src/qt/EditorGradingOptimizer3D.cpp  # GLEW must be included before any Qt OpenGL headers.
   src/qt/EditorAlignmentCreate.cpp src/qt/EditorAlignmentStyle.cpp

@@ -332,7 +332,7 @@ TEST_CASE("Paper box select tests bulges and spline curves as drawn", "[paper][i
   std::vector<PaperEntityRef> hits;
   SECTION("a window must enclose a polyline's bulge") {
     // The polyline (1,1)-(3,1) with bulge 0.5 swings below y = 1.
-    SelectPaperEntitiesInBox(L, 0.5f, 0.9f, 3.5f, 1.5f, /*windowMode=*/true, hits);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(0.5f, 0.9f, 3.5f, 1.5f), /*windowMode=*/true, hits);
     CHECK(std::none_of(hits.begin(), hits.end(),
                        [](const PaperEntityRef& r) { return r.type == PaperEntityRef::Type::Polyline; }));
   }
@@ -343,7 +343,7 @@ TEST_CASE("Paper box select tests bulges and spline curves as drawn", "[paper][i
     sp.knots = {0.0, 0.0, 0.0, 1.0, 1.0, 1.0};  // the curve peaks at y = 12, under the control point
     L.paperSplines = {sp};
     L.paperSplineAttrs.resize(1);
-    SelectPaperEntitiesInBox(L, 11.5f, 13.f, 12.5f, 14.5f, /*windowMode=*/false, hits);  // only the control point
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(11.5f, 13.f, 12.5f, 14.5f), /*windowMode=*/false, hits);  // only the control point
     CHECK(std::none_of(hits.begin(), hits.end(),
                        [](const PaperEntityRef& r) { return r.type == PaperEntityRef::Type::Spline; }));
   }

@@ -6,6 +6,7 @@
 #include "QtTheme.hpp"
 #include <QLabel>
 #include "QtViewCube.hpp"
+#include "ViewportPickPolicy.hpp"
 #include <QApplication>
 #include <QCursor>
 #include <QPainterPath>
@@ -18,33 +19,58 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QScreen>
 #include <QWheelEvent>
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <functional>
+#include <memory>
 
 namespace {
 
 /// REQ-356: dismiss the grip menu once the pointer has been off it for one second. Polled rather than
 /// driven by Enter/Leave: an open popup grabs the mouse, and those events do not reliably reach it.
+/// Keeps the grip menu out of the way: a press outside it goes to the drawing, and it closes once the pointer
+/// leaves both the grip and the menu.
 class GripMenuDismissFilter final : public QObject {
 public:
-  explicit GripMenuDismissFilter(QMenu* menu) : QObject(menu), m_Menu(menu) {
+  GripMenuDismissFilter(QMenu* menu, QPoint grip, std::function<void(const QMouseEvent&)> pressOutside)
+      : QObject(menu), m_Menu(menu), m_Grip(grip), m_PressOutside(std::move(pressOutside)) {
     m_Timer.setInterval(kTickMs);
     connect(&m_Timer, &QTimer::timeout, this, [this] {
       if (!m_Menu->isVisible()) return;
-      // A few pixels of slack so brushing the menu's edge does not start the countdown.
-      const bool over = m_Menu->geometry().adjusted(-6, -6, 6, 6).contains(QCursor::pos());
+      const QPoint at = QCursor::pos();
+      const bool over = m_Menu->geometry().adjusted(-6, -6, 6, 6).contains(at);
       m_OffMs = over ? 0 : m_OffMs + kTickMs;
-      if (m_OffMs >= 1000) m_Menu->close();
+      // On the way from the grip to the menu the pointer stays in the box around the two.
+      const bool near = m_Menu->geometry().united(QRect(m_Grip, QSize(1, 1))).adjusted(-16, -16, 16, 16).contains(at);
+      if (!near || m_OffMs >= 1000) m_Menu->close();
     });
     m_Timer.start();
+    menu->setAttribute(Qt::WA_NoMouseReplay);  // the press is handed on below, once
+    menu->installEventFilter(this);
+  }
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if (watched == m_Menu && event->type() == QEvent::MouseButtonPress) {
+      const auto& press = static_cast<const QMouseEvent&>(*event);
+      if (!m_Menu->rect().contains(press.position().toPoint())) {
+        const auto handOn = m_PressOutside;
+        const std::unique_ptr<QEvent> copy(press.clone());
+        m_Menu->close();
+        handOn(static_cast<const QMouseEvent&>(*copy));
+        return true;
+      }
+    }
+    return QObject::eventFilter(watched, event);
   }
 
 private:
-  static constexpr int kTickMs = 100;
+  static constexpr int kTickMs = 50;
   QMenu* m_Menu;
+  QPoint m_Grip;
+  std::function<void(const QMouseEvent&)> m_PressOutside;
   QTimer m_Timer;
   int m_OffMs = 0;
 };
@@ -56,7 +82,7 @@ void EditorViewport::ShowGripMenu() {
   const int entityIndex = m_State.gripMenuHoverEntityIndex;
   const int which = m_State.gripMenuHoverWhich;
   if (entityIndex < 0 || which < 0 || m_State.active != AppCommandState::Kind::None ||
-      m_State.selection.empty() || !m_PointerInside) return;
+      m_State.selection.empty() || m_State.selBoxWaitingSecond || !m_PointerInside) return;
   const std::uint64_t projectUid = m_State.activeDrawingIdx > 0 &&
       m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size())
       ? m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid : 0u;
@@ -130,8 +156,29 @@ void EditorViewport::ShowGripMenu() {
       mouseMoveEvent(&move);
     });
   });
-  new GripMenuDismissFilter(menu);
-  menu->popup(QCursor::pos());
+  // Beside the grip, never over it: the grip stays there to be clicked and dragged.
+  double sx = 0.0, sy = 0.0;
+  CadViewCamera(m_State).WorldToScreen(m_GripMenuPoint.x, m_GripMenuPoint.y, m_GripMenuPoint.z, width(), height(), &sx, &sy);
+  const QPoint grip = mapToGlobal(QPointF(sx, sy)).toPoint();
+  constexpr int kGapPx = 16;
+  const QSize size = menu->sizeHint();
+  const QRect area = screen() ? screen()->availableGeometry() : QRect(grip, size * 4);
+  QPoint at = grip + QPoint(kGapPx, kGapPx);
+  if (at.x() + size.width() > area.right()) at.setX(grip.x() - kGapPx - size.width());
+  if (at.y() + size.height() > area.bottom()) at.setY(grip.y() - kGapPx - size.height());
+  new GripMenuDismissFilter(menu, grip, [this](const QMouseEvent& press) { PressThroughGripMenu(press); });
+  menu->popup(at);
+}
+
+/// A press beside the open grip menu, given to the drawing as if the menu had not been there: on the grip it grabs it.
+void EditorViewport::PressThroughGripMenu(const QMouseEvent& press) {
+  const QPointF local = mapFromGlobal(press.globalPosition());
+  if (!rect().contains(local.toPoint())) return;
+  m_PointerInside = true;
+  QMouseEvent own(QEvent::MouseButtonPress, local, press.globalPosition(), press.button(), press.buttons(),
+                  press.modifiers());
+  own.setTimestamp(press.timestamp());
+  mousePressEvent(&own);
 }
 
 /// Issue #1814: the padlock drawn in place of the grips of a selected object on a locked layer, centred on
@@ -357,6 +404,7 @@ void EditorViewport::CancelSelectionBox() {
   m_SurveySelectionBeforeBox.clear();
   m_State.selBoxWaitingSecond = false;
   m_State.selBoxPreview.clear();
+  m_State.selBoxLasso.clear();
   m_LeftDragSelection = false;
   if (changed) changed();
   update();
@@ -498,6 +546,112 @@ void EditorViewport::ClearTransientInput() {
   m_State.viewportSnapPickValid = false;
   m_State.resolvedPointZValid = false;
 }
+
+bool EditorViewport::PressWasDrag(const QMouseEvent& event) const {
+  const double held = event.timestamp() > m_LeftPressTime ? static_cast<double>(event.timestamp() - m_LeftPressTime) : 0.0;
+  return ViewportPressWasDrag(QLineF(event.position(), m_SelectionPress).length(), held);
+}
+
+void EditorViewport::ExtendDragPath(QPointF point) {
+  constexpr double kStepPx = 3.0;
+  if (!m_DragPath.empty() && QLineF(point, m_DragPathEnd).length() < kStepPx) return;
+  ray3d::Vec3 place;
+  if (!WorldPoint(point, place) && !ViewPoint(point, place)) return;
+  m_DragPath.push_back(place);
+  m_DragPathEnd = point;
+  if (m_State.selBoxWaitingSecond && !m_State.selBoxLasso.empty()) m_State.selBoxLasso.push_back(place);
+}
+
+void EditorViewport::TryStartLasso(double heldMs) {
+  if (!LassoPending()) return;
+  // A click made in passing is over sooner than this, and should not flash an outline.
+  constexpr double kShowAfterMs = 150.0;
+  const double moved = QLineF(m_Last, m_SelectionPress).length();
+  if (heldMs >= kShowAfterMs && ViewportPressWasDrag(moved, kViewportDragHoldMs)) m_DragShown = true;
+  if (!ViewportPressWasDrag(moved, heldMs)) return;
+  if (m_PendingIdleSelectionClick) TurnPendingClickIntoBox();
+  if (m_State.selBoxWaitingSecond) m_State.selBoxLasso = m_DragPath;
+}
+
+bool EditorViewport::LassoPending() const {
+  // ZOOM Window and STRETCH work on the rectangle itself, so theirs stays one.
+  return (m_PendingIdleSelectionClick || (m_LeftDragSelection && m_State.selBoxWaitingSecond)) &&
+         m_State.selBoxLasso.empty() && m_State.active != AppCommandState::Kind::Stretch &&
+         !stepengine::ActiveIsZoomRegionBox(m_State);
+}
+
+void EditorViewport::PaintSelectionBox(QPainter& painter) {
+  const bool pending = LassoPending();
+  if (pending ? !m_DragShown : !m_State.selBoxWaitingSecond) return;
+  SyncSelectionBoxAnchor();
+  const bool window = SelectionBoxIsWindow(m_Last.x());
+  const QColor color = window ? QColor(70, 140, 220) : QColor(65, 190, 125);
+  painter.setPen(QPen(color, 1, window ? Qt::SolidLine : Qt::DashLine));
+  const QBrush fill(QColor(color.red(), color.green(), color.blue(), 35));
+  const std::vector<ray3d::Vec3>& path = pending ? m_DragPath : m_State.selBoxLasso;
+  if (path.empty()) {
+    painter.setBrush(fill);
+    painter.drawRect(QRectF(QPointF(m_State.selBoxAnchorScreenX, m_State.selBoxAnchorScreenY), m_Last).normalized());
+    return;
+  }
+  QPolygonF lasso;
+  const Camera camera = CadViewCamera(m_State);
+  for (const ray3d::Vec3& p : path) {
+    double x = 0.0, y = 0.0;
+    camera.WorldToScreen(p.x, p.y, p.z, width(), height(), &x, &y);
+    lasso << QPointF(x, y);
+  }
+  lasso << m_Last;
+  // It fills once letting go selects; until then letting go leaves a box open, or picks the object pressed.
+  painter.setBrush(pending ? QBrush(Qt::NoBrush) : fill);
+  painter.drawPolygon(lasso, Qt::WindingFill);
+}
+
+bool EditorViewport::SelectionBoxIsWindow(double x) const {
+  const std::vector<ray3d::Vec3>& path = LassoPending() ? m_DragPath : m_State.selBoxLasso;
+  if (path.empty()) return x >= m_State.selBoxAnchorScreenX;
+  // A lasso comes back round to where it began, so its direction is the side it reached farthest on.
+  const Camera camera = CadViewCamera(m_State);
+  double start = 0.0, sy = 0.0;
+  camera.WorldToScreen(path[0].x, path[0].y, path[0].z, width(), height(), &start, &sy);
+  double right = x - start, left = start - x;
+  for (const ray3d::Vec3& p : path) {
+    double sx = 0.0;
+    camera.WorldToScreen(p.x, p.y, p.z, width(), height(), &sx, &sy);
+    right = std::max(right, sx - start);
+    left = std::max(left, start - sx);
+  }
+  return right >= left;
+}
+
+void EditorViewport::RefreshSelectionBoxPreview() {
+  if (!m_State.selBoxWaitingSecond || !InModel()) return;
+  if (LassoPending()) {  // letting go now selects nothing, so nothing lights up
+    m_State.selBoxPreview.clear();
+    m_State.selBoxPreviewKeyValid = false;
+    return;
+  }
+  const Camera camera = CadViewCamera(m_State);
+  UpdateSelectionBoxPreview(m_State, m_Cursor.x, m_Cursor.y, SelectionBoxIsWindow(m_Last.x()),
+      CadViewIsPlan(m_State) ? nullptr : &camera, width(), height());
+}
+
+void EditorViewport::TurnPendingClickIntoBox() {
+  ray3d::Vec3 corner;
+  if (!WorldPoint(m_SelectionPress, corner) && !ViewPoint(m_SelectionPress, corner)) return;
+  m_PendingIdleSelectionClick = false;
+  m_PendingIdlePick = {};
+  m_SelectionBeforeBox = std::move(m_SelectionBeforePendingClick);
+  m_SurveySelectionBeforeBox = std::move(m_SurveySelectionBeforePendingClick);
+  m_SelectionBeforePendingClick.clear();
+  m_SurveySelectionBeforePendingClick.clear();
+  m_SubObjectSelectionBeforePendingClick.clear();
+  m_HasSelectionBoxSnapshot = true;
+  m_State.uiCursorWorldZ = corner.z;
+  BeginSelectionBoxCorner(m_State, corner.x, corner.y, m_SelectionPress.x(), m_SelectionPress.y());
+  m_LeftDragSelection = true;
+}
+
 void EditorViewport::CommitPendingIdleSelectionClick(Qt::KeyboardModifiers modifiers) {
   if (!m_PendingIdleSelectionClick)
     return;
@@ -631,7 +785,7 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
   // Quick TRIM: a fence dragged out from empty space ends where the button is released.
   if (const auto* trim = m_State.sessionAs<stepengine::TrimSession>();
       event->button() == Qt::LeftButton && trim && trim->phase == stepengine::TrimPhase::Quick && trim->fence &&
-      (event->position() - m_SelectionPress).manhattanLength() > 5.0) {
+      PressWasDrag(*event)) {
     ray3d::Vec3 point;
     if (WorldPoint(event->position(), point)) {
       SubmitViewportPick(m_State, point.x, point.y, m_Log, false, false, nullptr);
@@ -640,20 +794,24 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
     }
   }
   if (event->button() == Qt::LeftButton && m_LeftDragSelection) {
-    const QPointF delta = event->position() - m_SelectionPress;
-    if (std::abs(delta.x()) + std::abs(delta.y()) > 3.0 && m_State.selBoxWaitingSecond) {
+    m_Last = event->position();
+    ExtendDragPath(m_Last);
+    TryStartLasso(event->timestamp() > m_LeftPressTime ? static_cast<double>(event->timestamp() - m_LeftPressTime) : 0.0);
+    // A click leaves the box open for its second corner; only a real drag ends it here.
+    if (m_State.selBoxWaitingSecond && (!m_State.selBoxLasso.empty() || PressWasDrag(*event))) {
       ray3d::Vec3 point;
       if (WorldPoint(event->position(), point)) {
         const Camera camera = CadViewCamera(m_State);
         const auto ray = camera.ScreenRay(event->position().x(), event->position().y(), width(), height());
         SubmitViewportPick(m_State, point.x, point.y, m_Log, event->modifiers() & Qt::ShiftModifier,
-            event->position().x() >= m_State.selBoxAnchorScreenX, CadViewIsPlan(m_State) ? nullptr : &ray);
+            SelectionBoxIsWindow(event->position().x()), CadViewIsPlan(m_State) ? nullptr : &ray);
         m_HasSelectionBoxSnapshot = false;
         m_SelectionBeforeBox.clear();
         m_SurveySelectionBeforeBox.clear();
       }
     }
     m_LeftDragSelection = false;
+    RefreshSelectionBoxPreview();
   }
   if (event->button() == Qt::LeftButton) {
     const auto camera = CadViewCamera(m_State);
@@ -921,31 +1079,17 @@ void EditorViewport::wheelEvent(QWheelEvent* event) {
     event->accept();
     return;
   }
+  CancelPanZoomAnimation(true);  // the wheel zooms from where a command's zoom was going
   RecordViewHistoryForWheel();
   const auto cameraNow = [this] { return InFloatingModelSpace(m_State) ? CadSheetCamera(m_State) : CadViewCamera(m_State); };
-  // Accumulate rapid wheel ticks onto the in-flight target so zooming stays smooth and cursor-anchored.
-  const double savedPanX = m_State.viewportPanX, savedPanY = m_State.viewportPanY, savedPanZ = m_State.viewportPanZ;
-  const float savedZoom = m_State.viewportZoom;
-  if (m_PanZoomAnimActive) {
-    m_State.viewportPanX = m_PanZoomTargetX;
-    m_State.viewportPanY = m_PanZoomTargetY;
-    m_State.viewportPanZ = m_PanZoomTargetZ;
-    m_State.viewportZoom = static_cast<float>(m_PanZoomTargetZoom);
-  }
   const bool anchor = CameraPoint(cameraNow(), event->position(), before);
-  const double targetZoom = std::clamp(static_cast<double>(m_State.viewportZoom) * factor, 1.e-8, 1.e8);
-  m_State.viewportZoom = static_cast<float>(targetZoom);
-  double targetPanX = m_State.viewportPanX, targetPanY = m_State.viewportPanY, targetPanZ = m_State.viewportPanZ;
+  m_State.viewportZoom = static_cast<float>(std::clamp(static_cast<double>(m_State.viewportZoom) * factor, 1.e-8, 1.e8));
   if (anchor && CameraPoint(cameraNow(), event->position(), after)) {
-    targetPanX += before.x - after.x;
-    targetPanY += before.y - after.y;
-    targetPanZ += before.z - after.z;
+    m_State.viewportPanX += before.x - after.x;
+    m_State.viewportPanY += before.y - after.y;
+    m_State.viewportPanZ += before.z - after.z;
   }
-  m_State.viewportPanX = savedPanX;
-  m_State.viewportPanY = savedPanY;
-  m_State.viewportPanZ = savedPanZ;
-  m_State.viewportZoom = savedZoom;
-  StartPanZoomAnimation(targetPanX, targetPanY, targetPanZ, targetZoom, 0.12);
+  NoteCameraShown();  // the wheel follows the hand; only a command's jump is eased
   update();
   event->accept();
 }
@@ -964,12 +1108,11 @@ void EditorViewport::SetOrientation(float azimuth, float elevation) {
 
 void EditorViewport::SyncCameraTransition() {
   // Smoothly animate command-driven Zoom Extents / Zoom Window camera jumps without changing engine commands.
+  // The wheel and a pan call NoteCameraShown, so they never reach the easing below.
   const bool sameContext = m_LastCameraValid &&
       m_LastCameraDocIdx == m_State.activeDrawingIdx &&
       m_LastCameraSpaceIdx == m_State.activeSpaceIndex;
-  const bool userDragging = m_NavDragRecordedHistory ||
-      (QApplication::mouseButtons() & Qt::MiddleButton) != 0;
-  if (!sameContext || userDragging) {
+  if (!sameContext) {
     if (m_PanZoomAnimActive) CancelPanZoomAnimation(false);
   } else if (m_State.viewportZoom > 0.f && m_LastCameraZoom > 0.0) {
     const double curZoom = static_cast<double>(m_State.viewportZoom);
@@ -985,9 +1128,13 @@ void EditorViewport::SyncCameraTransition() {
       m_State.viewportPanY = m_LastCameraPanY;
       m_State.viewportPanZ = m_LastCameraPanZ;
       m_State.viewportZoom = static_cast<float>(m_LastCameraZoom);
-      StartPanZoomAnimation(targetX, targetY, targetZ, targetZoom, 0.22);
+      StartPanZoomAnimation(targetX, targetY, targetZ, targetZoom, 0.5);
     }
   }
+  NoteCameraShown();
+}
+
+void EditorViewport::NoteCameraShown() {
   m_LastCameraValid = true;
   m_LastCameraDocIdx = m_State.activeDrawingIdx;
   m_LastCameraSpaceIdx = m_State.activeSpaceIndex;
@@ -1012,13 +1159,7 @@ void EditorViewport::StartPanZoomAnimation(double targetPanX, double targetPanY,
   m_PanZoomDuration = std::max(0.05, durationSec);
   m_PanZoomElapsed = 0.0;
   m_PanZoomAnimActive = true;
-  m_LastCameraValid = true;
-  m_LastCameraDocIdx = m_State.activeDrawingIdx;
-  m_LastCameraSpaceIdx = m_State.activeSpaceIndex;
-  m_LastCameraPanX = m_State.viewportPanX;
-  m_LastCameraPanY = m_State.viewportPanY;
-  m_LastCameraPanZ = m_State.viewportPanZ;
-  m_LastCameraZoom = static_cast<double>(m_State.viewportZoom);
+  NoteCameraShown();
   StartViewAnimationClock();
 }
 
@@ -1045,15 +1186,13 @@ void EditorViewport::StepViewAnimation() {
     const bool sameContext = m_LastCameraValid &&
         m_LastCameraDocIdx == m_State.activeDrawingIdx &&
         m_LastCameraSpaceIdx == m_State.activeSpaceIndex;
-    const bool userDragging = m_NavDragRecordedHistory ||
-        (QApplication::mouseButtons() & Qt::MiddleButton) != 0;
     const double curZoom = static_cast<double>(m_State.viewportZoom);
     const bool cameraUnchanged =
         std::abs(m_State.viewportPanX - m_LastCameraPanX) <= 1e-9 &&
         std::abs(m_State.viewportPanY - m_LastCameraPanY) <= 1e-9 &&
         std::abs(m_State.viewportPanZ - m_LastCameraPanZ) <= 1e-9 &&
         std::abs(curZoom - m_LastCameraZoom) <= std::max(1e-7, m_LastCameraZoom * 1e-5);
-    if (!sameContext || userDragging || !cameraUnchanged) {
+    if (!sameContext || !cameraUnchanged) {
       CancelPanZoomAnimation(false);
     } else {
       m_PanZoomElapsed += dt;
@@ -1065,10 +1204,10 @@ void EditorViewport::StepViewAnimation() {
         m_State.viewportZoom = static_cast<float>(m_PanZoomTargetZoom);
         m_PanZoomAnimActive = false;
       } else {
-        const double ease = 1.0 - std::pow(1.0 - u, 3.0);  // cubic ease-out
+        const double ease = u < 0.5 ? 4.0 * u * u * u : 1.0 - 4.0 * std::pow(1.0 - u, 3.0);  // cubic ease in and out
         const double logRatio = std::log(m_PanZoomTargetZoom) - std::log(m_PanZoomStartZoom);
         const double logZoom = std::log(m_PanZoomStartZoom) + logRatio * ease;
-        // Interpolate pan by the inverse-zoom change so cursor-anchored wheel zooms stay locked under the cursor.
+        // Interpolate pan by the inverse-zoom change so the point both views share stays put.
         const double panEase = std::abs(logRatio) < 1e-12
             ? ease
             : std::expm1(-logRatio * ease) / std::expm1(-logRatio);

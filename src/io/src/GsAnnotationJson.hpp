@@ -111,6 +111,16 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
     o["dimTextHeightModel"] = a.dimTextHeightModel;
   if (a.dimArrowSizeModel > 0.0)
     o["dimArrowSizeModel"] = a.dimArrowSizeModel;
+  if (!a.dimOverrides.textColor.empty())
+    o["dimTextColor"] = a.dimOverrides.textColor;
+  if (!a.dimOverrides.dimLineColor.empty())
+    o["dimLineColor"] = a.dimOverrides.dimLineColor;
+  if (!a.dimOverrides.extLineColor.empty())
+    o["dimExtLineColor"] = a.dimOverrides.extLineColor;
+  if (a.dimOverrides.angularUnit >= 0)
+    o["dimAngularUnit"] = a.dimOverrides.angularUnit;
+  if (a.dimOverrides.angularPrecision >= 0)
+    o["dimAngularPrecision"] = a.dimOverrides.angularPrecision;
   if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear ||
       a.kind == CadAnnotation::Kind::DimAngular)
     o["dimTextUserPlaced"] = a.dimTextUserPlaced;
@@ -197,6 +207,11 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.dimAngVertexX = o.value("dimAngVertexX", a.dimAngVertexX);
   a.dimAngVertexY = o.value("dimAngVertexY", a.dimAngVertexY);
   a.dimSignedOffset = o.value("dimSignedOffset", a.dimSignedOffset);
+  a.dimOverrides.textColor = o.value("dimTextColor", a.dimOverrides.textColor);
+  a.dimOverrides.dimLineColor = o.value("dimLineColor", a.dimOverrides.dimLineColor);
+  a.dimOverrides.extLineColor = o.value("dimExtLineColor", a.dimOverrides.extLineColor);
+  a.dimOverrides.angularUnit = o.value("dimAngularUnit", a.dimOverrides.angularUnit);
+  a.dimOverrides.angularPrecision = o.value("dimAngularPrecision", a.dimOverrides.angularPrecision);
   a.dimAngReflex = a.kind == CadAnnotation::Kind::DimAngular && o.value("dimAngReflex", false);
   if (a.kind == CadAnnotation::Kind::DimLinear)
     if (o.contains("dimLinearRotation")) {

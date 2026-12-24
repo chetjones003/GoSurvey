@@ -1432,12 +1432,21 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           const ray3d::Vec3 q = CadAnnotationPlaneToLocal(ann, x, y);
           m2p(q.x + oX, q.y + oY, px, py);
         };
+        const auto useColor = [&](const std::string& own) {  // the dimension's own color for this part, if it has one
+          EntityAttributes part = aa ? *aa : EntityAttributes{};
+          if (!own.empty() && own != "ByBlock")
+            part.color = own;
+          curColor = resolveRgb(layer, part.color);
+          setLineStyle(&part, layer);
+        };
         for (const CadDimWorldSeg& seg : strokes.segs) {
+          useColor(seg.kind == CadDimWorldSeg::Kind::Extension ? ann.dimOverrides.extLineColor : ann.dimOverrides.dimLineColor);
           double p0x = 0.0, p0y = 0.0, p1x = 0.0, p1y = 0.0;
           plan(seg.x0, seg.y0, &p0x, &p0y);
           plan(seg.x1, seg.y1, &p1x, &p1y);
           addChain({{p0x, p0y}, {p1x, p1y}}, false, &vpRect);
         }
+        useColor(ann.dimOverrides.dimLineColor);
         for (const auto& arrow : strokes.arrows) {
           std::array<std::array<double, 2>, 3> tri{};
           plan(arrow.x0, arrow.y0, &tri[0][0], &tri[0][1]);
@@ -1445,6 +1454,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           plan(arrow.x2, arrow.y2, &tri[2][0], &tri[2][1]);
           fillArrow(tri, &vpRect);  // its outline is among the segments
         }
+        useColor(ann.dimOverrides.textColor);
         double lpx = 0.0, lpy = 0.0;
         plan(strokes.labelX, strokes.labelY, &lpx, &lpy);
         // The style's current units, as on screen: ann.text is the value when the dimension was last measured.
@@ -2220,15 +2230,18 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         }
       };
       // A dimension drawn on the sheet itself: its lines, arrowheads and current value, in the color set for it.
-      const auto plotSheetDimension = [&](const CadAnnotation& a) {
+      const auto plotSheetDimension = [&](const CadAnnotation& a, const auto& useColor) {
         const DimensionStyle& style = CadDimensionStyleForAnnotation(st, a);
         const CadDimStrokeParams params =  // a sheet is in plotted inches
             CadDimStrokeParamsFor(a, style, 1.0, nullptr, -1, nullptr, false, st.viewportDimArrowScale);
         CadDimWorldStrokes strokes;
         if (!CadDimBuildWorldStrokes(a, params, &strokes))
           return;
-        for (const CadDimWorldSeg& seg : strokes.segs)
+        for (const CadDimWorldSeg& seg : strokes.segs) {
+          useColor(seg.kind == CadDimWorldSeg::Kind::Extension ? a.dimOverrides.extLineColor : a.dimOverrides.dimLineColor);
           addChain({{seg.x0, seg.y0}, {seg.x1, seg.y1}}, false, noClip);
+        }
+        useColor(a.dimOverrides.dimLineColor);
         for (const auto& arrow : strokes.arrows)
           fillArrow({{{arrow.x0, arrow.y0}, {arrow.x1, arrow.y1}, {arrow.x2, arrow.y2}}}, noClip);
         VpDimLabel lab;
@@ -2241,6 +2254,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         lab.px = strokes.labelX + 0.5 * lab.Hin * std::sin(lab.rot);
         lab.py = strokes.labelY - 0.5 * lab.Hin * std::cos(lab.rot);
         lab.fontFamily = DimensionFontFamily(st, a, style);
+        useColor(a.dimOverrides.textColor);
         lab.rgb = curColor;
         plotLabel(lab);
       };
@@ -2285,7 +2299,15 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         setLineStyle(at, at ? at->layer : std::string("0"));  // SHX strokes take the lineweight, never a dash
         curLinetype.clear();
         if (CadAnnotationIsDimension(a)) {
-          plotSheetDimension(a);
+          plotSheetDimension(a, [&](const std::string& own) {
+            EntityAttributes part = at ? *at : EntityAttributes{};
+            const bool set = !own.empty() && own != "ByBlock";
+            if (set)
+              part.color = own;
+            curColor = set ? sheetRgb(part.layer, own) : rgb;
+            setLineStyle(at || set ? &part : nullptr, part.layer);
+            curLinetype.clear();
+          });
           continue;
         }
         VpDimLabel lab;

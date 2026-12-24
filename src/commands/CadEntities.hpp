@@ -425,6 +425,16 @@ struct CadLineLabelLink {
   [[nodiscard]] bool operator!=(const CadLineLabelLink& o) const { return !(*this == o); }
 };
 
+/// What one dimension sets for itself instead of taking it from its style: AutoCAD's dimension style overrides
+/// (the "DSTYLE" list in a DIMENSION's ACAD extended data). An empty color or a negative number follows the style.
+struct CadDimOverrides {
+  std::string textColor;     ///< DIMCLRT
+  std::string dimLineColor;  ///< DIMCLRD, the arrowheads' color as well
+  std::string extLineColor;  ///< DIMCLRE
+  int angularUnit = -1;       ///< DIMAUNIT: 0 decimal degrees, 1 degrees/minutes/seconds, ...
+  int angularPrecision = -1;  ///< DIMADEC: with degrees/minutes/seconds, 3 and 4 are whole seconds, 5 is tenths, ...
+};
+
 /// Single-line TEXT, MTEXT box, or aligned linear dimension drawn over the viewport (world coordinates;
 /// for paper-space entities the coordinates are paper inches — see ADR-009).
 struct CadAnnotation {
@@ -499,6 +509,7 @@ struct CadAnnotation {
   /// every annotation scale. 0 = follow the style (scaled by the annotation scale / Overall scale).
   double dimTextHeightModel = 0.0;
   double dimArrowSizeModel = 0.0;
+  CadDimOverrides dimOverrides;
   /// Issue #1676: true once the label has a position of its own (dragged, or read from a file). While
   /// false, the label is placed from the current text height, so it clears the dimension line at
   /// every annotation scale instead of growing over it.

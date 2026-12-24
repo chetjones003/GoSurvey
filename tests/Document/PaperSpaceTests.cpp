@@ -654,7 +654,7 @@ TEST_CASE("Paper box-select selects each type by window/crossing rules (REQ-039)
   // A window box [0,0]-[50,50] fully contains every object → all six selected.
   {
     std::vector<PaperEntityRef> out;
-    SelectPaperEntitiesInBox(L, 0.f, 0.f, 50.f, 50.f, /*windowMode=*/true, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(0.f, 0.f, 50.f, 50.f), /*windowMode=*/true, out);
     REQUIRE(out.size() == 6);
     REQUIRE(countType(out, PaperEntityRef::Type::Line) == 1);
     REQUIRE(countType(out, PaperEntityRef::Type::Text) == 1);
@@ -667,7 +667,7 @@ TEST_CASE("Paper box-select selects each type by window/crossing rules (REQ-039)
   // A window box [9,9]-[11,11] cuts through the circle but does not contain it → window selects nothing.
   {
     std::vector<PaperEntityRef> out;
-    SelectPaperEntitiesInBox(L, 9.f, 9.f, 11.f, 11.f, /*windowMode=*/true, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(9.f, 9.f, 11.f, 11.f), /*windowMode=*/true, out);
     REQUIRE(out.empty());
   }
 
@@ -678,7 +678,7 @@ TEST_CASE("Paper box-select selects each type by window/crossing rules (REQ-039)
   // geometry" case below, and TASK-197.
   {
     std::vector<PaperEntityRef> out;
-    SelectPaperEntitiesInBox(L, 9.f, 9.f, 11.f, 11.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(9.f, 9.f, 11.f, 11.f), /*windowMode=*/false, out);
     REQUIRE(out.empty());
   }
 
@@ -686,7 +686,7 @@ TEST_CASE("Paper box-select selects each type by window/crossing rules (REQ-039)
   // Centre (10,10) r=2: (11,11) is 1.41 from the centre (inside) and (13,13) is 4.24 (outside).
   {
     std::vector<PaperEntityRef> out;
-    SelectPaperEntitiesInBox(L, 11.f, 11.f, 13.f, 13.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(11.f, 11.f, 13.f, 13.f), /*windowMode=*/false, out);
     REQUIRE(out.size() == 1);
     REQUIRE(out.front().type == PaperEntityRef::Type::Circle);
     REQUIRE(out.front().index == 0);
@@ -695,9 +695,9 @@ TEST_CASE("Paper box-select selects each type by window/crossing rules (REQ-039)
   // A box far from everything selects nothing in either mode.
   {
     std::vector<PaperEntityRef> out;
-    SelectPaperEntitiesInBox(L, 100.f, 100.f, 110.f, 110.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(100.f, 100.f, 110.f, 110.f), /*windowMode=*/false, out);
     REQUIRE(out.empty());
-    SelectPaperEntitiesInBox(L, 100.f, 100.f, 110.f, 110.f, /*windowMode=*/true, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(100.f, 100.f, 110.f, 110.f), /*windowMode=*/true, out);
     REQUIRE(out.empty());
   }
 }
@@ -717,17 +717,17 @@ TEST_CASE("Paper box-select tests the object, not a box round it (REQ-039, TASK-
     L.paperLines.assign(seg, seg + 6);
     std::vector<PaperEntityRef> out;
     // Inside the bbox [0,10]^2, ~5 in clear of the line y = x.
-    SelectPaperEntitiesInBox(L, 8.f, 1.f, 9.f, 2.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(8.f, 1.f, 9.f, 2.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 0);
     // Straddling the line itself.
-    SelectPaperEntitiesInBox(L, 4.f, 5.f, 6.f, 7.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(4.f, 5.f, 6.f, 7.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 1);
     REQUIRE(out.front().type == PaperEntityRef::Type::Line);
     // Window still needs the whole segment inside - unchanged by this fix, asserted so it stays so.
     out.clear();
-    SelectPaperEntitiesInBox(L, 4.f, 5.f, 6.f, 7.f, /*windowMode=*/true, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(4.f, 5.f, 6.f, 7.f), /*windowMode=*/true, out);
     REQUIRE(n(out) == 0);
-    SelectPaperEntitiesInBox(L, -1.f, -1.f, 11.f, 11.f, /*windowMode=*/true, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(-1.f, -1.f, 11.f, 11.f), /*windowMode=*/true, out);
     REQUIRE(n(out) == 1);
   }
 
@@ -737,13 +737,13 @@ TEST_CASE("Paper box-select tests the object, not a box round it (REQ-039, TASK-
     L.paperCircles.assign(circ, circ + 3);
     std::vector<PaperEntityRef> out;
     // |(7.5,7.5)| = 10.6 > 10 - the whole box is outside the circle.
-    SelectPaperEntitiesInBox(L, 7.5f, 7.5f, 8.5f, 8.5f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(7.5f, 7.5f, 8.5f, 8.5f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 0);
     // Floating in the middle: a circle is a curve, not a disc.
-    SelectPaperEntitiesInBox(L, -1.f, -1.f, 1.f, 1.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(-1.f, -1.f, 1.f, 1.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 0);
     // Straddling the rim at (10,0).
-    SelectPaperEntitiesInBox(L, 9.f, -1.f, 11.f, 1.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(9.f, -1.f, 11.f, 1.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 1);
     REQUIRE(out.front().type == PaperEntityRef::Type::Circle);
   }
@@ -755,19 +755,19 @@ TEST_CASE("Paper box-select tests the object, not a box round it (REQ-039, TASK-
     L.paperArcs.push_back(a);
     std::vector<PaperEntityRef> out;
     // On the full circle, three quadrants away from this arc.
-    SelectPaperEntitiesInBox(L, -8.f, -8.f, -6.f, -6.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(-8.f, -8.f, -6.f, -6.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 0);
     // Under the arc's own span, in the empty region its bounding box covers.
-    SelectPaperEntitiesInBox(L, 1.f, 1.f, 3.f, 3.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(1.f, 1.f, 3.f, 3.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 0);
     // Straddling the crown at (0,10).
-    SelectPaperEntitiesInBox(L, -1.f, 9.f, 1.f, 11.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(-1.f, 9.f, 1.f, 11.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 1);
     REQUIRE(out.front().type == PaperEntityRef::Type::Arc);
     // A window box round the ARC - not round the whole circle - now selects it. The old test wanted
     // the full circle's square inside, so a box this size selected nothing.
     out.clear();
-    SelectPaperEntitiesInBox(L, -1.f, -1.f, 11.f, 11.f, /*windowMode=*/true, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(-1.f, -1.f, 11.f, 11.f), /*windowMode=*/true, out);
     REQUIRE(n(out) == 1);
   }
 
@@ -778,18 +778,18 @@ TEST_CASE("Paper box-select tests the object, not a box round it (REQ-039, TASK-
     L.paperEllipses.push_back(e);
     std::vector<PaperEntityRef> out;
     // Five times the ellipse's own half-height above it - inside the square the old test used.
-    SelectPaperEntitiesInBox(L, -1.f, 5.f, 1.f, 6.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(-1.f, 5.f, 1.f, 6.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 0);
     // The hollow middle.
-    SelectPaperEntitiesInBox(L, -1.f, -0.2f, 1.f, 0.2f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(-1.f, -0.2f, 1.f, 0.2f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 0);
     // Straddling the minor-axis end at (0,1).
-    SelectPaperEntitiesInBox(L, -1.f, 0.5f, 1.f, 1.5f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(-1.f, 0.5f, 1.f, 1.5f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 1);
     REQUIRE(out.front().type == PaperEntityRef::Type::Ellipse);
     // A window box round the true extent selects it; a square of side 2*major does not fit here.
     out.clear();
-    SelectPaperEntitiesInBox(L, -11.f, -2.f, 11.f, 2.f, /*windowMode=*/true, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(-11.f, -2.f, 11.f, 2.f), /*windowMode=*/true, out);
     REQUIRE(n(out) == 1);
   }
 
@@ -800,10 +800,10 @@ TEST_CASE("Paper box-select tests the object, not a box round it (REQ-039, TASK-
     L.paperPolyVerts = {0.f, 0.f, 0.f, 10.f, 0.f, 0.f, 10.f, 10.f, 0.f};
     L.paperPolyClosed = {0};
     std::vector<PaperEntityRef> out;
-    SelectPaperEntitiesInBox(L, 1.f, 8.f, 3.f, 9.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(1.f, 8.f, 3.f, 9.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 0);
     // Straddling the horizontal leg.
-    SelectPaperEntitiesInBox(L, 4.f, -1.f, 6.f, 1.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(4.f, -1.f, 6.f, 1.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 1);
     REQUIRE(out.front().type == PaperEntityRef::Type::Polyline);
   }
@@ -816,13 +816,13 @@ TEST_CASE("Paper box-select tests the object, not a box round it (REQ-039, TASK-
     L.paperPolyClosed = {1};
     std::vector<PaperEntityRef> out;
     // Straddling the hypotenuse at its midpoint (5,5) - a segment that exists only because it closes.
-    SelectPaperEntitiesInBox(L, 4.f, 4.f, 6.f, 6.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(4.f, 4.f, 6.f, 6.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 1);
     REQUIRE(out.front().type == PaperEntityRef::Type::Polyline);
     // The open version of the same chain is NOT selected there - proof the closing leg is what hit.
     L.paperPolyClosed = {0};
     out.clear();
-    SelectPaperEntitiesInBox(L, 4.f, 4.f, 6.f, 6.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(4.f, 4.f, 6.f, 6.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 0);
   }
 
@@ -843,23 +843,23 @@ TEST_CASE("Paper box-select tests the object, not a box round it (REQ-039, TASK-
 
     std::vector<PaperEntityRef> out;
     // A crossing box over what the block DRAWS, nowhere near its insertion point. This missed before.
-    SelectPaperEntitiesInBox(L, 3.f, 3.f, 5.f, 5.f, /*windowMode=*/false, out, &defs);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(3.f, 3.f, 5.f, 5.f), /*windowMode=*/false, out, &defs);
     REQUIRE(n(out) == 1);
     REQUIRE(out.front().type == PaperEntityRef::Type::Block);
     // Far from both the geometry and the insertion point: still nothing.
     out.clear();
-    SelectPaperEntitiesInBox(L, 50.f, 50.f, 60.f, 60.f, /*windowMode=*/false, out, &defs);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(50.f, 50.f, 60.f, 60.f), /*windowMode=*/false, out, &defs);
     REQUIRE(n(out) == 0);
     // Window now needs the whole extent inside, insertion point included.
-    SelectPaperEntitiesInBox(L, 3.f, 3.f, 5.f, 5.f, /*windowMode=*/true, out, &defs);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(3.f, 3.f, 5.f, 5.f), /*windowMode=*/true, out, &defs);
     REQUIRE(n(out) == 0);
-    SelectPaperEntitiesInBox(L, -1.f, -1.f, 7.f, 7.f, /*windowMode=*/true, out, &defs);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(-1.f, -1.f, 7.f, 7.f), /*windowMode=*/true, out, &defs);
     REQUIRE(n(out) == 1);
     // With no definitions there is nothing to measure, so the historical insertion-point test stands.
     out.clear();
-    SelectPaperEntitiesInBox(L, 3.f, 3.f, 5.f, 5.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(3.f, 3.f, 5.f, 5.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 0);
-    SelectPaperEntitiesInBox(L, -1.f, -1.f, 1.f, 1.f, /*windowMode=*/false, out);
+    SelectPaperEntitiesInBox(L, SelectRegion::Rect(-1.f, -1.f, 1.f, 1.f), /*windowMode=*/false, out);
     REQUIRE(n(out) == 1);
   }
 }
@@ -982,20 +982,20 @@ TEST_CASE("Paper box-select follows an MTEXT's real box (TASK-198)", "[paperspac
 
   std::vector<PaperEntityRef> out;
   // A crossing box over the text as drawn selects it.
-  SelectPaperEntitiesInBox(L, 11.f, 21.f, 13.f, 22.f, /*windowMode=*/false, out);
+  SelectPaperEntitiesInBox(L, SelectRegion::Rect(11.f, 21.f, 13.f, 22.f), /*windowMode=*/false, out);
   REQUIRE(out.size() == 1);
   REQUIRE(out.front().type == PaperEntityRef::Type::Text);
 
   // A crossing box over the INSERTION POINT, where the old estimate put the rectangle, selects
   // nothing — there is no text drawn there.
   out.clear();
-  SelectPaperEntitiesInBox(L, -1.f, -1.f, 1.f, 1.f, /*windowMode=*/false, out);
+  SelectPaperEntitiesInBox(L, SelectRegion::Rect(-1.f, -1.f, 1.f, 1.f), /*windowMode=*/false, out);
   REQUIRE(out.empty());
 
   // Window mode needs the real box inside, and is not satisfied by enclosing the insertion point.
-  SelectPaperEntitiesInBox(L, -1.f, -1.f, 5.f, 5.f, /*windowMode=*/true, out);
+  SelectPaperEntitiesInBox(L, SelectRegion::Rect(-1.f, -1.f, 5.f, 5.f), /*windowMode=*/true, out);
   REQUIRE(out.empty());
-  SelectPaperEntitiesInBox(L, 9.f, 19.f, 15.f, 24.f, /*windowMode=*/true, out);
+  SelectPaperEntitiesInBox(L, SelectRegion::Rect(9.f, 19.f, 15.f, 24.f), /*windowMode=*/true, out);
   REQUIRE(out.size() == 1);
 }
 

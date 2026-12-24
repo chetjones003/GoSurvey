@@ -23,6 +23,39 @@ bool TwoLineAngularAsThreePoint(const Dwg_Entity_DIMENSION_ANG2LN& dim, BITCODE_
   return true;
 }
 
+// A DIMENSION's own settings over its style: the "DSTYLE" list of (variable, value) pairs in its ACAD XDATA.
+CadDimOverrides ReadDimensionOverrides(Dwg_Data* dwg, const Dwg_Object_Entity* ent) {
+  CadDimOverrides own;
+  const BITCODE_H acad = ent != nullptr && ent->eed != nullptr ? dwg_find_tablehandle(dwg, "ACAD", "APPID") : nullptr;
+  if (acad == nullptr)
+    return own;
+  bool inAcad = false;
+  BITCODE_BL i = 0;
+  for (; i < ent->num_eed; ++i) {
+    if (ent->eed[i].size != 0)  // the first value of each application's data
+      inAcad = ent->eed[i].handle.value == acad->absolute_ref;
+    std::string s;
+    if (inAcad && GosurveyEedCode0String(ent->eed[i].data, &s) && s == "DSTYLE")
+      break;
+  }
+  const auto isShort = [&](BITCODE_BL at) { return ent->eed[at].data != nullptr && ent->eed[at].data->code == 70; };
+  const auto color = [](int aci) { return libredwgcad_detail::ColorToStorage(aci, 0, 0); };
+  for (i += 2; i + 1 < ent->num_eed && isShort(i) && ent->eed[i].size == 0; i += 2) {  // past "DSTYLE" and "{"
+    if (!isShort(i + 1))
+      continue;  // a size, name or handle: not one GoSurvey keeps per dimension
+    const int value = static_cast<std::int16_t>(ent->eed[i + 1].data->u.eed_70.rs);
+    switch (ent->eed[i].data->u.eed_70.rs) {
+      case 176: own.dimLineColor = color(value); break;
+      case 177: own.extLineColor = color(value); break;
+      case 178: own.textColor = color(value); break;
+      case 179: own.angularPrecision = std::clamp(value, -1, 8); break;
+      case 275: own.angularUnit = value >= 0 && value <= 4 ? value : -1; break;
+      default: break;
+    }
+  }
+  return own;
+}
+
 // REQ-366 statement 3: Aligned / Linear (rotated or orthogonal) / 3-point Angular read back into
 // the matching CadAnnotation::Kind, points and measured value from the DIMENSION's OWN fields (not
 // the *D block). Returns false if the geometry is degenerate (e.g. coincident extension points),
@@ -180,6 +213,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
   } else {
     return false;
   }
+  a.dimOverrides = ReadDimensionOverrides(dwg, ownerEnt);
   const AngleDisplaySettings angle = CadAngleDisplaySettings(st);
   CadDimRefreshMeasurementText(&a, st.drawing.activeDimensionStyle, angle);
   // A user-overridden DIMENSION text (DXF 1) takes priority over the geometry-derived label

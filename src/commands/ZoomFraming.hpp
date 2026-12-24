@@ -37,6 +37,14 @@ inline constexpr double kMarginFraction = 0.08;
 /// — but still tighter than — the view the application opens with.
 inline constexpr double kMinFrameSpan = 1.0;
 
+/// How a rectangle is fitted. The default is for drawing content; \ref kWindowFit is for a rectangle the user
+/// drew, which becomes the view itself: no slack around it, and as small as they drew it.
+struct Fit {
+  double margin = kMarginFraction;
+  double minSpan = kMinFrameSpan;
+};
+inline constexpr Fit kWindowFit{0.0, 1.0e-6};
+
 /// Frame the world rect (\p mnX..\p mxX, \p mnY..\p mxY) in a viewport of aspect \p viewportAspect.
 ///
 /// On success writes the camera centre to \p panX / \p panY and the zoom to \p zoom, and returns
@@ -45,7 +53,7 @@ inline constexpr double kMinFrameSpan = 1.0;
 /// survives untouched rather than becoming NaN. That is issue #88's "invalid/infinite camera values
 /// are never produced": the only way to produce one is not to write at all.
 inline bool FrameWorldRect(double mnX, double mxX, double mnY, double mxY, float viewportAspect, double* panX,
-                          double* panY, float* zoom) {
+                          double* panY, float* zoom, const Fit& fit = {}) {
   if (!panX || !panY || !zoom)
     return false;
   if (!std::isfinite(mnX) || !std::isfinite(mxX) || !std::isfinite(mnY) || !std::isfinite(mxY))
@@ -65,14 +73,14 @@ inline bool FrameWorldRect(double mnX, double mxX, double mnY, double mxY, float
     return false;
 
   // Expand about the centre, so the floor never moves what is being framed.
-  if (rw < kMinFrameSpan) {
-    const double grow = 0.5 * (kMinFrameSpan - rw);
+  if (rw < fit.minSpan) {
+    const double grow = 0.5 * (fit.minSpan - rw);
     dmnX -= grow;
     dmxX += grow;
     rw = dmxX - dmnX;
   }
-  if (rh < kMinFrameSpan) {
-    const double grow = 0.5 * (kMinFrameSpan - rh);
+  if (rh < fit.minSpan) {
+    const double grow = 0.5 * (fit.minSpan - rh);
     dmnY -= grow;
     dmxY += grow;
     rh = dmxY - dmnY;
@@ -81,7 +89,7 @@ inline bool FrameWorldRect(double mnX, double mxX, double mnY, double mxY, float
   const double cx = 0.5 * (dmnX + dmxX);
   const double cy = 0.5 * (dmnY + dmxY);
   const double aspect = static_cast<double>(std::max(viewportAspect, 1e-6f));
-  const double denom = 2.0 * (1.0 - static_cast<double>(kMarginFraction));
+  const double denom = 2.0 * (1.0 - fit.margin);
   // The BINDING axis decides: height needs rh/denom, width needs rw/(aspect*denom) once converted to
   // a half-height. Taking the max is what keeps the other axis un-clipped and what makes the result
   // depend on the viewport's aspect rather than assuming a square one.
@@ -114,7 +122,7 @@ inline bool FrameWorldRect(double mnX, double mxX, double mnY, double mxY, float
 /// survives.
 inline bool FrameWorldRectInViewport(double mnX, double mxX, double mnY, double mxY, double paperWIn,
                                      double paperHIn, double* modelCenterX, double* modelCenterY,
-                                     double* scaleModelPerPaperIn) {
+                                     double* scaleModelPerPaperIn, const Fit& fit = {}) {
   if (!modelCenterX || !modelCenterY || !scaleModelPerPaperIn)
     return false;
   if (!std::isfinite(paperWIn) || !std::isfinite(paperHIn) || paperWIn <= 0.0 || paperHIn <= 0.0)
@@ -125,7 +133,7 @@ inline bool FrameWorldRectInViewport(double mnX, double mxX, double mnY, double 
   float zoom = 1.f;
   // The viewport's own aspect — its rect on the sheet. Passing the window's aspect here is the bug
   // issue #100 reports, in one argument.
-  if (!FrameWorldRect(mnX, mxX, mnY, mxY, static_cast<float>(paperWIn / paperHIn), &panX, &panY, &zoom))
+  if (!FrameWorldRect(mnX, mxX, mnY, mxY, static_cast<float>(paperWIn / paperHIn), &panX, &panY, &zoom, fit))
     return false;
 
   // FrameWorldRect speaks in the camera's units: it shows a half-height of kOrthoHalfHRef / zoom
