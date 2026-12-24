@@ -1168,13 +1168,8 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
       continue;
     if (!TurnFrameToTangent(&running, next.startTan))
       return Fail(Problem::DegenerateFrame, outWhy);
-    if (mitreAt[static_cast<std::size_t>(k)])
-      continue;
-    // A slight bend. An arc's ring must stand square to the arc; between straights it stands halfway.
-    if (next.arc)
+    if (next.arc)  // an arc's ring stands square to the arc, whatever slight bend leads into it
       frame[static_cast<std::size_t>(k)] = running;
-    else if (!g.arc && !TurnFrameToTangent(&frame[static_cast<std::size_t>(k)], ray3d::Add(g.endTan, next.startTan)))
-      return Fail(Problem::DegenerateFrame, outWhy);
   }
   // A closed path must close its frame too: the profile orientation carried all the way around must
   // match the orientation it started with, or the seam ring would be built twice, inconsistently.

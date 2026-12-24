@@ -334,6 +334,11 @@ TEST_CASE("POLYSOLID follows arcs the way they are drawn, whichever way the poly
   for (const char* line : {"POLYSOLID", "H 5", "W 2", "J C", "O", "*TOUCH 0 0"}) r.Cmd(line);
   REQUIRE(r.st.drawing.cadSolids.size() == 1);
   CHECK(std::fabs(brep::ComputeMassProperties(*r.st.drawing.cadSolids[0]).volume - 800.0) < 1e-9);
+  // A ring of two half circles, radius 10, 2 wide, 5 high.
+  Run ring(Case{0.0, 0.0, {{false, true, {{0, 0, 0, 1}, {20, 0, 0, 1}}}}, {}, {}});
+  for (const char* line : {"POLYSOLID", "H 5", "W 2", "J C", "O", "*TOUCH 0 0"}) ring.Cmd(line);
+  REQUIRE(ring.st.drawing.cadSolids.size() == 1);
+  CHECK(std::fabs(brep::ComputeMassProperties(*ring.st.drawing.cadSolids[0]).volume - 200 * kPi) < 1e-9);
 }
 
 TEST_CASE("SWEEP along a line or an arc is the solid its polyline makes", "[handmath][solids][sweeps][issue1908]") {
