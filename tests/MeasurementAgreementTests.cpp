@@ -215,7 +215,7 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
                      : command == "DIMLINEAR" ? CadDimLinearBuildDraft(r.st, x, y, &shown)
                                               : CadDimAngularBuildDraft(r.st, x, y, &shown)));
             r.Cmd(line);
-            if ("[" + shown.text + "]" != text(r)) return "(while dragging) " + shown.text + ", then " + text(r);
+            if ("[" + shown.text + "]" != text(r)) return "(while dragging) " + shown.text;  // no brackets, so it never matches
           } else {
             r.Cmd(line);
           }
@@ -229,7 +229,7 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
                                "[" + handmath::RoundedMils(std::llabs(c.dE), places) + "]");
       if (c.dN) vertical.Has(c, dim({"DIMLINEAR", From(c), To(c), point(away, c.dN / 2)}),
                              "[" + handmath::RoundedMils(std::llabs(c.dN), places) + "]");
-      if (*c.angleToPrevious && places <= 3)
+      if (*c.angleToPrevious)
         angular.Has(c, dim({"DIMANGULAR", From(c), To(c), point(Previous(i).dE, Previous(i).dN), To(c)}),
                     "[" + handmath::Rounded(c.angleToPrevious, places) + "\xC2\xB0]");
       if (c.dE == 0 || c.dN == 0) {  // exact in inches: a thousandth of a foot is 12 thousandths of an inch
