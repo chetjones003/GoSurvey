@@ -66,6 +66,10 @@ struct RenderTuning {
   int sectionPlaneGripDrag = -1;
   /// REQ-363 / ADR-064 (d) — the online map tiles, drawn first, under everything. Null = no map.
   const std::vector<MapTileDraw>* mapTiles = nullptr;
+  /// The ORTHO / POLAR / tracking guides: world xyz end pairs, drawn right after the grid so all geometry covers
+  /// them. Null or empty = none.
+  const std::vector<double>* guideLines = nullptr;
+  float guideR = 0.47f, guideG = 0.92f, guideB = 0.55f, guideA = 0.4f;
 };
 
 class ViewportRenderer {
@@ -663,6 +667,8 @@ private:
   int cachedFbHeight_ = -1;
 
   unsigned int gridProgram_ = 0;
+  unsigned int vaoGuide_ = 0;  ///< the guides' own: the grid's buffer is kept from frame to frame
+  unsigned int vboGuide_ = 0;
   unsigned int vaoGrid_ = 0;
   unsigned int vboGrid_ = 0;
   int gridVertexCount_ = 0;

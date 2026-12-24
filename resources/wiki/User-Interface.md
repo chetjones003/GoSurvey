@@ -145,8 +145,8 @@ input** fields track the crosshair.
 
 ### ViewCube
 
-A cube in the corner of the viewport, **model space only** — a paper sheet is 2D and has no
-orientation to show. Click a face — **TOP**, **BOTTOM**, **FRONT**, **BACK**, **LEFT**, **RIGHT** —
+A compass in the corner of the viewport, **model space only** — a paper sheet is 2D and has no
+orientation to show. Click a ball — **Z** (top), **B** (bottom), **N**, **E**, **S**, **W** —
 and the view eases to that orientation rather than jumping. See [[Views and Navigation]].
 
 ---

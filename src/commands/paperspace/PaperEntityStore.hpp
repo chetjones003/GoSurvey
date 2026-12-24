@@ -111,30 +111,28 @@ inline EntityRef CopyPaperEntityInto(const PaperLayout& L, const PaperEntityRef&
   return {};
 }
 
-/// Box-select on the sheet (REQ-037): a window takes objects wholly inside the box, a crossing box
+/// Box- or lasso-select on the sheet (REQ-037): a window takes objects wholly inside the area, a crossing one
 /// those that touch it. Each kind is tested by its Document select shape (its drawn path, an exact
 /// circle, a box or a point). Text is tested by its sheet text box, an insert by its block's extent
 /// (from \p blockDefs, or its insertion point without them), and a multileader by its paths and label.
-inline void SelectPaperEntitiesInBox(const PaperLayout& L, double bx0, double by0, double bx1, double by1,
+inline void SelectPaperEntitiesInBox(const PaperLayout& L, const SelectRegion& region,
                                      bool windowMode, std::vector<PaperEntityRef>& out,
                                      const std::vector<CadBlockDefinition>* blockDefs = nullptr) {
   using T = PaperEntityRef::Type;
   const auto boxSel = [&](double ex0, double ey0, double ex1, double ey1) {
-    return windowMode ? (ex0 >= bx0 && ex1 <= bx1 && ey0 >= by0 && ey1 <= by1)
-                      : (ex0 <= bx1 && ex1 >= bx0 && ey0 <= by1 && ey1 >= by0);
+    return windowMode ? region.ContainsBox(ex0, ey0, ex1, ey1) : region.TouchesBox(ex0, ey0, ex1, ey1);
   };
   const auto pathHits = [&](const std::vector<ray3d::Vec3>& pts, bool window) {
     if (pts.empty())
       return false;
     if (pts.size() == 1)
-      return PointInsideClosedRect(pts[0].x, pts[0].y, bx0, bx1, by0, by1);
-    for (std::size_t k = 0; k < pts.size(); ++k) {
-      const double x = pts[k].x, y = pts[k].y;
+      return region.ContainsPoint(pts[0].x, pts[0].y);
+    for (std::size_t k = 1; k < pts.size(); ++k) {
+      const ray3d::Vec3 &a = pts[k - 1], &b = pts[k];
       if (window) {
-        if (!PointInsideClosedRect(x, y, bx0, bx1, by0, by1))
+        if (!region.ContainsSegment(a.x, a.y, b.x, b.y))
           return false;
-      } else if (k > 0 && SegIntersectsAABB(pts[k - 1].x, pts[k - 1].y, x, y,
-                                            bx0, bx1, by0, by1)) {
+      } else if (region.TouchesSegment(a.x, a.y, b.x, b.y)) {
         return true;
       }
     }
@@ -152,14 +150,13 @@ inline void SelectPaperEntitiesInBox(const PaperLayout& L, double bx0, double by
     switch (shape.form) {
     case Form::None:       return false;
     case Form::Path:       return pathHits(shape.path, windowMode);
-    case Form::Point:      return PointInsideClosedRect(shape.a.x, shape.a.y, bx0, bx1, by0, by1);
+    case Form::Point:      return region.ContainsPoint(shape.a.x, shape.a.y);
     case Form::Box:        return boxSel(shape.a.x, shape.a.y,
                                          static_cast<double>(shape.b.x), shape.b.y);
     case Form::PlanCircle: {
       const double cx = shape.a.x, cy = shape.a.y;
       const double r = shape.radius;
-      return windowMode ? CircleFullyInsideRect(cx, cy, r, bx0, bx1, by0, by1)
-                        : CircleIntersectsAABB(cx, cy, r, bx0, bx1, by0, by1);
+      return windowMode ? region.ContainsCircle(cx, cy, r) : region.TouchesCircle(cx, cy, r);
     }
     }
     return false;
@@ -210,10 +207,8 @@ inline void SelectPaperEntitiesInBox(const PaperLayout& L, double bx0, double by
       path(branch);
     double lx0 = 0.0, ly0 = 0.0, lx1 = 0.0, ly1 = 0.0;  // the label's frame, turned by its angle
     CadMultileaderLabelPlanBox(ml, &lx0, &ly0, &lx1, &ly1);
-    if (lx0 <= bx1 && lx1 >= bx0 && ly0 <= by1 && ly1 >= by0)
-      touch = true;
-    if (!(lx0 >= bx0 && lx1 <= bx1 && ly0 >= by0 && ly1 <= by1))
-      allIn = false;
+    touch = touch || region.TouchesBox(lx0, ly0, lx1, ly1);
+    allIn = allIn && region.ContainsBox(lx0, ly0, lx1, ly1);
     if (windowMode ? allIn : touch)
       out.push_back({T::Leader, mi});
   }

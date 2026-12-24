@@ -313,9 +313,11 @@ struct IsectConic {
 }
 
 /// Collect the segments and conics close enough to the cursor to take part in an intersection.
-/// \p skip says which Document entities take no part (isolated out).
+/// \p skip says which Document entities take no part (isolated out, or following the cursor), \p skipAlignment
+/// which alignments.
 void GatherNearCursor(const AppCommandState& cmd, double wx, double wy, double tol, const ray3d::Ray* ray,
-                      const std::function<bool(EntityKind, size_t)>& skip, std::vector<IsectSeg>* segs,
+                      const std::function<bool(EntityKind, size_t)>& skip,
+                      const std::function<bool(size_t)>& skipAlignment, std::vector<IsectSeg>* segs,
                       std::vector<IsectConic>* conics) {
   // Each Document kind's straight segments and exact flat curves (ADR-0011, issue #1700 phase 5b),
   // culled to the ones whose bounding sphere reaches the cursor.
@@ -350,7 +352,7 @@ void GatherNearCursor(const AppCommandState& cmd, double wx, double wy, double t
   constexpr double kSnapChord = 1e-4;
   for (size_t ai = 0; ai < cmd.drawing.alignments.size(); ++ai) {
     const alignment::Alignment& al = cmd.drawing.alignments[ai];
-    if (al.Empty())
+    if (al.Empty() || skipAlignment(ai))
       continue;
     const int nEnt = static_cast<int>(al.Entities().size());
     int seq = 0;
@@ -719,6 +721,22 @@ void AppendAlignmentQuadrantCandidates(SnapPickAccum* acc, double wx, double wy,
     }
   }
 }
+/// Whether the object moves with the cursor: \p exclude, or an object a grip drag is reshaping, joined ones
+/// included. Its own points, and its crossings with whatever it is dragged over, would always be in reach.
+bool FollowsCursor(const AppCommandState& cmd, const SnapExclude& exclude, SelectedEntity::Type type, int index) {
+  if (exclude.valid && exclude.type == type && exclude.index == index)
+    return true;
+  if (type == SelectedEntity::Type::Annotation)
+    return (cmd.dimGripMoveActive && cmd.dimGripAnnotationIndex == index) ||
+           (cmd.mtextGripMoveActive && cmd.mtextGripAnnotationIndex == index);
+  if (!cmd.entityGripMoveActive)
+    return false;
+  if (cmd.entityGripType == type && cmd.entityGripEntityIndex == index)
+    return true;
+  return std::any_of(cmd.entityGripCompanions.begin(), cmd.entityGripCompanions.end(),
+                     [&](const auto& c) { return c.type == type && c.index == index; });
+}
+
 } // namespace
 
 Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, double tolWorld,
@@ -816,8 +834,6 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
                        (wantNode ? bit(F::Node) : 0u) | (wantGeometricCenter ? bit(F::GeometricCenter) : 0u) |
                        (wantSurveyPoint || wantCenter ? bit(F::MarkerCenter) : 0u);
     snapCtx.chords = havePerpRef || wantNearest;
-    const std::optional<EntityKind> excludedKind =
-        exclude.valid ? EntityKindForSelection(exclude.type) : std::nullopt;
     std::vector<doc::EntitySnapPoint> pts;
     std::vector<doc::EntitySnapChord> chords;
     std::vector<doc::EntitySnapChord> outline;
@@ -873,7 +889,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
         for (size_t i = 0; i < n; ++i) {
           if (attrs && isolatedOut(*attrs, i))
             continue;
-          if (excludedKind && *excludedKind == kind && exclude.index == static_cast<int>(i))
+          if (FollowsCursor(cmd, exclude, SelectionTypeForEntityKind(kind), static_cast<int>(i)))
             continue;
           const EntityRef ref{kind, static_cast<int>(i)};
           pts.clear();
@@ -928,7 +944,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
     std::vector<CadBlockWorldConnection> ports;
     for (size_t i = 0; i < cmd.drawing.cadBlockRefs.size(); ++i) {
       if (isolatedOut(cmd.drawing.cadBlockRefAttrs, i) ||
-          (exclude.valid && exclude.type == SelectedEntity::Type::BlockRef && exclude.index == static_cast<int>(i)))
+          FollowsCursor(cmd, exclude, SelectedEntity::Type::BlockRef, static_cast<int>(i)))
         continue;
       ports.clear();
       CadBlockCollectWorldConnections(cmd.drawing.blockDefs, cmd.drawing.cadBlockRefs[i], static_cast<int>(i), &ports);
@@ -949,8 +965,12 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
   // REQ-490 alignments (issue #121 Phase 1): the geometry points a designer snaps to - beginning, end, PC, PT,
   // PI (a point no geometry passes through), curve centre and midpoints - plus Nearest on the true curve.
   // Computed from the exact geometry, never from a tessellation.
+  const auto alignmentFollows = [&](const alignment::Alignment& al) {
+    return FollowsCursor(cmd, exclude, SelectedEntity::Type::Alignment,
+                         static_cast<int>(&al - cmd.drawing.alignments.data()));
+  };
   for (const alignment::Alignment& al : cmd.drawing.alignments) {
-    if (al.Empty())
+    if (al.Empty() || alignmentFollows(al))
       continue;
     if (wantEndpoint || wantMidpoint || wantCenter || wantNode) {
       for (const alignment::GeometryPoint& gp : al.GeometryPoints()) {
@@ -981,7 +1001,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
 
   if (wantStation) {
     for (const alignment::Alignment& al : cmd.drawing.alignments) {
-      if (al.Empty())
+      if (al.Empty() || alignmentFollows(al))
         continue;
       const std::vector<double> raws = al.RawStationsForDisplayed(cmd.objectSnapStationDisplayed);
       for (const double raw : raws) {
@@ -1000,8 +1020,10 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
         cmd, wx, wy, static_cast<double>(tolWorld), acc.ray,
         [&](EntityKind kind, size_t i) {
           const std::vector<EntityAttributes>* attrs = GoSurvey::Document::EntityAttrsForKind(cmd.drawing, kind);
-          return attrs && isolatedOut(*attrs, i);  // the dragged object still crosses others
+          return (attrs && isolatedOut(*attrs, i)) ||
+                 FollowsCursor(cmd, exclude, SelectionTypeForEntityKind(kind), static_cast<int>(i));
         },
+        [&](size_t i) { return FollowsCursor(cmd, exclude, SelectedEntity::Type::Alignment, static_cast<int>(i)); },
         &isectSegs, &isectConics);
     if (isectSegs.size() + isectConics.size() >= 2) {
       std::vector<IsectCandidate> cand;
@@ -1178,8 +1200,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
     for (size_t si = 0; si < cmd.drawing.cadSolids.size(); ++si) {
       if (!SolidVisible(cmd, si))
         continue;  // layer off/frozen or isolated out — invisible and unclickable must not disagree
-      if (exclude.valid && exclude.type == SelectedEntity::Type::Solid &&
-          exclude.index == static_cast<int>(si))
+      if (FollowsCursor(cmd, exclude, SelectedEntity::Type::Solid, static_cast<int>(si)))
         continue;
       const CadSolidPtr& sp = cmd.drawing.cadSolids[si];
       if (!sp)
@@ -1675,15 +1696,9 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, double tolWor
 
   // CAD entity grips
   for (const SelectedEntity& sel : cmd.selection) {
-    if (exclude.valid && sel.type == exclude.type && sel.index == exclude.index) continue;
     // The moving entity must not snap its own live grip back to the preceding mouse frame; that
     // turns a drag into a sticky cursor. Other selected entities' grips remain valid targets.
-    if ((cmd.entityGripMoveActive && sel.type == cmd.entityGripType &&
-         sel.index == cmd.entityGripEntityIndex) ||
-        ((cmd.dimGripMoveActive || cmd.mtextGripMoveActive) &&
-         sel.type == SelectedEntity::Type::Annotation &&
-         sel.index == (cmd.dimGripMoveActive ? cmd.dimGripAnnotationIndex : cmd.mtextGripAnnotationIndex)))
-      continue;
+    if (FollowsCursor(cmd, exclude, sel.type, sel.index)) continue;
     if (sel.type == SelectedEntity::Type::LineSeg) {
       const size_t li = static_cast<size_t>(sel.index);
       if (li < cmd.drawing.lineCount()) {
@@ -1836,9 +1851,11 @@ TrackingHit FindTrackingAlignment(double wx, double wy, const std::vector<ray3d:
         *cmd, px, py, tolWorld, nullptr,
         [&](EntityKind kind, size_t i) {
           const std::vector<EntityAttributes>* attrs = GoSurvey::Document::EntityAttrsForKind(cmd->drawing, kind);
-          return !cmd->hiddenEntityIds.empty() && attrs && i < attrs->size() &&
-                 CadEntityIdHidden(&cmd->hiddenEntityIds, (*attrs)[i].id);
+          return (!cmd->hiddenEntityIds.empty() && attrs && i < attrs->size() &&
+                  CadEntityIdHidden(&cmd->hiddenEntityIds, (*attrs)[i].id)) ||
+                 FollowsCursor(*cmd, {}, SelectionTypeForEntityKind(kind), static_cast<int>(i));
         },
+        [&](size_t i) { return FollowsCursor(*cmd, {}, SelectedEntity::Type::Alignment, static_cast<int>(i)); },
         &segs, &conics);
     // The stretch of the path the cursor can reach; its crossings are the candidates.
     const curveisect::Seg path = h ? curveisect::Seg{{px - tolWorld, py}, {px + tolWorld, py}}

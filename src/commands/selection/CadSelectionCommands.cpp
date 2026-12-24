@@ -733,7 +733,7 @@ static bool SurveyLeaderLabelVisible(const AppCommandState& st, const SurveyPoin
 
 void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double za, double xb, double yb,
                               double zb, bool subtract, bool windowMode, bool includeSurveyPoints,
-                              const Camera* cam, double vpW, double vpH) {
+                              const Camera* cam, double vpW, double vpH, const std::vector<ray3d::Vec3>* lasso) {
   // Under an orbited camera a screen rectangle is NOT a world-axis-aligned rectangle — it projects
   // to a rotated quad — so testing world bounds against a world AABB selects the wrong objects
   // (REQ-058). When \p cam is supplied the whole test moves to SCREEN space: the drag corners and
@@ -782,18 +782,12 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
     SP(xa, ya, za, &xa, &ya);
     SP(xb, yb, zb, &xb, &yb);
   }
-  double mnX = std::min(xa, xb);
-  double mxX = std::max(xa, xb);
-  double mnY = std::min(ya, yb);
-  double mxY = std::max(ya, yb);
-  const double expand = 1e-4;
-  if (mxX - mnX < expand) {
-    mnX -= expand;
-    mxX += expand;
-  }
-  if (mxY - mnY < expand) {
-    mnY -= expand;
-    mxY += expand;
+  SelectRegion region = SelectRegion::Rect(xa, ya, xb, yb);
+  if (lasso && lasso->size() >= 3) {
+    std::vector<SelectRegion::Pt> outline(lasso->size());
+    for (size_t i = 0; i < lasso->size(); ++i)
+      SP((*lasso)[i].x, (*lasso)[i].y, (*lasso)[i].z, &outline[i].x, &outline[i].y);
+    region = SelectRegion::Lasso(std::move(outline));
   }
 
   // A CURVE is tested against the curve it draws, tessellated and projected per vertex — never
@@ -813,16 +807,14 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
     double px = 0.0;
     double py = 0.0;
     SP(pts[0].x, pts[0].y, pts[0].z, &px, &py);
-    if (windowMode && !PointInsideClosedRect(px, py, mnX, mxX, mnY, mxY))
-      return false;
     for (size_t i = 1; i < pts.size(); ++i) {
       double qx = 0.0;
       double qy = 0.0;
       SP(pts[i].x, pts[i].y, pts[i].z, &qx, &qy);
       if (windowMode) {
-        if (!PointInsideClosedRect(qx, qy, mnX, mxX, mnY, mxY))
+        if (!region.ContainsSegment(px, py, qx, qy))
           return false;
-      } else if (SegIntersectsAABB(px, py, qx, qy, mnX, mxX, mnY, mxY)) {
+      } else if (region.TouchesSegment(px, py, qx, qy)) {
         return true;
       }
       px = qx;
@@ -850,23 +842,22 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
       return CurveHitsRect(sh.path);
     case Form::Point: {
       if (!proj)  // plan: compare the point's own doubles, as a point always was (no float rounding)
-        return sh.a.x >= mnX && sh.a.x <= mxX && sh.a.y >= mnY && sh.a.y <= mxY;
+        return region.ContainsPoint(sh.a.x, sh.a.y);
       double px = 0.0, py = 0.0;
       SP(sh.a.x, sh.a.y, sh.a.z, &px, &py);
-      return PointInsideClosedRect(px, py, mnX, mxX, mnY, mxY);
+      return region.ContainsPoint(px, py);
     }
     case Form::Box: {
       double bmnX = sh.a.x, bmnY = sh.a.y;
       double bmxX = sh.b.x, bmxY = sh.b.y;
       SPBox(bmnX, bmnY, bmxX, bmxY, &bmnX, &bmnY, &bmxX, &bmxY);  // screen space when orbited
-      return windowMode ? (bmnX >= mnX && bmxX <= mxX && bmnY >= mnY && bmxY <= mxY)
-                        : !(bmxX < mnX || bmnX > mxX || bmxY < mnY || bmnY > mxY);
+      return windowMode ? region.ContainsBox(bmnX, bmnY, bmxX, bmxY)
+                        : region.TouchesBox(bmnX, bmnY, bmxX, bmxY);
     }
     case Form::PlanCircle: {
       const double cx = sh.a.x, cy = sh.a.y;
       const double r = sh.radius;
-      return windowMode ? CircleFullyInsideRect(cx, cy, r, mnX, mxX, mnY, mxY)
-                        : CircleIntersectsAABB(cx, cy, r, mnX, mxX, mnY, mxY);
+      return windowMode ? region.ContainsCircle(cx, cy, r) : region.TouchesCircle(cx, cy, r);
     }
     }
     return false;
@@ -962,7 +953,7 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
       emnY = std::min(emnY, sy);
       emxY = std::max(emxY, sy);
     }
-    if (emxX < mnX || emnX > mxX || emxY < mnY || emnY > mxY) return false;
+    if (emxX < region.mnX || emnX > region.mxX || emxY < region.mnY || emnY > region.mxY) return false;
     CadAnnotationTextPickQuad(st, annotation, xs, ys);
     place();
     curvePts.clear();
@@ -970,7 +961,7 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
     bool hit = CurveHitsRect(curvePts);
     if (!windowMode && !hit) {
       // A crossing rectangle wholly within the text box touches its interior, not its edges.
-      const double cx = .5 * (mnX + mxX), cy = .5 * (mnY + mxY);
+      const double cx = region.AnyPoint().x, cy = region.AnyPoint().y;
       double sign = 0.0;
       bool inside = true;
       for (int i = 0; i < 4; ++i) SP(xs[i], ys[i], zs[i], &xs[i], &ys[i]);
@@ -1017,7 +1008,7 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
             !strokesHitRect(strokes) &&
             // A crossing box wholly inside a hatch touches its fill.
             !(!proj &&
-              hatchgeom::ContainsPoint(st.drawing.cadFilledRegions[i], .5 * (mnX + mxX), .5 * (mnY + mxY))))
+              hatchgeom::ContainsPoint(st.drawing.cadFilledRegions[i], region.AnyPoint().x, region.AnyPoint().y)))
           continue;
         SelectedEntity e{};
         e.type = SelectionTypeForEntityKind(kind);
@@ -1056,8 +1047,8 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
       double amnX, amnY, amxX, amxY;
       CadAnnotationRoughBounds(annotation, st.drawing.modelUnitsPerPlottedInch, &amnX, &amnY, &amxX, &amxY);
       SPBox(amnX, amnY, amxX, amxY, &amnX, &amnY, &amxX, &amxY);
-      hit = windowMode ? amnX >= mnX && amxX <= mxX && amnY >= mnY && amxY <= mxY
-                       : !(amxX < mnX || amnX > mxX || amxY < mnY || amnY > mxY);
+      hit = windowMode ? region.ContainsBox(amnX, amnY, amxX, amxY)
+                       : region.TouchesBox(amnX, amnY, amxX, amxY);
     }
     if (hit) {
       SelectedEntity e{};
@@ -1127,8 +1118,8 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
     if (first)
       continue;
     SPBox(smnX, smnY, smxX, smxY, &smnX, &smnY, &smxX, &smxY);  // screen space when orbited
-    const bool hit = windowMode ? (smnX >= mnX && smxX <= mxX && smnY >= mnY && smxY <= mxY)
-                                : !(smxX < mnX || smnX > mxX || smxY < mnY || smnY > mxY);
+    const bool hit = windowMode ? region.ContainsBox(smnX, smnY, smxX, smxY)
+                                : region.TouchesBox(smnX, smnY, smxX, smxY);
     if (hit) {
       SelectedEntity e{};
       e.type = SelectedEntity::Type::Surface;
@@ -1164,8 +1155,8 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
       bx0 = std::min(bx0, sx); bx1 = std::max(bx1, sx);
       by0 = std::min(by0, sy); by1 = std::max(by1, sy);
     }
-    if (windowMode ? (bx0 >= mnX && bx1 <= mxX && by0 >= mnY && by1 <= mxY)
-                   : !(bx1 < mnX || bx0 > mxX || by1 < mnY || by0 > mxY)) {
+    if (windowMode ? region.ContainsBox(bx0, by0, bx1, by1)
+                   : region.TouchesBox(bx0, by0, bx1, by1)) {
       SelectedEntity e{};
       e.type = SelectedEntity::Type::Mesh;
       e.index = static_cast<int>(mi);
@@ -1190,8 +1181,8 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
       pmxY = std::max(pmxY, P[v + 1]);
     }
     SPBox(pmnX, pmnY, pmxX, pmxY, &pmnX, &pmnY, &pmxX, &pmxY);  // screen space when orbited
-    const bool hit = windowMode ? (pmnX >= mnX && pmxX <= mxX && pmnY >= mnY && pmxY <= mxY)
-                                : !(pmxX < mnX || pmnX > mxX || pmxY < mnY || pmnY > mxY);
+    const bool hit = windowMode ? region.ContainsBox(pmnX, pmnY, pmxX, pmxY)
+                                : region.TouchesBox(pmnX, pmnY, pmxX, pmxY);
     if (hit) {
       SelectedEntity e{};
       e.type = SelectedEntity::Type::PointCloud;
@@ -1216,7 +1207,7 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
       double spx, spy;
       SP(sp.easting, sp.northing, sp.elevation, &spx,
          &spy);
-      bool hitPoint = info.markerVisible && PointInsideClosedRect(spx, spy, mnX, mxX, mnY, mxY);
+      bool hitPoint = info.markerVisible && region.ContainsPoint(spx, spy);
       // Crossing box: also hit when the box touches any drawn marker arm/overlay/block stroke,
       // not only when it encloses the single center coordinate.
       if (!hitPoint && !windowMode && info.markerVisible) {
@@ -1224,7 +1215,7 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
           double sx0 = 0.0, sy0 = 0.0, sx1 = 0.0, sy1 = 0.0;
           SP(x0, y0, z0, &sx0, &sy0);
           SP(x1, y1, z1, &sx1, &sy1);
-          return SegIntersectsAABB(sx0, sy0, sx1, sy1, mnX, mxX, mnY, mxY);
+          return region.TouchesSegment(sx0, sy0, sx1, sy1);
         };
         if (info.explicitGeometry && info.style->markerType == 2u && !info.style->markerBlockName.empty()) {
           CadBlockRef ref = BuildSurveyMarkerBlockRef(st, *info.style, info.arm * 2.0);
@@ -1272,8 +1263,7 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
             hitPoint = testLocalSeg(0.0, -arm, 0.0, arm);
           if (!hitPoint && (overlay & 1u) != 0u) {
             if (!proj) {
-              hitPoint = CircleIntersectsAABB(sp.easting, sp.northing,
-                                              static_cast<double>(arm), mnX, mxX, mnY, mxY);
+              hitPoint = region.TouchesCircle(sp.easting, sp.northing, arm);
             } else {
               constexpr int kSegs = 16;
               constexpr double kTwoPi = 6.28318530717958647692;
@@ -1302,9 +1292,9 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
           CadAnnotationRoughBounds(lab, st.drawing.modelUnitsPerPlottedInch, &amnX, &amnY, &amxX, &amxY);
           SPBox(amnX, amnY, amxX, amxY, &amnX, &amnY, &amxX, &amxY);  // screen space when orbited
           if (windowMode)
-            hitLabel = amnX >= mnX && amxX <= mxX && amnY >= mnY && amxY <= mxY;
+            hitLabel = region.ContainsBox(amnX, amnY, amxX, amxY);
           else
-            hitLabel = !(amxX < mnX || amnX > mxX || amxY < mnY || amnY > mxY);
+            hitLabel = region.TouchesBox(amnX, amnY, amxX, amxY);
         }
       }
       bool hitLeader = false;
@@ -1317,7 +1307,7 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
         const auto leader = BuildSurveyLabelLeader(st, sp, label, mup, proj ? cam : nullptr, vpW, vpH);
         if (leader) {
           const auto hits = [&](const auto& a, const auto& b) {
-            return SegIntersectsAABB(a.x, a.y, b.x, b.y, mnX, mxX, mnY, mxY);
+            return region.TouchesSegment(a.x, a.y, b.x, b.y);
           };
           hitLeader = hits(leader->label, leader->elbow) || hits(leader->elbow, leader->tip) ||
                       hits(leader->tip, leader->arrowLeft) || hits(leader->tip, leader->arrowRight) ||
@@ -1351,9 +1341,9 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
     SPBox(pmnX, pmnY, pmxX, pmxY, &pmnX, &pmnY, &pmxX, &pmxY);
     bool hit = false;
     if (windowMode)
-      hit = pmnX >= mnX && pmxX <= mxX && pmnY >= mnY && pmxY <= mxY;
+      hit = region.ContainsBox(pmnX, pmnY, pmxX, pmxY);
     else
-      hit = !(pmxX < mnX || pmnX > mxX || pmxY < mnY || pmnY > mxY);
+      hit = region.TouchesBox(pmnX, pmnY, pmxX, pmxY);
     if (hit) {
       SelectedEntity e{};
       e.type  = SelectedEntity::Type::PdfUnderlay;
@@ -2732,6 +2722,7 @@ void BeginSelectionBoxCorner(AppCommandState& st, double wx, double wy, double a
   st.selBoxAnchorZ = st.uiCursorWorldZ;
   st.selBoxAnchorScreenX = anchorScreenX;
   st.selBoxAnchorScreenY = anchorScreenY;
+  st.selBoxLasso.clear();
   st.selBoxWaitingSecond = true;
 }
 
@@ -2742,7 +2733,7 @@ void UpdateSelectionBoxPreview(AppCommandState& st, double wx, double wy, bool w
     st.selBoxPreviewKeyValid = false;
     return;
   }
-  const std::array<double, 11> key = {st.selBoxAnchorX,
+  const std::array<double, 12> key = {st.selBoxAnchorX,
                                       st.selBoxAnchorY,
                                       st.selBoxAnchorZ,
                                       wx,
@@ -2752,7 +2743,8 @@ void UpdateSelectionBoxPreview(AppCommandState& st, double wx, double wy, bool w
                                       st.viewportPanX + st.viewportPanY,
                                       st.viewportZoom,
                                       static_cast<double>(st.cadGpuRevision),
-                                      static_cast<double>(st.hiddenEntityIds.size())};
+                                      static_cast<double>(st.hiddenEntityIds.size()),
+                                      static_cast<double>(st.selBoxLasso.size())};
   if (st.selBoxPreviewKeyValid && key == st.selBoxPreviewKey)
     return;
   st.selBoxPreviewKey = key;
@@ -2765,7 +2757,7 @@ void UpdateSelectionBoxPreview(AppCommandState& st, double wx, double wy, bool w
   std::vector<int> savedSurvey;
   savedSurvey.swap(st.selectedSurveyPointIndices);
   ComputeSelectionFromRect(st, st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ, wx, wy, st.uiCursorWorldZ,
-                           /*subtract=*/false, windowMode, /*includeSurveyPoints=*/true, cam, vpW, vpH);
+                           /*subtract=*/false, windowMode, /*includeSurveyPoints=*/true, cam, vpW, vpH, &st.selBoxLasso);
   for (int index : st.selectedSurveyPointIndices) SyncSurveyPointLinkedMtextSelection(st, index);
   st.selBoxPreview.swap(st.selection);
   st.selection.swap(savedSel);

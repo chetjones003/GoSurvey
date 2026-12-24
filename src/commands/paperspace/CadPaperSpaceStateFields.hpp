@@ -72,10 +72,10 @@
   double paperStretchBaseXIn = 0.0;
   double paperStretchBaseYIn = 0.0;
   /// True iff \ref selectedPaperEntities was populated by a box-select (not a plain click) and the
-  /// rect below is that box, in paper inches. Set at the end of `closePaperSelBox` regardless of
+  /// region below is that box. Set at the end of `closePaperSelBox` regardless of
   /// which command (if any) is active; cleared by `ClearPaperEntitySelection`/
   /// `TogglePaperEntitySelection` (the shared funnel every non-box selection change goes through),
-  /// so a plain click-select never leaves a stale rect behind. When false, paper STRETCH degrades to
+  /// so a plain click-select never leaves a stale one behind. When false, paper STRETCH degrades to
   /// a whole-entity translate of the current selection — matching AutoCAD's own degradation for a
   /// non-crossing pickfirst set.
   bool  paperSelBoxLastValid = false;
@@ -101,8 +101,7 @@
   bool  paperChamferAwaitingSecondDist = false;
   bool  paperChamferAwaitingAngle = false;
   bool  paperChamferAwaitingTrim = false;
-  double paperSelBoxLastMnXIn = 0.0, paperSelBoxLastMxXIn = 0.0;
-  double paperSelBoxLastMnYIn = 0.0, paperSelBoxLastMxYIn = 0.0;
+  SelectRegion paperSelBoxLast;  ///< that box or lasso, in paper inches
   // Floating model space (REQ-036): edit the model IN PLACE through a viewport. The active space stays
   // the paper layout (sheet + viewports stay visible); model edit/snap/draw is routed through the viewport.
   int    floatingViewportLayout = -1;   ///< paper layout of the floating viewport, or -1 if not floating.

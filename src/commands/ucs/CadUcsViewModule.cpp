@@ -241,10 +241,8 @@ void ZoomSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
   }
   if (!st.selBoxWaitingSecond)
     return;
-  st.pendingZoomMnX = std::min<double>(static_cast<double>(st.selBoxAnchorX), pick.localX);
-  st.pendingZoomMxX = std::max<double>(static_cast<double>(st.selBoxAnchorX), pick.localX);
-  st.pendingZoomMnY = std::min<double>(static_cast<double>(st.selBoxAnchorY), pick.localY);
-  st.pendingZoomMxY = std::max<double>(static_cast<double>(st.selBoxAnchorY), pick.localY);
+  st.pendingZoomCorner = {st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ};
+  st.pendingZoomOpposite = {pick.localX, pick.localY, st.uiCursorWorldZ};
   st.selBoxWaitingSecond = false;
   st.pendingZoomWindow = true;
   EndSession(st);

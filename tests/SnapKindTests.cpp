@@ -653,7 +653,7 @@ TEST_CASE("Pick: two equally near objects resolve in the order they always did",
   CHECK(PickedType(st, 0.0, 0.1) == SelectedEntity::Type::Point);
 }
 
-TEST_CASE("Snap: the object being dragged still meets others at an intersection", "[snap][issue1700]") {
+TEST_CASE("Snap: an object being dragged offers no intersections of its own", "[snap][issue1700]") {
   AppCommandState st;
   st.drawing.pushLine(CadLineRecord{-5.0, 0.0, 0.0, 5.0, 0.0, 0.0});
   st.drawing.pushLine(CadLineRecord{0.0, -5.0, 0.0, 0.0, 5.0, 0.0});
@@ -662,7 +662,30 @@ TEST_CASE("Snap: the object being dragged still meets others at an intersection"
   ex.valid = true;
   ex.type = SelectedEntity::Type::LineSeg;
   ex.index = 1;
-  CheckHit(Snap(st, 0.1, 0.1, SnapKind::Intersection, ex), SnapKind::Intersection, 0.0, 0.0, 0.0);
+  CheckHit(Snap(st, 0.1, 0.1, SnapKind::Intersection), SnapKind::Intersection, 0.0, 0.0, 0.0);
+  CHECK_FALSE(Snap(st, 0.1, 0.1, SnapKind::Intersection, ex).valid);
+}
+
+TEST_CASE("Snap: a grip drag leaves out the polyline it reshapes and the lines joined to it", "[snap]") {
+  AppCommandState st;
+  st.drawing.userPolylineOffsets = {0, 3};
+  st.drawing.pushVertex(CadPolyVertex{0.0, 10.0, 0.0});
+  st.drawing.pushVertex(CadPolyVertex{0.0, 0.0, 0.0});
+  st.drawing.pushVertex(CadPolyVertex{10.0, 0.0, 0.0});
+  st.drawing.userPolylineVertsBulge = {0.0, 0.0, 0.0};
+  st.drawing.userPolylineVertsNormal = {0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0};
+  st.drawing.userPolylineClosed = {0};
+  st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
+  st.drawing.pushLine(CadLineRecord{0.0, 0.0, 0.0, -7.0, -7.0, 0.0});
+  st.drawing.userLineAttrs.resize(1);
+  st.entityGripMoveActive = true;
+  st.entityGripType = SelectedEntity::Type::Polyline;
+  st.entityGripEntityIndex = 0;
+  st.entityGripWhich = 1;
+  CheckHit(Snap(st, 0.1, 0.1, SnapKind::Endpoint), SnapKind::Endpoint, 0.0, 0.0, 0.0);  // the line's own end
+  st.entityGripCompanions.push_back({SelectedEntity::Type::LineSeg, 0, 0});
+  CHECK_FALSE(Snap(st, 0.1, 0.1, SnapKind::Endpoint).valid);
+  CHECK_FALSE(Snap(st, 0.1, 0.1, SnapKind::Intersection).valid);  // where its two segments meet
 }
 
 // --- Window and crossing selection (issue #1700 phase 5c) -----------------------------------------
@@ -719,6 +742,34 @@ TEST_CASE("Box select: each kind by window (all inside) and crossing (any touchi
     CHECK(BoxSelect(st, 15, 9, 17, 13, false) == 1);  // touching it
     CHECK(BoxSelect(st, 15, 9, 17, 13, true) == 0);
   }
+}
+
+TEST_CASE("Lasso select: what counts is the drawn outline, not its bounds", "[snap][select]") {
+  AppCommandState st;
+  AddLine(st);  // (10,12)-(20,12)
+  const auto pick = [&](const std::vector<ray3d::Vec3>& lasso, bool window) {
+    st.selection.clear();
+    ComputeSelectionFromRect(st, 0, 0, 0, 0, 0, 0, false, window, false, nullptr, 0, 0, &lasso);
+    return st.selection.size();
+  };
+  const std::vector<ray3d::Vec3> around{{9, 11, 0}, {21, 11, 0}, {21, 13, 0}, {9, 13, 0}};
+  CHECK(pick(around, true) == 1);
+  // A U with its opening upward, both ends of the line in its arms: no window, but a crossing.
+  const std::vector<ray3d::Vec3> u{{9, 5, 0}, {21, 5, 0}, {21, 13, 0}, {19, 13, 0}, {19, 7, 0}, {11, 7, 0}, {11, 13, 0}, {9, 13, 0}};
+  CHECK(pick(u, true) == 0);
+  CHECK(pick(u, false) == 1);
+  // The line lies in the corner the triangle leaves out of its bounds.
+  const std::vector<ray3d::Vec3> beside{{9, 0, 0}, {30, 0, 0}, {30, 13, 0}};
+  CHECK(pick(beside, false) == 0);
+
+  st.drawing.userLinesFlat.clear();
+  st.drawing.userLineAttrs.clear();
+  st.drawing.pushCircle(CadCircleRecord{0.0, 0.0, 0.0, 2.0});
+  st.drawing.userCircleAttrs.push_back(EntityAttributes{});
+  CHECK(pick({{-3, -3, 0}, {3, -3, 0}, {3, 3, 0}, {-3, 3, 0}}, true) == 1);
+  CHECK(pick({{-3, -3, 0}, {3, -3, 0}, {3, 3, 0}}, true) == 0);   // cut by the lasso's closing side
+  CHECK(pick({{-3, -3, 0}, {3, -3, 0}, {3, 3, 0}}, false) == 1);
+  CHECK(pick({{-.5, -.5, 0}, {.5, -.5, 0}, {0, .5, 0}}, false) == 0);  // inside the hollow circle
 }
 
 TEST_CASE("Box select: a window must enclose a polyline's bulge too", "[snap][select][issue1700]") {

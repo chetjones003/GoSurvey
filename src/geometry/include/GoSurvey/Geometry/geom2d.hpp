@@ -18,6 +18,42 @@ bool CircleFullyInsideRect(double cx, double cy, double r, double mnX, double mx
 
 bool PointInsideClosedRect(double x, double y, double mnX, double mxX, double mnY, double mxY);
 
+/// The area a selection covers: a rectangle, or a lasso drawn freehand. "Contains" is what a window selection
+/// asks of an object, "Touches" what a crossing one asks.
+class SelectRegion {
+ public:
+  struct Pt {
+    double x = 0.0, y = 0.0;
+  };
+  /// The rectangle with these opposite corners, in any order.
+  [[nodiscard]] static SelectRegion Rect(double xa, double ya, double xb, double yb);
+  /// The area inside \p outline and the outline itself, closed from its last point to its first. An outline that
+  /// crosses itself covers every part it goes round. Points with no finite place are left out; fewer than three
+  /// left cover nothing.
+  [[nodiscard]] static SelectRegion Lasso(std::vector<Pt> outline);
+
+  double mnX = 0.0, mxX = 0.0, mnY = 0.0, mxY = 0.0;  ///< bounds; exactly the area when it is a rectangle
+
+  [[nodiscard]] bool ContainsPoint(double x, double y) const;
+  [[nodiscard]] bool ContainsSegment(double x0, double y0, double x1, double y1) const;
+  [[nodiscard]] bool TouchesSegment(double x0, double y0, double x1, double y1) const;
+  [[nodiscard]] bool ContainsBox(double bx0, double by0, double bx1, double by1) const;
+  [[nodiscard]] bool TouchesBox(double bx0, double by0, double bx1, double by1) const;
+  [[nodiscard]] bool ContainsCircle(double cx, double cy, double r) const;
+  /// The circle's line, not the disk inside it.
+  [[nodiscard]] bool TouchesCircle(double cx, double cy, double r) const;
+  /// A point of the area. When the area touches none of an object's edges, it is wholly inside the object
+  /// exactly when this point is.
+  [[nodiscard]] Pt AnyPoint() const;
+
+ private:
+  [[nodiscard]] int BandOf(double y) const;
+  [[nodiscard]] bool CrossesOutline(double x0, double y0, double x1, double y1) const;
+  [[nodiscard]] bool OutlineMeetsCircle(double cx, double cy, double r) const;
+  std::vector<Pt> m_Outline;             ///< empty for a rectangle
+  std::vector<std::vector<int>> m_Bands;  ///< outline edges by the horizontal band they pass through
+};
+
 /// World XY minus a view anchor, cast to float (keeps sub-unit detail near large state-plane values).
 void WorldToViewRelativeFloat(double worldX, double worldY, double anchorX, double anchorY, float* relX,
                               float* relY);

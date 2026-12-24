@@ -53,19 +53,13 @@ struct QuadFace {
   double labelMaxWidth = 0.0;  ///< Label must be shrunk to fit this many pixels, never omitted.
 };
 
-struct CompassLabel {
-  const char* text = "";
-  Point at;
-  bool shown = false;  ///< False when two bearings collapse onto one spot (edge-on views).
-  bool behind = false; ///< On the far side of the cube: painted before the faces so the cube hides it.
-};
-
 struct AxisNode {
   int face = 0;         ///< Index into kFaces.
   Point at;             ///< Projected screen centre of the orbital node.
   double depth = 0.0;    ///< Positive = closer to eye.
   double nz = 0.0;       ///< World Z component of this axis (+1 top, -1 bottom, 0 horizontal).
   bool positive = false;
+  double shown = 1.0;    ///< 0 when a nearer node covers it, 1 when clear of every nearer node.
 };
 
 struct Scene {
@@ -80,11 +74,10 @@ struct Scene {
   static constexpr double kCollarSplit1Deg = 249.0;
   static constexpr double kCollarSplit2Deg = 291.0;
   static constexpr double kCollarEndDeg = 332.0;
-  static constexpr int kRingSegments = 48;
-  Point ring[kRingSegments];   ///< Compass ring, tilted with the camera.
+  static constexpr int kRingSegments = 72;
+  Point ring[kRingSegments];   ///< Compass ring round the hub, tilted with the camera, clockwise from north.
   QuadFace quads[6];           ///< Sorted far to near, so painting in order is correct.
   AxisNode nodes[6];           ///< 6 orbital axis nodes sorted far to near (shared by Paint & HitTest).
-  CompassLabel compass[4];
   double ucsAzimuthOffsetDeg = 0.0;
   float cameraAzimuthDeg = 0.f, cameraElevationDeg = 90.f;
 };
@@ -172,14 +165,14 @@ inline float WrapDeg(double deg) {
     *depth = R[2] * wx + R[6] * wy + R[10] * wz;
   };
 
-  // Compass ring: a circle on the cube's base plane, so it tilts with the view.
+  // Compass ring: a circle through the hub in the plane of the N, E, S and W nodes, so it tilts with the view and
+  // the nodes stand in it at every angle.
   const double ucsRad = ucsAzimuthOffsetDeg * kDeg;
   const double groundR = s.ringRadius / cubeScale;
-  constexpr double kGroundZ = -0.92;
   for (int i = 0; i < Scene::kRingSegments; ++i) {
     const double a = ucsRad + static_cast<double>(i) / Scene::kRingSegments * 2.0 * kPi;
     double depth = 0.0;
-    proj(groundR * std::sin(a), groundR * std::cos(a), kGroundZ, &s.ring[i].x, &s.ring[i].y, &depth);
+    proj(groundR * std::sin(a), groundR * std::cos(a), 0.0, &s.ring[i].x, &s.ring[i].y, &depth);
   }
 
   QuadFace quads[6];
@@ -207,7 +200,9 @@ inline float WrapDeg(double deg) {
   std::sort(quads, quads + 6, [](const QuadFace& a, const QuadFace& b) { return a.depth < b.depth; });
   std::copy(quads, quads + 6, s.quads);
 
-  // 6 orbital axis nodes projected with the exact same view rotation, sorted far to near.
+  // 6 orbital axis nodes projected with the exact same view rotation, sorted far to near. The level ones turn with
+  // the active coordinate system, as the ring does and as the views they lead to do.
+  const double ucsCos = std::cos(ucsRad), ucsSin = std::sin(ucsRad);
   AxisNode nodes[6];
   for (int i = 0; i < 6; ++i) {
     const Face& f = kFaces[i];
@@ -215,32 +210,21 @@ inline float WrapDeg(double deg) {
     n.face = i;
     n.nz = f.nz;
     n.positive = (f.nx + f.ny + f.nz) > 0.0;
-    n.at.x = cx + (R[0] * f.nx + R[4] * f.ny + R[8] * f.nz) * s.gimbalRadius;
-    n.at.y = cy - (R[1] * f.nx + R[5] * f.ny + R[9] * f.nz) * s.gimbalRadius;
-    n.depth = R[2] * f.nx + R[6] * f.ny + R[10] * f.nz;
+    const double ax = f.nx * ucsCos + f.ny * ucsSin, ay = f.ny * ucsCos - f.nx * ucsSin;
+    n.at.x = cx + (R[0] * ax + R[4] * ay + R[8] * f.nz) * s.gimbalRadius;
+    n.at.y = cy - (R[1] * ax + R[5] * ay + R[9] * f.nz) * s.gimbalRadius;
+    n.depth = R[2] * ax + R[6] * ay + R[10] * f.nz;
   }
   std::sort(nodes, nodes + 6, [](const AxisNode& a, const AxisNode& b) { return a.depth < b.depth; });
   std::copy(nodes, nodes + 6, s.nodes);
 
-  // Compass letters on the ring; when two collapse onto one spot (edge-on) the nearer one wins.
-  const char* const names[4] = {"N", "E", "S", "W"};
-  struct Item { CompassLabel label; double depth = 0.0; } items[4];
-  for (int i = 0; i < 4; ++i) {
-    const double a = ucsRad + static_cast<double>(i) * 90.0 * kDeg;
-    items[i].label.text = names[i];
-    proj(groundR * std::sin(a), groundR * std::cos(a), kGroundZ, &items[i].label.at.x, &items[i].label.at.y,
-         &items[i].depth);
-    items[i].label.shown = true;
-    items[i].label.behind = items[i].depth < 0.0;
-  }
-  std::sort(items, items + 4, [](const Item& a, const Item& b) { return a.depth > b.depth; });
-  constexpr float kStackPx = 10.f;
-  for (int i = 0; i < 4; ++i)
-    for (int j = 0; j < i && items[i].label.shown; ++j) {
-      const double dx = items[i].label.at.x - items[j].label.at.x, dy = items[i].label.at.y - items[j].label.at.y;
-      if (items[j].label.shown && dx * dx + dy * dy < kStackPx * kStackPx) items[i].label.shown = false;
+  // Two nodes in line with the eye would show as one lopsided blob, so the farther fades as the nearer covers it.
+  constexpr double kCoveredPx = 9.0, kClearPx = 18.0;
+  for (int i = 0; i < 6; ++i)
+    for (int j = i + 1; j < 6; ++j) {
+      const double gap = std::hypot(s.nodes[i].at.x - s.nodes[j].at.x, s.nodes[i].at.y - s.nodes[j].at.y);
+      s.nodes[i].shown = std::min(s.nodes[i].shown, std::clamp((gap - kCoveredPx) / (kClearPx - kCoveredPx), 0.0, 1.0));
     }
-  for (int i = 0; i < 4; ++i) s.compass[i] = items[i].label;
   return s;
 }
 

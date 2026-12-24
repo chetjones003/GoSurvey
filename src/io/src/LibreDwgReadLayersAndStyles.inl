@@ -58,21 +58,10 @@ int StyleOptionIndex(std::initializer_list<const char*> options, const std::stri
   return 0;
 }
 std::string StyleDecimalPrecision(int precision) { return precision <= 0 ? "0" : "0." + std::string(std::clamp(precision, 0, 8), '0'); }
-int StylePrecision(const std::string& text) {
-  const auto point = text.find('.');
-  if (point == std::string::npos) return 0;
-  int count = 0;
-  for (std::size_t i = point + 1; i < text.size() && text[i] >= '0' && text[i] <= '9'; ++i) ++count;
-  return std::clamp(count, 0, 8);
-}
 std::string StyleAngularPrecision(int format, int precision) {
   if (format != 1 && format != 4) return StyleDecimalPrecision(precision);
   return precision <= 0 ? "0d" : precision <= 2 ? "0d00'" :
       precision <= 4 ? "0d00'00\"" : "0d00'00." + std::string(std::min(precision - 4, 4), '0') + "\"";
-}
-int StyleAngularPrecisionValue(const std::string& text) {
-  return text.find('"') != std::string::npos ? 4 + StylePrecision(text) :
-      text.find('\'') != std::string::npos ? 2 : StylePrecision(text);
 }
 int StyleWeight(const std::string& text) {
   if (text == "ByLayer") return -1;

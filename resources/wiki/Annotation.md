@@ -201,6 +201,10 @@ Named dimension styles are saved in drawing data and mapped to DWG `DIMSTYLE` re
 [[Commands/dimsty]] for the current AutoCAD compatibility limits. Each dimension is measured and
 redrawn with its own style, not the current one.
 
+A dimension from an AutoCAD drawing can carry its own **text**, **dimension line** and **extension line**
+colors and its own **angle format and precision** over its style. GoSurvey shows them, plots them, and
+writes them back to DWG. Giving the dimension another style in [[Properties]] clears them.
+
 ### Multileader styles
 
 Type `MSTY` or choose **Manage Multileader Styles…** to list, create, modify, delete and set current the

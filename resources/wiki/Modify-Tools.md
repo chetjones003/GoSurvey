@@ -338,7 +338,8 @@ Grips follow AutoCAD's set:
   passes through its old middle point.
 - **Polylines, rectangles and 3D polylines** have a grip on every vertex and on the middle of every
   straight segment. Dragging a segment grip moves the whole segment. An arc beside a moved vertex or
-  segment still passes through its old middle point. Hover a grip for its menu:
+  segment still passes through its old middle point. Hover a grip for its menu. It opens beside the
+  grip, so you can ignore it and click or drag the grip as usual:
   - vertex — **Stretch Vertex**, **Add Vertex**, **Remove Vertex**;
   - segment middle — **Stretch**, **Add Vertex**.
 

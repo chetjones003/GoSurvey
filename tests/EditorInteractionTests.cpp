@@ -2,6 +2,7 @@
 #include "CadCommandsInternal.hpp"  // ComputeSelectionFromRect
 #include "CadDynInput.hpp"
 #include "CadSnap.hpp"
+#include "ViewportPickPolicy.hpp"
 #include "CadPropertyEdit.hpp"
 #include "CadRubberPreview.hpp"
 #include "pipe/CadPipeCommands.hpp"
@@ -881,4 +882,11 @@ TEST_CASE("A grip shared by a locked and an unlocked object moves only the unloc
   CHECK(st.entityGripWhich == 0);
   CHECK(st.entityGripCompanions.empty());  // the locked line's end does not follow
   CHECK(log.empty());
+}
+
+TEST_CASE("A click made while the pointer moves is not a drag", "[editor][selection]") {
+  CHECK_FALSE(ViewportPressWasDrag(0.0, 5000.0));   // held still
+  CHECK_FALSE(ViewportPressWasDrag(7.9, 5000.0));   // hand tremor
+  CHECK(ViewportPressWasDrag(8.0, kViewportDragHoldMs));
+  CHECK_FALSE(ViewportPressWasDrag(300.0, kViewportDragHoldMs - 1.0));  // clicked in passing
 }

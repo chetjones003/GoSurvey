@@ -586,6 +586,7 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
     apply(common->parent, at);
     if (r2018Write && an.annotative && common->parent != nullptr)
       WriteAnnotativeEntityEed(dwg, common->parent, &an.annotativeVisibleScaleNames);
+    AppendDimensionOverrideEed(dwg, common->parent, an.dimOverrides);
     if (annotCtx.enabled && an.annotative && common->parent != nullptr) {
       DwgExportDimContextKind dimCtxKind = DwgExportDimContextKind::Aligned;
       if (an.kind == CadAnnotation::Kind::DimLinear)
