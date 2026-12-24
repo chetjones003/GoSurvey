@@ -283,3 +283,40 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
   }
   for (const Tally* t : {&aligned, &horizontal, &vertical, &angular, &feetInches, &architectural, &fractional, &area}) t->Finish();
 }
+
+TEST_CASE("DIMANGULAR reads corners of every width, inside and outside", "[precision][handmath][issue1908]") {
+  int checked = 0, wrong = 0;
+  std::string first;
+  const auto corner = [&](long long e, long long n, long long de1, long long dn1, long long de2, long long dn2, const std::string& inside,
+                          const std::string& outside) {
+    // A point between the legs: each leg brought to about the same length. The other side is straight across.
+    const double l1 = std::hypot(static_cast<double>(de1), static_cast<double>(dn1)), l2 = std::hypot(static_cast<double>(de2), static_cast<double>(dn2));
+    const long long midE = std::llround(1e6 * (static_cast<double>(de1) / l1 + static_cast<double>(de2) / l2));
+    const long long midN = std::llround(1e6 * (static_cast<double>(dn1) / l1 + static_cast<double>(dn2) / l2));
+    for (int places = 0; places <= 4; ++places) {
+      for (const bool out : {false, true}) {
+        Run r;
+        r.st.angleDisplayType = 0;
+        r.st.angleDisplayPrecision = places;
+        const auto point = [&](long long dE, long long dN) { return Typed(e + dE) + "," + Typed(n + dN); };
+        r.Cmds({"DIMANGULAR", point(0, 0), point(de1, dn1), point(de2, dn2)});
+        const long long x = out ? -midE : midE, y = out ? -midN : midN;
+        CadAnnotation shown;
+        const bool drawn = CadDimAngularBuildDraft(r.st, static_cast<double>(e + x) / 1000.0 - r.st.drawing.worldDocumentOriginX,
+                                                   static_cast<double>(n + y) / 1000.0 - r.st.drawing.worldDocumentOriginY, &shown);
+        r.Cmd(point(x, y));
+        const std::string want = handmath::Rounded(out ? outside : inside, places) + "\xC2\xB0";
+        const std::string placed = r.st.drawing.cadAnnotations.empty() ? "nothing" : r.st.drawing.cadAnnotations.back().text;
+        ++checked;
+        if ((!drawn || shown.text != want || placed != want) && ++wrong <= 4)
+          first += "\n  by hand " + want + ", while dragging " + shown.text + ", placed " + placed;
+      }
+    }
+  };
+#define ANGLE(...) corner(__VA_ARGS__);
+#include "HandMathAngles.inc"
+#undef ANGLE
+  INFO(wrong << " of " << checked << " wrong" << first);
+  CHECK(wrong == 0);
+  CHECK(checked == 4000);
+}

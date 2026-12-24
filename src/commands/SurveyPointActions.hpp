@@ -7,6 +7,7 @@
 #include <GoSurvey/Survey/SurveyPoints.hpp>
 
 struct AppCommandState;
+struct DrawingContent;
 
 /// Resolve a survey point's label link to an index into \c st.drawing.cadAnnotations, or -1 if there is none.
 ///
@@ -64,6 +65,8 @@ void DuplicateSelectedSurveyPointsReflected(AppCommandState& st, double x0, doub
 void RemoveSurveyPointAt(AppCommandState& st, size_t index);
 
 
+/// The units and templates \p drawing's point labels are written with; they point into it.
+[[nodiscard]] SurveyPointLabelFormat SurveyPointLabelFormatOf(const DrawingContent& drawing);
 
 void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::vector<std::string>* log);
 

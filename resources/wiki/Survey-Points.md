@@ -184,6 +184,9 @@ Use **Toolspace → Settings → Point → Label Styles** to position the indivi
 named point label style. Choose an anchor and enter X and Y offsets in plotted inches for each
 component. The drawing saves these settings with the style.
 
+A component can print coordinates and elevations in metres, feet or inches. Feet and inches follow the
+drawing's foot definition (US survey or international) in **Drawing Settings**.
+
 Each label style has an **editable template**. Press **Edit Template** to open the editor, which
 offers:
 
