@@ -66,7 +66,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
         ext = {frame.zAxis.x, frame.zAxis.y, frame.zAxis.z};
       }
     }
-    if (Dwg_Entity_ARC* e = dwg_add_ARC(blkhdr, &c, static_cast<double>(arc.r), a0, a1)) {
+    if (Dwg_Entity_ARC* e = dwg_add_ARC(blkhdr, &c, arc.r, DwgAngle(a0), DwgAngle(a1))) {
       e->extrusion.x = ext.x;
       e->extrusion.y = ext.y;
       e->extrusion.z = ext.z;
@@ -187,6 +187,22 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
   }
 }
 
+/// Adds an INSERT of \p name standing at \p xf, moved by \p addX and \p addY, in the plane it is tilted to.
+static Dwg_Entity_INSERT* AddDwgInsert(Dwg_Object_BLOCK_HEADER* hdr, const std::string& name, const CadBlockXform& xf,
+                                       double addX, double addY) {
+  dwg_point_3d ins{xf.x + addX, xf.y + addY, xf.z};
+  double rotation = DwgAngle(xf.rotZ);
+  BITCODE_BE normal{0.0, 0.0, 1.0};
+  ray3d::Vec3 ocs;
+  if ((xf.rotX != 0.0 || xf.rotY != 0.0) &&
+      InsertToOcs(xf, ins.x, ins.y, ins.z, &ocs, &normal.x, &normal.y, &normal.z, &rotation))
+    ins = {ocs.x, ocs.y, ocs.z};
+  Dwg_Entity_INSERT* e = dwg_add_INSERT(hdr, &ins, name.c_str(), xf.sx, xf.sy, xf.sz, rotation);
+  if (e != nullptr)
+    e->extrusion = normal;
+  return e;
+}
+
 static void WriteBlockDefinitionNestedInserts(Dwg_Object_BLOCK_HEADER* blkhdr, const CadBlockContent& content,
                                                TableWriter& tw) {
   if (blkhdr == nullptr)
@@ -194,11 +210,7 @@ static void WriteBlockDefinitionNestedInserts(Dwg_Object_BLOCK_HEADER* blkhdr, c
   for (const CadBlockNested& n : content.nested) {
     if (n.defName.empty())
       continue;
-    dwg_point_3d ins{static_cast<double>(n.xf.x), static_cast<double>(n.xf.y), static_cast<double>(n.xf.z)};
-    if (Dwg_Entity_INSERT* e0 =
-            dwg_add_INSERT(blkhdr, &ins, n.defName.c_str(), static_cast<double>(n.xf.sx),
-                           static_cast<double>(n.xf.sy), static_cast<double>(n.xf.sz),
-                           static_cast<double>(n.xf.rotZ)))
+    if (Dwg_Entity_INSERT* e0 = AddDwgInsert(blkhdr, n.defName, n.xf, 0.0, 0.0))
       tw.Apply(e0->parent, n.attrs);
   }
 }
@@ -210,6 +222,7 @@ Dwg_Object_BLOCK_HEADER* EnsureSurveyPointBlockDef(Dwg_Data* dwg, double markerR
   Dwg_Object_BLOCK_HEADER* blkhdr = dwg_add_BLOCK_HEADER(dwg, kSurveyPointBlockName);
   if (blkhdr == nullptr)
     return nullptr;
+  blkhdr->explodable = 1;
   dwg_add_BLOCK(blkhdr, kSurveyPointBlockName);
   dwg_point_3d c{0.0, 0.0, 0.0};
   dwg_add_CIRCLE(blkhdr, &c, markerRadius);
@@ -228,6 +241,7 @@ Dwg_Object_BLOCK_HEADER* EnsureStyledSurveyPointBlockDef(
     const SurveyPointStyleDefinition& style, double radius) {
   auto* header = dwg_add_BLOCK_HEADER(dwg, name.c_str());
   if (header == nullptr) return nullptr;
+  header->explodable = 1;
   dwg_add_BLOCK(header, name.c_str());
   auto inherit = [](Dwg_Object_Entity* entity) {
     if (entity != nullptr) SetEntityColorFromStorage(&entity->color, "ByBlock", true);

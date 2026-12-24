@@ -149,6 +149,19 @@ static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& nativ
   return std::isfinite(table.width) && std::isfinite(table.height);
 }
 
+// The DWG writer leaves an invisible outline just ahead of each hatch it writes. Any other invisible polyline is one
+// somebody hid, and is still theirs.
+bool IsHatchScaffold(const Dwg_Data& dwg, const Dwg_Object& obj) {
+  for (BITCODE_BL i = obj.index; i < dwg.num_objects; ++i) {
+    const Dwg_Object& o = dwg.object[i];
+    if (o.fixedtype == DWG_TYPE_HATCH)
+      return i > obj.index;
+    if (o.fixedtype != DWG_TYPE_LWPOLYLINE || o.tio.entity == nullptr || o.tio.entity->invisible == 0)
+      return false;
+  }
+  return false;
+}
+
 void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2& xf, int depth,
                   std::unordered_map<std::string, int>* skipHist, int* degenerateExtrusions,
                   AppCommandState* blockDefCatalog, const LegacyLeaderScaleContext& scaleContext) {
@@ -268,6 +281,8 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     return;
   }
   if (ty == DWG_TYPE_LWPOLYLINE && ent->tio.LWPOLYLINE != nullptr) {
+    if (IsHatchScaffold(*dwg, *obj))
+      return;
     const Dwg_Entity_LWPOLYLINE* e = ent->tio.LWPOLYLINE;
     ucs::Ucs ocs;
     if ((e->flag & 1) != 0 &&

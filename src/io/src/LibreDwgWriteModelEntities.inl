@@ -249,7 +249,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         ext.z = frame.zAxis.z;
       }
     }
-    Dwg_Entity_ARC* e = dwg_add_ARC(hdr, &c, static_cast<double>(arc.r), a0, a1);
+    Dwg_Entity_ARC* e = dwg_add_ARC(hdr, &c, arc.r, DwgAngle(a0), DwgAngle(a1));
     if (e != nullptr) {
       e->extrusion.x = ext.x;
       e->extrusion.y = ext.y;
@@ -444,7 +444,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
           ext.z = frame.zAxis.z;
         }
       }
-      Dwg_Entity_ARC* e = dwg_add_ARC(hdr, &c, static_cast<double>(arc.r), a0, a1);
+      Dwg_Entity_ARC* e = dwg_add_ARC(hdr, &c, arc.r, DwgAngle(a0), DwgAngle(a1));
       if (e != nullptr) {
         e->extrusion.x = ext.x;
         e->extrusion.y = ext.y;
@@ -719,6 +719,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       continue;
     if (def.dynamicAnonymous)
       bh->anonymous = 1;
+    bh->explodable = 1;  // AutoCAD's own default; without it EXPLODE refuses the block there
     dwg_add_BLOCK(bh, def.name.c_str());
     for (size_t i = 0; i < def.content.cadFilledRegions.size(); ++i)  // first, so they lie under the linework
       WriteFilledRegionHatch(dwg, bh, tw, st, def.content.cadFilledRegions[i],

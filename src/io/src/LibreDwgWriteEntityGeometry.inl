@@ -10,14 +10,7 @@ static void WriteBlockRefInsertToHeader(Dwg_Object_BLOCK_HEADER* hdr, TableWrite
   const CadBlockDefinition* def =
       defIdx >= 0 ? &st.drawing.blockDefs[static_cast<size_t>(defIdx)] : nullptr;
 
-  dwg_point_3d ins{};
-  ins.x = static_cast<double>(ref.xf.x) + insOriginAddX;
-  ins.y = static_cast<double>(ref.xf.y) + insOriginAddY;
-  ins.z = static_cast<double>(ref.xf.z);
-  Dwg_Entity_INSERT* e0 =
-      dwg_add_INSERT(hdr, &ins, ref.defName.c_str(), static_cast<double>(ref.xf.sx),
-                     static_cast<double>(ref.xf.sy), static_cast<double>(ref.xf.sz),
-                     static_cast<double>(ref.xf.rotZ));
+  Dwg_Entity_INSERT* e0 = AddDwgInsert(hdr, ref.defName, ref.xf, insOriginAddX, insOriginAddY);
   if (e0 == nullptr)
     return;
   auto apply = [&](Dwg_Object_Entity* ent, const EntityAttributes* a) {
@@ -45,7 +38,7 @@ static void WriteBlockRefInsertToHeader(Dwg_Object_BLOCK_HEADER* hdr, TableWrite
         }
     }
     // Where the insert shows it (issue #1732), in the OCS of the plane it stands in there.
-    dwg_point_3d ap = ins;
+    dwg_point_3d ap{e0->ins_pt.x, e0->ins_pt.y, e0->ins_pt.z};
     const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1e-6);
     double h = ad != nullptr ? std::max(static_cast<double>(ad->height) * mup, 1e-3) : 0.125;
     CadAnnotation placed;
@@ -525,7 +518,7 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
       world(an.dimExt2X, an.dimExt2Y, an.insZ, &p2);
       world(sx1, sy1, an.insZ, &pd);
       // AutoCAD's rotated linear dimension: the dimension line's angle, so OPEN recovers it exactly.
-      auto* dimL = dwg_add_DIMENSION_LINEAR(hdr, &p1, &p2, &pd, an.dimLinearRotationRad);
+      auto* dimL = dwg_add_DIMENSION_LINEAR(hdr, &p1, &p2, &pd, DwgAngle(an.dimLinearRotationRad));
       if (dimL != nullptr) {
         common = reinterpret_cast<Dwg_DIMENSION_common*>(dimL);
         common->text_midpt.x = textMid.x;

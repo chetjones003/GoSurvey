@@ -1502,7 +1502,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         ref.defName = blk;
         ray3d::Vec3 worldInsert;
         if (!DxfOcsToWorld(ix, iy, iz, nx, ny, nz, &worldInsert) ||
-            !DxfInsertRotationFromOcs(nx, ny, nz, rot * kDegToRad, &ref.xf)) {
+            !InsertRotationFromOcs(nx, ny, nz, rot * kDegToRad, &ref.xf)) {
           (*skippedUnknown)++;
           if (skipCounts)
             (*skipCounts)["INSERT (invalid extrusion)"]++;

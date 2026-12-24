@@ -276,6 +276,128 @@ TEST_CASE("Tilted, upside-down and tall ellipses survive a DWG and a DXF", "[han
   }
 }
 
+TEST_CASE("Dimensions and tilted arcs opened again say and stand the same", "[handmath][files][issue1908]") {
+  const Folder folder;
+  for (const double origin : {0.0, 2400000.0}) {
+    AppCommandState st;
+    st.drawing.worldDocumentOriginX = origin;
+    st.drawing.worldDocumentOriginY = origin * 3;
+    st.drawing.activeDimensionStyle.unitPrecision = 4;
+    st.drawing.dimensionStyles.assign(1, st.drawing.activeDimensionStyle);
+    st.angleDisplayType = 0;
+    st.angleDisplayPrecision = 4;
+    std::vector<std::string> log;
+    const auto run = [&](const std::string& text) {
+      char buf[256];
+      if (text.rfind("DIM", 0) == 0) CancelActiveCommand(st, log);  // the one before is ready for another
+      std::snprintf(buf, sizeof(buf), "%s", text.c_str());
+      ProcessCommandLineSubmit(buf, sizeof(buf), st, log);
+    };
+    // What each must read, from the keys.
+    std::vector<std::string> want;
+    const long long e0 = std::llround(origin * 1000.0), n0 = 3 * e0;
+    size_t i = 0;
+    for (const handmath::Course& c : handmath::kCourses) {
+      if (++i % 3 || std::llabs(c.dE) < 1000 || std::llabs(c.dN) < 1000) continue;
+      const long long e = e0 + static_cast<long long>(i) * 7001, n = n0 - static_cast<long long>(i) * 3001;
+      const auto at = [&](long long dE, long long dN) { return handmath::Typed(e + dE) + "," + handmath::Typed(n + dN); };
+      const long long away = 3 * (std::llabs(c.dE) + std::llabs(c.dN)) + 1000;
+      run("DIMALIGNED"), run(at(0, 0)), run(at(c.dE, c.dN)), run(at(c.dE / 2 - c.dN, c.dN / 2 + c.dE));
+      want.push_back(handmath::Rounded(c.distance, 4));
+      run("DIMLINEAR"), run(at(0, 0)), run(at(c.dE, c.dN)), run(at(c.dE / 2, away));
+      want.push_back(handmath::RoundedMils(std::llabs(c.dE), 4));
+      run("DIMLINEAR"), run(at(0, 0)), run(at(c.dE, c.dN)), run(at(away, c.dN / 2));
+      want.push_back(handmath::RoundedMils(std::llabs(c.dN), 4));
+    }
+    const auto corner = [&](long long, long long, long long de1, long long dn1, long long de2, long long dn2, const std::string& inside, const std::string& outside) {
+      if (std::min(std::llabs(de1) + std::llabs(dn1), std::llabs(de2) + std::llabs(dn2)) < 20000 || ++i % 4) return;
+      const double l1 = std::hypot(static_cast<double>(de1), static_cast<double>(dn1)), l2 = std::hypot(static_cast<double>(de2), static_cast<double>(dn2));
+      const long long midE = std::llround(1e6 * (static_cast<double>(de1) / l1 + static_cast<double>(de2) / l2));
+      const long long midN = std::llround(1e6 * (static_cast<double>(dn1) / l1 + static_cast<double>(dn2) / l2));
+      const auto at = [&](long long dE, long long dN) { return handmath::Typed(e0 + dE) + "," + handmath::Typed(n0 + dN); };
+      for (const bool out : {false, true}) {
+        run("DIMANGULAR"), run(at(0, 0)), run(at(de1, dn1)), run(at(de2, dn2)), run(at(out ? -midE : midE, out ? -midN : midN));
+        want.push_back(handmath::Rounded(out ? outside : inside, 4) + "\xC2\xB0");
+      }
+    };
+#define ANGLE(...) corner(__VA_ARGS__);
+#include "HandMathAngles.inc"
+#undef ANGLE
+    REQUIRE(st.drawing.cadAnnotations.size() == want.size());
+    REQUIRE(want.size() > 400);
+    for (size_t k = 0; k < want.size(); ++k) {
+      if (st.drawing.cadAnnotations[k].text != want[k]) FAIL("dimension " << k << " reads " << st.drawing.cadAnnotations[k].text << ", by hand " << want[k]);
+    }
+    for (int k = 0; k < 40; ++k) {
+      CadArc a;
+      const double nx = k % 7 - 3, ny = k % 5 - 2, nz = k % 3 == 0 ? -1.5 : 2.25, len = std::sqrt(nx * nx + ny * ny + nz * nz);
+      a.cx = 500.125 + 60.0 * k, a.cy = -300.5 + 11.0 * k, a.z = 12.375 - k;
+      a.r = 5.0 + 3.7 * k;
+      a.nx = nx / len, a.ny = ny / len, a.nz = nz / len;
+      a.startRad = 0.31 * k, a.sweepRad = k % 2 ? 0.4 + 0.12 * k : -0.4 - 0.12 * k;
+      st.drawing.userArcs.push_back(a);
+      st.drawing.userArcAttrs.push_back(handmath::Attrs(70000 + static_cast<std::uint64_t>(k)));
+    }
+    for (const char* name : {"own.dwg", "plain.dwg", "dims.dxf"}) {
+      INFO(name << ", origin " << origin);
+      const std::string path = (folder.path / name).string();
+      AppCommandState back;
+      back.angleDisplayType = 0;  // how angles read is the user's own setting, not the file's
+      back.angleDisplayPrecision = 4;
+      if (path.back() == 'g') {
+        REQUIRE(ExportDwgFile(st, path.c_str(), log));
+        if (name[0] == 'p') LeaveOnlyDwg(path);
+        REQUIRE(ImportDwgFile(back, path.c_str(), log));
+      } else {
+        REQUIRE(ExportDxfFile(st, path.c_str(), log));
+        REQUIRE(ImportDxfFile(back, path.c_str(), log));
+      }
+      handmath::Tally place("places");
+      REQUIRE(back.drawing.cadAnnotations.size() == want.size());
+      int wrong = 0;
+      std::string first;
+      const double ax = st.drawing.worldDocumentOriginX - back.drawing.worldDocumentOriginX, ay = st.drawing.worldDocumentOriginY - back.drawing.worldDocumentOriginY;
+      for (size_t k = 0; k < want.size(); ++k) {
+        const CadAnnotation& a = st.drawing.cadAnnotations[k];
+        CadAnnotation b = back.drawing.cadAnnotations[k];
+        const std::string what = "dimension " + std::to_string(k);
+        REQUIRE(b.kind == a.kind);
+        const double here = 1e-8;
+        place.Near(b.dimExt1X, a.dimExt1X + ax, here, what), place.Near(b.dimExt1Y, a.dimExt1Y + ay, here, what);
+        place.Near(b.dimExt2X, a.dimExt2X + ax, here, what), place.Near(b.dimExt2Y, a.dimExt2Y + ay, here, what);
+        if (a.kind == CadAnnotation::Kind::DimAngular)
+          place.Near(b.dimAngVertexX, a.dimAngVertexX + ax, here, what), place.Near(b.dimAngVertexY, a.dimAngVertexY + ay, here, what);
+        place.Near(b.dimSignedOffset, a.dimSignedOffset, 1e-7, what + " line");
+        const std::string opened = b.text;
+        b.text.clear();
+        CadDimRefreshMeasurementText(&b, st.drawing.activeDimensionStyle, CadAngleDisplaySettings(st));
+        if ((opened != want[k] || b.text != want[k]) && ++wrong <= 6)
+          first += "\n  " + what + " by hand " + want[k] + ", opened " + opened + ", measured again " + b.text;
+      }
+      INFO(wrong << " wrong" << first);
+      CHECK(wrong == 0);
+      REQUIRE(back.drawing.userArcs.size() == st.drawing.userArcs.size());
+      const auto on = [](const CadArc& a, double along) {
+        const ucs::Ucs u = CurvePlane(a);
+        const double t = a.startRad + along * a.sweepRad;
+        return ray3d::Add(u.origin, ray3d::Add(ray3d::Scale(u.xAxis, a.r * std::cos(t)), ray3d::Scale(u.yAxis, a.r * std::sin(t))));
+      };
+      for (size_t k = 0; k < st.drawing.userArcs.size(); ++k) {
+        const CadArc &a = st.drawing.userArcs[k], &b = back.drawing.userArcs[k];
+        const auto apart = [&](double s, double t) {
+          const ray3d::Vec3 p = on(a, s), q = on(b, t);
+          return std::max({std::fabs(p.x + ax - q.x), std::fabs(p.y + ay - q.y), std::fabs(p.z - q.z)});
+        };
+        const std::string what = "tilted arc " + std::to_string(k);
+        place.Near(b.r, a.r, 1e-9, what + " radius");
+        place.Near(apart(0.5, 0.5), 0.0, 1e-8, what + " middle");
+        place.Near(std::min(std::max(apart(0, 0), apart(1, 1)), std::max(apart(0, 1), apart(1, 0))), 0.0, 1e-8, what + " ends");
+      }
+      place.Finish(2500);
+    }
+  }
+}
+
 TEST_CASE("Point files are read as written and written back rounded the way it is done by hand", "[handmath][files][csv][issue1908]") {
   const Folder folder;
   // Hundred-thousandths, so four places have to be rounded; every other one is a dead half.
