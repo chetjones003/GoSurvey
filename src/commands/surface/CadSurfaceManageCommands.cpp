@@ -1170,7 +1170,8 @@ void ExecuteVolDashCommand(AppCommandState& st, const std::string& args, std::ve
     SurfaceVolumeResult snap;
     std::uint64_t baseId = dash.baseSurfaceId;
     std::uint64_t compId = dash.comparisonSurfaceId;
-    if (dash.hasResult) {
+    if (dash.hasResult && dash.resultForBaseSurfaceId == baseId && dash.resultForComparisonSurfaceId == compId &&
+        dash.resultForClipEntityId == dash.clipEntityId) {
       snap = dash.lastResult;
     } else if (st.hasLastVolumeResult) {
       const std::string b = SurfaceNameForId(st, dash.baseSurfaceId);

@@ -307,9 +307,16 @@ TEST_CASE("DIMANGULAR reads corners of every width, inside and outside", "[preci
         r.Cmd(point(x, y));
         const std::string want = handmath::Rounded(out ? outside : inside, places) + "\xC2\xB0";
         const std::string placed = r.st.drawing.cadAnnotations.empty() ? "nothing" : r.st.drawing.cadAnnotations.back().text;
+        std::string edited = "nothing";  // what an edit writes in its place
+        if (!r.st.drawing.cadAnnotations.empty()) {
+          CadAnnotation again = r.st.drawing.cadAnnotations.back();
+          again.text.clear();
+          CadDimRefreshMeasurementText(&again, r.st.drawing.activeDimensionStyle, CadAngleDisplaySettings(r.st));
+          edited = again.text;
+        }
         ++checked;
-        if ((!drawn || shown.text != want || placed != want) && ++wrong <= 4)
-          first += "\n  by hand " + want + ", while dragging " + shown.text + ", placed " + placed;
+        if ((!drawn || shown.text != want || placed != want || edited != want) && ++wrong <= 4)
+          first += "\n  by hand " + want + ", while dragging " + shown.text + ", placed " + placed + ", after an edit " + edited;
       }
     }
   };
