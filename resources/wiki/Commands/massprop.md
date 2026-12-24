@@ -12,7 +12,8 @@ For each solid the command log lists:
 - principal moments and principal axes
 
 A self-intersecting or invalid solid is listed, but its values are not reported. Inertia is marked
-unavailable for face shapes not yet covered.
+unavailable for face shapes not yet covered: faces cut by a curved join or a slanted slice. Swept and lofted solids are
+covered.
 
 ---
 

@@ -189,6 +189,9 @@ struct Curve {
 /// profile edge along a **straight** path segment.
 [[nodiscard]] Patch RuledCurveToCurve(const Curve& a, const Curve& b);
 
+/// \p c carried along \p path without turning: `S(u, v) = c(u) + path(v) - path(0)`, exact for rational curves.
+[[nodiscard]] Patch CarryCurve(const Curve& c, const Curve& path);
+
 /// The patch swept when curve \p c is **revolved** \p sweepRad radians about the axis through
 /// \p axisPoint in unit direction \p axisDir — U carries `c`'s shape, V is the exact degree-2
 /// rational arc of the revolution. This is the patch a sweep raises over one profile edge along a

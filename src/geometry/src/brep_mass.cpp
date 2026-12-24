@@ -1091,11 +1091,42 @@ struct PatchPoint {
   return out;
 }
 
+/// Calls \p add with `r = p - q` and `n dA` at every quadrature point of a freeform face, knot cell by knot
+/// cell: a patch is smooth only between its knots. `Su x Sv` points outward unless the face is inward.
+template <typename Fn>
+void OverPatch(const Face& f, const Vec3& q, Fn add) {
+  const nurbs::Patch& patch = f.surface.patch;
+  const std::vector<double> us = KnotPanels(patch.knotsU, std::min(f.uStart, f.uEnd), std::max(f.uStart, f.uEnd));
+  const std::vector<double> vs = KnotPanels(patch.knotsV, std::min(f.vStart, f.vEnd), std::max(f.vStart, f.vEnd));
+  const GaussRule& g = Gauss16();
+  for (std::size_t a = 0; a + 1 < us.size(); ++a)
+    for (std::size_t b = 0; b + 1 < vs.size(); ++b) {
+      const double hu = 0.5 * (us[a + 1] - us[a]), hv = 0.5 * (vs[b + 1] - vs[b]);
+      for (int i = 0; i < 16; ++i)
+        for (int j = 0; j < 16; ++j) {
+          const nurbs::SurfacePoint sp = nurbs::EvaluateWithDerivs(patch, us[a] + hu * (1.0 + g.x[i]), vs[b] + hv * (1.0 + g.x[j]));
+          const double w = g.w[i] * g.w[j] * hu * hv * (f.surface.inward ? -1.0 : 1.0);
+          add(ray3d::Sub(sp.p, q), ray3d::Scale(ray3d::Cross(sp.du, sp.dv), w));
+        }
+    }
+}
+
+[[nodiscard]] FaceMoment PatchFaceMoment(const Face& f, const Vec3& q) {
+  FaceMoment out;
+  OverPatch(f, q, [&out](const Vec3& r, const Vec3& n) {
+    out.area += ray3d::Length(n);
+    out.volTerm += ray3d::Dot(r, n);
+    out.m = ray3d::Add(out.m, ray3d::Scale(Vec3{r.x * r.x * n.x, r.y * r.y * n.y, r.z * r.z * n.z}, 0.5));
+  });
+  out.ok = true;
+  return out;
+}
+
 /// One face's moment, or `ok == false` when its shape is outside the covered set.
 ///
 /// **What is deliberately NOT covered in this increment** (ADR-055 (d)), each refused rather than
-/// approximated: a face carrying a general trim loop (`paramLoops`, ADR-052), a `Nurbs` surface
-/// (REQ-315 lofts), a curved face with holes, and any boundary edge that is an `Ellipse` or an
+/// approximated: a face carrying a general trim loop (`paramLoops`, ADR-052), a curved face
+/// with holes, and any boundary edge that is an `Ellipse` or an
 /// `Intersection` curve — the procedural cases a Phase 4 boolean produces. Those are exactly the
 /// faces whose *domain* is not a rectangle or a simple loop, and each needs the same treatment
 /// `IntegrateFace` already gives them for the volume. Reporting a centroid computed as though they
@@ -1105,8 +1136,6 @@ struct PatchPoint {
     return FaceMoment{};
   if (f.surface.kind == SurfaceKind::Plane)
     return PlanarFaceMoment(s, f, q);
-  if (f.surface.kind == SurfaceKind::Nurbs)
-    return FaceMoment{};
   if (f.loops.size() != 1)
     return FaceMoment{};  // a hole needs the loops summed with sign; increment 2 (ADR-055 (d))
   for (const Loop& lp : f.loops)
@@ -1115,7 +1144,7 @@ struct PatchPoint {
       if (k == CurveKind::Intersection || k == CurveKind::Ellipse)
         return FaceMoment{};
     }
-  return CurvedFaceMoment(f, q);
+  return f.surface.kind == SurfaceKind::Nurbs ? PatchFaceMoment(f, q) : CurvedFaceMoment(f, q);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1295,14 +1324,29 @@ struct FaceSecondMoment {
   return out;
 }
 
+[[nodiscard]] FaceSecondMoment PatchFaceSecondMoment(const Face& f, const Vec3& q) {
+  FaceSecondMoment out;
+  OverPatch(f, q, [&out](const Vec3& r, const Vec3& n) {
+    const double term = ray3d::Dot(r, n), fifth = term / 5.0;
+    out.area += ray3d::Length(n);
+    out.volTerm += term;
+    out.Sxx += r.x * r.x * fifth;
+    out.Syy += r.y * r.y * fifth;
+    out.Szz += r.z * r.z * fifth;
+    out.Sxy += r.x * r.y * fifth;
+    out.Sxz += r.x * r.z * fifth;
+    out.Syz += r.y * r.z * fifth;
+  });
+  out.ok = true;
+  return out;
+}
+
 [[nodiscard]] FaceSecondMoment IntegrateFaceSecondMoment(const Solid& s, const Face& f,
                                                         const Vec3& q) {
   if (!f.paramLoops.empty())
     return FaceSecondMoment{};
   if (f.surface.kind == SurfaceKind::Plane)
     return PlanarFaceSecondMoment(s, f, q);
-  if (f.surface.kind == SurfaceKind::Nurbs)
-    return FaceSecondMoment{};
   if (f.loops.size() != 1)
     return FaceSecondMoment{};
   for (const Loop& lp : f.loops)
@@ -1311,7 +1355,7 @@ struct FaceSecondMoment {
       if (k == CurveKind::Intersection || k == CurveKind::Ellipse)
         return FaceSecondMoment{};
     }
-  return CurvedFaceSecondMoment(f, q);
+  return f.surface.kind == SurfaceKind::Nurbs ? PatchFaceSecondMoment(f, q) : CurvedFaceSecondMoment(f, q);
 }
 
 } // namespace

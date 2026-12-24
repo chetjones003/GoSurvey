@@ -548,6 +548,9 @@ static void CommitSweep(AppCommandState& st, std::vector<std::string>& log) {
   st.drawing.cadSolids.push_back(std::make_shared<const brep::Solid>(std::move(solid)));
   st.drawing.cadSolidAttrs.push_back(MakeNewObjectAttrs(st, ObjectLayerKind::Solid, {}));
   log.push_back(SolidCreatedMessage(st.drawing.cadSolids.back()->recipe.kind, mp));
+  if (SweepOptionsFrom(st).twistRad != 0.0)
+    log.push_back("SWEEP — the twisted sides run straight from end to end, so this solid holds less than a true twist, "
+                  "whose volume is the profile's area times the path's length.");
   BumpCadGpuCache(st);
   st.selection.clear();
   stepengine::EndSession(st);
