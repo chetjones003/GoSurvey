@@ -14,6 +14,7 @@ public class GripsOracle {
       case "LINE": return new Line(at(1), at(3));
       case "CIRCLE": return new Circle(at(1), Vector3d.ZAxis, N(w[3]));
       case "ARC": return new Arc(at(1), w[6] == "1" ? Vector3d.ZAxis : -Vector3d.ZAxis, N(w[3]), N(w[4]), N(w[5]));
+      case "TILTED": return new Arc(new Point3d(N(w[1]), N(w[2]), N(w[3])), new Vector3d(N(w[7]), N(w[8]), N(w[9])), N(w[4]), N(w[5]), N(w[6]));
       case "PLINE": {
         int faces = int.Parse(w[2]);
         var p = new Polyline(); p.Normal = faces == 1 ? Vector3d.ZAxis : -Vector3d.ZAxis;
@@ -28,13 +29,16 @@ public class GripsOracle {
     }
   }
 
-  static string Tell(Entity e) {
+  static string Tell(Entity e, string kind) {
     var l = e as Line; if (l != null) return "LINE " + Say(l.StartPoint.X, l.StartPoint.Y, l.EndPoint.X, l.EndPoint.Y);
     var c = e as Circle; if (c != null) return "CIRCLE " + Say(c.Center.X, c.Center.Y, c.Radius);
-    var a = e as Arc; if (a != null) return "ARC " + Say(a.Center.X, a.Center.Y, a.Radius, a.StartPoint.X, a.StartPoint.Y, a.EndPoint.X, a.EndPoint.Y);
+    var a = e as Arc;
+    if (a != null && kind == "ARC") return "ARC " + Say(a.Center.X, a.Center.Y, a.Radius, a.StartPoint.X, a.StartPoint.Y, a.EndPoint.X, a.EndPoint.Y, a.TotalAngle);
+    if (a != null) return "TILTED " + Say(a.Center.X, a.Center.Y, a.Center.Z, a.Radius, a.StartPoint.X, a.StartPoint.Y, a.StartPoint.Z, a.EndPoint.X, a.EndPoint.Y, a.EndPoint.Z, a.TotalAngle);
     var p = e as Polyline; if (p != null) return "PLINE " + string.Join(" ", Enumerable.Range(0, p.NumberOfVertices).Select(i => Say(p.GetPoint3dAt(i).X, p.GetPoint3dAt(i).Y, p.GetBulgeAt(i))));
-    var d = e as AlignedDimension; if (d != null) return "DIM " + Say(d.XLine1Point.X, d.XLine1Point.Y, d.XLine2Point.X, d.XLine2Point.Y, d.DimLinePoint.X, d.DimLinePoint.Y, d.Measurement);
-    var r = (RotatedDimension)e; return "DIM " + Say(r.XLine1Point.X, r.XLine1Point.Y, r.XLine2Point.X, r.XLine2Point.Y, r.DimLinePoint.X, r.DimLinePoint.Y, r.Measurement);
+    // A dimension's grips: its two measured points, then the two ends of its line.
+    var g = new Point3dCollection(); e.GetGripPoints(g, new IntegerCollection(), new IntegerCollection());
+    return "DIM " + Say(g[0].X, g[0].Y, g[1].X, g[1].Y, g[2].X, g[2].Y, g[3].X, g[3].Y, ((Dimension)e).Measurement);
   }
 
   [CommandMethod("GRIPSORACLE")]
@@ -47,13 +51,14 @@ public class GripsOracle {
         var space = (BlockTableRecord)t.GetObject(db.CurrentSpaceId, OpenMode.ForWrite); space.AppendEntity(e); t.AddNewlyCreatedDBObject(e, true);
         var dim = e as Dimension; if (dim != null) dim.RecomputeDimensionBlock(true);
         var grips = new Point3dCollection(); e.GetGripPoints(grips, new IntegerCollection(), new IntegerCollection());
-        var spot = new Point3d(N(part[1][0]), N(part[1][1]), 0); int which = 0;
+        Func<string[], Point3d> at = w => new Point3d(N(w[0]), N(w[1]), w.Length > 2 ? N(w[2]) : 0);
+        var spot = at(part[1]); int which = 0;
         for (int i = 1; i < grips.Count; i++) if (grips[i].DistanceTo(spot) < grips[which].DistanceTo(spot)) which = i;
         if (grips[which].DistanceTo(spot) > 1e-5) told.Add("CASE " + number + " no grip there");
         else {
-          e.MoveGripPointsAt(new IntegerCollection(new[] {which}), new Point3d(N(part[2][0]), N(part[2][1]), 0) - spot);
+          e.MoveGripPointsAt(new IntegerCollection(new[] {which}), at(part[2]) - spot);
           if (dim != null) dim.RecomputeDimensionBlock(true);
-          told.Add("CASE " + number + " " + Tell(e));
+          told.Add("CASE " + number + " " + Tell(e, part[0][0]));
         }
         t.Abort();
       }

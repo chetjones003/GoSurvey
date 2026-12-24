@@ -31,6 +31,7 @@ const std::vector<Case>& Cases() {
 #define LINE(...) draw("line", {__VA_ARGS__});
 #define CIRCLE(...) draw("circle", {__VA_ARGS__});
 #define ARC(...) draw("arc", {__VA_ARGS__});
+#define TILTED(...) draw("tilted arc", {__VA_ARGS__});
 #define PLINE(closed, faces) draw("polyline", {closed, faces});
 #define CORNER(x, y, b) c.back().corners.push_back({x, y, b});
 #define DIM(k, a, b, d, e, f, g, w) draw("dimension", {a, b, d, e, f, g}); c.back().dim = k, c.back().which = w;
@@ -38,6 +39,7 @@ const std::vector<Case>& Cases() {
 #define IS_LINE(...) c.back().answer = {__VA_ARGS__};
 #define IS_CIRCLE(...) c.back().answer = {__VA_ARGS__};
 #define IS_ARC(...) c.back().answer = {__VA_ARGS__};
+#define IS_TILTED(...) c.back().answer = {__VA_ARGS__};
 #define IS_PLINE()
 #define IS_CORNER(x, y, b) c.back().corners_after.push_back({x, y, b});
 #define IS_DIM(a, b, d, e, f, g, h, i, t) c.back().answer = {a, b, d, e, f, g, h, i}, c.back().text = t;
@@ -46,6 +48,7 @@ const std::vector<Case>& Cases() {
 #undef LINE
 #undef CIRCLE
 #undef ARC
+#undef TILTED
 #undef PLINE
 #undef CORNER
 #undef DIM
@@ -53,6 +56,7 @@ const std::vector<Case>& Cases() {
 #undef IS_LINE
 #undef IS_CIRCLE
 #undef IS_ARC
+#undef IS_TILTED
 #undef IS_PLINE
 #undef IS_CORNER
 #undef IS_DIM
@@ -146,6 +150,12 @@ TEST_CASE("Dragging a grip leaves what hand math gives", "[handmath][grips][issu
       CadArc a;
       a.cx = X(v[0]), a.cy = Y(v[1]), a.r = v[2] / 1000.0, a.startRad = v[3], a.sweepRad = v[4], a.nz = v[5];
       AddArc(st, a);
+    } else if (c.kind == "tilted arc") {
+      type = Type::Arc;
+      CadArc a;
+      a.cx = X(v[0]), a.cy = Y(v[1]), a.z = v[2] / 1000.0, a.r = v[3] / 1000.0, a.startRad = v[4], a.sweepRad = v[5];
+      a.nx = v[6], a.ny = v[7], a.nz = v[8];
+      AddArc(st, a);
     } else {
       type = Type::Polyline;
       std::vector<std::array<double, 3>> corners;
@@ -158,7 +168,7 @@ TEST_CASE("Dragging a grip leaves what hand math gives", "[handmath][grips][issu
       INFO(where);
       REQUIRE(TryBeginEntityGripAtLocal(st, gx, gy, 0.1, &log));
       for (const double stray : {-7.0, 900.0}) ApplyEntityGripPoint(st, gx + stray, gy + 0.3 * stray, 0.0);
-      ApplyEntityGripPoint(st, tx, ty, 0.0);
+      ApplyEntityGripPoint(st, tx, ty, CadGripDragElevation(st, 0.0));  // the crosshair is on the work plane
       if (escape) {
         RestoreEntityGripOriginal(st);
         undone.Near(Everything(st) == before ? 0.0 : 1.0, 0.0, 0.5, where + "not put back");
@@ -186,6 +196,15 @@ TEST_CASE("Dragging a grip leaves what hand math gives", "[handmath][grips][issu
       const double ends[] = {from.x + ox, from.y + oy, to.x + ox, to.y + oy};
       for (size_t i = 0; i < 4; ++i) spots.Near(ends[i], w[3 + i], reach, where + "end " + std::to_string(i));
       turns.Near(a.sweepRad, w[7], 1e-9, where + "arc's angle");
+    } else if (c.kind == "tilted arc") {
+      const CadArc& a = st.drawing.userArcs[0];
+      ray3d::Vec3 from, to;
+      CurveEndpointsWorld(a, &from, &to);
+      const double sure = reach * std::max(1.0, w[3] / 100.0);
+      const double got[] = {a.cx + ox, a.cy + oy, a.z, a.r, from.x + ox, from.y + oy, from.z, to.x + ox, to.y + oy, to.z};
+      for (size_t i = 0; i < 10; ++i)
+        (i == 3 ? lengths : spots).Near(got[i], w[i], i < 4 ? sure : reach, where + "number " + std::to_string(i));
+      turns.Near(a.sweepRad, w[10], 1e-9, where + "arc's angle");
     } else {
       REQUIRE(st.drawing.vertexCount() == c.corners_after.size());
       for (size_t i = 0; i < c.corners_after.size(); ++i) {
@@ -197,11 +216,11 @@ TEST_CASE("Dragging a grip leaves what hand math gives", "[handmath][grips][issu
       }
     }
   }
-  spots.Finish(1700);
-  lengths.Finish(80);
-  turns.Finish(500);
-  texts.Finish(60);
-  undone.Finish(210);
+  spots.Finish(3350);
+  lengths.Finish(160);
+  turns.Finish(859);
+  texts.Finish(96);
+  undone.Finish(392);
 }
 
 TEST_CASE("A corner shared by two polylines keeps both arcs through their middles", "[handmath][grips][issue1908]") {
@@ -256,41 +275,26 @@ TEST_CASE("Add Vertex splits a mirrored polyline's arc where it is drawn", "[han
   }
 }
 
-TEST_CASE("A tilted arc dragged in plan moves as AutoCAD's does, at its own height", "[handmath][grips][issue1908]") {
-  // AutoCAD 2025, by grips-oracle's own call: centre (5, 5, 0), radius 10, from 0.3 to 2 radians, facing (1, 0, 1); each
-  // grip moved (1, 2, 0). Here it stands at 100 and the crosshair is on the work plane, at 0.
-  const double root = std::sqrt(0.5);
-  struct Move { int which; double x, y, z, r; };
-  for (const Move& m : {Move{0, 4.085786437626904, 5.5, 1.9142135623730963, 10.0}, Move{1, 7.471351019065031, 5.011719537260647, -1.4713510190650303, 12.592495395388275},
-                        Move{2, 4.365441072063171, 6.811053518993445, 1.63455892793683, 7.859246666389065}}) {
-    AppCommandState st;
-    std::vector<std::string> log;
-    CadArc a;
-    a.cx = 5.0, a.cy = 5.0, a.z = 100.0, a.r = 10.0, a.startRad = 0.3, a.sweepRad = 1.7, a.nx = root, a.nz = root;
-    AddArc(st, a);
-    ray3d::Vec3 grips[3];
-    ArcGripPoints(a, grips);
-    st.selection = {{Type::Arc, 0}};
-    REQUIRE(TryBeginEntityGripAtLocal(st, grips[m.which].x, grips[m.which].y, 0.1, &log));
-    ApplyEntityGripPoint(st, grips[m.which].x + 1.0, grips[m.which].y + 2.0, CadGripDragElevation(st, 0.0));
-    const CadArc& is = st.drawing.userArcs[0];
-    INFO("grip " << m.which << ": centre " << is.cx << ", " << is.cy << ", " << is.z << ", radius " << is.r);
-    CHECK(std::fabs(is.r - m.r) < 1e-9);
-    if (m.which == 0) {  // on purpose not AutoCAD's: its centre lands away from the cursor, GoSurvey's lands on it
-      CHECK(std::fabs(is.cx - 6.0) + std::fabs(is.cy - 7.0) + std::fabs(is.z - 100.0) < 1e-9);
-      continue;
-    }
-    CHECK(std::fabs(is.cx - m.x) < 1e-9);
-    CHECK(std::fabs(is.cy - m.y) < 1e-9);
-    CHECK(std::fabs(is.z - 100.0 - m.z) < 1e-9);
-    ray3d::Vec3 now[3];
-    ArcGripPoints(is, now);  // the dragged end is where it was dropped
-    CHECK(std::fabs(now[m.which].x - grips[m.which].x - 1.0) < 1e-9);
-    CHECK(std::fabs(now[m.which].y - grips[m.which].y - 2.0) < 1e-9);
-    CHECK(std::fabs(now[m.which].z - grips[m.which].z) < 1e-9);
-    st.viewportSnapPickValid = true;  // a snap has a height of its own
-    CHECK(CadGripDragElevation(st, 42.0) == 42.0);
-  }
+TEST_CASE("A tilted arc's grip keeps its own height unless something says otherwise", "[handmath][grips][issue1908]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  CadArc a;
+  a.cx = 5.0, a.cy = 5.0, a.z = 100.0, a.r = 10.0, a.startRad = 0.3, a.sweepRad = 1.7, a.nx = a.nz = std::sqrt(0.5);
+  AddArc(st, a);
+  st.selection = {{Type::Arc, 0}};
+  REQUIRE(TryBeginEntityGripAtLocal(st, 5.0, 5.0, 0.1, &log));
+  // On purpose not AutoCAD's: moved (1, 2, 0) its centre lands at (4.086, 5.5, 101.914), away from the cursor.
+  ApplyEntityGripPoint(st, 6.0, 7.0, CadGripDragElevation(st, 0.0));
+  const CadArc& is = st.drawing.userArcs[0];
+  CHECK(is.cx == 6.0);
+  CHECK(is.cy == 7.0);
+  CHECK(is.z == 100.0);
+  CHECK(is.r == 10.0);
+  st.viewportSnapPickValid = true;  // a snap has a height of its own
+  CHECK(CadGripDragElevation(st, 42.0) == 42.0);
+  st.viewportSnapPickValid = false;
+  st.activeUcs.zAxis = {0.6, 0.0, 0.8};  // and so has a leaning work plane
+  CHECK(CadGripDragElevation(st, 42.0) == 42.0);
 }
 
 TEST_CASE("Dragged into a straight line an arc keeps its last shape and a polyline goes straight", "[handmath][grips][issue1908]") {
