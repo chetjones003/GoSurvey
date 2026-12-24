@@ -176,10 +176,10 @@ void ShapesAndEdits(EditorWindow& window) {
 
 /// Runs \p open. When the window \p name comes up, does \p edit there and presses OK; every other one is closed.
 bool PressOk(const char* name, const std::function<void()>& open, const std::function<void(QDialog&)>& edit = {}) {
-  bool pressed = false, over = false;
+  bool pressed = false;
+  QObject waiting;  // its end takes the last look still to come with it
   std::function<void()> look = [&] {
-    if (over) return;
-    QTimer::singleShot(20, qApp, look);  // before the press: a window may open another
+    QTimer::singleShot(20, &waiting, look);  // before the press: a window may open another
     auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     if (!dialog) return;
     if (dialog->objectName() == name && !pressed) {
@@ -195,10 +195,8 @@ bool PressOk(const char* name, const std::function<void()>& open, const std::fun
       dialog->reject();
     }
   };
-  QTimer::singleShot(0, qApp, look);
+  QTimer::singleShot(0, &waiting, look);
   open();
-  over = true;
-  QCoreApplication::processEvents();
   return pressed;
 }
 
@@ -401,12 +399,20 @@ void TraverseFromAnotherUnit(EditorWindow& window) {
   applyZenith(8.0);
   CHECK(now.sigmaDistConstFt == 0.0);
   CHECK_FALSE(apply->isEnabled());
+  // Typing the number that box shows is an edit: it is not the zero in use.
+  auto* constant = adjustment.findChild<QDoubleSpinBox*>("issue915DistanceConstant");
+  auto* typed = constant->findChild<QLineEdit*>();
+  typed->selectAll();
+  typed->insert("0.000001");
+  CHECK(apply->isEnabled());
+  apply->click();
+  CHECK(now.sigmaDistConstFt == 0.000001);
+  CHECK_FALSE(apply->isEnabled());
   errorsLine("#ERRORS 1.5 0.02 4");
   applyZenith(9.0);
   CHECK((now.sigmaDistConstFt == 0.02 && now.sigmaZenithSec == 9.0));
 
   // The box shows what is used, so typing the metres job's shown error rounded is a change, and is kept.
-  auto* constant = adjustment.findChild<QDoubleSpinBox*>("issue915DistanceConstant");
   REQUIRE(adjustment.LoadFile(path, reason));
   CHECK(std::fabs(constant->text().toDouble() - 0.0065616797900262467) < 1e-12);
   constant->setValue(0.006562);

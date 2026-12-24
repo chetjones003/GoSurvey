@@ -386,12 +386,12 @@ void EditorWindow::ShowPageSetupEditor(int targetIndex) {
   for (int i = 0; i < kPaperSizePresetCount; ++i) paper->addItem(QString::fromUtf8(kPaperSizePresets[i].name), i);
   paper->addItem("Custom", -1); paper->setCurrentIndex(std::max(0, draft.presetIdx < 0 ? paper->count() - 1 : draft.presetIdx)); form->addRow("Paper size", paper);
   auto* orientation = new QComboBox(&dialog); orientation->addItems({"Portrait", "Landscape"}); orientation->setCurrentIndex(draft.landscape ? 1 : 0); form->addRow("Orientation", orientation);
-  auto* customWidth = new FullPrecisionSpinBox(&dialog); customWidth->setRange(0.1, 1e5); customWidth->setSuffix(" in"); customWidth->setValue(draft.portraitWidthIn); form->addRow("Custom width", customWidth);
-  auto* customHeight = new FullPrecisionSpinBox(&dialog); customHeight->setRange(0.1, 1e5); customHeight->setSuffix(" in"); customHeight->setValue(draft.portraitHeightIn); form->addRow("Custom height", customHeight);
+  auto* customWidth = new FullPrecisionSpinBox(&dialog); customWidth->setRange(0.1, 1e5); customWidth->setSuffix(" in"); FillBox(*customWidth, draft.portraitWidthIn); form->addRow("Custom width", customWidth);
+  auto* customHeight = new FullPrecisionSpinBox(&dialog); customHeight->setRange(0.1, 1e5); customHeight->setSuffix(" in"); FillBox(*customHeight, draft.portraitHeightIn); form->addRow("Custom height", customHeight);
   auto* fit = new QCheckBox("Fit to paper", &dialog); fit->setChecked(draft.fitToPaper); form->addRow("Plot scale", fit);
-  auto* scale = new FullPrecisionSpinBox(&dialog); scale->setRange(0.0001, 1e9); scale->setValue(std::max(0.0001, draft.scaleModelPerPaperIn)); form->addRow("Plot ratio (1 : N)", scale);
-  auto* offsetX = new FullPrecisionSpinBox(&dialog); offsetX->setRange(-1e6, 1e6); offsetX->setValue(draft.offsetXIn); form->addRow("Offset X (in)", offsetX);
-  auto* offsetY = new FullPrecisionSpinBox(&dialog); offsetY->setRange(-1e6, 1e6); offsetY->setValue(draft.offsetYIn); form->addRow("Offset Y (in)", offsetY);
+  auto* scale = new FullPrecisionSpinBox(&dialog); scale->setRange(0.0001, 1e9); FillBox(*scale, draft.scaleModelPerPaperIn); form->addRow("Plot ratio (1 : N)", scale);
+  auto* offsetX = new FullPrecisionSpinBox(&dialog); offsetX->setRange(-1e6, 1e6); FillBox(*offsetX, draft.offsetXIn); form->addRow("Offset X (in)", offsetX);
+  auto* offsetY = new FullPrecisionSpinBox(&dialog); offsetY->setRange(-1e6, 1e6); FillBox(*offsetY, draft.offsetYIn); form->addRow("Offset Y (in)", offsetY);
   auto* center = new QCheckBox("Center the plot", &dialog); center->setChecked(draft.centerPlot); form->addRow("Placement", center);
   auto* plotStylePath = new QLineEdit(QString::fromUtf8(draft.plotStyleTablePath.c_str()), &dialog);
   plotStylePath->setObjectName("pageSetupPlotStyleTablePath");

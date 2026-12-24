@@ -203,9 +203,9 @@ class Binder {
     box->setRange(min, max);
     box->setSingleStep(0.01);
     const auto stored = std::make_shared<double>(m_Load(key, ExactText(def)).toDouble());
-    box->setValue(*stored);
+    FillBox(*box, *stored);
     readers[key] = [box, stored] { return ExactText(UneditedOr(*stored, *box)); };
-    writers[key] = [box, stored](const QString& v) { *stored = v.toDouble(); box->setValue(*stored); };
+    writers[key] = [box, stored](const QString& v) { *stored = v.toDouble(); FillBox(*box, *stored); };
     QObject::connect(box, &QDoubleSpinBox::valueChanged, parent, [this] { Touch(); });
     return box;
   }

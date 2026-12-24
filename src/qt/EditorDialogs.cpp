@@ -2060,7 +2060,7 @@ void EditorWindow::ShowUnits() {
   foot->addItems({"US Survey Foot", "International Foot"}); foot->setCurrentIndex(static_cast<int>(staged.footDefinition));
   auto* scale = new QComboBox(unitsPage); scale->setObjectName("drawingScaleChoice");
   auto* customScale = new QDoubleSpinBox(unitsPage); customScale->setObjectName("drawingCustomScale");
-  customScale->setRange(0.000001, 1.e9); customScale->setDecimals(6); customScale->setValue(m_State.drawing.modelUnitsPerPlottedInch);
+  customScale->setRange(0.000001, 1.e9); customScale->setDecimals(6); FillBox(*customScale, m_State.drawing.modelUnitsPerPlottedInch);
   auto fillScales = [scale, customScale](int insUnits, float current) {
     const QSignalBlocker blocker(scale); scale->clear();
     const auto choices = PlotScaleChoicesFor(insUnits);

@@ -713,6 +713,9 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   for (auto* editor : m_SettingsWeightEditors)
     connect(editor, qOverload<double>(&QDoubleSpinBox::valueChanged), this, refreshDraftActions);
   ResetSettingsDraft();
+  // After the boxes' own note of an edit, which typing the number already shown also is.
+  for (auto* editor : instrumentOptions->findChildren<QLineEdit*>()) connect(editor, &QLineEdit::textEdited, this, refreshDraftActions);
+  for (auto* editor : projectOptions->findChildren<QLineEdit*>()) connect(editor, &QLineEdit::textEdited, this, refreshDraftActions);
   splitter->insertWidget(0, contextTabs);
   m_Editor->setMinimumWidth(280);
   m_Editor->setLineWrapMode(QPlainTextEdit::NoWrap);
@@ -876,7 +879,7 @@ void AdjustmentWindow::BuildOptionsBar(QWidget* parent) {
   m_RefractionK->setDecimals(12);
   m_RefractionK->setRange(-1000.0, 1000.0);
   m_RefractionK->setSingleStep(0.01);
-  m_RefractionK->setValue(m_Data.refractionCoeff);
+  FillBox(*m_RefractionK, m_Data.refractionCoeff);
   m_RefractionK->setToolTip("Refraction coefficient k (typical range -2 to +2).\n0.14 = average atmospheric conditions (default).");
   row->addWidget(m_RefractionK);
   m_RefractionWarning = new QLabel("k outside the typical -2..+2 range", m_OptionsBar);
@@ -1094,7 +1097,7 @@ bool AdjustmentWindow::LoadFile(const QString& path, QString& reason) {
   ResetSettingsDraft();  // or Apply would store the last job's settings in this one (issue #1908)
   m_SyncingOptions = true;
   m_CurvRefr->setChecked(data.applyCurvRefCorr);
-  m_RefractionK->setValue(data.refractionCoeff);
+  FillBox(*m_RefractionK, data.refractionCoeff);
   m_SyncingOptions = false;
   m_Editor->setPlainText(QString::fromUtf8(SerializeTraverseCommandText(data, weights).c_str()));
   m_SourceText = m_SavedText = m_Editor->toPlainText();
@@ -1471,7 +1474,7 @@ void AdjustmentWindow::ShowSettings() {
 /// The text changed the settings from \p was: the boxes follow, but for those with an edit not applied yet.
 void AdjustmentWindow::RefreshUneditedSettings(const LsaWeights& was) {
   const auto follow = [](QDoubleSpinBox* box, double before, double now) {
-    if (box && UneditedOr(before, *box) == before) box->setValue(now);
+    if (box && UneditedOr(before, *box) == before) FillBox(*box, now);
   };
   for (std::size_t i = 0; i < m_SettingsWeightEditors.size(); ++i)
     follow(m_SettingsWeightEditors[i], was.*kWeightMembers[i], m_Weights.*kWeightMembers[i]);
@@ -1486,11 +1489,11 @@ void AdjustmentWindow::RefreshUneditedSettings(const LsaWeights& was) {
 
 void AdjustmentWindow::ResetSettingsDraft() {
   for (std::size_t i = 0; i < m_SettingsWeightEditors.size(); ++i)
-    m_SettingsWeightEditors[i]->setValue(m_Weights.*kWeightMembers[i]);
+    FillBox(*m_SettingsWeightEditors[i], m_Weights.*kWeightMembers[i]);
   if (m_SettingsAdjustmentType) m_SettingsAdjustmentType->setCurrentIndex(m_Weights.adjustmentIs3D ? 1 : 0);
   if (m_SettingsMaxIterations) m_SettingsMaxIterations->setValue(m_Weights.maxIterations);
-  if (auto* editor = findChild<QDoubleSpinBox*>("issue915ConvergenceLimit")) editor->setValue(m_Weights.convergenceLimit);
-  if (auto* editor = findChild<QDoubleSpinBox*>("issue915RefractionCoefficient")) editor->setValue(m_Weights.refractionCoefficient);
+  if (auto* editor = findChild<QDoubleSpinBox*>("issue915ConvergenceLimit")) FillBox(*editor, m_Weights.convergenceLimit);
+  if (auto* editor = findChild<QDoubleSpinBox*>("issue915RefractionCoefficient")) FillBox(*editor, m_Weights.refractionCoefficient);
   if (m_SettingsStatus) { m_SettingsStatus->clear(); m_SettingsStatus->hide(); }
   UpdateSettingsDraftActions();
 }

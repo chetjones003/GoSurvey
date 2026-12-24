@@ -357,7 +357,7 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
         auto* bound = new FullPrecisionSpinBox(editor->table);
         bound->setObjectName(QString("surfaceStyleBound_%1_%2").arg(key).arg(row));
         bound->setRange(-1.0e9, 1.0e9);
-        bound->setValue((*bands)[static_cast<size_t>(row)].upperBound);
+        FillBox(*bound, (*bands)[static_cast<size_t>(row)].upperBound);
         editor->table->setCellWidget(row, 0, bound);
         auto* color = new QComboBox(editor->table);
         color->setObjectName(QString("surfaceStyleBandColor_%1_%2").arg(key).arg(row));
@@ -459,8 +459,8 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
     {
       const QSignalBlocker a(nameEdit), b(minorInterval), c(majorInterval), d(smoothing), e(labelSpacing), f(analysisType), g(arrowsOn);
       nameEdit->setText(Q(style.name));
-      minorInterval->setValue(style.minorIntervalFt);
-      majorInterval->setValue(style.majorIntervalFt);
+      FillBox(*minorInterval, style.minorIntervalFt);
+      FillBox(*majorInterval, style.majorIntervalFt);
       smoothing->setValue(style.contourSmoothPasses);
       labelSpacing->setValue(style.contourLabelSpacingFt);
       analysisType->setCurrentIndex(static_cast<int>(style.analysisMode));

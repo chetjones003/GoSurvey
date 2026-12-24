@@ -433,7 +433,7 @@ void EditorWindow::ShowGradingTools() {
   layout->addWidget(createFromPreset);
   auto applyPresetToFields = [this, target, surface, value, grade, cut, fill, side, status](const CadGradingPreset& preset) {
     target->setCurrentIndex(static_cast<int>(preset.target));
-    value->setValue(preset.targetValue); grade->setValue(preset.distanceGradePercent);
+    FillBox(*value, preset.targetValue); FillBox(*grade, preset.distanceGradePercent);
     cut->setText(ExactText(preset.cutRun) + ":1");
     fill->setText(ExactText(preset.fillRun) + ":1");
     side->setCurrentIndex(preset.sideLeft ? 0 : 1);

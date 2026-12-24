@@ -256,7 +256,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   customScale->setObjectName("projectCustomScale");
   customScale->setRange(0.000001, 1.e9);
   customScale->setDecimals(6);
-  customScale->setValue(staged.plotScale);
+  FillBox(*customScale, staged.plotScale);
   const int scaleControlHeight = std::max(plotScale->sizeHint().height(), customScale->sizeHint().height());
   plotScale->setFixedHeight(scaleControlHeight);
   customScale->setFixedHeight(scaleControlHeight);

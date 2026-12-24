@@ -1,5 +1,6 @@
 #pragma once
 #include <QDoubleSpinBox>
+#include <QLineEdit>
 #include <QLocale>
 
 #include <algorithm>
@@ -23,12 +24,25 @@ class FullPrecisionSpinBox : public QDoubleSpinBox {
   }
 };
 
-/// What OK stores for a box filled from \p stored: that very number, unless the box was edited. A QDoubleSpinBox rounds
-/// what it is given to its decimals and holds it to its range, so storing its value would change a number nobody
+/// Shows \p stored in \p box as a number the user has not edited. From then on the box remembers whether it was
+/// edited, typing the very number it already shows included.
+inline void FillBox(QDoubleSpinBox& box, double stored) {
+  static constexpr char kEdited[] = "edited";
+  if (!box.property(kEdited).isValid()) {
+    const auto edited = [&box] { box.setProperty(kEdited, true); };
+    QObject::connect(&box, &QDoubleSpinBox::valueChanged, &box, edited);
+    if (auto* text = box.findChild<QLineEdit*>()) QObject::connect(text, &QLineEdit::textEdited, &box, edited);
+  }
+  box.setValue(stored);
+  box.setProperty(kEdited, false);
+}
+
+/// What OK stores for a box given \p stored by FillBox: that very number, unless the box was edited. A QDoubleSpinBox
+/// rounds what it is given to its decimals and holds it to its range, so storing its value would change a number nobody
 /// touched (issue #1908).
 inline double UneditedOr(double stored, const QDoubleSpinBox& box) {
   const double shown = std::clamp(QString::number(stored, 'f', box.decimals()).toDouble(), box.minimum(), box.maximum());
-  return box.value() == shown ? stored : box.value();
+  return !box.property("edited").toBool() && box.value() == shown ? stored : box.value();
 }
 
 /// \p value for a text field that is read back: every digit it has, and never fewer than \p atLeast decimals.
