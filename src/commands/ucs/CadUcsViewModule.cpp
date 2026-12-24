@@ -326,22 +326,17 @@ void RegisterUcsViewCommands(CommandRegistry& reg) {
            "Elevation new geometry is drawn at (W = world Z 0)",
            CadCommandKind::Elev, /*repeatable=*/false, /*listed=*/true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
-             std::istringstream iss(args);
-             std::string evArg;
-             if (iss >> evArg) {
-               const std::string evLow = StringUtil::toLowerAsciiCopy(evArg);
+             const std::string trimmed = StringUtil::trimCopy(args);
+             if (!trimmed.empty()) {
+               const std::string evLow = StringUtil::toLowerAsciiCopy(trimmed);
                if (evLow == "w" || evLow == "world") {
                  ApplyUcsWorld(st, log);
                  return;
                }
-               try {
-                 size_t used = 0;
-                 const double ez = std::stod(evArg, &used);
-                 if (used == evArg.size()) {
-                   ApplyElevValue(st, ez, log);
-                   return;
-                 }
-               } catch (...) {
+               double ez = 0.0;
+               if (CadParseLinear(st, trimmed, &ez)) {
+                 ApplyElevValue(st, ez, log);
+                 return;
                }
                log.push_back("ELEV — usage: ELEV <elevation>, or ELEV W for world.");
                return;

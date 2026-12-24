@@ -1058,7 +1058,7 @@ bool HandleGizmoCommandTextInput(const std::string& lineIn, AppCommandState& st,
   if (st.gizmoDragActive && st.gizmoDragAxis >= kGizmoPlaneHandleFirst) {
     double da = 0.0;
     double db = 0.0;
-    if (!ParseTwoDoubles(line, &da, &db) || !std::isfinite(da) || !std::isfinite(db)) {
+    if (!ParseTwoDoubles(line, &da, &db, st.drawing.drawingInsUnits, CadUsSurveyFoot(st)) || !std::isfinite(da) || !std::isfinite(db)) {
       log.push_back(verb + " — type the offset in the plane as dx,dy.");
       return true;
     }
@@ -1074,10 +1074,17 @@ bool HandleGizmoCommandTextInput(const std::string& lineIn, AppCommandState& st,
   }
 
   // An exact value, in the operation's own units.
-  const char* begin = line.c_str();
-  char* end = nullptr;
-  const double v = std::strtod(begin, &end);
-  if (end == begin || *end != '\0' || !std::isfinite(v)) {
+  double v = 0.0;
+  bool parsed = false;
+  if (st.gizmoOp == CadGizmoOp::Translate) {
+    parsed = CadParseLinear(st, line, &v);
+  } else {
+    const char* begin = line.c_str();
+    char* end = nullptr;
+    v = std::strtod(begin, &end);
+    parsed = (end != begin && *end == '\0' && std::isfinite(v));
+  }
+  if (!parsed) {
     log.push_back(verb + " — '" + line + "' is not a number. " + CadGizmoCommandPromptText(st));
     return true;
   }

@@ -7,6 +7,7 @@
 #include "CadCoordinateFrame.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
+#include <GoSurvey/Core/Units.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -44,8 +45,13 @@ std::string WithoutChar(std::string s, char c) {
   return s;
 }
 
-// The whole trimmed text is one finite number.
+// The whole trimmed text is one finite linear measurement (decimal, fraction, or feet-and-inches).
 bool ParseNumber(const std::string& raw, double* out) {
+  return GoSurvey::Core::ParseLinearMeasurement(raw, out);
+}
+
+// Plain finite decimal (used for angles, which are not feet-and-inches).
+bool ParsePlainNumber(const std::string& raw, double* out) {
   const std::string s = StringUtil::trimCopy(raw);
   if (s.empty())
     return false;
@@ -311,7 +317,7 @@ std::string Compose(const Group& g, const Live& live, bool directDistance) {
     return at + value(0) + "<" + value(1);
   if (g.f[1].locked) {
     double typed = 0.0;
-    if (!ParseNumber(g.f[1].text, &typed))
+    if (!ParsePlainNumber(g.f[1].text, &typed))
       return at + value(0) + "<" + value(1);
     // The box shows, and so is typed as, a bearing clockwise from north (REQ-021 / ADR-004) — the
     // convention REQ-024's distance / angle pair already used.

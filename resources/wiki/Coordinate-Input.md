@@ -37,6 +37,22 @@ At any prompt that asks for a point:
 | `@dx,dy` | **Relative** to the previous point, at its elevation in LINE and POLYLINE | `@100,0` |
 | `@dx dy` | Same, space separated | `@100 0` |
 
+### Distance and measurement formats
+
+Anywhere a command asks for a distance, offset, radius, height, elevation, or comma-separated
+coordinate, you can type plain decimals, fractions, or feet-and-inches:
+
+| Form | Example | Value (in a Feet drawing) |
+|---|---|---|
+| Decimal | `5.5` | `5.5` ft |
+| Fraction / mixed number | `3/4`, `8 1/2`, `8-1/2` | `0.75`, `8.5` (drawing units) |
+| Feet and inches | `5'8"`, `5' 8"`, `5'-8"`, `5'8` | `5.6667` ft (`68` in when `INSUNITS` is Inches) |
+| Fractional inches | `5' 8 1/2"`, `5'-8-1/2"`, `8 1/2"` | `5.7083` ft, `0.7083` ft |
+| Explicit unit suffix | `250 ft`, `6 in`, `5.5'` | Converted to the drawing's `INSUNITS` |
+
+Explicit feet/inches convert automatically into the drawing's active `INSUNITS` (Feet, Inches,
+Meters, or Millimeters); plain decimals and unitless fractions are always in drawing units.
+
 Relative entry is only accepted where a previous point exists to measure from — the second point of
 a LINE segment, the destination of a MOVE, the second extension line of a dimension. At a first
 point there is no anchor, so `@` is refused.

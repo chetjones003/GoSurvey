@@ -84,6 +84,7 @@ void EditorViewport::ArmTrackingDwell() {
   bool fromHint = false;
   if (m_Snap.valid && m_Snap.kind != CadSnap::Kind::Grip) {
     target = ray3d::Vec3{m_Snap.x, m_Snap.y, m_Snap.z};
+    fromHint = m_TrackHint.valid && SamePoint(*target, {m_TrackHint.x, m_TrackHint.y, m_TrackHint.z});
   } else if (m_TrackHint.valid) {
     target = ray3d::Vec3{m_TrackHint.x, m_TrackHint.y, m_TrackHint.z};
     fromHint = true;

@@ -824,11 +824,14 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
     doc::EntitySnapContext outlineCtx = snapCtx;
     outlineCtx.features = 0u;
     outlineCtx.chords = true;
-    // Object snap tracking's hint: a centre whose OUTLINE is under the cursor. Shown and acquired as a
-    // tracking point, never snapped to — the snap itself needs the cursor at the centre.
-    const auto considerTrackHint = [&](const EntityRef& ref, const doc::EntitySnapPoint& sp, Kind k) {
+    // Outline-acquired centre: hovering the circumference/outline of a circle, arc, ellipse or closed
+    // polyline snaps to its centre (Center / GeometricCenter) and also reports it via trackHint for
+    // object snap tracking. Accepted via heuristicAccept so any direct feature on the rim (Quadrant,
+    // Endpoint, Intersection, etc., class 1) still outranks it.
+    const double tolSq = static_cast<double>(tolWorld) * static_cast<double>(tolWorld);
+    const auto considerOutlineCenter = [&](const EntityRef& ref, const doc::EntitySnapPoint& sp, Kind k) {
       if (acc.clip.active && !acc.clip.KeepsWorldPoint(sp.p.x, sp.p.y, sp.p.z))
-        return;  // a sectioned-away centre is not offered as a snap, so not as a tracking point either
+        return;  // a sectioned-away centre is not offered as a snap or a tracking point
       double hx = 0.0;
       double hy = 0.0;
       if (!CenterHeuristicPoint(acc, wx, wy, sp.p.z, &hx, &hy))
@@ -855,10 +858,13 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
         for (const doc::EntitySnapChord& c : outline)
           d2 = std::min(d2, DistSqPointToSegment(hx, hy, c.a.x, c.a.y, c.b.x, c.b.y));
       }
-      if (!(d2 <= trackHintDistSq))
+      if (!(d2 <= tolSq))
         return;
-      trackHintDistSq = d2;
-      *trackHint = Hit{true, k, sp.p.x, sp.p.y, sp.p.z, false};
+      ConsiderSnap(&acc, wx, wy, sp.p.x, sp.p.y, k, d2, tolWorld, sp.p.z, /*heuristicAccept=*/true);
+      if (trackHint && d2 <= trackHintDistSq) {
+        trackHintDistSq = d2;
+        *trackHint = Hit{true, k, sp.p.x, sp.p.y, sp.p.z, false};
+      }
     };
     if (snapCtx.features != 0u || snapCtx.chords) {
       doc::ForEachDocumentKind([&](EntityKind kind) {
@@ -885,8 +891,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
             case F::MarkerCenter:    k = wantSurveyPoint ? Kind::SurveyCenter : Kind::Center; break;
             }
             Consider(&acc, wx, wy, sp.p.x, sp.p.y, k, tolWorld, sp.p.z);
-            if (trackHint && (sp.feature == F::Center || sp.feature == F::GeometricCenter))
-              considerTrackHint(ref, sp, k);
+            if (sp.feature == F::Center || sp.feature == F::GeometricCenter)
+              considerOutlineCenter(ref, sp, k);
           }
           if (chords.empty())
             continue;

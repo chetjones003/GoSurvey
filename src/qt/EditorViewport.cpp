@@ -1704,7 +1704,16 @@ void EditorViewport::DrawCursor(QPainter& painter) {
   painter.setBrush(Qt::NoBrush);
   double x = std::floor(m_Last.x()) + 0.5;
   double y = std::floor(m_Last.y()) + 0.5;
-  if ((m_Snap.valid || m_Tracking.valid) && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State))) {
+  // When a centre snap is acquired from hovering an outline/rim, keep the crosshair at the mouse
+  // rather than teleporting it across the shape to the centre (the green Center glyph shows where
+  // the click will land).
+  const bool outlineAcquiredCenter =
+      m_Snap.valid && m_TrackHint.valid &&
+      std::abs(m_Snap.x - m_TrackHint.x) <= 1e-9 &&
+      std::abs(m_Snap.y - m_TrackHint.y) <= 1e-9 &&
+      std::abs(m_Snap.z - m_TrackHint.z) <= 1e-9;
+  if (((m_Snap.valid && !outlineAcquiredCenter) || m_Tracking.valid) &&
+      (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State))) {
     const Camera camera = CadViewCamera(m_State);
     double sx = 0.0, sy = 0.0;
     camera.WorldToScreen(m_Cursor.x, m_Cursor.y, m_Cursor.z,

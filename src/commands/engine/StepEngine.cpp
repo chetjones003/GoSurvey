@@ -275,15 +275,11 @@ void ReportUnparsedInput(const AppCommandState& st, const std::string& line,
 // ---------------------------------------------------------------------------
 
 bool ParseDistanceToken(const std::string& raw, bool allowZero, bool allowNegative,
-                        double* outDistance) {
+                        double* outDistance, int insUnits, bool usSurveyFoot) {
   if (!outDistance)
     return false;
-  const std::string s = StringUtil::trimCopy(raw);
-  if (s.empty())
-    return false;
-  char* end = nullptr;
-  const double v = std::strtod(s.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(v))
+  double v = 0.0;
+  if (!GoSurvey::Core::ParseLinearMeasurement(raw, &v, insUnits, usSurveyFoot))
     return false;
   if (!allowNegative && v < 0.0)
     return false;
@@ -568,7 +564,8 @@ StepSubmitResult ScriptedStepSession::onText(AppCommandState& st, const std::str
 
   case StepKind::Distance: {
     double dist = 0.0;
-    if (!ParseDistanceToken(trimmedLine, s.allowZeroDistance, s.allowNegativeDistance, &dist)) {
+    if (!ParseDistanceToken(trimmedLine, s.allowZeroDistance, s.allowNegativeDistance, &dist,
+                            st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
       log.push_back(s.verbUpper + " — enter a valid distance.");
       return StepSubmitResult::Unparsed;
     }
@@ -809,7 +806,7 @@ void ProcessCommandLineSubmit(char* cmdBuf, int cmdBufSize, AppCommandState& st,
     // Grip stretch, direct-distance entry (REQ-047).
     if (st.entityGripMoveActive) {
       double gripDist = 0.0;
-      if (ParseSingleFloatToken(line, &gripDist)) {
+      if (ParseSingleFloatToken(line, &gripDist, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
         if (std::fabs(gripDist) < 1e-20) {
           log.push_back("Grip — distance must be non-zero.");
           return;

@@ -29,16 +29,18 @@ bool ParseStoragePointZ(AppCommandState& st, const std::string& raw, double* lx,
 
 /// Split a typed point into its two numbers and whether it carried a leading `@`, without deciding
 /// which frame those numbers are in. That separation is what lets one parser serve both frames.
-bool ParsePointComponents(const std::string& raw, double* a, double* b, bool* isRelative, bool allowRelative);
+bool ParsePointComponents(const std::string& raw, double* a, double* b, bool* isRelative, bool allowRelative,
+                          int insUnits = 2, bool usSurveyFoot = false);
 
-bool ParseWorldPoint(const std::string& raw, double* ox, double* oy, bool allowRelative, double baseX, double baseY);
+bool ParseWorldPoint(const std::string& raw, double* ox, double* oy, bool allowRelative, double baseX, double baseY,
+                     int insUnits = 2, bool usSurveyFoot = false);
 
 /// Double-precision form, and the real implementation — the float overload above narrows its result.
 /// Prefer this wherever the value is destined for the local storage frame: narrowing before the
 /// document origin is subtracted quantizes at world magnitude and silently violates REQ-101 (at
 /// easting 2e6, `2000000.10` became `2000000.125`). See the definition for the measurement.
 bool ParseWorldPointD(const std::string& raw, double* ox, double* oy, bool allowRelative, double baseX,
-                      double baseY);
+                      double baseY, int insUnits = 2, bool usSurveyFoot = false);
 
 /// If ortho: snaps dx/dy so segment from anchor is horizontal or vertical (CAD-style).
 /// When \p ortho is false but \p st has POLAR tracking on, applies the polar snap instead — the two
@@ -110,8 +112,8 @@ bool OrthoUnitTowardUiCursorFromAnchor(const AppCommandState& st, double* ux, do
 /// direction.
 bool OrthoUcsDirectDistancePoint(AppCommandState& st, double dist, double* outX, double* outY);
 
-/// Trimmed input parses as exactly one float (allows negative).
-bool ParseSingleFloatToken(const std::string& raw, double* out);
+/// Trimmed input parses as one linear measurement (decimal, fraction, or feet-and-inches; allows negative).
+bool ParseSingleFloatToken(const std::string& raw, double* out, int insUnits = 2, bool usSurveyFoot = false);
 
 /// Parse decimal degrees or `NdNmNs` / `NdNm` (e.g. 45d30m10s). Returns false if invalid.
 bool ParseAngleDegrees(const std::string& raw, double* degreesOut);
