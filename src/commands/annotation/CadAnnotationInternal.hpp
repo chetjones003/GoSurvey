@@ -52,10 +52,7 @@ static inline void CommitDimAngularAt(AppCommandState& st, double wx, double wy,
   CadDimAngularMeasureSideOf(&d, wx, wy);
   double a1 = 0.0, a2 = 0.0, sweep = 0.0, bisx = 0.0, bisy = 0.0;
   double theta = 0.0;
-  // Rays in one direction, to within the rounding of a coordinate, have no angle between them.
-  constexpr double kNoAngle = 1e-9;
-  if (!CadDimAngularComputeFrame(d, &a1, &a2, &sweep, &bisx, &bisy, &theta) || theta < kNoAngle ||
-      theta > 2.0 * 3.14159265358979323846 - kNoAngle) {
+  if (!CadDimAngularComputeFrame(d, &a1, &a2, &sweep, &bisx, &bisy, &theta)) {
     log.push_back("DIMANGULAR — points are degenerate or collinear.");
     return;
   }
