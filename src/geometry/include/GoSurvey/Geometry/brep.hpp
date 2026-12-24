@@ -409,6 +409,11 @@ enum class Problem {
   /// touching an arc segment, deferred for the same reason rather than built silently wrong. Twist on
   /// an all-straight (possibly multi-segment) path is unaffected.
   SweepTwistNeedsStraightPath,
+  /// A profile carried without turning, along a path that comes back past it: the solid would cover the same
+  /// space twice and its volume would count the way back as negative (issue #1908).
+  SweepFoldsBack,
+  /// A closed path that climbs, so the profile comes back to its start turned about the path (issue #1908).
+  SweepSeamTurned,
 
   // --- Push/pull (REQ-319 / ADR-046 amendment (i), GitHub issue #148 Phase 5). ---
   /// This kind of face cannot be moved. A PLANE translates and a CYLINDER wall changes radius; a
@@ -826,10 +831,8 @@ struct SweepOptions {
   /// true — the profile's plane normal follows the path tangent (a rotation-minimizing frame; on a
   /// planar arc this is the frame that does not spin about the tangent). false — the profile keeps
   /// its original world orientation and is only translated along the path, straight or curved
-  /// (REQ-315 2026-09-04). **Not checked**: on a curved path this carries no rotation-minimizing
-  /// guarantee against the swept envelope folding over itself, and \ref Sweep does not detect it — a
-  /// profile too large, or a path too tightly curved, for this option can build a solid that occupies
-  /// the same space twice. A known, documented limitation, not a checked-and-refused case.
+  /// (REQ-315 2026-09-04). An open path must keep moving the same way through the profile's plane; one that
+  /// comes back is refused (\ref Problem::SweepFoldsBack).
   bool alignToPath = true;
 };
 
@@ -866,11 +869,8 @@ struct SweepOptions {
 /// accumulates proportionally to distance travelled; a nonzero twist is refused on a **closed** path
 /// (\ref Problem::SweepUnsupportedOption) as geometrically inconsistent, not an increment boundary.
 /// Fixed orientation (`alignToPath = false`) carries the profile's original axes unrotated through
-/// every segment; on a curved path this has no rotation-minimizing guarantee against the swept
-/// envelope folding over itself, and it is **not checked** — `SelfIntersects` is a narrow,
-/// torus-specific check (ADR-045 (f)), not a general overlap detector, and a real one is a separate
-/// undertaking. A profile too large, or a path too tightly curved, for this option can build a solid
-/// that occupies the same space twice; a known, documented limitation (REQ-315 2026-09-04).
+/// every segment, corners included: nothing turns, so nothing needs a mitre. A path that comes back
+/// through the profile's plane is refused (\ref Problem::SweepFoldsBack).
 ///
 /// Nothing is stored unless the result passes \ref Validate (REQ-201); \p out is left untouched on
 /// failure. Refuses — by name — a malformed or degenerate path (\ref Problem::SweepPathDegenerate),
@@ -1133,7 +1133,7 @@ struct MassProperties {
   ///
   /// **`centroidValid` is a SECOND flag on purpose, and can be false while \ref valid is true.**
   /// The centroid's integrator covers fewer face shapes than the volume's in this increment: a face
-  /// carrying a general trim loop, a `Nurbs` surface, a hole in a curved face, or a boundary edge that is an
+  /// carrying a general trim loop, a hole in a curved face, or a boundary edge that is an
   /// `Ellipse` or an `Intersection` curve makes the centroid unavailable while leaving the volume
   /// and surface area exactly as trustworthy as they were. One flag would have forced a choice
   /// between suppressing two good figures and reporting a third that was not computed.

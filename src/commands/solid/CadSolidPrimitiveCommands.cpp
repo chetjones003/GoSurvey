@@ -1274,36 +1274,33 @@ void CadPolysolidConvertObjectAt(AppCommandState& st, double wx, double wy,
   default: {
     const std::size_t b = static_cast<std::size_t>(st.drawing.userPolylineOffsets[i]);
     const std::size_t e = static_cast<std::size_t>(st.drawing.userPolylineOffsets[i + 1]);
-    // A polyline's ARC segments come across too (REQ-316 / ADR-047 gave the store per-vertex
-    // bulges). The bulge on vertex `v` describes the segment LEAVING it, and `tan(theta/4)` is the
-    // DXF convention both stores share — so the included angle is `4*atan(bulge)`, which is exactly
-    // what `PathSeg::sweep` wants, sign and all. Converted here rather than in the kernel, because
-    // `brep` does not know what a `CadPolyline` is (ADR-050 (a)).
-    auto bulgeAt = [&](std::size_t v) {
-      return v < st.drawing.userPolylineVertsBulge.size()
-                 ? static_cast<double>(st.drawing.userPolylineVertsBulge[v])
-                 : 0.0;
-    };
-    for (std::size_t v = b; v < e && flat; ++v) {
+    // A polyline's arcs come across too. Each turns about its own vertex's normal, and the path's sweep is
+    // about the frame's, so an outline facing down turns the other way (issue #1908).
+    std::vector<ray3d::Vec3> pts;
+    for (std::size_t v = b; v < e; ++v)
+      pts.push_back({st.drawing.vertex(v).x, st.drawing.vertex(v).y, st.drawing.vertex(v).z});
+    bool curved = false;
+    for (std::size_t v = b; v < std::min(e, st.drawing.userPolylineVertsBulge.size()); ++v)
+      curved = curved || st.drawing.userPolylineVertsBulge[v] != 0.0;
+    path.closed = i < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[i] != 0 &&
+                  pts.size() >= (curved ? 2u : 3u);  // two half circles close a ring; two straights enclose nothing
+    if (path.closed && pts.size() > 2 && ray3d::Length(ray3d::Sub(pts.front(), pts.back())) < 1e-7)
+      pts.pop_back();  // a closed polyline may repeat its first corner
+    path.start = ucs::WorldToPlane(frame, pts.front());
+    for (std::size_t v = 0; v + (path.closed ? 0 : 1) < pts.size() && flat; ++v) {
+      const ray3d::Vec3& to = pts[(v + 1) % pts.size()];
       double off = 0.0;
-      const ucs::Point2D q = ucs::WorldToPlane(
-          frame,
-          ray3d::Vec3{st.drawing.vertex(static_cast<size_t>(v)).x, st.drawing.vertex(static_cast<size_t>(v)).y,
-                      st.drawing.vertex(static_cast<size_t>(v)).z},
-          &off);
-      if (std::fabs(off) > planeTol) {
-        flat = false;
-        break;
-      }
-      if (v == b)
-        path.start = q;
-      else
-        path.segs.push_back(brep::PathSeg{q, 4.0 * std::atan(bulgeAt(v - 1))});
-    }
-    if (flat && i < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[i] != 0 &&
-        path.segs.size() >= 2) {
-      path.segs.push_back(brep::PathSeg{path.start, 4.0 * std::atan(bulgeAt(e - 1))});
-      path.closed = true;
+      brep::PathSeg seg;
+      seg.end = ucs::WorldToPlane(frame, to, &off);
+      bool arc = false;
+      ray3d::Vec3 centre{}, normal{};
+      flat = std::fabs(off) <= planeTol &&
+             PolylineArcEdge(st.drawing, b + v, pts[v], to, &arc, &centre, &normal, &seg.sweep);
+      const double facing = arc ? ray3d::Dot(normal, frame.zAxis) : 1.0;
+      flat = flat && std::fabs(facing) > 1.0 - 1e-6;
+      if (facing < 0.0)
+        seg.sweep = -seg.sweep;
+      path.segs.push_back(seg);
     }
     break;
   }

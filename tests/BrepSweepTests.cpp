@@ -1295,12 +1295,9 @@ TEST_CASE("Sweep with fixed orientation translates the profile without rotating 
   }
 }
 
-// Deliberately no test for "fixed orientation folds over itself, refused by name": there is no such
-// refusal. `brep::SelfIntersects` is a narrow, torus-specific check (ADR-045 (f)), not a general
-// overlap detector, so Sweep cannot and does not catch a fixed-orientation sweep that occupies the
-// same space twice on a sufficiently tight curve or oversized profile — a known, documented
-// limitation (REQ-315 2026-09-04), not a checked-and-refused case. Building a real detector (checking
-// every face against every other) is a separate undertaking, decided against for this task.
+// A fixed-orientation sweep that comes back through the profile's plane is refused by name
+// (`Problem::SweepFoldsBack`, issue #1908); HandMathSolidTests.cpp tests it. One that never comes back
+// cannot overlap itself: each slice square to the profile's normal is the profile, once.
 
 // GAP CHECK (independent review): the mitre shear (applied at a sharp corner) was gated on the
 // corner being mitre-classified, but NOT on `alignToPath` — a fixed-orientation ring at a sharp
@@ -1313,7 +1310,7 @@ TEST_CASE("Sweep with fixed orientation keeps every ring a plain translation thr
   Problem why = Problem::Ok;
   const brep::Profile sq = PolyProfile(World(), {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}});  // flat in XY
   brep::SweepPath path;
-  path.points = {Vec3{0, 0, 0}, Vec3{9, 1, 4}, Vec3{3, 11, -6}, Vec3{-2, 4, 8}};  // open, non-planar
+  path.points = {Vec3{0, 0, 0}, Vec3{9, 1, 4}, Vec3{3, 11, 6}, Vec3{-2, 4, 14}};  // open, non-planar, always rising
   path.segments = {brep::SweepSegment{}, brep::SweepSegment{}, brep::SweepSegment{}};
   brep::SweepOptions opt;
   opt.alignToPath = false;

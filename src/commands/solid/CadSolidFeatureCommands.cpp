@@ -1,6 +1,7 @@
 #include "CadCommandsInternal.hpp"
 #include "engine/StepEngine.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -358,10 +359,8 @@ namespace {
     if (closed) {
       // A closed polyline may or may not repeat its first vertex at the end
       // (ExtrudeProfileFromSelection makes the same check for the same reason).
-      if (pts.size() >= 2 && ray3d::Length(ray3d::Sub(pts.front(), pts.back())) < 1e-7)
+      if (pts.size() > 2 && ray3d::Length(ray3d::Sub(pts.front(), pts.back())) < 1e-7)
         pts.pop_back();
-      if (pts.size() < 3)
-        return false;
     }
     const std::size_t segCount = closed ? pts.size() : pts.size() - 1;
     std::vector<brep::SweepSegment> segs;
@@ -373,6 +372,8 @@ namespace {
         return false;
       segs.push_back(seg);
     }
+    if (closed && pts.size() < 3 && std::none_of(segs.begin(), segs.end(), [](const brep::SweepSegment& s) { return s.arc; }))
+      return false;  // two straights enclose nothing; two arcs, or an arc and its chord, are a ring
     if (closed)
       pts.push_back(pts.front());  // close the path: points[0] == points.back()
     out->points = std::move(pts);
@@ -548,6 +549,9 @@ static void CommitSweep(AppCommandState& st, std::vector<std::string>& log) {
   st.drawing.cadSolids.push_back(std::make_shared<const brep::Solid>(std::move(solid)));
   st.drawing.cadSolidAttrs.push_back(MakeNewObjectAttrs(st, ObjectLayerKind::Solid, {}));
   log.push_back(SolidCreatedMessage(st.drawing.cadSolids.back()->recipe.kind, mp));
+  if (SweepOptionsFrom(st).twistRad != 0.0)
+    log.push_back("SWEEP — the twisted sides run straight from end to end. This is not a true twist, which holds the "
+                  "profile's area times the path's length: expect a smaller volume, or no twist at whole turns.");
   BumpCadGpuCache(st);
   st.selection.clear();
   stepengine::EndSession(st);

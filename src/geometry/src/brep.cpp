@@ -1147,6 +1147,12 @@ const char* ProblemText(Problem p) {
   case Problem::SweepTwistNeedsStraightPath:
     return "A twist cannot be combined with an arc path segment in this version; twist works on a "
            "straight (or multi-segment straight) path.";
+  case Problem::SweepFoldsBack:
+    return "Without turning, the profile would come back through the space it has already swept; turn "
+           "alignment on, or use a path that keeps going one way.";
+  case Problem::SweepSeamTurned:
+    return "This closed path climbs, so the profile comes back to its start turned and the ends do not "
+           "meet; leave the path open.";
   case Problem::PushPullFaceKindUnsupported:
     return "This kind of face cannot be pushed: a flat face moves, and a cylinder wall changes "
            "radius, but a cone, sphere or torus wall has no single radius to change.";
