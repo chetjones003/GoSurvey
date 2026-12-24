@@ -1133,13 +1133,14 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
   }
 
   // Without turning, the solid is the profile's area times the distance gained square to it, so long as the
-  // path never comes back. Under half a turn an arc's tangent changes side only if its ends disagree.
+  // path never comes back. Under half a turn an arc's tangent changes side only if its ends disagree. Over a
+  // whole half both ends can run along the profile, and only its middle tells which way it goes.
   if (!options.alignToPath && !closed) {
     double ahead = 0.0, back = 0.0;
     for (const SweepSegGeom& g : seg) {
       if (g.arc && std::fabs(g.sweep) > kTwoPi / 2.0 + 1e-9)
         return Fail(Problem::SweepFoldsBack, outWhy);
-      for (const Vec3& t : {g.startTan, g.endTan}) {
+      for (const Vec3& t : {g.startTan, g.arc ? RotateAbout(g.startTan, g.axis, 0.5 * g.sweep) : g.startTan, g.endTan}) {
         ahead = std::max(ahead, ray3d::Dot(t, profile.plane.zAxis));
         back = std::min(back, ray3d::Dot(t, profile.plane.zAxis));
       }

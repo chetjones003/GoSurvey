@@ -405,6 +405,13 @@ TEST_CASE("SWEEP refuses a path whose solid would overlap or twist, and says why
   CHECK(says(sweep(standing, false, {{0, 0, 0, 0}, {10, 3, 0, 0}, {5, 9, 0, 0}}, false), "come back through"));
   // The path may set off from either side of the square.
   CHECK(std::fabs(volume(sweep(standing, false, {{0, 0, 0, 0}, {-10, 3, 0, 0}}, false)) - 40.0) < 1e-9);
+  // Half a circle sets off and arrives along the square: only its middle tells which way it went.
+  for (const double side : {1.0, -1.0}) {
+    CHECK(std::fabs(volume(sweep(standing, false, {{0, 0, 0, side}, {20, 0, 0, 0}}, false)) - 80.0) < 1e-9);
+    CHECK(std::fabs(volume(sweep(standing, false, {{0, 0, 0, side}, {-20, 0, 0, 0}}, false)) - 80.0) < 1e-9);
+    CHECK(says(sweep(standing, false, {{0, 0, 0, 0}, {10, 0, 0, side}, {-10, 0, 0, 0}}, false), "come back through"));
+    CHECK(says(sweep(standing, false, {{0, 0, 0, side}, {-20, 0, 0, 0}, {5, 0, 0, 0}}, false), "come back through"));
+  }
   // So may a slot's, whose ends are arcs: 6 x 2 and two half circles, carried down 10.
   CHECK(std::fabs(volume(sweep({{-3, -1, 0, 0}, {3, -1, 0, 1}, {3, 1, 0, 0}, {-3, 1, 0, 1}}, false, {{0, 0, 0, 0}, {2, 1, -10, 0}}, false)) - (120 + 10 * kPi)) < 1e-9);
 

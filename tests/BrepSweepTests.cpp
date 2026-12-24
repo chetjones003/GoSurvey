@@ -1295,12 +1295,9 @@ TEST_CASE("Sweep with fixed orientation translates the profile without rotating 
   }
 }
 
-// Deliberately no test for "fixed orientation folds over itself, refused by name": there is no such
-// refusal. `brep::SelfIntersects` is a narrow, torus-specific check (ADR-045 (f)), not a general
-// overlap detector, so Sweep cannot and does not catch a fixed-orientation sweep that occupies the
-// same space twice on a sufficiently tight curve or oversized profile — a known, documented
-// limitation (REQ-315 2026-09-04), not a checked-and-refused case. Building a real detector (checking
-// every face against every other) is a separate undertaking, decided against for this task.
+// A fixed-orientation sweep that comes back through the profile's plane is refused by name
+// (`Problem::SweepFoldsBack`, issue #1908); HandMathSolidTests.cpp tests it. One that never comes back
+// cannot overlap itself: each slice square to the profile's normal is the profile, once.
 
 // GAP CHECK (independent review): the mitre shear (applied at a sharp corner) was gated on the
 // corner being mitre-classified, but NOT on `alignToPath` — a fixed-orientation ring at a sharp

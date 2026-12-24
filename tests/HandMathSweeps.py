@@ -5,7 +5,7 @@ Corners are cut where each edge of the last leg meets the plane halfway between 
 The referee is HandMathSweepsAutoCAD.txt: AutoCAD 2025's MASSPROP on the same solids. The tally goes to stderr.
 AutoCAD builds some shapes its own way: twisted lofts whose corners it pairs differently, slots, arcs in walls that end at a
 corner or are typed with the path on one side, and A N along an arc, where it turns the outline after all. It cannot close a
-ring of corners at state-plane coordinates. HandMathSweepsCheck.py settles those a third way.
+ring of corners at state-plane coordinates. HandMathSweeps.ps1 checks all of them, those too, without AutoCAD.
 Run: python tests/HandMathSweeps.py > tests/HandMathSweeps.inc
      python tests/HandMathSweeps.py lisp > sweeps.lsp   (the AutoCAD run; its screen is HandMathSweepsAutoCAD.txt)
 """
