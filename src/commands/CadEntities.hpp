@@ -1451,6 +1451,13 @@ inline void CurveEndpointsWorld(const CadArc& a, ray3d::Vec3* outStart, ray3d::V
     *outEnd = CurvePointAt(plane, r, static_cast<double>(a.startRad) + static_cast<double>(a.sweepRad));
 }
 
+/// The three grip positions of \p a in grip-index order (centre, start, end), through the arc's own plane: a
+/// mirrored arc's ends are not where its angles would put them in plan (issue #1908).
+inline void ArcGripPoints(const CadArc& a, ray3d::Vec3 out[3]) {
+  out[0] = {a.cx, a.cy, a.z};
+  CurveEndpointsWorld(a, &out[1], &out[2]);
+}
+
 /// An ellipse: centre + major-axis vector (semi-major length = |majV|) + minor/major ratio (0,1],
 /// in the plane its normal names.
 struct CadEllipse {

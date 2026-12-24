@@ -68,6 +68,73 @@ void CadDimAlignedApplyInsFromLocalOffset(CadAnnotation* ann, double alongN, dou
   ann->insY = dmy + ny * alongN + ty * alongT;
 }
 
+bool BeginDimGrip(AppCommandState& st, int annotation, int which, double x, double y) {
+  const CadAnnotation& ann = st.drawing.cadAnnotations[static_cast<size_t>(annotation)];
+  double x1 = 0, y1 = 0, x2 = 0, y2 = 0, tx = 0, ty = 0, nx = 0, ny = 0, length = 0;
+  if (!CadDimAnyGeometry(ann, &x1, &y1, &x2, &y2, &tx, &ty, &nx, &ny, &length))
+    return false;
+  st.dimGripAnnotationIndex = annotation;
+  st.dimGripWhich = which;
+  st.dimGripOriginal = ann;
+  CadDimModelSpaceLabelPosition(st, ann, &st.dimGripLabelX, &st.dimGripLabelY);
+  st.dimGripDragNx = nx;
+  st.dimGripDragNy = ny;
+  const double midX = 0.5 * (x1 + x2), midY = 0.5 * (y1 + y2);
+  st.dimGripTextAlongN = (ann.insX - midX) * nx + (ann.insY - midY) * ny;
+  st.dimGripTextAlongT = (ann.insX - midX) * tx + (ann.insY - midY) * ty;
+  st.dimGripDownWorldX = x;
+  st.dimGripDownWorldY = y;
+  st.dimGripMoveActive = true;
+  return true;
+}
+
+void ApplyDimGripPoint(AppCommandState& st, double x, double y) {
+  if (!st.dimGripMoveActive || st.dimGripAnnotationIndex < 0 ||
+      static_cast<size_t>(st.dimGripAnnotationIndex) >= st.drawing.cadAnnotations.size())
+    return;
+  CadAnnotation& ann = st.drawing.cadAnnotations[static_cast<size_t>(st.dimGripAnnotationIndex)];
+  const double dx = x - st.dimGripDownWorldX, dy = y - st.dimGripDownWorldY;
+  switch (st.dimGripWhich) {
+  case 0:
+  case 1: {  // a measured point: the line goes on through the end it had, as in AutoCAD (issue #1908)
+    CadAnnotation b = st.dimGripOriginal;
+    double x1 = 0, y1 = 0, x2 = 0, y2 = 0, tx = 0, ty = 0, nx = 0, ny = 0, length = 0;
+    if (!CadDimAnyGeometry(b, &x1, &y1, &x2, &y2, &tx, &ty, &nx, &ny, &length))
+      return;
+    (st.dimGripWhich == 0 ? b.dimExt1X : b.dimExt2X) = x;
+    (st.dimGripWhich == 0 ? b.dimExt1Y : b.dimExt2Y) = y;
+    if (!CadDimPutLineThrough(&b, x2, y2))
+      return;  // dragged onto the other point: the last good place stands
+    if (!b.dimTextUserPlaced)  // a label put somewhere stays there
+      CadDimAlignedApplyInsFromLocalOffset(&b, st.dimGripTextAlongN, st.dimGripTextAlongT);
+    ann = b;
+    break;
+  }
+  case 2:
+  case 3:
+    ann.dimSignedOffset = st.dimGripOriginal.dimSignedOffset + dx * st.dimGripDragNx + dy * st.dimGripDragNy;
+    CadDimAlignedApplyInsFromLocalOffset(&ann, st.dimGripTextAlongN, st.dimGripTextAlongT);
+    break;
+  case 4:
+    ann.insX = st.dimGripLabelX + dx;
+    ann.insY = st.dimGripLabelY + dy;
+    ann.dimTextUserPlaced = true;  // issue #1676: a dragged label keeps its spot at every scale
+    break;
+  default:
+    break;
+  }
+  CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(st, ann), CadAngleDisplaySettings(st));
+  double x1 = 0, y1 = 0, x2 = 0, y2 = 0, tx = 0, ty = 0, nx = 0, ny = 0, length = 0;
+  if (CadDimAnyGeometry(ann, &x1, &y1, &x2, &y2, &tx, &ty, &nx, &ny, &length))
+    ann.rotationRad = CadDimTextRotationAlong(std::atan2(ty, tx), ann.rotationRad);
+}
+
+void RestoreDimGripOriginal(AppCommandState& st) {
+  if (st.dimGripMoveActive && st.dimGripAnnotationIndex >= 0 &&
+      static_cast<size_t>(st.dimGripAnnotationIndex) < st.drawing.cadAnnotations.size())
+    st.drawing.cadAnnotations[static_cast<size_t>(st.dimGripAnnotationIndex)] = st.dimGripOriginal;
+}
+
 bool CadDimAlignedBuildDraft(const AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out) {
   const auto* ds = st.sessionAs<stepengine::DimSession>();
   if (!out || !ds || ds->linear || ds->phase != stepengine::DimPhase::WaitDimLinePt)

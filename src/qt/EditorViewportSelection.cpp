@@ -383,14 +383,7 @@ bool EditorViewport::CancelGripEdit() {
   } else if (m_State.mtextGripMoveActive) {
     AbortMtextGripInteraction(m_State);
   } else if (m_State.dimGripMoveActive) {
-    if (m_State.dimGripAnnotationIndex >= 0 && static_cast<std::size_t>(m_State.dimGripAnnotationIndex) < m_State.drawing.cadAnnotations.size()) {
-      CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(m_State.dimGripAnnotationIndex)];
-      ann.dimExt1X = m_State.dimGripOrigExt1X; ann.dimExt1Y = m_State.dimGripOrigExt1Y;
-      ann.dimExt2X = m_State.dimGripOrigExt2X; ann.dimExt2Y = m_State.dimGripOrigExt2Y;
-      ann.dimSignedOffset = m_State.dimGripOrigSignedOffset; ann.insX = m_State.dimGripOrigInsX; ann.insY = m_State.dimGripOrigInsY;
-      ann.dimTextUserPlaced = m_State.dimGripOrigTextUserPlaced;  // issue #1676
-      CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(m_State, ann), CadAngleDisplaySettings(m_State));
-    }
+    RestoreDimGripOriginal(m_State);
     ClearDimGripInteraction(m_State);
   } else {
     return false;
@@ -483,29 +476,13 @@ void EditorViewport::DragAnnotationGrip(bool leftHeld) {
   }
   if (m_State.dimGripMoveActive && m_State.dimGripAnnotationIndex >= 0 &&
       static_cast<std::size_t>(m_State.dimGripAnnotationIndex) < m_State.drawing.cadAnnotations.size()) {
-    CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(m_State.dimGripAnnotationIndex)];
+    const CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(m_State.dimGripAnnotationIndex)];
     if (leftHeld) m_GripMovedWithButton = true;
     double gripX = m_Cursor.x, gripY = m_Cursor.y;
     if (!AnnotationGripCursor(ann, &gripX, &gripY)) {  // its plane went edge-on: hold it where it is
       return;
     }
-    const double x = gripX, y = gripY;
-    switch (m_State.dimGripWhich) {
-      case 0: ann.dimExt1X = gripX; ann.dimExt1Y = gripY; CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
-      case 1: ann.dimExt2X = gripX; ann.dimExt2Y = gripY; CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
-      case 2: case 3:
-        ann.dimSignedOffset = m_State.dimGripOrigSignedOffset + (x - m_State.dimGripDownWorldX) * m_State.dimGripDragNx + (y - m_State.dimGripDownWorldY) * m_State.dimGripDragNy;
-        CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
-      case 4:
-        ann.insX = m_State.dimGripOrigInsX + (x - m_State.dimGripDownWorldX); ann.insY = m_State.dimGripOrigInsY + (y - m_State.dimGripDownWorldY);
-        ann.dimTextUserPlaced = true;  // issue #1676: a dragged label keeps its spot at every scale
-        break;
-      default: break;
-    }
-    CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(m_State, ann), CadAngleDisplaySettings(m_State));
-    double sx1=0, sy1=0, sx2=0, sy2=0, tx=0, ty=0, nx=0, ny=0, length=0;
-    if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &length))
-      ann.rotationRad = CadDimTextRotationAlong(std::atan2(ty, tx), ann.rotationRad);
+    ApplyDimGripPoint(m_State, gripX, gripY);
     BumpCadGpuCache(m_State);
   }
 }

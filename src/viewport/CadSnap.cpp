@@ -1713,12 +1713,10 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, double tolWor
       }
     } else if (sel.type == SelectedEntity::Type::Arc) {
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.userArcs.size()) {
-        const CadArc& a = cmd.drawing.userArcs[static_cast<size_t>(sel.index)];
-        const double startRad = static_cast<double>(a.startRad);
-        const double endRad = startRad + static_cast<double>(a.sweepRad);
-        gripCandidate(a.cx, a.cy, a.z);
-        gripCandidate(a.cx + a.r * std::cos(startRad), a.cy + a.r * std::sin(startRad), a.z);
-        gripCandidate(a.cx + a.r * std::cos(endRad),   a.cy + a.r * std::sin(endRad),   a.z);
+        ray3d::Vec3 points[3];
+        ArcGripPoints(cmd.drawing.userArcs[static_cast<size_t>(sel.index)], points);
+        for (const ray3d::Vec3& p : points)
+          gripCandidate(p.x, p.y, p.z);
       }
     } else if (sel.type == SelectedEntity::Type::Ellipse) {
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.userEllipses.size()) {

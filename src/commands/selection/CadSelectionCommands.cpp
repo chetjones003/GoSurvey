@@ -323,6 +323,30 @@ bool CadEntityGripEditLocked(const AppCommandState& st, const SelectedEntity& e,
   return true;
 }
 
+namespace {
+
+/// Remembers the arcs that end at vertex \p local of polyline \p pi, so the drag keeps each through its middle.
+void HoldArcsBeside(AppCommandState& st, int pi, int local) {
+  const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
+  const int n = st.drawing.userPolylineOffsets[static_cast<size_t>(pi) + 1] - v0;
+  CadForEachPolylineArcMidGrip(st, pi, [&](int seg, double x, double y, double z) {
+    const int from = v0 + seg, to = v0 + (seg + 1) % n;
+    if (from != v0 + local && to != v0 + local)
+      return;
+    for (const auto& arc : st.entityGripArcs)
+      if (arc.from == from) return;
+    st.entityGripArcs.push_back({from, to, st.drawing.userPolylineVertsBulge[static_cast<size_t>(from)], {x, y, z}});
+  });
+}
+
+void KeepArcsThroughTheirMiddles(AppCommandState& st) {
+  for (const auto& arc : st.entityGripArcs)
+    st.drawing.userPolylineVertsBulge[static_cast<size_t>(arc.from)] =
+        CadPolylineBulgeThrough(st.drawing, static_cast<size_t>(arc.from), static_cast<size_t>(arc.to), arc.middle);
+}
+
+}  // namespace
+
 bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, double tolWorld, std::vector<std::string>* log) {
   // REQ-036: grab the nearest grip of a selected entity within tolWorld of (lx,ly) in LOCAL coords. Mirrors
   // the model-space grab but with a world-distance hit test (the model path uses a screen-space test, which
@@ -332,14 +356,14 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, doubl
   double bestD2 = tolWorld * tolWorld;
   int bestWhich = -1;
   SelectedEntity bestSel{};
-  double bestGripX = 0.0, bestGripY = 0.0;
+  double bestGripX = 0.0, bestGripY = 0.0, bestGripZ = 0.0;
   // Issue #1805: a grip of an object on a locked layer is never grabbed, so Stretch and Lengthen (and every
   // other grip drag) leave it alone. The nearest such grip is remembered only to say why nothing happened.
   bool selLocked = false;
   double lockedD2 = bestD2;
   SelectedEntity lockedSel{};
   bool lockedHit = false;
-  auto tryGrip = [&](const SelectedEntity& sel, double gx, double gy, int which) {
+  auto tryGrip = [&](const SelectedEntity& sel, double gx, double gy, int which, double gz = 0.0) {
     const double dx = lx - gx, dy = ly - gy;
     const double d2 = dx * dx + dy * dy;
     if (selLocked) {
@@ -356,6 +380,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, doubl
       bestSel = sel;
       bestGripX = gx;  // ORTHO / typed-distance anchor for the drag (REQ-047)
       bestGripY = gy;
+      bestGripZ = gz;
     }
   };
   for (const SelectedEntity& sel : cmd.selection) {
@@ -397,8 +422,8 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, doubl
             break;
           tryGrip(sel, cmd.drawing.vertex(xIdx).x, cmd.drawing.vertex(xIdx).y, vi);
         }
-        CadForEachPolylineArcMidGrip(cmd, sel.index, [&](int seg, double mx, double my, double) {
-          tryGrip(sel, mx, my, kPolyBulgeGripBase + seg);  // REQ-316 / ADR-047
+        CadForEachPolylineArcMidGrip(cmd, sel.index, [&](int seg, double mx, double my, double mz) {
+          tryGrip(sel, mx, my, kPolyBulgeGripBase + seg, mz);  // REQ-316 / ADR-047
         });
         CadForEachPolylineEdgeMidGrip(cmd, sel.index, [&](int seg, double mx, double my, double) {
           tryGrip(sel, mx, my, kPolyEdgeGripBase + seg);  // issue #1624: stretch the edge
@@ -409,10 +434,10 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, doubl
     case SelectedEntity::Type::Arc: {
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.userArcs.size()) {
         const CadArc& a = cmd.drawing.userArcs[static_cast<size_t>(sel.index)];
-        const double endRad = a.startRad + a.sweepRad;
-        tryGrip(sel, a.cx, a.cy, 0);
-        tryGrip(sel, a.cx + a.r * std::cos(a.startRad), a.cy + a.r * std::sin(a.startRad), 1);
-        tryGrip(sel, a.cx + a.r * std::cos(endRad), a.cy + a.r * std::sin(endRad), 2);
+        ray3d::Vec3 g[3];
+        ArcGripPoints(a, g);
+        for (int gi = 0; gi < 3; ++gi)
+          tryGrip(sel, g[gi].x, g[gi].y, gi, g[gi].z);
       }
       break;
     }
@@ -427,7 +452,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, doubl
           ray3d::Vec3 g[3];
           EllipseGripPoints(el, g);
           for (int gi = 0; gi < 3; ++gi)
-            tryGrip(sel, g[gi].x, g[gi].y, gi);
+            tryGrip(sel, g[gi].x, g[gi].y, gi, g[gi].z);
         }
       }
       break;
@@ -485,6 +510,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, doubl
   }
   PushUndoSnapshot(cmd, "Grip edit");
   cmd.entityGripCompanions.clear();
+  cmd.entityGripArcs.clear();
   cmd.entityGripInsertedPolyVertex = -1;
   if (bestSel.type == SelectedEntity::Type::BlockRef) {
     if (!CadBlockArmDynGrip(cmd, bestSel.index, bestWhich)) {
@@ -506,6 +532,8 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, doubl
   cmd.entityGripWhich = bestWhich;
   cmd.entityGripAnchorX = bestGripX;
   cmd.entityGripAnchorY = bestGripY;
+  cmd.entityGripAnchorZ = bestGripZ;
+  cmd.entityGripArcTurned = false;
   cmd.entityGripTypedDistanceValid = false;
   switch (bestSel.type) {  // store originals for RMB / Esc cancel
   case SelectedEntity::Type::LineSeg: {
@@ -553,21 +581,11 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, doubl
     break;
   }
   case SelectedEntity::Type::Arc: {
-    const CadArc& a = cmd.drawing.userArcs[static_cast<size_t>(bestSel.index)];
-    cmd.entityGripOrigCx = a.cx;
-    cmd.entityGripOrigCy = a.cy;
-    cmd.entityGripOrigR = a.r;
-    cmd.entityGripOrigStartRad = a.startRad;
-    cmd.entityGripOrigSweepRad = a.sweepRad;
+    cmd.entityGripOrigArc = cmd.drawing.userArcs[static_cast<size_t>(bestSel.index)];
     break;
   }
   case SelectedEntity::Type::Ellipse: {
-    const CadEllipse& el = cmd.drawing.userEllipses[static_cast<size_t>(bestSel.index)];
-    cmd.entityGripOrigEllCx = el.cx;
-    cmd.entityGripOrigEllCy = el.cy;
-    cmd.entityGripOrigEllMajVx = el.majVx;
-    cmd.entityGripOrigEllMajVy = el.majVy;
-    cmd.entityGripOrigEllRatio = el.ratio;
+    cmd.entityGripOrigEllipse = cmd.drawing.userEllipses[static_cast<size_t>(bestSel.index)];
     break;
   }
   case SelectedEntity::Type::Spline:  // REQ-443
@@ -633,6 +651,11 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, doubl
       }
     }
   }
+  for (const auto& c : cmd.entityGripCompanions)
+    if (c.type == SelectedEntity::Type::Polyline)
+      HoldArcsBeside(cmd, c.index, c.which);
+  if (bestSel.type == SelectedEntity::Type::Polyline && bestWhich < kPolyBulgeGripBase)
+    HoldArcsBeside(cmd, bestSel.index, bestWhich);
   return true;
 }
 
@@ -1422,6 +1445,11 @@ void ClearCadSelection(AppCommandState& st) {
 }
 
 
+double CadGripDragElevation(const AppCommandState& st, double cursorZ) {
+  const ray3d::Vec3& up = st.activeUcs.zAxis;
+  return st.viewportSnapPickValid || std::fabs(up.x) + std::fabs(up.y) > 1e-12 ? cursorZ : st.entityGripAnchorZ;
+}
+
 void ApplyEntityGripPoint(AppCommandState& st, double x, double y, double z) {
   if (!st.entityGripMoveActive)
     return;
@@ -1444,6 +1472,7 @@ void ApplyEntityGripPoint(AppCommandState& st, double x, double y, double z) {
         }
       }
     }
+    KeepArcsThroughTheirMiddles(st);
   }
   switch (st.entityGripType) {
   case SelectedEntity::Type::LineSeg: {
@@ -1517,12 +1546,8 @@ void ApplyEntityGripPoint(AppCommandState& st, double x, double y, double z) {
         return;
       SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
       SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());  // REQ-325 / ADR-053
-      const double b = ArcBulgeThrough(st.drawing.vertex(va).x,
-                                       st.drawing.vertex(va).y,
-                                       static_cast<double>(x), static_cast<double>(y),
-                                       st.drawing.vertex(vb).x,
-                                       st.drawing.vertex(vb).y);
-      st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)] = b;
+      st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)] =
+          CadPolylineBulgeThrough(st.drawing, static_cast<size_t>(va), static_cast<size_t>(vb), {x, y, z});
       return;
     }
     const int globalV = startV + st.entityGripWhich;
@@ -1531,6 +1556,7 @@ void ApplyEntityGripPoint(AppCommandState& st, double x, double y, double z) {
       return;
     st.drawing.vertexComponent(xIdx, CadVertexComponent::X) = x;
     st.drawing.vertexComponent(xIdx, CadVertexComponent::Y) = y;
+    KeepArcsThroughTheirMiddles(st);
     return;
   }
   case SelectedEntity::Type::Spline: {  // REQ-443: drag one fit point / control vertex; its Z is kept
@@ -1558,15 +1584,41 @@ void ApplyEntityGripPoint(AppCommandState& st, double x, double y, double z) {
     if (static_cast<size_t>(idx) >= st.drawing.userArcs.size())
       return;
     CadArc& a = st.drawing.userArcs[static_cast<size_t>(idx)];
+    const CadArc& was = st.entityGripOrigArc;
+    const ucs::Ucs plane = CurvePlane(was);
     if (st.entityGripWhich == 0) {
       a.cx = x;
       a.cy = y;
-    } else if (st.entityGripWhich == 1) {
-      a.r = std::hypot(x - a.cx, y - a.cy);
-      a.startRad = std::atan2(y - a.cy, x - a.cx);
-    } else if (st.entityGripWhich == 2) {
-      a.r = std::hypot(x - a.cx, y - a.cy);
-      a.sweepRad = std::atan2(y - a.cy, x - a.cx) - a.startRad;
+      if (!IsFlatNormal(a.nx, a.ny, a.nz) && plane.zAxis.z > -1.0)  // tilted: the centre carries the plane, as an ellipse's does
+        a.z = z;
+    } else if (st.entityGripWhich == 1 || st.entityGripWhich == 2) {
+      // The arc goes on through its old middle and its other end, as in AutoCAD (issue #1908).
+      const auto at = [&](double angle) { return ucs::Point2D{was.r * std::cos(angle), was.r * std::sin(angle)}; };
+      const ucs::Point2D held = at(st.entityGripWhich == 1 ? was.startRad + was.sweepRad : was.startRad);
+      const ucs::Point2D middle = at(was.startRad + 0.5 * was.sweepRad), moved = ucs::WorldToPlane(plane, {x, y, z});
+      ucs::Point2D from = st.entityGripWhich == 1 ? moved : held, to = st.entityGripWhich == 1 ? held : moved;
+      double bulge = ArcBulgeThrough(from.x, from.y, middle.x, middle.y, to.x, to.y);
+      if (bulge * was.sweepRad < 0.0) {  // dragged inside out: it runs from its other end
+        std::swap(from, to);
+        bulge = -bulge;
+      }
+      const bool turned = from.x == held.x && from.y == held.y ? st.entityGripWhich == 1 : st.entityGripWhich == 2;
+      const BulgeArcSpan arc = BulgeArc(from.x, from.y, to.x, to.y, bulge);
+      if (bulge == 0.0 || !arc.valid)
+        return;  // in line, which is no arc: the last good shape stands
+      ray3d::Vec3 centre = ucs::PlaneToWorld(plane, {arc.cx, arc.cy});
+      if (!IsFlatNormal(was.nx, was.ny, was.nz) && plane.zAxis.z > -1.0) {  // tilted: its plane slides to the cursor
+        const ray3d::Vec3 off{x - plane.origin.x, y - plane.origin.y, z - plane.origin.z};
+        const double rise = ray3d::Dot(off, plane.zAxis);
+        centre = {centre.x + rise * plane.zAxis.x, centre.y + rise * plane.zAxis.y, centre.z + rise * plane.zAxis.z};
+      }
+      a.cx = centre.x;
+      a.cy = centre.y;
+      a.z = centre.z;
+      a.r = arc.radius;
+      a.startRad = arc.startAngle;
+      a.sweepRad = arc.sweep;
+      st.entityGripArcTurned = turned;
     }
     return;
   }
@@ -1714,11 +1766,11 @@ bool CadGripMenuAddPolylineVertex(AppCommandState& st, int pi, int which, std::v
     y = 0.5 * (a.y + b.y);
     z = 0.5 * (a.z + b.z);
     if (oldBulge != 0.0) {  // an arc is split at its apex into two arcs of half the sweep
-      const BulgeArcSpan arc = BulgeArc(a.x, a.y, b.x, b.y, static_cast<double>(oldBulge));
-      if (arc.valid) {
-        const double mid = arc.startAngle + arc.sweep * 0.5;
-        x = arc.cx + arc.radius * std::cos(mid);
-        y = arc.cy + arc.radius * std::sin(mid);
+      ray3d::Vec3 apex;
+      if (CadPolylineArcMiddle(st.drawing, static_cast<size_t>(va), static_cast<size_t>(seg + 1 < n ? va + 1 : v0), &apex)) {
+        x = apex.x;
+        y = apex.y;
+        z = apex.z;
         newBulge = std::tan(std::atan(static_cast<double>(oldBulge)) * 0.5);
         st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)] = newBulge;
       }
@@ -1743,6 +1795,8 @@ bool CadGripMenuAddPolylineVertex(AppCommandState& st, int pi, int which, std::v
   st.entityGripOrigPolyBulgeVi = va;  // restored with the vertex removal on RMB / Esc
   st.entityGripOrigPolyBulge = oldBulge;
   st.entityGripInsertedPolyVertex = v0 + local;
+  st.entityGripArcs.clear();
+  HoldArcsBeside(st, pi, local);
   return true;
 }
 

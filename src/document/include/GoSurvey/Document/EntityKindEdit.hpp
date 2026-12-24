@@ -363,11 +363,8 @@ inline bool StretchDimension(CadAnnotation& a, const StretchWindow& w) {
   const double alongN = (a.insX - 0.5 * (x1 + x2)) * nx + (a.insY - 0.5 * (y1 + y2)) * ny;
   const double alongT = (a.insX - 0.5 * (x1 + x2)) * tx + (a.insY - 0.5 * (y1 + y2)) * ty;
   shift(inLine, &x2, &y2);
-  b.dimSignedOffset = 0.0;
-  double ox = 0, oy = 0;
-  if (!CadDimAnyGeometry(b, &ox, &oy, &x1, &y1, &tx, &ty, &nx, &ny, &length))
-    return false;  // the two points have come together: nothing left to measure
-  b.dimSignedOffset = (x2 - x1) * nx + (y2 - y1) * ny;
+  if (!CadDimPutLineThrough(&b, x2, y2))
+    return false;
   if (!CadDimAnyGeometry(b, &x1, &y1, &x2, &y2, &tx, &ty, &nx, &ny, &length))
     return false;
   if (inText && !in1 && !in2) {  // the text alone goes where it is put
