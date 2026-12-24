@@ -479,6 +479,8 @@ bool ViewportRenderer::EnsureShader() {
 
   glGenVertexArrays(1, &vaoGrid_);
   glGenBuffers(1, &vboGrid_);
+  glGenVertexArrays(1, &vaoGuide_);
+  glGenBuffers(1, &vboGuide_);
 
   // Textured quad for PDF underlays
   texProgram_ = BuildProgram({{GL_VERTEX_SHADER, kTexVs}, {GL_FRAGMENT_SHADER, kTexFs}});
@@ -504,6 +506,8 @@ void ViewportRenderer::DestroyShader() {
   if (vboTex_) { glDeleteBuffers(1, &vboTex_); vboTex_ = 0; }
   if (vaoTex_) { glDeleteVertexArrays(1, &vaoTex_); vaoTex_ = 0; }
   if (texProgram_) { glDeleteProgram(texProgram_); texProgram_ = 0; }
+  if (vboGuide_) { glDeleteBuffers(1, &vboGuide_); vboGuide_ = 0; }
+  if (vaoGuide_) { glDeleteVertexArrays(1, &vaoGuide_); vaoGuide_ = 0; }
   if (vboGrid_) {
     glDeleteBuffers(1, &vboGrid_);
     vboGrid_ = 0;

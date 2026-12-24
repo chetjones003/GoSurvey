@@ -24,6 +24,22 @@
 
 namespace DimensionStyles {
 
+/// The colors a dimension is drawn in: its own where it sets them, else its style's.
+struct DimensionColors {
+  const std::string& text;
+  const std::string& dimLine;
+  const std::string& extLine;
+  const std::string& arrow;
+};
+inline DimensionColors ColorsOf(const CadAnnotation& a, const DimensionStyle& sty) {
+  const auto pick = [](const std::string& own, const std::string& style) -> const std::string& {
+    return own.empty() ? style : own;
+  };
+  const CadDimOverrides& own = a.dimOverrides;
+  return {pick(own.textColor, sty.textColor), pick(own.dimLineColor, sty.dimLineColor),
+          pick(own.extLineColor, sty.extLineColor), pick(own.dimLineColor, sty.arrowColor)};
+}
+
 /// Copy the active style's text face and plotted height onto a dimension annotation (DIMSTY Apply).
 inline void BakeTextOntoDimension(CadAnnotation& a, const DimensionStyle& sty) {
   if (a.kind != CadAnnotation::Kind::DimAligned && a.kind != CadAnnotation::Kind::DimLinear &&

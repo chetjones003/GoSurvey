@@ -1,11 +1,13 @@
 #pragma once
 
 #include <QOpenGLWidget>
+#include <QCursor>
 #include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QPoint>
 #include <QPointF>
 #include <QTimer>
+#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -25,6 +27,7 @@ class QPainter;
 class QPainterPath;
 class QLabel;
 class QOpenGLBuffer;
+class QOpenGLFramebufferObject;
 class QOpenGLShaderProgram;
 class QOpenGLTextureBlitter;
 class QOpenGLVertexArrayObject;
@@ -76,6 +79,7 @@ public:
 protected:
   void initializeGL() override;
   void paintGL() override;
+  void resizeEvent(QResizeEvent* event) override;
   void mousePressEvent(QMouseEvent* event) override;
   void mouseDoubleClickEvent(QMouseEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
@@ -89,8 +93,17 @@ private:
   void PaintViewportFrame(int width, int height, bool thumbnail, const QElapsedTimer& frameTimer);
   void CaptureRecentDrawingThumbnail(QPainter& painter, int width, int height, const QColor& background);
   void DrawCursor(QPainter& painter);
+  /// The crosshair is drawn on a snap or tracking point instead of under the pointer.
+  [[nodiscard]] bool CursorHeldOnPoint() const;
+  /// The crosshair as an operating-system cursor, which moves with the mouse and not with the next frame.
+  /// Empty when it has to be painted: held on a point, or too large for a system cursor.
+  [[nodiscard]] std::optional<QCursor> NativeCrosshair();
   void DrawObjectTracking(QPainter& painter);
-  void DrawConstraintGuide(QPainter& painter);
+  void AppendGuideLines(const Camera& camera, std::vector<double>* out) const;
+  /// The model's annotations and survey points, painted over the scene now in the widget's framebuffer. They are
+  /// kept as a picture a little larger than the view, so moving the cursor or panning does not paint them again.
+  void DrawAnnotationLayer(const SurveyPointMovePreview* preview, int framebufferWidth, int framebufferHeight);
+  bool PaintAnnotationLayer(QSize margin);
   [[nodiscard]] std::optional<ray3d::Vec3> DraftAnchor() const;
   void ApplyObjectTracking(bool snapping, double tolWorld);
   [[nodiscard]] bool CursorLeftTrackPoints() const;
@@ -109,6 +122,8 @@ private:
   void StartViewAnimationClock();
   void StepViewAnimation();
   void SyncCameraTransition();
+  /// Takes the camera as it stands as already shown, so SyncCameraTransition does not ease to it.
+  void NoteCameraShown();
   void StartPanZoomAnimation(double targetPanX, double targetPanY, double targetPanZ, double targetZoom, double durationSec);
   void CancelPanZoomAnimation(bool snapToTarget = false);
   void Cleanup();
@@ -116,6 +131,26 @@ private:
   bool DrawPaperViewportClipMask(const QPainterPath& path, int framebufferWidth, int framebufferHeight);
   void DrawRenderedFrame(const QRect& target, int framebufferWidth, int framebufferHeight);
   bool ViewPoint(QPointF point, ray3d::Vec3& world) const;
+  /// Adds \p point to the path the held left button has drawn, and to the lasso once the press has become one.
+  void ExtendDragPath(QPointF point);
+  /// Turns the open selection box into a lasso along that path, once the press has been held \p heldMs.
+  void TryStartLasso(double heldMs);
+  /// Whether the left button is down on a press that turns into a lasso if it is held long enough.
+  [[nodiscard]] bool LassoPending() const;
+  void PaintSelectionBox(QPainter& painter);
+  /// Whether the open box or lasso, with the pointer at \p x, takes only what lies wholly inside it.
+  [[nodiscard]] bool SelectionBoxIsWindow(double x) const;
+  void RefreshSelectionBoxPreview();
+  /// Closes the open selection box or lasso at \p corner, under the pointer at \p at, and selects what it takes.
+  void SubmitSelectionBox(const ray3d::Vec3& corner, QPointF at, Qt::KeyboardModifiers modifiers);
+  /// Whether a press that moved \p movedPx and lasted \p heldMs is a drag rather than a click.
+  [[nodiscard]] static bool IsDrag(double movedPx, double heldMs);
+  /// How long the left button had been down at \p event, in ms.
+  [[nodiscard]] double LeftHeldMs(const QMouseEvent& event) const;
+  /// Whether the left press at m_SelectionPress has become a drag by \p event.
+  [[nodiscard]] bool PressWasDrag(const QMouseEvent& event) const;
+  /// A press on an object that turned into a drag: opens a selection box from where the press was.
+  void TurnPendingClickIntoBox();
   void CommitPendingIdleSelectionClick(Qt::KeyboardModifiers modifiers);
   void ClearTransientInput();
   void RightPress(const QPoint& globalPosition);
@@ -125,6 +160,24 @@ private:
   std::vector<std::string>& m_Log;
   std::unique_ptr<ViewportRenderer> m_Renderer;
   QtAnnotationTextCache m_AnnotationText;
+  /// Everything the annotation layer's picture depends on besides the drawing's position on the screen.
+  struct AnnotationLayerKey {
+    std::array<double, 8> view{};  ///< world units per pixel, orientation, projection, pixel ratio
+    std::array<std::int64_t, 7> revisions{};
+    std::vector<int> lit;  ///< selected, hovered and boxed objects and points
+    std::vector<std::uint64_t> hidden;
+    bool operator==(const AnnotationLayerKey& o) const {
+      return view == o.view && revisions == o.revisions && lit == o.lit && hidden == o.hidden;
+    }
+  };
+  [[nodiscard]] AnnotationLayerKey CurrentAnnotationLayerKey(const Camera& camera) const;
+  AnnotationLayerKey m_AnnotationLayerKey;
+  std::unique_ptr<QOpenGLFramebufferObject> m_AnnotationLayer;  ///< the picture; null when there is none
+  std::unique_ptr<QOpenGLFramebufferObject> m_AnnotationLayerSamples;  ///< what it is painted into, multisampled
+  ray3d::Vec3 m_AnnotationLayerTarget{};  ///< the camera target it is centred on
+  /// This frame was asked for by the pointer or a resize, which change nothing in the drawing. Any other frame
+  /// paints the annotations anew, so a setting that moves no revision still shows.
+  bool m_PointerFrame = false;
   std::unique_ptr<QOpenGLBuffer> m_ClipMaskBuffer;
   std::unique_ptr<QOpenGLShaderProgram> m_ClipMaskProgram;
   std::unique_ptr<QOpenGLTextureBlitter> m_TextureBlitter;
@@ -149,6 +202,7 @@ private:
   void ClearObjectHoverCard();
   void ShowObjectHoverCard();
   void ShowGripMenu();
+  void PressThroughGripMenu(const QMouseEvent& press);
   SelectedEntity::Type m_GripMenuType = SelectedEntity::Type::LineSeg;
   ray3d::Vec3 m_GripMenuPoint{};
   QElapsedTimer m_ViewAnimClock;
@@ -216,6 +270,7 @@ private:
   static constexpr int kTrackDwellMs = 250;
   static constexpr double kTrackRestPx = 3.0;  ///< pointer travel that restarts the rest
   static constexpr double kTrackReleasePx = 120.0;  ///< margin around the points before moving away clears them
+  bool m_InResizeEvent = false;
   bool m_Ready = false;
   bool m_CleanupComplete = false;
   bool m_ResizePreview = false;
@@ -235,6 +290,14 @@ private:
   ViewportPickResult m_PendingIdlePick{};
   bool m_GripMovedWithButton = false;
   QPointF m_SelectionPress;
+  std::vector<ray3d::Vec3> m_DragPath;  ///< places in the drawing the pointer passed since the left press
+  QPointF m_DragPathEnd;                ///< where on screen the last of them was taken
+  double m_DragReach = 0.0;             ///< the farthest it has been from that press, in pixels
+  bool m_DragShown = false;             ///< the press has moved and lasted enough to draw that path
+  QTimer m_LassoTimer;                  ///< starts the lasso when the hold is long enough and the pointer rests
+  quint64 m_LeftPressTime = 0;  ///< QInputEvent::timestamp() of the last left press, in ms
+  std::optional<QCursor> m_CrosshairCursor;
+  std::array<double, 7> m_CrosshairCursorKey{};  ///< arms, arm length, pickbox, colour and pixel ratio it was drawn for
   std::uint32_t m_RenderRevision = 0;
   QString m_Error;
   /// Time-sensitive right-click (REQ-084 (b)): a press is decided by how long the button is held.

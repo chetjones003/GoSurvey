@@ -145,6 +145,9 @@ int main(int argc, char** argv) {
   format.setProfile(QSurfaceFormat::CoreProfile);
   format.setDepthBufferSize(24);
   format.setStencilBufferSize(8);
+  // Do not wait for the display on every swap: one mouse move swaps the window about three times, so the
+  // crosshair ran three refreshes behind. Windows composes the desktop, so nothing tears without it.
+  format.setSwapInterval(0);
   QSurfaceFormat::setDefaultFormat(format);
   QApplication app(argc, argv);
 #ifdef _WIN32

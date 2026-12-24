@@ -155,7 +155,7 @@ TEST_CASE("Paper circles are stride 3 - a sheet has no elevation", "[zstore][pap
   REQUIRE(L.paperCircles.size() % 3 == 0);
 
   std::vector<PaperEntityRef> hits;
-  SelectPaperEntitiesInBox(L, 0.f, 0.f, 5.f, 5.f, /*windowMode=*/true, hits);
+  SelectPaperEntitiesInBox(L, SelectRegion::Rect(0.f, 0.f, 5.f, 5.f), /*windowMode=*/true, hits);
   REQUIRE(hits.size() == 1);
   REQUIRE(hits[0].type == PaperEntityRef::Type::Circle);
   REQUIRE(hits[0].index == 0);  // reads 4 as the stride and this becomes 1, or nothing at all

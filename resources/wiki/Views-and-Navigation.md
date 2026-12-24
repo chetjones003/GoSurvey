@@ -71,7 +71,8 @@ dot.
 ZOOM WINDOW: Two corners (unsnapped) — rubber previews fit area | ESC cancel
 ```
 
-Two clicks define the rectangle to zoom to. The rubber-band preview shows the area that will fit.
+Two clicks define the rectangle to zoom to. The rectangle becomes the view: it fills the drawing area in one
+direction, with no margin, and the other direction shows whatever else fits.
 The corners use the **unsnapped** cursor, so a nearby snap point cannot pull one off target.
 
 Zoom commands refuse to start while another command is running —
@@ -111,15 +112,17 @@ obvious in seconds.
 
 ## ViewCube
 
-A cube in the corner of the viewport, **model space only**. Click a face to swing the view to that
-orientation:
+A compass in the corner of the viewport, **model space only**. Click a ball to swing the view to that
+side: **Z** (top), **B** (bottom), **N**, **E**, **S** or **W**. The arrows below turn the view a
+quarter turn, and the house goes to the south-west isometric view.
 
-**TOP · BOTTOM · FRONT · BACK · LEFT · RIGHT**
+The ring lies level through the middle, with an orange mark at north. Balls farther from you are dimmer,
+and one that passes behind another fades out. In a rotated UCS the compass points follow the UCS.
 
-The view **eases** into place rather than jumping, so you keep your bearings. The cube also tracks
-the current view azimuth.
+The view **eases** into place rather than jumping, so you keep your bearings. The compass turns
+with the view.
 
-To get back to plan view, click **TOP**.
+To get back to plan view, click **Z**.
 
 ---
 

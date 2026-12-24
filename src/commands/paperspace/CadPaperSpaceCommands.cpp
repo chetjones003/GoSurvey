@@ -1199,12 +1199,8 @@ void ApplyStretchToPaperSelection(AppCommandState& st, double dxIn, double dyIn,
     TransformSelectedPaper(st, L, GoSurvey::Document::SimilarityTransform::Translation({dxIn, dyIn, 0.0}), false,
                            "STRETCH", log);
   } else {
-    const double mnX = st.paperSelBoxLastMnXIn, mxX = st.paperSelBoxLastMxXIn;
-    const double mnY = st.paperSelBoxLastMnYIn, mxY = st.paperSelBoxLastMxYIn;
     GoSurvey::Document::StretchWindow w;
-    w.contains = [&](const ray3d::Vec3& p) {
-      return PointInsideClosedRect(p.x, p.y, mnX, mxX, mnY, mxY);
-    };
+    w.contains = [&](const ray3d::Vec3& p) { return st.paperSelBoxLast.ContainsPoint(p.x, p.y); };
     w.delta = {dxIn, dyIn, 0.0};
     for (const PaperRef& r : st.selectedPaperEntities) {
       CadDrawingEntityStore scratch;

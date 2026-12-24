@@ -1366,10 +1366,8 @@ struct AppCommandState {
   /// REQ-399: bring the main GoSurvey window to the foreground on the next frame (the main loop owns
   /// the main window handle, so this is a request rather than a direct call from the PDF viewer window).
   bool requestMainWindowFocus = false;
-  double pendingZoomMnX = 0.0;
-  double pendingZoomMxX = 0.0;
-  double pendingZoomMnY = 0.0;
-  double pendingZoomMxY = 0.0;
+  ray3d::Vec3 pendingZoomCorner{};    ///< ZOOM Window's first corner, and the one opposite it on screen
+  ray3d::Vec3 pendingZoomOpposite{};
 
 #include "draw/CadDrawStateFields.hpp"
 

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
+#include <limits>
 
 int PlanBulgeArcSegmentCount(const BulgeArcSpan& arc) {
   const double maxAngle = std::acos(std::clamp(1.0 - 0.002 / arc.radius, -1.0, 1.0)) * 2.0;
@@ -99,6 +101,233 @@ bool CircleFullyInsideRect(double cx, double cy, double r, double mnX, double mx
 
 bool PointInsideClosedRect(double x, double y, double mnX, double mxX, double mnY, double mxY) {
   return x >= mnX && x <= mxX && y >= mnY && y <= mxY;
+}
+
+SelectRegion SelectRegion::Rect(double xa, double ya, double xb, double yb) {
+  SelectRegion r;
+  r.mnX = std::min(xa, xb);
+  r.mxX = std::max(xa, xb);
+  r.mnY = std::min(ya, yb);
+  r.mxY = std::max(ya, yb);
+  constexpr double kExpand = 1e-4;  // a box with no width still touches what it lies on
+  if (r.mxX - r.mnX < kExpand) {
+    r.mnX -= kExpand;
+    r.mxX += kExpand;
+  }
+  if (r.mxY - r.mnY < kExpand) {
+    r.mnY -= kExpand;
+    r.mxY += kExpand;
+  }
+  return r;
+}
+
+SelectRegion SelectRegion::Lasso(std::vector<Pt> outline) {
+  outline.erase(std::remove_if(outline.begin(), outline.end(),
+                               [](const Pt& p) { return !std::isfinite(p.x) || !std::isfinite(p.y); }),
+                outline.end());
+  if (outline.size() < 3) {  // goes round nothing
+    SelectRegion nothing;
+    nothing.mnX = nothing.mnY = std::numeric_limits<double>::infinity();
+    nothing.mxX = nothing.mxY = -nothing.mnX;
+    return nothing;
+  }
+  double x0 = outline[0].x, x1 = x0, y0 = outline[0].y, y1 = y0;
+  for (const Pt& p : outline) {
+    x0 = std::min(x0, p.x);
+    x1 = std::max(x1, p.x);
+    y0 = std::min(y0, p.y);
+    y1 = std::max(y1, p.y);
+  }
+  SelectRegion r = Rect(x0, y0, x1, y1);
+  r.m_Outline = std::move(outline);
+  constexpr std::size_t kBands = 64;
+  r.m_Bands.resize(kBands);
+  const std::size_t n = r.m_Outline.size();
+  for (std::size_t i = 0; i < n; ++i) {
+    const double ya = r.m_Outline[i].y, yb = r.m_Outline[(i + 1) % n].y;
+    for (int b = r.BandOf(std::min(ya, yb)); b <= r.BandOf(std::max(ya, yb)); ++b)
+      r.m_Bands[static_cast<std::size_t>(b)].push_back(static_cast<int>(i));
+  }
+  return r;
+}
+
+namespace {
+
+bool AllFinite(std::initializer_list<double> values) {
+  return std::all_of(values.begin(), values.end(), [](double v) { return std::isfinite(v); });
+}
+
+double DistanceToSegment(double x, double y, const SelectRegion::Pt& a, const SelectRegion::Pt& b) {
+  const double dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+  const double t = len2 > 0.0 ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / len2, 0.0, 1.0) : 0.0;
+  return std::hypot(a.x + t * dx - x, a.y + t * dy - y);
+}
+
+}  // namespace
+
+int SelectRegion::BandOf(double y) const {
+  const int last = static_cast<int>(m_Bands.size()) - 1;
+  const double t = (y - mnY) / (mxY - mnY) * static_cast<double>(m_Bands.size());
+  return !(t > 0.0) ? 0 : t >= last ? last : static_cast<int>(t);
+}
+
+bool SelectRegion::ContainsPoint(double x, double y) const {
+  if (!PointInsideClosedRect(x, y, mnX, mxX, mnY, mxY))
+    return false;
+  if (m_Outline.empty())
+    return true;
+  const double onLine = 1e-9 * std::max(mxX - mnX, mxY - mnY);  // the outline belongs to the area, as a box's sides do
+  int winding = 0;
+  for (const int i : m_Bands[static_cast<std::size_t>(BandOf(y))]) {
+    const Pt& a = m_Outline[static_cast<std::size_t>(i)];
+    const Pt& b = m_Outline[(static_cast<std::size_t>(i) + 1) % m_Outline.size()];
+    if (DistanceToSegment(x, y, a, b) <= onLine)
+      return true;
+    if ((a.y <= y) == (b.y <= y))
+      continue;
+    const double side = (b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y);
+    if (b.y > a.y ? side > 0.0 : side < 0.0)
+      winding += b.y > a.y ? 1 : -1;
+  }
+  return winding != 0;
+}
+
+bool SelectRegion::CrossesOutline(double x0, double y0, double x1, double y1) const {
+  if (std::max(x0, x1) < mnX || std::min(x0, x1) > mxX || std::max(y0, y1) < mnY || std::min(y0, y1) > mxY)
+    return false;
+  const auto side = [](double ax, double ay, double bx, double by, double px, double py) {
+    const double c = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+    return c > 0.0 ? 1 : c < 0.0 ? -1 : 0;
+  };
+  const int last = BandOf(std::max(y0, y1));
+  for (int band = BandOf(std::min(y0, y1)); band <= last; ++band)
+    for (const int i : m_Bands[static_cast<std::size_t>(band)]) {
+      const Pt& a = m_Outline[static_cast<std::size_t>(i)];
+      const Pt& b = m_Outline[(static_cast<std::size_t>(i) + 1) % m_Outline.size()];
+      // The boxes first: collinear pieces pass both side tests even when they lie apart.
+      if (std::max(a.x, b.x) < std::min(x0, x1) || std::min(a.x, b.x) > std::max(x0, x1) ||
+          std::max(a.y, b.y) < std::min(y0, y1) || std::min(a.y, b.y) > std::max(y0, y1))
+        continue;
+      if (side(x0, y0, x1, y1, a.x, a.y) * side(x0, y0, x1, y1, b.x, b.y) <= 0 &&
+          side(a.x, a.y, b.x, b.y, x0, y0) * side(a.x, a.y, b.x, b.y, x1, y1) <= 0)
+        return true;
+    }
+  return false;
+}
+
+bool SelectRegion::ContainsSegment(double x0, double y0, double x1, double y1) const {
+  if (!ContainsPoint(x0, y0) || !ContainsPoint(x1, y1))
+    return false;
+  if (m_Outline.empty() || !CrossesOutline(x0, y0, x1, y1))
+    return true;
+  // It meets the outline, which it may only touch. Between two meetings it is all inside or all outside.
+  const double dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
+  if (!(len2 > 0.0))
+    return true;
+  std::vector<double> meets{0.0, 1.0};
+  const auto meet = [&](double t) {
+    if (t > 0.0 && t < 1.0)
+      meets.push_back(t);
+  };
+  for (std::size_t i = 0; i < m_Outline.size(); ++i) {
+    const Pt& a = m_Outline[i];
+    const Pt& b = m_Outline[(i + 1) % m_Outline.size()];
+    const double ex = b.x - a.x, ey = b.y - a.y, cross = dx * ey - dy * ex;
+    if (cross != 0.0) {
+      const double s = ((a.x - x0) * dy - (a.y - y0) * dx) / cross;
+      if (s >= -1e-9 && s <= 1.0 + 1e-9)
+        meet(((a.x - x0) * ey - (a.y - y0) * ex) / cross);
+    }
+    meet(((a.x - x0) * dx + (a.y - y0) * dy) / len2);  // a side along the segment ends beside its corners
+  }
+  std::sort(meets.begin(), meets.end());
+  for (std::size_t i = 0; i + 1 < meets.size(); ++i) {
+    const double t = 0.5 * (meets[i] + meets[i + 1]);
+    if (!ContainsPoint(x0 + t * dx, y0 + t * dy))
+      return false;
+  }
+  return true;
+}
+
+bool SelectRegion::TouchesSegment(double x0, double y0, double x1, double y1) const {
+  if (!AllFinite({x0, y0, x1, y1, mnX}))
+    return false;
+  if (m_Outline.empty())
+    return SegIntersectsAABB(x0, y0, x1, y1, mnX, mxX, mnY, mxY);
+  return CrossesOutline(x0, y0, x1, y1) || ContainsPoint(x0, y0);
+}
+
+bool SelectRegion::ContainsBox(double bx0, double by0, double bx1, double by1) const {
+  if (!(bx0 >= mnX && bx1 <= mxX && by0 >= mnY && by1 <= mxY))
+    return false;
+  return m_Outline.empty() || (ContainsSegment(bx0, by0, bx1, by0) && ContainsSegment(bx1, by0, bx1, by1) &&
+                               ContainsSegment(bx1, by1, bx0, by1) && ContainsSegment(bx0, by1, bx0, by0));
+}
+
+bool SelectRegion::TouchesBox(double bx0, double by0, double bx1, double by1) const {
+  if (!AllFinite({bx0, by0, bx1, by1, mnX}))
+    return false;
+  if (bx1 < mnX || bx0 > mxX || by1 < mnY || by0 > mxY)
+    return false;
+  if (m_Outline.empty())
+    return true;
+  const Pt p = AnyPoint();
+  return PointInsideClosedRect(p.x, p.y, bx0, bx1, by0, by1) || TouchesSegment(bx0, by0, bx1, by0) ||
+         TouchesSegment(bx1, by0, bx1, by1) || TouchesSegment(bx1, by1, bx0, by1) || TouchesSegment(bx0, by1, bx0, by0);
+}
+
+bool SelectRegion::ContainsCircle(double cx, double cy, double r) const {
+  if (!CircleFullyInsideRect(cx, cy, r, mnX, mxX, mnY, mxY))
+    return false;
+  if (m_Outline.empty())
+    return true;
+  // As for a segment: between two places where it meets the outline the circle is all inside or all outside.
+  std::vector<double> meets;
+  for (std::size_t i = 0; i < m_Outline.size(); ++i) {
+    const Pt& a = m_Outline[i];
+    const Pt& b = m_Outline[(i + 1) % m_Outline.size()];
+    const double dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+    if (!(len2 > 0.0))
+      continue;
+    const double nearest = ((cx - a.x) * dx + (cy - a.y) * dy) / len2;
+    const double off = std::hypot(a.x + nearest * dx - cx, a.y + nearest * dy - cy);
+    if (off > r)
+      continue;
+    const double half = std::sqrt((r - off) * (r + off) / len2);
+    for (const double t : {nearest - half, nearest + half})
+      if (t >= -1e-9 && t <= 1.0 + 1e-9)
+        meets.push_back(std::atan2(a.y + t * dy - cy, a.x + t * dx - cx));
+  }
+  if (meets.empty())
+    return ContainsPoint(cx + r, cy);
+  std::sort(meets.begin(), meets.end());
+  meets.push_back(meets.front() + 2.0 * 3.14159265358979323846);
+  for (std::size_t i = 0; i + 1 < meets.size(); ++i) {
+    const double angle = 0.5 * (meets[i] + meets[i + 1]);
+    if (!ContainsPoint(cx + r * std::cos(angle), cy + r * std::sin(angle)))
+      return false;
+  }
+  return true;
+}
+
+bool SelectRegion::TouchesCircle(double cx, double cy, double r) const {
+  if (!AllFinite({cx, cy, r, mnX}) || !CircleIntersectsAABB(cx, cy, r, mnX, mxX, mnY, mxY))
+    return false;
+  return m_Outline.empty() || ContainsPoint(cx + r, cy) || OutlineMeetsCircle(cx, cy, r);
+}
+
+bool SelectRegion::OutlineMeetsCircle(double cx, double cy, double r) const {
+  for (std::size_t i = 0; i < m_Outline.size(); ++i) {
+    const Pt& a = m_Outline[i];
+    const Pt& b = m_Outline[(i + 1) % m_Outline.size()];
+    if (DistanceToSegment(cx, cy, a, b) <= r && std::max(std::hypot(a.x - cx, a.y - cy), std::hypot(b.x - cx, b.y - cy)) >= r)
+      return true;
+  }
+  return false;
+}
+
+SelectRegion::Pt SelectRegion::AnyPoint() const {
+  return m_Outline.empty() ? Pt{0.5 * (mnX + mxX), 0.5 * (mnY + mxY)} : m_Outline.front();
 }
 
 /// ADR-054 (b): this is the single authorized `double`->`float` narrowing point for geometry

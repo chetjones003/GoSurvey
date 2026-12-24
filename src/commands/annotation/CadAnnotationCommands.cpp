@@ -325,6 +325,48 @@ std::string CadFormatBearingCwNorthDegMinSec(double bearingDegClockwiseFromNorth
   return std::string(buf);
 }
 
+/// An angular dimension's value. One with its own DIMAUNIT or DIMADEC takes the other from its style, as AutoCAD
+/// does; one with neither shows the drawing's angle format.
+static std::string FormatDimAngle(double degrees, const CadDimOverrides& own, const DimensionStyle& style,
+                                  AngleDisplaySettings angle) {
+  int unit = own.angularUnit, places = own.angularPrecision;
+  if (unit < 0 && places < 0)
+    return FormatCurveAngle(degrees, angle);
+  const std::string format = StyleProperty(style.props, "angularFormat");
+  if (unit < 0 && !format.empty())
+    unit = format == "Decimal Degrees" ? 0 : format == "Gradians" ? 2 : format == "Radians" ? 3 : 1;
+  if (unit < 0)
+    unit = angle.type == AngleDisplayType::DecimalDegrees ? 0 : 1;
+  const std::string precision = StyleProperty(style.props, "angularPrecision");
+  if (places < 0)
+    places = !precision.empty() ? StyleAngularPrecisionValue(precision)
+             : unit == 1 || unit == 4 ? angle.precision + 4 : angle.precision;
+  if (unit == 0) {
+    angle.type = AngleDisplayType::DecimalDegrees;
+    angle.precision = places;
+    return FormatCurveAngle(degrees, angle);
+  }
+  char text[48];
+  if (unit == 2 || unit == 3) {  // gradians, radians: AutoCAD's 100g and 1.57r
+    const double value = std::fabs(degrees) * (unit == 2 ? 10.0 / 9.0 : 3.14159265358979323846 / 180.0);
+    places = std::clamp(places, 0, 8);
+    std::snprintf(text, sizeof(text), "%.*f%c", places, DisplayRounded(value, places), unit == 2 ? 'g' : 'r');
+    return text;
+  }
+  if (places >= 3) {  // 3 and 4 are whole seconds
+    angle.type = AngleDisplayType::DegMinSec;
+    angle.precision = std::max(0, places - 4);
+    return FormatCurveAngle(degrees, angle);
+  }
+  if (places == 0) {
+    std::snprintf(text, sizeof(text), "%.0f\xc2\xb0", DisplayRounded(std::fabs(degrees), 0));
+  } else {
+    const long long minutes = std::llround(DisplayRounded(std::fabs(degrees) * 60.0, 0));
+    std::snprintf(text, sizeof(text), "%lld\xc2\xb0%02lld'", minutes / 60, minutes % 60);
+  }
+  return text;
+}
+
 void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& style, const AngleDisplaySettings& angle) {
   if (!ann || !ann->dimensionTextOverride.empty())
     return;
@@ -341,7 +383,7 @@ void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& styl
     double theta = 0.0;
     if (!CadDimAngularComputeFrame(*ann, &a1, &a2, &sweep, &bisx, &bisy, &theta))
       return;
-    ann->text = FormatCurveAngle(theta * (180.0 / 3.14159265358979323846), angle);
+    ann->text = FormatDimAngle(theta * (180.0 / 3.14159265358979323846), ann->dimOverrides, style, angle);
   }
 }
 

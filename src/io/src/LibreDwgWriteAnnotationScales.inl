@@ -69,6 +69,61 @@ bool AppendAcadAnnotativeEntityEed(Dwg_Data* dwg, Dwg_Object_Entity* ent) {
   return true;
 }
 
+// Appends a dimension's own settings to its XDATA as AutoCAD keeps them: ACAD, "DSTYLE", {, (variable, value)
+// pairs, }. Call after WriteAnnotativeEntityEed, which starts the entity's list.
+void AppendDimensionOverrideEed(Dwg_Data* dwg, Dwg_Object_Entity* ent, const CadDimOverrides& own) {
+  std::vector<int> pairs;
+  const auto add = [&](int variable, int value) { pairs.insert(pairs.end(), {variable, value}); };
+  const auto addColor = [&](int variable, const std::string& storage) {
+    if (storage.empty())
+      return;
+    BITCODE_CMC cmc{};
+    SetCmcFromStorage(&cmc, storage, false);
+    add(variable, cmc.index);
+  };
+  if (own.angularPrecision >= 0) add(kDimADec, own.angularPrecision);
+  if (own.angularUnit >= 0) add(kDimAUnit, own.angularUnit);
+  addColor(kDimClrT, own.textColor);
+  addColor(kDimClrE, own.extLineColor);
+  addColor(kDimClrD, own.dimLineColor);
+  if (dwg == nullptr || ent == nullptr || pairs.empty())
+    return;
+  BITCODE_H appid = dwg_find_tablehandle(dwg, "ACAD", "APPID");
+  if (appid == nullptr && dwg_add_APPID(dwg, "ACAD") != nullptr)
+    appid = dwg_find_tablehandle(dwg, "ACAD", "APPID");
+  if (appid == nullptr)
+    return;
+  constexpr std::string_view kTag = "DSTYLE";
+  const BITCODE_BL first = ent->num_eed, count = static_cast<BITCODE_BL>(pairs.size()) + 3;
+  auto* eed = static_cast<Dwg_Eed*>(realloc(ent->eed, (first + count) * sizeof(Dwg_Eed)));
+  if (eed == nullptr)
+    return;
+  ent->eed = eed;
+  std::memset(eed + first, 0, count * sizeof(Dwg_Eed));
+  for (BITCODE_BL i = 0; i < count; ++i) {
+    auto* data = static_cast<Dwg_Eed_Data*>(calloc(16 + kTag.size(), 1));
+    if (data == nullptr) {
+      while (i-- > 0) free(eed[first + i].data);
+      return;  // num_eed still ends before these
+    }
+    if (i == 0) {
+      data->u.eed_0.length = static_cast<BITCODE_RS>(kTag.size());
+      data->u.eed_0.codepage = 30;
+      std::memcpy(data->u.eed_0.string, kTag.data(), kTag.size());
+    } else if (i == 1 || i + 1 == count) {
+      data->code = 2;
+      data->u.eed_2.close = i == 1 ? 0 : 1;
+    } else {
+      data->code = 70;
+      data->u.eed_70.rs = static_cast<BITCODE_RS>(pairs[i - 2]);
+    }
+    eed[first + i].data = data;
+  }
+  eed[first].size = static_cast<BITCODE_BS>(1 + 3 + kTag.size() + 1);  // the encoder works out the whole size
+  dwg_add_handle(&eed[first].handle, 5, appid->absolute_ref, nullptr);
+  ent->num_eed = first + count;
+}
+
 void WriteAnnotativeStyleEed(Dwg_Data* dwg, Dwg_Object_Object* object) {
   if (!object) return;
   Dwg_Object_Entity view{};

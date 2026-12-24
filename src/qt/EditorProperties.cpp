@@ -793,6 +793,7 @@ void EditorWindow::RefreshProperties() {
           if (target.dimensionStyleName == selectedStyle.name) return;
           PushUndoSnapshot(m_State, "Change dimension style");
           target.dimensionStyleName = selectedStyle.name;
+          target.dimOverrides = {};  // the new style applies in full, as in AutoCAD
           DimensionStyles::BakeTextOntoDimension(target, selectedStyle);
           CadDimRefreshMeasurementText(&target, selectedStyle, CadAngleDisplaySettings(m_State));
           BumpCadGpuCache(m_State);

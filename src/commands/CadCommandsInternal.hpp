@@ -595,7 +595,8 @@ void ExecuteCenterMarkFromSelection(AppCommandState& st, std::vector<std::string
 void ExecuteCenterlineFromSelection(AppCommandState& st, std::vector<std::string>& log);
 bool HandleCircleTextInput(const std::string& lineIn, AppCommandState& st, std::vector<std::string>& log);
 void SampleEllipseWorld(std::vector<ray3d::Vec3>& out, const CadEllipse& e, int segments);
-void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double za, double xb, double yb, double zb, bool subtract, bool windowMode, bool includeSurveyPoints = false, const Camera* cam = nullptr, double vpW = 0.0, double vpH = 0.0);
+void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double za, double xb, double yb, double zb, bool subtract, bool windowMode, bool includeSurveyPoints = false, const Camera* cam = nullptr, double vpW = 0.0, double vpH = 0.0,
+                              const std::vector<ray3d::Vec3>* lasso = nullptr);  // three points or more replace the rectangle
 namespace CadCmdGeom {
 double DistSqPointSegment(double px, double py, double ax, double ay, double bx, double by);
 double MinDistSqSegSeg(double ax, double ay, double bx, double by, double cx, double cy, double dx, double dy);
