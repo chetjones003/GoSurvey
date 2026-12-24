@@ -339,3 +339,85 @@ TEST_CASE("FEATURELINE refuses a typed point past the storable range", "[draft][
   REQUIRE(st.drawing.featureLineElevPt.size() == 2);
   CHECK(st.drawing.featureLineElevPt[1] == 0);  // a PI: the refused point's E did not carry over
 }
+
+TEST_CASE("Commands accept both decimal and feet-and-inches measurements", "[draft][units][parser]") {
+  const double fiveEight = 5.0 + 8.0 / 12.0;
+  const double fiveEightHalf = 5.0 + 8.5 / 12.0;
+
+  SECTION("LINE with ORTHO accepts decimal and feet-and-inches variations") {
+    AppCommandState st = Drawing();
+    std::vector<std::string> log;
+    Submit(st, "LINE", log);
+    Submit(st, "0,0", log);
+    st.orthoMode = true;
+    st.uiCursorWorldX = 100.f;
+    st.uiCursorWorldY = 0.f;
+    Submit(st, "5.5", log);
+    Submit(st, "5'8\"", log);
+    Submit(st, "5' 8\"", log);
+    Submit(st, "5'-8\"", log);
+    Submit(st, "5' 8 1/2\"", log);
+    Submit(st, "8 1/2\"", log);
+    REQUIRE(st.drawing.userLinesFlat.size() == 36);
+    CHECK(std::fabs(LineLength(st, 0) - 5.5) < kTol);
+    CHECK(std::fabs(LineLength(st, 1) - fiveEight) < kTol);
+    CHECK(std::fabs(LineLength(st, 2) - fiveEight) < kTol);
+    CHECK(std::fabs(LineLength(st, 3) - fiveEight) < kTol);
+    CHECK(std::fabs(LineLength(st, 4) - fiveEightHalf) < kTol);
+    CHECK(std::fabs(LineLength(st, 5) - (8.5 / 12.0)) < kTol);
+    // Every segment stayed horizontal along +X (not misread as a 2D point like (5, 8/12)).
+    for (size_t i = 0; i < 6; ++i)
+      CHECK(st.drawing.userLinesFlat[i * 6 + 4] == 0.0);
+  }
+
+  SECTION("LINE accepts comma-separated feet-and-inches 2D and 3D coordinates") {
+    AppCommandState st = Drawing();
+    std::vector<std::string> log;
+    Submit(st, "LINE", log);
+    Submit(st, "5'8\", 10'6\"", log);
+    Submit(st, "@5' 8 1/2\", 0, 2'3\"", log);
+    REQUIRE(st.drawing.userLinesFlat.size() == 6);
+    CHECK(st.drawing.userLinesFlat[0] == Catch::Approx(fiveEight));
+    CHECK(st.drawing.userLinesFlat[1] == Catch::Approx(10.5));
+    CHECK(st.drawing.userLinesFlat[3] == Catch::Approx(fiveEight + fiveEightHalf));
+    CHECK(st.drawing.userLinesFlat[4] == Catch::Approx(10.5));
+    CHECK(st.drawing.userLinesFlat[5] == Catch::Approx(2.25));
+  }
+
+  SECTION("CIRCLE radius/diameter, OFFSET, and ELEV accept feet-and-inches") {
+    AppCommandState st = Drawing();
+    std::vector<std::string> log;
+    Submit(st, "CIRCLE", log);
+    Submit(st, "0,0", log);
+    Submit(st, "5' 8 1/2\"", log);
+    REQUIRE(st.drawing.circleCount() == 1);
+    CHECK(st.drawing.circle(0).r == Catch::Approx(fiveEightHalf));
+
+    Submit(st, "CIRCLE", log);
+    Submit(st, "10,0", log);
+    Submit(st, "D 5'-8\"", log);
+    REQUIRE(st.drawing.circleCount() == 2);
+    CHECK(st.drawing.circle(1).r == Catch::Approx(fiveEight * 0.5));
+
+    Submit(st, "ELEV 5' 8 1/2\"", log);
+    CHECK(CadWorkPlaneElevation(st) == Catch::Approx(fiveEightHalf));
+  }
+
+  SECTION("Inches drawing converts feet-and-inches to inches while keeping decimals as-is") {
+    AppCommandState st = Drawing();
+    st.drawing.drawingInsUnits = 1;  // Inches
+    std::vector<std::string> log;
+    Submit(st, "LINE", log);
+    Submit(st, "0,0", log);
+    st.orthoMode = true;
+    st.uiCursorWorldX = 1000.f;
+    st.uiCursorWorldY = 0.f;
+    Submit(st, "5'8\"", log);
+    Submit(st, "5' 8 1/2\"", log);
+    Submit(st, "5.5", log);
+    REQUIRE(st.drawing.userLinesFlat.size() == 18);
+    CHECK(std::fabs(LineLength(st, 0) - 68.0) < kTol);
+    CHECK(std::fabs(LineLength(st, 1) - 68.5) < kTol);
+    CHECK(std::fabs(LineLength(st, 2) - 5.5) < kTol);
+  }
+}

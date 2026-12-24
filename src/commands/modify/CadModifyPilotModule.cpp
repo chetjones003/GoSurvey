@@ -430,7 +430,7 @@ StepSubmitResult ScaleSession::onText(AppCommandState& st, const std::string& tr
   }
   case ScalePhase::NewLength_WaitTypedOrP1: {
     double L = 0.0;
-    if (ParseOneFloat(trimmedLine, &L)) {
+    if (ParseOneFloat(trimmedLine, &L, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
       if (!(L > 0.0) || !std::isfinite(L)) {
         log.push_back("SCALE ref — new length must be a positive finite number.");
         return StepSubmitResult::Unparsed;

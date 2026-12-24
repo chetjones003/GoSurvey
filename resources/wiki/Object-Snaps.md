@@ -26,7 +26,7 @@ point lands on a real endpoint or intersection instead of near it.
 |---|---|---|---|
 | **Endpoint** | The ends of lines, arcs, polyline segments | **On** | Highest |
 | **Intersection** | Points where two objects **genuinely meet in 3D** — their paths cross in plan *and* their elevations agree there. Curves count where they are drawn: a polyline bulge along its arc, an elliptical arc only over its own part | **On** | Highest |
-| **Center** | The centre of a circle or ellipse, including circular and elliptical edges on standalone 3D solids. Move the cursor near the centre to snap | **On** | High |
+| **Center** | The centre of a circle, arc, or ellipse (including circular and elliptical edges on standalone 3D solids). Hover near the centre or over the outline/rim to snap; hovering the rim keeps the crosshair at the mouse while the centre marker shows where the click will land | **On** | High |
 | **Survey point** | The marker position of a survey point | **On** | High |
 | **Midpoint** | The middle of a line or polyline segment | **On** | Medium |
 | **Node** | A POINT object, and an alignment's PIs — where two tangents meet, over a curve or a spiral group — drawn as a circle with a cross | **On** | Medium |
@@ -50,7 +50,8 @@ Toggle with **`F11`** or the status-bar **OTRACK** button (on by default). While
 point, **rest the cursor for a quarter of a second** on any running snap — an endpoint, midpoint,
 intersection, centre and so on — to acquire it as a **tracking point**, drawn as a small green **+**.
 Hovering the outline of a circle, arc, ellipse or closed polyline shows its centre marker without
-moving the cursor; resting there acquires the centre. To drop an acquired point, move away from it,
+moving the crosshair; clicking snaps to the centre, and resting there acquires it as a tracking
+point. To drop an acquired point, move away from it,
 then rest on the point itself again — crossing the outline again never drops its centre.
 
 When the cursor comes within the aperture of the horizontal or vertical line through a tracking

@@ -576,7 +576,7 @@ StepDescriptor OffsetSession::currentStep(const AppCommandState&) const {
   return StepDescriptor::EntityPick(prompt, BlankEnterPolicy::Custom);
 }
 
-StepSubmitResult OffsetSession::onText(AppCommandState&, const std::string& trimmedLine,
+StepSubmitResult OffsetSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                        std::vector<std::string>& log) {
   if (phase != OffsetPhase::WaitDistanceOrThrough) {
     log.push_back("OFFSET — use viewport picks to select the object and its side.");
@@ -591,7 +591,7 @@ StepSubmitResult OffsetSession::onText(AppCommandState&, const std::string& trim
     return StepSubmitResult::Handled;
   }
   double d = 0.0;
-  if (!ParseOneFloat(trimmedLine, &d)) {
+  if (!ParseOneFloat(trimmedLine, &d, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
     log.push_back("OFFSET — type a positive offset distance (model units), or T for through-point mode.");
     return StepSubmitResult::Handled;
   }

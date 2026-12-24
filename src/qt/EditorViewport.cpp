@@ -1720,7 +1720,10 @@ QColor EditorViewport::ModelBackgroundColor() const {
 bool EditorViewport::IsDrag(double movedPx, double heldMs) { return ViewportPressWasDrag(movedPx, heldMs); }
 
 bool EditorViewport::CursorHeldOnPoint() const {
-  return (m_Snap.valid || m_Tracking.valid) && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State));
+  // Outline-acquired centre snaps keep the crosshair at the mouse while the green Center glyph marks the click.
+  const bool outlineCenter = m_Snap.valid && m_TrackHint.valid && std::abs(m_Snap.x - m_TrackHint.x) <= 1e-9 &&
+      std::abs(m_Snap.y - m_TrackHint.y) <= 1e-9 && std::abs(m_Snap.z - m_TrackHint.z) <= 1e-9;
+  return ((m_Snap.valid && !outlineCenter) || m_Tracking.valid) && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State));
 }
 
 std::optional<QCursor> EditorViewport::NativeCrosshair() {

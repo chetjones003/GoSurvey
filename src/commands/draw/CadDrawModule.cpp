@@ -48,24 +48,12 @@ namespace stepengine {
 namespace {
 
 // A typed distance, kept in double: it is added to a double anchor (ADR-054).
-bool ParseDistanceToken(const std::string& raw, double* out) {
-  const std::string s = StringUtil::trimCopy(raw);
-  if (s.empty())
-    return false;
-  char* end = nullptr;
-  const double v = std::strtod(s.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(v))
-    return false;
-  *out = v;
-  return true;
+bool ParseDistanceToken(const AppCommandState& st, const std::string& raw, double* out) {
+  return CadParseLinear(st, raw, out);
 }
 
-bool ParseSingleFloatTokenLocal(const std::string& raw, double* out) {
-  double v = 0.0;
-  if (!ParseDistanceToken(raw, &v))
-    return false;
-  *out = v;
-  return true;
+bool ParseSingleFloatTokenLocal(const AppCommandState& st, const std::string& raw, double* out) {
+  return CadParseLinear(st, raw, out);
 }
 
 bool HandleSegmentAnglePreText(AppCommandState& st, SegmentAngleState& ang, bool inNextPt,
@@ -225,7 +213,7 @@ StepSubmitResult LineSession::onText(AppCommandState& st, const std::string& tri
 
   if (allowRel && angle.lockActive) {
     double dist = 0.0;
-    if (ParseDistanceToken(trimmedLine, &dist)) {
+    if (ParseDistanceToken(st, trimmedLine, &dist)) {
       if (std::fabs(dist) < 1e-20)
         log.push_back("LINE — distance must be non-zero.");
       else {
@@ -238,7 +226,7 @@ StepSubmitResult LineSession::onText(AppCommandState& st, const std::string& tri
 
   if (allowRel && st.orthoMode) {
     double dist = 0.0;
-    if (ParseDistanceToken(trimmedLine, &dist)) {
+    if (ParseDistanceToken(st, trimmedLine, &dist)) {
       if (std::fabs(dist) < 1e-20) {
         log.push_back("Ortho distance must be non-zero.");
       } else if (OrthoUsesFlatWorldAxes(st)) {
@@ -344,9 +332,8 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
         return StepSubmitResult::Handled;
       }
       const std::string zText = StringUtil::trimCopy(trimmedLine.substr(c2 + 1));
-      char* zEnd = nullptr;
-      const double zv = std::strtod(zText.c_str(), &zEnd);
-      if (!zText.empty() && zEnd && *zEnd == '\0' && std::isfinite(zv)) {
+      double zv = 0.0;
+      if (CadParseLinear(st, zText, &zv)) {
         st.polylineTypedZ = zv;
         st.polylineTypedZRelative = !trimmedLine.empty() && trimmedLine[0] == '@';
         st.polylineTypedZValid = true;
@@ -376,7 +363,7 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
                      (std::isdigit(static_cast<unsigned char>(low[1])) || low[1] == '-' || low[1] == '.')))) {
       const size_t sp = low.find_first_of(" 0123456789-.");
       double rv = 0.0;
-      if (sp != std::string::npos && ParseSingleFloatTokenLocal(StringUtil::trimCopy(trimmedLine.substr(sp)), &rv) &&
+      if (sp != std::string::npos && ParseSingleFloatTokenLocal(st, StringUtil::trimCopy(trimmedLine.substr(sp)), &rv) &&
           rv > 1e-9) {
         arcRadius = rv;
         arcAngleValid = false;
@@ -389,7 +376,7 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
     if (arcMode && (low.rfind("cangle", 0) == 0 || low.rfind("ca ", 0) == 0)) {
       const size_t sp = low.find_first_of(" 0123456789-.");
       double av = 0.0;
-      if (sp != std::string::npos && ParseSingleFloatTokenLocal(StringUtil::trimCopy(trimmedLine.substr(sp)), &av) &&
+      if (sp != std::string::npos && ParseSingleFloatTokenLocal(st, StringUtil::trimCopy(trimmedLine.substr(sp)), &av) &&
           std::fabs(av) > 1e-6) {
         arcAngleDeg = av;
         arcAngleValid = true;
@@ -455,7 +442,7 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
 
   if (allowRel && angle.lockActive) {
     double dist = 0.0;
-    if (ParseDistanceToken(trimmedLine, &dist)) {
+    if (ParseDistanceToken(st, trimmedLine, &dist)) {
       if (std::fabs(dist) < 1e-20)
         log.push_back("POLYLINE — distance must be non-zero.");
       else {
@@ -468,7 +455,7 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
 
   if (allowRel && st.orthoMode) {
     double dist = 0.0;
-    if (ParseDistanceToken(trimmedLine, &dist)) {
+    if (ParseDistanceToken(st, trimmedLine, &dist)) {
       if (std::fabs(dist) < 1e-20) {
         log.push_back("Ortho distance must be non-zero.");
       } else if (OrthoUsesFlatWorldAxes(st)) {
@@ -700,7 +687,7 @@ StepSubmitResult EllipseSession::onText(AppCommandState& st, const std::string& 
                                         std::vector<std::string>& log) {
   if (phase == EllipsePhase::WaitRatio) {
     double ratio = 0.5;
-    if (!trimmedLine.empty() && !ParseSingleFloatTokenLocal(trimmedLine, &ratio)) {
+    if (!trimmedLine.empty() && !ParseSingleFloatTokenLocal(st, trimmedLine, &ratio)) {
       log.push_back("ELLIPSE — enter one number for minor/major ratio (0-1], or blank for 0.5.");
       return StepSubmitResult::Handled;
     }
@@ -927,7 +914,7 @@ static StepSubmitResult HandleTextSessionInput(TextSession& sess, AppCommandStat
     const std::string tr = StringUtil::trimCopy(line);
     if (tr.empty())
       sess.heightDraft = paperText ? st.drawing.defaultPlottedTextHeightInches : DefaultAnnotationTextHeightWorld(st);
-    else if (!ParseSingleFloatTokenLocal(tr, &sess.heightDraft) || !std::isfinite(sess.heightDraft) ||
+    else if (!ParseSingleFloatTokenLocal(st, tr, &sess.heightDraft) || !std::isfinite(sess.heightDraft) ||
              sess.heightDraft <= 0.0) {
       log.push_back("TEXT — invalid height.");
       return StepSubmitResult::Handled;

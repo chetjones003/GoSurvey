@@ -169,9 +169,8 @@ StepSubmitResult FeatureLineSession::onText(AppCommandState& st, const std::stri
   const std::string lowFl = StringUtil::toLowerAsciiCopy(trimmedLine);
 
   if (pendingPoint) {
-    char* zEnd = nullptr;
-    const double zv = std::strtod(trimmedLine.c_str(), &zEnd);
-    if (!zEnd || *zEnd != '\0' || !std::isfinite(zv)) {
+    double zv = 0.0;
+    if (!CadParseLinear(st, trimmedLine, &zv)) {
       char buf[192];
       PrintRounded(buf, sizeof(buf),
                     "FEATURELINE — elevation must be a number. Type one, or Enter for <%.3f>:",
@@ -217,9 +216,8 @@ StepSubmitResult FeatureLineSession::onText(AppCommandState& st, const std::stri
         return StepSubmitResult::Handled;
       }
       const std::string zText = StringUtil::trimCopy(flText.substr(c2 + 1));
-      char* zEnd = nullptr;
-      const double zv = std::strtod(zText.c_str(), &zEnd);
-      if (zText.empty() || !zEnd || *zEnd != '\0' || !std::isfinite(zv)) {
+      double zv = 0.0;
+      if (!CadParseLinear(st, zText, &zv)) {
         log.push_back("FEATURELINE — elevation must be a number: X,Y,Z or @dx,dy,dz.");
         return StepSubmitResult::Handled;
       }

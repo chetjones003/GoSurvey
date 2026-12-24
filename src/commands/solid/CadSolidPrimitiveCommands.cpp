@@ -134,9 +134,7 @@ void CadCreateSolidPrimitive(AppCommandState& st, const std::string& verb, const
       log.push_back(std::string("Usage: ") + spec->usage + ".");
       return;
     }
-    char* end = nullptr;
-    dims[i] = std::strtod(tok.c_str(), &end);
-    if (tok.empty() || !end || *end != '\0' || !std::isfinite(dims[i])) {
+    if (!CadParseLinear(st, tok, &dims[i])) {
       std::string msg = verbUpper;
       msg += " — \"";
       msg += tok;
@@ -635,13 +633,8 @@ bool HandleSolidTextInput(const std::string& lineIn, AppCommandState& st, std::v
     return true;
   }
 
-  auto parseNumber = [](const std::string& text, double* out) {
-    char* end = nullptr;
-    const double v = std::strtod(text.c_str(), &end);
-    if (text.empty() || !end || *end != '\0' || !std::isfinite(v))
-      return false;
-    *out = v;
-    return true;
+  auto parseNumber = [&st](const std::string& text, double* out) {
+    return CadParseLinear(st, text, out);
   };
 
   if (ss->solidPendingParam >= 0) {

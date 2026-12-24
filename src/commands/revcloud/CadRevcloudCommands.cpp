@@ -243,9 +243,8 @@ void AddRevcloudCorner(AppCommandState& st, double x, double y, std::vector<std:
 }
 
 bool SetRevcloudArcLength(AppCommandState& st, const std::string& text, std::vector<std::string>& log) {
-  char* end = nullptr;
-  const double v = std::strtod(text.c_str(), &end);
-  if (text.empty() || !end || *end != '\0' || !std::isfinite(v) || v <= 0.0) {
+  double v = 0.0;
+  if (!CadParseLinear(st, text, &v) || v <= 0.0) {
     log.push_back("REVCLOUD - the arc length must be a number greater than zero; it stays " +
                   RevcloudNumber(st.revcloudArcLength) + ".");
     return false;

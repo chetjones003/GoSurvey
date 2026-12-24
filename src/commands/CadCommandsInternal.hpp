@@ -19,6 +19,15 @@
 #include "CadCommands.hpp"  // complete AppCommandState and the ParseStoragePointZ declaration
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
+#include <GoSurvey/Core/Units.hpp>
+
+[[nodiscard]] inline bool CadUsSurveyFoot(const AppCommandState& st) {
+  return st.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey;
+}
+
+[[nodiscard]] inline bool CadParseLinear(const AppCommandState& st, std::string_view raw, double* out) {
+  return GoSurvey::Core::ParseLinearMeasurement(raw, out, st.drawing.drawingInsUnits, CadUsSurveyFoot(st));
+}
 
 /// A duplicate is a NEW entity, so it takes the source's layer, colour and linetype but NOT its id.
 /// Zero is the "unassigned" marker `MakeNewEntityAttrs` already uses; `EnsureEntityIds` sweeps on the
@@ -74,9 +83,7 @@ bool ParseSolidBasePoint(AppCommandState& st, const std::string& raw, ray3d::Vec
         c2 == std::string::npos ? std::string("0") : body.substr(c2 + 1)};
     for (int i = 0; i < 3; ++i) {
       const std::string s = StringUtil::trimCopy(parts[i]);
-      char* end = nullptr;
-      d[i] = std::strtod(s.c_str(), &end);
-      if (s.empty() || !end || *end != '\0' || !std::isfinite(d[i])) {
+      if (!CadParseLinear(st, s, &d[i])) {
         log.push_back(std::string(verbUpper) + " — could not read the relative point. Use @dx,dy or @dx,dy,dz.");
         return false;
       }
@@ -101,9 +108,8 @@ bool ParseSolidBasePoint(AppCommandState& st, const std::string& raw, ray3d::Vec
       return false;
     }
     const std::string zText = StringUtil::trimCopy(trimmed.substr(c2 + 1));
-    char* zEnd = nullptr;
-    const double zv = std::strtod(zText.c_str(), &zEnd);
-    if (zText.empty() || !zEnd || *zEnd != '\0' || !std::isfinite(zv)) {
+    double zv = 0.0;
+    if (!CadParseLinear(st, zText, &zv)) {
       log.push_back(std::string(verbUpper) + " — elevation must be a number: X,Y,Z.");
       return false;
     }
@@ -568,8 +574,8 @@ void StartSectionClipCommand(AppCommandState& st, std::vector<std::string>& log)
 #include "CadCoordinateFrame.hpp"
 #include <set>
 
-bool ParseTwoDoubles(std::string s, double* x, double* y);
-bool ParseOneFloat(const std::string& s, double* v);
+bool ParseTwoDoubles(std::string s, double* x, double* y, int insUnits = 2, bool usSurveyFoot = false);
+bool ParseOneFloat(const std::string& s, double* v, int insUnits = 2, bool usSurveyFoot = false);
 bool ParseAngleDegreesInternal(const std::string& raw, double* degreesOut);
 void ExecuteGradingGroupCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void ExecuteGradingInfillCommand(AppCommandState& st, const std::string& name, std::vector<std::string>& log);
@@ -630,7 +636,8 @@ static inline bool RayAtElevation(const ray3d::Ray& ray, double z, double* x, do
 }
 
 static bool PeelTypedElevation(const std::string& raw, std::string* outXy, double* outZ, bool* outHasZ,
-                               const char* verbUpper, std::vector<std::string>& log) {
+                               const char* verbUpper, std::vector<std::string>& log,
+                               int insUnits = 2, bool usSurveyFoot = false) {
   const std::string trimmed = StringUtil::trimCopy(raw);
   *outXy = trimmed;
   *outZ = 0.0;
@@ -644,9 +651,8 @@ static bool PeelTypedElevation(const std::string& raw, std::string* outXy, doubl
     return false;
   }
   const std::string zText = StringUtil::trimCopy(trimmed.substr(c2 + 1));
-  char* zEnd = nullptr;
-  const double zv = std::strtod(zText.c_str(), &zEnd);
-  if (zText.empty() || !zEnd || *zEnd != '\0' || !std::isfinite(zv)) {
+  double zv = 0.0;
+  if (!GoSurvey::Core::ParseLinearMeasurement(zText, &zv, insUnits, usSurveyFoot)) {
     log.push_back(std::string(verbUpper) + " - elevation must be a number: X,Y,Z.");
     return false;
   }
@@ -677,7 +683,7 @@ static inline bool ResolveTypedModifyPoint(AppCommandState& st, const std::strin
   std::string xy;
   double z = 0.0;
   bool hasZ = false;
-  if (!PeelTypedElevation(raw, &xy, &z, &hasZ, verbUpper, log)) {
+  if (!PeelTypedElevation(raw, &xy, &z, &hasZ, verbUpper, log, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
     *outConsumed = true;  // reported by name; stay in the phase
     return false;
   }
@@ -700,7 +706,7 @@ static inline bool ResolveTypedModifyPoint(AppCommandState& st, const std::strin
   double a = 0.0;
   double b = 0.0;
   bool rel = false;
-  if (!ParsePointComponents(xy, &a, &b, &rel, allowRelative)) {
+  if (!ParsePointComponents(xy, &a, &b, &rel, allowRelative, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
     // Bearing / distance<angle typed forms are not decomposed here — they fall back to the flat
     // in-plane parser (2D, no elevation change). A stated increment-1 limitation: explicit numeric
     // coordinates get the full 3D UCS treatment, the surveyor's bearing entry keeps working in the

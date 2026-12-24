@@ -71,7 +71,7 @@ bool ParseAngleDegrees(const std::string& raw, double* degreesOut) {
 // the LOCAL value instead, which is small by construction, so the same input lands within ~1e-4 ft.
 // Nothing downstream can recover what the old order threw away.
 bool ParseWorldPointD(const std::string& raw, double* ox, double* oy, bool allowRelative, double baseX,
-                      double baseY) {
+                      double baseY, int insUnits, bool usSurveyFoot) {
   if (!ox || !oy)
     return false;
   std::string s = StringUtil::trimCopy(raw);
@@ -83,7 +83,7 @@ bool ParseWorldPointD(const std::string& raw, double* ox, double* oy, bool allow
     s = StringUtil::trimCopy(s.substr(1));
     double dx = 0.;
     double dy = 0.;
-    if (!ParseTwoDoubles(s, &dx, &dy))
+    if (!ParseTwoDoubles(s, &dx, &dy, insUnits, usSurveyFoot))
       return false;
     *ox = baseX + dx;
     *oy = baseY + dy;
@@ -97,15 +97,17 @@ bool ParseWorldPointD(const std::string& raw, double* ox, double* oy, bool allow
       return false;
     return true;
   }
-  return ParseTwoDoubles(s, ox, oy);
+  return ParseTwoDoubles(s, ox, oy, insUnits, usSurveyFoot);
 }
 
-bool ParseWorldPoint(const std::string& raw, double* ox, double* oy, bool allowRelative, double baseX, double baseY) {
+bool ParseWorldPoint(const std::string& raw, double* ox, double* oy, bool allowRelative, double baseX, double baseY,
+                     int insUnits, bool usSurveyFoot) {
   if (!ox || !oy)
     return false;
   double wx = 0.;
   double wy = 0.;
-  if (!ParseWorldPointD(raw, &wx, &wy, allowRelative, static_cast<double>(baseX), static_cast<double>(baseY)))
+  if (!ParseWorldPointD(raw, &wx, &wy, allowRelative, static_cast<double>(baseX), static_cast<double>(baseY),
+                        insUnits, usSurveyFoot))
     return false;
   // Narrowing can overflow to infinity where the double did not, so the finiteness guarantee has to be
   // re-checked at the narrower type rather than inherited from the call above.
@@ -121,7 +123,8 @@ bool ParseWorldPoint(const std::string& raw, double* ox, double* oy, bool allowR
 // Split a typed point into its two numbers plus whether it was relative, WITHOUT deciding what
 // frame they are in. That decision belongs to the caller, and separating it is what lets the same
 // text mean a world pair under the WCS and a UCS pair under a UCS (REQ-154) with one parser.
-bool ParsePointComponents(const std::string& raw, double* a, double* b, bool* isRelative, bool allowRelative) {
+bool ParsePointComponents(const std::string& raw, double* a, double* b, bool* isRelative, bool allowRelative,
+                          int insUnits, bool usSurveyFoot) {
   if (!a || !b || !isRelative)
     return false;
   std::string s = StringUtil::trimCopy(raw);
@@ -134,13 +137,14 @@ bool ParsePointComponents(const std::string& raw, double* a, double* b, bool* is
     *isRelative = true;
     s = StringUtil::trimCopy(s.substr(1));
   }
-  return ParseTwoDoubles(s, a, b);
+  return ParseTwoDoubles(s, a, b, insUnits, usSurveyFoot);
 }
 
 // A typed point's optional third coordinate (REQ-354 / D-2026-09-28-j): `x,y,z` or `@dx,dy,dz` splits
 // into the two-number text the parsers below read, plus the Z. False for a malformed Z or for four or
 // more numbers — which the shared 2D parse would otherwise read as their first two, silently.
-static bool PeelOptionalPointZ(const std::string& raw, std::string* outXy, double* outZ, bool* outHasZ) {
+static bool PeelOptionalPointZ(const std::string& raw, std::string* outXy, double* outZ, bool* outHasZ,
+                               int insUnits, bool usSurveyFoot) {
   const std::string trimmed = StringUtil::trimCopy(raw);
   *outXy = trimmed;
   *outHasZ = false;
@@ -151,9 +155,8 @@ static bool PeelOptionalPointZ(const std::string& raw, std::string* outXy, doubl
   if (trimmed.find(',', c2 + 1) != std::string::npos)
     return false;
   const std::string zText = StringUtil::trimCopy(trimmed.substr(c2 + 1));
-  char* zEnd = nullptr;
-  const double zv = std::strtod(zText.c_str(), &zEnd);
-  if (zText.empty() || !zEnd || *zEnd != '\0' || !std::isfinite(zv))
+  double zv = 0.0;
+  if (!GoSurvey::Core::ParseLinearMeasurement(zText, &zv, insUnits, usSurveyFoot))
     return false;
   *outZ = zv;
   *outHasZ = true;
@@ -199,10 +202,12 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
   }
   if (!st.alignmentStationSnapRejectReason.empty())
     return false;
+  const int insUnits = st.drawing.drawingInsUnits;
+  const bool usSurvey = CadUsSurveyFoot(st);
   std::string xy;
   double typedZ = 0.0;
   bool hasZ = false;
-  if (!PeelOptionalPointZ(raw, &xy, &typedZ, &hasZ))
+  if (!PeelOptionalPointZ(raw, &xy, &typedZ, &hasZ, insUnits, usSurvey))
     return false;
   const bool relText = !xy.empty() && xy[0] == '@';
   const double baseZ =
@@ -219,7 +224,7 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
     double a = 0.;
     double b = 0.;
     bool rel = false;
-    if (!ParsePointComponents(xy, &a, &b, &rel, allowRelative))
+    if (!ParsePointComponents(xy, &a, &b, &rel, allowRelative, insUnits, usSurvey))
       return false;
     ray3d::Vec3 world;
     if (rel) {
@@ -260,7 +265,7 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
   // command's parse runs the frame can already represent what was typed.
   double wx = 0.;
   double wy = 0.;
-  if (!ParseWorldPointD(xy, &wx, &wy, allowRelative, baseWx, baseWy))
+  if (!ParseWorldPointD(xy, &wx, &wy, allowRelative, baseWx, baseWy, insUnits, usSurvey))
     return false;
   CadCoord::LocalFromWorld(st, wx, wy, lx, ly);
   if (!validLocal(*lx) || !validLocal(*ly))
@@ -584,11 +589,6 @@ bool OrthoUcsDirectDistancePoint(AppCommandState& st, double dist, double* outX,
   return true;
 }
 
-bool ParseSingleFloatToken(const std::string& raw, double* out) {
-  std::istringstream iss(raw);
-  iss >> std::ws;
-  if (!(iss >> *out))
-    return false;
-  iss >> std::ws;
-  return iss.eof();
+bool ParseSingleFloatToken(const std::string& raw, double* out, int insUnits, bool usSurveyFoot) {
+  return GoSurvey::Core::ParseLinearMeasurement(raw, out, insUnits, usSurveyFoot);
 }

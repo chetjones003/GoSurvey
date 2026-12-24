@@ -61,7 +61,7 @@ void ReportUnparsedInput(const AppCommandState& st, const std::string& line,
 
 /// Shared step-kind parsers used by ScriptedStepSession and command modules.
 [[nodiscard]] bool ParseDistanceToken(const std::string& raw, bool allowZero, bool allowNegative,
-                                      double* outDistance);
+                                      double* outDistance, int insUnits = 2, bool usSurveyFoot = false);
 [[nodiscard]] bool ParseAngleToken(const std::string& raw, double* outDegrees, double* outRadians);
 [[nodiscard]] const KeywordOption* MatchKeywordOption(const std::string& raw,
                                                       const std::vector<KeywordOption>& options);

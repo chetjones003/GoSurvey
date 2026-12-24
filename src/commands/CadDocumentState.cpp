@@ -478,30 +478,78 @@ static bool OnlyAUnitIsLeft(std::istringstream& iss) {
   return (unit.empty() || unit == "'" || unit == "ft" || unit == "%" || unit == "\xC2\xB0") && !(iss >> more);
 }
 
-bool ParseTwoDoubles(std::string s, double* x, double* y) {
-  for (char& c : s) {
-    if (c == ',')
-      c = ' ';
+bool ParseTwoDoubles(std::string s, double* x, double* y, int insUnits, bool usSurveyFoot) {
+  if (!x || !y)
+    return false;
+  const std::string trimmed = StringUtil::trimCopy(s);
+  if (trimmed.empty())
+    return false;
+  if (trimmed.find(',') != std::string::npos) {
+    const std::size_t c1 = trimmed.find(',');
+    const std::size_t c2 = trimmed.find(',', c1 + 1);
+    if (c2 != std::string::npos && trimmed.find(',', c2 + 1) != std::string::npos)
+      return false;
+    const std::string p0 = trimmed.substr(0, c1);
+    const std::string p1 = c2 == std::string::npos ? trimmed.substr(c1 + 1) : trimmed.substr(c1 + 1, c2 - c1 - 1);
+    double vx = 0.0;
+    double vy = 0.0;
+    if (!GoSurvey::Core::ParseLinearMeasurement(p0, &vx, insUnits, usSurveyFoot) ||
+        !GoSurvey::Core::ParseLinearMeasurement(p1, &vy, insUnits, usSurveyFoot))
+      return false;
+    if (c2 != std::string::npos) {
+      double vz = 0.0;
+      if (!GoSurvey::Core::ParseLinearMeasurement(trimmed.substr(c2 + 1), &vz, insUnits, usSurveyFoot))
+        return false;
+    }
+    *x = vx;
+    *y = vy;
+    return true;
   }
-  std::istringstream iss(s);
-  if (!(iss >> *x))
+
+  // Without a comma, a single linear measurement containing internal spaces (such as `5' 8"`,
+  // `5' 8 1/2"`, or `8 1/2`) is one distance, not a space-separated 2D coordinate pair.
+  double singleVal = 0.0;
+  if (GoSurvey::Core::ParseLinearMeasurement(trimmed, &singleVal, insUnits, usSurveyFoot))
     return false;
-  if (!(iss >> *y))
+
+  std::istringstream iss(trimmed);
+  std::vector<std::string> tokens;
+  std::string tok;
+  while (iss >> tok) {
+    tokens.push_back(tok);
+    if (tokens.size() > 3)
+      return false;
+  }
+  if (tokens.size() < 2)
     return false;
-  // Callers that take a third number read it themselves; what follows may only be that or a unit.
-  double third = 0.0;
-  const std::istringstream::pos_type here = iss.eof() ? std::istringstream::pos_type(-1) : iss.tellg();
-  if (here == std::istringstream::pos_type(-1))
-    return true;
-  if (std::isspace(iss.peek()) && iss >> third)
-    return true;
-  iss.clear();
-  iss.seekg(here);
-  return OnlyAUnitIsLeft(iss);
+  double vx = 0.0;
+  double vy = 0.0;
+  if (!GoSurvey::Core::ParseLinearMeasurement(tokens[0], &vx, insUnits, usSurveyFoot) ||
+      !GoSurvey::Core::ParseLinearMeasurement(tokens[1], &vy, insUnits, usSurveyFoot))
+    return false;
+  if (tokens.size() == 3) {
+    double vz = 0.0;
+    const std::string low = StringUtil::toLowerAsciiCopy(tokens[2]);
+    const bool isUnit = (low == "'" || low == "ft" || low == "%" || low == "\xC2\xB0");
+    if (!isUnit && !GoSurvey::Core::ParseLinearMeasurement(tokens[2], &vz, insUnits, usSurveyFoot))
+      return false;
+  }
+  *x = vx;
+  *y = vy;
+  return true;
 }
 
-/// The whole of \p s as one number.
-bool ParseOneFloat(const std::string& s, double* v) {
+/// The whole of \p s as one number (decimal, fraction, or feet-and-inches; plus bare `%` / `°`).
+bool ParseOneFloat(const std::string& s, double* v, int insUnits, bool usSurveyFoot) {
+  if (!v)
+    return false;
+  double parsed = 0.0;
+  if (GoSurvey::Core::ParseLinearMeasurement(s, &parsed, insUnits, usSurveyFoot)) {
+    if (!(std::fabs(parsed) <= std::numeric_limits<float>::max()))
+      return false;
+    *v = parsed;
+    return true;
+  }
   std::istringstream iss(StringUtil::trimCopy(s));
   // Refuses a number no viewport buffer can hold, as reading it into a float used to.
   return static_cast<bool>(iss >> *v) && std::fabs(*v) <= std::numeric_limits<float>::max() && OnlyAUnitIsLeft(iss);

@@ -104,12 +104,13 @@ TEST_CASE("Snap: a line offers its endpoints, midpoint, perpendicular foot and n
   CheckHit(Snap(st, 14.1, 12.1, SnapKind::Perpendicular), SnapKind::Perpendicular, 14.0, 12.0, 3.4);
 }
 
-TEST_CASE("Snap: a circle offers its centre only near the centre, and its quadrants", "[snap][issue1700][snap-release]") {
+TEST_CASE("Snap: a circle offers its centre near the centre or rim, and its quadrants", "[snap][issue1700][snap-release]") {
   AppCommandState st;
   st.drawing.pushCircle(CadCircleRecord{16.0, 12.0, 3.0, 2.0});
   st.drawing.userCircleAttrs.push_back(EntityAttributes{});
   CheckHit(Snap(st, 16.2, 12.2, SnapKind::Center), SnapKind::Center, 16.0, 12.0, 3.0);
-  CHECK_FALSE(Snap(st, 17.5, 12.2, SnapKind::Center).valid);  // over the circle, but away from its center
+  CheckHit(Snap(st, 18.0, 12.0, SnapKind::Center), SnapKind::Center, 16.0, 12.0, 3.0);  // hovering the rim acquires center
+  CHECK_FALSE(Snap(st, 17.0, 12.0, SnapKind::Center).valid);  // inside the circle, off both center and rim
   CheckHit(Snap(st, 18.05, 12.05, SnapKind::Quadrant), SnapKind::Quadrant, 18.0, 12.0, 3.0);
   CheckHit(Snap(st, 16.05, 9.95, SnapKind::Quadrant), SnapKind::Quadrant, 16.0, 10.0, 3.0);
   CHECK_FALSE(Snap(st, 18.0, 12.0, SnapKind::Endpoint).valid);
@@ -177,20 +178,27 @@ TEST_CASE("A one-shot Center snap acquires a frustum centre from its rim", "[sna
   CHECK_FALSE(CadSnap::FindBest(rim.x, rim.y, st, true, 0.01, {}, &ray, &center).valid);
 }
 
-TEST_CASE("Snap: hovering a circle's outline hints its centre for tracking without snapping to it",
+TEST_CASE("Snap: hovering a circle's outline snaps to its centre and hints it for tracking",
           "[snap][otrack]") {
   AppCommandState st;
   st.drawing.pushCircle(CadCircleRecord{16.0, 12.0, 3.0, 2.0});
   st.drawing.userCircleAttrs.push_back(EntityAttributes{});
   CadSnap::Hit hint;
   const CadSnap::Hit onRim = CadSnap::FindBest(18.3, 12.0, st, true, kTol, {}, nullptr, nullptr, &hint);
-  CHECK_FALSE(onRim.valid);  // Quadrant is off by default, and the centre is out of the aperture
+  CheckHit(onRim, SnapKind::Center, 16.0, 12.0, 3.0);
   CheckHit(hint, SnapKind::Center, 16.0, 12.0, 3.0);
-  (void)CadSnap::FindBest(17.0, 12.0, st, true, kTol, {}, nullptr, nullptr, &hint);  // inside, off the outline
+  // A direct feature on the rim (such as Quadrant when enabled) still beats the rim-acquired centre.
+  st.objectSnapQuadrant = true;
+  CheckHit(CadSnap::FindBest(18.05, 12.05, st, true, kTol, {}, nullptr, nullptr, &hint),
+           SnapKind::Quadrant, 18.0, 12.0, 3.0);
+  st.objectSnapQuadrant = false;
+  const CadSnap::Hit inside = CadSnap::FindBest(17.0, 12.0, st, true, kTol, {}, nullptr, nullptr, &hint);
+  CHECK_FALSE(inside.valid);
   CHECK_FALSE(hint.valid);
   st.objectSnapCenter = false;
-  (void)CadSnap::FindBest(18.3, 12.0, st, true, kTol, {}, nullptr, nullptr, &hint);
-  CHECK_FALSE(hint.valid);  // no hint for a snap that is turned off
+  const CadSnap::Hit disabled = CadSnap::FindBest(18.3, 12.0, st, true, kTol, {}, nullptr, nullptr, &hint);
+  CHECK_FALSE(disabled.valid);
+  CHECK_FALSE(hint.valid);  // no snap or hint for a snap that is turned off
 }
 
 TEST_CASE("Snap: OSNAP off turns off every running 2D snap, but not a one-pick override", "[snap][otrack]") {
