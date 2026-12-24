@@ -162,6 +162,15 @@ struct Desk {
     if (!part) oval(put(1000, -7000, 0), 6.0, 2.5, 0.4, 0, 360);
     oval(put(-3000, -5000, 500), -1.5, 4.0, 0.625, 40, 170);
     path(true, 0, {{0, 0, 0}, {12000, 1000, 0.414}, {11000, 9000, 0}, {5000, 11000, -0.25}, {-1000, 8000, 1.2}});
+    // A hatch over that outline's corners, its lines along the block's own X.
+    CadFilledRegion fill;
+    fill.loopStart = {0};
+    for (size_t v = d.vertexCount() - 5; v < d.vertexCount(); ++v) fill.vertsXyz.insert(fill.vertsXyz.end(), {d.vertex(v).x, d.vertex(v).y, d.vertex(v).z});
+    fill.patternName = "ANSI31";
+    fill.patternScale = 3.0;
+    d.cadFilledRegions.push_back(fill);
+    d.cadFilledRegionAttrs.push_back(handmath::Attrs(6));
+    select(SelectedEntity::Type::FilledRegion, d.cadFilledRegions.size() - 1);
     if (part) return;
     path(false, 1500, {{-9000, -9000, 0}, {-2000, -11000, 0}, {3000, -8500, 0.333}, {9000, -9500, 0}});
     path(true, 0, {{20000, 0, 0}, {26000, 0, 0}, {26000, 4000, 0}, {20000, 4000, 0}});
@@ -328,6 +337,29 @@ void SameContent(const CadEntityStore& a, const CadEntityStore& b, double tolera
   CHECK(off <= tolerance);
 }
 
+/// The hatch still covers its outline, and its lines still run along the sides that were along X. The outline itself is
+/// held to the key by ef Check.
+void CheckHatch(const DrawingContent& d, Tally& place, Tally& size, const std::string& what) {
+  REQUIRE(d.cadFilledRegions.size() == 1);
+  const CadFilledRegion& f = d.cadFilledRegions[0];
+  REQUIRE(f.vertsXyz.size() == 15);
+  for (size_t p = 0; p < d.userPolylineClosed.size(); ++p) {
+    const size_t from = static_cast<size_t>(d.userPolylineOffsets[p]), n = static_cast<size_t>(d.userPolylineOffsets[p + 1]) - from;
+    if (d.userPolylineClosed[p] == 0) continue;
+    const auto at = [&](size_t k) { return Vec3{d.vertex(from + k).x, d.vertex(from + k).y, d.vertex(from + k).z}; };
+    if (n == 5)
+      for (size_t k = 0; k < n; ++k)
+        place.Near(Off(at(k), {f.vertsXyz[3 * k], f.vertsXyz[3 * k + 1], f.vertsXyz[3 * k + 2]}), 0.0, 1e-8, what + ", hatch");
+    if (n != 4) continue;
+    ucs::Ucs plane;
+    REQUIRE(ucs::FromNormal({0, 0, 0}, {f.nx, f.ny, f.nz}, &plane));
+    const double turn = f.patternAngleDeg * 3.14159265358979323846 / 180.0;
+    const Vec3 lines = ucs::UcsVectorToWorld(plane, {std::cos(turn), std::sin(turn), 0}), side = ray3d::Scale(ray3d::Sub(at(1), at(0)), 1.0 / 6.0);
+    size.Near(f.patternScale, 3.0 * ray3d::Length(side), 1e-8, what + ", hatch scale");
+    size.Near(Off(lines, ray3d::Normalize(side)), 0.0, 1e-8, what + ", hatch angle");
+  }
+}
+
 } // namespace
 
 TEST_CASE("Blocks place, and EXPLODE leaves, what hand math says", "[handmath][blocks][issue1908]") {
@@ -366,6 +398,7 @@ TEST_CASE("Blocks place, and EXPLODE leaves, what hand math says", "[handmath][b
     desk.Run("EXPLODE");
     REQUIRE(desk.st.drawing.cadBlockRefs.empty());
     Check(c, desk, place, size, "case " + std::to_string(k));
+    CheckHatch(desk.st.drawing, place, size, "case " + std::to_string(k));
   }
   place.Finish(800);
   size.Finish(1500);

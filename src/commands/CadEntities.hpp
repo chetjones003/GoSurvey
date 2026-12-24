@@ -15,6 +15,7 @@
 #include <iterator>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 #include <GoSurvey/Document/AppearanceComponent.hpp>
@@ -170,6 +171,10 @@ enum class VisualStyle : std::uint8_t {
 // (CadCommands.hpp) and the paper-space data model (PaperSpace.hpp) can reuse them
 // without a circular include (ADR-009). Behaviour/free functions live in CadCommands.hpp.
 
+/// \ref EntityAttributes::lineweightMm of an object in a block that takes the insert's weight (DXF 370 = -2).
+/// Outside a block it reads as ByLayer, like any negative weight.
+inline constexpr float kLineweightByBlockMm = -2.f;
+
 /// Display / CAD metadata stored per entity (parallel index to line segments or circles).
 struct EntityAttributes {
   /// Stable per-drawing identity (REQ-076 / ADR-027). Assigned from \ref AppCommandState::nextEntityId
@@ -186,7 +191,7 @@ struct EntityAttributes {
   std::string plotStyleName = "Normal";
   /// "ByLayer", "ByBlock", or a linetype table name such as "Continuous" / "DASHED" / "CENTER".
   std::string linetype = "ByLayer";
-  /// Millimetres on paper; \c -1.f means ByLayer (DXF 370 = -1).
+  /// Millimetres on paper; \c -1.f means ByLayer (DXF 370 = -1), \ref kLineweightByBlockMm ByBlock.
   float lineweightMm = -1.f;
   /// 0 = opaque, 1 = fully transparent; \c -1.f means ByLayer.
   float transparency = -1.f;
@@ -595,7 +600,7 @@ struct CadLeaderArrowHead {
     if (!(ray3d::Length(d) > 1e-8) || !(ray3d::Length(side) > 1e-5 * ray3d::Length(d)))
       return a;  // no length, or it runs along the normal
     const ray3d::Vec3 along = ray3d::Scale(ray3d::Normalize(d), size);
-    const ray3d::Vec3 half = ray3d::Scale(ray3d::Normalize(side), size * 0.35);
+    const ray3d::Vec3 half = ray3d::Scale(ray3d::Normalize(side), size / 6.0);
     const ray3d::Vec3 base = ray3d::Add({x0, y0, z0}, along);
     const ray3d::Vec3 b1 = ray3d::Add(base, half), b2 = ray3d::Sub(base, half);
     a.valid = true;
@@ -618,7 +623,7 @@ struct CadLeaderArrowHead {
   const double px = -uy;
   const double py = ux;
   const double along = size;
-  const double half = size * 0.35;
+  const double half = size / 6.0;  // AutoCAD's closed arrowhead is one third as wide as it is long
   a.valid = true;
   a.tipX = x0;
   a.tipY = y0;
@@ -2276,4 +2281,7 @@ struct CadHatchDisplayGeometry {
   std::vector<std::uint64_t> keys;
   /// Bumps whenever any region's segments change, so the renderer re-uploads only then.
   std::uint64_t revision = 1;
+  /// The lines of hatches drawn on a sheet, by the same fingerprint; see \ref CachedHatchPatternLines.
+  std::unordered_map<std::uint64_t, std::vector<double>> byKey;
+  std::size_t byKeyLimit = 512;
 };

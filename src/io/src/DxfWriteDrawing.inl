@@ -120,7 +120,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   for (size_t di : dxfBlockDefIndices) {
     const CadBlockContent& content = st.drawing.blockDefs[di].content;
     for (const auto* attrs : {&content.userLineAttrs, &content.userCircleAttrs, &content.userArcAttrs, &content.userEllAttrs,
-                              &content.userPolylineAttrs, &content.cadAnnotationAttrs})
+                              &content.userPolylineAttrs, &content.cadAnnotationAttrs, &content.cadFilledRegionAttrs})
       for (const EntityAttributes& at : *attrs)
         addLayerName(at.layer);
     for (const CadBlockNested& nested : content.nested)
@@ -621,8 +621,6 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       emitPair(p.code, p.value);
   };
   auto dxfEntityLineweight370Str = [](const EntityAttributes& at) -> std::string {
-    if (at.lineweightMm < 0.f)
-      return "-1";
     return std::to_string(CadDxfLineweightEnum370FromMm(at.lineweightMm));
   };
   auto dxfLayerLineweight370Str = [](const CadLayerRow* row) -> std::string {
@@ -1025,7 +1023,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(70, "0");
     emitPair(62, std::to_string(lac));
     emitPair(6, ltype6);
-    emitPair(290, "1");
+    emitPair(290, row && !row->plottable ? "0" : "1");
     emitPair(370, dxfLayerLineweight370Str(row));
     if (row)
       dxfEmitTransparency440IfNeeded(row->transparency);
@@ -2217,7 +2215,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
         emitLine(sg.x0, sg.y0, sg.x1, sg.y1);
       char hb[24];
       std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
-      const std::string txt = sanitizeDxfText(an.text);
+      const std::string txt = sanitizeDxfText(MtextRichFlattenToPlain(CadAnnotationResolvedText(st, an)));
       DxfTextRecord rec;
       rec.handleHex = hb;
       rec.ownerHandleHex = hBrModel;

@@ -343,7 +343,8 @@ std::unordered_map<std::string, std::string> BuildPlotStyleNamesByHandle(const s
   return result;
 }
 
-void ApplyDxfLayerPlotStyles(const std::vector<DxfPair>& pairs,
+/// Each layer's plot style and Plot flag.
+void ApplyDxfLayerPlotSettings(const std::vector<DxfPair>& pairs,
                             const std::unordered_map<std::string, std::string>& namesByHandle,
                             AppCommandState& st) {
   size_t begin = 0, end = 0;
@@ -353,22 +354,24 @@ void ApplyDxfLayerPlotStyles(const std::vector<DxfPair>& pairs,
     size_t j = i + 1;
     while (j < end && pairs[j].code != 0) ++j;
     std::string name, styleHandle;
+    bool plottable = true;
     for (size_t k = i + 1; k < j; ++k) {
       if (pairs[k].code == 2) name = Trim(pairs[k].value);
       else if (pairs[k].code == 390) styleHandle = Trim(pairs[k].value);
+      else if (pairs[k].code == 290) plottable = Trim(pairs[k].value) != "0";
     }
     const auto style = namesByHandle.find(NormalizeDxfHandle(std::move(styleHandle)));
-    if (!name.empty() && style != namesByHandle.end()) {
+    if (!name.empty() && (style != namesByHandle.end() || !plottable)) {
       auto row = std::find_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
                               [&](const CadLayerRow& r) { return EqCiStr(r.name, name); });
       if (row == st.drawing.drawingLayerTable.end()) {
         CadLayerRow added{};
         added.name = name;
-        added.plotStyleName = style->second;
-        st.drawing.drawingLayerTable.push_back(std::move(added));
-      } else {
-        row->plotStyleName = style->second;
+        row = st.drawing.drawingLayerTable.insert(st.drawing.drawingLayerTable.end(), std::move(added));
       }
+      row->plottable = plottable;
+      if (style != namesByHandle.end())
+        row->plotStyleName = style->second;
     }
     i = j - 1;
   }

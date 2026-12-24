@@ -205,7 +205,8 @@ int main(int argc, char** argv) {
   if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &systemAnimations, 0)) animateSplash = systemAnimations != FALSE;
 #endif
   const qtsplash::Scene splashScene(QPixmap(QtAsset("qt-splash-bg.png")), QImage(QtAsset("qt-splash-glow.png")),
-                                    GOSURVEY_VERSION_FULL, splashDpr, animateSplash);
+                                    QImage(QtAsset("qt-splash-station.png")), GOSURVEY_VERSION_FULL, splashDpr,
+                                    animateSplash);
   QSplashScreen splash(splashScene.Frame(0, 0.0, qtsplash::PhaseLabelAt(0)));
   splash.setAttribute(Qt::WA_TranslucentBackground);  // The card's corners are transparent.
   // REQ-093: the animation, bar and phase label follow wall-clock time on splashClock (restarted once the window is built).

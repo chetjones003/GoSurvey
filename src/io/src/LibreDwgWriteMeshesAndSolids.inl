@@ -196,13 +196,14 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
     if (local.x1 <= local.x0 || local.y1 <= local.y0) continue;
     const auto row = ci / static_cast<std::size_t>(table.cols);
     const auto kind = rowKind(row);
-    const double height = row < table.rowTextHeightsInches.size() ? table.rowTextHeightsInches[row] : table.plottedHeightInches;
-    const double textH = std::max(1.e-3, StyleNumber(properties, kind + ".textHeight", height) * modelUnitsPerPlottedInch);
-    const std::string alignment = StyleProperty(properties, kind + ".alignment", table.mergeTitleRow && row == 0 ? "Middle Center" : "Top Left");
+    const double styleHeight = StyleNumber(properties, kind + ".textHeight", table.plottedHeightInches);
+    const double textH = std::max(1.e-3, CadTableCellTextHeight(table, ci, styleHeight) * modelUnitsPerPlottedInch);
+    const std::string alignment = CadTableCellAlignment(
+        table, ci, StyleProperty(properties, kind + ".alignment", table.mergeTitleRow && row == 0 ? "Middle Center" : "Top Left"));
     const int horizontal = alignment.find("Center") != std::string::npos ? 1 : alignment.find("Right") != std::string::npos ? 2 : 0;
     const int vertical = alignment.find("Middle") != std::string::npos ? 1 : alignment.find("Bottom") != std::string::npos ? 2 : 0;
-    const double marginX = static_cast<double>(StyleNumber(properties, kind + ".horizontalMargin", 0) * modelUnitsPerPlottedInch);
-    const double marginY = static_cast<double>(StyleNumber(properties, kind + ".verticalMargin", 0) * modelUnitsPerPlottedInch);
+    const double marginX = static_cast<double>(StyleNumber(properties, kind + ".horizontalMargin", 0) * table.styleMarginScale * modelUnitsPerPlottedInch);
+    const double marginY = static_cast<double>(StyleNumber(properties, kind + ".verticalMargin", 0) * table.styleMarginScale * modelUnitsPerPlottedInch);
     // Down the page, whichever way the rows run (issue #1700).
     const double marginDown = table.localYFlipped ? -marginY : marginY;
     dwg_point_3d p{};
@@ -221,7 +222,7 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
       else if (ch != '\r')
         flat += ch;
     }
-    if (Dwg_Entity_MTEXT* mt = dwg_add_MTEXT(hdr, &p, std::max<double>(local.x1 - local.x0, 1.e-3), flat.c_str())) {
+    if (Dwg_Entity_MTEXT* mt = dwg_add_MTEXT(hdr, &p, std::max<double>(local.x1 - local.x0 - 2.0 * marginX, 1.e-3), flat.c_str())) {
       mt->text_height = textH;
       mt->attachment = static_cast<BITCODE_BS>(vertical * 3 + horizontal + 1);
       if (const auto* style = CadTableFindStyle(st.drawing.tableStyles, table.styleName)) {
@@ -377,6 +378,12 @@ static bool WriteNativeTable(const AppCommandState& st, const CadTable& table, D
       cell.row_parent = &row;
       cell.cellstyle.type = 1;
       const std::size_t index = static_cast<std::size_t>(r) * cols + c;
+      if (index < table.cellAlignments.size() && table.cellAlignments[index] > 0) {
+        auto& style = cell.cellstyle;
+        style.data_flags = 1;
+        style.property_override_flags = style.content_format.property_override_flags = kDwgCellAlignmentOverride;
+        style.content_format.cell_alignment = static_cast<BITCODE_BL>(table.cellAlignments[index]);
+      }
       if (index >= table.cells.size() || table.cells[index].empty())
         continue;
       cell.cell_contents = static_cast<Dwg_TableCellContent*>(std::calloc(1, sizeof(Dwg_TableCellContent)));
@@ -386,6 +393,11 @@ static bool WriteNativeTable(const AppCommandState& st, const CadTable& table, D
       auto& content = cell.cell_contents[0];
       content.parent = &cell;
       content.type = 1;  // literal cell value
+      if (index < table.cellTextHeightsInches.size() && table.cellTextHeightsInches[index] > 0.0) {
+        content.has_content_format_overrides = 1;
+        content.content_format.property_override_flags = kDwgCellTextHeightOverride;
+        content.content_format.text_height = table.cellTextHeightsInches[index] * modelUnitsPerPlottedInch;
+      }
       auto& value = content.value;
       value.format_flags = 6;  // AutoCAD's text value flags
       value.data_type = 4;     // UTF-16 string

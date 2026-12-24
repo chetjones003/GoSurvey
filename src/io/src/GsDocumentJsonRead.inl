@@ -337,25 +337,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         }
         if (o.contains("paperFilledRegions") && o["paperFilledRegions"].is_array())
           for (const auto& el : o["paperFilledRegions"])
-            if (el.is_object()) {
-              CadFilledRegion fr;
-              // "verts" is XY on disk; the store is interleaved XYZ. Paper fills are always
-              // Z = 0 (ADR-025 (g)), so expand the pairs with a zero Z.
-              if (el.contains("verts")) {
-                const auto& pv = el["verts"];
-                for (size_t i = 0; i + 1 < pv.size(); i += 2) {
-                  fr.vertsXyz.push_back(pv[i + 0].get<double>());
-                  fr.vertsXyz.push_back(pv[i + 1].get<double>());
-                  fr.vertsXyz.push_back(0.0);
-                }
-              }
-              if (el.contains("loops"))
-                for (const auto& v : el["loops"])
-                  fr.loopStart.push_back(v.get<int>());
-              if (fr.loopStart.empty() && fr.vertsXyz.size() >= 9)  // >= 3 vertices × 3 floats
-                fr.loopStart.push_back(0);
-              l.paperFilledRegions.push_back(std::move(fr));
-            }
+            if (el.is_object())
+              l.paperFilledRegions.push_back(FilledRegionFromJson(el));
         readAttrs("paperFilledRegionAttrs", l.paperFilledRegionAttrs);
         l.paperFilledRegionAttrs.resize(l.paperFilledRegions.size());
         if (o.contains("paperBlockRefs") && o["paperBlockRefs"].is_array())
@@ -402,6 +385,28 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         }
         readAttrs("paperPointAttrs", l.paperPointAttrs);
         l.paperPointAttrs.resize(l.paperPoints.size());
+        if (o.contains("paperMultileaders") && o["paperMultileaders"].is_array()) {
+          std::vector<EntityAttributes> attrs;
+          readAttrs("paperMultileaderAttrs", attrs);
+          attrs.resize(o["paperMultileaders"].size());
+          std::size_t i = 0;
+          for (const auto& mo : o["paperMultileaders"]) {
+            EntityAttributes& attr = attrs[i++];
+            if (!mo.is_object())
+              continue;
+            CadMultileader ml = CadMultileaderFromJson(mo);
+            if (ml.pathXyz.size() < 6)
+              continue;
+            l.paperMultileaders.push_back(std::move(ml));
+            l.paperMultileaderAttrs.push_back(std::move(attr));
+          }
+        }
+        if (o.contains("paperTables") && o["paperTables"].is_array())
+          for (const auto& to : o["paperTables"])
+            if (to.is_object())
+              l.paperTables.push_back(CadTableFromJson(to));
+        readAttrs("paperTableAttrs", l.paperTableAttrs);
+        l.paperTableAttrs.resize(l.paperTables.size());
       }
       st.drawing.paperLayouts.push_back(l);
     }
@@ -697,6 +702,36 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
 
   // Dimension style (issue #99). Missing section -> default.
   {
+    // Architectural and Engineering once multiplied a scaled length by 12, taking it for feet. AutoCAD takes it for
+    // inches, and so do they now: an older style gets that 12 in its own settings, so its dimensions read the same.
+    const bool feetInchesFromFeet = !doc.contains("dimensionFeetInchesFrom");
+    const auto upgradeFeetInches = [&](DimensionStyle& s) {
+      if (!feetInchesFromFeet)
+        return;
+      const auto multiply = [&](const char* key, double fallback, double by) {
+        const double value = StyleNumber(s.props, key, fallback) * by;
+        if (value == 0.0)
+          return;
+        char text[32];
+        const auto end = std::to_chars(text, text + sizeof(text), value);
+        s.props[key].assign(text, end.ptr);
+      };
+      const std::string altFormat = StyleFlag(s.props, "altEnabled") ? StyleProperty(s.props, "altFormat", "Decimal") : "";
+      const bool altInches = altFormat == "Architectural" || altFormat == "Engineering";
+      const bool inches = DimensionStyles::IsFeetInches(s.unitFormat);
+      if (inches) {
+        s.unitScale *= 12.0;
+        multiply("roundOff", 0.0, 12.0);
+        if (StyleProperty(s.props, "tolMethod") == "Limits") {  // added to the scaled length
+          multiply("tolUpper", 0.0, 12.0);
+          multiply("tolLower", 0.0, 12.0);
+        }
+      }
+      if (altInches)
+        multiply("altRound", 0.0, 12.0);
+      if (!altFormat.empty() && altInches != inches)  // the multiplier applies to the primary's scaled length
+        multiply("altMultiplier", 25.4, altInches ? 12.0 : 1.0 / 12.0);
+    };
     DimensionStyle ds = DimensionStyles::Default();
     if (doc.contains("dimensionStyle") && doc["dimensionStyle"].is_object()) {
       const auto& o = doc["dimensionStyle"];
@@ -721,6 +756,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           if (property.value().is_string()) ds.props[property.key()] = property.value().get<std::string>();
       }
     }
+    upgradeFeetInches(ds);
     st.drawing.dimensionStyles.clear();
     if (doc.contains("dimensionStyles") && doc["dimensionStyles"].is_array()) {
       for (const auto& o : doc["dimensionStyles"]) {
@@ -746,6 +782,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         for (const auto& property : o["props"].items())
           if (property.value().is_string()) style.props[property.key()] = property.value().get<std::string>();
       }
+        upgradeFeetInches(style);
         if (std::none_of(st.drawing.dimensionStyles.begin(), st.drawing.dimensionStyles.end(), [&](const DimensionStyle& existing) {
               return existing.name == style.name;
             })) st.drawing.dimensionStyles.push_back(std::move(style));
@@ -1085,36 +1122,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
     for (const auto& o : doc["multileaders"]) {
       if (!o.is_object())
         continue;
-      CadMultileader ml;
-      ml.arrowSizeWorld = o.value("arrowSizeWorld", ml.arrowSizeWorld);
-      ml.labelWidthWorld = o.value("labelWidthWorld", ml.labelWidthWorld);
-      ml.labelHeightWorld = o.value("labelHeightWorld", ml.labelHeightWorld);
-      if (o.contains("path") && o["path"].is_array()) {
-        for (const auto& v : o["path"])
-          if (v.is_number())
-            ml.pathXyz.push_back(v.get<double>());
-      }
-      ml.annotative = o.value("annotative", false);
-      ml.splinePath = o.value("splinePath", false);
-      ml.showArrow = o.value("showArrow", true);
-      ml.styleName = o.value("styleName", std::string("Standard"));
-      if (o.contains("annotativeVisibleScaleNames") && o["annotativeVisibleScaleNames"].is_array())
-        ml.annotativeVisibleScaleNames = o["annotativeVisibleScaleNames"].get<std::vector<std::string>>();
-      if (o.contains("extraPaths") && o["extraPaths"].is_array()) {
-        for (const auto& branch : o["extraPaths"]) {
-          if (!branch.is_array())
-            continue;
-          std::vector<double> path;
-          for (const auto& v : branch)
-            if (v.is_number())
-              path.push_back(v.get<double>());
-          if (path.size() >= 6)
-            ml.extraLeaderPaths.push_back(std::move(path));
-        }
-      }
-      if (o.contains("label") && o["label"].is_object())
-        ml.label = CadAnnotationFromJson(o["label"]);
-      ml.label.kind = CadAnnotation::Kind::Mtext;
+      CadMultileader ml = CadMultileaderFromJson(o);
       if (ml.pathXyz.size() >= 6)
         st.drawing.cadMultileaders.push_back(std::move(ml));
     }
@@ -2119,64 +2127,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   // Filled regions (ADR-011) — guarded with contains() so older internal document payload files load unchanged.
   st.drawing.cadFilledRegions.clear();
   if (doc.contains("filledRegions") && doc["filledRegions"].is_array()) {
-    for (const auto& el : doc["filledRegions"]) {
-      CadFilledRegion fr;
-      // Current form: {verts, loops}. Legacy form (pre-multi-loop): a bare flat vertex array = one loop.
-      if (el.is_object()) {
-        // "verts" is XY on disk; "vertsZ" is the additive per-vertex Z sidecar (REQ-057 /
-        // ADR-025 (a)). Absent or short → Z = 0, which is exactly how every pre-3D drawing
-        // loads: flat, and rendering identically to before.
-        if (el.contains("verts")) {
-          const auto& pv = el["verts"];
-          const bool hasZ = el.contains("vertsZ");
-          const auto& pz = hasZ ? el["vertsZ"] : pv;  // pz unread unless hasZ
-          size_t vi = 0;
-          for (size_t i = 0; i + 1 < pv.size(); i += 2, ++vi) {
-            fr.vertsXyz.push_back(pv[i + 0].get<double>());
-            fr.vertsXyz.push_back(pv[i + 1].get<double>());
-            fr.vertsXyz.push_back(hasZ && vi < pz.size() ? pz[vi].get<double>() : 0.0);
-          }
-        }
-        if (el.contains("loops"))
-          for (const auto& v : el["loops"])
-            fr.loopStart.push_back(v.get<int>());
-        if (el.contains("pattern"))  // absent → solid (ADR-018; legacy fills read back as SOLID)
-          fr.patternName = el["pattern"].get<std::string>();
-        if (el.contains("patAngle"))
-          fr.patternAngleDeg = el["patAngle"].get<double>();
-        if (el.contains("patScale"))
-          fr.patternScale = el["patScale"].get<double>();
-        fr.annotative = el.value("annotative", false);
-        if (el.contains("annotativeVisibleScaleNames") && el["annotativeVisibleScaleNames"].is_array())
-          fr.annotativeVisibleScaleNames = el["annotativeVisibleScaleNames"].get<std::vector<std::string>>();
-        if (const auto nIt = el.find("normal");
-            nIt != el.end() && nIt->is_array() && nIt->size() == 3 && (*nIt)[0].is_number() &&
-            (*nIt)[1].is_number() && (*nIt)[2].is_number()) {
-          const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
-          if (std::isfinite(nx) && std::isfinite(ny) && std::isfinite(nz) && nx * nx + ny * ny + nz * nz > 0.25) {
-            fr.nx = nx;
-            fr.ny = ny;
-            fr.nz = nz;
-          }
-        } else if (ray3d::Vec3 n; hatchgeom::BoundaryPlaneNormal(fr, &n) && std::fabs(n.z) < 1.0 - 1e-9) {
-          // Saved before hatches had a plane (issue #1700), after ROTATE3D stood one up: its
-          // boundary still says which plane it is in.
-          fr.nx = n.x;
-          fr.ny = n.y;
-          fr.nz = n.z;
-        }
-      } else if (el.is_array()) {
-        // Legacy pre-multi-loop form: a bare flat XY array = one loop. Expand to XYZ at Z = 0.
-        for (size_t i = 0; i + 1 < el.size(); i += 2) {
-          fr.vertsXyz.push_back(el[i + 0].get<double>());
-          fr.vertsXyz.push_back(el[i + 1].get<double>());
-          fr.vertsXyz.push_back(0.0);
-        }
-      }
-      if (fr.loopStart.empty() && fr.vertsXyz.size() >= 9)  // >= 3 vertices × 3 floats
-        fr.loopStart.push_back(0);
-      st.drawing.cadFilledRegions.push_back(std::move(fr));
-    }
+    for (const auto& el : doc["filledRegions"])
+      st.drawing.cadFilledRegions.push_back(FilledRegionFromJson(el));
   }
   st.drawing.cadFilledRegionAttrs.clear();
   if (doc.contains("filledRegionAttrs") && doc["filledRegionAttrs"].is_array()) {

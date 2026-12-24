@@ -883,6 +883,7 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
       const EntityAttributes attr = i < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[i] : EntityAttributes{};
       std::vector<CadBlockWorldSeg> segs;
       CadBlockCollectWorldLines(st.drawing.blockDefs, ref, attr, &segs);
+      CadBlockAppendFillEdges(st.drawing.blockDefs, ref, attr, &segs);
       for (const CadBlockWorldSeg& s : segs)
         if (layerVisible(s.attr.layer))
           strokes.emplace_back(ray3d::Vec3{s.x0, s.y0, s.z0}, ray3d::Vec3{s.x1, s.y1, s.z1});

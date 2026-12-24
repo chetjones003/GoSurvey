@@ -129,6 +129,8 @@ std::string ColorToStorage(int index, unsigned method, unsigned rgb) {
       std::snprintf(buf, sizeof(buf), "#%06X", c);
       return std::string(buf);
     }
+    if (c == 7)
+      return "White";  // index 7 shows black on paper, which true color white does not
     if ((c & 0xFFFF00u) == 0 && c >= 1 && c <= 255) {
       char buf[16];
       std::snprintf(buf, sizeof(buf), "#%06X",
@@ -144,6 +146,8 @@ std::string ColorToStorage(int index, unsigned method, unsigned rgb) {
     return "ByLayer";
   if (index == 0)
     return "ByBlock";
+  if (index == 7)
+    return "White";
   char buf[16];
   std::snprintf(buf, sizeof(buf), "#%06X", static_cast<unsigned>(DxfRgbPackedFromAci(index) & 0xFFFFFFu));
   return std::string(buf);
@@ -437,8 +441,8 @@ float LineweightMmFromDwgIndex(BITCODE_RC idx) {
 }
 
 BITCODE_RC LineweightDwgIndexFromMm(float mm, bool layerRow) {
-  if (mm < 0.f)
-    return layerRow ? static_cast<BITCODE_RC>(31) : static_cast<BITCODE_RC>(29);  // -3 default / -1 ByLayer
+  if (mm < 0.f)  // -3 default / -2 ByBlock / -1 ByLayer
+    return static_cast<BITCODE_RC>(layerRow ? 31 : mm == kLineweightByBlockMm ? 30 : 29);
   return static_cast<BITCODE_RC>(dxf_revcvt_lweight(CadDxfLineweightEnum370FromMm(mm)));
 }
 
@@ -472,7 +476,8 @@ EntityAttributes AttrFromEnt(Dwg_Data* dwg, const Dwg_Object_Entity* ent) {
     a.plotStyleName = ent->plotstyle_flags == 3 ? PlotStyleNameFromRef(dwg, ent->plotstyle)
                        : ent->plotstyle_flags == 1 ? "ByBlock" : "ByLayer";
     a.linetype = EntityLinetypeName(dwg, ent);
-    a.lineweightMm = LineweightMmFromDwgIndex(ent->linewt);
+    a.lineweightMm = dxf_cvt_lweight(static_cast<BITCODE_BSd>(ent->linewt)) == -2 ? kLineweightByBlockMm
+                                                                                  : LineweightMmFromDwgIndex(ent->linewt);
     const double tr = Transparency01FromEntityColor(ent->color);
     if (tr >= 0.0)
       a.transparency = static_cast<float>(tr);

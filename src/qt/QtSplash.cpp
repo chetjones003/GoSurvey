@@ -1,5 +1,6 @@
 #include "QtSplash.hpp"
 #include "QtTheme.hpp"
+#include <GoSurvey/Core/AngleFormat.hpp>
 #include <QColor>
 #include <QFont>
 #include <QFontMetrics>
@@ -7,6 +8,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRectF>
+#include <QtMath>
 #include <QPolygonF>
 #include <algorithm>
 #include <cmath>
@@ -87,33 +89,88 @@ QString PhaseLabelAt(qint64 elapsedMs) {
 }
 
 namespace {
-/// Pixels per card unit in the artwork, whose own pixel positions the survey points below use.
+constexpr double kPi = 3.14159265358979323846;
+/// Width of the artwork, whose own pixel positions the survey points below use.
 constexpr double kArtworkWidth = 1672;
 constexpr double kArtworkScale = kCardWidth / kArtworkWidth;
 
 constexpr QPointF ArtworkPoint(double x, double y) { return QPointF(x * kArtworkScale, y * kArtworkScale); }
 
-constexpr QPointF kLens = ArtworkPoint(1487, 525);
-constexpr QPointF kStationFoot = ArtworkPoint(1500, 700);
+constexpr QPointF kScanCentre = ArtworkPoint(1500, 700);
+
+// The instrument's sheet. tools/gen_splash_station.py reads these and kShots from this file and renders the poses in the
+// order the animation plays them, so rerun it after changing any of them.
+constexpr int kParkFrames = 40;  // the long turns from the parked pose to the first shot, and back from the last
+constexpr int kTurnFrames = 8;   // from one shot to the next
+constexpr int kSheetColumns = 12;
+constexpr double kCellWidth = 184;
+constexpr double kCellHeight = 256;
+constexpr QPointF kCellAxis = ArtworkPoint(92, 228);  // the turning axis at the bottom of the body, within a cell
+constexpr QPointF kStationAxis = ArtworkPoint(1506, 637);  // where that lands on the artwork's tripod
+constexpr QPointF kTelescope = ArtworkPoint(1506, 522);    // where the line of sight crosses the axis
+constexpr QPointF kStationFoot = ArtworkPoint(1506, 760);  // the ground mark, nearer the viewer than every point
+constexpr double kLensReach = 62 * kArtworkScale;          // from the telescope's axis to the objective
+constexpr double kCameraTiltSin = 0.25882;                 // the sheet is seen from 15 degrees above level
+constexpr double kGroundForeshortening = 0.85;             // how much the artwork flattens the ground
 
 struct Shot {
   QPointF at;
-  const char* label;
-  QPointF labelOffset = QPointF(12, -6);  // clear of the lines that meet at the point
+  QPointF labelOffset = QPointF(12, -20);  // the readout's top left, clear of the lines that meet at the point
 };
 struct Lot {
   int first, count;  // its corners in kShots
   const char* name;
-  const char* area;
 };
 /// Boundary corners drawn in the artwork, in the order the station measures them.
 constexpr Shot kShots[] = {
-    {ArtworkPoint(1031, 708), "101  212.46"}, {ArtworkPoint(854, 587), "102  214.08", QPointF(-70, 14)},
-    {ArtworkPoint(805, 507), "103  215.31", QPointF(-70, -5)},  {ArtworkPoint(967, 457), "104  216.77"},
-    {ArtworkPoint(1031, 520), "105  215.90"}, {ArtworkPoint(858, 411), "106  218.24"},
-    {ArtworkPoint(724, 449), "107  217.62", QPointF(-14, 20)},  {ArtworkPoint(606, 362), "108  219.05", QPointF(-30, -13)},
-    {ArtworkPoint(858, 314), "109  220.38"}};
-constexpr Lot kLots[] = {{0, 5, "LOT 14", "0.412 ac"}, {5, 4, "LOT 15", "0.386 ac"}};
+    {ArtworkPoint(1031, 708)},
+    {ArtworkPoint(854, 587), QPointF(-106, 2)},
+    {ArtworkPoint(805, 507), QPointF(-106, -14)},
+    {ArtworkPoint(967, 457)},
+    {ArtworkPoint(1031, 520), QPointF(12, -14)},
+    {ArtworkPoint(858, 411), QPointF(10, -36)},
+    {ArtworkPoint(724, 449), QPointF(-60, 12)},
+    {ArtworkPoint(606, 362), QPointF(-60, -40)},
+    {ArtworkPoint(858, 314), QPointF(12, -32)}};
+constexpr int kShotCount = static_cast<int>(std::size(kShots));
+constexpr Lot kLots[] = {{0, 5, "LOT 14"}, {5, 4, "LOT 15"}};
+constexpr double kFeetPerUnit = 1.44;  // ground feet per card unit, which makes the lots an ordinary size
+
+/// From the station to a card point on the ground, in card units as seen from above: x right, y away from the viewer.
+QPointF PlanOffset(const QPointF& at) {
+  return QPointF(at.x() - kStationFoot.x(), (kStationFoot.y() - at.y()) / kGroundForeshortening);
+}
+
+/// Clockwise degrees from straight away from the viewer, which is the station's zero.
+double HeadingTo(const QPointF& at) {
+  const QPointF plan = PlanOffset(at);
+  const double degrees = std::atan2(plan.x(), plan.y()) * 180 / kPi;
+  return degrees < 0 ? degrees + 360 : degrees;
+}
+
+QString AngleText(const QPointF& at) {
+  AngleDisplaySettings wholeSeconds;
+  wholeSeconds.type = AngleDisplayType::DegMinSec;
+  wholeSeconds.precision = 0;
+  return "Hz: " + QString::fromStdString(FormatBearing(HeadingTo(at), wholeSeconds));
+}
+
+QString DistanceText(const QPointF& at) {
+  const QPointF plan = PlanOffset(at);
+  return QStringLiteral("Dist: %1").arg(std::hypot(plan.x(), plan.y()) * kFeetPerUnit, 0, 'f', 2);
+}
+
+QString AreaText(const Lot& lot) {
+  double doubled = 0;
+  for (int i = 0; i < lot.count; ++i) {
+    const QPointF a = PlanOffset(kShots[lot.first + i].at);
+    const QPointF b = PlanOffset(kShots[lot.first + (i + 1) % lot.count].at);
+    doubled += a.x() * b.y() - b.x() * a.y();
+  }
+  constexpr double kSquareFeetPerAcre = 43560;
+  return QStringLiteral("%1 ac").arg(std::abs(doubled) / 2 * kFeetPerUnit * kFeetPerUnit / kSquareFeetPerAcre, 0, 'f', 3);
+}
+
 /// Mesh corners in the artwork that glint now and then.
 constexpr QPointF kGlints[] = {
     ArtworkPoint(1418, 180), ArtworkPoint(1580, 147), ArtworkPoint(1495, 297), ArtworkPoint(1550, 295),
@@ -123,13 +180,16 @@ constexpr QPointF kGlints[] = {
 // The loop's timeline, in seconds.
 constexpr double kLoop = Scene::kLoopMs / 1000.0;
 constexpr double kFirstShot = 0.45;
-constexpr double kShotEvery = 0.5;
-constexpr double kBeamTime = 0.2;
+constexpr double kShotEvery = 0.6;
+constexpr double kBeamTime = 0.2;  // for the beam to reach the point
+constexpr double kTurnTime = 0.3;
+constexpr double kSettleTime = 0.02;  // the station is still for this long before each beam leaves
 constexpr double kLineTime = 0.32;
+constexpr double kParkStart = 6.2;  // the turn back to the parked pose, which faces the viewer
+constexpr double kParkEnd = 7.7;
 constexpr double kFadeStart = 7.1;
 constexpr double kFadeEnd = 7.8;
-constexpr double kStillAt = 6.9;  // the finished survey
-constexpr double kPi = 3.14159265358979323846;
+constexpr double kStillAt = 7.08;  // the finished survey, once the last readout has gone
 
 double Ramp(double value, double from, double to) {
   const double x = std::clamp((value - from) / (to - from), 0.0, 1.0);
@@ -137,6 +197,30 @@ double Ramp(double value, double from, double to) {
 }
 
 double ShotTime(int shot) { return kFirstShot + shot * kShotEvery; }
+
+constexpr int kLastShotFrame = kParkFrames + (kShotCount - 1) * kTurnFrames;
+constexpr int kStationFrames = kLastShotFrame + kParkFrames;
+constexpr int kSheetRows = (kStationFrames + kSheetColumns - 1) / kSheetColumns;
+
+/// The station's place in its sheet at `time`: it starts parked, stops on each point for its shot, then parks again.
+double StationFrameAt(double time) {
+  double frame = kParkFrames * Ramp(time, 0, kFirstShot - kSettleTime);
+  for (int i = 1; i < kShotCount; ++i) {
+    const double arrive = ShotTime(i) - kSettleTime;
+    frame += kTurnFrames * Ramp(time, arrive - kTurnTime, arrive);
+  }
+  return frame + kParkFrames * Ramp(time, kParkStart, kParkEnd);
+}
+
+/// The objective lens on the card while the barrel lies along the line to `at`.
+QPointF LensAt(const QPointF& at) {
+  const double heading = HeadingTo(at) * kPi / 180;
+  const double slope = (kTelescope.y() - at.y()) / (at.x() - kTelescope.x());
+  const double cameraCos = std::sqrt(1 - kCameraTiltSin * kCameraTiltSin);
+  const double tilt = std::atan((slope * std::sin(heading) - std::cos(heading) * kCameraTiltSin) / cameraCos);
+  const double across = std::sin(heading) * std::cos(tilt) * kLensReach;
+  return kTelescope + QPointF(across, -across * slope);
+}
 
 QColor Amber(double opacity) {
   QColor color(QtAccentFor(true).strong);
@@ -151,7 +235,7 @@ QPixmap TransparentCard(qreal dpr) {
   return card;
 }
 
-/// Lights the artwork's linework inside a ring that grows from the station's foot, flattened to lie on the ground.
+/// Lights the artwork's linework inside a ring that grows from below the station, flattened to lie on the ground.
 void DrawScanWave(QPainter& painter, const QPixmap& glow, qreal dpr, double phase, double strength) {
   if (phase <= 0 || phase >= 1) return;
   constexpr double kReach = 760;
@@ -168,7 +252,7 @@ void DrawScanWave(QPainter& painter, const QPixmap& glow, qreal dpr, double phas
   ring.setColorAt(tail, Qt::transparent);
   ring.setColorAt(tail + (1 - tail) * .82, QColor::fromRgbF(1, 1, 1, static_cast<float>(opacity)));
   ring.setColorAt(1, Qt::transparent);
-  mask.translate(kStationFoot);
+  mask.translate(kScanCentre);
   mask.scale(1, .55);
   mask.fillRect(QRectF(-2 * kReach, -2 * kReach, 4 * kReach, 4 * kReach), ring);
   mask.end();
@@ -194,8 +278,41 @@ void DrawHalo(QPainter& painter, const QPointF& at, double radius, double opacit
   painter.drawEllipse(at, radius, radius);
 }
 
-/// The survey itself: lots, boundary lines, measured points and the station's beam.
-void DrawSurvey(QPainter& painter, double time) {
+/// The beam leaves the lens, reaches the point, then fades before the station turns on.
+void DrawBeam(QPainter& painter, double time) {
+  for (int i = 0; i < kShotCount; ++i) {
+    const double since = time - ShotTime(i);
+    const double beam = 1 - Ramp(since, kBeamTime + .01, kShotEvery - kTurnTime - kSettleTime);
+    if (since <= 0 || beam <= 0) continue;
+    const QPointF lens = LensAt(kShots[i].at);
+    const QPointF tip = lens + (kShots[i].at - lens) * Ramp(since, 0, kBeamTime);
+    DrawGlowLine(painter, lens, tip, .85 * beam, .9);
+    DrawHalo(painter, lens, 13, .9 * beam);
+    DrawHalo(painter, tip, 7, beam);
+  }
+}
+
+/// The angle and distance just measured, on a dark plate so they read over the artwork.
+void DrawReadout(QPainter& painter, const Shot& shot, double opacity) {
+  painter.setFont(SplashFont(11, QFont::DemiBold));
+  const QString angle = AngleText(shot.at);
+  const QString distance = DistanceText(shot.at);
+  const QFontMetricsF metrics(painter.font());
+  constexpr double kLineHeight = 14;
+  const QRectF plate(shot.at + shot.labelOffset,
+                     QSizeF(std::max(metrics.horizontalAdvance(angle), metrics.horizontalAdvance(distance)) + 12,
+                            2 * kLineHeight + 6));
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(Neutral(1, qRound(205 * opacity)));
+  painter.drawRoundedRect(plate, 6, 6);
+  const QRectF line(plate.x() + 6, plate.y() + 3, plate.width() - 12, kLineHeight);
+  painter.setPen(Neutral(20, qRound(255 * opacity)));
+  painter.drawText(line, Qt::AlignLeft | Qt::AlignVCenter, angle);
+  painter.drawText(line.translated(0, kLineHeight), Qt::AlignLeft | Qt::AlignVCenter, distance);
+}
+
+/// The survey itself: lots, boundary lines and measured points.
+void DrawSurvey(QPainter& painter, double time, bool animated) {
   const double shown = 1 - Ramp(time, kFadeStart, kFadeEnd);
   const auto lotClosed = [](const Lot& lot) { return ShotTime(lot.first + lot.count - 1) + kBeamTime + 2 * kLineTime; };
   for (const Lot& lot : kLots) {
@@ -224,7 +341,7 @@ void DrawSurvey(QPainter& painter, double time) {
     }
     // A light runs round the closed boundary.
     const double lap = (time - closed - .2) / 1.5;
-    if (lap > 0 && lap < 1) {
+    if (animated && lap > 0 && lap < 1) {
       double length = 0;
       for (int i = 0; i < lot.count; ++i) length += QLineF(corners[i], corners[(i + 1) % lot.count]).length();
       double along = Ramp(lap, 0, 1) * length;
@@ -242,28 +359,19 @@ void DrawSurvey(QPainter& painter, double time) {
       painter.setFont(SplashFont(10, QFont::DemiBold));
       painter.drawText(QRectF(centre.x() - 40, centre.y() - 13, 80, 13), Qt::AlignCenter, lot.name);
       painter.setPen(Amber(filled));
-      painter.setFont(SplashFont(9));
-      painter.drawText(QRectF(centre.x() - 40, centre.y() - 1, 80, 12), Qt::AlignCenter, lot.area);
+      painter.setFont(SplashFont(10));
+      painter.drawText(QRectF(centre.x() - 40, centre.y() - 1, 80, 12), Qt::AlignCenter, AreaText(lot));
     }
   }
-  for (int i = 0; i < static_cast<int>(std::size(kShots)); ++i) {
+  for (int i = 0; i < kShotCount; ++i) {
     const QPointF at = kShots[i].at;
     const double since = time - ShotTime(i);
     if (since <= 0) continue;
-    // The beam leaves the lens, reaches the point, then fades.
-    const double reach = Ramp(since, 0, kBeamTime);
-    const double beam = 1 - Ramp(since, kBeamTime + .04, kBeamTime + .3);
-    if (beam > 0) {
-      const QPointF tip = kLens + (at - kLens) * reach;
-      DrawGlowLine(painter, kLens, tip, .85 * beam, .9);
-      DrawHalo(painter, kLens, 13, .9 * beam);
-      DrawHalo(painter, tip, 7, beam);
-    }
     const double hit = since - kBeamTime;
     if (hit <= 0) continue;
     for (const double delay : {0.0, .16}) {
       const double ping = (hit - delay) / .75;
-      if (ping <= 0 || ping >= 1) continue;
+      if (!animated || ping <= 0 || ping >= 1) continue;
       const double radius = 4 + 20 * (1 - (1 - ping) * (1 - ping));
       painter.setBrush(Qt::NoBrush);
       painter.setPen(QPen(Amber((1 - ping) * .9), 1.2));
@@ -278,17 +386,17 @@ void DrawSurvey(QPainter& painter, double time) {
     painter.setPen(Qt::NoPen);
     painter.setBrush(QColor(255, 244, 226, qRound(255 * mark)));
     painter.drawEllipse(at, 1.8, 1.8);
-    const double note = Ramp(hit, 0, .15) * (1 - Ramp(hit, 1.0, 1.4));
-    if (note > 0) {
-      painter.setFont(SplashFont(9, QFont::DemiBold));
-      painter.setPen(Neutral(19, qRound(255 * note)));
-      painter.drawText(at + kShots[i].labelOffset, kShots[i].label);
-    }
+  }
+  for (int i = 0; i < kShotCount; ++i) {
+    const double hit = time - ShotTime(i) - kBeamTime;
+    const double note = Ramp(hit, 0, .15) * (1 - Ramp(hit, 1.3, 1.6));
+    if (animated && note > 0) DrawReadout(painter, kShots[i], note);
   }
 }
 }  // namespace
 
-Scene::Scene(const QPixmap& artwork, const QImage& glow, const QString& version, qreal devicePixelRatio, bool animated)
+Scene::Scene(const QPixmap& artwork, const QImage& glow, const QImage& station, const QString& version,
+             qreal devicePixelRatio, bool animated)
     : m_Dpr(std::max<qreal>(1.0, devicePixelRatio)), m_Animated(animated) {
   const QSize pixels(qRound(kCardWidth * m_Dpr), qRound(kCardHeight * m_Dpr));
   m_Artwork = ScaleBackdropSource(artwork, pixels.width(), pixels.height());
@@ -300,6 +408,13 @@ Scene::Scene(const QPixmap& artwork, const QImage& glow, const QString& version,
                             .convertToFormat(QImage::Format_Grayscale8));
     m_Glow = QPixmap::fromImage(lit.convertToFormat(QImage::Format_ARGB32_Premultiplied));
     m_Glow.setDevicePixelRatio(m_Dpr);
+  }
+
+  // A sheet of any other size was made for other poses than these.
+  const QSizeF sheet(kSheetColumns * kCellWidth, kSheetRows * kCellHeight);
+  if (station.size() == sheet.toSize()) {
+    m_Station = station.convertToFormat(QImage::Format_ARGB32_Premultiplied)
+                    .scaled((sheet * kArtworkScale * m_Dpr).toSize(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
   }
 
   // Keeps the text readable over the artwork.
@@ -338,6 +453,29 @@ Scene::Scene(const QPixmap& artwork, const QImage& glow, const QString& version,
   painter.drawPath(CardOutline(.5));
 }
 
+void Scene::DrawStation(QPainter& painter, double frame) const {
+  if (m_Station.isNull()) return;
+  const int whole = static_cast<int>(frame);
+  const double w = static_cast<double>(m_Station.width()) / kSheetColumns;
+  const double h = static_cast<double>(m_Station.height()) / kSheetRows;
+  QImage pose(qCeil(w), qCeil(h), QImage::Format_ARGB32_Premultiplied);
+  pose.fill(Qt::transparent);
+  QPainter blend(&pose);
+  blend.setRenderHint(QPainter::SmoothPixmapTransform);
+  // In Source mode an opacity mixes the image with what is there, transparency included, so neighbouring poses blend
+  // without leaving an outline behind or letting the background through.
+  blend.setCompositionMode(QPainter::CompositionMode_Source);
+  const auto mix = [&](int index, double weight) {
+    index %= kStationFrames;  // the last turn ends on the first cell
+    blend.setOpacity(weight);
+    blend.drawImage(QRectF(pose.rect()), m_Station, QRectF(index % kSheetColumns * w, index / kSheetColumns * h, w, h));
+  };
+  mix(whole, 1);
+  if (frame > whole) mix(whole + 1, frame - whole);
+  blend.end();
+  painter.drawImage(QRectF(kStationAxis - kCellAxis, QSizeF(kCellWidth, kCellHeight) * kArtworkScale), pose);
+}
+
 QPixmap Scene::Frame(qint64 elapsedMs, double progress, const QString& label) const {
   const double time = m_Animated ? std::fmod(elapsedMs / 1000.0, kLoop) : kStillAt;
   QPixmap scene = TransparentCard(m_Dpr);
@@ -345,9 +483,9 @@ QPixmap Scene::Frame(qint64 elapsedMs, double progress, const QString& label) co
   painter.setRenderHints(QPainter::TextAntialiasing | QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
   // A slow push in and back out, anchored on the station.
   const double zoom = m_Animated ? 1 + .02 * (1 - std::cos(2 * kPi * time / kLoop)) : 1;
-  painter.translate(kLens);
+  painter.translate(kTelescope);
   painter.scale(zoom, zoom);
-  painter.translate(-kLens);
+  painter.translate(-kTelescope);
   const QTransform push = painter.transform();
   painter.drawPixmap(0, 0, m_Artwork);
   if (m_Animated) {
@@ -363,7 +501,11 @@ QPixmap Scene::Frame(qint64 elapsedMs, double progress, const QString& label) co
   painter.resetTransform();
   painter.drawPixmap(0, 0, m_Shade);
   painter.setTransform(push);
-  DrawSurvey(painter, time);
+  DrawSurvey(painter, time, m_Animated);
+  // Every point is beyond the station, so its body hides the near end of the beam.
+  if (m_Animated) DrawBeam(painter, time);
+  // Animations off: the station rests on the last point it shot.
+  DrawStation(painter, m_Animated ? StationFrameAt(time) : kLastShotFrame);
   painter.resetTransform();
   painter.drawPixmap(0, 0, m_Text);
 

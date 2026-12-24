@@ -161,9 +161,9 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
     ParseEntityRegion(t, begin, end, scratch, layerRgb, plotStyleNamesByHandle, &blockRanges, identity, 0, &mag,
                       &skPaper, &skVp, &skUnknown, &skipCounts, nullptr, &textStyles, &degenerate,
                       /*preserveInsertRefs=*/true);
-    // CadBlockContent has no filled-region collection. Count HATCH records directly from the
-    // block's entity range so unsupported fills are reported even when a malformed or partial
-    // boundary prevents the general entity parser from constructing a scratch filled region.
+    // Count the solid HATCH records in the block's entity range, so a fill the general entity parser
+    // could not build from a malformed or partial boundary is reported.
+    int solidHatches = 0;
     for (size_t entity = begin; entity < end;) {
       if (t[entity].code != 0) {
         ++entity;
@@ -184,12 +184,14 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
               solid = true;
           }
         }
-        if (solid) {
-          ++skUnknown;
-          ++skipCounts["HATCH"];
-        }
+        if (solid)
+          ++solidHatches;
       }
       entity = next;
+    }
+    if (const int lost = solidHatches - static_cast<int>(scratch.drawing.cadFilledRegions.size()); lost > 0) {
+      skUnknown += lost;
+      skipCounts["HATCH"] += lost;
     }
     // CadBlockContent has no spline collection yet. The general parser can decode block SPLINEs
     // into scratch state, so account for them explicitly instead of silently dropping them.
@@ -216,6 +218,8 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
     content.userPolylineAttrs = std::move(scratch.drawing.userPolylineAttrs);
     content.cadAnnotations = std::move(scratch.drawing.cadAnnotations);
     content.cadAnnotationAttrs = std::move(scratch.drawing.cadAnnotationAttrs);
+    content.cadFilledRegions = std::move(scratch.drawing.cadFilledRegions);
+    content.cadFilledRegionAttrs = std::move(scratch.drawing.cadFilledRegionAttrs);
     for (size_t refIndex = 0; refIndex < scratch.drawing.cadBlockRefs.size(); ++refIndex) {
       const CadBlockRef& ref = scratch.drawing.cadBlockRefs[refIndex];
       CadBlockNested nested;

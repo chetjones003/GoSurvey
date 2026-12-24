@@ -12,9 +12,9 @@ namespace plotstroke {
 constexpr double kPtPerIn = 72.0;
 constexpr double kPtPerMm = kPtPerIn / 25.4;
 
-// Stroke width of a line whose lineweight is unset (ByLayer resolving to none). This is the fixed width every
-// plotted line had before REQ-446, so a plot with only default lineweights and continuous linetypes is unchanged.
-constexpr double kDefaultWidthPt = 0.5;
+// Stroke width of a line whose lineweight is Default (nothing set on the entity or its layer): 0.25 mm, AutoCAD's
+// LWDEFAULT.
+constexpr double kDefaultWidthPt = 0.25 * kPtPerMm;
 
 // Plotted stroke width in points for an effective lineweight in millimetres. A negative value means no lineweight
 // is set anywhere (entity or layer) and plots at kDefaultWidthPt.
@@ -23,7 +23,7 @@ inline double WidthPt(float lineweightMm) {
 }
 
 // Strokes are grouped into one PDF path per (colour, width). Width is kept to 1/100 pt so equal widths from
-// different entities share a path; the default 0.5 pt maps to exactly 50.
+// different entities share a path.
 inline uint32_t WidthKey(double widthPt) {
   return static_cast<uint32_t>(std::lround(std::max(widthPt, 0.0) * 100.0));
 }

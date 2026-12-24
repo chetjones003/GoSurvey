@@ -130,6 +130,14 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, double 
       n.defName = st.drawing.cadBlockRefs[static_cast<size_t>(e.index)].defName;
       n.xf = st.drawing.cadBlockRefs[static_cast<size_t>(e.index)].xf;
       c->nested.push_back(std::move(n));
+    } else if (e.type == SelectedEntity::Type::FilledRegion) {
+      if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadFilledRegions.size())
+        continue;
+      c->cadFilledRegions.push_back(st.drawing.cadFilledRegions[static_cast<size_t>(e.index)]);
+      EntityAttributes a{};
+      if (static_cast<size_t>(e.index) < st.drawing.cadFilledRegionAttrs.size())
+        a = st.drawing.cadFilledRegionAttrs[static_cast<size_t>(e.index)];
+      c->cadFilledRegionAttrs.push_back(a);
     } else if (e.type == SelectedEntity::Type::Mesh) {
       if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadMeshes.size())
         continue;
@@ -170,7 +178,7 @@ void EraseSelectedSources(AppCommandState& st) {
   // REQ-320 — so BLOCK's "Convert to block" and "Delete" left the original solid in the drawing
   // alongside a block reference holding a copy of it, silently duplicating the geometry (found by
   // the `block-create-basepoint-pick` GUI test, 2026-09-23).
-  std::vector<int> solids, polylines, ellipses;
+  std::vector<int> solids, polylines, ellipses, fills;
   for (const SelectedEntity& e : st.selection) {
     if (e.type == SelectedEntity::Type::LineSeg)
       lines.push_back(e.index);
@@ -190,6 +198,8 @@ void EraseSelectedSources(AppCommandState& st) {
       ellipses.push_back(e.index);
     else if (IsBlockPolyline(st.drawing, e))
       polylines.push_back(e.index);
+    else if (e.type == SelectedEntity::Type::FilledRegion)
+      fills.push_back(e.index);
   }
   const auto erase = [&](std::vector<int>& idx, EntityKind kind) {
     std::sort(idx.begin(), idx.end(), std::greater<int>());
@@ -217,6 +227,14 @@ void EraseSelectedSources(AppCommandState& st) {
     std::sort(v.begin(), v.end());
     v.erase(std::unique(v.begin(), v.end()), v.end());
   };
+  dedup(fills);
+  for (int i = static_cast<int>(fills.size()) - 1; i >= 0; --i) {
+    const int k = fills[static_cast<size_t>(i)];
+    if (k >= 0 && static_cast<size_t>(k) < st.drawing.cadFilledRegions.size())
+      st.drawing.cadFilledRegions.erase(st.drawing.cadFilledRegions.begin() + k);
+    if (k >= 0 && static_cast<size_t>(k) < st.drawing.cadFilledRegionAttrs.size())
+      st.drawing.cadFilledRegionAttrs.erase(st.drawing.cadFilledRegionAttrs.begin() + k);
+  }
   dedup(circles);
   for (int i = static_cast<int>(circles.size()) - 1; i >= 0; --i) {
     const int k = circles[static_cast<size_t>(i)];

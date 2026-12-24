@@ -257,6 +257,11 @@ std::unordered_map<uint64_t, std::string> ImportCivilPointLabelStyles(
       const auto content = componentStart.has_value() ? libredwgcivil::DecodeLabelTextContent(
           component->unknown_bits, component->num_unknown_bits, *componentStart) : std::nullopt;
       if (!content.has_value()) continue;
+      if (style.civilTextContents.empty()) {  // a GoSurvey label has one color: its first text's
+        if (const auto color = libredwgcivil::DecodeLabelTextColor(
+                component->unknown_bits, component->num_unknown_bits, *componentStart))
+          style.color = CivilComponentColor(*color);
+      }
       style.civilTextContents.push_back(libredwgcad_detail::DecodeDwgString(content->c_str(), true));
       if (componentStart.has_value()) {
         if (const auto height = libredwgcivil::DecodeLabelTextHeight(
@@ -735,6 +740,8 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
     for (double height : table.rowWeights) table.height += height;
   }
   st.drawing.cadTables.push_back(std::move(table));
-  st.drawing.cadTableAttrs.push_back(AttrFromEnt(dwg, object.tio.entity));
+  EntityAttributes attributes = AttrFromEnt(dwg, object.tio.entity);
+  attributes.lineweightMm = -1.f;  // Civil 3D draws a table's lines and text ByLayer, whatever the table's own lineweight
+  st.drawing.cadTableAttrs.push_back(std::move(attributes));
   return true;
 }

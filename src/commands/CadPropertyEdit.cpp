@@ -72,18 +72,18 @@ Outcome SetCircleField(AppCommandState& st, int circleIndex, CircleField field, 
                "A radius must be positive; it was set to the minimum, 0.000001.");
 }
 
-Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field, double value) {
-  if (!std::isfinite(value))
-    return NotFinite();
-  if (annotationIndex < 0 || static_cast<size_t>(annotationIndex) >= st.drawing.cadAnnotations.size())
-    return Rejected("That text no longer exists.");
-  CadAnnotation& ann = st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)];
+namespace {
+
+/// \p originX / \p originY turn a typed coordinate into a stored one: the drawing's origin for model text,
+/// 0 for sheet text, which is stored in the paper inches the panel shows.
+Outcome SetAnnotationNumber(AppCommandState& st, CadAnnotation& ann, double originX, double originY, TextField field,
+                            double value) {
   const bool isText = ann.kind == CadAnnotation::Kind::Text;
   const bool isMtext = ann.kind == CadAnnotation::Kind::Mtext;
   using F = TextField;
   switch (field) {
   case F::InsertionX: {
-    const double next = value - st.drawing.worldDocumentOriginX;
+    const double next = value - originX;
     double curX = ann.insX, curY = ann.insY;
     const bool isDim = CadAnnotationIsDimension(ann);
     if (isDim && !ann.dimTextUserPlaced)
@@ -104,7 +104,7 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
     return {Result::Applied, {}};
   }
   case F::InsertionY: {
-    const double next = value - st.drawing.worldDocumentOriginY;
+    const double next = value - originY;
     double curX = ann.insX, curY = ann.insY;
     const bool isDim = CadAnnotationIsDimension(ann);
     if (isDim && !ann.dimTextUserPlaced)
@@ -154,13 +154,41 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
   return Rejected("Use SetTextContent for the text contents.");
 }
 
-Outcome SetTextContent(AppCommandState& st, int annotationIndex, const std::string& text) {
-  if (annotationIndex < 0 || static_cast<size_t>(annotationIndex) >= st.drawing.cadAnnotations.size())
-    return Rejected("That text no longer exists.");
-  CadAnnotation& ann = st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)];
+Outcome SetAnnotationContent(AppCommandState& st, CadAnnotation& ann, const std::string& text) {
   if (ann.kind == CadAnnotation::Kind::Table)
     return Rejected("A table's text is edited cell by cell.");
   return Store(st, ann.text, text, "Edit text");
+}
+
+}  // namespace
+
+Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field, double value) {
+  if (!std::isfinite(value))
+    return NotFinite();
+  if (annotationIndex < 0 || static_cast<size_t>(annotationIndex) >= st.drawing.cadAnnotations.size())
+    return Rejected("That text no longer exists.");
+  return SetAnnotationNumber(st, st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)],
+                             st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY, field, value);
+}
+
+Outcome SetTextContent(AppCommandState& st, int annotationIndex, const std::string& text) {
+  if (annotationIndex < 0 || static_cast<size_t>(annotationIndex) >= st.drawing.cadAnnotations.size())
+    return Rejected("That text no longer exists.");
+  return SetAnnotationContent(st, st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)], text);
+}
+
+Outcome SetSheetTextNumber(AppCommandState& st, PaperEntityRef ref, TextField field, double value) {
+  if (!std::isfinite(value))
+    return NotFinite();
+  PaperLayout* sheet = ActivePaperGeometryTarget(st);
+  CadAnnotation* ann = sheet && ref.type == PaperEntityRef::Type::Text ? PaperEntityText(*sheet, ref) : nullptr;
+  return ann ? SetAnnotationNumber(st, *ann, 0.0, 0.0, field, value) : Rejected("That text no longer exists.");
+}
+
+Outcome SetSheetTextContent(AppCommandState& st, PaperEntityRef ref, const std::string& text) {
+  PaperLayout* sheet = ActivePaperGeometryTarget(st);
+  CadAnnotation* ann = sheet ? PaperEntityText(*sheet, ref) : nullptr;
+  return ann ? SetAnnotationContent(st, *ann, text) : Rejected("That text no longer exists.");
 }
 
 DimDerivedSizes ReadDimensionSizes(const AppCommandState& st, const CadAnnotation& ann) {
@@ -213,10 +241,7 @@ std::optional<double> PlanLength(const DrawingContent& d, const SelectedEntity& 
 GeneralAttrs ReadGeneralAttrs(const AppCommandState& st) {
   GeneralAttrs g;
   std::string linetypeCanon;
-  for (const SelectedEntity& e : st.selection) {
-    const EntityAttributes* a = CadEditableAttrsForSelected(st, e);
-    if (!a)
-      continue;
+  for (const EntityAttributes* a : CadSelectedAttrs(st)) {
     const std::string color = a->color.empty() ? std::string("ByLayer") : a->color;
     const std::string canon = CadCanonicalLinetypeNameForDxf(a->linetype);
     if (g.count++ == 0) {

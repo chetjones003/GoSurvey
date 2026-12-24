@@ -2,6 +2,7 @@
 #include <GoSurvey/Core/NumFormat.hpp>
 #include "ProjectPoints.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "io/src/ProjectPointDb.hpp"
 #include <QCheckBox>
 #include <QDialog>

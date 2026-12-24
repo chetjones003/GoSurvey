@@ -233,6 +233,7 @@ inline void CadPointTableReplaceDataRows(CadTable* t, const CadTableStyle& style
     }
     if (t->rowTextHeightsInches.size() == oldRows) t->rowTextHeightsInches.resize(newRows, style.textHeightInches);
     if (t->cellTextHeightsInches.size() == oldRows * cols) t->cellTextHeightsInches.resize(newRows * cols, 0.0);
+    if (t->cellAlignments.size() == oldRows * cols) t->cellAlignments.resize(newRows * cols, 0);
   }
   t->cells.resize(header * cols);
   t->cells.insert(t->cells.end(), dataCells.begin(), dataCells.end());

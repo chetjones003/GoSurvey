@@ -135,13 +135,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
     dwg_point_3d p{an.insX, an.insY, an.insZ};
     const EntityAttributes* at = AttrAt(content.cadAnnotationAttrs, i);
     if (an.kind == CadAnnotation::Kind::Mtext) {
-      std::string wire;
-      for (char ch : MtextRichFlattenToPlain(SanitizeDwgTextSymbols(an.text))) {
-        if (ch == '\n')
-          wire += "\\P";
-        else if (ch != '\r')
-          wire += ch;
-      }
+      const std::string wire = DwgMtextWire(an.text, an.fontFamily);
       const double bw = std::max(1.0, static_cast<double>(std::fabs(an.boxMaxX - an.boxMinX)));
       double insX = an.insX, insY = an.insY;  // issue #1667: the attachment point of the rotated frame
       CadMtextInsertionFromBox(an, &insX, &insY); p.x = insX; p.y = insY;
@@ -348,7 +342,7 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
                                                 const CadDimWorldStrokes& strokes, double z,
                                                 double originX, double originY,
                                                 const std::string& labelText, double labelHeight,
-                                                const CadAnnotation* plane = nullptr) {
+                                                const CadAnnotation* plane = nullptr, BITCODE_H textStyle = nullptr) {
   // Skip names already used: model space and sheets share one block table, and each keeps its own counter.
   std::string name;
   do {
@@ -393,15 +387,18 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
   if (strokes.ok && !labelText.empty()) {
     dwg_point_3d lp{};
     w(strokes.labelX, strokes.labelY, &lp);
-    if (Dwg_Entity_TEXT* e = dwg_add_TEXT(bh, SanitizeDwgTextSymbols(labelText).c_str(), &lp,
-                                          std::max(labelHeight, 1e-3))) {
-      e->rotation = strokes.labelRotRad;
-      if (tilted) {  // TEXT keeps its insertion and elevation in the OCS of its extrusion
+    // MTEXT centred on the label point, as AutoCAD writes it, so fractions stack and codes are read.
+    if (Dwg_Entity_MTEXT* e = dwg_add_MTEXT(bh, &lp, 0.0, DwgMtextWire(labelText, plane ? plane->fontFamily : "").c_str())) {
+      e->text_height = std::max(labelHeight, 1e-3);
+      e->attachment = 5;
+      e->x_axis_dir = {std::cos(strokes.labelRotRad), std::sin(strokes.labelRotRad), 0.0};
+      if (textStyle != nullptr)
+        e->style = dwg_add_handleref(dwg, 5, textStyle->absolute_ref, nullptr);
+      if (tilted) {  // its point and X direction where they stand, and its plane
         const ucs::Ucs ocs = CadAnnotationPlaneAxes(*plane);
-        const ray3d::Vec3 o = ucs::WorldToUcs(ocs, {lp.x, lp.y, lp.z});
-        e->ins_pt.x = o.x;
-        e->ins_pt.y = o.y;
-        e->elevation = o.z;
+        const ray3d::Vec3 d = ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(strokes.labelRotRad)),
+                                         ray3d::Scale(ocs.yAxis, std::sin(strokes.labelRotRad)));
+        e->x_axis_dir = {d.x, d.y, d.z};
         e->extrusion = {ocs.zAxis.x, ocs.zAxis.y, ocs.zAxis.z};
       }
     }

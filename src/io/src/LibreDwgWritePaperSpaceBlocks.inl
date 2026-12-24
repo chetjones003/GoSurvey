@@ -41,7 +41,7 @@ static void SetDwgLayoutTabName(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* bh, cons
 
 // Issue #768 / REQ-113: the sheet's own size and orientation, in the layout's plot settings (paper
 // width/height in mm as the unrotated media, plus the 90-degree rotation flag for landscape).
-static void SetDwgLayoutPaperSetup(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* bh, const PaperLayout& L) {
+static void SetDwgLayoutPaperSetup(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* bh, const PaperLayout& L, int tabOrder) {
   if (dwg == nullptr || bh == nullptr || bh->layout == nullptr)
     return;
   Dwg_Object* layObj = bh->layout->obj;
@@ -49,7 +49,18 @@ static void SetDwgLayoutPaperSetup(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* bh, c
     layObj = dwg_resolve_handle_silent(dwg, bh->layout->absolute_ref);
   if (layObj == nullptr || layObj->tio.object == nullptr || layObj->tio.object->tio.LAYOUT == nullptr)
     return;
-  Dwg_Object_PLOTSETTINGS& ps = layObj->tio.object->tio.LAYOUT->plotsettings;
+  Dwg_Object_LAYOUT& layout = *layObj->tio.object->tio.LAYOUT;
+  layout.tab_order = static_cast<BITCODE_BS>(tabOrder);  // the tabs in their order, after Model
+  layout.LIMMIN = {0.0, 0.0};
+  layout.LIMMAX = {static_cast<double>(L.sheetWidthIn()), static_cast<double>(L.sheetHeightIn())};
+  layout.EXTMIN = {0.0, 0.0, 0.0};
+  layout.EXTMAX = {layout.LIMMAX.x, layout.LIMMAX.y, 0.0};
+  Dwg_Object_PLOTSETTINGS& ps = layout.plotsettings;
+  // Plots the sheet at full size. AutoCAD can only fit a sheet to its paper by its extents.
+  ps.plot_type = L.fitToPaper ? 1 : 5;
+  ps.std_scale_type = L.fitToPaper ? 0 : 16;
+  ps.std_scale_factor = ps.paper_units = ps.drawing_units = 1.0;
+  ps.plot_flags = static_cast<BITCODE_BS>((L.centerPlot ? 4 : 0) | 16 | 128 | 512);
   const double wIn = static_cast<double>(L.portraitWidthIn);
   const double hIn = static_cast<double>(L.portraitHeightIn);
   ps.paper_width = wIn * 25.4;

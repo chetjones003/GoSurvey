@@ -263,7 +263,7 @@ TEST_CASE("R2018 DWG round-trips paper viewport visual style (REQ-371, issue #62
         }
       }
       if (object.fixedtype == DWG_TYPE_VIEWPORT && object.tio.entity &&
-          object.tio.entity->tio.VIEWPORT) {
+          object.tio.entity->tio.VIEWPORT && object.tio.entity->tio.VIEWPORT->id > 1) {  // 1 is the sheet itself
         const Dwg_Entity_VIEWPORT* viewport = object.tio.entity->tio.VIEWPORT;
         CHECK(object.tio.entity->has_full_visualstyle == 1);
         const Dwg_Object* baseStyleObject =

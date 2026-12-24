@@ -210,4 +210,15 @@ inline int BuildSegmentsInPlane(const CadFilledRegion& fr, const hatchpat::Def& 
   return n;
 }
 
+/// \p region's pattern as \ref BuildSegmentsInPlane gives it, its pattern looked up in \p library. False when the
+/// library has no pattern of that name.
+inline bool BuildLines(const std::vector<hatchpat::Def>& library, const CadFilledRegion& region,
+                       std::vector<double>* out) {
+  const hatchpat::Def* pattern = hatchpat::Find(library, region.patternName);
+  if (pattern == nullptr)
+    return false;
+  BuildSegmentsInPlane(region, *pattern, out);
+  return true;
+}
+
 }  // namespace hatchpattern

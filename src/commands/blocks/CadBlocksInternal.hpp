@@ -24,6 +24,12 @@ void ExplodeRef(AppCommandState& st, const CadBlockRef& ref, const EntityAttribu
   for (std::vector<EntityAttributes>* attrs : {&d.userLineAttrs, &d.userCircleAttrs, &d.userArcAttrs, &d.userEllAttrs, &d.userPolylineAttrs, &d.cadMeshAttrs})
     for (auto a = attrs->rbegin(); a != attrs->rend() && a->id == insertAttr.id; ++a)
       a->id = 0;
+  std::vector<EntityAttributes> fillAttrs;
+  CadBlockCollectWorldFills(st.drawing.blockDefs, ref, insertAttr, &st.drawing.cadFilledRegions, &fillAttrs);
+  for (EntityAttributes& a : fillAttrs) {
+    a.id = 0;
+    st.drawing.cadFilledRegionAttrs.push_back(std::move(a));
+  }
   std::vector<CadAnnotation> anns;
   CadBlockCollectWorldAnnotations(st.drawing.blockDefs, ref, &anns);
   for (CadAnnotation& t : anns) {

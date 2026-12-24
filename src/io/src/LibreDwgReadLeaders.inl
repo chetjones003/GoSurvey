@@ -323,6 +323,16 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
       out->push_back(wx - st.drawing.worldDocumentOriginX);
       out->push_back(wy - st.drawing.worldDocumentOriginY);
       out->push_back(lnode.lastleaderlinepoint.z);
+      // The landing runs on to the text. Turned off in the style, the leader itself goes straight to its end.
+      const BITCODE_3BD& landing = lnode.dogleg_vector;
+      const double length = lnode.dogleg_length;
+      if (lnode.has_dogleg != 0 && length > 1e-9 && std::isfinite(length * (landing.x + landing.y + landing.z))) {
+        xf.apply(lnode.lastleaderlinepoint.x + landing.x * length, lnode.lastleaderlinepoint.y + landing.y * length, &wx, &wy);
+        if (ml->has_dogleg == 0) out->resize(out->size() - 3);
+        out->push_back(wx - st.drawing.worldDocumentOriginX);
+        out->push_back(wy - st.drawing.worldDocumentOriginY);
+        out->push_back(lnode.lastleaderlinepoint.z + landing.z * length);
+      }
     }
   };
 
@@ -353,6 +363,8 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
   an.insZ = txt.location.z;
   const double th = ml->ctx.text_height > 1e-9 ? ml->ctx.text_height : 0.18;
   an.text = AcadMtextToRichWire(FromT(dwg, txt.default_text), th);
+  an.mtextBaselineSpacing = (txt.line_spacing_factor >= 0.25 && txt.line_spacing_factor <= 4.0 ? txt.line_spacing_factor : 1.0) * (5.0 / 3.0);
+  an.mtextExactSpacing = txt.line_spacing_style == 2;
   an.ovHeight = an.ovFont = true;
   BITCODE_H textStyle = txt.style;
   if ((textStyle == nullptr || textStyle->absolute_ref == 0) && ml->mleaderstyle != nullptr &&

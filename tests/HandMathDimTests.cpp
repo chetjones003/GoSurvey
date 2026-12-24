@@ -39,7 +39,7 @@ TEST_CASE("Dimension text matches hand math under every style setting", "[handma
     if (got != want && ++wrong <= 8) first += "\n  row " + std::to_string(row) + " " + what + ": " + got + ", by hand " + want;
   };
   int row = 0;
-  const auto dim = [&](long long mils, double scale, int places, bool feet, const char* step, const char* other, int otherPlaces,
+  const auto dim = [&](long long mils, double scale, int places, DimUnitFormat format, const char* step, const char* other, int otherPlaces,
                        const char* otherStep, int tolerancePlaces, const char* up, const char* down, const std::string& main,
                        const std::string& alternate, const std::string& high, const std::string& low, const std::string& plus,
                        const std::string& minus) {
@@ -47,7 +47,7 @@ TEST_CASE("Dimension text matches hand math under every style setting", "[handma
     DimensionStyle style;
     style.unitScale = scale;
     style.unitPrecision = places;
-    style.unitFormat = feet ? DimUnitFormat::Architectural : DimUnitFormat::Decimal;
+    style.unitFormat = format;
     style.props["roundOff"] = step;
     expect(row, "length", Drawn(mils, style), main);
     style.props["altEnabled"] = "1";
@@ -66,7 +66,7 @@ TEST_CASE("Dimension text matches hand math under every style setting", "[handma
     style.props["tolMethod"] = "Symmetrical";
     expect(row, "tolerance", Drawn(mils, style), main + " \xC2\xB1" + plus);
   };
-#define DIM(...) dim(__VA_ARGS__);
+#define DIM(mils, scale, places, format, ...) dim(mils, scale, places, DimUnitFormat::format, __VA_ARGS__);
 #include "HandMathDims.inc"
 #undef DIM
   INFO(wrong << " of " << checked << " wrong" << first);

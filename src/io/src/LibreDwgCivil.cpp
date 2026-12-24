@@ -1428,7 +1428,8 @@ std::optional<LabelStyleRecord> DecodeLabelStyle(const unsigned char* bytes, std
     uint32_t first = 0, tail = 0, header = 0, overrideValue = 0, value = 0;
     if (!ReadBits(bytes, stringStart, p, 32, &first) || first != suffix32 ||
         !ReadBits(bytes, stringStart, p + 32, 7, &tail) || tail != 8) continue;
-    if (!ReadBits(bytes, stringStart, p - 9, 8, &header) || header != 0x5a ||
+    // The bit before this seven-bit header belongs to the previous property, so it can be either value.
+    if (!ReadBits(bytes, stringStart, p - 8, 7, &header) || header != 0x5a ||
         !ReadBits(bytes, stringStart, p - 40, 1, &overrideValue) ||
         !ReadBits(bytes, stringStart, p - 1, 1, &value) || visible.has_value()) return std::nullopt;
     visible = overrideValue == 0 || value != 0;
@@ -1448,6 +1449,19 @@ std::optional<double> DecodeLabelTextHeight(const unsigned char* bytes, std::siz
     height = value;
   }
   return height;
+}
+
+std::optional<uint32_t> DecodeLabelTextColor(const unsigned char* bytes, std::size_t bitCount,
+                                             std::size_t stringStart) {
+  if (bytes == nullptr || stringStart > bitCount) return std::nullopt;
+  // The text color is the first of the component's raw little-endian colors. Checked against Civil 3D
+  // 2026's own answer for all 641 text components of a production drawing.
+  for (std::size_t p = 0; p + 32 <= stringStart; ++p) {
+    uint32_t packed = 0;
+    if (!ReadLittleU32(bytes, stringStart, p, &packed)) return std::nullopt;
+    if (packed == 0xc0000000u || packed == 0xc1000000u || (packed & 0xffffff00u) == 0xc3000000u) return packed;
+  }
+  return std::nullopt;
 }
 
 std::optional<std::u16string> DecodeLabelTextContent(const unsigned char* bytes, std::size_t bitCount,

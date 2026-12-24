@@ -408,7 +408,7 @@ TEST_CASE("Civil point-style collections import as drawing-owned named styles",
   const auto* basic = FindSurveyPointStyle(state.drawing.surveyPointStyles, "Basic");
   REQUIRE(basic != nullptr);
   CHECK(basic->markerVisible);
-  CHECK(basic->color == "#FFFFFF");
+  CHECK(basic->color == "White");  // index 7
   CHECK(basic->displayComponents[0].layer == "V-NODE");
   CHECK(basic->displayComponents[1].layer == "V-NODE-TEXT");
   CHECK(basic->customMarker == 2);
@@ -1390,6 +1390,7 @@ TEST_CASE("Civil point tables import editable rows from their drawing-owned grou
   std::vector<std::string> log;
   REQUIRE(ImportLibreCadFile(state, SamplePath("rapides-substation-civil3d-pointtables.dwg").c_str(), log, false));
   REQUIRE(state.drawing.cadTables.size() == 18);
+  CHECK(state.drawing.cadTableAttrs.front().lineweightMm < 0.f);  // Civil 3D draws a table's parts ByLayer
   REQUIRE(state.drawing.cadTableAttrs.size() == 18);
   const auto& first = state.drawing.cadTables.front();
   CHECK(first.styleName == "PNEZD format");
@@ -1659,4 +1660,82 @@ TEST_CASE("Native annotative multileader scale records contain their complete co
   }
   CHECK(count == 1);
   dwg_free(&drawing);
+}
+
+TEST_CASE("Civil point label styles keep their text color and read past the previous property's bit",
+          "[dwg][libredwg][civil3d][styles]") {
+  const std::string sample = SamplePath("rapides-substation-civil3d.dwg");
+  AppCommandState state;
+  std::vector<std::string> log;
+  REQUIRE(ImportLibreCadFile(state, sample.c_str(), log, false));
+  const auto color = [&](const char* name) {
+    for (const auto& style : state.drawing.surveyPointLabelStyles)
+      if (style.name == name) return style.color;
+    return std::string("missing");
+  };
+  // As Civil 3D 2026 reports them.
+  CHECK(color("Point Number Only") == "#FFFF00");
+  CHECK(color("Elevation Only") == "#FF0000");
+  CHECK(color("Description Only") == "#00FF00");
+  CHECK(color("Northing and Easting") == "ByLayer");
+
+  // A style whose previous property is set has a one just before the visibility header. Reading that
+  // bit as part of the header lost the style, and its points fell back to their group's label.
+  Dwg_Data drawing{};
+  REQUIRE(dwg_read_file(sample.c_str(), &drawing) < DWG_ERR_CRITICAL);
+  const Dwg_Object* object = dwg_resolve_handle_silent(&drawing, 0x1909);
+  REQUIRE(object != nullptr);
+  const std::size_t bits = object->num_unknown_bits;
+  const std::size_t strings = object->bitsize - object->common_size - object->bitsize_pos - 17 - object->stringstream_size;
+  std::vector<unsigned char> bytes(object->unknown_bits, object->unknown_bits + (bits + 7) / 8);
+  const auto bit = [&](std::size_t at) { return (bytes[at / 8] >> (7 - at % 8)) & 1; };
+  const std::string header = "1011010";
+  const std::string suffix = "100100000000000101100100000000000001000";
+  std::size_t found = 0;
+  for (std::size_t at = 9; at + suffix.size() <= strings && found == 0; ++at) {
+    bool same = true;
+    for (std::size_t i = 0; same && i < suffix.size(); ++i) same = bit(at + i) == suffix[i] - '0';
+    for (std::size_t i = 0; same && i < header.size(); ++i) same = bit(at - 8 + i) == header[i] - '0';
+    if (same) found = at;
+  }
+  REQUIRE(found != 0);
+  for (int flip = 0; flip < 2; ++flip) {
+    const auto decoded = libredwgcivil::DecodeLabelStyle(bytes.data(), bits, strings, object->stringstream_size);
+    REQUIRE(decoded.has_value());
+    CHECK(decoded->name == u"Point Number Only");
+    CHECK(decoded->visible);
+    bytes[(found - 9) / 8] ^= static_cast<unsigned char>(0x80 >> ((found - 9) % 8));
+  }
+  CHECK_FALSE(libredwgcivil::DecodeLabelTextColor(nullptr, 64, 64).has_value());
+  dwg_free(&drawing);
+}
+
+TEST_CASE("A ByBlock Civil point label takes its point's color, not its label layer's", "[dwg][civil3d][styles]") {
+  AppCommandState state;
+  CadLayerRow pointLayer, labelLayer;
+  pointLayer.name = "PILE";
+  pointLayer.color = "ACI:6";
+  labelLayer.name = "LABEL";
+  labelLayer.color = "ACI:11";
+  state.drawing.drawingLayerTable = {pointLayer, labelLayer};
+  SurveyPointLabelStyleDefinition style;
+  style.name = "Point Number Only";
+  style.layer = "LABEL";
+  style.color = "ByBlock";
+  style.civilTextContents = {"<[16797697(2593)]>"};
+  state.drawing.surveyPointLabelStyles = {style};
+  SurveyPoint point;
+  point.id = 5000;
+  point.layer = "PILE";
+  point.labelStyle = SurveyPointLabelStyle::NumberOnly;
+  point.labelStyleName = style.name;
+  state.drawing.surveyPoints = {point};
+  EnsureSurveyPointLabelMtext(state, 0, nullptr);
+  REQUIRE(state.drawing.cadAnnotations.size() == 1);
+  CHECK(state.drawing.cadAnnotations[0].text == "5000");
+  CHECK(state.drawing.cadAnnotationAttrs[0].layer == "LABEL");
+  CHECK(state.drawing.cadAnnotationAttrs[0].color == "ACI:6");
+  state.drawing.surveyPoints[0].color = "ACI:3";
+  EnsureSurveyPointLabelMtext(state, 0, nullptr);
+  CHECK(state.drawing.cadAnnotationAttrs[0].color == "ACI:3");
 }

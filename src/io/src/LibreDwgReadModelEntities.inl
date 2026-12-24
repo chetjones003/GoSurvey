@@ -40,6 +40,11 @@ static std::string DwgModernTableCellText(const Dwg_Data* dwg, const Dwg_TABLE_v
   return {};
 }
 
+/// AutoCAD's flag for a table cell that has its own text height.
+constexpr BITCODE_BL kDwgCellTextHeightOverride = 0x80;
+/// And for one that has its own alignment.
+constexpr BITCODE_BL kDwgCellAlignmentOverride = 0x10;
+
 static bool DwgTableHasUnmodeledContents(const Dwg_Entity_TABLE& table) {
   if (table.num_break_rows == 0 || table.tdata.rows == nullptr || table.tdata.cols == nullptr)
     return false;  // The caller reports the undecoded table itself.
@@ -62,12 +67,19 @@ static bool DwgTableHasUnmodeledContents(const Dwg_Entity_TABLE& table) {
       return true;
     for (BITCODE_BL c = 0; row.cells != nullptr && c < row.num_cells; ++c) {
       const auto& cell = row.cells[c];
-      if (cell.cellstyle.data_flags != 0 || cell.has_linked_data != 0 || cell.num_customdata_items != 0 ||
+      const auto& own = cell.cellstyle;
+      const bool alignmentOnly = ((own.property_override_flags | own.content_format.property_override_flags) &
+                                  ~kDwgCellAlignmentOverride) == 0 &&
+                                 own.margin_override_flags == 0 && own.num_borders == 0 && own.merge_flags == 0;
+      if ((own.data_flags != 0 && !alignmentOnly) || cell.has_linked_data != 0 || cell.num_customdata_items != 0 ||
           cell.num_cell_contents > 1)
         return true;
       if (cell.num_cell_contents == 1 && cell.cell_contents != nullptr) {
         const auto& content = cell.cell_contents[0];
-        if (content.type != 1 || content.value.data_type != 4 || content.has_content_format_overrides != 0)
+        if (content.type != 1 || content.value.data_type != 4 ||
+            (content.has_content_format_overrides != 0 &&
+             (content.content_format.property_override_flags &
+              ~(kDwgCellTextHeightOverride | kDwgCellAlignmentOverride)) != 0))
           return true;
       }
     }
@@ -107,18 +119,26 @@ static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& nativ
         const auto& content = cell.cell_contents[n];
         if (content.type != 1)
           continue;
-        if (!textFormat && content.content_format.text_height > 0.0)
+        if (!textFormat && content.has_content_format_overrides != 0)
           textFormat = &content.content_format;
         if (!text.empty())
           text += '\n';
         text += DwgModernTableCellText(dwg, content.value);
       }
       table.cells.push_back(std::move(text));
-      const double textHeight = textFormat ? textFormat->text_height
+      const double textHeight = textFormat && textFormat->text_height > 0.0 ? textFormat->text_height
           : cell.cellstyle.content_format.text_height > 0.0 ? cell.cellstyle.content_format.text_height
           : row.cellstyle.content_format.text_height;
       table.cellTextHeightsInches.push_back(std::isfinite(textHeight) && textHeight > 0.0
           ? textHeight / std::max<double>(modelUnitsPerPlottedInch, 1.e-6) : 0.0);
+      // The alignment set on this cell alone, over its row's style.
+      BITCODE_BL alignment = 0;
+      if (((cell.cellstyle.property_override_flags | cell.cellstyle.content_format.property_override_flags) &
+           kDwgCellAlignmentOverride) != 0)
+        alignment = cell.cellstyle.content_format.cell_alignment;
+      if (textFormat && (textFormat->property_override_flags & kDwgCellAlignmentOverride) != 0)
+        alignment = textFormat->cell_alignment;
+      table.cellAlignments.push_back(alignment >= 1 && alignment <= 9 ? static_cast<int>(alignment) : 0);
     }
   }
   if (native.fdata.num_merged_cells == 1 && native.fdata.merged_cells != nullptr) {
@@ -614,6 +634,24 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
                                   depth == 0 && scaleContext.modelSpace))
       ExplodeDimensionBlock(st, dwg, common, depth, skipHist, degenerateExtrusions, scaleContext);
     return;
+  }
+  // A 2-line angular dimension measures the same angle as a 3-point one. In plan only: its points are world points.
+  if (ty == DWG_TYPE_DIMENSION_ANG2LN && ent->tio.DIMENSION_ANG2LN != nullptr) {
+    const Dwg_Entity_DIMENSION_ANG2LN& dim = *ent->tio.DIMENSION_ANG2LN;
+    BITCODE_3BD vertex{}, ext1{}, ext2{};
+    if (IsFlatNormal(dim.extrusion.x, dim.extrusion.y, dim.extrusion.z) &&
+        TwoLineAngularAsThreePoint(dim, &vertex, &ext1, &ext2) &&
+        ImportSupportedDimension(st, dwg, xf, DWG_TYPE_DIMENSION_ANG3PT, ent->tio.DIMENSION_common, &ext1, &ext2, &vertex,
+                                 0.0, at, ent, depth == 0 && scaleContext.modelSpace)) {
+      CadAnnotation& a = st.drawing.cadAnnotations.back();
+      const bool level = StyleProperty(CadDimensionStyleForAnnotation(st, a).props, "textAlignment") == "Horizontal";
+      if (dim.text_rotation == 0.0 && !level) {  // along its arc, upright in the UCS it was drawn in
+        const double ucsX = std::isfinite(dim.horiz_dir) && xf.isIdentity() ? -dim.horiz_dir : 0.0;
+        a.rotationRad = ucsX + CadDimReadableTextRotation(
+                                   std::atan2(a.insX - a.dimAngVertexX, a.dimAngVertexY - a.insY) - ucsX);
+      }
+      return;
+    }
   }
   if ((ty == DWG_TYPE_DIMENSION_RADIUS || ty == DWG_TYPE_DIMENSION_DIAMETER ||
        ty == DWG_TYPE_DIMENSION_ORDINATE || ty == DWG_TYPE_DIMENSION_ANG2LN) &&
