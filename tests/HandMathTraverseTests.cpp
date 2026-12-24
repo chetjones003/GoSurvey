@@ -10,6 +10,7 @@
 #include <GoSurvey/IO/TraverseIoPublic.hpp>
 #include <GoSurvey/Survey/TraverseCalcPublic.hpp>
 #include <GoSurvey/Survey/TraverseLeastSquares.hpp>
+#include <GoSurvey/Survey/TraverseReport.hpp>
 
 #include <cmath>
 #include <cstdio>
@@ -439,6 +440,57 @@ TEST_CASE("Hand math: a real Leica job matches the instrument's own coordinates"
     t(td.legs[i].computedElevation, leica[i][2], F("point %d elevation", i + 1));
   }
   REPORT(t, 9);
+}
+
+// By hand: 100 up 1.00 with a level (0.01 ft) and up 2.05 without one (0.02 ft) should reach 103, so 0.05 is
+// shared 0.01^2 : 0.02^2 = 1 : 4, and the middle is 101 - 0.01 = 100.99. Trusted alike it would be 100.975.
+TEST_CASE("Hand math: a level run keeps its own trust through the text and the file", "[handmath][traverse][io]") {
+  const std::string dat = ".UNITS FEET\n.3D\nC 1 0 0 100 ! ! !\nC 2 0 100 101 ! ! *\nC 3 0 200 103 ! ! !\n.DELTA ON\n# the bench run\nL 1-2 1.00 'rod A\nV 2-3 2.05\n";
+  const std::string text = "CTRL 1 0 0 100 ! ! !\nCTRL 2 100 0 101 ! ! *\nCTRL 3 200 0 103 ! ! !\nLEVEL 1 2 1.00\nEDIF 2 3 2.05\n";
+  LsaWeights w;
+  std::string err;
+  const auto middle = [&](const TraverseData& td) {
+    const LsaResult r = ComputeTraverseLeastSquares(td, w);
+    INFO(r.message);
+    CHECK(r.ok);
+    for (std::size_t i = 0; i < r.stationIds.size() && i < r.adjElevation.size(); ++i)
+      if (r.stationIds[i] == 2) return r.adjElevation[i];
+    return 0.0;
+  };
+  TraverseData typed, imported, retyped, reopened;
+  REQUIRE(travcmd::Parse(text, typed, w, err));
+  CHECK(std::fabs(middle(typed) - 100.99) < 1e-9);
+  const bool read = StarNetImport(WriteFile("level.dat", dat).c_str(), imported, err);
+  INFO(err);
+  REQUIRE(read);
+  CHECK(std::fabs(middle(imported) - 100.99) < 1e-9);
+  REQUIRE(travcmd::Parse(travcmd::Serialize(imported, w), retyped, w, err));
+  CHECK(std::fabs(middle(retyped) - 100.99) < 1e-9);
+  const std::string path = WriteFile("level.gstrav", "");
+  REQUIRE(traverseio::Save(path, imported, w, err));
+  REQUIRE(traverseio::Load(path, reopened, w, err));
+  CHECK(std::fabs(middle(reopened) - 100.99) < 1e-9);
+  CHECK(travcmd::Serialize(imported, w).find("rod A") != std::string::npos);
+  CHECK(travcmd::Serialize(imported, w).find("the bench run") != std::string::npos);
+  CHECK(travcmd::Serialize(reopened, w) == travcmd::Serialize(imported, w));  // in the same order, with every note
+  const std::string metric = traverserpt::BuildReportText(typed, w, ComputeTraverseLeastSquares(typed, w), "", "m");
+  CHECK(metric.find(": 0.02 m") != std::string::npos);
+  CHECK(metric.find(" ft") == std::string::npos);
+}
+
+TEST_CASE("Reading the text leaves the settings it does not state", "[handmath][traverse][io]") {
+  LsaWeights w;
+  w.sigmaZenithSec = 3.3, w.sigmaAzimuthSec = 1.7, w.sigmaLevelFt = 0.0031, w.sigmaVertConstFt = 0.0123, w.sigmaVertPpm = 0.7;
+  w.centeringInstrumentFt = 0.0049, w.centeringTargetFt = 0.0082, w.centeringVerticalFt = 0.0017;
+  w.refractionCoefficient = 0.0714, w.convergenceLimit = 1e-7, w.maxIterations = 37, w.adjustmentIs3D = !w.adjustmentIs3D;
+  LsaWeights now = w;
+  TraverseData td;
+  std::string err;
+  REQUIRE(travcmd::Parse("STATION 1 0 0 0\n#ERRORS 0.333333333333 0.00656167979 1.23456\n", td, now, err));
+  CHECK((now.sigmaAngleSec == 0.333333333333 && now.sigmaDistConstFt == 0.00656167979 && now.sigmaDistPpm == 1.23456));
+  CHECK((now.sigmaZenithSec == 3.3 && now.sigmaAzimuthSec == 1.7 && now.sigmaLevelFt == 0.0031 && now.sigmaVertConstFt == 0.0123));
+  CHECK((now.sigmaVertPpm == 0.7 && now.centeringInstrumentFt == 0.0049 && now.centeringTargetFt == 0.0082 && now.centeringVerticalFt == 0.0017));
+  CHECK((now.refractionCoefficient == 0.0714 && now.convergenceLimit == 1e-7 && now.maxIterations == 37 && now.adjustmentIs3D == w.adjustmentIs3D));
 }
 
 TEST_CASE("Angles with a degree sign, and readings either side of zero", "[handmath][traverse]") {

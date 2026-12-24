@@ -1,3 +1,4 @@
+#include <GoSurvey/Qt/FullPrecisionSpinBox.hpp>
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorWindow.hpp"
 
@@ -255,7 +256,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   customScale->setObjectName("projectCustomScale");
   customScale->setRange(0.000001, 1.e9);
   customScale->setDecimals(6);
-  customScale->setValue(staged.plotScale);
+  FillBox(*customScale, staged.plotScale);
   const int scaleControlHeight = std::max(plotScale->sizeHint().height(), customScale->sizeHint().height());
   plotScale->setFixedHeight(scaleControlHeight);
   customScale->setFixedHeight(scaleControlHeight);
@@ -512,7 +513,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
     value.defaults.scaleInsertedObjects = scaleInserted->isChecked();
     value.defaults.setDrawingVariables = setVariables->isChecked();
     const double selectedScale = plotScale->currentData().toDouble();
-    value.plotScale = static_cast<float>(selectedScale > 0.0 ? selectedScale : customScale->value());
+    value.plotScale = static_cast<float>(selectedScale > 0.0 ? selectedScale : UneditedOr(staged.plotScale, *customScale));
     for (int i = 0; i < kObjectLayerKindCount; ++i) {
       auto& row = value.defaults.objectLayers[static_cast<size_t>(i)];
       row.layer = Utf8String(layerNames[static_cast<size_t>(i)]->currentText().trimmed());

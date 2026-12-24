@@ -212,31 +212,38 @@ bool Save(const std::string& path, const TraverseData& td, const LsaWeights& wei
     sj["easting"] = ComponentToJson(station.easting);
     sj["northing"] = ComponentToJson(station.northing);
     sj["elevation"] = ComponentToJson(station.elevation);
+    sj["code"] = station.code;
+    sj["sourceOrder"] = station.sourceOrder;
     stations.push_back(std::move(sj));
   }
   j["networkStations"] = std::move(stations);
   json angles = json::array();
   for (const NetworkAngleObs& angle : td.networkAngles)
     angles.push_back(json{{"at", angle.atId}, {"from", angle.fromId}, {"to", angle.toId},
-                          {"deg", angle.angleDeg}, {"std", angle.stdErrorSec}});
+                          {"deg", angle.angleDeg}, {"std", angle.stdErrorSec},
+                          {"code", angle.code}, {"sourceOrder", angle.sourceOrder}});
   j["networkAngles"] = std::move(angles);
   json dists = json::array();
   for (const NetworkDistObs& dist : td.networkDists)
-    dists.push_back(json{{"from", dist.fromId}, {"to", dist.toId}, {"dist", dist.distance}, {"std", dist.stdError}});
+    dists.push_back(json{{"from", dist.fromId}, {"to", dist.toId}, {"dist", dist.distance}, {"std", dist.stdError},
+                         {"code", dist.code}, {"sourceOrder", dist.sourceOrder}});
   j["networkDists"] = std::move(dists);
   json azimuths = json::array();
   for (const NetworkAzimuthObs& azimuth : td.networkAzimuths)
     azimuths.push_back(json{{"from", azimuth.fromId}, {"to", azimuth.toId}, {"deg", azimuth.azimuthDeg},
-                            {"std", azimuth.stdErrorSec}});
+                            {"std", azimuth.stdErrorSec},
+                            {"code", azimuth.code}, {"sourceOrder", azimuth.sourceOrder}});
   j["networkAzimuths"] = std::move(azimuths);
   json diffs = json::array();
   for (const NetworkElevDiffObs& diff : td.networkElevDiffs)
-    diffs.push_back(json{{"from", diff.fromId}, {"to", diff.toId}, {"dz", diff.deltaZ}, {"std", diff.stdError}});
+    diffs.push_back(json{{"from", diff.fromId}, {"to", diff.toId}, {"dz", diff.deltaZ}, {"std", diff.stdError},
+                         {"level", diff.isLevelRun}, {"code", diff.code}, {"sourceOrder", diff.sourceOrder}});
   j["networkElevDiffs"] = std::move(diffs);
   json zeniths = json::array();
   for (const NetworkZenithObs& zenith : td.networkZeniths)
     zeniths.push_back(json{{"from", zenith.fromId}, {"to", zenith.toId}, {"deg", zenith.zenithDeg},
-                           {"std", zenith.stdErrorSec}});
+                           {"std", zenith.stdErrorSec},
+                           {"code", zenith.code}, {"sourceOrder", zenith.sourceOrder}});
   j["networkZeniths"] = std::move(zeniths);
   json directions = json::array();
   for (const NetworkDirectionObs& direction : td.networkDirections)
@@ -244,6 +251,10 @@ bool Save(const std::string& path, const TraverseData& td, const LsaWeights& wei
                               {"deg", direction.directionDeg}, {"std", direction.stdErrorSec},
                               {"code", direction.code}, {"sourceOrder", direction.sourceOrder}});
   j["networkDirections"] = std::move(directions);
+  json comments = json::array();
+  for (const TraverseData::SourceComment& comment : td.sourceComments)
+    comments.push_back(json{{"before", comment.beforeOrder}, {"text", comment.text}, {"blank", comment.blankLine}});
+  j["sourceComments"] = std::move(comments);
 
   json w;
   w["sigmaAngleSec"] = weights.sigmaAngleSec;
@@ -271,7 +282,7 @@ bool Save(const std::string& path, const TraverseData& td, const LsaWeights& wei
     err = "Could not open \"" + path + "\" for writing.";
     return false;
   }
-  f << j.dump(2);
+  f << j.dump(2, ' ', false, json::error_handler_t::replace);  // a field file's notes need not be UTF-8
   if (!f) {
     err = "Could not write \"" + path + "\".";
     return false;
@@ -365,6 +376,8 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       if (sj.contains("easting")) station.easting = ComponentFromJson(sj["easting"]);
       if (sj.contains("northing")) station.northing = ComponentFromJson(sj["northing"]);
       if (sj.contains("elevation")) station.elevation = ComponentFromJson(sj["elevation"]);
+      station.code = sj.value("code", std::string());
+      station.sourceOrder = sj.value("sourceOrder", 0);
       out.networkStations.push_back(station);
     }
   }
@@ -376,6 +389,8 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       angle.toId = aj.value("to", 0);
       angle.angleDeg = aj.value("deg", 0.0);
       angle.stdErrorSec = aj.value("std", 0.0);
+      angle.code = aj.value("code", std::string());
+      angle.sourceOrder = aj.value("sourceOrder", 0);
       out.networkAngles.push_back(angle);
     }
   }
@@ -386,6 +401,8 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       dist.toId = dj.value("to", 0);
       dist.distance = dj.value("dist", 0.0);
       dist.stdError = dj.value("std", 0.0);
+      dist.code = dj.value("code", std::string());
+      dist.sourceOrder = dj.value("sourceOrder", 0);
       out.networkDists.push_back(dist);
     }
   }
@@ -396,6 +413,8 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       azimuth.toId = aj.value("to", 0);
       azimuth.azimuthDeg = aj.value("deg", 0.0);
       azimuth.stdErrorSec = aj.value("std", 0.0);
+      azimuth.code = aj.value("code", std::string());
+      azimuth.sourceOrder = aj.value("sourceOrder", 0);
       out.networkAzimuths.push_back(azimuth);
     }
   }
@@ -406,6 +425,9 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       diff.toId = dj.value("to", 0);
       diff.deltaZ = dj.value("dz", 0.0);
       diff.stdError = dj.value("std", 0.0);
+      diff.isLevelRun = dj.value("level", false);
+      diff.code = dj.value("code", std::string());
+      diff.sourceOrder = dj.value("sourceOrder", 0);
       out.networkElevDiffs.push_back(diff);
     }
   }
@@ -416,6 +438,8 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       zenith.toId = zj.value("to", 0);
       zenith.zenithDeg = zj.value("deg", 90.0);
       zenith.stdErrorSec = zj.value("std", 0.0);
+      zenith.code = zj.value("code", std::string());
+      zenith.sourceOrder = zj.value("sourceOrder", 0);
       out.networkZeniths.push_back(zenith);
     }
   }
@@ -432,6 +456,9 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       out.networkDirections.push_back(std::move(direction));
     }
   }
+  if (j.contains("sourceComments") && j["sourceComments"].is_array())
+    for (const json& cj : j["sourceComments"])
+      out.sourceComments.push_back({cj.value("before", 0), cj.value("text", std::string()), cj.value("blank", false)});
 
   LsaWeights w;
   if (j.contains("weights") && j["weights"].is_object()) {

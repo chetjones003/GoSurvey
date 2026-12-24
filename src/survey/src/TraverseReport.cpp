@@ -65,18 +65,19 @@ std::string BuildReportText(const TraverseData& td, const LsaWeights& w, const L
     out << Field("Coefficient of Refraction", w.refractionCoefficient);
     out << "\n";
 
+    const std::string length = " " + (unit.empty() ? std::string("ft") : unit);
     out << "Instrument Standard Error Settings\n" << Line('-', 40) << "\n";
-    out << Field("Distances (Constant)", w.sigmaDistConstFt, " ft");
+    out << Field("Distances (Constant)", w.sigmaDistConstFt, length.c_str());
     out << Field("Distances (PPM)", w.sigmaDistPpm);
     out << Field("Angles", w.sigmaAngleSec, " sec");
     out << Field("Azimuths & Bearings", w.sigmaAzimuthSec, " sec");
     out << Field("Zeniths", w.sigmaZenithSec, " sec");
-    out << Field("Elevation Differences (Constant)", w.sigmaVertConstFt, " ft");
+    out << Field("Elevation Differences (Constant)", w.sigmaVertConstFt, length.c_str());
     out << Field("Elevation Differences (PPM)", w.sigmaVertPpm);
-    out << Field("Differential Levels", w.sigmaLevelFt, " ft");
-    out << Field("Centering Error Instrument", w.centeringInstrumentFt, " ft");
-    out << Field("Centering Error Target", w.centeringTargetFt, " ft");
-    out << Field("Centering Error Vertical", w.centeringVerticalFt, " ft");
+    out << Field("Differential Levels", w.sigmaLevelFt, length.c_str());
+    out << Field("Centering Error Instrument", w.centeringInstrumentFt, length.c_str());
+    out << Field("Centering Error Target", w.centeringTargetFt, length.c_str());
+    out << Field("Centering Error Vertical", w.centeringVerticalFt, length.c_str());
     out << "\n";
 
     out << Line('=', 70) << "\n";

@@ -5,6 +5,7 @@
 #include "ProjectFiles.hpp"
 #include "QtTheme.hpp"
 #include "GoSurvey/Survey/TraverseReport.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/Units.hpp>
 #include <QAction>
@@ -56,11 +57,48 @@
 #include <limits>
 
 namespace {
+/// The weights the Settings boxes hold, in the boxes' order.
+constexpr double LsaWeights::* kWeightMembers[] = {
+    &LsaWeights::sigmaDistConstFt, &LsaWeights::sigmaDistPpm, &LsaWeights::sigmaAngleSec,
+    &LsaWeights::sigmaAzimuthSec, &LsaWeights::sigmaZenithSec, &LsaWeights::sigmaVertConstFt,
+    &LsaWeights::sigmaVertPpm, &LsaWeights::sigmaLevelFt, &LsaWeights::centeringInstrumentFt,
+    &LsaWeights::centeringTargetFt, &LsaWeights::centeringVerticalFt};
+
+/// Gives \p now, read from the text, the parts of \p was the text has no words for.
+void KeepWhatTheTextOmits(TraverseData& now, const TraverseData& was) {
+  now.importedFiles = was.importedFiles;
+  now.applyCurvRefCorr = was.applyCurvRefCorr;
+  now.refractionCoeff = was.refractionCoeff;
+  now.metersPerUnit = was.metersPerUnit;
+  now.importedFromMetric = was.importedFromMetric;
+  now.useFace1Face2 = was.useFace1Face2;
+  now.gpsVectors = was.gpsVectors;
+  now.gpsOriginLatDeg = was.gpsOriginLatDeg;
+  now.gpsOriginLonDeg = was.gpsOriginLonDeg;
+  now.hasGpsOrigin = was.hasGpsOrigin;
+  // A leg keeps its raw readings while the measurements worked out from them stand as they were.
+  for (TraverseLeg& leg : now.legs) {
+    const auto old = std::find_if(was.legs.begin(), was.legs.end(), [&leg](const TraverseLeg& other) {
+      return other.stationId == leg.stationId && other.hasHorizAngle == leg.hasHorizAngle && other.horizAngleDeg == leg.horizAngleDeg &&
+             other.hasHorizDist == leg.hasHorizDist && other.horizDist == leg.horizDist && other.hasSlopeDist == leg.hasSlopeDist &&
+             other.slopeDist == leg.slopeDist && other.hasVertAngle == leg.hasVertAngle && other.vertAngleDeg == leg.vertAngleDeg;
+    });
+    if (old == was.legs.end()) continue;
+    leg.rawSets = old->rawSets;
+    leg.hasBacksightCircle = old->hasBacksightCircle, leg.backsightCircleDeg = old->backsightCircleDeg;
+    leg.hasFace1 = old->hasFace1, leg.face1HorizDeg = old->face1HorizDeg, leg.face1VertDeg = old->face1VertDeg;
+    leg.hasFace2 = old->hasFace2, leg.face2HorizDeg = old->face2HorizDeg, leg.face2VertDeg = old->face2VertDeg;
+    leg.face1HorizBuf = old->face1HorizBuf, leg.face1VertBuf = old->face1VertBuf;
+    leg.face2HorizBuf = old->face2HorizBuf, leg.face2VertBuf = old->face2VertBuf;
+  }
+}
+
 class ConciseDoubleSpinBox : public QDoubleSpinBox {
  public:
   using QDoubleSpinBox::QDoubleSpinBox;
  protected:
-  QString textFromValue(double value) const override { return locale().toString(value, 'g', 6); }
+  // Every digit the value has: the box reads its own text back when Enter is pressed (issue #1908).
+  QString textFromValue(double value) const override { return locale().toString(value, 'f', QLocale::FloatingPointShortest); }
 };
 
 class ConvergenceSpinBox final : public ConciseDoubleSpinBox {
@@ -68,7 +106,7 @@ class ConvergenceSpinBox final : public ConciseDoubleSpinBox {
   using ConciseDoubleSpinBox::ConciseDoubleSpinBox;
  protected:
   QString textFromValue(double value) const override {
-    if (value > 0.0 && value < 1.e-6) return locale().toString(value, 'g', 3);
+    if (value > 0.0 && value < 1.e-6) return locale().toString(value, 'g', QLocale::FloatingPointShortest);
     return ConciseDoubleSpinBox::textFromValue(value);
   }
 };
@@ -151,7 +189,7 @@ double MetersPerTraverseUnit(const AppCommandState& state) {
 QString AddDirectiveSuggestion(const QString& error) {
   static const QStringList commands = {"IMPORT", "STATION", "BEARING", "ENDPOINT", "LOOP", "SCALE", "ERRORS",
       "STN", "HANG", "HDIST", "SDIST", "VANG", "DESC", "HEIGHTS", "PRISM", "POLE", "TSERR", "CTRL",
-      "ANGLE", "DIST", "AZIMUTH", "EDIF", "ZENITH", "DIR"};
+      "ANGLE", "DIST", "AZIMUTH", "EDIF", "LEVEL", "ZENITH", "DIR"};
   static const QRegularExpression unknown(R"(unknown directive\s+[\"']([^\"']+)[\"'])",
                                            QRegularExpression::CaseInsensitiveOption);
   const auto match = unknown.match(error);
@@ -609,7 +647,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   projectForm->addRow(convergenceLabel, convergence);
   auto* refraction = new ConciseDoubleSpinBox(projectOptions);
   refraction->setObjectName("issue915RefractionCoefficient");
-  refraction->setDecimals(6); refraction->setRange(0.0, 1.0);
+  refraction->setDecimals(12); refraction->setRange(0.0, 1.0);
   refraction->setFixedHeight(22);
   refraction->setToolTip("Least-squares observation weighting. This is separate from the traverse curvature correction k above.");
   auto* refractionLabel = new QLabel("LSA refraction coefficient", projectOptions);
@@ -622,24 +660,24 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   instrumentForm->setVerticalSpacing(2);
   instrumentForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   instrumentForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-  struct SettingsField { const char* name; const char* label; double LsaWeights::* member; double minimum; double maximum; int decimals; bool linear; };
+  struct SettingsField { const char* name; const char* label; double LsaWeights::* member; double minimum; double maximum; bool linear; };
   const SettingsField settingsFields[] = {
-      {"issue915DistanceConstant", "Distance constant", &LsaWeights::sigmaDistConstFt, 0.000001, 1000, 6, true},
-      {"issue915DistancePpm", "Distance ppm", &LsaWeights::sigmaDistPpm, 0, 100000, 4, false},
-      {"issue915AngleSigma", "Angle (arc-sec)", &LsaWeights::sigmaAngleSec, 0.000001, 3600, 4, false},
-      {"issue915AzimuthSigma", "Azimuth / bearing (arc-sec)", &LsaWeights::sigmaAzimuthSec, 0.000001, 3600, 4, false},
-      {"issue915ZenithSigma", "Zenith (arc-sec)", &LsaWeights::sigmaZenithSec, 0.000001, 3600, 4, false},
-      {"issue915ElevationConstant", "Elevation constant", &LsaWeights::sigmaVertConstFt, 0.000001, 1000, 6, true},
-      {"issue915ElevationPpm", "Elevation ppm", &LsaWeights::sigmaVertPpm, 0, 100000, 4, false},
-      {"issue915LevelSigma", "Differential level run", &LsaWeights::sigmaLevelFt, 0.000001, 1000, 6, true},
-      {"issue915InstrumentCentering", "Instrument centering", &LsaWeights::centeringInstrumentFt, 0, 1000, 6, true},
-      {"issue915TargetCentering", "Target centering", &LsaWeights::centeringTargetFt, 0, 1000, 6, true},
-      {"issue915VerticalCentering", "Vertical centering", &LsaWeights::centeringVerticalFt, 0, 1000, 6, true},
+      {"issue915DistanceConstant", "Distance constant", &LsaWeights::sigmaDistConstFt, 0.000001, 1000, true},
+      {"issue915DistancePpm", "Distance ppm", &LsaWeights::sigmaDistPpm, 0, 100000, false},
+      {"issue915AngleSigma", "Angle (arc-sec)", &LsaWeights::sigmaAngleSec, 0.000001, 3600, false},
+      {"issue915AzimuthSigma", "Azimuth / bearing (arc-sec)", &LsaWeights::sigmaAzimuthSec, 0.000001, 3600, false},
+      {"issue915ZenithSigma", "Zenith (arc-sec)", &LsaWeights::sigmaZenithSec, 0.000001, 3600, false},
+      {"issue915ElevationConstant", "Elevation constant", &LsaWeights::sigmaVertConstFt, 0.000001, 1000, true},
+      {"issue915ElevationPpm", "Elevation ppm", &LsaWeights::sigmaVertPpm, 0, 100000, false},
+      {"issue915LevelSigma", "Differential level run", &LsaWeights::sigmaLevelFt, 0.000001, 1000, true},
+      {"issue915InstrumentCentering", "Instrument centering", &LsaWeights::centeringInstrumentFt, 0, 1000, true},
+      {"issue915TargetCentering", "Target centering", &LsaWeights::centeringTargetFt, 0, 1000, true},
+      {"issue915VerticalCentering", "Vertical centering", &LsaWeights::centeringVerticalFt, 0, 1000, true},
   };
   for (const auto& field : settingsFields) {
     auto* editor = new ConciseDoubleSpinBox(instrumentOptions);
     editor->setObjectName(field.name);
-    editor->setDecimals(field.decimals);
+    editor->setDecimals(12);
     editor->setRange(field.minimum, field.maximum);
     editor->setFixedHeight(22);
     QString label = QString::fromUtf8(field.label);
@@ -675,6 +713,9 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   for (auto* editor : m_SettingsWeightEditors)
     connect(editor, qOverload<double>(&QDoubleSpinBox::valueChanged), this, refreshDraftActions);
   ResetSettingsDraft();
+  // After the boxes' own note of an edit, which typing the number already shown also is.
+  for (auto* editor : instrumentOptions->findChildren<QLineEdit*>()) connect(editor, &QLineEdit::textEdited, this, refreshDraftActions);
+  for (auto* editor : projectOptions->findChildren<QLineEdit*>()) connect(editor, &QLineEdit::textEdited, this, refreshDraftActions);
   splitter->insertWidget(0, contextTabs);
   m_Editor->setMinimumWidth(280);
   m_Editor->setLineWrapMode(QPlainTextEdit::NoWrap);
@@ -736,6 +777,10 @@ void AdjustmentWindow::ValidateNow() {
   LsaWeights weights = m_Weights;
   std::string reason;
   if (ParseTraverseCommandText(m_Editor->toPlainText().toUtf8().toStdString(), data, weights, reason)) {
+    // With the same options as the adjustment, so the summary's misclosure is the report's.
+    KeepWhatTheTextOmits(data, m_Data);
+    if (const double metersPerUnit = MetersPerTraverseUnit(m_State); metersPerUnit > 0.0) data.metersPerUnit = metersPerUnit;
+    if (data.applyScaleFactor) (void)ResolveTraverseScaleFactor(m_State, data.scaleFactorKind, &data.scaleFactor);
     ComputeTraverse(data);
     m_PreviewData = std::move(data);
     m_Editor->SetError(0, {});
@@ -831,10 +876,10 @@ void AdjustmentWindow::BuildOptionsBar(QWidget* parent) {
   row->addWidget(new QLabel("k", m_OptionsBar));
   m_RefractionK = new ConciseDoubleSpinBox(m_OptionsBar);
   m_RefractionK->setObjectName("adjustmentRefractionK");
-  m_RefractionK->setDecimals(3);
+  m_RefractionK->setDecimals(12);
   m_RefractionK->setRange(-1000.0, 1000.0);
   m_RefractionK->setSingleStep(0.01);
-  m_RefractionK->setValue(m_Data.refractionCoeff);
+  FillBox(*m_RefractionK, m_Data.refractionCoeff);
   m_RefractionK->setToolTip("Refraction coefficient k (typical range -2 to +2).\n0.14 = average atmospheric conditions (default).");
   row->addWidget(m_RefractionK);
   m_RefractionWarning = new QLabel("k outside the typical -2..+2 range", m_OptionsBar);
@@ -865,6 +910,7 @@ void AdjustmentWindow::BuildOptionsBar(QWidget* parent) {
     ApplyOptionsToData();
     InvalidateResult();
     RefreshOptionsBar();
+    ValidateNow();  // the summary's misclosure follows the options
   };
   connect(m_CurvRefr, &QCheckBox::toggled, this, curvChanged);
   connect(m_RefractionK, &QDoubleSpinBox::valueChanged, this, curvChanged);
@@ -919,7 +965,7 @@ void AdjustmentWindow::WriteScaleDirective() {
 
 void AdjustmentWindow::ApplyOptionsToData() {
   m_Data.applyCurvRefCorr = m_CurvRefr->isChecked();
-  m_Data.refractionCoeff = m_RefractionK->value();
+  m_Data.refractionCoeff = UneditedOr(m_Data.refractionCoeff, *m_RefractionK);
   if (const double metersPerUnit = MetersPerTraverseUnit(m_State); metersPerUnit > 0.0) m_Data.metersPerUnit = metersPerUnit;
 }
 
@@ -1025,7 +1071,7 @@ bool AdjustmentWindow::LoadFile(const QString& path, QString& reason) {
     return false;
   }
   TraverseData data;
-  LsaWeights weights = m_State.traverseLsaWeights;
+  LsaWeights weights;  // not the open job's: a file reads the same whatever was open before it
   std::string error;
   const QByteArray utf8 = path.toUtf8();
   bool ok = false;
@@ -1048,9 +1094,10 @@ bool AdjustmentWindow::LoadFile(const QString& path, QString& reason) {
   }
   data.unitKnown = true;
   m_Data = data; m_Weights = weights;
+  ResetSettingsDraft();  // or Apply would store the last job's settings in this one (issue #1908)
   m_SyncingOptions = true;
   m_CurvRefr->setChecked(data.applyCurvRefCorr);
-  m_RefractionK->setValue(data.refractionCoeff);
+  FillBox(*m_RefractionK, data.refractionCoeff);
   m_SyncingOptions = false;
   m_Editor->setPlainText(QString::fromUtf8(SerializeTraverseCommandText(data, weights).c_str()));
   m_SourceText = m_SavedText = m_Editor->toPlainText();
@@ -1249,15 +1296,16 @@ bool AdjustmentWindow::HasUnsavedChanges() const {
 
 bool AdjustmentWindow::ParseEditor(QString& error) {
   if (m_Editor->toPlainText() == m_SourceText) return true;
-  const auto importedFiles = m_Data.importedFiles;
   TraverseData data;
   LsaWeights weights = m_Weights;
   std::string reason;
   if (!ParseTraverseCommandText(m_Editor->toPlainText().toUtf8().toStdString(), data, weights, reason)) {
     error = AddDirectiveSuggestion(QString::fromUtf8(reason.c_str())); return false;
   }
-  data.importedFiles = importedFiles;
+  KeepWhatTheTextOmits(data, m_Data);
+  const LsaWeights was = m_Weights;
   m_Data = std::move(data); m_Weights = weights;
+  RefreshUneditedSettings(was);
   m_SourceText = m_Editor->toPlainText();
   return true;
 }
@@ -1423,37 +1471,44 @@ void AdjustmentWindow::ShowSettings() {
   if (m_WorkspaceTabs) m_WorkspaceTabs->setCurrentIndex(0);
 }
 
-void AdjustmentWindow::ResetSettingsDraft() {
-  constexpr double LsaWeights::* members[] = {
-      &LsaWeights::sigmaDistConstFt, &LsaWeights::sigmaDistPpm, &LsaWeights::sigmaAngleSec,
-      &LsaWeights::sigmaAzimuthSec, &LsaWeights::sigmaZenithSec, &LsaWeights::sigmaVertConstFt,
-      &LsaWeights::sigmaVertPpm, &LsaWeights::sigmaLevelFt, &LsaWeights::centeringInstrumentFt,
-      &LsaWeights::centeringTargetFt, &LsaWeights::centeringVerticalFt};
+/// The text changed the settings from \p was: the boxes follow, but for those with an edit not applied yet.
+void AdjustmentWindow::RefreshUneditedSettings(const LsaWeights& was) {
+  const auto follow = [](QDoubleSpinBox* box, double before, double now) {
+    if (box && UneditedOr(before, *box) == before) FillBox(*box, now);
+  };
   for (std::size_t i = 0; i < m_SettingsWeightEditors.size(); ++i)
-    m_SettingsWeightEditors[i]->setValue(m_Weights.*members[i]);
+    follow(m_SettingsWeightEditors[i], was.*kWeightMembers[i], m_Weights.*kWeightMembers[i]);
+  follow(findChild<QDoubleSpinBox*>("issue915ConvergenceLimit"), was.convergenceLimit, m_Weights.convergenceLimit);
+  follow(findChild<QDoubleSpinBox*>("issue915RefractionCoefficient"), was.refractionCoefficient, m_Weights.refractionCoefficient);
+  if (m_SettingsMaxIterations && m_SettingsMaxIterations->value() == was.maxIterations)
+    m_SettingsMaxIterations->setValue(m_Weights.maxIterations);
+  if (m_SettingsAdjustmentType && m_SettingsAdjustmentType->currentIndex() == (was.adjustmentIs3D ? 1 : 0))
+    m_SettingsAdjustmentType->setCurrentIndex(m_Weights.adjustmentIs3D ? 1 : 0);
+  UpdateSettingsDraftActions();
+}
+
+void AdjustmentWindow::ResetSettingsDraft() {
+  for (std::size_t i = 0; i < m_SettingsWeightEditors.size(); ++i)
+    FillBox(*m_SettingsWeightEditors[i], m_Weights.*kWeightMembers[i]);
   if (m_SettingsAdjustmentType) m_SettingsAdjustmentType->setCurrentIndex(m_Weights.adjustmentIs3D ? 1 : 0);
   if (m_SettingsMaxIterations) m_SettingsMaxIterations->setValue(m_Weights.maxIterations);
-  if (auto* editor = findChild<QDoubleSpinBox*>("issue915ConvergenceLimit")) editor->setValue(m_Weights.convergenceLimit);
-  if (auto* editor = findChild<QDoubleSpinBox*>("issue915RefractionCoefficient")) editor->setValue(m_Weights.refractionCoefficient);
+  if (auto* editor = findChild<QDoubleSpinBox*>("issue915ConvergenceLimit")) FillBox(*editor, m_Weights.convergenceLimit);
+  if (auto* editor = findChild<QDoubleSpinBox*>("issue915RefractionCoefficient")) FillBox(*editor, m_Weights.refractionCoefficient);
   if (m_SettingsStatus) { m_SettingsStatus->clear(); m_SettingsStatus->hide(); }
   UpdateSettingsDraftActions();
 }
 
 bool AdjustmentWindow::SettingsDraftIsDirty() const {
-  constexpr double LsaWeights::* members[] = {
-      &LsaWeights::sigmaDistConstFt, &LsaWeights::sigmaDistPpm, &LsaWeights::sigmaAngleSec,
-      &LsaWeights::sigmaAzimuthSec, &LsaWeights::sigmaZenithSec, &LsaWeights::sigmaVertConstFt,
-      &LsaWeights::sigmaVertPpm, &LsaWeights::sigmaLevelFt, &LsaWeights::centeringInstrumentFt,
-      &LsaWeights::centeringTargetFt, &LsaWeights::centeringVerticalFt};
   const auto* convergence = findChild<QDoubleSpinBox*>("issue915ConvergenceLimit");
   const auto* refraction = findChild<QDoubleSpinBox*>("issue915RefractionCoefficient");
   if (!m_SettingsAdjustmentType || !m_SettingsMaxIterations || !convergence || !refraction ||
       m_SettingsAdjustmentType->currentIndex() != (m_Weights.adjustmentIs3D ? 1 : 0) ||
       m_SettingsMaxIterations->value() != m_Weights.maxIterations ||
-      convergence->value() != m_Weights.convergenceLimit || refraction->value() != m_Weights.refractionCoefficient)
+      UneditedOr(m_Weights.convergenceLimit, *convergence) != m_Weights.convergenceLimit ||
+      UneditedOr(m_Weights.refractionCoefficient, *refraction) != m_Weights.refractionCoefficient)
     return true;
   for (std::size_t i = 0; i < m_SettingsWeightEditors.size(); ++i)
-    if (m_SettingsWeightEditors[i]->value() != m_Weights.*members[i]) return true;
+    if (UneditedOr(m_Weights.*kWeightMembers[i], *m_SettingsWeightEditors[i]) != m_Weights.*kWeightMembers[i]) return true;
   return false;
 }
 
@@ -1491,17 +1546,12 @@ void AdjustmentWindow::ApplySettingsDraft() {
     m_SettingsStatus->show();
     return;
   }
-  constexpr double LsaWeights::* members[] = {
-      &LsaWeights::sigmaDistConstFt, &LsaWeights::sigmaDistPpm, &LsaWeights::sigmaAngleSec,
-      &LsaWeights::sigmaAzimuthSec, &LsaWeights::sigmaZenithSec, &LsaWeights::sigmaVertConstFt,
-      &LsaWeights::sigmaVertPpm, &LsaWeights::sigmaLevelFt, &LsaWeights::centeringInstrumentFt,
-      &LsaWeights::centeringTargetFt, &LsaWeights::centeringVerticalFt};
   for (std::size_t i = 0; i < m_SettingsWeightEditors.size(); ++i)
-    m_Weights.*members[i] = m_SettingsWeightEditors[i]->value();
+    m_Weights.*kWeightMembers[i] = UneditedOr(m_Weights.*kWeightMembers[i], *m_SettingsWeightEditors[i]);
   m_Weights.adjustmentIs3D = m_SettingsAdjustmentType->currentIndex() == 1;
   m_Weights.maxIterations = m_SettingsMaxIterations->value();
-  m_Weights.convergenceLimit = findChild<QDoubleSpinBox*>("issue915ConvergenceLimit")->value();
-  m_Weights.refractionCoefficient = findChild<QDoubleSpinBox*>("issue915RefractionCoefficient")->value();
+  m_Weights.convergenceLimit = UneditedOr(m_Weights.convergenceLimit, *findChild<QDoubleSpinBox*>("issue915ConvergenceLimit"));
+  m_Weights.refractionCoefficient = UneditedOr(m_Weights.refractionCoefficient, *findChild<QDoubleSpinBox*>("issue915RefractionCoefficient"));
   m_State.traverseData = m_Data;
   m_State.traverseLsaWeights = m_Weights;
   m_Editor->setPlainText(QString::fromUtf8(SerializeTraverseCommandText(m_Data, m_Weights).c_str()));

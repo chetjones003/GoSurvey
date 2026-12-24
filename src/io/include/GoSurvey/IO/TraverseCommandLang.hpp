@@ -103,7 +103,7 @@
 // pole_error²). They have no effect outside the least-squares adjustment.
 //
 // Network directives (REQ-419) — any stations, not only the next course on one
-// route. A file that contains any of ANGLE, DIST, AZIMUTH, or EDIF is adjusted
+// route. A file that contains any of ANGLE, DIST, AZIMUTH, EDIF or LEVEL is adjusted
 // as a network. CTRL gives each station its approximate or known coordinates.
 // A component fix is `!` (held), `*` (free to move), or a positive standard
 // error in feet (the coordinate is itself a measurement).
@@ -122,6 +122,8 @@
 //       Azimuth, decimal degrees clockwise from north.
 //   EDIF <from> <to> <elev-diff> [stderr]
 //       Elevation difference, feet, from the first station up to the second.
+//   LEVEL <from> <to> <elev-diff> [stderr]
+//       The same, measured with a level: without a stderr it takes the level run's own default.
 //   ZENITH <from> <to> <deg> [stderr-sec]
 //       Zenith angle. 90 is level. 0 is straight up.
 //

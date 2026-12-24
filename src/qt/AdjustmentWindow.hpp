@@ -55,6 +55,7 @@ private:
   void ExportReportAs(const QString& extension);
   void ApplySettingsDraft();
   void ResetSettingsDraft();
+  void RefreshUneditedSettings(const LsaWeights& was);
   bool SettingsDraftIsDirty() const;
   void UpdateSettingsDraftActions();
   void ShowSettings();
