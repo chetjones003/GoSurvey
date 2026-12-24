@@ -444,14 +444,17 @@ std::vector<KindRow> BuildTable() {
       Applied(ExpectArcRot3d),
       Applied(ExpectArcScale),
       Duplicated(ExpectArcMirror),
-      // Document StretchArc moves start (16,12)->(21,15), keeps end (10,18), and refits centre/radius
-      // preserving sweepRad = +pi/2 via RecomputeArcFromEndpoints -> centre (14,11), r = hypot(7,4).
+      // Document StretchArc moves start (16,12)->(21,15), keeps end (10,18), and keeps the height over the
+      // chord, h = 6 - 6 cos 45. The new chord is (-11, 3) long c = sqrt(130), so r = (c^2/4 + h^2) / 2h, the sweep is
+      // 4 atan(2h/c), and the centre is r - h from the chord's middle (15.5, 16.5), square to it.
       Applied([](const EntityProbe& p) -> EntityProbe {
         EntityProbe out = p;
-        out.pts[0] = {14.0, 11.0, 3.0};
+        const double c = std::sqrt(130.0), h = 6.0 - 6.0 * std::sqrt(0.5), r = (c * c / 4 + h * h) / (2 * h);
+        out.pts[0] = {15.5 - 3.0 / c * (r - h), 16.5 - 11.0 / c * (r - h), 3.0};
         out.pts[1] = {21.0, 15.0, 3.0};
         out.pts[2] = {10.0, 18.0, 3.0};
-        out.scalars[0] = std::hypot(7.0, 4.0);
+        out.scalars[0] = r;
+        out.scalars[1] = 4.0 * std::atan(2 * h / c);
         return out;
       }),
       Outcome::Erased,

@@ -1,9 +1,9 @@
 """Writes HandMathJoins.inc: the answer key for EXPLODE, JOIN and STRETCH (issue #1908).
 
 Random polylines with arcs in them: the lines and arcs each one comes apart into, and must go back together from. Random
-arcs with one end moved: GoSurvey's STRETCH keeps the angle the arc turns through. All worked in 60-digit decimals.
+arcs with one end moved, which keep their height over the chord. All worked in 60-digit decimals.
 The referee is HandMathJoinsAutoCAD.txt: what AutoCAD 2025 (accoreconsole) made of the same objects. The tally goes to
-stderr. AutoCAD's STRETCH moves the same ends but keeps the height of the arc over its chord, so only its ends compare.
+stderr.
 Run: python tests/HandMathJoins.py > tests/HandMathJoins.inc
      python tests/HandMathJoins.py lisp > joins.lsp   (the AutoCAD run, which prints HandMathJoinsAutoCAD.txt)
 """
@@ -41,19 +41,22 @@ def cases():
 
 
 def stretch(c, end, dx, dy):
-    """Centre, radius, start and sweep after one end moves: half the new chord over the sine of half the turn."""
+    """Centre, radius, start and sweep after one end moves. A quarter of the turn has the height over half the chord as
+    its tangent; the radius is half the chord over the sine of half the turn."""
     p = trims.pieces(c)[0]
     ends = [list(trims.on(p, D(k))) for k in (0, 1)]
     ends[end][0] += trims.dec(dx)
     ends[end][1] += trims.dec(dy)
     (ax, ay), (bx, by) = ends
-    sn, cs = sincos(p[5] / 2)
+    height = p[2][0] * (1 - sincos(p[5] / 2)[1])
     chord = ((bx - ax) ** 2 + (by - ay) ** 2).sqrt()
+    turn = 4 * atan2(2 * height, chord)
+    sn, cs = sincos(turn / 2)
     r = chord / (2 * sn)
     # From the middle of the chord to the centre, to the left of the way from a to b.
     up = r * cs / chord
     cx, cy = (ax + bx) / 2 - (by - ay) * up, (ay + by) / 2 + (bx - ax) * up
-    return cx, cy, r, atan2(ay - cy, ax - cx), p[5]
+    return cx, cy, r, atan2(ay - cy, ax - cx), turn
 
 
 def parts(path):
@@ -129,13 +132,7 @@ def main():
         v = stretch(c, end, dx, dy)
         print("STRETCHED(%s, %d, %s, %s, %s)" % (", ".join(map(str, c[1:])), end, dx, dy, ", ".join("%.17f" % x for x in v)))
         got = theirs["arc%d" % i]
-        mine, made = points("A", v), got[0][1]
-        chord = [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in (made[::2],)][0]
-        p = trims.pieces(c)[0]
-        height = p[2][0] * (1 - sincos(p[5] / 2)[1])
-        tally["stretch", "same ends" if trims.apart(("A", mine[::2]), ("A", made[::2])) < D("1e-7") else "DIFFERENT"] += 1
-        kept = abs(((made[1][0] - chord[0]) ** 2 + (made[1][1] - chord[1]) ** 2).sqrt() - height) < D("1e-7")
-        tally["stretch", "AutoCAD kept the height" if kept else "AutoCAD kept something else"] += 1
+        tally["stretch", "same ends and middle" if trims.apart(("A", points("A", v)), ("A", got[0][1])) < D("1e-7") else "DIFFERENT"] += 1
     for (what, how), n in sorted(tally.items()):
         print("%-10s %-28s %d" % (what, how, n), file=sys.stderr)
 

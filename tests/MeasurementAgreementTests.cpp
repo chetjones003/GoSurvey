@@ -204,7 +204,22 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
         r.st.drawing.dimensionStyles.assign(1, r.st.drawing.activeDimensionStyle);
         r.st.angleDisplayType = 0;
         r.st.angleDisplayPrecision = places;
-        r.Cmds(lines);
+        for (const std::string& line : lines) {
+          if (&line == lines.end() - 1) {  // the number shown while the dimension is dragged into place
+            double x = 0, y = 0;
+            REQUIRE(std::sscanf(line.c_str(), "%lf,%lf", &x, &y) == 2);
+            x -= r.st.drawing.worldDocumentOriginX, y -= r.st.drawing.worldDocumentOriginY;
+            CadAnnotation shown;
+            const std::string& command = *lines.begin();
+            REQUIRE((command == "DIMALIGNED"  ? CadDimAlignedBuildDraft(r.st, x, y, &shown)
+                     : command == "DIMLINEAR" ? CadDimLinearBuildDraft(r.st, x, y, &shown)
+                                              : CadDimAngularBuildDraft(r.st, x, y, &shown)));
+            r.Cmd(line);
+            if ("[" + shown.text + "]" != text(r)) return "(while dragging) " + shown.text + ", then " + text(r);
+          } else {
+            r.Cmd(line);
+          }
+        }
         return text(r);
       };
       aligned.Has(c, dim({"DIMALIGNED", From(c), To(c), point(c.dE / 2 - c.dN, c.dN / 2 + c.dE)}),
