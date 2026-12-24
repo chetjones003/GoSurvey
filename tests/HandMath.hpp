@@ -13,8 +13,9 @@ struct Course {
   const char* distance;
   const char* azimuthDeg;
   const char* azimuthSec;
-  const char* angleToPrevious;  // "" where a course is too short to fix an angle
+  const char* angleToPrevious;
   const char* areaWithPrevious;
+  int angleSure;  // bit p set: the angle to p decimals does not hang on how coordinates are stored
 };
 
 inline constexpr Course kCourses[] = {

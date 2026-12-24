@@ -211,9 +211,10 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
             x -= r.st.drawing.worldDocumentOriginX, y -= r.st.drawing.worldDocumentOriginY;
             CadAnnotation shown;
             const std::string& command = *lines.begin();
-            REQUIRE((command == "DIMALIGNED"  ? CadDimAlignedBuildDraft(r.st, x, y, &shown)
-                     : command == "DIMLINEAR" ? CadDimLinearBuildDraft(r.st, x, y, &shown)
-                                              : CadDimAngularBuildDraft(r.st, x, y, &shown)));
+            if (!(command == "DIMALIGNED"  ? CadDimAlignedBuildDraft(r.st, x, y, &shown)
+                  : command == "DIMLINEAR" ? CadDimLinearBuildDraft(r.st, x, y, &shown)
+                                           : CadDimAngularBuildDraft(r.st, x, y, &shown)))
+              return "(nothing shown while dragging) " + r.log.back();
             r.Cmd(line);
             if ("[" + shown.text + "]" != text(r)) return "(while dragging) " + shown.text;  // no brackets, so it never matches
           } else {
@@ -229,8 +230,12 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
                                "[" + handmath::RoundedMils(std::llabs(c.dE), places) + "]");
       if (c.dN) vertical.Has(c, dim({"DIMLINEAR", From(c), To(c), point(away, c.dN / 2)}),
                              "[" + handmath::RoundedMils(std::llabs(c.dN), places) + "]");
-      if (*c.angleToPrevious)
-        angular.Has(c, dim({"DIMANGULAR", From(c), To(c), point(Previous(i).dE, Previous(i).dN), To(c)}),
+      // The arc goes between the legs. Opposite legs have no between, and measure 180 on either side.
+      const long long midE = c.dE + Previous(i).dE, midN = c.dN + Previous(i).dN;
+      const std::string between = midE || midN ? point(midE, midN) : point(-c.dN, c.dE);
+      if (c.angleSure & (1 << places))
+        angular.Has(c, dim({"DIMANGULAR", From(c), To(c), point(Previous(i).dE, Previous(i).dN),
+                           between}),
                     "[" + handmath::Rounded(c.angleToPrevious, places) + "\xC2\xB0]");
       if (c.dE == 0 || c.dN == 0) {  // exact in inches: a thousandth of a foot is 12 thousandths of an inch
         const long long mils = 12 * (std::llabs(c.dE) + std::llabs(c.dN));
