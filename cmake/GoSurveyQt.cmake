@@ -98,7 +98,8 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/telemetry/TelemetryService.cpp
   src/platform/CrashReporter.cpp
   src/platform/StartupFailure.cpp
-  src/platform/FailureReportUi.cpp)
+  src/platform/FailureReportUi.cpp
+  src/qt/ReleaseNotes.cpp)
 gosurvey_prebuilt_current(_qt_frontend_prebuilt gosurvey_qt_frontend SOURCES ${GOSURVEY_QT_FRONTEND_SOURCES}
   BUILD_FILES cmake/GoSurveyQt.cmake EXTRA "qt=${Qt6_VERSION}")
 if(_qt_frontend_prebuilt)
@@ -126,6 +127,7 @@ set_source_files_properties(
   # Their file-local helpers (Utf8, StdUtf8, BoolLabel, FromUtf8, ...) share names with other files'.
   src/qt/EditorPointStyleDialog.cpp src/qt/EditorPointTableDialog.cpp
   src/qt/SvgIconEngine.cpp
+  src/qt/ReleaseNotes.cpp  # Batched after files that include windows.h, whose macros break EditorWindow.hpp.
   src/renderer/src/ViewportRenderer.cpp src/renderer/src/ViewportDevice.cpp
   src/renderer/src/ViewportHatchPass.cpp src/renderer/src/ViewportThumbnailCapture.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)

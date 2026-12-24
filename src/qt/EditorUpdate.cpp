@@ -6,6 +6,7 @@
 // downloads or installs without a click: the app holds
 // unsaved drawings, and an unannounced restart destroys work.
 #include "EditorWindow.hpp"
+#include "GoSurvey/Qt/ReleaseNotes.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "QtTheme.hpp"
 #include "GsMigrate.hpp"  // kGsFormatVersion — what the offered build's format is compared against
@@ -21,7 +22,6 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QTextBrowser>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -164,13 +164,10 @@ void EditorWindow::ShowUpdateDialog() {
   notesCaption->setProperty("cardTitle", true);
   notesCaption->setIndent(6);
   notesLayout->addWidget(notesCaption);
-  auto* notes = new QTextBrowser(notesCard);
+  auto* notes = new ReleaseNotesBrowser(notesCard);
   notes->setObjectName("updateNotes");
-  // The card is the frame; the text keeps only a focus outline, for keyboard scrolling.
-  notes->setStyleSheet("QTextBrowser { background:transparent; border-color:transparent; }");
-  notes->setOpenExternalLinks(true);
+  notes->setAccessibleName("Release notes");
   notes->setMinimumHeight(240);
-  notes->document()->setIndentWidth(18);
   notesLayout->addWidget(notes, 1);
   layout->addWidget(notesCard, 1);
   auto* progress = new QProgressBar(dialog);
@@ -308,7 +305,7 @@ void EditorWindow::ShowUpdateDialog() {
       const QString firstLine = text.section('\n', 0, 0);
       if (firstLine.startsWith('#') && QString(firstLine).remove(QRegularExpression("[#\\sv]")) == version)
         text = text.section('\n', 1);
-      notes->setMarkdown(text);
+      notes->SetNotes(text);
       notes->setProperty("shownVersion", version);
     }
 
