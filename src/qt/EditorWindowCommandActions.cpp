@@ -1,4 +1,5 @@
 #include "EditorWindow.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "EditorViewFrameDialog.hpp"
 #include "EditorSheetsDialog.hpp"
 #include "EditorSampleLinesDialog.hpp"
@@ -378,18 +379,19 @@ void EditorWindow::ShowPageSetupEditor(int targetIndex) {
   if (!saved && (layoutIndex < 0 || layoutIndex >= static_cast<int>(m_State.drawing.paperLayouts.size()))) return;
   PageSetup draft = saved ? m_State.drawing.savedPageSetups[static_cast<size_t>(targetIndex)]
       : PageSetupFromLayout(m_State.drawing.paperLayouts[static_cast<size_t>(layoutIndex)], "*" + m_State.drawing.paperLayouts[static_cast<size_t>(layoutIndex)].name + "*");
+  const PageSetup was = draft;
   QDialog dialog(this); dialog.setObjectName("pageSetupEditor"); dialog.setWindowTitle("Page Setup — " + QString::fromUtf8(draft.name.c_str()));
   auto* form = new QFormLayout(&dialog);
   auto* paper = new QComboBox(&dialog); paper->setObjectName("pageSetupPaper");
   for (int i = 0; i < kPaperSizePresetCount; ++i) paper->addItem(QString::fromUtf8(kPaperSizePresets[i].name), i);
   paper->addItem("Custom", -1); paper->setCurrentIndex(std::max(0, draft.presetIdx < 0 ? paper->count() - 1 : draft.presetIdx)); form->addRow("Paper size", paper);
   auto* orientation = new QComboBox(&dialog); orientation->addItems({"Portrait", "Landscape"}); orientation->setCurrentIndex(draft.landscape ? 1 : 0); form->addRow("Orientation", orientation);
-  auto* customWidth = new QDoubleSpinBox(&dialog); customWidth->setRange(0.1, 1e5); customWidth->setDecimals(3); customWidth->setSuffix(" in"); customWidth->setValue(draft.portraitWidthIn); form->addRow("Custom width", customWidth);
-  auto* customHeight = new QDoubleSpinBox(&dialog); customHeight->setRange(0.1, 1e5); customHeight->setDecimals(3); customHeight->setSuffix(" in"); customHeight->setValue(draft.portraitHeightIn); form->addRow("Custom height", customHeight);
+  auto* customWidth = new FullPrecisionSpinBox(&dialog); customWidth->setRange(0.1, 1e5); customWidth->setSuffix(" in"); customWidth->setValue(draft.portraitWidthIn); form->addRow("Custom width", customWidth);
+  auto* customHeight = new FullPrecisionSpinBox(&dialog); customHeight->setRange(0.1, 1e5); customHeight->setSuffix(" in"); customHeight->setValue(draft.portraitHeightIn); form->addRow("Custom height", customHeight);
   auto* fit = new QCheckBox("Fit to paper", &dialog); fit->setChecked(draft.fitToPaper); form->addRow("Plot scale", fit);
-  auto* scale = new QDoubleSpinBox(&dialog); scale->setRange(0.0001, 1e9); scale->setDecimals(4); scale->setValue(std::max(0.0001, draft.scaleModelPerPaperIn)); form->addRow("Plot ratio (1 : N)", scale);
-  auto* offsetX = new QDoubleSpinBox(&dialog); offsetX->setRange(-1e6, 1e6); offsetX->setDecimals(3); offsetX->setValue(draft.offsetXIn); form->addRow("Offset X (in)", offsetX);
-  auto* offsetY = new QDoubleSpinBox(&dialog); offsetY->setRange(-1e6, 1e6); offsetY->setDecimals(3); offsetY->setValue(draft.offsetYIn); form->addRow("Offset Y (in)", offsetY);
+  auto* scale = new FullPrecisionSpinBox(&dialog); scale->setRange(0.0001, 1e9); scale->setValue(std::max(0.0001, draft.scaleModelPerPaperIn)); form->addRow("Plot ratio (1 : N)", scale);
+  auto* offsetX = new FullPrecisionSpinBox(&dialog); offsetX->setRange(-1e6, 1e6); offsetX->setValue(draft.offsetXIn); form->addRow("Offset X (in)", offsetX);
+  auto* offsetY = new FullPrecisionSpinBox(&dialog); offsetY->setRange(-1e6, 1e6); offsetY->setValue(draft.offsetYIn); form->addRow("Offset Y (in)", offsetY);
   auto* center = new QCheckBox("Center the plot", &dialog); center->setChecked(draft.centerPlot); form->addRow("Placement", center);
   auto* plotStylePath = new QLineEdit(QString::fromUtf8(draft.plotStyleTablePath.c_str()), &dialog);
   plotStylePath->setObjectName("pageSetupPlotStyleTablePath");
@@ -424,9 +426,9 @@ void EditorWindow::ShowPageSetupEditor(int targetIndex) {
   if (dialog.exec() != QDialog::Accepted || !writable) { ShowPageSetupManager(layoutIndex); return; }
   const int preset = paper->currentData().toInt(); draft.presetIdx = preset;
   if (preset >= 0 && preset < kPaperSizePresetCount) { draft.portraitWidthIn = kPaperSizePresets[preset].widthIn; draft.portraitHeightIn = kPaperSizePresets[preset].heightIn; }
-  else { draft.portraitWidthIn = customWidth->value(); draft.portraitHeightIn = customHeight->value(); }
-  draft.landscape = orientation->currentIndex() == 1; draft.fitToPaper = fit->isChecked(); draft.scaleModelPerPaperIn = scale->value();
-  draft.offsetXIn = offsetX->value(); draft.offsetYIn = offsetY->value(); draft.centerPlot = center->isChecked();
+  else { draft.portraitWidthIn = UneditedOr(was.portraitWidthIn, *customWidth); draft.portraitHeightIn = UneditedOr(was.portraitHeightIn, *customHeight); }
+  draft.landscape = orientation->currentIndex() == 1; draft.fitToPaper = fit->isChecked(); draft.scaleModelPerPaperIn = UneditedOr(was.scaleModelPerPaperIn, *scale);
+  draft.offsetXIn = UneditedOr(was.offsetXIn, *offsetX); draft.offsetYIn = UneditedOr(was.offsetYIn, *offsetY); draft.centerPlot = center->isChecked();
   draft.plotStyleTablePath = plotStylePath->text().trimmed().toUtf8().toStdString();
   if (saved) m_State.drawing.savedPageSetups[static_cast<size_t>(targetIndex)] = draft;
   else {

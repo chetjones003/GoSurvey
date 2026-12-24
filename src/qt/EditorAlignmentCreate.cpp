@@ -1,4 +1,5 @@
 #include "EditorAlignmentCreate.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "QtTheme.hpp"
 
 #include "CadCommands.hpp"
@@ -42,7 +43,7 @@ constexpr std::array<const char*, 5> kTypeNames = {"Centerline", "Offset", "Curb
 
 QString Q(const std::string& s) { return QString::fromUtf8(s.c_str()); }
 std::string S(const QString& s) { return s.toUtf8().toStdString(); }
-QString Number(double v) { return QString::number(v, 'f', 2); }
+QString Number(double v) { return ExactText(v, 2); }  // the command reads it back
 
 /// A Civil 3D-style field: the caption on its own line above the control.
 QWidget* Captioned(const QString& caption, QWidget* field, QWidget* parent) {

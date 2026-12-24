@@ -173,8 +173,8 @@ void EditorWindow::ShowGradingTools() {
       if (auto* target = prior->findChild<QComboBox*>("gradingTarget")) target->setCurrentIndex(0);
       if (auto* value = prior->findChild<QDoubleSpinBox*>("gradingTargetValue")) value->setValue(10.0);
       if (auto* grade = prior->findChild<QDoubleSpinBox*>("gradingDistanceGrade")) grade->setValue(-2.0);
-      if (auto* cut = prior->findChild<QLineEdit*>("gradingCutSlope")) cut->setText(QString::number(m_State.gradingCutRun, 'g', 8) + ":1");
-      if (auto* fill = prior->findChild<QLineEdit*>("gradingFillSlope")) fill->setText(QString::number(m_State.gradingFillRun, 'g', 8) + ":1");
+      if (auto* cut = prior->findChild<QLineEdit*>("gradingCutSlope")) cut->setText(ExactText(m_State.gradingCutRun) + ":1");
+      if (auto* fill = prior->findChild<QLineEdit*>("gradingFillSlope")) fill->setText(ExactText(m_State.gradingFillRun) + ":1");
       if (auto* group = prior->findChild<QLineEdit*>("gradingGroupName")) group->clear();
       if (auto* status = prior->findChild<QLabel*>("gradingStatus")) status->setText("Drawing changed. Choose criteria for this drawing.");
     }
@@ -242,9 +242,9 @@ void EditorWindow::ShowGradingTools() {
   auto* valueLabel = new QLabel("Target value", dialog); valueLabel->setObjectName("gradingValueLabel");
   auto* grade = new FullPrecisionSpinBox(dialog); grade->setObjectName("gradingDistanceGrade");
   grade->setRange(-10000.0, 10000.0); grade->setValue(-2.0);
-  auto* cut = new QLineEdit(QString::number(m_State.gradingCutRun, 'g', 8) + ":1", dialog); cut->setObjectName("gradingCutSlope");
+  auto* cut = new QLineEdit(ExactText(m_State.gradingCutRun) + ":1", dialog); cut->setObjectName("gradingCutSlope");
   auto* cutLabel = new QLabel("Cut slope (H:V)", dialog);
-  auto* fill = new QLineEdit(QString::number(m_State.gradingFillRun, 'g', 8) + ":1", dialog); fill->setObjectName("gradingFillSlope");
+  auto* fill = new QLineEdit(ExactText(m_State.gradingFillRun) + ":1", dialog); fill->setObjectName("gradingFillSlope");
   auto* fillLabel = new QLabel("Fill slope (H:V)", dialog);
   auto* side = new QComboBox(dialog); side->setObjectName("gradingSide"); side->addItems({"Left", "Right"});
   auto* group = new QLineEdit(dialog); group->setObjectName("gradingGroupName"); group->setPlaceholderText("Group name");
@@ -284,8 +284,8 @@ void EditorWindow::ShowGradingTools() {
     updateFields(target->currentIndex());
     value->setValue(def.targetValue);
     grade->setValue(def.distanceGradePercent);
-    cut->setText(QString::number(def.cutRun, 'g', 8) + ":1");
-    fill->setText(QString::number(def.fillRun, 'g', 8) + ":1");
+    cut->setText(ExactText(def.cutRun) + ":1");
+    fill->setText(ExactText(def.fillRun) + ":1");
     side->setCurrentIndex(def.sideLeft ? 0 : 1);
     if (def.target == CadGradingDefinition::Target::Surface) {
       const int comboIndex = surface->findData(QVariant::fromValue<qulonglong>(def.surfaceId));
@@ -310,8 +310,8 @@ void EditorWindow::ShowGradingTools() {
     }
     if (auto* name = dialog->findChild<QLineEdit*>("gradingPresetName")) name->clear();
     target->setCurrentIndex(0); value->setValue(10.0); grade->setValue(-2.0);
-    cut->setText(QString::number(m_State.gradingCutRun, 'g', 8) + ":1");
-    fill->setText(QString::number(m_State.gradingFillRun, 'g', 8) + ":1");
+    cut->setText(ExactText(m_State.gradingCutRun) + ":1");
+    fill->setText(ExactText(m_State.gradingFillRun) + ":1");
     side->setCurrentIndex(0); group->clear();
     dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
     status->setText("Drawing changed. Select a feature line again.");
@@ -388,8 +388,8 @@ void EditorWindow::ShowGradingTools() {
     }
     target->setCurrentIndex(static_cast<int>(source.target));
     value->setValue(source.targetValue); grade->setValue(source.distanceGradePercent);
-    cut->setText(QString::number(source.cutRun, 'g', 8) + ":1");
-    fill->setText(QString::number(source.fillRun, 'g', 8) + ":1");
+    cut->setText(ExactText(source.cutRun) + ":1");
+    fill->setText(ExactText(source.fillRun) + ":1");
     side->setCurrentIndex(source.sideLeft ? 0 : 1);
     if (source.target == CadGradingDefinition::Target::Surface) {
       const int surfaceIndex = surface->findData(QVariant::fromValue<qulonglong>(source.surfaceId));
@@ -434,8 +434,8 @@ void EditorWindow::ShowGradingTools() {
   auto applyPresetToFields = [this, target, surface, value, grade, cut, fill, side, status](const CadGradingPreset& preset) {
     target->setCurrentIndex(static_cast<int>(preset.target));
     value->setValue(preset.targetValue); grade->setValue(preset.distanceGradePercent);
-    cut->setText(QString::number(preset.cutRun, 'g', 8) + ":1");
-    fill->setText(QString::number(preset.fillRun, 'g', 8) + ":1");
+    cut->setText(ExactText(preset.cutRun) + ":1");
+    fill->setText(ExactText(preset.fillRun) + ":1");
     side->setCurrentIndex(preset.sideLeft ? 0 : 1);
     if (preset.target != CadGradingDefinition::Target::Surface) return true;
     surface->setCurrentIndex(-1);
@@ -496,7 +496,8 @@ void EditorWindow::ShowGradingTools() {
     preset.targetSurfaceId = target->currentIndex() == 0 ? surface->currentData().toULongLong() : 0;
     preset.cutRun = cutRun; preset.fillRun = fillRun; preset.sideLeft = side->currentIndex() == 0;
     preset.target = static_cast<CadGradingDefinition::Target>(target->currentIndex());
-    preset.targetValue = value->value(); preset.distanceGradePercent = grade->value();
+    preset.targetValue = update ? UneditedOr(found->targetValue, *value) : value->value();
+    preset.distanceGradePercent = update ? UneditedOr(found->distanceGradePercent, *grade) : grade->value();
     if (!std::isfinite(preset.targetValue) || !std::isfinite(preset.distanceGradePercent) ||
         (preset.target == CadGradingDefinition::Target::Distance && preset.targetValue <= 0.0)) {
       status->setText("Enter a finite target value and a positive distance width."); return;

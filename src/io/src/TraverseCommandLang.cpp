@@ -156,7 +156,7 @@ std::string AlignColumns(const std::string& text) {
     auto columnGroup = [](const std::string& keyword) -> int {
         if (keyword == "DIR" || keyword == "DIST" || keyword == "ZENITH") return 1;
         if (keyword == "CTRL") return 2;
-        if (keyword == "AZIMUTH" || keyword == "ANGLE" || keyword == "EDIF") return 3;
+        if (keyword == "AZIMUTH" || keyword == "ANGLE" || keyword == "EDIF" || keyword == "LEVEL") return 3;
         return 0;
     };
     size_t keywordWidth = 0;
@@ -379,7 +379,7 @@ static void AppendOrderedBody(std::ostringstream& out, const TraverseData& td) {
     }
     for (const NetworkElevDiffObs& diff : td.networkElevDiffs) {
         std::ostringstream line;
-        line << "EDIF " << diff.fromId << " " << diff.toId << " " << Fmt(diff.deltaZ);
+        line << (diff.isLevelRun ? "LEVEL " : "EDIF ") << diff.fromId << " " << diff.toId << " " << Fmt(diff.deltaZ);
         if (diff.stdError > 0.0) line << " " << Fmt(diff.stdError, 4);
         AppendCode(line, diff.code);
         line << "\n";
@@ -535,7 +535,7 @@ std::string Serialize(const TraverseData& td, const LsaWeights& weights) {
         out << "\n";
     }
     for (const NetworkElevDiffObs& diff : td.networkElevDiffs) {
-        out << "EDIF " << diff.fromId << " " << diff.toId << " " << Fmt(diff.deltaZ);
+        out << (diff.isLevelRun ? "LEVEL " : "EDIF ") << diff.fromId << " " << diff.toId << " " << Fmt(diff.deltaZ);
         if (diff.stdError > 0.0) out << " " << Fmt(diff.stdError, 4);
         AppendCode(out, diff.code);
         out << "\n";
@@ -558,7 +558,7 @@ std::string Serialize(const TraverseData& td, const LsaWeights& weights) {
 bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::string& errorMsg) {
     TraverseData newTd;
     newTd.hasStartBearing = false;
-    LsaWeights newWeights;
+    LsaWeights newWeights = weights;  // the text states only some of them; the others stay as they are
     bool sawStation = false;
 
     std::vector<TraverseLeg> newLegs;
@@ -886,7 +886,7 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 legPtr->hasTsWeights = true;
             }
         } else if (directive == "CTRL" || directive == "ANGLE" || directive == "DIST" ||
-                   directive == "AZIMUTH" || directive == "EDIF" || directive == "ZENITH" ||
+                   directive == "AZIMUTH" || directive == "EDIF" || directive == "LEVEL" || directive == "ZENITH" ||
                    directive == "DIR") {
             auto stamp = [&](auto& obs) {
                 obs.code = lineCode;
@@ -981,18 +981,19 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                     return fail("AZIMUTH standard error must be a number");
                 stamp(azimuth);
                 newTd.networkAzimuths.push_back(azimuth);
-            } else if (directive == "EDIF") {
+            } else if (directive == "EDIF" || directive == "LEVEL") {
                 int from = 0, to = 0;
                 double dz = 0.0;
                 if (toks.size() < 4 || !ParseIntTok(toks[1], &from) || !ParseIntTok(toks[2], &to) ||
                     !ParseDoubleTok(toks[3], &dz))
-                    return fail("expected EDIF <from> <to> <elev-diff> [stderr]");
+                    return fail("expected " + directive + " <from> <to> <elev-diff> [stderr]");
                 NetworkElevDiffObs diff;
                 diff.fromId = from;
                 diff.toId = to;
                 diff.deltaZ = dz;
+                diff.isLevelRun = directive == "LEVEL";
                 if (toks.size() >= 5 && !ParseDoubleTok(toks[4], &diff.stdError))
-                    return fail("EDIF standard error must be a number");
+                    return fail(directive + " standard error must be a number");
                 stamp(diff);
                 newTd.networkElevDiffs.push_back(diff);
             } else if (directive == "ZENITH") {

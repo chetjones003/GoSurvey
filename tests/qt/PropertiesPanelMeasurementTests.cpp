@@ -3,22 +3,38 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDoubleSpinBox>
+#include <QEventLoop>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
 #include <QScrollArea>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
 
 #include "../HandMath.hpp"
 #include "../HandMathShapes.hpp"
+#include "AdjustmentWindow.hpp"
 #include "CadCommands.hpp"
+#include "EditorAlignmentCreate.hpp"
 #include "EditorWindow.hpp"
+#include "StyleEditors.hpp"
+#include "TraverseActions.hpp"
+#include <GoSurvey/Survey/CoordinateSystems.hpp>
 
 namespace {
 
@@ -158,6 +174,277 @@ void ShapesAndEdits(EditorWindow& window) {
   CHECK(st.drawing.alignments.back().StartStation() == 2000.5);
 }
 
+/// Runs \p open. When the window \p name comes up, does \p edit there and presses OK; every other one is closed.
+bool PressOk(const char* name, const std::function<void()>& open, const std::function<void(QDialog&)>& edit = {}) {
+  bool pressed = false, over = false;
+  std::function<void()> look = [&] {
+    if (over) return;
+    QTimer::singleShot(20, qApp, look);  // before the press: a window may open another
+    auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+    if (!dialog) return;
+    if (dialog->objectName() == name && !pressed) {
+      if (edit) edit(*dialog);
+      pressed = true;
+      for (auto* button : dialog->findChildren<QPushButton*>())
+        if (button->text().remove('&') == "OK") return button->click();
+      dialog->reject();
+    } else if (auto* modify = dialog->findChild<QPushButton*>("pageSetupModify"); modify && !pressed) {
+      dialog->findChild<QListWidget*>("pageSetupList")->setCurrentRow(0);
+      modify->click();
+    } else {
+      dialog->reject();
+    }
+  };
+  QTimer::singleShot(0, qApp, look);
+  open();
+  over = true;
+  QCoreApplication::processEvents();
+  return pressed;
+}
+
+/// A window that is opened and closed with OK stores what was there, to the last digit, and an edit to one box leaves the
+/// others alone (issue #1908).
+void OkChangesNothing(EditorWindow& window) {
+  AppCommandState& st = window.State();
+  const double third = 1.0 / 3.0;
+
+  // A 4 degree curve: 5729.577951 / 4.
+  const alignment::CurveSettings curve = {true, 1432.3944878270581, 250.12345678901234, 175.98765432109876};
+  st.alignmentCurveSettings = curve;
+  QString command;
+  CHECK(PressOk("curveSpiralSettingsDialog", [&] { command = RunCurveSpiralSettingsDialog(&window, st, {}); }));
+  st.alignmentCurveSettings = {};
+  window.Submit(command);
+  CHECK(st.alignmentCurveSettings.radius == curve.radius);
+  CHECK(st.alignmentCurveSettings.spiralInLength == curve.spiralInLength);
+  CHECK(st.alignmentCurveSettings.spiralOutLength == curve.spiralOutLength);
+
+  DimensionStyle dim;
+  dim.name = "Metric";
+  dim.unitScale = 1200.0 / 3937.0;  // US survey feet shown in metres
+  dim.textSizeInches = 0.0787401574803149;
+  dim.arrowSizeInches = third;
+  DimensionStyle dim_after = dim;
+  CHECK(PressOk("dimensionStyleEditor", [&] { EditDimensionStyleDialog(&window, &dim_after, false, {}, 2); }));
+  CHECK(dim_after.unitScale == dim.unitScale);
+  CHECK(dim_after.textSizeInches == dim.textSizeInches);
+  CHECK(dim_after.arrowSizeInches == dim.arrowSizeInches);
+  // Feet and inches in a drawing in metres: 1 / 0.0254 inches in each.
+  dim_after.unitScale = 1.0;
+  CHECK(PressOk("dimensionStyleEditor", [&] { EditDimensionStyleDialog(&window, &dim_after, false, {}, 6); }, [](QDialog& d) {
+    auto* format = d.findChild<QComboBox*>("unitFormat");
+    format->setCurrentText(DimUnitFormatName(DimUnitFormat::Architectural));
+  }));
+  CHECK(std::fabs(dim_after.unitScale - 39.370078740157480) < 1e-11);
+
+  TextStyle text;
+  text.name = "Slant";
+  text.heightInches = third, text.widthFactor = 0.8765432109876543, text.obliqueDeg = 14.123456789012345;
+  TextStyle text_after = text;
+  CHECK(PressOk("textStyleEditor", [&] { EditTextStyleDialog(&window, &text_after, false); }));
+  CHECK(text_after.heightInches == text.heightInches);
+  CHECK(text_after.widthFactor == text.widthFactor);
+  CHECK(text_after.obliqueDeg == text.obliqueDeg);
+
+  // Contours every 0.1 and 0.5 m in a drawing in feet; then the major one is changed to 1 m.
+  SurfaceStyle contours;
+  contours.name = "Metric contours";
+  contours.minorIntervalFt = 0.1 / 0.3048, contours.majorIntervalFt = 0.5 / 0.3048;
+  contours.analysisMode = SurfaceAnalysisMode::Elevation;
+  contours.bands.resize(1);
+  contours.bands[0].upperBound = 100.0 / 0.3048;
+  st.drawing.surfaceStyles.push_back(contours);
+  st.surfaceStyleEditorFocusName = contours.name;
+  st.showSurfaceStyleWindow = true;
+  CHECK(PressOk("surfaceStyleDialog", [&] { window.Submit("REGEN"); }, [&](QDialog& d) {
+    auto* bound = d.findChild<QDoubleSpinBox*>("surfaceStyleBound_bands_0");
+    REQUIRE(bound);
+    bound->editingFinished();
+    CHECK(st.drawing.surfaceStyles.back().bands[0].upperBound == contours.bands[0].upperBound);
+    d.findChild<QDoubleSpinBox*>("surfaceStyleMajorInterval")->setValue(1.0 / 0.3048);
+  }));
+  CHECK(st.drawing.surfaceStyles.back().minorIntervalFt == contours.minorIntervalFt);
+  CHECK(std::fabs(st.drawing.surfaceStyles.back().majorIntervalFt - 1.0 / 0.3048) < 1e-11);
+
+  // A 1:3 slope, as cut and as fill.
+  CadGradingPreset grading;
+  grading.name = "Thirds";
+  grading.cutRun = third, grading.fillRun = 2.0 * third;
+  grading.target = CadGradingDefinition::Target::Distance, grading.targetValue = 10.0 * third, grading.distanceGradePercent = -2.0 * third;
+  st.drawing.gradingPresets = {grading};
+  for (auto* action : window.findChildren<QAction*>())
+    if (action->property("ribbonCommand").toString() == "GRADING") {
+      action->trigger();
+      break;
+    }
+  auto* palette = window.findChild<QDialog*>("gradingToolsPalette");
+  REQUIRE(palette);
+  auto* presets = palette->findChild<QComboBox*>("gradingPreset");
+  presets->setCurrentIndex(-1);
+  presets->setCurrentIndex(0);
+  palette->findChild<QPushButton*>("gradingPresetUpdate")->click();
+  REQUIRE(st.drawing.gradingPresets.size() == 1);
+  CHECK(st.drawing.gradingPresets[0].cutRun == grading.cutRun);
+  CHECK(st.drawing.gradingPresets[0].fillRun == grading.fillRun);
+  CHECK(st.drawing.gradingPresets[0].targetValue == grading.targetValue);
+  CHECK(st.drawing.gradingPresets[0].distanceGradePercent == grading.distanceGradePercent);
+  palette->close();
+
+  // A plotted sheet: A1 in inches, 1 : 8 1/3.
+  REQUIRE_FALSE(st.drawing.paperLayouts.empty());
+  auto& sheet = st.drawing.paperLayouts[0];
+  PageSetup setup = PageSetupFromLayout(sheet, "");
+  setup.presetIdx = -1, setup.fitToPaper = false, setup.centerPlot = false;
+  setup.portraitWidthIn = 594.0 / 25.4, setup.portraitHeightIn = 841.0 / 25.4, setup.scaleModelPerPaperIn = 25.0 / 3.0;
+  setup.offsetXIn = 5.0 / 25.4, setup.offsetYIn = 7.0 / 25.4;
+  ApplyPageSetupToLayout(sheet, setup);
+  st.pageSetupLayoutIdx = 0;
+  st.showPageSetupManager = true;
+  CHECK(PressOk("pageSetupEditor", [&] { window.Submit("REGEN"); }));
+  const PageSetup after = PageSetupFromLayout(st.drawing.paperLayouts[0], "");
+  CHECK(after.portraitWidthIn == setup.portraitWidthIn);
+  CHECK(after.portraitHeightIn == setup.portraitHeightIn);
+  CHECK(after.scaleModelPerPaperIn == setup.scaleModelPerPaperIn);
+  CHECK(after.offsetXIn == setup.offsetXIn);
+  CHECK(after.offsetYIn == setup.offsetYIn);
+}
+
+/// A traverse saved in metres and opened in the window of a drawing in feet: the lengths and the instrument's errors by hand,
+/// k as it was, before and after a setting is applied (issue #1908).
+void TraverseFromAnotherUnit(EditorWindow& window) {
+  AppCommandState& st = window.State();
+  st.drawing.drawingInsUnits = 2;
+  st.drawing.drawingSettings.footDefinition = decltype(st.drawing.drawingSettings.footDefinition)::International;
+  TraverseData job;
+  job.metersPerUnit = 1.0;
+  job.refractionCoeff = 0.1428571;
+  job.applyCurvRefCorr = true;
+  for (const double metres : {100.0, 87.654, 1234.567}) {
+    TraverseLeg leg;
+    leg.stationId = static_cast<int>(job.legs.size()) + 2;
+    leg.horizAngleDeg = 91.5, leg.hasHorizAngle = true;
+    leg.horizDist = metres, leg.hasHorizDist = true;
+    job.legs.push_back(leg);
+  }
+  TraverseMeasSet reading;
+  reading.setNo = 1, reading.f1HzDec = 91.5, reading.hasF1 = true;
+  for (TraverseLeg& leg : job.legs) leg.rawSets = {reading};
+  LsaWeights errors;
+  errors.sigmaDistConstFt = 0.002, errors.sigmaDistPpm = 1.23456, errors.sigmaAngleSec = 1.0 / 3.0;
+  errors.centeringInstrumentFt = 0.0015, errors.centeringTargetFt = 0.0025;
+  errors.refractionCoefficient = 0.0714285714;
+  QTemporaryDir folder;
+  const QString path = folder.path() + "/metres.gstrav";
+  std::string why;
+  REQUIRE(SaveTraverseDataFile(path.toUtf8().toStdString(), job, errors, why));
+
+  std::vector<std::string> log;
+  AdjustmentWindow adjustment(st, log, &window);
+  QString reason;
+  REQUIRE(adjustment.LoadFile(path, reason));
+  auto* apply = adjustment.findChild<QPushButton*>("issue915ApplySettings");
+  CHECK_FALSE(apply->isEnabled());  // nothing was edited yet
+  auto* corrected = adjustment.findChild<QCheckBox*>("adjustmentCurvRefr");
+  corrected->toggle();
+  corrected->toggle();
+  adjustment.findChild<QDoubleSpinBox*>("issue915ZenithSigma")->setValue(7.0);
+  CHECK(apply->isEnabled());
+  apply->click();
+
+  const TraverseData& is = st.traverseData;
+  REQUIRE(is.legs.size() == 3);
+  // By hand: metres / 0.3048.
+  CHECK(std::fabs(is.legs[0].horizDist - 328.08398950131234) < 1e-10);
+  CHECK(std::fabs(is.legs[1].horizDist - 287.57874015748031) < 1e-10);
+  CHECK(std::fabs(is.legs[2].horizDist - 4050.4166666666667) < 1e-9);
+  CHECK(is.refractionCoeff == job.refractionCoeff);
+  const LsaWeights& now = st.traverseLsaWeights;
+  CHECK(now.sigmaZenithSec == 7.0);
+  CHECK(std::fabs(now.sigmaDistConstFt - 0.0065616797900262467) < 1e-17);
+  CHECK(std::fabs(now.centeringInstrumentFt - 0.0049212598425196850) < 1e-17);
+  CHECK(std::fabs(now.centeringTargetFt - 0.0082020997375328084) < 1e-17);
+  CHECK(now.sigmaDistPpm == errors.sigmaDistPpm);
+  CHECK(now.sigmaAngleSec == errors.sigmaAngleSec);
+  CHECK(now.refractionCoefficient == errors.refractionCoefficient);
+
+  // Changing one word of the text changes only what that word says, and keeps an edit not applied yet.
+  auto* text = adjustment.findChild<QPlainTextEdit*>("adjustmentCommands");
+  auto* azimuth = adjustment.findChild<QDoubleSpinBox*>("issue915AzimuthSigma");
+  REQUIRE((text && azimuth));
+  azimuth->setValue(2.5);
+  const QStringList lines = text->toPlainText().split('\n');
+  QStringList changed;
+  for (const QString& line : lines) changed << (line.startsWith("#ERRORS") ? QString("#ERRORS 1.5 0.03 4") : line);
+  REQUIRE(changed != lines);
+  text->setPlainText(changed.join('\n'));
+  apply->click();
+  CHECK((now.sigmaAngleSec == 1.5 && now.sigmaDistConstFt == 0.03 && now.sigmaDistPpm == 4.0));
+  CHECK((now.sigmaAzimuthSec == 2.5 && now.sigmaZenithSec == 7.0));
+  CHECK(std::fabs(now.centeringInstrumentFt - 0.0049212598425196850) < 1e-17);
+  CHECK(now.refractionCoefficient == errors.refractionCoefficient);
+  CHECK(st.traverseData.refractionCoeff == job.refractionCoeff);
+  CHECK(std::fabs(st.traverseData.legs[1].horizDist - 287.57874015748031) < 1e-10);
+  CHECK_FALSE(apply->isEnabled());
+  CHECK(st.traverseData.legs[1].rawSets.size() == 1);
+
+  // An error of zero is less than its box holds, and is not an edit. The box follows the next change of the text.
+  const auto errorsLine = [&](const char* line) {
+    QStringList all = text->toPlainText().split(QChar(10));
+    for (QString& one : all) if (one.startsWith("#ERRORS")) one = line;
+    text->setPlainText(all.join(QChar(10)));
+  };
+  const auto applyZenith = [&](double seconds) {
+    adjustment.findChild<QDoubleSpinBox*>("issue915ZenithSigma")->setValue(seconds);
+    apply->click();
+  };
+  errorsLine("#ERRORS 1.5 0 4");
+  applyZenith(8.0);
+  CHECK(now.sigmaDistConstFt == 0.0);
+  CHECK_FALSE(apply->isEnabled());
+  errorsLine("#ERRORS 1.5 0.02 4");
+  applyZenith(9.0);
+  CHECK((now.sigmaDistConstFt == 0.02 && now.sigmaZenithSec == 9.0));
+
+  // The box shows what is used, so typing the metres job's shown error rounded is a change, and is kept.
+  auto* constant = adjustment.findChild<QDoubleSpinBox*>("issue915DistanceConstant");
+  REQUIRE(adjustment.LoadFile(path, reason));
+  CHECK(std::fabs(constant->text().toDouble() - 0.0065616797900262467) < 1e-12);
+  constant->setValue(0.006562);
+  apply->click();
+  CHECK(now.sigmaDistConstFt == 0.006562);
+}
+
+/// A loop 5,000 ft out and 2,500 ft back misses by 2,500 ft, times the drawing's grid factor when that is on.
+void SummaryUsesTheScale(EditorWindow& window) {
+  if (!geo::DictionariesLoaded()) REQUIRE(geo::LoadDictionaries(GOSURVEY_CSMAP_DICTIONARY_DIR));
+  AppCommandState& st = window.State();
+  st.drawing.drawingInsUnits = 2;
+  st.drawing.drawingSettings.zoneCode = "HARN/TX.TX-CF";
+  st.drawing.drawingSettings.transform.refGridE = 3115243.14;
+  st.drawing.drawingSettings.transform.refGridN = 10077391.26;
+  double factor = 1.0;
+  REQUIRE(ResolveTraverseScaleFactor(st, TraverseData::ScaleFactorKind::Combined, &factor) == "");
+  REQUIRE(std::fabs(factor - 1.0) * 2500.0 > 0.01);
+  std::vector<std::string> log;
+  AdjustmentWindow adjustment(st, log, &window);
+  auto* text = adjustment.findChild<QPlainTextEdit*>("adjustmentCommands");
+  auto* summary = adjustment.findChild<QLabel*>("adjustmentSummary");
+  REQUIRE((text && summary));
+  const auto misclosure = [&](const char* scale) {
+    text->setPlainText(QString("STATION 1 0 0 0|BEARING 90|#LOOP ON|#SCALE %1 COMBINED|STN 1 2|HANG REF 1 2 0|HDIST 1 2 5000|STN 2 1|HANG 1 2 1 0|HDIST 2 1 2500")
+                           .arg(scale).replace(QChar('|'), QChar(10)));
+    QEventLoop wait;  // the window reads the text shortly after it stops changing
+    QTimer::singleShot(2000, &wait, &QEventLoop::quit);
+    wait.exec();
+    const QString line = summary->text().section("Misclosure: ", 1).section(QChar(10), 0, 0);
+    INFO(summary->text().toStdString());
+    CHECK_FALSE(line.isEmpty());
+    return line.toDouble();
+  };
+  CHECK(std::fabs(misclosure("ON") - 2500.0 * factor) < 0.000051);
+  CHECK(misclosure("OFF") == 2500.0);
+}
+
 }  // namespace
 
 TEST_CASE("The Properties panel matches hand math", "[qt][handmath][issue1906]") {
@@ -221,4 +508,7 @@ TEST_CASE("The Properties panel matches hand math", "[qt][handmath][issue1906]")
   CHECK(checked == 12 * static_cast<int>(std::size(handmath::kCourses)));
   CHECK(wrong == 0);
   ShapesAndEdits(window);
+  OkChangesNothing(window);
+  TraverseFromAnotherUnit(window);
+  SummaryUsesTheScale(window);
 }

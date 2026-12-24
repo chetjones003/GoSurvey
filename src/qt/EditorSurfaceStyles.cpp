@@ -9,6 +9,7 @@
 // The contour interval pair is validated as you type (REQ-070's specific message beside the fields)
 // and reaches the style only while it is valid; OK is disabled while it is not.
 #include "QtTheme.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "EditorWindow.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "CadSurfaceEdit.hpp"
@@ -247,9 +248,8 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
   auto* intervalBox = new QGroupBox("Interval", contours);
   auto* intervalForm = new QFormLayout(intervalBox);
   const auto makeInterval = [&](const char* name) {
-    auto* spin = new QDoubleSpinBox(intervalBox);
+    auto* spin = new FullPrecisionSpinBox(intervalBox);
     spin->setObjectName(name);
-    spin->setDecimals(4);
     spin->setRange(-1.0e9, 1.0e9);
     return spin;
   };
@@ -354,9 +354,8 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
       editor->table->setHorizontalHeaderLabels({editor->header(), "Color", ""});
       editor->table->setRowCount(static_cast<int>(bands->size()));
       for (int row = 0; row < static_cast<int>(bands->size()); ++row) {
-        auto* bound = new QDoubleSpinBox(editor->table);
+        auto* bound = new FullPrecisionSpinBox(editor->table);
         bound->setObjectName(QString("surfaceStyleBound_%1_%2").arg(key).arg(row));
-        bound->setDecimals(4);
         bound->setRange(-1.0e9, 1.0e9);
         bound->setValue((*bands)[static_cast<size_t>(row)].upperBound);
         editor->table->setCellWidget(row, 0, bound);
@@ -369,8 +368,10 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
         editor->table->setCellWidget(row, 2, remove);
         QObject::connect(bound, &QDoubleSpinBox::editingFinished, editor->table, [editor, row, bound, sortAscending, &touch] {
           std::vector<SurfaceBand>* list = editor->get();
-          if (row >= static_cast<int>(list->size()) || (*list)[static_cast<size_t>(row)].upperBound == bound->value()) return;
-          (*list)[static_cast<size_t>(row)].upperBound = bound->value();
+          if (row >= static_cast<int>(list->size())) return;
+          double& stored = (*list)[static_cast<size_t>(row)].upperBound;
+          if (stored == UneditedOr(stored, *bound)) return;
+          stored = bound->value();
           sortAscending(list);
           touch();
         });
@@ -435,7 +436,8 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
   bool intervalsOk = true;
   const auto checkIntervals = [&] {
     std::string why;
-    intervalsOk = SurfaceStyles::IntervalsCompatible(minorInterval->value(), majorInterval->value(), &why, unit);
+    intervalsOk = SurfaceStyles::IntervalsCompatible(UneditedOr(current().minorIntervalFt, *minorInterval),
+                                                     UneditedOr(current().majorIntervalFt, *majorInterval), &why, unit);
     intervalProblem->setText(intervalsOk ? QString() : Q(why));
     ok->setEnabled(intervalsOk);
     ok->setToolTip(intervalsOk ? QString() : Q(why));
@@ -512,8 +514,9 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
     checkIntervals();
     if (!intervalsOk) return;
     SurfaceStyle& style = current();
-    if (style.minorIntervalFt == minorInterval->value() && style.majorIntervalFt == majorInterval->value()) return;
-    surfedit::SetStyleIntervals(m_State, static_cast<size_t>(selected), minorInterval->value(), majorInterval->value(), false);
+    const double minor = UneditedOr(style.minorIntervalFt, *minorInterval), major = UneditedOr(style.majorIntervalFt, *majorInterval);
+    if (style.minorIntervalFt == minor && style.majorIntervalFt == major) return;
+    surfedit::SetStyleIntervals(m_State, static_cast<size_t>(selected), minor, major, false);
     dirty = true;
     m_Viewport->update();
   };

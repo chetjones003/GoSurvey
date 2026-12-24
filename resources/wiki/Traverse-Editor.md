@@ -315,6 +315,8 @@ HDIST 2 3 100.0000
 | `PRISM <at> <to> <constant> <error>` | EDM prism constant correction and its a-priori error |
 | `POLE <at> <to> <error>` | Pole centering a-priori error |
 | `TSERR <at> <to> <arcsec> <dist-const> <dist-ppm>` | This leg's own equipment spec, overriding `ERRORS` |
+| `EDIF <from> <to> <diff> [error]` | Elevation difference in a network |
+| `LEVEL <from> <to> <diff> [error]` | The same, measured with a level: with no error given it uses the **level run** setting |
 
 `HANG`'s `<from>` token has no effect on the computed bearing (that is always the start bearing
 plus the running sum of turned angles) — it is informational, matching what the instrument's
@@ -327,6 +329,9 @@ adjustment — they describe how much to trust a measurement, not how to correct
 or a pole's centering error combine with the leg's own distance standard error in quadrature,
 the same way a real adjustment package (StarNet, SALSA) treats them: a leg you trust less absorbs
 more of a loop's misclosure, not less.
+
+Settings the text has no line for (centering, zenith and level errors, refraction, iterations) stay
+as they are when you edit the text.
 
 Switching from Form to Command (or back) regenerates the text/tables from whichever side you
 edited last — both tabs are views onto the same traverse, not a one-way export. **Apply** parses

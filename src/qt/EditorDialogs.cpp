@@ -1869,8 +1869,8 @@ void EditorWindow::ShowCreatePoints() {
   auto* layer = new QLineEdit(dialog); layer->setObjectName("pointLayer");
   auto* description = new QPlainTextEdit(dialog); description->setObjectName("pointDescription");
   description->setMaximumHeight(85);
-  auto* elevation = new QDoubleSpinBox(dialog); elevation->setObjectName("pointElevation");
-  elevation->setRange(-1.e9, 1.e9); elevation->setDecimals(6);
+  auto* elevation = new FullPrecisionSpinBox(dialog); elevation->setObjectName("pointElevation");
+  elevation->setRange(-1.e9, 1.e9);
   auto* duplicates = new QComboBox(dialog); duplicates->setObjectName("pointDuplicatePolicy");
   duplicates->addItems({"Notify (skip)", "Renumber (next free)", "Merge (update coordinates)", "Overwrite"});
   auto* sequential = new QCheckBox("Sequential numbering", dialog);
@@ -2277,7 +2277,7 @@ void EditorWindow::ShowUnits() {
     staged.footDefinition = static_cast<DrawingSettings::FootDefinition>(foot->currentIndex());
     staged.scaleInsertedObjects = scaleInserted->isChecked(); staged.setDrawingVariables = setVariables->isChecked();
     if (scale->currentData().toInt() == -1 && customScale->value() <= 0) { QMessageBox::warning(dialog, "Drawing Settings", "The custom scale must be a positive number."); return; }
-    const float plotScale = scale->currentData().toInt() == -1 ? static_cast<float>(customScale->value()) : scale->currentData().toFloat();
+    const float plotScale = scale->currentData().toInt() == -1 ? static_cast<float>(UneditedOr(m_State.drawing.modelUnitsPerPlottedInch, *customScale)) : scale->currentData().toFloat();
     auto& transform = staged.transform;
     transform.apply = transformOn->isChecked(); transform.applySeaLevel = seaLevel->isChecked(); transform.elevation = elevation->value();
     transform.spheroidRadiusM = radius->value(); transform.computation = static_cast<DrawingSettings::Transform::Computation>(computation->currentIndex());

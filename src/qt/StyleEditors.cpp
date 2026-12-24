@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -196,15 +197,15 @@ class Binder {
     return box;
   }
 
-  QDoubleSpinBox* Double(QWidget* parent, const QString& key, double def, double min, double max, int decimals = 4, double step = 0.01) {
-    QDoubleSpinBox* box = decimals > 6 ? new FullPrecisionSpinBox(parent) : new QDoubleSpinBox(parent);
+  QDoubleSpinBox* Double(QWidget* parent, const QString& key, double def, double min, double max) {
+    QDoubleSpinBox* box = new FullPrecisionSpinBox(parent);
     box->setObjectName(key);
     box->setRange(min, max);
-    box->setDecimals(decimals);
-    box->setSingleStep(step);
-    box->setValue(m_Load(key, QString::number(def, 'g', 10)).toDouble());
-    readers[key] = [box] { return QString::number(box->value(), 'g', 10); };
-    writers[key] = [box](const QString& v) { box->setValue(v.toDouble()); };
+    box->setSingleStep(0.01);
+    const auto stored = std::make_shared<double>(m_Load(key, ExactText(def)).toDouble());
+    box->setValue(*stored);
+    readers[key] = [box, stored] { return ExactText(UneditedOr(*stored, *box)); };
+    writers[key] = [box, stored](const QString& v) { *stored = v.toDouble(); box->setValue(*stored); };
     QObject::connect(box, &QDoubleSpinBox::valueChanged, parent, [this] { Touch(); });
     return box;
   }
@@ -340,14 +341,14 @@ QString DimLoad(const DimensionStyle& s, const QString& key, const QString& def)
   if (key == "extLineColor") return Q(s.extLineColor);
   if (key == "extLineType1") return Q(s.extLineType);
   if (key == "arrow1") return QString(DimArrowTypeName(s.arrowType));
-  if (key == "arrowSize") return QString::number(s.arrowSizeInches, 'g', 6);
+  if (key == "arrowSize") return ExactText(s.arrowSizeInches);
   if (key == "textStyle") return s.textFont.empty() ? QString("Standard") : Q(s.textFont);
   if (key == "textColor") return Q(s.textColor);
-  if (key == "textHeight") return QString::number(s.textSizeInches, 'g', 6);
+  if (key == "textHeight") return ExactText(s.textSizeInches);
   if (key == "textVertical") return s.textAlign == DimTextAlign::Above ? "Above" : s.textAlign == DimTextAlign::Beside ? "Outside" : "Centered";
   if (key == "unitFormat") return DimUnitFormatName(s.unitFormat);
   if (key == "unitPrecision") return kDecimalPrecision.value(std::clamp(s.unitPrecision, 0, 8));
-  if (key == "scaleFactor") return QString::number(s.unitScale, 'g', 10);
+  if (key == "scaleFactor") return ExactText(s.unitScale);
   if (key == "suffix") return Q(s.unitSuffix);
   const auto it = s.props.find(S(key));
   return it == s.props.end() ? def : Q(it->second);
@@ -535,7 +536,7 @@ bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool creat
     linear->addRow("Prefix:", b.Text(dialog, "prefix", ""));
     linear->addRow("Suffix:", b.Text(dialog, "suffix", ""));
     auto* measure = Form();
-    measure->addRow("Scale factor:", b.Double(dialog, "scaleFactor", 1.0, 0.000001, 100000.0, 6));
+    measure->addRow("Scale factor:", b.Double(dialog, "scaleFactor", 1.0, 0.000001, 100000.0));
     measure->addRow(b.Check(dialog, "scaleLayoutOnly", "Apply to layout dimensions only", false));
     auto* zeros = new QGridLayout;
     zeros->addWidget(b.Check(dialog, "zeroLeading", "Leading", false), 0, 0);
@@ -584,7 +585,7 @@ bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool creat
     const auto add = [&](const QString& label, QWidget* w) { alt->addRow(label, w); altWidgets.push_back(w); };
     add("Unit format:", b.Combo(dialog, "altFormat", kUnitFormats, "Decimal"));
     add("Precision", b.Precision(dialog, "altPrecision", "altFormat", "0.00"));
-    add("Multiplier for alt units:", b.Double(dialog, "altMultiplier", kAltMultiplier, 0.000001, 1000000.0, 8));
+    add("Multiplier for alt units:", b.Double(dialog, "altMultiplier", kAltMultiplier, 0.000001, 1000000.0));
     add("Round distances  to:", b.Double(dialog, "altRound", 0.0, 0.0, 1000.0));
     add("Prefix:", b.Text(dialog, "altPrefix", ""));
     add("Suffix:", b.Text(dialog, "altSuffix", ""));
@@ -677,7 +678,7 @@ bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool creat
   // Feet-and-inch formats take a length in inches, as AutoCAD does. Choosing one sets the scale that gives inches in
   // this drawing's unit, and leaving it takes that scale off again. Any other scale is the user's own and stays.
   double inchesPerUnit = GoSurvey::Core::MetersPerInsUnit(insUnits, false) / 0.0254;
-  inchesPerUnit = inchesPerUnit > 0.0 ? std::round(inchesPerUnit * 1.0e6) / 1.0e6 : 12.0;
+  inchesPerUnit = inchesPerUnit > 0.0 ? std::round(inchesPerUnit * 1.0e12) / 1.0e12 : 12.0;
   auto* unitFormat = dialog->findChild<QComboBox*>("unitFormat");
   auto* altFormat = dialog->findChild<QComboBox*>("altFormat");
   auto* altEnabled = dialog->findChild<QCheckBox*>("altEnabled");
@@ -722,9 +723,9 @@ bool EditTextStyleDialog(QWidget* parent, TextStyle* style, bool create) {
   const TextStyle original = *style;
   Binder b([&](const QString& key, const QString& def) {
     if (key == "font") return original.fontFamily.empty() ? QString("romans.shx") : Q(original.fontFamily);
-    if (key == "height") return QString::number(original.heightInches);
-    if (key == "width") return QString::number(original.widthFactor);
-    if (key == "oblique") return QString::number(original.obliqueDeg);
+    if (key == "height") return ExactText(original.heightInches);
+    if (key == "width") return ExactText(original.widthFactor);
+    if (key == "oblique") return ExactText(original.obliqueDeg);
     if (key == "face") return original.bold ? (original.italic ? QString("Bold Italic") : QString("Bold")) : (original.italic ? QString("Italic") : QString("Regular"));
     const auto it = original.props.find(S(key));
     return it == original.props.end() ? def : Q(it->second);
@@ -763,7 +764,7 @@ bool EditTextStyleDialog(QWidget* parent, TextStyle* style, bool create) {
   effects->addRow(b.Check(&dialog, "backwards", "Backwards", false));
   effects->addRow(b.Check(&dialog, "vertical", "Vertical", false));
   effects->addRow("Width Factor:", b.Double(&dialog, "width", 1.0, 0.01, 100.0));
-  effects->addRow("Oblique Angle:", b.Double(&dialog, "oblique", 0.0, -85.0, 85.0, 1));
+  effects->addRow("Oblique Angle:", b.Double(&dialog, "oblique", 0.0, -85.0, 85.0));
   Group("Effects", root, effects);
   auto* preview = new QLabel(&dialog);
   preview->setMinimumHeight(100); preview->setFrameShape(QFrame::StyledPanel);
@@ -793,9 +794,9 @@ bool EditMultileaderStyleDialog(QWidget* parent, MultileaderStyle* style, bool c
   if (!style) return false;
   const MultileaderStyle original = *style;
   Binder b([&](const QString& key, const QString& def) {
-    if (key == "textHeight") return QString::number(original.textSizeInches);
-    if (key == "arrowSize") return QString::number(original.arrowSizeInches);
-    if (key == "landingGap") return QString::number(original.landingGapInches);
+    if (key == "textHeight") return ExactText(original.textSizeInches);
+    if (key == "arrowSize") return ExactText(original.arrowSizeInches);
+    if (key == "landingGap") return ExactText(original.landingGapInches);
     if (key == "annotative") return QString(original.annotativeDefault ? "1" : "0");
     if (key == "textStyle") return original.textFont.empty() ? QString("Standard") : Q(original.textFont);
     const auto it = original.props.find(S(key)); return it == original.props.end() ? def : Q(it->second);
@@ -903,17 +904,17 @@ bool EditTableStyleDialog(QWidget* parent, CadTableStyle* style, bool create, co
   Binder b([&](const QString& key, const QString& def) {
     const auto it = original.props.find(S(key));
     if (it != original.props.end()) return Q(it->second);
-    if (key == "Data.textHeight") return QString::number(original.textHeightInches);
-    if (key == "Header.textHeight") return QString::number(original.headerTextHeightInches);
-    if (key == "Title.textHeight") return QString::number(original.titleTextHeightInches);
+    if (key == "Data.textHeight") return ExactText(original.textHeightInches);
+    if (key == "Header.textHeight") return ExactText(original.headerTextHeightInches);
+    if (key == "Title.textHeight") return ExactText(original.titleTextHeightInches);
     if (key == "Data.textStyle") return original.textStyleName.empty() ? QString("Standard") : Q(original.textStyleName);
     if (key == "Header.textStyle") return original.headerTextStyleName.empty() ? QString("Standard") : Q(original.headerTextStyleName);
     if (key == "Title.textStyle") return original.titleTextStyleName.empty() ? QString("Standard") : Q(original.titleTextStyleName);
     if (key == "Data.textColor" && !original.dataTextColor.empty()) return Q(original.dataTextColor);
     if (key == "Header.textColor" && !original.headerTextColor.empty()) return Q(original.headerTextColor);
     if (key == "Title.textColor" && !original.titleTextColor.empty()) return Q(original.titleTextColor);
-    if (key == "columnWidth") return QString::number(original.columnWidthInches);
-    if (key == "rowHeight") return QString::number(original.rowHeightInches);
+    if (key == "columnWidth") return ExactText(original.columnWidthInches);
+    if (key == "rowHeight") return ExactText(original.rowHeightInches);
     return def;
   });
   QDialog dialog(parent); dialog.setObjectName("tableStyleEditor"); OpenNearTopLeft(dialog);
@@ -948,7 +949,7 @@ bool EditTableStyleDialog(QWidget* parent, CadTableStyle* style, bool create, co
     text->addRow("Text style:", b.Combo(&dialog, kind + ".textStyle", textStyleNames, "Standard"));
     text->addRow("Text height:", b.Double(&dialog, kind + ".textHeight", .125, .0001, 100000));
     text->addRow("Text color:", b.Color(&dialog, kind + ".textColor", "ByLayer"));
-    text->addRow("Text angle:", b.Double(&dialog, kind + ".textAngle", 0, -360, 360, 1));
+    text->addRow("Text angle:", b.Double(&dialog, kind + ".textAngle", 0, -360, 360));
     tabs->addTab(textPage, "Text");
     auto* bordersPage = new QWidget; auto* borders = new QFormLayout(bordersPage);
     borders->addRow("Lineweight:", b.Combo(&dialog, kind + ".borderWeight", kLineweights, "ByLayer"));
