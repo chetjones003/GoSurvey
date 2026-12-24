@@ -90,6 +90,17 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
     const int nv = b - a;
     if (nv < 2)
       continue;
+    if (PolylineIsStraight3d(content.userPolylineVerts, content.userPolylineVertsBulge, a, b)) {
+      std::vector<dwg_point_3d> pts;
+      for (int v = a; v < b; ++v)
+        pts.push_back({content.vertex(v).x, content.vertex(v).y, content.vertex(v).z});
+      if (Dwg_Entity_POLYLINE_3D* pl = dwg_add_POLYLINE_3D(blkhdr, nv, pts.data())) {
+        if (i < content.userPolylineClosed.size() && content.userPolylineClosed[i] != 0)
+          pl->flag = static_cast<BITCODE_RC>(pl->flag | 1);
+        apply(pl->parent, AttrAt(content.userPolylineAttrs, i));
+      }
+      continue;
+    }
     std::vector<dwg_point_2d> pts(static_cast<size_t>(nv));
     for (int v = 0; v < nv; ++v) {
       const size_t k = static_cast<size_t>(a + v);

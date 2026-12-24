@@ -98,7 +98,7 @@ void RunVolCsv(AppCommandState& st, const std::string& args, std::vector<std::st
            SurfaceNameForId(st, row.comparisonSurfaceId), row.result);
   }
   if (st.hasLastVolumeResult)  // under the names it was worked out for, not whatever the dashboard shows now
-    emit(st.volumeDashboard.hasResult ? "live" : "volumes", st.lastVolumeBaseName, st.lastVolumeComparisonName,
+    emit(st.lastVolumeIsLive ? "live" : "volumes", st.lastVolumeBaseName, st.lastVolumeComparisonName,
          st.lastVolumeResult);
   log.push_back("VOLCSV — wrote \"" + path + "\".");
 }

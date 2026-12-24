@@ -396,9 +396,59 @@ TEST_CASE("Volume reports print hand-math numbers under the right surfaces", "[h
     sheet = rows();
     REQUIRE(sheet.size() == 3);
     CHECK(sheet[2][1] == "\"After\"");
+    CHECK(sheet[1][0] == "\"Stage\"");
+    CHECK(sheet[2][0] == "\"volumes\"");
     six(tail(sheet[2]), true);
     six(tail(sheet[1]), false);  // the row added before keeps its own
   }
   std::filesystem::remove(csv);
   words.Finish(54 * 40);
+}
+
+TEST_CASE("A volume is never kept under a boundary it was not worked out in, or shown after a newer empty one",
+          "[handmath][volumes][issue1908]") {
+  AppCommandState st;
+  st.drawing.drawingInsUnits = 2;
+  std::vector<std::string> log;
+  const auto run = [&](const std::string& text) {
+    char buf[256];
+    std::snprintf(buf, sizeof(buf), "%s", text.c_str());
+    ProcessCommandLineSubmit(buf, sizeof(buf), st, log);
+  };
+  const auto level = [&](const char* name, double x, double z, std::uint64_t id) {
+    auto tin = std::make_shared<CadTin>();
+    tin->vertsXyz = {x, 0, z, x + 30, 0, z, x + 30, 30, z, x, 30, z};
+    tin->indices = {0, 1, 2, 0, 2, 3};
+    CadSurface s;
+    s.name = name;
+    s.tin = tin;
+    st.drawing.cadSurfaces.push_back(std::move(s));
+    EntityAttributes attrs;
+    attrs.id = id;
+    st.drawing.cadSurfaceAttrs.push_back(attrs);
+  };
+  level("Low", 0, 0, 901);
+  level("High", 0, 3, 902);
+  level("Away", 500, 0, 903);
+  auto& d = st.drawing;
+  d.userPolylineOffsets = {0, 4};
+  for (const auto& [x, y] : {std::pair{0.0, 0.0}, {10.0, 0.0}, {10.0, 10.0}, {0.0, 10.0}}) d.pushVertex({x, y, 0.0});
+  d.userPolylineClosed = {1};
+  d.userPolylineAttrs = {{}};
+  d.userPolylineAttrs[0].id = 904;
+  run("VOLDASH PICK Low, High");
+  for (CadSurface& s : d.cadSurfaces) s.builtAtRevision = st.cadGpuRevision;
+  run("VOLDASH RECOMPUTE");
+  run("VOLDASH CLIP 904");
+  run("VOLDASH ADD Stale");
+  CHECK(st.volumeDashboard.rows.empty());  // 30 x 30 x 3, not the 10 x 10 x 3 inside the boundary
+  run("VOLUMES Low, High, 904");
+  run("VOLDASH ADD Inside");
+  REQUIRE(st.volumeDashboard.rows.size() == 1);
+  CHECK(std::fabs(st.volumeDashboard.rows[0].result.fillFt3 - 300.0) < 1e-9);
+  run("VOLUMES Low, Away");
+  run("VOLREPORT");
+  REQUIRE(!d.cadAnnotations.empty());
+  CHECK(d.cadAnnotations.back().text.find("no common area") != std::string::npos);
+  CHECK(st.lastVolumeResult.fillFt3 == 0.0);
 }

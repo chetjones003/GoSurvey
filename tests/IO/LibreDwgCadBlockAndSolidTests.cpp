@@ -1256,3 +1256,83 @@ TEST_CASE("DWG export keeps layer handles valid after many entities (issue #167)
 // Note: this drawing has no off / frozen / locked layers — those flags stay covered by the
 // R2000 "multi-layer table end to end" case. AutoCAD-visual verification of the colours is out
 // of scope here (no AutoCAD/ODA in the build env; REQ-170).
+
+TEST_CASE("Blocks taken apart on opening keep a flip, and turn the blocks inside them (issue #1908)", "[dwg][libredwg][issue1908]") {
+  ScratchDir dir("dwg-flipped-exploded");
+  const auto p = (dir.path / "flipped.dwg").string();
+  Dwg_Data* dwg = dwg_new_Document(R_2000, 0, 0);
+  REQUIRE(dwg != nullptr);
+  auto* ms = dwg_model_space_object(dwg)->tio.object->tio.BLOCK_HEADER;
+  dwg_point_3d o{0.0, 0.0, 0.0}, to{10.0, 0.0, 0.0}, up{0.0, 4.0, 0.0};
+  Dwg_Object_BLOCK_HEADER* part = dwg_add_BLOCK_HEADER(dwg, "PART");
+  dwg_add_BLOCK(part, "PART");
+  dwg_add_LINE(part, &o, &to);
+  dwg_add_ENDBLK(part);
+  Dwg_Object_BLOCK_HEADER* group = dwg_add_BLOCK_HEADER(dwg, "*A1");  // AutoCAD's own name: no block in GoSurvey
+  group->anonymous = 1;
+  dwg_add_BLOCK(group, "*A1");
+  dwg_add_LINE(group, &to, &up);
+  Dwg_Entity_INSERT* inside = dwg_add_INSERT(group, &o, "PART", 1.0, 1.0, 1.0, 0.0);
+  REQUIRE(inside != nullptr);
+  inside->extrusion = {0.0, 0.0, -1.0};
+  dwg_add_ENDBLK(group);
+  // One turned 30 degrees; one flipped over at 1000 east, 500 north, which its own axes call -1000, 500.
+  const double turn = 3.14159265358979323846 / 6.0;
+  REQUIRE(dwg_add_INSERT(ms, &o, "*A1", 1.0, 1.0, 1.0, turn) != nullptr);
+  dwg_point_3d over{-1000.0, 500.0, 0.0};
+  Dwg_Entity_INSERT* flipped = dwg_add_INSERT(ms, &over, "*A1", 1.0, 1.0, 1.0, 0.0);
+  REQUIRE(flipped != nullptr);
+  flipped->extrusion = {0.0, 0.0, -1.0};
+  REQUIRE(dwg_write_file(p.c_str(), dwg) == 0);
+  dwg_free(dwg);
+  std::free(dwg);
+
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportLibreCadFile(st, p.c_str(), log, /*asDxf=*/false));
+  const double ox = st.drawing.worldDocumentOriginX, oy = st.drawing.worldDocumentOriginY;
+  REQUIRE(st.drawing.lineCount() == 2);
+  const auto isAt = [](double got, double want) { CHECK(std::fabs(got - want) < 1e-9); };
+  const CadLineRecord a = st.drawing.line(0), b = st.drawing.line(1);
+  isAt(a.x0 + ox, 10.0 * std::cos(turn)), isAt(a.y0 + oy, 5.0);
+  isAt(a.x1 + ox, -2.0), isAt(a.y1 + oy, 4.0 * std::cos(turn));
+  isAt(b.x0 + ox, 990.0), isAt(b.y0 + oy, 500.0);
+  isAt(b.x1 + ox, 1000.0), isAt(b.y1 + oy, 504.0);
+  // PART lies flipped in the group, so it runs 10 west; the group's turn carries that round, and its flip back to east.
+  REQUIRE(st.drawing.cadBlockRefs.size() == 2);
+  const auto end = [&](size_t i) {
+    std::vector<CadBlockWorldSeg> segs;
+    CadBlockCollectWorldLines(st.drawing.blockDefs, st.drawing.cadBlockRefs[i], EntityAttributes{}, &segs);
+    REQUIRE(segs.size() == 1);
+    return std::pair<double, double>(segs[0].x1 + ox, segs[0].y1 + oy);
+  };
+  isAt(end(0).first, -10.0 * std::cos(turn)), isAt(end(0).second, -5.0);
+  isAt(end(1).first, 1010.0), isAt(end(1).second, 500.0);
+}
+
+TEST_CASE("A polyline somebody hid is still there beside the hatch tied to it (issue #1908)", "[dwg][libredwg][issue1908]") {
+  ScratchDir dir("dwg-hidden-outline");
+  for (const bool tied : {true, false}) {
+    CAPTURE(tied);
+    const auto p = (dir.path / (tied ? "tied.dwg" : "loose.dwg")).string();
+    Dwg_Data* dwg = dwg_new_Document(R_2000, 0, 0);
+    REQUIRE(dwg != nullptr);
+    auto* ms = dwg_model_space_object(dwg)->tio.object->tio.BLOCK_HEADER;
+    const dwg_point_2d corners[] = {{0.0, 0.0}, {10.0, 0.0}, {10.0, 8.0}, {0.0, 8.0}};
+    Dwg_Entity_LWPOLYLINE* outline = dwg_add_LWPOLYLINE(ms, 4, corners);
+    REQUIRE(outline != nullptr);
+    outline->flag |= 512;
+    outline->parent->invisible = 1;
+    int err = 0;
+    const Dwg_Object* path = dwg_obj_generic_to_object(outline, &err);
+    REQUIRE(dwg_add_HATCH(ms, 1, "SOLID", tied, 1, &path) != nullptr);
+    REQUIRE(dwg_write_file(p.c_str(), dwg) == 0);
+    dwg_free(dwg);
+    std::free(dwg);
+    AppCommandState st;
+    std::vector<std::string> log;
+    REQUIRE(ImportLibreCadFile(st, p.c_str(), log, /*asDxf=*/false));
+    CHECK(st.drawing.userPolylineClosed.size() == (tied ? 1u : 0u));
+    CHECK(st.drawing.cadFilledRegions.size() == 1);
+  }
+}

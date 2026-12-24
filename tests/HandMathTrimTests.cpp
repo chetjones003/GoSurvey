@@ -759,7 +759,7 @@ TEST_CASE("STRETCH refits an arc through its moved end", "[handmath][trims][issu
   }
 }
 
-TEST_CASE("STRETCH keeps the height of a polyline's arcs", "[handmath][trims][issue1908]") {
+TEST_CASE("STRETCH keeps the height of the arcs in a polyline or feature line", "[handmath][trims][issue1908]") {
   struct Corner { long long x, y, bulge; };
   struct After { double x, y, bulge; };
   struct Path { bool closed; size_t moved; long long dx, dy; std::vector<Corner> corners; std::vector<After> after; };
@@ -792,6 +792,25 @@ TEST_CASE("STRETCH keeps the height of a polyline's arcs", "[handmath][trims][is
       for (size_t k = 0; k < p.after.size(); ++k) {
         worst = std::max(worst, std::hypot(d.vertex(k).x - e - p.after[k].x, d.vertex(k).y - n - p.after[k].y));
         if (p.closed || k + 1 < p.after.size()) worstBulge = std::max(worstBulge, std::fabs(d.userPolylineVertsBulge[k] - p.after[k].bulge));
+      }
+      // A feature line drawn on the same corners goes the same way.
+      AppCommandState line;
+      DrawingContent& f = line.drawing;
+      f.featureLineOffsets = {0, static_cast<int>(p.corners.size())};
+      f.featureLineClosed = {static_cast<std::uint8_t>(p.closed)};
+      f.featureLineAttrs = {{}};
+      f.featureLineInfo.resize(1);
+      for (const Corner& c : p.corners) {
+        f.featureLineVerts.insert(f.featureLineVerts.end(), {c.x / 1000.0 + e, c.y / 1000.0 + n, 0.0});
+        f.featureLineElevPt.push_back(0);
+        f.featureLineInfo[0].segmentBulges.push_back(c.bulge / 1e6);
+      }
+      line.selection = {{SelectedEntity::Type::FeatureLine, 0}};
+      ApplyStretchToSelection(line, p.dx / 1000.0, p.dy / 1000.0, 0.0, at.x - 5, at.x + 5, at.y - 5, at.y + 5, false, log);
+      for (size_t k = 0; k < p.after.size(); ++k) {
+        worst = std::max(worst, std::hypot(f.featureLineVerts[k * 3] - e - p.after[k].x, f.featureLineVerts[k * 3 + 1] - n - p.after[k].y));
+        if (p.closed || k + 1 < p.after.size())
+          worstBulge = std::max(worstBulge, std::fabs(f.featureLineInfo[0].bulgeAt(k) - p.after[k].bulge));
       }
     }
   CHECK(worst < 1e-8);

@@ -1628,6 +1628,14 @@ bool CadStretchFeatureLine(DrawingContent& d, int fi, const GoSurvey::Document::
   const int v1 = d.featureLineOffsets[static_cast<size_t>(fi) + 1];
   if (v0 < 0 || static_cast<size_t>(v1) * 3 > d.featureLineVerts.size())
     return false;
+  const auto chord = [&](int from) {  // in plan, of the segment leaving a vertex
+    const double* a = d.featureLineVerts.data() + static_cast<size_t>(from) * 3;
+    const double* b = d.featureLineVerts.data() + static_cast<size_t>(from + 1 < v1 ? from + 1 : v0) * 3;
+    return std::hypot(b[0] - a[0], b[1] - a[1]);
+  };
+  std::vector<double> was;
+  for (int vi = v0; vi < v1; ++vi)
+    was.push_back(chord(vi));
   bool moved = false;
   for (int vi = v0; vi < v1; ++vi) {
     const size_t b = static_cast<size_t>(vi) * 3;
@@ -1637,6 +1645,13 @@ bool CadStretchFeatureLine(DrawingContent& d, int fi, const GoSurvey::Document::
     d.featureLineVerts[b + 1] += w.delta.y;
     d.featureLineVerts[b + 2] += w.delta.z;
     moved = true;
+  }
+  // Each arc keeps its height over its chord, as a polyline's does.
+  if (moved && static_cast<size_t>(fi) < d.featureLineInfo.size()) {
+    std::vector<double>& bulges = d.featureLineInfo[static_cast<size_t>(fi)].segmentBulges;
+    for (size_t k = 0; k < was.size() && k < bulges.size(); ++k)
+      if (const double now = chord(v0 + static_cast<int>(k)); now != was[k] && now > 1e-4)
+        bulges[k] *= was[k] / now;
   }
   return moved;
 }

@@ -342,11 +342,13 @@ std::string VolumeSummary(const AppCommandState& st, const SurfaceVolumeResult& 
 }
 
 void RememberVolumeResult(AppCommandState& st, const SurfaceVolumeResult& r, const std::string& baseName,
-                          const std::string& comparisonName) {
+                          const std::string& comparisonName, std::uint64_t clipEntityId, bool live) {
   st.hasLastVolumeResult = true;
   st.lastVolumeResult = r;
   st.lastVolumeBaseName = baseName;
   st.lastVolumeComparisonName = comparisonName;
+  st.lastVolumeClipEntityId = clipEntityId;
+  st.lastVolumeIsLive = live;
   st.lastVolumeReportText = "Volume report: " + VolumeSummary(st, r);
 }
 

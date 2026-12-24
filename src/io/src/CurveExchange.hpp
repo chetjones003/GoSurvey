@@ -3,6 +3,7 @@
 #include "PolylineTiltedArc.hpp"
 
 #include <cmath>
+#include <vector>
 
 // How DXF and DWG state arcs, ellipses and inserted blocks, shared by both writers and both readers (issue #1908).
 //
@@ -14,6 +15,19 @@
 [[nodiscard]] inline double DwgAngle(double rad) {
   constexpr double kPi = 3.14159265358979323846;
   return std::fabs(rad) > kPi ? std::remainder(rad, 2.0 * kPi) : rad;
+}
+
+/// Whether corners \p first up to \p end change height with no curve between them. An LWPOLYLINE has one elevation, so
+/// both formats need the 3D POLYLINE for it, which can't hold a curve.
+[[nodiscard]] inline bool PolylineIsStraight3d(const std::vector<double>& xyz, const std::vector<double>& bulges, int first,
+                                               int end) {
+  bool climbs = false;
+  for (int v = first; v < end; ++v) {
+    const size_t k = static_cast<size_t>(v);
+    if (k < bulges.size() && bulges[k] != 0.0) return false;
+    climbs = climbs || xyz[k * 3 + 2] != xyz[static_cast<size_t>(first) * 3 + 2];
+  }
+  return climbs;
 }
 
 /// \p a drawn counter-clockwise: the same curve, from its other end when it ran clockwise.
@@ -61,6 +75,23 @@
   return true;
 }
 
+/// Gives \p out the turn that points a block's own X and Z axes along \p xAxis and \p zAxis, which are square and of length 1.
+inline void InsertRotationFromAxes(const ray3d::Vec3& xAxis, const ray3d::Vec3& zAxis, CadBlockXform* out) {
+  const ray3d::Vec3 yAxis = ray3d::Cross(zAxis, xAxis);
+  // CadBlockXformDirection applies Z, then Y, then X to a vector, so its matrix is Rx * Ry * Rz.
+  // The general CAD-block matrix helper decomposes Rz * Ry * Rx and is not the inverse here.
+  const double cy = std::hypot(xAxis.x, yAxis.x);
+  if (cy > 1e-6) {
+    out->rotX = std::atan2(-zAxis.y, zAxis.z);
+    out->rotY = std::atan2(zAxis.x, cy);
+    out->rotZ = std::atan2(-yAxis.x, xAxis.x);
+  } else {
+    out->rotX = 0.0;
+    out->rotY = std::copysign(1.57079632679489661923, zAxis.x);
+    out->rotZ = std::atan2(xAxis.y, yAxis.y);
+  }
+}
+
 /// Converts an INSERT's OCS normal/rotation into the block Euler convention used by CadBlockXform.
 [[nodiscard]] inline bool InsertRotationFromOcs(double nx, double ny, double nz, double rotationRad,
                                              CadBlockXform* out) {
@@ -70,24 +101,25 @@
   if (!ucs::FromNormal({0.0, 0.0, 0.0}, {nx, ny, nz}, &frame))
     return false;
   const double c = std::cos(rotationRad), s = std::sin(rotationRad);
-  const ray3d::Vec3 xAxis = ray3d::Add(ray3d::Scale(frame.xAxis, c), ray3d::Scale(frame.yAxis, s));
-  const ray3d::Vec3 yAxis = ray3d::Cross(frame.zAxis, xAxis);
-  const double m[3][3] = {{xAxis.x, yAxis.x, frame.zAxis.x},
-                          {xAxis.y, yAxis.y, frame.zAxis.y},
-                          {xAxis.z, yAxis.z, frame.zAxis.z}};
-  // CadBlockXformDirection applies Z, then Y, then X to a vector, so its matrix is Rx * Ry * Rz.
-  // The general CAD-block matrix helper decomposes Rz * Ry * Rx and is not the inverse here.
-  const double cy = std::hypot(m[0][0], m[0][1]);
-  if (cy > 1e-6) {
-    out->rotX = std::atan2(-m[1][2], m[2][2]);
-    out->rotY = std::atan2(m[0][2], cy);
-    out->rotZ = std::atan2(-m[0][1], m[0][0]);
-  } else {
-    out->rotX = 0.0;
-    out->rotY = std::copysign(1.57079632679489661923, m[0][2]);
-    out->rotZ = std::atan2(m[1][0], m[1][1]);
-  }
+  InsertRotationFromAxes(ray3d::Add(ray3d::Scale(frame.xAxis, c), ray3d::Scale(frame.yAxis, s)), frame.zAxis, out);
   return true;
+}
+
+/// Turns \p xf by \p rad about the drawing's Z axis. Only a level block takes that on its own rotation alone.
+inline void TurnInsert(double rad, CadBlockXform* xf) {
+  if (xf->rotX == 0.0 && xf->rotY == 0.0) {
+    xf->rotZ += rad;
+    return;
+  }
+  CadBlockXform own = *xf;
+  own.sx = own.sy = own.sz = 1.0;
+  const double c = std::cos(rad), s = std::sin(rad);
+  const auto axis = [&](double x, double z) {
+    ray3d::Vec3 v;
+    CadBlockXformDirection(own, x, 0.0, z, &v.x, &v.y, &v.z);
+    return ray3d::Vec3{c * v.x - s * v.y, s * v.x + c * v.y, v.z};
+  };
+  InsertRotationFromAxes(axis(1.0, 0.0), axis(0.0, 1.0), xf);
 }
 
 /// Converts a CadBlockXform orientation and WCS insertion point to an INSERT's OCS fields.

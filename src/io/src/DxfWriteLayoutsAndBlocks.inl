@@ -216,6 +216,24 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     if (b - a < 2 || static_cast<size_t>(b) * 3 > L.paperPolyVerts.size())
       continue;  // degenerate: the model writer skips these too
     const Common c = commonOf(attrAt(L.paperPolyAttrs, p));
+    if (PolylineIsStraight3d(L.paperPolyVerts, L.paperPolyVertsBulge, a, b)) {
+      std::vector<DxfOutPair> v;
+      begin(v, "POLYLINE", c);
+      const std::string handle = v[1].value;
+      const bool closed = p < L.paperPolyClosed.size() && L.paperPolyClosed[p] != 0;
+      v.insert(v.end(), {{100, "AcDb3dPolyline"}, {66, "1"}, {10, "0.0"}, {20, "0.0"}, {30, "0.0"}, {70, closed ? "9" : "8"}});
+      for (int vi = a; vi < b; ++vi) {
+        const double* at = L.paperPolyVerts.data() + static_cast<size_t>(vi) * 3;
+        begin(v, "VERTEX", c);
+        v.insert(v.end(), {{100, "AcDbVertex"}, {100, "AcDb3dPolylineVertex"}, {10, num(at[0])}, {20, num(at[1])},
+                           {30, num(at[2])}, {70, "32"}});
+      }
+      begin(v, "SEQEND", c);
+      for (size_t k = 3; k < v.size(); ++k)  // the corners belong to the polyline
+        if (v[k].code == 330) v[k].value = handle;
+      flush(v);
+      continue;
+    }
     DxfLwPolylineRecord rec;
     rec.handleHex = DxfHex((*nextHandle)++);
     rec.ownerHandleHex = ownerHex;

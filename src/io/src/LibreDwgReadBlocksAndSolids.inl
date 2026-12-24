@@ -638,7 +638,7 @@ static bool ImportNestedInsertAsBlockRef(AppCommandState& st, Dwg_Data* dwg, Dwg
   ref.xf.y = wy - st.drawing.worldDocumentOriginY;
   ref.xf.sx *= xf.sx;
   ref.xf.sy *= xf.sy;
-  ref.xf.rotZ += xf.ang;
+  TurnInsert(xf.ang, &ref.xf);
   ref.annotative = ImportEedMarksAnnotative(dwg, ent);
   ImportAnnotativeVisibilityFromEntityEed(ent, &ref.annotativeVisibleScaleNames);
   CollectInsertAttributes(dwg, ins, static_cast<double>(catalog.drawing.modelUnitsPerPlottedInch), ref.attributes);
@@ -683,6 +683,11 @@ void ExplodeInsert(AppCommandState& st, Dwg_Data* dwg, Dwg_Object_Entity* ent, i
   child.ang = ins->rotation;
   child.sx = ins->scale.x != 0.0 ? ins->scale.x : 1.0;
   child.sy = ins->scale.y != 0.0 ? ins->scale.y : 1.0;
+  if (ins->extrusion.z < 0.0 && ins->extrusion.x == 0.0 && ins->extrusion.y == 0.0) {  // flipped over: east and west trade places
+    child.ox = -child.ox;
+    child.ang = -child.ang;
+    child.sx = -child.sx;
+  }
   for (Dwg_Object* e = get_first_owned_entity(blk); e != nullptr; e = get_next_owned_entity(blk, e))
     ImportObject(st, dwg, e, child, depth + 1, skipHist, degenerateExtrusions, blockDefCatalog,
                  scaleContext);
