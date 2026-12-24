@@ -1283,6 +1283,10 @@ TEST_CASE("Blocks taken apart on opening keep a flip, and turn the blocks inside
   Dwg_Entity_INSERT* flipped = dwg_add_INSERT(ms, &over, "*A1", 1.0, 1.0, 1.0, 0.0);
   REQUIRE(flipped != nullptr);
   flipped->extrusion = {0.0, 0.0, -1.0};
+  dwg_point_3d alone{-2000.0, 700.0, 0.0};  // and PART by itself, flipped at 2000 east
+  Dwg_Entity_INSERT* named = dwg_add_INSERT(ms, &alone, "PART", 1.0, 1.0, 1.0, 0.0);
+  REQUIRE(named != nullptr);
+  named->extrusion = {0.0, 0.0, -1.0};
   REQUIRE(dwg_write_file(p.c_str(), dwg) == 0);
   dwg_free(dwg);
   std::free(dwg);
@@ -1299,7 +1303,7 @@ TEST_CASE("Blocks taken apart on opening keep a flip, and turn the blocks inside
   isAt(b.x0 + ox, 990.0), isAt(b.y0 + oy, 500.0);
   isAt(b.x1 + ox, 1000.0), isAt(b.y1 + oy, 504.0);
   // PART lies flipped in the group, so it runs 10 west; the group's turn carries that round, and its flip back to east.
-  REQUIRE(st.drawing.cadBlockRefs.size() == 2);
+  REQUIRE(st.drawing.cadBlockRefs.size() == 3);
   const auto end = [&](size_t i) {
     std::vector<CadBlockWorldSeg> segs;
     CadBlockCollectWorldLines(st.drawing.blockDefs, st.drawing.cadBlockRefs[i], EntityAttributes{}, &segs);
@@ -1308,6 +1312,7 @@ TEST_CASE("Blocks taken apart on opening keep a flip, and turn the blocks inside
   };
   isAt(end(0).first, -10.0 * std::cos(turn)), isAt(end(0).second, -5.0);
   isAt(end(1).first, 1010.0), isAt(end(1).second, 500.0);
+  isAt(end(2).first, 1990.0), isAt(end(2).second, 700.0);
 }
 
 TEST_CASE("A polyline somebody hid is still there beside the hatch tied to it (issue #1908)", "[dwg][libredwg][issue1908]") {
@@ -1335,4 +1340,36 @@ TEST_CASE("A polyline somebody hid is still there beside the hatch tied to it (i
     CHECK(st.drawing.userPolylineClosed.size() == (tied ? 1u : 0u));
     CHECK(st.drawing.cadFilledRegions.size() == 1);
   }
+}
+
+TEST_CASE("Only a hatch's own outlines are left out, however many loops it has (issue #1908)", "[dwg][libredwg][issue1908]") {
+  ScratchDir dir("dwg-hidden-beside-outlines");
+  const auto p = (dir.path / "loops.dwg").string();
+  Dwg_Data* dwg = dwg_new_Document(R_2000, 0, 0);
+  REQUIRE(dwg != nullptr);
+  auto* ms = dwg_model_space_object(dwg)->tio.object->tio.BLOCK_HEADER;
+  const auto hidden = [&](double x0, double x1) {
+    const dwg_point_2d corners[] = {{x0, x0}, {x1, x0}, {x1, x1}, {x0, x1}};
+    Dwg_Entity_LWPOLYLINE* line = dwg_add_LWPOLYLINE(ms, 4, corners);
+    REQUIRE(line != nullptr);
+    line->flag |= 512;
+    line->parent->invisible = 1;
+    int err = 0;
+    return static_cast<const Dwg_Object*>(dwg_obj_generic_to_object(line, &err));
+  };
+  hidden(50.0, 60.0);  // somebody's own, hidden just before the hatch was drawn
+  const Dwg_Object* loops[2];
+  loops[0] = hidden(0.0, 10.0);
+  loops[1] = hidden(4.0, 6.0);
+  loops[0] = &dwg->object[loops[1]->index - 1];  // adding an object can move the ones before it
+  REQUIRE(dwg_add_HATCH(ms, 1, "SOLID", false, 2, loops) != nullptr);
+  REQUIRE(dwg_write_file(p.c_str(), dwg) == 0);
+  dwg_free(dwg);
+  std::free(dwg);
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportLibreCadFile(st, p.c_str(), log, /*asDxf=*/false));
+  REQUIRE(st.drawing.userPolylineClosed.size() == 1);
+  CHECK(std::fabs(st.drawing.vertex(0).x + st.drawing.worldDocumentOriginX - 50.0) < 1e-9);
+  CHECK(st.drawing.cadFilledRegions.size() == 1);
 }

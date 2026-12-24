@@ -338,7 +338,7 @@ TEST_CASE("Volume reports print hand-math numbers under the right surfaces", "[h
     };
     const auto numbers = [&](const std::string& text) {
       std::vector<std::string> out;
-      const std::regex number("(-?[0-9]+(?:\.[0-9]+)?) (" + cubic + "|" + square + ")(?![0-9a-z])");
+      const std::regex number("(-?[0-9]+(?:\\.[0-9]+)?) (" + cubic + "|" + square + ")(?![0-9a-z])");
       for (std::sregex_iterator it(text.begin(), text.end(), number), end; it != end; ++it) out.push_back((*it)[1]);
       return out;
     };
