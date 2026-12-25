@@ -56,7 +56,8 @@ std::string FileStem(const std::string& recipient) {
 }
 
 /// CRC-32 and size of a file, streamed. False when it cannot be read.
-bool Fingerprint(const fs::path& file, std::uintmax_t* size, std::string* crcHex) {
+bool Fingerprint(const fs::path& file, std::uintmax_t* size, std::string* crcHex,
+                 const std::atomic<bool>* cancel = nullptr) {
   std::ifstream in(file, std::ios::binary);
   if (!in)
     return false;
@@ -64,6 +65,8 @@ bool Fingerprint(const fs::path& file, std::uintmax_t* size, std::string* crcHex
   std::uintmax_t total = 0;
   std::vector<char> buf(1 << 20);
   while (in) {
+    if (cancel && cancel->load())
+      return false;
     in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
     const std::streamsize n = in.gcount();
     if (n > 0) {
@@ -222,6 +225,62 @@ bool Create(gsproj::Project* p, const std::string& recipient, const std::vector<
   if (out)
     *out = std::move(rec);
   return true;
+}
+
+Changes CompareWithDisk(const gsproj::Project& p, const Record& r, const std::atomic<bool>* cancel) {
+  Changes out;
+  for (const Entry& e : r.items) {
+    if (cancel && cancel->load()) {
+      out.cancelled = true;
+      return out;
+    }
+    if (e.missing)
+      continue;
+    gsproj::TrackedItem item;
+    item.path = e.path;
+    item.kind = e.kind;
+    // A record is a file anyone can edit: never follow an in-project path out of the project folder.
+    if (e.kind == gsproj::kKindInProject && !gsproj::IsSafeRelativePath(e.path)) {
+      out.missing.push_back(e.path);
+      continue;
+    }
+    fs::path file = fs::u8path(projfiles::ResolveItem(p, item));
+    std::error_code ec;
+    if (e.kind == gsproj::kKindLocalLink) {
+      // "Copy links into the project" keeps the file name, so a former link is looked for by name.
+      const fs::path name = fs::u8path(e.path).filename();
+      const bool stillLinked = std::any_of(p.items.begin(), p.items.end(), [&](const gsproj::TrackedItem& t) {
+        return t.kind == gsproj::kKindLocalLink && t.path == e.path;
+      });
+      if (!stillLinked)
+        for (const gsproj::TrackedItem& t : p.items)
+          if (t.kind == gsproj::kKindInProject && fs::u8path(t.path).filename() == name) {
+            file = fs::u8path(projfiles::ResolveItem(p, t));
+            break;
+          }
+    }
+    const std::uintmax_t size = file.empty() ? 0 : fs::file_size(file, ec);
+    if (file.empty() || ec) {
+      out.missing.push_back(e.path);
+      continue;
+    }
+    if (size != e.sizeBytes) {
+      out.changed.push_back(e.path);
+      continue;
+    }
+    std::uintmax_t readSize = 0;
+    std::string crc;
+    if (!Fingerprint(file, &readSize, &crc, cancel)) {
+      if (cancel && cancel->load()) {
+        out.cancelled = true;
+        return out;
+      }
+      out.missing.push_back(e.path);
+    } else if (crc != e.crcHex) {
+      out.changed.push_back(e.path);
+    }
+  }
+  return out;
 }
 
 bool Read(const fs::path& file, Record* out, std::string* err) {

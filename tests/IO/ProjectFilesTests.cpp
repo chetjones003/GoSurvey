@@ -320,3 +320,66 @@ TEST_CASE("RoleForFile: .pts maps to PointCloud, same as .e57 (REQ-172 PTS incre
   CHECK(projfiles::RoleForFile("site.PTS") == projfiles::Role::PointCloud);
   CHECK(projfiles::RoleForFile("site.e57") == projfiles::Role::PointCloud);
 }
+
+TEST_CASE("[issue1931] a missing project file is put back where the project expects it", "[issue1931]") {
+  TempDir tmp("restore");
+  gsproj::Project p = MakeProject(tmp.path);
+  gsproj::TrackedItem item;
+  item.path = "PDFs/plan.pdf";
+  p.items.push_back(item);
+  WriteText(tmp.path / "found.pdf", "%PDF found");
+  WriteText(tmp.path / "found.dwg", "dwg");
+  std::string err;
+  CHECK_FALSE(projfiles::RestoreMissing(&p, "PDFs/plan.pdf", tmp.path / "found.dwg", nullptr, &err));
+  CHECK_FALSE(projfiles::RestoreMissing(&p, "PDFs/plan.pdf", tmp.path / "nowhere.pdf", nullptr, &err));
+  CHECK_FALSE(fs::exists(p.Folder() / "PDFs" / "plan.pdf"));
+
+  REQUIRE(projfiles::RestoreMissing(&p, "PDFs/plan.pdf", tmp.path / "found.pdf", nullptr, &err));
+  CHECK(ReadText(p.Folder() / "PDFs" / "plan.pdf") == "%PDF found");
+  CHECK(ReadText(tmp.path / "found.pdf") == "%PDF found");
+
+  // The file is there now, so a second pick must not overwrite it and it cannot be dropped as missing.
+  WriteText(tmp.path / "other.pdf", "%PDF other");
+  CHECK_FALSE(projfiles::RestoreMissing(&p, "PDFs/plan.pdf", tmp.path / "other.pdf", nullptr, &err));
+  CHECK_FALSE(projfiles::ForgetMissing(&p, "PDFs/plan.pdf", &err));
+  CHECK(ReadText(p.Folder() / "PDFs" / "plan.pdf") == "%PDF found");
+}
+
+TEST_CASE("[issue1931] a missing link becomes a project file without replacing another", "[issue1931]") {
+  TempDir tmp("restore-link");
+  gsproj::Project p = MakeProject(tmp.path);
+  gsproj::TrackedItem item;
+  item.path = (tmp.path / "gone" / "deed.pdf").u8string();
+  item.kind = gsproj::kKindLocalLink;
+  p.items.push_back(item);
+  WriteText(tmp.path / "found.pdf", "%PDF found");
+  WriteText(p.Folder() / "PDFs" / "deed.pdf", "%PDF mine");
+  std::string err;
+  std::pair<std::string, std::string> moved;
+  CHECK_FALSE(projfiles::RestoreMissing(&p, item.path, tmp.path / "found.pdf", &moved, &err));
+  CHECK(ReadText(p.Folder() / "PDFs" / "deed.pdf") == "%PDF mine");
+
+  fs::remove(p.Folder() / "PDFs" / "deed.pdf");
+  REQUIRE(projfiles::RestoreMissing(&p, item.path, tmp.path / "found.pdf", &moved, &err));
+  CHECK(moved.first == item.path);
+  REQUIRE(p.items.size() == 1);
+  CHECK(p.items[0].path == "PDFs/deed.pdf");
+  CHECK(p.items[0].kind == gsproj::kKindInProject);
+  CHECK(ReadText(p.Folder() / "PDFs" / "deed.pdf") == "%PDF found");
+}
+
+TEST_CASE("[issue1931] forgetting a missing file only drops it from the list", "[issue1931]") {
+  TempDir tmp("forget");
+  gsproj::Project p = MakeProject(tmp.path);
+  for (const char* path : {"PDFs/gone.pdf", "PDFs/kept.pdf"}) {
+    gsproj::TrackedItem item;
+    item.path = path;
+    p.items.push_back(item);
+  }
+  WriteText(p.Folder() / "PDFs" / "kept.pdf", "%PDF kept");
+  std::string err;
+  REQUIRE(projfiles::ForgetMissing(&p, "PDFs/gone.pdf", &err));
+  CHECK_FALSE(projfiles::ForgetMissing(&p, "PDFs/kept.pdf", &err));
+  REQUIRE(p.items.size() == 1);
+  CHECK(p.items[0].path == "PDFs/kept.pdf");
+}

@@ -378,6 +378,69 @@ bool IsPackOmittedName(const gsproj::Project& p, const std::string& fileName) {
   return false;
 }
 
+namespace {
+/// The tracked item \p itemPath when its file is not on disk, else null with \p err.
+gsproj::TrackedItem* MissingItem(gsproj::Project* p, const std::string& itemPath, std::string* err) {
+  gsproj::TrackedItem* item = nullptr;
+  for (gsproj::TrackedItem& t : p->items)
+    if (t.path == itemPath)
+      item = &t;
+  if (item == nullptr || (item->kind != gsproj::kKindInProject && item->kind != gsproj::kKindLocalLink)) {
+    Fail(err, "'" + itemPath + "' is not a file this project tracks.");
+    return nullptr;
+  }
+  std::error_code ec;
+  if (fs::is_regular_file(fs::u8path(ResolveItem(*p, *item)), ec)) {
+    Fail(err, "'" + itemPath + "' is not missing any more.");
+    return nullptr;
+  }
+  return item;
+}
+}  // namespace
+
+bool RestoreMissing(gsproj::Project* p, const std::string& itemPath, const fs::path& picked,
+                    std::pair<std::string, std::string>* moved, std::string* err) {
+  gsproj::TrackedItem* item = MissingItem(p, itemPath, err);
+  if (item == nullptr)
+    return false;
+  const fs::path old = fs::u8path(ResolveItem(*p, *item));
+  std::error_code ec;
+  if (!fs::is_regular_file(picked, ec))
+    return Fail(err, "'" + picked.u8string() + "' cannot be read.");
+  if (Lower(picked.extension().u8string()) != Lower(old.extension().u8string()))
+    return Fail(err, "Choose a " + old.extension().u8string() + " file to replace '" + old.filename().u8string() + "'.");
+  const Role role = RoleForFile(old);
+  AttachPlan plan;
+  if (item->kind == gsproj::kKindInProject) {
+    plan.dest = old;
+    plan.destRel = item->path;
+  } else {
+    const std::string rel = FolderOf(*p, role) + "/" + old.filename().u8string();
+    if (FindByPath(p, rel) != nullptr || fs::exists(p->Folder() / fs::u8path(rel), ec))
+      return Fail(err, "The project already has a different file named '" + old.filename().u8string() + "'.");
+    plan.dest = p->Folder() / fs::u8path(rel);
+    plan.destRel = rel;
+  }
+  plan.source = picked;
+  if (!CopyIn(plan, role, err))
+    return false;
+  if (item->kind == gsproj::kKindLocalLink) {
+    if (moved)
+      *moved = {item->path, plan.dest.u8string()};
+    item->path = plan.destRel;
+    item->kind = gsproj::kKindInProject;
+  }
+  return true;
+}
+
+bool ForgetMissing(gsproj::Project* p, const std::string& itemPath, std::string* err) {
+  const gsproj::TrackedItem* item = MissingItem(p, itemPath, err);
+  if (item == nullptr)
+    return false;
+  p->items.erase(p->items.begin() + (item - p->items.data()));
+  return true;
+}
+
 CopyLinksResult CopyLinksIn(gsproj::Project* p) {
   CopyLinksResult r;
   for (gsproj::TrackedItem& it : p->items) {

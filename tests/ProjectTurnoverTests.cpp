@@ -175,3 +175,39 @@ TEST_CASE("[req381] DateText is the UTC calendar date", "[req381]") {
   CHECK(projturn::DateText(951782400) == "2000-02-29");
   CHECK(projturn::DateText(1791201600) == "2026-10-05");
 }
+
+TEST_CASE("[issue1931] a past turnover reports the files that changed or went missing since", "[issue1931]") {
+  TempDir tmp("compare");
+  gsproj::Project p = MakeProject(tmp.path);
+  projturn::Record rec;
+  std::string err;
+  REQUIRE(projturn::Create(&p, "Acme", {"Drawings/EG.dwg", "PDFs/plan.pdf", "PointClouds/site.e57"}, 1791201600, kClean,
+                           false, &rec, &err));
+  CHECK(projturn::CompareWithDisk(p, rec, nullptr).Current());
+
+  WriteText(p.Folder() / "Drawings" / "EG.dwg", "drawing bytes XX");  // same size, so only the checksum can tell
+  fs::remove(p.Folder() / "PDFs" / "plan.pdf");
+  WriteText(p.Folder() / "PointClouds" / "site.e57", "shorter");
+  const projturn::Changes changes = projturn::CompareWithDisk(p, rec, nullptr);
+  CHECK_FALSE(changes.Current());
+  CHECK(changes.changed == std::vector<std::string>{"Drawings/EG.dwg", "PointClouds/site.e57"});
+  CHECK(changes.missing == std::vector<std::string>{"PDFs/plan.pdf"});
+
+  const std::atomic<bool> cancel{true};
+  const projturn::Changes stopped = projturn::CompareWithDisk(p, rec, &cancel);
+  CHECK(stopped.cancelled);
+  CHECK_FALSE(stopped.Current());
+}
+
+TEST_CASE("[issue1931] comparing a turnover never follows a record out of the project", "[issue1931]") {
+  TempDir tmp("compare-escape");
+  gsproj::Project p = MakeProject(tmp.path);
+  WriteText(tmp.path / "outside.txt", "secret");
+  projturn::Record rec;
+  projturn::Entry entry;
+  entry.path = "../outside.txt";
+  entry.kind = gsproj::kKindInProject;
+  entry.sizeBytes = 6;
+  rec.items.push_back(entry);
+  CHECK(projturn::CompareWithDisk(p, rec, nullptr).missing == std::vector<std::string>{"../outside.txt"});
+}

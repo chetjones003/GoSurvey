@@ -22,7 +22,7 @@
     std::string recoverySuggestedPath;
   };
   /// REQ-374 / REQ-382 (#696 P1): one entry per open project. Each drawing tab belongs to exactly one
-  /// session (or none). A session with no tabs left is closed and its lock released (ServiceProjects).
+  /// session (or none). A session stays open, with its lock, until the user closes the project (#1931).
   struct ProjectSession {
     uint32_t         uid = 0;
     gsproj::Project  project;
@@ -39,6 +39,9 @@
   };
   std::vector<ProjectSession> openProjects;
   uint32_t                    nextProjectUid = 1u;
+  /// #1931: the project whose Home page is showing while no drawing is active (activeDrawingIdx 0), or 0
+  /// for the Start page. Project commands act on it when there is no active drawing.
+  uint32_t                    projectHomeUid = 0;
   /// A question the user must answer before a project open can continue (damaged marker, or the lock
   /// is held). Drawn as a modal by DrawProjectDialogs; the continuation re-enters the open path.
   struct ProjectPrompt {

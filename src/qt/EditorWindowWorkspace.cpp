@@ -356,7 +356,9 @@ void EditorWindow::BuildRibbon() {
   BuildRibbonPages();
   InstallDrawingDocumentTabStripImpl(this, m_Tabs);
   if (auto* newTab = findChild<QToolButton*>("drawingTabNew"))
-    connect(newTab, &QToolButton::clicked, this, [this] { NewDrawing(); });
+    connect(newTab, &QToolButton::clicked, this, [this] {
+      NewDrawing(m_State.activeDrawingIdx == 0 ? m_State.projectHomeUid : 0);  // from a project's Home it belongs to it
+    });
 }
 
 // Tab order in the Toolspace: Project, Prospector, Settings (REQ-142).

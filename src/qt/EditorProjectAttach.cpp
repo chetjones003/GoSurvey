@@ -218,11 +218,8 @@ void EditorWindow::ShowProjectAttachPrompt() {
 }
 
 void EditorWindow::AddPdfToProjectFromDisk() {
-  const int tab = m_State.activeDrawingIdx;
-  const bool inProject = tab > 0 && tab < static_cast<int>(m_State.drawingTabs.size()) &&
-                         m_State.drawingTabs[static_cast<size_t>(tab)].projectUid != 0;
-  if (!inProject) {
-    QMessageBox::information(this, "Add PDF to project", "Open a drawing that belongs to a project first.");
+  if (ActiveOrHomeProjectUid(m_State) == 0) {
+    QMessageBox::information(this, "Add PDF to project", "Open a project first.");
     return;
   }
   const QString path = QFileDialog::getOpenFileName(this, "Add PDF to project", {}, "PDF (*.pdf)");

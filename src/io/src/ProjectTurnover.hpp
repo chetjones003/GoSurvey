@@ -13,6 +13,7 @@
 #include "Project.hpp"
 #include "ProjectFiles.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -62,6 +63,20 @@ bool Read(const std::filesystem::path& file, Record* out, std::string* err);
 /// The records in the project's Turnovers folder, newest first. A damaged one is skipped and named in
 /// \p problems ("<file>: why") for the caller to log.
 std::vector<Record> List(const gsproj::Project& p, std::vector<std::string>* problems);
+
+/// What happened to the delivered files since \p Record was made (#1931).
+struct Changes {
+  std::vector<std::string> changed;  ///< on disk now with other contents than were handed over
+  std::vector<std::string> missing;  ///< handed over, but not readable now
+  bool                     cancelled = false;  ///< stopped early through the cancel flag; the lists are incomplete
+  bool Current() const { return !cancelled && changed.empty() && missing.empty(); }
+};
+
+/// Compares every item of \p r with the file on disk, by size first and then by CRC-32. An item that was
+/// already missing when the turnover was made is skipped: nothing was delivered to compare with. A linked
+/// file that has since been copied into the project is found there. Reads whole files, so callers run it
+/// off the UI thread; \p cancel (may be null) stops it early.
+Changes CompareWithDisk(const gsproj::Project& p, const Record& r, const std::atomic<bool>* cancel);
 
 /// True when the tracked item \p path is a turnover record (it sits in the project's Turnovers folder).
 bool IsRecordPath(const gsproj::Project& p, const std::string& path);

@@ -345,6 +345,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   };
   modelLayout->addWidget(m_Viewport, 1);
   m_Pages->addWidget(modelPage);
+  CreateProjectHomePage();
   centerLayout->addWidget(m_Pages, 1);
   // The layout tabs share the status bar's row, so the drawing keeps the height of a row of their own.
   auto* spaceBar = new QWidget(this);
@@ -434,6 +435,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     ServiceBackgroundSave();
     ServiceTelemetry();
     ServiceUpdate();
+    ServiceTurnoverCheck();
     const auto before = m_State.cadGpuRevision;
     const auto logSize = m_Log.size();
     TickSurfaceRebuilds(m_State, m_Log); ServicePointCloudImport(); TickVolumeDashboard(m_State);
@@ -442,8 +444,8 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     else ServiceUiRequests();
   });
   service->start();
-  connect(m_Tabs, &QTabBar::currentChanged, this, [this](int index) { if (!m_Refreshing) SwitchDrawing(index); });
-  connect(m_Tabs, &QTabBar::tabCloseRequested, this, [this](int index) { CloseDrawing(index); });
+  connect(m_Tabs, &QTabBar::currentChanged, this, [this](int tab) { if (!m_Refreshing) ActivateDocumentTab(tab); });
+  connect(m_Tabs, &QTabBar::tabCloseRequested, this, [this](int tab) { CloseDocumentTab(tab); });
   connect(m_SpaceTabs, &QTabBar::currentChanged, this, [this](int tab) {
     if (m_Refreshing || tab < 0 || m_State.activeDrawingIdx == 0) return;
     const int space = tab == 0 ? kModelSpaceIndex : tab - 1;
@@ -753,9 +755,7 @@ void EditorWindow::showEvent(QShowEvent* event) {
 
 void EditorWindow::NewDrawing(std::uint32_t projectUid) {
   RefreshProjects();
-  if (projectUid == 0 && m_State.activeDrawingIdx > 0 &&
-      m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size()))
-    projectUid = m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid;
+  if (projectUid == 0) projectUid = ActiveOrHomeProjectUid(m_State);
   if (projectUid == 0) {
     QString templatePath = QString::fromUtf8(m_State.defaultDrawingTemplatePathUtf8);
     if (templatePath.isEmpty()) {
@@ -1202,14 +1202,7 @@ void EditorWindow::CloseDrawing(int index) {
   RestoreDocumentFromSnapshot(m_State, next);
   m_State.activeDrawingIdx = next;
   m_State.prevDrawingIdx = next;
-  for (auto it = m_State.openProjects.begin(); it != m_State.openProjects.end();) {
-    const bool used = std::any_of(m_State.drawingTabs.begin(), m_State.drawingTabs.end(),
-        [&](const auto& tab) { return tab.projectUid == it->uid; });
-    if (used) { ++it; continue; }
-    FlushProjectPointDb(*it, m_Log);
-    if (!it->readOnly) gsproj::Release(it->project.file, it->me);
-    it = m_State.openProjects.erase(it);
-  }
+  if (next == 0) m_State.projectHomeUid = uid;  // back to the project's Home page, or Start for a loose drawing
   m_Viewport->InvalidateGeometry();
   Refresh();
 }
@@ -1224,13 +1217,18 @@ void EditorWindow::closeEvent(QCloseEvent* event) {
   for (auto* child : findChildren<QMainWindow*>())
     if (child->parentWidget() == this && !child->close()) { event->ignore(); return; }
   const int previous = m_State.activeDrawingIdx;
+  const auto previousHome = m_State.projectHomeUid;
+  const auto goBack = [&] {
+    if (previous == 0 && previousHome != 0) ShowProjectHome(previousHome);
+    else SwitchDrawing(previous);
+  };
   for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
     SwitchDrawing(i);
-    if (!ConfirmSave()) { SwitchDrawing(previous); event->ignore(); return; }
+    if (!ConfirmSave()) { goBack(); event->ignore(); return; }
   }
   if (!ProjectsWithUnsavedPoints(m_State, 0, m_Log).empty()) {
     QMessageBox::warning(this, "Unsaved project points", "Project points could not be saved. Resolve the write error before exiting.");
-    SwitchDrawing(previous);
+    goBack();
     event->ignore();
     return;
   }
@@ -1246,7 +1244,7 @@ void EditorWindow::closeEvent(QCloseEvent* event) {
     // A declined elevation prompt reports "back to the offer", but the installer is already
     // downloaded and verified: offer Install again, not a second download.
     if (m_Update->phase == update::Phase::UpdateReady) m_Update->phase = update::Phase::ReadyToLaunch;
-    SwitchDrawing(previous);
+    goBack();
     event->ignore();
     return;
   }
@@ -1682,18 +1680,36 @@ void EditorWindow::Refresh() {
   SyncAlignmentLayout();  // REQ-486: the docked layout table follows undo, grips, commands and tab switches
   SyncAlignmentLayoutTools();  // REQ-485.1: the layout toolbar follows the alignment being laid out
   const QSignalBlocker tabBlock(m_Tabs);
-  while (m_Tabs->count() > static_cast<int>(m_State.drawingTabs.size())) m_Tabs->removeTab(m_Tabs->count() - 1);
+  const int homeTabs = static_cast<int>(m_State.openProjects.size());
+  const int tabCount = homeTabs + static_cast<int>(m_State.drawingTabs.size());
+  while (m_Tabs->count() > tabCount) m_Tabs->removeTab(m_Tabs->count() - 1);
+  while (m_Tabs->count() < tabCount) m_Tabs->addTab(QString());
+  const auto setTab = [this](int tab, const QString& title, const QString& tip, const QIcon& icon, const char* close) {
+    if (m_Tabs->tabText(tab) != title) m_Tabs->setTabText(tab, title);
+    m_Tabs->setTabToolTip(tab, tip);
+    m_Tabs->setTabIcon(tab, icon);
+    if (auto* button = m_Tabs->tabButton(tab, QTabBar::RightSide)) {
+      button->setToolTip(close);
+      button->setAccessibleName(close);
+    }
+  };
+  for (int i = 0; i < homeTabs; ++i) {
+    const auto& project = m_State.openProjects[static_cast<size_t>(i)].project;
+    setTab(1 + i, QString::fromUtf8(project.name.c_str()),
+           "Project home\n" + QDir::toNativeSeparators(QString::fromStdWString(project.Folder().wstring())),
+           CadCommandIcon("file-open.svg"), "Close project");
+  }
   for (int i = 0; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
     QString title = QString::fromUtf8(m_State.drawingTabs[i].name.c_str());
     const bool dirty = i == m_State.activeDrawingIdx ? m_State.cadGpuRevision != m_State.activeDocSavedRevision :
         m_State.documents[i].cadGpuRevision != m_State.documents[i].savedRevision;
     if (i > 0 && dirty) title += " *";
-    if (i == m_Tabs->count()) m_Tabs->addTab(title); else m_Tabs->setTabText(i, title);
+    setTab(i == 0 ? 0 : homeTabs + i, title, {}, {}, "Close drawing");
   }
   m_Tabs->setTabButton(0, QTabBar::RightSide, nullptr);
   if (m_Tabs->count() > 0)
     m_Tabs->setTabIcon(0, windowIcon().pixmap(16, 16));
-  m_Tabs->setCurrentIndex(m_State.activeDrawingIdx);
+  m_Tabs->setCurrentIndex(DocumentTabOf(m_State.activeDrawingIdx));
   {
     const QSignalBlocker spaceBlock(m_SpaceTabs);
     while (m_SpaceTabs->count() > static_cast<int>(m_State.drawing.paperLayouts.size()) + 1)
@@ -1710,11 +1726,22 @@ void EditorWindow::Refresh() {
   }
   if (auto* spaceBar = findChild<QWidget*>("paperSpaceBar"))
     spaceBar->setVisible(m_State.activeDrawingIdx > 0);
-  if (auto* drawingTabRow = findChild<QWidget*>("drawingTabRow"))
-    drawingTabRow->setVisible(true);
-  m_Tabs->update();
-  m_Pages->setCurrentIndex(m_State.activeDrawingIdx == 0 ? 0 : 1);
   const bool drawingActive = m_State.activeDrawingIdx > 0;
+  if (auto* drawingTabRow = findChild<QWidget*>("drawingTabRow")) {
+    // The ribbon carries the tabs, and only a drawing has a ribbon: on Start and a project's Home they sit over the page.
+    auto* ribbonLayout = findChild<QVBoxLayout*>("ribbonOuterLayout");
+    auto* pageLayout = qobject_cast<QVBoxLayout*>(m_Pages->parentWidget()->layout());
+    if (auto* host = drawingActive ? ribbonLayout : pageLayout; host && host->indexOf(drawingTabRow) < 0) {
+      (drawingActive ? pageLayout : ribbonLayout)->removeWidget(drawingTabRow);
+      host->insertWidget(drawingActive ? host->count() : 0, drawingTabRow);
+    }
+    drawingTabRow->setVisible(drawingActive || m_Tabs->count() > 1);
+  }
+  m_Tabs->updateGeometry();
+  m_Tabs->update();
+  const bool homeActive = !drawingActive && m_State.projectHomeUid != 0;
+  if (homeActive) RefreshProjectHome();
+  m_Pages->setCurrentIndex(drawingActive ? 1 : homeActive ? 2 : 0);
   if (auto* drawingSettings = findChild<QAction*>("command_DRAWINGSETTINGS"))
     drawingSettings->setEnabled(drawingActive);
   if (auto* ribbon = findChild<QToolBar*>("ribbonBar")) ribbon->setVisible(drawingActive);
@@ -1722,7 +1749,7 @@ void EditorWindow::Refresh() {
   statusBar()->setVisible(drawingActive);
   if (auto* quick = findChild<QWidget*>("titleQuickActions")) quick->setVisible(drawingActive);
   if (auto* title = findChild<QLabel*>("titleActiveDrawing"))
-    title->setText(drawingActive ? m_Tabs->tabText(m_State.activeDrawingIdx) : QString());
+    title->setText(drawingActive || homeActive ? m_Tabs->tabText(m_Tabs->currentIndex()) : QString());
   const bool toolspaceRequested = m_State.toolspaceVisibilityRequested;
   if (toolspaceRequested) {
     m_State.toolspaceVisibilityRequested = false;
@@ -2184,8 +2211,8 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
     action();
     return refused;
   };
-  if (!expectBlockEditRefusal([&] { m_Tabs->setCurrentIndex(secondDrawing); }) ||
-      m_Tabs->currentIndex() != 1 || m_State.activeDrawingIdx != 1 || !m_State.blockEditActive) {
+  if (!expectBlockEditRefusal([&] { m_Tabs->setCurrentIndex(DocumentTabOf(secondDrawing)); }) ||
+      m_Tabs->currentIndex() != DocumentTabOf(1) || m_State.activeDrawingIdx != 1 || !m_State.blockEditActive) {
     error = "BEDIT did not keep the active drawing tab selected"; return false;
   }
   if (!expectBlockEditRefusal([&] { CreateDrawingFromTemplate(); }) ||

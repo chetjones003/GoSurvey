@@ -2,6 +2,7 @@
 #include "RecentDrawings.hpp"
 #include "QtTheme.hpp"
 #include "TopographicArtwork.hpp"
+#include "ProjectHomePage.hpp"
 #include "Project.hpp"
 #include "Version.hpp"
 #include <QAction>
@@ -398,6 +399,25 @@ QString DrawingProjectTag(const QString& drawingPath) {
 }
 
 } // namespace
+
+QWidget* MakeDrawingPreview(const QImage& picture, QWidget* parent) {
+  if (!picture.isNull()) return new RecentDrawingPreview(picture, parent);
+  const bool dark = !qApp->property("cadLightTheme").toBool();
+  return new RecentDrawingPreview(PlaceholderPicture(dark, [](QPainter& painter) {
+    CadCommandIcon("file-active.svg").paint(&painter, QRect(196, 140, 120, 120));
+  }), parent);
+}
+
+QImage EditorWindow::DrawingThumbnail(const QString& drawingPath) const {
+  std::error_code ec;
+  const std::filesystem::path file(drawingPath.toStdWString());
+  for (const auto& entry : recent::Load(m_StartDataDirectory / "gosurvey-recent.json")) {
+    if (!std::filesystem::equivalent(std::filesystem::u8path(entry.path), file, ec) || ec) continue;
+    QImage image = LoadThumbnail(m_StartDataDirectory, entry);
+    return HasVisibleDrawingPreview(image) ? image : QImage();
+  }
+  return {};
+}
 
 bool EditorWindow::HasVisibleDrawingPreview(const QImage& image) {
   if (image.isNull()) return false;

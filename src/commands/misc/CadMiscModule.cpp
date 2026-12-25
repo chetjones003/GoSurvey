@@ -241,10 +241,7 @@ void ExtractCenterlineSession::onCancel(AppCommandState&, std::vector<std::strin
 namespace {
 
 uint32_t ActiveDrawingProjectUid(const AppCommandState& st) {
-  return st.activeDrawingIdx >= 1 &&
-                 st.activeDrawingIdx < static_cast<int>(st.drawingTabs.size())
-             ? st.drawingTabs[static_cast<size_t>(st.activeDrawingIdx)].projectUid
-             : 0u;
+  return ActiveOrHomeProjectUid(st);
 }
 
 } // namespace
