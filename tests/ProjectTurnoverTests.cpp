@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -210,4 +211,68 @@ TEST_CASE("[issue1931] comparing a turnover never follows a record out of the pr
   entry.sizeBytes = 6;
   rec.items.push_back(entry);
   CHECK(projturn::CompareWithDisk(p, rec, nullptr).missing == std::vector<std::string>{"../outside.txt"});
+
+  // An absolute path is only read while the project itself links it, whatever the record claims.
+  const std::string outside = (tmp.path / "outside.txt").u8string();
+  rec.items[0].path = outside;
+  rec.items[0].kind = gsproj::kKindLocalLink;
+  CHECK(projturn::DeliveredFile(p, rec.items[0]).empty());
+  CHECK(projturn::CompareWithDisk(p, rec, nullptr).missing == std::vector<std::string>{outside});
+  gsproj::TrackedItem link;
+  link.path = outside;
+  link.kind = gsproj::kKindLocalLink;
+  p.items.push_back(link);
+  CHECK(projturn::DeliveredFile(p, rec.items[0]) == fs::u8path(outside));
+  // Copied into the project since, it is found there by name.
+  p.items.back().path = "PDFs/outside.txt";
+  p.items.back().kind = gsproj::kKindInProject;
+  CHECK(projturn::DeliveredFile(p, rec.items[0]).parent_path().filename() == "PDFs");
+}
+
+TEST_CASE("[issue1931] the turnover comparison key follows the records and every delivered file", "[issue1931]") {
+  TempDir tmp("compare-key");
+  gsproj::Project p = MakeProject(tmp.path);
+  projturn::Record rec;
+  std::string err;
+  REQUIRE(projturn::Create(&p, "Acme", {"Drawings/EG.dwg", "PDFs/plan.pdf"}, 1791201600, kClean, false, &rec, &err));
+  const auto key = [&] { return projturn::ComparisonKey(p, {rec}); };
+  const std::string before = key();
+  CHECK(key() == before);
+
+  // A delivered file the project no longer lists still counts, gone and back again.
+  const fs::path plan = p.Folder() / "PDFs" / "plan.pdf";
+  fs::rename(plan, tmp.path / "plan.pdf");
+  p.items.erase(std::remove_if(p.items.begin(), p.items.end(), [](const auto& t) { return t.path == "PDFs/plan.pdf"; }), p.items.end());
+  const std::string gone = key();
+  CHECK(gone != before);
+  fs::rename(tmp.path / "plan.pdf", plan);
+  CHECK(key() != gone);
+
+  rec.items[0].crcHex = "00000000";  // the record edited in place
+  CHECK(key() != before);
+}
+
+TEST_CASE("[issue1931] turnovers that share a file read it once", "[issue1931]") {
+  TempDir tmp("compare-once");
+  gsproj::Project p = MakeProject(tmp.path);
+  projturn::Record rec;
+  std::string err;
+  REQUIRE(projturn::Create(&p, "Acme", {"Drawings/EG.dwg"}, 1791201600, kClean, false, &rec, &err));
+  projturn::Checksums checksums;
+  CHECK(projturn::CompareWithDisk(p, rec, nullptr, &checksums).Current());
+  REQUIRE(checksums.size() == 1);
+  checksums.begin()->second = "00000000";  // only a second read could still call it current
+  CHECK(projturn::CompareWithDisk(p, rec, nullptr, &checksums).changed == std::vector<std::string>{"Drawings/EG.dwg"});
+}
+
+TEST_CASE("[issue1931] a turnover record with a field of the wrong type is refused", "[issue1931]") {
+  TempDir tmp("wrong-type");
+  projturn::Record rec;
+  std::string err;
+  for (const char* text : {R"({"recipient":"A","items":[{"path":"a","sizeBytes":"big"}]})",
+                           R"({"recipient":"A","items":[],"createdUnix":"today"})"}) {
+    WriteText(tmp.path / "bad.gsturnover", text);
+    CHECK_FALSE(projturn::Read(tmp.path / "bad.gsturnover", &rec, &err));
+    CHECK(err == "not a turnover record");
+  }
 }

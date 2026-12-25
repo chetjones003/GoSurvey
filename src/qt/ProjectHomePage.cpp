@@ -26,6 +26,7 @@ constexpr int kGap = 12;
 constexpr int kCardMinWidth = 190;
 constexpr int kCardHeight = 176;
 constexpr int kPanelMinWidth = 330;
+constexpr int kMaxFileName = 130;  ///< width of a changed file's name in a turnover row
 constexpr size_t kMaxRows = 6;  ///< rows a panel lists before "Show all"
 
 /// One line of text that elides instead of widening the page.
@@ -423,16 +424,22 @@ void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
     auto* row = turnovers->AddRow();
     auto* who = new QVBoxLayout;
     who->setSpacing(0);
-    who->addWidget(new LineLabel(record.recipient, "projectHomeText", turnovers));
+    auto* recipient = new LineLabel(record.recipient, "projectHomeText", turnovers);
+    recipient->setToolTip(record.recipient);
+    who->addWidget(recipient);
     who->addWidget(new LineLabel(record.detail, "projectHomeDetail", turnovers));
     row->addLayout(who, 1);
     using State = ProjectHomeModel::Turnover::State;
     const auto count = record.differences.size();
-    auto* state = new QLabel(record.state == State::Checking ? QString::fromUtf8("Checking…")
-                             : record.state == State::Current ? QStringLiteral("Still current")
-                             : count == 1 ? record.differences.front().section('/', -1) + " changed since"
-                                          : QString("%1 files changed since").arg(count), turnovers);
-    state->setTextFormat(Qt::PlainText);
+    // Only the file name is shortened, so who it went to and "changed since" stay readable; the tooltip has it in full.
+    const auto changedFile = [&] {
+      return fontMetrics().elidedText(record.differences.front().section('/', -1), Qt::ElideMiddle, kMaxFileName);
+    };
+    auto* state = new LineLabel(record.state == State::Checking ? QString::fromUtf8("Checking…")
+                                : record.state == State::Current ? QStringLiteral("Still current")
+                                : count == 1 ? changedFile() + " changed since"
+                                             : QString("%1 files changed since").arg(count), "projectHomeState", turnovers);
+    state->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     QtSetTone(state, record.state == State::Checking ? "secondary" : record.state == State::Current ? "good" : "warning");
     state->setToolTip(count ? "Different from what was handed over:\n" + record.differences.join('\n')
                             : record.state == State::Current ? QStringLiteral("Every file is the same as when it was handed over.")

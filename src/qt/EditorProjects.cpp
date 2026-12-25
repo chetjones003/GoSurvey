@@ -746,7 +746,7 @@ void EditorWindow::ShowProjectPointWarning() {
 /// Past turnovers compared with the files on disk now. One runs at a time, for the project on screen; its result is
 /// kept until a compared file or the list of turnovers changes.
 struct TurnoverCheck {
-  std::string signature;  ///< the project, its turnovers and the size and time of every file they name
+  std::string signature;  ///< projturn::ComparisonKey of what was compared
   std::atomic<bool> cancel{false};
   std::map<std::string, projturn::Changes> results;  ///< by record path, once done
   bool done = false;
@@ -756,24 +756,6 @@ struct TurnoverCheck {
 
 namespace {
 QString Utf8Text(const std::string& text) { return QString::fromUtf8(text.c_str()); }
-
-std::string TurnoverSignature(const gsproj::Project& project, const std::vector<projturn::Record>& records) {
-  std::string key = project.id + '|' + project.file.u8string();
-  const auto addFile = [&key](const std::string& path) {
-    std::error_code ec;
-    const auto file = std::filesystem::u8path(path);
-    const auto size = std::filesystem::file_size(file, ec);
-    key += ec ? std::string("|gone") : '|' + std::to_string(size);
-    const auto time = std::filesystem::last_write_time(file, ec);
-    if (!ec) key += '@' + std::to_string(time.time_since_epoch().count());
-  };
-  for (const auto& record : records) key += '|' + record.file + '#' + std::to_string(record.createdUnix);
-  // Every tracked file, so a former link that was copied into the project is covered too.
-  if (!records.empty())
-    for (const auto& item : project.items)
-      if (!projturn::IsRecordPath(project, item.path)) addFile(projfiles::ResolveItem(project, item));
-  return key;
-}
 
 QString WhenText(const QDateTime& when) {
   const qint64 days = when.date().daysTo(QDate::currentDate());
@@ -919,7 +901,7 @@ ProjectHomeModel EditorWindow::BuildProjectHomeModel(std::uint32_t projectUid) {
 
   // Open drawings first, in tab order, then the project's other saved drawings by name.
   const auto recents = recent::Load(m_StartDataDirectory / "gosurvey-recent.json");
-  QStringList openPaths;
+  QStringList openPaths, unsavedPaths;
   for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
     const auto& tab = m_State.drawingTabs[static_cast<std::size_t>(i)];
     if (tab.projectUid != projectUid) continue;
@@ -932,8 +914,11 @@ ProjectHomeModel EditorWindow::BuildProjectHomeModel(std::uint32_t projectUid) {
     drawing.status = drawing.path.isEmpty() ? "Open  ·  not saved yet" : dirty ? "Open  ·  unsaved changes" : "Open";
     if (!drawing.path.isEmpty()) drawing.picture = DrawingThumbnail(drawing.path, recents);
     // The same file open in two tabs is one drawing with unsaved changes (issue #726).
-    if (dirty && std::none_of(openPaths.begin(), openPaths.end(), [&](const QString& open) { return SameFile(open, drawing.path); }))
+    if (dirty && std::none_of(unsavedPaths.begin(), unsavedPaths.end(),
+                              [&](const QString& listed) { return SameFile(listed, drawing.path); })) {
       addProblem(Problem::Kind::Unsaved, drawing.name + " has unsaved changes", {}).tab = i;
+      unsavedPaths << drawing.path;
+    }
     openPaths << drawing.path;
     model.drawings.push_back(std::move(drawing));
   }
@@ -1000,7 +985,7 @@ ProjectHomeModel EditorWindow::BuildProjectHomeModel(std::uint32_t projectUid) {
     const QString text = Utf8Text(why);
     addProblem(Problem::Kind::Notice, "Turnover record " + text.section(": ", 0, 0) + " could not be read", text);
   }
-  const std::string signature = TurnoverSignature(project, records);
+  const std::string signature = projturn::ComparisonKey(project, records);
   if (!m_TurnoverCheck || m_TurnoverCheck->signature != signature) {
     m_TurnoverCheck.reset();  // stops one still running
     auto check = std::make_shared<TurnoverCheck>();
@@ -1008,9 +993,10 @@ ProjectHomeModel EditorWindow::BuildProjectHomeModel(std::uint32_t projectUid) {
     if (records.empty()) check->done = true;
     else check->work = std::async(std::launch::async, [project, records, cancel = &check->cancel] {
       std::map<std::string, projturn::Changes> results;
+      projturn::Checksums checksums;
       for (const auto& record : records) {
         if (cancel->load()) break;
-        results[record.file] = projturn::CompareWithDisk(project, record, cancel);
+        results[record.file] = projturn::CompareWithDisk(project, record, cancel, &checksums);
       }
       return results;
     });
