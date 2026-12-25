@@ -157,9 +157,9 @@ std::string FolderName(const gsproj::Project& p) {
   return gsproj::StandardLayout().at("turnovers");
 }
 
-std::string PackageNameProblem(const gsproj::Project& p, const std::string& name) {
+std::string FileNameProblem(const std::string& name) {
   if (Trim(name).empty())
-    return "The package needs a file name.";
+    return "The file needs a name.";
   if (name.find_first_of("<>:\"/\\|?*") != std::string::npos ||
       std::any_of(name.begin(), name.end(), [](unsigned char c) { return c < 32; }))
     return "A file name cannot contain < > : \" / \\ | ? *";
@@ -175,6 +175,12 @@ std::string PackageNameProblem(const gsproj::Project& p, const std::string& name
                                                  "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"};
   if (kDevices.count(stem) != 0)
     return "Windows does not allow this name.";
+  return {};
+}
+
+std::string PackageNameProblem(const gsproj::Project& p, const std::string& name) {
+  if (std::string problem = FileNameProblem(name); !problem.empty())
+    return problem;
   std::error_code ec;
   if (fs::exists(p.Folder() / fs::u8path(FolderName(p)) / fs::u8path(name + ".zip"), ec))
     return "There is already a turnover with this name.";

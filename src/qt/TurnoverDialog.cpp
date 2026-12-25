@@ -35,25 +35,6 @@ namespace {
 
 constexpr std::array<const char*, 4> kGroups = {"Sheets, as PDF", "Drawings, as DWG", "Survey points, as CSV", "Other files"};
 
-QPushButton* Link(const QString& text, const QString& spoken, QWidget* parent) {
-  auto* link = new QPushButton(text, parent);
-  link->setObjectName("projectHomeLink");
-  link->setAccessibleName(spoken);
-  link->setFlat(true);
-  link->setAutoDefault(false);
-  link->setCursor(Qt::PointingHandCursor);
-  return link;
-}
-
-QLabel* Text(const QString& text, const char* objectName, const char* tone, QWidget* parent) {
-  auto* label = new QLabel(text, parent);
-  label->setObjectName(objectName);
-  label->setTextFormat(Qt::PlainText);
-  label->setWordWrap(true);
-  if (tone) QtSetTone(label, tone);
-  return label;
-}
-
 }  // namespace
 
 TurnoverDialog::TurnoverDialog(TurnoverOptions options, TurnoverActions actions, QWidget* parent)
@@ -63,32 +44,14 @@ TurnoverDialog::TurnoverDialog(TurnoverOptions options, TurnoverActions actions,
   setWindowModality(Qt::WindowModal);
   setAcceptDrops(true);
   setMinimumSize(520, 400);
-  const QSize room = parent ? parent->window()->size() - QSize(60, 40) : QSize(660, 640);
-  resize(std::min(660, room.width()), std::min(640, room.height()));
-
-  auto* outer = new QVBoxLayout(this);
-  outer->setContentsMargins(0, 0, 0, 0);
-  outer->setSpacing(0);
-  m_Pages = new QStackedWidget(this);
-  m_Scroll = new QScrollArea(m_Pages);
-  m_Scroll->setObjectName("newProjectScroll");
-  m_Scroll->setFrameShape(QFrame::NoFrame);
-  m_Scroll->setWidgetResizable(true);
-  m_Scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  m_Body = new QWidget(m_Scroll);
-  m_Body->setObjectName("newProjectBody");
-  m_Body->setProperty("wheelNeedsFocus", true);
-  auto* page = new QVBoxLayout(m_Body);
-  page->setContentsMargins(16, 12, 16, 8);
-  page->setSpacing(8);
-  m_Scroll->setWidget(m_Body);
-  m_Pages->addWidget(m_Scroll);
-  outer->addWidget(m_Pages, 1);
+  SizeToWindow(this, {660, 640});
+  m_Shell = BuildShell(this);
+  auto* page = m_Shell.page;
 
   page->addWidget(Text(QString::fromUtf8("One file to send from %1. The project remembers what went in it, so you can see later "
-                                         "what has changed since.").arg(m_Options.project), "turnoverLead", "secondary", m_Body));
+                                         "what has changed since.").arg(m_Options.project), "turnoverLead", "secondary", m_Shell.body));
 
-  auto* who = Card(m_Body);
+  auto* who = Card(m_Shell.body);
   auto* grid = FieldGrid(who);
   grid->setColumnStretch(1, 1);
   m_Recipient = new QLineEdit(m_Options.recipient, who);
@@ -128,7 +91,7 @@ TurnoverDialog::TurnoverDialog(TurnoverOptions options, TurnoverActions actions,
   ShowLogo();
   page->addWidget(who);
 
-  auto* what = Card(m_Body);
+  auto* what = Card(m_Shell.body);
   auto* whatLayout = new QVBoxLayout(what);
   whatLayout->setContentsMargins(12, 10, 12, 10);
   whatLayout->setSpacing(4);
@@ -139,7 +102,7 @@ TurnoverDialog::TurnoverDialog(TurnoverOptions options, TurnoverActions actions,
   m_Lines->setSpacing(0);
   whatLayout->addWidget(m_List);
   m_Drop = new QFrame(what);
-  m_Drop->setObjectName("newProjectDrop");
+  m_Drop->setObjectName("projectFormDrop");
   auto* drop = new QHBoxLayout(m_Drop);
   drop->setContentsMargins(12, 8, 12, 8);
   drop->setSpacing(4);
@@ -152,29 +115,11 @@ TurnoverDialog::TurnoverDialog(TurnoverOptions options, TurnoverActions actions,
   drop->addStretch(1);
   whatLayout->addSpacing(4);
   whatLayout->addWidget(m_Drop);
-  whatLayout->addWidget(Text("A contents page with the coordinate system and units is always added.", "newProjectHint", "secondary", what));
+  whatLayout->addWidget(Text("A contents page with the coordinate system and units is always added.", "projectFormHint", "secondary", what));
   page->addWidget(what);
   page->addStretch(1);
 
-  auto* footerFrame = new QFrame(this);
-  footerFrame->setObjectName("newProjectFooter");
-  auto* footer = new QHBoxLayout(footerFrame);
-  footer->setContentsMargins(16, 8, 16, 10);
-  footer->setSpacing(8);
-  m_Status = new QLabel(footerFrame);
-  m_Status->setObjectName("newProjectStatus");
-  m_Status->setTextFormat(Qt::PlainText);
-  m_Status->setWordWrap(true);
-  m_Cancel = new QPushButton("Cancel", footerFrame);
-  m_Cancel->setObjectName("turnoverCancel");
-  m_Create = new QPushButton("Create turnover", footerFrame);
-  m_Create->setObjectName("turnoverCreate");
-  m_Create->setProperty("primaryAction", true);
-  m_Create->setDefault(true);
-  footer->addWidget(m_Status, 1);
-  footer->addWidget(m_Cancel);
-  footer->addWidget(m_Create);
-  outer->addWidget(footerFrame);
+  AddFooter(this, &m_Shell, "turnover", "Create turnover");
 
   connect(m_Recipient, &QLineEdit::textChanged, this, [this](const QString& text) {
     m_RecipientTouched = true;
@@ -197,8 +142,7 @@ TurnoverDialog::TurnoverDialog(TurnoverOptions options, TurnoverActions actions,
     const QStringList paths = QFileDialog::getOpenFileNames(this, "Choose files to put in the package");
     if (!paths.isEmpty()) Later([this, paths] { m_Actions.addFiles(paths); });
   });
-  connect(m_Cancel, &QPushButton::clicked, this, &QDialog::reject);
-  connect(m_Create, &QPushButton::clicked, this, &TurnoverDialog::Create);
+  connect(m_Shell.action, &QPushButton::clicked, this, &TurnoverDialog::Create);
 
   m_Actions.setRecipient(m_Recipient->text().trimmed());
   m_FileName->setText(m_Actions.suggestedName());
@@ -224,9 +168,9 @@ void TurnoverDialog::ReadNext() {
   const QString name = m_Actions.nextToRead();
   if (name.isEmpty()) return;
   m_Working = true;  // reading a big drawing takes a moment, and must not start twice
-  Say(m_Status, QString::fromUtf8("Looking for sheets in %1…").arg(name), "secondary");
-  m_Create->setEnabled(false);
-  m_Status->repaint();
+  Say(m_Shell.status, QString::fromUtf8("Looking for sheets in %1…").arg(name), "secondary");
+  m_Shell.action->setEnabled(false);
+  m_Shell.status->repaint();
   QApplication::setOverrideCursor(Qt::WaitCursor);
   m_Actions.readNext();
   QApplication::restoreOverrideCursor();
@@ -300,7 +244,7 @@ void TurnoverDialog::ShowPackages() {
 void TurnoverDialog::ShowLines() {
   const auto lines = m_Actions.lines();
   // The lines are made again, so give the keyboard back to the field it was in, and keep the page where it is.
-  const int position = m_Scroll->verticalScrollBar()->value();
+  const int position = m_Shell.scroll->verticalScrollBar()->value();
   int focusLine = -1;
   QString focusName;
   if (const QWidget* focus = focusWidget(); focus && m_List->isAncestorOf(focus)) {
@@ -323,7 +267,7 @@ void TurnoverDialog::ShowLines() {
     const bool first = static_cast<int>(line.group) != group;
     if (first) {
       group = static_cast<int>(line.group);
-      auto* heading = Text(kGroups[static_cast<size_t>(group)], "newProjectHeading", nullptr, m_List);
+      auto* heading = Text(kGroups[static_cast<size_t>(group)], "projectFormHeading", nullptr, m_List);
       heading->setContentsMargins(0, m_Lines->count() ? 10 : 0, 0, 2);
       m_Lines->addWidget(heading);
     }
@@ -347,12 +291,12 @@ void TurnoverDialog::ShowLines() {
     auto* text = new QVBoxLayout;
     text->setSpacing(1);
     auto* name = new ElidedLabel(line.name, Qt::ElideMiddle, row);
-    name->setObjectName("newProjectFileName");
+    name->setObjectName("projectFormFileName");
     name->setToolTip(line.tip.toHtmlEscaped());
     text->addWidget(name);
     using Tone = TurnoverLine::Tone;
     if (!line.note.isEmpty())
-      text->addWidget(Text(line.note, "newProjectHint", line.tone == Tone::Error ? "error" : line.tone == Tone::Warning ? "warning" : "secondary", row));
+      text->addWidget(Text(line.note, "projectFormHint", line.tone == Tone::Error ? "error" : line.tone == Tone::Warning ? "warning" : "secondary", row));
     across->addLayout(text, 1);
     if (line.unsaved) {
       auto* save = Link("Save it", "Save " + line.name, row);
@@ -396,13 +340,13 @@ void TurnoverDialog::ShowLines() {
     if (line.include && line.available) ++m_Chosen;
   }
   for (const QString& remark : m_Actions.remarks()) {
-    auto* label = Text(remark, "newProjectHint", "secondary", m_List);
+    auto* label = Text(remark, "projectFormHint", "secondary", m_List);
     label->setContentsMargins(0, 6, 0, 0);
     m_Lines->addWidget(label);
   }
   m_List->setUpdatesEnabled(true);
   m_Lines->activate();
-  QTimer::singleShot(0, this, [this, position] { m_Scroll->verticalScrollBar()->setValue(position); });
+  QTimer::singleShot(0, this, [this, position] { m_Shell.scroll->verticalScrollBar()->setValue(position); });
   Validate();
 }
 
@@ -419,25 +363,25 @@ void TurnoverDialog::Validate() {
   else if (nobody) why = "Say who it is for to create it.";
   else if (!nameProblem.isEmpty()) why = "Change the file name to continue.";
   else if (m_Chosen == 0) why = "Tick at least one thing to hand over.";
-  Say(m_Status, why.isEmpty() ? QString("%1 file%2 and a contents page").arg(m_Chosen).arg(m_Chosen == 1 ? "" : "s") : why, "secondary");
-  m_Create->setEnabled(why.isEmpty());
+  Say(m_Shell.status, why.isEmpty() ? QString("%1 file%2 and a contents page").arg(m_Chosen).arg(m_Chosen == 1 ? "" : "s") : why, "secondary");
+  m_Shell.action->setEnabled(why.isEmpty());
 }
 
 void TurnoverDialog::Create() {
   if (m_Made) return;
   Validate();
-  if (m_Working || !m_Create->isEnabled()) return;
+  if (m_Working || !m_Shell.action->isEnabled()) return;
   m_Working = true;
   QWidget* focus = focusWidget();
-  m_Body->setEnabled(false);
-  m_Create->setEnabled(false);
-  m_Create->setText(QString::fromUtf8("Creating…"));
+  m_Shell.body->setEnabled(false);
+  m_Shell.action->setEnabled(false);
+  m_Shell.action->setText(QString::fromUtf8("Creating…"));
   QApplication::setOverrideCursor(Qt::WaitCursor);
   const auto progress = [this](const QString& name) {
-    Say(m_Status, QString::fromUtf8("Adding %1…").arg(name), "secondary");
+    Say(m_Shell.status, QString::fromUtf8("Adding %1…").arg(name), "secondary");
     QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
   };
-  Say(m_Status, QString::fromUtf8("Creating the package…"), "secondary");
+  Say(m_Shell.status, QString::fromUtf8("Creating the package…"), "secondary");
   QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
   TurnoverMade made;
   const QString problem = m_Actions.create(m_Recipient->text().trimmed(), m_FileName->text().trimmed(),
@@ -449,58 +393,17 @@ void TurnoverDialog::Create() {
     return;
   }
   // Nothing was created; everything chosen is still here.
-  m_Body->setEnabled(true);
-  m_Create->setText("Create turnover");
+  m_Shell.body->setEnabled(true);
+  m_Shell.action->setText("Create turnover");
   ShowLines();
   if (focus) focus->setFocus();
-  Say(m_Status, problem, "error");
+  Say(m_Shell.status, problem, "error");
 }
 
 void TurnoverDialog::ShowMade(const TurnoverMade& made) {
   m_Made = true;
-  auto* scroll = new QScrollArea(m_Pages);
-  scroll->setObjectName("newProjectScroll");
-  scroll->setFrameShape(QFrame::NoFrame);
-  scroll->setWidgetResizable(true);
-  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  auto* body = new QWidget(scroll);
-  body->setObjectName("newProjectBody");
-  auto* page = new QVBoxLayout(body);
-  page->setContentsMargins(16, 16, 16, 8);
-  page->setSpacing(8);
-  auto* title = new QLabel("Turnover created", body);
-  title->setProperty("dialogTitle", true);
-  page->addWidget(title);
-  page->addWidget(Text(made.summary, "turnoverSummary", "secondary", body));
-  auto* card = Card(body);
-  auto* list = new QVBoxLayout(card);
-  list->setContentsMargins(12, 10, 12, 10);
-  list->setSpacing(4);
-  auto* file = new ElidedLabel(QFileInfo(made.path).fileName(), Qt::ElideMiddle, card);
-  file->setObjectName("newProjectFileName");
-  file->setToolTip(QDir::toNativeSeparators(made.path).toHtmlEscaped());
-  list->addWidget(file);
-  for (const QString& name : made.files) {
-    auto* label = new ElidedLabel(name, Qt::ElideMiddle, card);
-    label->setObjectName("newProjectHint");
-    QtSetTone(label, "secondary");
-    list->addWidget(label);
-  }
-  page->addWidget(card);
-  page->addStretch(1);
-  scroll->setWidget(body);
-  m_Pages->addWidget(scroll);
-  m_Pages->setCurrentWidget(scroll);
-  Say(m_Status, {}, "secondary");
-  m_Cancel->setText("Close");
-  m_Create->setText("Show in folder");
-  m_Create->setEnabled(true);
-  disconnect(m_Create, nullptr, this, nullptr);
-  connect(m_Create, &QPushButton::clicked, this, [this, path = made.path] {
-    m_Actions.showInFolder(path);
-    accept();
-  });
-  m_Create->setFocus();
+  ShowDone(this, m_Shell, "Turnover created", made.summary, made.path, made.files,
+           [this, path = made.path] { m_Actions.showInFolder(path); });
 }
 
 void TurnoverDialog::done(int result) {

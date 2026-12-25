@@ -701,7 +701,7 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     const bool isActive = item->data(0, Qt::UserRole + 4).toUInt() == activeProject && activeProject != 0;
     add("Project Settings...", "toolspaceProjectSettings", isActive, [this] { Submit("PROJECTSETTINGS"); });
     add("Project Health...", "toolspaceProjectHealthEntry", isActive, [this] { Submit("PROJECTHEALTH"); });
-    add("Pack Project...", "toolspacePackProject", isActive, [this] { Submit("PACKPROJECT"); });
+    add("Share Project...", "toolspacePackProject", isActive, [this] { Submit("PACKPROJECT"); });
     add("Turnover...", "toolspaceTurnover", isActive, [this] { Submit("TURNOVER"); });
     menu.addSeparator();
     add("Refresh Project Files", "toolspaceRefreshProject", isActive && !ActiveDrawingReadOnly(), [this] { Submit("REFRESH"); });
@@ -1129,7 +1129,7 @@ toolspace::SelectionSummary EditorWindow::DescribeToolspaceSelection(QTreeWidget
     out.subtitle = "Project";
     out.actions.push_back({"Settings", "Open Project Settings", true, isActive,
                            [this] { Submit("PROJECTSETTINGS"); }});
-    out.actions.push_back({"Pack", "Pack Project archive", false, isActive,
+    out.actions.push_back({"Share", "Share this project with a coworker", false, isActive,
                            [this] { Submit("PACKPROJECT"); }});
     out.actions.push_back({"Turnover", "Create Turnover package", false, isActive,
                            [this] { Submit("TURNOVER"); }});

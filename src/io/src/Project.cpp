@@ -140,7 +140,7 @@ std::map<std::string, std::string> StandardLayout() {
 
 std::string CreateProblem(const fs::path& parentDir, const std::string& name) {
   if (!NameIsLegal(name))
-    return "The project name is empty or contains characters a folder name cannot have.";
+    return "The name is empty or has characters a folder name cannot have.";
   std::error_code ec;
   const fs::path folder = parentDir / fs::u8path(name);
   const fs::path points = folder / "Points" / "survey-points.gspdb";

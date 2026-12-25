@@ -2,6 +2,8 @@
 // The Create Turnover form (#1931, #1883): who it is for, what goes in, and then where the package is. A plain
 // view, like NewProjectDialog: EditorWindow fills TurnoverOptions and does the work in TurnoverActions.
 
+#include "ProjectFormParts.hpp"
+
 #include <QDialog>
 #include <QImage>
 #include <QString>
@@ -14,9 +16,6 @@ class QComboBox;
 class QFrame;
 class QLabel;
 class QLineEdit;
-class QPushButton;
-class QScrollArea;
-class QStackedWidget;
 class QToolButton;
 class QVBoxLayout;
 
@@ -109,17 +108,14 @@ class TurnoverDialog final : public QDialog {
 
   TurnoverOptions m_Options;
   TurnoverActions m_Actions;
-  QStackedWidget* m_Pages = nullptr;
-  QScrollArea* m_Scroll = nullptr;
-  QWidget* m_Body = nullptr;
+  projectform::Shell m_Shell;
   QWidget* m_List = nullptr;
   QVBoxLayout* m_Lines = nullptr;
   QLineEdit *m_Recipient = nullptr, *m_FileName = nullptr, *m_Sender = nullptr;
   QToolButton* m_Logo = nullptr;
   QComboBox* m_Package = nullptr;
-  QLabel *m_RecipientHint = nullptr, *m_NameHint = nullptr, *m_SenderHint = nullptr, *m_Status = nullptr;
+  QLabel *m_RecipientHint = nullptr, *m_NameHint = nullptr, *m_SenderHint = nullptr;
   QFrame* m_Drop = nullptr;
-  QPushButton *m_Create = nullptr, *m_Cancel = nullptr;
   int m_Chosen = 0;
   bool m_RecipientTouched = false;
   bool m_NameTouched = false;

@@ -165,7 +165,7 @@ int main(int argc, char** argv) {
   }
   const bool smoke = app.arguments().contains("--smoke-test");
 #ifdef _WIN32
-  // REQ-456: a DWG handed over by Windows file association opens in the running GoSurvey from this
+  // REQ-456: a file handed over by Windows file association opens in the running GoSurvey from this
   // executable path. With no such window, or for any other launch, this process continues normally.
   HANDLE instanceMutex = nullptr;
   if (!smoke && !app.arguments().contains("--test-crash")) {
@@ -175,8 +175,8 @@ int main(int argc, char** argv) {
       for (const QString& argument : app.arguments().mid(1)) {
         if (argument.startsWith('-'))
           continue;
-        if (argument.endsWith(".dwg", Qt::CaseInsensitive) ||
-            argument.endsWith(".dxf", Qt::CaseInsensitive)) {
+        static const QStringList opened{"dwg", "dxf", "gsproj", "gspack"};
+        if (opened.contains(QFileInfo(argument).suffix(), Qt::CaseInsensitive)) {
           // Resolve relative file-association/command-line arguments in the launching process;
           // the existing editor can have a different current working directory.
           const QString absolutePath = QFileInfo(argument).absoluteFilePath();
@@ -278,7 +278,7 @@ int main(int argc, char** argv) {
       // loads, so a slow open does not push the offer back.
       window.ScheduleInitialUpdateOffer();
       for (const auto& argument : app.arguments().mid(1))
-        if (argument != "--default-style" && argument != "--light-style") { window.OpenDrawing(argument); break; }
+        if (argument != "--default-style" && argument != "--light-style") { window.OpenFile(argument); break; }
       // Load a command-line drawing before deciding whether the Start screen should auto-open
       // What's New. The window is visible now, so startup dialogs have a valid owner.
       window.InitializeStartup();

@@ -524,7 +524,7 @@ void EditorWindow::InitializeStartup() {
 }
 
 void EditorWindow::MaybeAutoOpenWhatsNew() {
-  if (!m_StartupInitialized || m_WhatsNewAutoOpened || m_State.activeDrawingIdx != 0 ||
+  if (!m_StartupInitialized || m_WhatsNewAutoOpened || m_State.activeDrawingIdx != 0 || m_State.projectHomeUid != 0 ||
       !WhatsNewShouldAutoOpen(GOSURVEY_VERSION_FULL, m_State.whatsNewDismissedVersion, false))
     return;
   m_WhatsNewAutoOpened = true;

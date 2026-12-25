@@ -380,9 +380,9 @@ for a compact list inside the program.
 | `GEOREORIENTMARKER` | — | Set the geographic marker: a design point, then north | [[Commands/georeorientmarker]] |
 | `HELP` | — | Show command help | — |
 | `INSUNITS` | — | Show or set the drawing unit | [[Commands/insunits]] |
-| `OPENPACK` | — | Open Packed Project: unpack a .gspack into a folder and open it | [[Commands/openpack]] |
+| `OPENPACK` | — | Open a project you were sent: unpack a .gspack into a folder of its own and open it | [[Commands/openpack]] |
 | `OPTIONS` | `OP`, `SETTINGS` | Open the Options dialog | [[Commands/options]] |
-| `PACKPROJECT` | — | Pack Project: write the whole project as one .gspack file | [[Commands/packproject]] |
+| `PACKPROJECT` | — | Share Project: put the whole project in one .gspack file to send | [[Commands/packproject]] |
 | `PROJECTHEALTH` | — | Project Health: linked, missing and unsaved files | [[Commands/projecthealth]] |
 | `PROJECTSETTINGS` | — | Project Settings: the project's coordinate system, units and defaults | [[Commands/projectsettings]] |
 | `TOOLSPACE` | `TS` | Open the Toolspace: TOOLSPACE [PROJECT\|PROSPECTOR\|SETTINGS\|LIST\|CLOSE] | [[Commands/toolspace]] |

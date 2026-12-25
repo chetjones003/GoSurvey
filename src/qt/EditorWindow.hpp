@@ -83,6 +83,8 @@ public:
   /// the entry point, immediately after the main window is first shown.
   void ScheduleInitialUpdateOffer();
   void OpenDrawing(const QString& path);
+  /// Opens what Windows handed over: a drawing, a project, or a project someone sent.
+  void OpenFile(const QString& path);
   AppCommandState& State() { return m_State; }
   bool CommitPdfCoordinate(const pdfview::CoordCandidate& candidate);
   std::size_t CommitPdfCoordinates(const std::vector<pdfview::CoordCandidate>& candidates); ///< one redraw for the lot; returns how many were created
@@ -240,9 +242,11 @@ private:
   /// A failed load leaves geo::DictionaryError() set for the Zone group and the online map to report.
   void LoadCoordinateSystemDictionaries();
   void ShowProjectHealth(std::uint32_t projectUid);
-  void ShowProjectPack(std::uint32_t projectUid);
+  void ShowProjectShare(std::uint32_t projectUid);
+  /// Saves the drawing in \p tab and comes back to what was on screen.
+  void SaveDrawingInPlace(int tab);
   void ShowProjectTurnover(std::uint32_t projectUid);
-  void OpenPackedProject();
+  void OpenPackedProject(const QString& pack = {});  ///< asks which file when \p pack is empty
   void RefreshProjectFiles();
   void ShowAddDrawing(std::uint32_t projectUid, const QString& sourcePath = {});
   /// Opens a project, or finds it already open. `showHome` brings its Home page to the front.

@@ -307,8 +307,8 @@ void EditorWindow::BuildRibbon() {
   file->addAction(CommandAction("Project Settings...", "settings.svg", "PROJECTSETTINGS"));
   file->addAction(CommandAction("Project Health...", "settings.svg", "PROJECTHEALTH"));
   file->addAction(CommandAction("Refresh Project Files...", "refresh.svg", "REFRESH"));
-  file->addAction(CommandAction("Pack Project...", "file-save.svg", "PACKPROJECT"));
-  file->addAction(CommandAction("Open Packed Project...", "file-open.svg", "OPENPACK"));
+  file->addAction(CommandAction("Share Project...", "file-save.svg", "PACKPROJECT"));
+  file->addAction(CommandAction("Open Project You Were Sent...", "file-open.svg", "OPENPACK"));
   file->addAction(CommandAction("Create Turnover...", "file-active.svg", "TURNOVER"));
   file->addAction(CommandAction("Add PDF to project...", "file-pdf.svg", "ADDPDFTOPROJECT"));
   file->addAction(CommandAction("Add Drawing to Project...", "file-active.svg", "ADDDRAWING"));

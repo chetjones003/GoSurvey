@@ -79,6 +79,12 @@ projfiles::Health ProjectHealthFor(const AppCommandState& st, std::uint32_t proj
 bool CopyProjectLinksIn(AppCommandState& st, std::uint32_t projectUid, std::vector<std::string>& log,
                         size_t* converted);
 
+/// The second half of CopyProjectLinksIn, for a caller that runs projfiles::CopyLinksIn itself, on \p copied (its
+/// own copy of the project) and off the main thread: records \p result, saves the .gsproj and repoints the open
+/// drawings. False, with the project as it was, when it cannot be saved.
+bool KeepCopiedLinks(AppCommandState& st, std::uint32_t projectUid, const gsproj::Project& copied,
+                     const projfiles::CopyLinksResult& result, std::vector<std::string>& log);
+
 /// #1931. Puts \p pickedPath in the place of the missing tracked file \p itemPath (projfiles::RestoreMissing),
 /// saves the project and repoints open drawings. False, with the reason in \p log, when nothing changed.
 bool RestoreMissingProjectFile(AppCommandState& st, std::uint32_t projectUid, const std::string& itemPath,

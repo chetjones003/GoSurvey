@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <utility>
 #include <string>
 #include <vector>
@@ -136,7 +137,10 @@ struct CopyLinksResult {
 
 /// "Copy links into the project": each present "local-link" file is copied into its role's folder and
 /// its item becomes "in-project" (associations and placements are kept). A missing file cannot be
-/// copied and is reported in `failed`. The caller saves the .gsproj when `converted` > 0.
-CopyLinksResult CopyLinksIn(gsproj::Project* p);
+/// copied and is reported in `failed`. Linked point clouds stay linked unless \p pointClouds.
+/// \p progress (may be empty) is told each file before it is copied. The caller saves the .gsproj when
+/// `converted` > 0.
+CopyLinksResult CopyLinksIn(gsproj::Project* p, bool pointClouds = true,
+                            const std::function<void(const std::string&)>& progress = {});
 
 }  // namespace projfiles
