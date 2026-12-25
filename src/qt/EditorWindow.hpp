@@ -108,7 +108,7 @@ private:
   void BuildRibbon();
   void BuildRibbonPages();
   void RefreshRibbon();
-  void ApplyRibbonAppearance(bool dark);
+  void ApplyRibbonAppearance();
   void RefreshToolspace();
   void RunRibbonAction(const QString& id);
   void ShowGradingTools();
