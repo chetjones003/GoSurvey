@@ -733,23 +733,9 @@ bool ApplySectionClipValue(AppCommandState& st, const std::string& raw, std::vec
   // only up to about 16,000 ft — narrowing it here and widening it again on the next line is
   // precisely the one-narrowing-point defect ADR-054 Phase D audited out.
   double parsed = 0.0;
-  {
-    // `strtod` with an end pointer, not `istringstream >> double`: the stream stops at the first
-    // character it cannot use and reports success for whatever it managed to read, so `12abc` set
-    // the offset to 12, `4 8` set it to 4, and `12,5` — an ordinary decimal comma outside the US —
-    // silently set 12 instead of 12.5. Each reported "Section clip = ON at offset ..." as though it
-    // had understood. Every other refusal in this function leaves the previous state alone and says
-    // why; this one committed a wrong number and claimed success.
-    //
-    // The whole token must be consumed, which is the pattern `ParseSolidBasePoint` already uses.
-    const char* first = numTok.c_str();
-    char* end = nullptr;
-    parsed = std::strtod(first, &end);
-    const bool consumedAll = (end != first) && (*end == '\0');
-    if (numTok.empty() || !consumedAll || !std::isfinite(parsed)) {
-      log.push_back("SECTIONCLIP - enter ON, OFF, FLIP, or an offset distance along the UCS Z.");
-      return false;
-    }
+  if (!CadParseLinear(st, numTok, &parsed)) {
+    log.push_back("SECTIONCLIP - enter ON, OFF, FLIP, or an offset distance along the UCS Z.");
+    return false;
   }
   // A non-finite offset would produce a plane constant that clips everything or nothing with no
   // way back, so it is refused above rather than stored (REQ-201).

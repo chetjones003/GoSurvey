@@ -726,9 +726,8 @@ void CadPressPull(AppCommandState& st, const std::string& args, std::vector<std:
     log.push_back("Usage: PRESSPULL <distance> - positive moves outward, negative inward.");
     return;
   }
-  char* end = nullptr;
-  const double distance = std::strtod(text.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(distance)) {
+  double distance = 0.0;
+  if (!CadParseLinear(st, text, &distance)) {
     log.push_back("PRESSPULL - \"" + text + "\" is not a number.");
     return;
   }
@@ -872,9 +871,8 @@ bool HandlePressPullTextInput(const std::string& lineIn, AppCommandState& st,
     }
     return true;
   }
-  char* end = nullptr;
-  const double d = std::strtod(line.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(d) || d == 0.0) {
+  double d = 0.0;
+  if (!CadParseLinear(st, line, &d) || d == 0.0) {
     log.push_back("PRESSPULL — \"" + line + "\" is not a distance. Type a non-zero number, or ESC.");
     return true;
   }
@@ -1185,9 +1183,8 @@ void CadFilletSolidEdges(AppCommandState& st, const std::string& args,
     return;
   }
 
-  char* end = nullptr;
-  const double radius = std::strtod(text.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(radius)) {
+  double radius = 0.0;
+  if (!CadParseLinear(st, text, &radius)) {
     log.push_back("FILLET - \"" + text + "\" is not a number.");
     return;
   }
@@ -1298,9 +1295,8 @@ void CadChamferSolidEdges(AppCommandState& st, const std::string& args,
     return;
   }
 
-  char* end = nullptr;
-  const double distance = std::strtod(text.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(distance)) {
+  double distance = 0.0;
+  if (!CadParseLinear(st, text, &distance)) {
     log.push_back("CHAMFER - \"" + text + "\" is not a number.");
     return;
   }

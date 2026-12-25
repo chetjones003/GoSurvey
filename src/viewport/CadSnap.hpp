@@ -109,9 +109,9 @@ struct SnapExclude {
 /// not reopen and re-read a cache file's header/octree every single frame.
 ///
 /// \p trackHint, when non-null, receives the centre (Center or GeometricCenter) of the object whose
-/// outline is nearest the cursor within \p tolWorld: the point object snap tracking shows and
-/// acquires while the cursor is over the object. It never moves the cursor; only the returned snap
-/// does, and a centre is returned only when the cursor is within \p tolWorld of the centre itself.
+/// outline is nearest the cursor within \p tolWorld, so object snap tracking knows the centre was
+/// acquired from the outline rather than by resting on the centre itself. That outline-acquired
+/// centre is also offered as a snap candidate (ranked behind any direct feature inside the aperture).
 [[nodiscard]] Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive,
                            double tolWorld, SnapExclude exclude = {}, const ray3d::Ray* pickRay = nullptr,
                            const Kind* onlyKind = nullptr, Hit* trackHint = nullptr);

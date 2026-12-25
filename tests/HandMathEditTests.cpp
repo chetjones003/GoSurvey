@@ -476,7 +476,9 @@ TEST_CASE("Typed numbers and angles are read whole or refused, never cut short",
   };
   CHECK(std::fabs(scaled({"R", "0,0", "100,0", "10,10", "40,50"}) - 50.0) < 1e-12);
   CHECK(std::fabs(scaled({"R", "0,0", "100,0", "250'"}) - 250.0) < 1e-12);
-  CHECK(scaled({"R", "0,0", "100,0", "5'6\""}) == 100.0);
+  CHECK(std::fabs(scaled({"R", "0,0", "100,0", "5'6\""}) - 5.5) < 1e-12);
+  CHECK(std::fabs(scaled({"R", "0,0", "100,0", "5' 8 1/2\""}) - (5.0 + 8.5 / 12.0)) < 1e-12);
+  CHECK(scaled({"R", "0,0", "100,0", "5'8\"x"}) == 100.0);
   CHECK(scaled({"2x"}) == 100.0);
   CHECK(scaled({"2"}) == 200.0);
 }

@@ -8,21 +8,20 @@
 #include <sstream>
 
 void CadExtrudeSelection(AppCommandState& st, const std::string& rest, std::vector<std::string>& log) {
-  std::istringstream iss(rest);
-  std::string tok;
-  if (!(iss >> tok)) {
+  const std::string trimmed = StringUtil::trimCopy(rest);
+  if (trimmed.empty()) {
     log.push_back("Usage: select a closed polyline or circle, then EXTRUDE <height>.");
     return;
   }
-  char* end = nullptr;
-  const double height = std::strtod(tok.c_str(), &end);
-  if (tok.empty() || !end || *end != '\0' || !std::isfinite(height) || height == 0.0) {
+  double height = 0.0;
+  if (!CadParseLinear(st, trimmed, &height) || height == 0.0) {
+    std::istringstream iss(trimmed);
+    std::string tok, extra;
+    if ((iss >> tok) && CadParseLinear(st, tok, &height) && (iss >> extra)) {
+      log.push_back("EXTRUDE — too many values. Usage: EXTRUDE <height>.");
+      return;
+    }
     log.push_back("EXTRUDE — height must be a non-zero number.");
-    return;
-  }
-  std::string extra;
-  if (iss >> extra) {
-    log.push_back("EXTRUDE — too many values. Usage: EXTRUDE <height>.");
     return;
   }
   if (st.selection.empty()) {
@@ -219,9 +218,8 @@ bool HandleExtrudeTextInput(const std::string& lineIn, AppCommandState& st, std:
     }
     return true;
   }
-  char* end = nullptr;
-  const double h = std::strtod(line.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(h) || h == 0.0) {
+  double h = 0.0;
+  if (!CadParseLinear(st, line, &h) || h == 0.0) {
     log.push_back("EXTRUDE — \"" + line + "\" is not a height. Type a non-zero number, or ESC.");
     return true;
   }

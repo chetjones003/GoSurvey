@@ -64,7 +64,7 @@ static bool ParsePipeRunPolar(const AppCommandState& st, const std::string& line
     return !s.empty() && end && *end == '\0' && std::isfinite(*v);
   };
   double dist = 0.0, bearing = 0.0;
-  if (!number(body.substr(0, lt), &dist) || !number(body.substr(lt + 1), &bearing))
+  if (!CadParseLinear(st, body.substr(0, lt), &dist) || !number(body.substr(lt + 1), &bearing))
     return false;
   const double rad = bearing * 3.14159265358979323846 / 180.0;
   *out = ray3d::Add(from, ucs::UcsVectorToWorld(st.activeUcs, {dist * std::sin(rad), dist * std::cos(rad), 0.0}));
@@ -964,9 +964,8 @@ bool HandlePipeRunTextInput(const std::string& lineIn, AppCommandState& st, std:
         log.push_back("PIPERUN — could not read the point. Use distance<bearing, with the bearing in degrees.");
       return true;
     }
-    char* distEnd = nullptr;
-    const double dist = std::strtod(line.c_str(), &distEnd);
-    if (distEnd && *distEnd == '\0' && !line.empty() && std::isfinite(dist) && dist > 0.0) {
+    double dist = 0.0;
+    if (CadParseLinear(st, line, &dist) && dist > 0.0) {
       const size_t n = ps->draftVerts.size();
       const double lastX = ps->draftVerts[n - 3];
       const double lastY = ps->draftVerts[n - 2];

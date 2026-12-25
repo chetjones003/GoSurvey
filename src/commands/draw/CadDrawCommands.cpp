@@ -114,14 +114,15 @@ void CommitCircle(AppCommandState& st, double cx, double cy, double cz, double r
 
 
 
-bool ParseRadiusOrDiameter(const std::string& raw, double* radiusOut, std::vector<std::string>& log) {
+bool ParseRadiusOrDiameter(const std::string& raw, double* radiusOut, std::vector<std::string>& log,
+                           int insUnits = 2, bool usSurveyFoot = false) {
   std::string s = StringUtil::trimCopy(raw);
   if (s.empty())
     return false;
   std::string low = StringUtil::toLowerAsciiCopy(s);
   if (!low.empty() && low[0] == 'd') {
     double dia = 0.0;
-    if (!ParseOneFloat(low.substr(1), &dia)) {
+    if (!ParseOneFloat(low.substr(1), &dia, insUnits, usSurveyFoot)) {
       log.push_back("Expected diameter after D (e.g. D 40 or D40).");
       return false;
     }
@@ -132,7 +133,7 @@ bool ParseRadiusOrDiameter(const std::string& raw, double* radiusOut, std::vecto
     *radiusOut = dia * 0.5;
     return true;
   }
-  if (!ParseOneFloat(s, radiusOut)) {
+  if (!ParseOneFloat(s, radiusOut, insUnits, usSurveyFoot)) {
     log.push_back("Expected a radius (number) or D + diameter.");
     return false;
   }
@@ -219,7 +220,7 @@ bool HandleCircleTextInput(const std::string& lineIn, AppCommandState& st, std::
   }
   case stepengine::CirclePhase::WaitRadius: {
     double rad = 0.0;
-    if (!ParseRadiusOrDiameter(line, &rad, log))
+    if (!ParseRadiusOrDiameter(line, &rad, log, st.drawing.drawingInsUnits, CadUsSurveyFoot(st)))
       return false;
     double nx = 0.0, ny = 0.0, nz = 1.0;
     const bool flat = CadWorkPlaneIsWorldXy(st);
