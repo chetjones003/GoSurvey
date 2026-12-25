@@ -10,6 +10,7 @@
 #include "HatchPattern.hpp"
 #include "engine/CommandSession.hpp"
 #include "engine/StepEngine.hpp"
+#include "engine/TransparentCommand.hpp"
 #include "modify/CadModifySessions.hpp"
 #include "DrawingContent.hpp"  // ADR-0010: the fields undo frames and tabs share
 #include <GoSurvey/Document/AnnotationBounds.hpp>  // ADR-0011: annotation, multileader and marker boxes
@@ -894,6 +895,9 @@ struct AppCommandState {
   /// ADR-0012: Active command session holding the command's own phase and scratch state.
   /// Dropped automatically on completion, Esc, or tool reset.
   std::unique_ptr<stepengine::CommandSession> activeSession;
+  /// Active nested transparent command ('BD, 'AD, 'SO, 'PN, etc.) feeding the parent session.
+  /// Esc pops only this session so the parent command stays alive.
+  std::unique_ptr<stepengine::TransparentSession> transparentSession;
   /// A large coordinate was typed mid-command; the drawing origin shifts once that command ends (issue #1906).
   bool originShiftWaiting = false;
 

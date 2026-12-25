@@ -521,8 +521,37 @@ void EditorWindow::BuildDocks() {
 
   connect(m_Command, &QLineEdit::textEdited, this,
           [this](const QString& text) {
+    if (m_Viewport) m_Viewport->SetTransparentLiveText(text);
     if (m_DrawingSavePrompt || m_SetFileDialogPending) {
       m_CommandSuggestions->hide();
+      return;
+    }
+    const QString query = text.trimmed();
+    // Transparent command `'` quick-picker whenever a parent command accepts transparent input.
+    if (query.startsWith('\'') && stepengine::ParentAcceptsAnyTransparent(m_State)) {
+      m_CommandSuggestionModel->clear();
+      const auto matches = stepengine::FilterTransparentCommands(m_State, query.toUtf8().toStdString());
+      for (const auto& info : matches) {
+        const QString code = QString::fromUtf8(info.code);
+        const QString desc = QString("%1 — %2").arg(QString::fromUtf8(info.name), QString::fromUtf8(info.description));
+        auto* item = new QStandardItem(CadCommandIcon("ribbon:survey-inverse.svg"), code);
+        item->setEditable(false);
+        item->setToolTip(desc);
+        item->setData(desc, kSuggestionDescriptionRole);
+        item->setData(QString::fromUtf8(info.category), kSuggestionAliasRole);
+        m_CommandSuggestionModel->appendRow(item);
+      }
+      const int rows = m_CommandSuggestionModel->rowCount();
+      if (rows == 0) { m_CommandSuggestions->hide(); return; }
+      const int visibleRows = std::min(rows, 8);
+      const int popupHeight = visibleRows * m_CommandSuggestions->sizeHintForRow(0) + 12;
+      const QPoint inputTop(m_CommandBar->mapToGlobal(QPoint(0, 0)).x(), m_Command->mapToGlobal(QPoint(0, 0)).y());
+      m_CommandSuggestions->setGeometry(inputTop.x(), inputTop.y() - popupHeight - 10, m_CommandBar->width(), popupHeight);
+      const QModelIndex first = m_CommandSuggestionModel->index(0, 0);
+      m_CommandSuggestions->setCurrentIndex(first);
+      m_CommandSuggestions->scrollToTop();
+      m_CommandSuggestions->show();
+      m_CommandSuggestions->raise();
       return;
     }
     if (DynamicInputAcceptsInput()) {
@@ -531,7 +560,6 @@ void EditorWindow::BuildDocks() {
       return;
     }
     m_CommandSuggestionModel->clear();
-    const QString query = text.trimmed();
     const auto suggestions = query.isEmpty()
         ? std::vector<CommandSuggestion>{}
         : FuzzyCommandSuggestions(query.toUtf8().toStdString(), 30);
@@ -559,16 +587,18 @@ void EditorWindow::BuildDocks() {
     m_CommandSuggestions->raise();
   });
   connect(m_CommandSuggestions, &QListView::clicked, this, [this](const QModelIndex& index) {
-    if (!index.isValid() || (DynamicInputAcceptsInput())) return;
+    if (!index.isValid()) return;
+    const QString command = index.data(Qt::DisplayRole).toString();
+    if (DynamicInputAcceptsInput() && !command.startsWith('\'')) return;
     if (m_State.activeDrawingIdx == 0) {
       m_CommandSuggestions->hide();
       m_Command->clear();
       m_CommandBar->Append("Open or create a drawing before entering commands.");
       return;
     }
-    const QString command = index.data(Qt::DisplayRole).toString();
     m_CommandSuggestions->hide();
     m_Command->clear();
+    if (m_Viewport) m_Viewport->SetTransparentLiveText({});
     Submit(command);
     m_Command->setFocus(Qt::OtherFocusReason);
   });

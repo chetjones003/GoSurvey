@@ -12,6 +12,7 @@
 #include "TextStyle.hpp"
 #include <GoSurvey/Core/StringUtil.hpp>
 #include <GoSurvey/IO/LandXmlIo.hpp>
+#include <GoSurvey/Survey/SurveyCalc.hpp>
 #include <GoSurvey/UI/FileDialogs.hpp>
 
 #include <algorithm>
@@ -477,6 +478,27 @@ void RegisterMiscCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              st.showUnitsWindow = true;
              log.push_back("UNITS — drawing units dialog opened.");
+           }});
+  reg.Add({"quickcalc", "qc", "Open Surveyor QuickCalc calculator (Ctrl+8)",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
+             st.showQuickCalcWindow = true;
+             log.push_back("QUICKCALC — Surveyor calculator toggled (Ctrl+8).");
+           }});
+  reg.Add({"cal", "", "Evaluate a math/vector expression (use 'cal mid-command for snaps)",
+           CadCommandKind::None, false, true,
+           [](AppCommandState&, const std::string& args, std::vector<std::string>& log) {
+             if (args.empty()) {
+               log.push_back("CAL — usage: CAL <expr> (e.g. CAL sin(45)*120), or type 'cal inside any command for snaps.");
+               return;
+             }
+             survey::calc::CalcValue val;
+             std::string err;
+             if (!survey::calc::EvaluateImmediate(args, &val, &err)) {
+               log.push_back("CAL — " + err);
+               return;
+             }
+             log.push_back("CAL = " + survey::calc::FormatCalcValue(val, 4));
            }});
   reg.Add({"plotscale", "pscale", "Set the plot scale",
            CadCommandKind::None, false, true,

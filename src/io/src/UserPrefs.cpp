@@ -71,6 +71,8 @@ void ApplyUserPrefsSettings(AppCommandState& st, const nlohmann::json& s) {
     st.angleDisplayClockwise = s["angleDisplayClockwise"].get<bool>();
   if (s.contains("angleDisplayBaseDeg") && s["angleDisplayBaseDeg"].is_number())
     st.angleDisplayBaseDeg = s["angleDisplayBaseDeg"].get<double>();
+  if (s.contains("angleInputDdmmss") && s["angleInputDdmmss"].is_boolean())
+    st.angleInputDdmmss = s["angleInputDdmmss"].get<bool>();
   // POLAR tracking angle set (REQ-108 amended, REQ-346 D-2026-09-17-a): previously runtime-only,
   // resetting to the 90-degree default every launch. Clamped on load so a hand-edited or corrupted
   // file cannot hand SnapToPolarRay a zero/negative increment.
@@ -373,6 +375,7 @@ bool SaveUserStartupPrefs(const AppCommandState& st) {
   s["angleDisplayPrecision"]       = st.angleDisplayPrecision;
   s["angleDisplayClockwise"]       = st.angleDisplayClockwise;
   s["angleDisplayBaseDeg"]         = st.angleDisplayBaseDeg;
+  s["angleInputDdmmss"]            = st.angleInputDdmmss;
   s["polarIncrementDeg"]           = st.polarIncrementDeg;
   s["polarExtraAnglesDeg"]         = st.polarExtraAnglesDeg;
   s["systemHardwareAcceleration"]  = st.systemHardwareAcceleration;

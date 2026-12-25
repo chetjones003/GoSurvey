@@ -7,6 +7,7 @@
 #include "OrthoConstrain.hpp"
 #include "paperspace/CadPaperSpaceInternal.hpp"
 #include <GoSurvey/Core/StringUtil.hpp>
+#include <GoSurvey/Survey/TransparentMath.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -64,6 +65,7 @@ void BeginSession(AppCommandState& st, std::unique_ptr<CommandSession> session,
 }
 
 void EndSession(AppCommandState& st) {
+  st.transparentSession.reset();
   st.activeSession.reset();
   st.active = CadCommandKind::None;
   st.selBoxWaitingSecond = false;
@@ -73,6 +75,7 @@ void EndSession(AppCommandState& st) {
 }
 
 void ResetActiveSession(AppCommandState& st) {
+  st.transparentSession.reset();
   if (st.activeSession) {
     auto session = std::move(st.activeSession);
     session->onReset(st);
@@ -85,6 +88,13 @@ void ResetActiveSession(AppCommandState& st) {
 }
 
 bool CancelActiveSession(AppCommandState& st, std::vector<std::string>& log) {
+  if (st.transparentSession) {
+    const std::string code = st.transparentSession->info().code;
+    st.transparentSession.reset();
+    const char* parent = AppCommandState::KindName(st.active);
+    log.push_back("Exited " + code + (parent && parent[0] ? (std::string(" — back to ") + parent + ".") : "."));
+    return true;
+  }
   if (!st.activeSession)
     return false;
   ClearPendingOneShotObjectSnap(st);
@@ -171,6 +181,8 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
 // ---------------------------------------------------------------------------
 
 StepClickRoute ActiveClickRoute(const AppCommandState& st) {
+  if (st.transparentSession)
+    return st.transparentSession->clickRoute(st);
   if (!st.activeSession)
     return StepClickRoute::IdleSelection;
   return st.activeSession->currentStep(st).clickRoute;
@@ -189,6 +201,8 @@ bool ActiveIsZoomRegionBox(const AppCommandState& st) {
 }
 
 bool ActiveExpectsPointEntry(const AppCommandState& st) {
+  if (st.transparentSession)
+    return false;
   if (!st.activeSession)
     return false;
   return st.activeSession->currentStep(st).dynInput.pointEntry;
@@ -206,7 +220,7 @@ bool ActiveUcsPolarPromptBase(const AppCommandState& st, ray3d::Vec3* baseWorld)
 
 CadDynInputPrompt ActiveDynInputPromptFor(const AppCommandState& st) {
   CadDynInputPrompt p;
-  if (!st.activeSession)
+  if (st.transparentSession || !st.activeSession)
     return p;
   const StepDynInputSpec dyn = st.activeSession->currentStep(st).dynInput;
   p.pointEntry = dyn.pointEntry;
@@ -239,6 +253,8 @@ CadDynInputPrompt ActiveDynInputPromptFor(const AppCommandState& st) {
 }
 
 std::string ActivePromptHint(const AppCommandState& st) {
+  if (st.transparentSession)
+    return st.transparentSession->prompt(st);
   if (!st.activeSession)
     return {};
   return st.activeSession->currentStep(st).prompt;
@@ -323,11 +339,91 @@ const KeywordOption* MatchKeywordOption(const std::string& raw,
 // Active-session submit & pick dispatch
 // ---------------------------------------------------------------------------
 
+namespace {
+
+void DeliverTransparentOutput(AppCommandState& st, const TransparentStepOutput& out,
+                              std::vector<std::string>& log) {
+  if (out.closeToStart) {
+    st.transparentSession.reset();
+    if (st.activeSession) {
+      CommandSession* parent = st.activeSession.get();
+      if (parent->onText(st, "C", log) == StepSubmitResult::Finished && st.activeSession.get() == parent)
+        EndSession(st);
+    }
+    return;
+  }
+  if (out.hasDistance && st.activeSession) {
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.12g", out.distance);
+    CommandSession* parent = st.activeSession.get();
+    if (out.exitTransparent) st.transparentSession.reset();
+    if (parent->onText(st, buf, log) == StepSubmitResult::Finished && st.activeSession.get() == parent)
+      EndSession(st);
+    return;
+  }
+  for (const ray3d::Vec3& pt : out.pointsLocal) {
+    if (!st.activeSession) break;
+    CommandSession* parent = st.activeSession.get();
+    parent->hasInput = true;
+    const bool prevZValid = st.resolvedPointZValid;
+    const double prevZ = st.resolvedPointZ;
+    const bool prevZTyped = st.resolvedPointZTyped;
+    if (out.hasPointZ) {
+      st.resolvedPointZ = pt.z;
+      st.resolvedPointZValid = true;
+      st.resolvedPointZTyped = true;
+    }
+    StepPickInput pick;
+    pick.localX = pt.x;
+    pick.localY = pt.y;
+    parent->onViewportPick(st, pick, log);
+    if (out.hasPointZ) {
+      st.resolvedPointZValid = prevZValid;
+      st.resolvedPointZ = prevZ;
+      st.resolvedPointZTyped = prevZTyped;
+    }
+    if (!st.activeSession) {
+      st.transparentSession.reset();
+      return;
+    }
+    if (st.transparentSession) {
+      st.transparentSession->onPointDelivered(st, pt);
+    }
+  }
+  if (out.exitTransparent ||
+      (st.transparentSession && !ParentAcceptsTransparentTarget(st, st.transparentSession->info().target))) {
+    st.transparentSession.reset();
+  }
+}
+
+}  // namespace
+
 void SubmitCommandLine(AppCommandState& st, const std::string& rawLine,
                        std::vector<std::string>& log) {
   const std::string line = StringUtil::trimCopy(rawLine);
   if (!st.activeSession)
     return;
+
+  // Transparent command invocation ('BD, 'AD, 'SO, 'PN, etc.) — works even when switching from another transparent.
+  if (!line.empty() && line[0] == '\'') {
+    TransparentStepOutput out;
+    if (TryStartTransparentCommand(st, line, log, &out)) {
+      DeliverTransparentOutput(st, out, log);
+      return;
+    }
+  }
+
+  // Route into active transparent session when one is running.
+  if (st.transparentSession) {
+    TransparentStepOutput out = line.empty()
+                                    ? st.transparentSession->onBlankEnter(st, log)
+                                    : st.transparentSession->onText(st, line, log);
+    if (out.handled) {
+      DeliverTransparentOutput(st, out, log);
+      return;
+    }
+  }
+
   // Hold a raw pointer only until after the call; the session may replace or end itself.
   CommandSession* session = st.activeSession.get();
   session->hasInput = true;
@@ -358,6 +454,13 @@ void SubmitViewportPick(AppCommandState& st, const StepPickInput& pick,
                         std::vector<std::string>& log) {
   if (!st.activeSession)
     return;
+  if (st.transparentSession) {
+    TransparentStepOutput out = st.transparentSession->onViewportPick(st, pick, log);
+    if (out.handled) {
+      DeliverTransparentOutput(st, out, log);
+      return;
+    }
+  }
   CommandSession* session = st.activeSession.get();
   session->hasInput = true;
   session->onViewportPick(st, pick, log);
@@ -575,7 +678,11 @@ StepSubmitResult ScriptedStepSession::onText(AppCommandState& st, const std::str
 
   case StepKind::Angle: {
     double deg = 0.0, rad = 0.0;
-    if (!ParseAngleToken(trimmedLine, &deg, &rad)) {
+    const bool parsedAngle = st.angleInputDdmmss
+                                 ? (survey::transparent::ParseAngleDeg(trimmedLine, true, &deg) &&
+                                    ((rad = deg * kDegToRad), true))
+                                 : ParseAngleToken(trimmedLine, &deg, &rad);
+    if (!parsedAngle) {
       log.push_back(s.verbUpper + " — enter a valid angle (decimal degrees or DMS).");
       return StepSubmitResult::Unparsed;
     }

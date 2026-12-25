@@ -23,6 +23,8 @@
 - [[Survey Points]]
 - [[Point Groups and Surfaces]]
 - [[Traverse Editor]]
+- [[Transparent Commands]]
+- [[Surveyor Calculator]]
 - [[Coordinate Alignment]]
 - [[Inquiry Commands]]
 

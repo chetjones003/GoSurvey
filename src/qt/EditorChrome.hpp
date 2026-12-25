@@ -24,6 +24,7 @@ public:
     QString instruction;  ///< rich text
     std::vector<PromptChip> options;
     QString notes;        ///< rich text
+    QString transparentBadge;  ///< active nested transparent command, e.g. "'BD Bearing-Distance"
   };
   void SetPrompt(const Prompt& prompt);
   std::function<void(const QString&)> optionSelected;
@@ -55,6 +56,8 @@ private:
   WrapLayout* m_PromptLayout = nullptr;
   QLabel* m_Icon = nullptr;
   QLabel* m_Badge = nullptr;
+  QLabel* m_TransparentSep = nullptr;
+  QLabel* m_TransparentBadge = nullptr;
   QString m_IconName;
   QString m_PromptKey;
   QWidget* m_Grip = nullptr;
