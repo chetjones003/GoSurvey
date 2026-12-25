@@ -44,7 +44,6 @@
 #include <QDoubleSpinBox>
 #include <QCloseEvent>
 #include <QDialogButtonBox>
-#include <QFormLayout>
 #include <QComboBox>
 #include <QSignalBlocker>
 #include <QFileInfo>
@@ -106,6 +105,7 @@ constexpr int kPageShadow = 9;
 void PaintPageShadow(QPainter& painter, const QRect& page) {
   const bool dark = !qApp->property("cadLightTheme").toBool();
   painter.save();
+  painter.setClipRegion(QRegion(page.adjusted(-kPageShadow, -kPageShadow, kPageShadow, kPageShadow)) - page, Qt::IntersectClip);
   painter.setRenderHint(QPainter::Antialiasing);
   painter.setPen(Qt::NoPen);
   painter.setBrush(QColor(0, 0, 0, dark ? 22 : 11));
@@ -453,14 +453,14 @@ void PdfWindow::RefreshAppearanceIcons() {
     if (button->property("cadIcon").isValid())
       button->setIcon(CadCommandIcon(button->property("cadIcon").toString()));
   for (auto* glyph : findChildren<QLabel*>("propertiesSectionIcon")) SetPropertiesSectionIcon(glyph);
-  if (auto* minimize = findChild<QToolButton*>("ribbonMinimize")) ShowRibbonMinimized(minimize, RibbonMinimized());
+  if (auto* minimize = findChild<QToolButton*>("ribbonMinimize")) ShowRibbonMinimized(minimize, m_RibbonMinimized);
   if (m_Page) m_Page->placeholderIcon = CadCommandIcon("ribbon:file-pdf.svg");
 }
 
-bool PdfWindow::RibbonMinimized() const { return m_CommandTabs->height() < kRibbonHeight; }
-
 // Minimized, the ribbon shows only its tabs so the page gets the height; the choice is kept between sessions.
 void PdfWindow::SetRibbonMinimized(bool minimized) {
+  if (minimized == m_RibbonMinimized) return;
+  m_RibbonMinimized = minimized;
   m_CommandTabs->setFixedHeight(minimized ? kRibbonTabBarHeight : kRibbonHeight);
   if (auto* button = findChild<QToolButton*>("ribbonMinimize")) ShowRibbonMinimized(button, minimized);
   QSettings().setValue("pdfViewer/ribbonMinimized", minimized);
@@ -484,9 +484,8 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   // REQ-455: the commands live in a menu bar, one row of icon tools and a side panel (Bluebeam-style). First every
   // control is made here; they are placed once the side panel exists (it contributes a toggle action).
   const auto makeAction = [this](const char* name, const QString& text, const char* icon, const QString& tip, const auto& run) {
-    const QString art = QString("ribbon:") + icon;
-    auto* made = new QAction(CadCommandIcon(art), text, this);
-    made->setProperty("cadIcon", art);
+    auto* made = new QAction(text, this);
+    pdfribbon::SetCadIcon(made, icon);
     if (name && *name) made->setObjectName(name);
     made->setToolTip(tip.isEmpty() ? text : tip);
     connect(made, &QAction::triggered, this, run);
@@ -568,9 +567,8 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
       {"Check", kToolCheck, "check.svg", "H"}};
   std::map<int, QAction*> toolActions;
   for (const auto& kind : kinds) {
-    const QString art = QString("ribbon:") + kind.icon;
-    auto* tool = new QAction(CadCommandIcon(art), kind.label, this);
-    tool->setProperty("cadIcon", art);
+    auto* tool = new QAction(kind.label, this);
+    pdfribbon::SetCadIcon(tool, kind.icon);
     tool->setCheckable(true); m_ToolGroup->addAction(tool);
     tool->setData(kind.id);
     tool->setShortcut(QKeySequence(QString::fromLatin1(kind.key))); // single-letter tool hotkeys; Esc returns to Browse
@@ -792,8 +790,12 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   auto* sideGroup = new QButtonGroup(this);
   sideGroup->setObjectName("pdfSideGroup");
   sideGroup->setExclusive(true);
+  const auto scrolled = [this](QWidget* page) { // so a short window scrolls the cards instead of growing to fit them
+    auto* area = new QScrollArea(this); area->setWidgetResizable(true); area->setFrameShape(QFrame::NoFrame);
+    area->setWidget(page); return area;
+  };
   const std::pair<QWidget*, const char*> sideTabs[] = {{m_ThumbView, "Thumbnails"},
-      {chestPage, "Tool Chest"}, {propertiesPage, "Properties"}};
+      {scrolled(chestPage), "Tool Chest"}, {scrolled(propertiesPage), "Properties"}};
   for (const auto& [page, name] : sideTabs) {
     const int index = m_SidePages->addWidget(page);
     auto* button = sideStrip->AddTab(name, QString("Show the ") + QString(name).toLower());
@@ -814,8 +816,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   resizeDocks({m_ThumbDock}, {m_SidePanelWidth}, Qt::Horizontal);
   auto* thumbnailsAction = m_ThumbDock->toggleViewAction();
   thumbnailsAction->setObjectName("pdfThumbnailsAction");
-  thumbnailsAction->setIcon(CadCommandIcon("ribbon:viewport-rect.svg"));
-  thumbnailsAction->setProperty("cadIcon", "ribbon:viewport-rect.svg");
+  pdfribbon::SetCadIcon(thumbnailsAction, "viewport-rect.svg");
   thumbnailsAction->setText("Side panel");
   thumbnailsAction->setToolTip("Show or hide the side panel (thumbnails, tool chest, properties)");
 
@@ -880,7 +881,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     pdfribbon::PanelBuilder scale(page, tab, "Scale");
     scale.Large(m_SetScaleAction); scale.Widget(m_ScaleLabel); scale.Widget(m_ChecksButton); scale.Widget(m_ShowChecksBox); scale.Finish(page, 9);
     pdfribbon::PanelBuilder snap(page, tab, "Snap");
-    snap.Large(m_SnapAction); snap.Widget(m_SnapStatus); snap.Finish(page, 6);
+    snap.Large(m_SnapAction); snap.Finish(page, 6);
     pdfribbon::PanelBuilder edit(page, tab, "Edit");
     edit.Small(undoAction); edit.Small(redoAction); edit.Finish(page, 5);
   });
@@ -888,10 +889,12 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     pdfribbon::PanelBuilder review(page, tabKey("Review"), "Review");
     review.Large(extract); review.Large(audit); review.Large(compare); review.Finish(page, 10);
   });
-  const auto toggleRibbon = [this] { SetRibbonMinimized(!RibbonMinimized()); };
-  m_CommandTabs->setCornerWidget(MakeRibbonMinimizeButton(m_CommandTabs, toggleRibbon), Qt::TopRightCorner);
+  const auto toggleRibbon = [this] { SetRibbonMinimized(!m_RibbonMinimized); };
+  auto* minimizeRibbon = MakeRibbonMinimizeButton(m_CommandTabs, toggleRibbon);
+  ShowRibbonMinimized(minimizeRibbon, false);
+  m_CommandTabs->setCornerWidget(minimizeRibbon, Qt::TopRightCorner);
   connect(new QShortcut(QKeySequence("Ctrl+F1"), this), &QShortcut::activated, this, toggleRibbon);
-  WireRibbonTabMinimize(m_CommandTabs->tabBar(), [this] { return RibbonMinimized(); }, [this](bool minimized) { SetRibbonMinimized(minimized); });
+  WireRibbonTabMinimize(m_CommandTabs->tabBar(), [this] { return m_RibbonMinimized; }, [this](bool minimized) { SetRibbonMinimized(minimized); });
   SetRibbonMinimized(QSettings().value("pdfViewer/ribbonMinimized", false).toBool());
   auto* ribbonBar = addToolBar("PDF ribbon");
   ribbonBar->setObjectName("pdfCommandBar");
@@ -932,6 +935,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_ToolStatus->setMinimumWidth(0);
   m_ToolStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   statusBar()->addPermanentWidget(m_ToolStatus, 1);
+  statusBar()->addPermanentWidget(m_SnapStatus); // "reading this page..." while Snap gets ready
   UpdateToolStatus();
   auto* pageLabel = new QLabel("Page", this);
   pageLabel->setObjectName("pdfStatusPageLabel");
@@ -948,8 +952,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_StatusMore = new QToolButton(this);
   m_StatusMore->setObjectName("pdfStatusMore");
   m_StatusMore->setToolTip("More page and zoom commands");
-  m_StatusMore->setIcon(CadCommandIcon("ribbon:layers.svg"));
-  m_StatusMore->setProperty("cadIcon", "ribbon:layers.svg");
+  pdfribbon::SetCadIcon(m_StatusMore, "layers.svg");
   m_StatusMore->setIconSize(QSize(14, 14));
   m_StatusMore->setFixedSize(20, 18);
   m_StatusMore->setAutoRaise(true);
@@ -2355,10 +2358,10 @@ bool PdfWindow::PaintStrip(QPainter& painter, const QRect& exposed) {
   if (m_Layout != Layout::Continuous || !m_Document || m_PageTop.empty()) return false;
   const int count = static_cast<int>(m_PageTop.size());
   int first = std::max(0, static_cast<int>(std::upper_bound(m_PageTop.begin(), m_PageTop.end(), exposed.top()) - m_PageTop.begin()) - 1);
-  for (int page = first; page < count && m_PageTop[static_cast<std::size_t>(page)] <= exposed.bottom(); ++page) {
+  for (int page = first; page < count && m_PageTop[static_cast<std::size_t>(page)] <= exposed.bottom() + kPageShadow; ++page) {
     const QRect rect = PageRect(page);
-    if (!rect.adjusted(0, 0, 0, kPageShadow).intersects(exposed)) continue;
-    PaintPageShadow(painter, rect);
+    if (!rect.contains(exposed)) PaintPageShadow(painter, rect);
+    if (!rect.adjusted(-1, -1, 1, 1).intersects(exposed)) continue;
     painter.fillRect(rect, Qt::white);
     const auto cached = m_StripCache.find(page);
     if (cached != m_StripCache.end()) {
@@ -2782,7 +2785,6 @@ void PdfWindow::StartScaleAudit() {
   m_AuditTableStatus->show();
   m_AuditTableStatus->raise();
   m_AuditSummary->setText(QString("Audit running · reading dimension text and line work on page %1…").arg(page + 1));
-  m_AuditSummary->setContentsMargins(8, 6, 8, 6);
   m_AuditSummary->setProperty("pdfAuditRunning", true);
   m_AuditSummary->style()->unpolish(m_AuditSummary);
   m_AuditSummary->style()->polish(m_AuditSummary);
@@ -2808,7 +2810,6 @@ void PdfWindow::PollScaleAudit() {
   m_AuditProgress->hide();
   m_AuditTableStatus->hide();
   m_AuditSummary->setProperty("pdfAuditRunning", false);
-  m_AuditSummary->setContentsMargins(0, 0, 0, 0);
   m_AuditSummary->style()->unpolish(m_AuditSummary);
   m_AuditSummary->style()->polish(m_AuditSummary);
   AuditOutcome outcome;

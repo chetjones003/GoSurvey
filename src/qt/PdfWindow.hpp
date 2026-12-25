@@ -136,7 +136,6 @@ private:
   void OnScrolled();
   std::pair<int, int> VisiblePages() const;
   bool HandleViewportEvent(QObject* watched, QEvent* event);
-  bool RibbonMinimized() const;
   void SetRibbonMinimized(bool minimized);
   // The page the input or the overlay being handled belongs to: the current page unless the continuous layout
   // routed the pointer (or the painter) to another one. Everything that used "the" page uses these.
@@ -182,6 +181,7 @@ private:
   QComboBox* m_LayoutBox = nullptr;
   QSpinBox* m_ZoomBox = nullptr;
   QTabWidget* m_CommandTabs = nullptr;
+  bool m_RibbonMinimized = false;
   QStackedWidget* m_SidePages = nullptr;
   QLabel* m_StatusPageCount = nullptr;
   QLabel* m_ToolStatus = nullptr;  ///< bottom bar: the active tool and how to leave it

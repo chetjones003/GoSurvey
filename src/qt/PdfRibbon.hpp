@@ -28,6 +28,14 @@
 #include <vector>
 
 namespace pdfribbon {
+/// Gives an action or a button its two-tone artwork, and the name PdfWindow redraws it from when the appearance changes.
+template <class Target>
+void SetCadIcon(Target* target, const QString& icon) {
+  const QString art = "ribbon:" + icon;
+  target->setIcon(CadCommandIcon(art));
+  target->setProperty("cadIcon", art);
+}
+
 /// The PDF window's own rules; everything else, dialogs included, follows the application stylesheet.
 inline QString WindowStyleSheet(bool dark) {
   return QtApplyTheme(QString::fromLatin1(R"(
@@ -36,6 +44,7 @@ inline QString WindowStyleSheet(bool dark) {
     QMainWindow > QScrollArea { background:@n1/4@; border:0; }
     #pdfCommandBar { background:@n3/2@; border-top:1px solid @n5/4@; border-bottom:1px solid @n5@; padding:0; }
     #pdfRibbon QLabel, #pdfRibbon QCheckBox { font-size:11px; }
+    #pdfRibbon #ribbonPanelLabel { font-size:10px; }
     #pdfRibbon QPushButton { border-radius:5px; padding:1px 10px; min-height:14px; font-size:11px; }
     #pdfRibbon #pdfScaleLabel { background:@n2/1@; border:1px solid @n5/4@; border-radius:4px; padding:1px 8px; color:@n19@; font-weight:600; }
     #pdfSnapStatus { color:@strong@; font-weight:600; }
@@ -43,7 +52,7 @@ inline QString WindowStyleSheet(bool dark) {
     #pdfFindBar QToolButton { padding:3px; border-radius:5px; }
     #pdfFindStatus { color:@n14/13@; font-size:11px; padding-left:6px; }
     QDockWidget#pdfThumbnails { background:@n3/1@; border:1px solid @n6/5@; }
-    #pdfSideStrip, #pdfSidePanel, #pdfSidePages, #pdfToolChest, #pdfProperties, #pdfCompareScroll, #pdfComparePanel { background:@n3/1@; border:0; }
+    #pdfSideStrip, #pdfSidePanel, #pdfSidePages, #pdfToolChest, #pdfProperties, #pdfSidePages QScrollArea, #pdfComparePanel { background:@n3/1@; border:0; }
     #pdfThumbnailList { background:@n3/1@; color:@n17/18@; border:0; padding:4px; selection-background-color:transparent; }
     #pdfToolChest QToolButton { color:@n18@; font-size:11px; border:1px solid transparent; border-radius:5px; padding:1px 4px; background:transparent; text-align:left; }
     #pdfToolChest QToolButton:hover { background:@n6/2@; border-color:@n8/5@; color:@n20@; }
@@ -129,7 +138,7 @@ public:
     setMinimumWidth(0); setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); setFixedHeight(kRibbonPageHeight);
     m_Row = new QHBoxLayout(this); m_Row->setContentsMargins(kRibbonPageMargin, kRibbonPageMargin, kRibbonPageMargin, kRibbonPageMargin); m_Row->setSpacing(kRibbonPanelGap);
     m_More = MakeCard("pdfRibbonMore", "More", 56);
-    m_More->setIcon(CadCommandIcon("ribbon:layers.svg")); m_More->setProperty("cadIcon", "ribbon:layers.svg");
+    SetCadIcon(m_More, "layers.svg");
     m_Overflow = new QMenu(m_More); m_More->setMenu(m_Overflow); m_More->hide();
     m_Row->addWidget(m_More); m_Row->addStretch();
   }

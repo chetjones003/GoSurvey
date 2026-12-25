@@ -1689,7 +1689,7 @@ void EditorWindow::BuildRibbonPages() {
   toolbar->addWidget(wrapper);
 }
 
-void EditorWindow::ApplyRibbonAppearance(bool) {
+void EditorWindow::ApplyRibbonAppearance() {
   auto* wrapper = findChild<QWidget*>("ribbonWrapper");
   if (!wrapper) return;
   const bool minimized = wrapper->property("ribbonMinimized").toBool();

@@ -407,7 +407,6 @@ void PdfWindow::ShowExtractReview() {
     auto* accept = new QPushButton("Accept", decisions); auto* deny = new QPushButton("Deny", decisions);
     accept->setMinimumSize(96, 24); deny->setMinimumSize(96, 24);
     accept->setObjectName(QString("pdfCoordinateAccept_%1").arg(row)); deny->setObjectName(QString("pdfCoordinateDeny_%1").arg(row));
-    accept->setProperty("primaryAction", true);
     buttons->addWidget(accept); buttons->addWidget(deny); table->setCellWidget(row, 1, decisions);
     connect(accept, &QPushButton::clicked, this, [this, row] { DecideExtractCandidate(row, true); });
     connect(deny, &QPushButton::clicked, this, [this, row] { DecideExtractCandidate(row, false); });

@@ -51,7 +51,7 @@ protected:
     painter.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 8, 8);
     constexpr int kIcon = 56;
     placeholderIcon.paint(&painter, QRect((width() - kIcon) / 2, 28, kIcon, kIcon));
-    QFont title = font(); title.setPixelSize(14); title.setWeight(QFont::DemiBold);
+    QFont title = font(); title.setPixelSize(13); title.setWeight(QFont::DemiBold);
     painter.setFont(title); painter.setPen(QColor(QtNeutral(dark, 19)));
     painter.drawText(QRect(0, 98, width(), 20), Qt::AlignCenter, placeholder);
     QFont hint = font(); hint.setPixelSize(11);

@@ -236,8 +236,8 @@ QPointF PdfWindow::PageToCanvas(float x, float y) const { // in the active page'
 
 // The scale and snap controls; the ribbon's Measure tab places them.
 void PdfWindow::BuildScaleControls() {
-  m_SetScaleAction = new QAction(CadCommandIcon("ribbon:scale-list.svg"), "Set scale...", this);
-  m_SetScaleAction->setProperty("cadIcon", "ribbon:scale-list.svg");
+  m_SetScaleAction = new QAction("Set scale...", this);
+  pdfribbon::SetCadIcon(m_SetScaleAction, "scale-list.svg");
   m_SetScaleAction->setObjectName("pdfSetScaleAction");
   m_SetScaleAction->setToolTip("Set the drawing scale of this page (preset, typed ratio, or calibrate from two points)");
   connect(m_SetScaleAction, &QAction::triggered, this, [this] { ShowSetScale(); });
@@ -253,8 +253,8 @@ void PdfWindow::BuildScaleControls() {
   m_ShowChecksBox->setChecked(true);
   m_ShowChecksBox->setToolTip("Show or hide the check lines and labels drawn on the sheet");
   connect(m_ShowChecksBox, &QCheckBox::toggled, this, [this] { m_Page->update(); });
-  m_SnapAction = new QAction(CadCommandIcon("ribbon:snap.svg"), "Snap: off", this);
-  m_SnapAction->setProperty("cadIcon", "ribbon:snap.svg");
+  m_SnapAction = new QAction("Snap: off", this);
+  pdfribbon::SetCadIcon(m_SnapAction, "snap.svg");
   m_SnapAction->setObjectName("pdfSnapAction");
   m_SnapAction->setCheckable(true);
   m_SnapAction->setShortcut(QKeySequence(Qt::Key_F3));
@@ -532,8 +532,8 @@ void PdfWindow::UpdateSnap(QPointF point) {
   QString status;
   if (m_SnapOn && m_Document) {
     const auto found = m_SnapPages.find(ActivePage());
-    if (found != m_SnapPages.end() && found->second.reading.valid()) status = "reading this page...";
-    else if (found != m_SnapPages.end() && found->second.failed) status = "this page has nothing to snap to";
+    if (found != m_SnapPages.end() && found->second.reading.valid()) status = "Snap: reading this page...";
+    else if (found != m_SnapPages.end() && found->second.failed) status = "Snap: this page has nothing to snap to";
   }
   if (m_SnapStatus->text() != status) m_SnapStatus->setText(status);
   if (hadHit != m_SnapHit || (m_SnapHit && (oldX != m_SnapX || oldY != m_SnapY)) || m_Tool == kToolCheck || ((placing || m_Tool == kToolSelect) && !m_Draft.empty())) m_Page->update();
