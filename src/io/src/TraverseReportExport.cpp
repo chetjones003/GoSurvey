@@ -1,9 +1,9 @@
 #include <GoSurvey/IO/TraverseReportExport.hpp>
 #include <GoSurvey/Pdf/PdfDocument.hpp>
+#include "io/src/PdfSave.hpp"
 #include "io/src/PlotFont.hpp"
 
 #include <fpdf_edit.h>
-#include <fpdf_save.h>
 #include <fpdfview.h>
 
 #include <filesystem>
@@ -69,15 +69,6 @@ bool ExportReportRtf(const std::string& pathUtf8, const std::string& text, std::
 
 namespace {
 constexpr float kPtPerIn = 72.f;
-struct PdfWriter {
-    FPDF_FILEWRITE fw{};
-    std::ofstream* os = nullptr;
-};
-int WriteBlockCb(FPDF_FILEWRITE* self, const void* data, unsigned long size) {
-    auto* w = reinterpret_cast<PdfWriter*>(self);
-    w->os->write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
-    return w->os->good() ? 1 : 0;
-}
 std::vector<std::string> SplitLines(const std::string& text) {
     std::vector<std::string> lines;
     std::string cur;
@@ -140,26 +131,8 @@ bool ExportReportPdf(const std::string& pathUtf8, const std::string& text, std::
         if (start + static_cast<size_t>(linesPerPage) >= lines.size()) break;
     }
 
-    std::ofstream os(fs::u8path(pathUtf8), std::ios::binary);
-    if (!os) {
-        FPDFFont_Close(font);
-        FPDF_CloseDocument(doc);
-        err = "could not open file for writing";
-        return false;
-    }
-    PdfWriter writer;
-    writer.fw.version = 1;
-    writer.fw.WriteBlock = &WriteBlockCb;
-    writer.os = &os;
-    const FPDF_BOOL ok = FPDF_SaveAsCopy(doc, &writer.fw, 0);
     FPDFFont_Close(font);
-    FPDF_CloseDocument(doc);
-    os.close();
-    if (!ok) {
-        err = "failed to write the PDF";
-        return false;
-    }
-    return true;
+    return pdfsave::SaveAndClose(doc, pathUtf8, err);
 }
 
 }  // namespace traverserpt

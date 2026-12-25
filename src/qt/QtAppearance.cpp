@@ -114,6 +114,14 @@ QString DialogStyle(bool dark) {
     QLabel#newProjectFileName { font-weight:600; background:transparent; }
     QFrame#newProjectDrop { border:1px dashed @n8/7@; border-radius:6px; background:transparent; }
     QFrame#newProjectDrop[over="true"] { border-color:@strong@; background:@selection@; }
+    QToolButton#turnoverLogo { color:@n18@; background:@n4/1@; border:1px solid @n6/4@; border-radius:5px; padding:3px 8px; font-size:12px; }
+    QToolButton#turnoverLogo:hover { background:@n5/1@; border-color:@n8/8@; }
+    QToolButton#turnoverLogo:focus { border-color:@strong@; }
+    QToolButton#turnoverLogo::menu-indicator { image:none; width:0; }
+    QToolButton#turnoverSheets { color:@n18@; background:@n4/1@; border:1px solid @n6/4@; border-radius:5px; padding:2px 16px 2px 8px; font-size:12px; }
+    QToolButton#turnoverSheets:hover { background:@n5/1@; border-color:@n8/8@; }
+    QToolButton#turnoverSheets:focus { border-color:@strong@; }
+    QToolButton#turnoverSheets::menu-indicator { subcontrol-origin:padding; subcontrol-position:right center; right:4px; width:8px; height:8px; }
     QFrame#newProjectFooter { background:transparent; border:0; border-top:1px solid @n6/4@; }
     QLabel[cardTitle="true"] { color:@n16/15@; font-size:11px; font-weight:600; background:transparent; }
     QLabel[tone="secondary"] { color:@n13@; }

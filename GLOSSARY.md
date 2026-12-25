@@ -123,6 +123,11 @@ different outlets.
 shared points, files and turnovers. The project stays open, and locked for editing, until this tab closes.
 _Avoid_: dashboard.
 
+**Turnover**: What a client is handed at one time: one ZIP of sheets, drawings, points and other files with a
+contents page, and the project's record of what went in it, to whom, and when. The record tells whether the
+project files have changed since.
+_Avoid_: transmittal.
+
 ## PDF underlays
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.

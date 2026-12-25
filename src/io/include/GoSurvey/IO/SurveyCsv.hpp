@@ -35,4 +35,8 @@ void SurveyCsvGuessLayout(const char* pathUtf8, SurveyCsvLayout* layout, bool* h
 
 bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
                              std::vector<SurveyFilePoint>* out, int* skippedOut, std::string* errorOut);
+/// Writes survey points in WORLD coordinates to a point file, with no drawing (#1931).
+bool SurveyCsvWritePoints(const char* pathUtf8, SurveyCsvLayout layout, bool writeHeader,
+                          const std::vector<SurveyPoint>& worldPoints, std::string* errorOut);
+
 bool SurveyCsvExportFile(AppCommandState& st, std::vector<std::string>& log);

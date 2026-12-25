@@ -208,9 +208,10 @@ gosurvey_library(gosurvey_pointcloud GoSurvey::PointCloud INCLUDE src/pointcloud
 
 # --- IO -----------------------------------------------------------------------------------------
 gosurvey_library(gosurvey_io_traverse_report GoSurvey::IOTraverseReport INCLUDE src/io/include
-  SOURCES src/io/src/TraverseReportExport.cpp
+  SOURCES src/io/src/TraverseReportExport.cpp src/io/src/ContentsPagePdf.cpp
   PRIVATE_INCLUDES src
   PRIVATE_DEPS GoSurvey::Pdf)
+target_compile_definitions(gosurvey_io_traverse_report PRIVATE NOMINMAX)
 
 gosurvey_library(gosurvey_io_pointcloud GoSurvey::IOPointCloud INCLUDE src/io/include
   SOURCES
@@ -373,6 +374,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/ProjectFiles.cpp
   src/commands/ProjectPoints.cpp
   src/commands/ProjectSettings.cpp
+  src/commands/ProjectTurnoverFlow.cpp
   src/commands/ProjectWarnings.cpp
   src/commands/SurveyPointActions.cpp
   src/commands/TraverseActions.cpp
@@ -477,6 +479,7 @@ set_source_files_properties(
   src/platform/StbImage.cpp
   src/commands/engine/TransparentCommand.cpp
   src/commands/CadCommands_Geo.cpp src/commands/ProjectFiles.cpp
+  src/commands/ProjectTurnoverFlow.cpp
   src/commands/alignment/CadAlignmentEditCommands.cpp
   src/commands/alignment/CadAlignmentLayoutCommands.cpp
   src/commands/alignment/CadAlignmentProfileCommands.cpp

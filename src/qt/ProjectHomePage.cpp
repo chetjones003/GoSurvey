@@ -200,7 +200,7 @@ QString Fingerprint(const ProjectHomeModel& m) {
     key << "d" << d.name << d.path << d.status << QString::number(d.tab) << PictureKey(d.picture);
   for (const auto& p : m.problems) key << "p" << p.text << p.tip << p.id << QString::number(p.tab);
   for (const auto& t : m.turnovers)
-    key << "t" << t.recipient << t.detail << QString::number(static_cast<int>(t.state)) << t.differences;
+    key << "t" << t.recipient << t.detail << QString::number(static_cast<int>(t.state)) << t.differences << t.package;
   for (const auto& f : m.files) key << "f" << f.label << f.paths;
   return key.join(QChar(0x1f));
 }
@@ -308,7 +308,7 @@ void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
   // One main action on the page: an empty project has nothing to hand over yet, so there it is the first drawing.
   const bool empty = model.drawings.empty();
   turnover->setProperty("primaryAction", !empty);
-  turnover->setToolTip("Record which files you handed over, and to whom");
+  turnover->setToolTip("Make one file with your sheets, drawings and points for a client");
   turnover->setEnabled(!model.readOnly);
   run(turnover, m_Actions.turnover);
   for (auto* button : {folder, settings, share, turnover}) header->addWidget(button);
@@ -446,6 +446,12 @@ void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
                             : record.state == State::Current ? QStringLiteral("Every file is the same as when it was handed over.")
                                                              : QString());
     row->addWidget(state);
+    if (!record.package.isEmpty()) {
+      auto* show = LinkButton("Show", "Show the package for " + record.recipient + " in its folder", turnovers);
+      show->setToolTip(record.package.toHtmlEscaped());
+      run(show, [this, path = record.package] { m_Actions.showInFolder(path); });
+      row->addWidget(show);
+    }
   }
   addShowAll(turnovers, model.turnovers.size(), &m_AllTurnovers);
   panels->Add(turnovers);

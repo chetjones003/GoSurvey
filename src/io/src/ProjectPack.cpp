@@ -155,6 +155,60 @@ bool PlanPack(const gsproj::Project& p, const fs::path& skip, PackPlan* out, std
   return true;
 }
 
+bool WriteZip(const std::vector<ZipSource>& entries, const std::string& what, std::int64_t timeUnix, const fs::path& out,
+              const std::function<void(std::size_t)>& progress, std::string* err) {
+  const fs::path tmp = out.parent_path() / fs::u8path(out.filename().u8string() + ".tmp");
+  std::error_code ec;
+  FileCloser fc(OpenFile(tmp, L"wb"));
+  auto fail = [&](const std::string& msg) {
+    fc.Close();  // Windows will not delete a file that is still open
+    std::error_code e2;
+    fs::remove(tmp, e2);
+    return Fail(err, msg);
+  };
+
+  if (!fc.f)
+    return Fail(err, "The " + what + " file could not be created: " + out.u8string());
+  mz_zip_archive zip{};
+  if (!mz_zip_writer_init_cfile(&zip, fc.f, 0))
+    return fail("The " + what + " file could not be started.");
+  MZ_TIME_T when = static_cast<MZ_TIME_T>(timeUnix);
+  MZ_TIME_T* const date = timeUnix != 0 ? &when : nullptr;
+  bool ok = true;
+  std::string failedName;
+  for (std::size_t i = 0; ok && i < entries.size(); ++i) {
+    const ZipSource& e = entries[i];
+    if (progress)
+      progress(i);
+    failedName = e.name;
+    const mz_uint level = e.dense ? MZ_BEST_SPEED : MZ_DEFAULT_LEVEL;
+    if (e.file.empty()) {
+      ok = mz_zip_writer_add_mem_ex_v2(&zip, e.name.c_str(), e.text.data(), e.text.size(), nullptr, 0, level, 0, 0,
+                                       date, nullptr, 0, nullptr, 0) != 0;
+      continue;
+    }
+    FileCloser src(OpenFile(e.file, L"rb"));
+    if (!src.f) {
+      ok = false;
+      failedName += " (cannot be read)";
+      break;
+    }
+    ok = mz_zip_writer_add_cfile(&zip, e.name.c_str(), src.f, e.sizeBytes, date, nullptr, 0, level, nullptr, 0,
+                                 nullptr, 0) != 0;
+  }
+  if (ok)
+    ok = mz_zip_writer_finalize_archive(&zip) != 0;
+  mz_zip_writer_end(&zip);
+  if (!ok)
+    return fail("The " + what + " could not be written (" + failedName + "). Is the disk full?");
+  if (fc.Close() != 0)
+    return fail("The " + what + " could not be written. Is the disk full?");
+  fs::rename(tmp, out, ec);
+  if (ec)
+    return fail("The " + what + " file could not be moved into place: " + ec.message());
+  return true;
+}
+
 bool WritePack(const gsproj::Project& p, const PackPlan& plan, const PackOptions& opt, const fs::path& out,
                std::string* err) {
   Manifest m;
@@ -181,48 +235,12 @@ bool WritePack(const gsproj::Project& p, const PackPlan& plan, const PackOptions
   mj["files"] = std::move(files);
   const std::string manifestText = mj.dump(2, ' ', false, json::error_handler_t::replace);
 
-  const fs::path tmp = out.parent_path() / fs::u8path(out.filename().u8string() + ".tmp");
-  std::error_code ec;
-  FileCloser fc(OpenFile(tmp, L"wb"));
-  auto fail = [&](const std::string& msg) {
-    fc.Close();  // Windows will not delete a file that is still open
-    std::error_code e2;
-    fs::remove(tmp, e2);
-    return Fail(err, msg);
-  };
-
-  if (!fc.f)
-    return Fail(err, "The pack file could not be created: " + out.u8string());
-  mz_zip_archive zip{};
-  if (!mz_zip_writer_init_cfile(&zip, fc.f, 0))
-    return fail("The pack file could not be started.");
-  bool ok = mz_zip_writer_add_mem(&zip, kManifestName, manifestText.data(), manifestText.size(), MZ_DEFAULT_LEVEL) != 0;
-  std::string failedName = kManifestName;
-  for (size_t i = 0; ok && i < keep.size(); ++i) {
-    const PackFile& f = *keep[i];
-    FileCloser src(OpenFile(f.abs, L"rb"));
-    if (!src.f) {
-      ok = false;
-      failedName = f.rel + " (cannot be read)";
-      break;
-    }
-    // A point cloud and a PDF are already dense; the fast level keeps packing a big scan quick.
-    const mz_uint level = (f.pointCloud || EndsWith(f.rel, ".pdf")) ? MZ_BEST_SPEED : MZ_DEFAULT_LEVEL;
-    ok = mz_zip_writer_add_cfile(&zip, f.rel.c_str(), src.f, f.sizeBytes, nullptr, nullptr, 0, level, nullptr, 0,
-                                 nullptr, 0) != 0;
-    failedName = f.rel;
-  }
-  if (ok)
-    ok = mz_zip_writer_finalize_archive(&zip) != 0;
-  mz_zip_writer_end(&zip);
-  if (!ok)
-    return fail("The pack could not be written (" + failedName + "). Is the disk full?");
-  if (fc.Close() != 0)
-    return fail("The pack could not be written. Is the disk full?");
-  fs::rename(tmp, out, ec);
-  if (ec)
-    return fail("The pack file could not be moved into place: " + ec.message());
-  return true;
+  std::vector<ZipSource> entries;
+  entries.push_back({{}, kManifestName, manifestText});
+  // A point cloud and a PDF are already dense; the fast level keeps packing a big scan quick.
+  for (const PackFile* f : keep)
+    entries.push_back({f->abs, f->rel, {}, f->sizeBytes, f->pointCloud || EndsWith(f->rel, ".pdf")});
+  return WriteZip(entries, "pack", 0, out, {}, err);
 }
 
 namespace {
@@ -283,6 +301,21 @@ void CleanDest(const fs::path& dest, bool created) {
 }
 
 }  // namespace
+
+bool ReadZipEntries(const fs::path& file, std::vector<ZipEntryInfo>* out) {
+  ZipReader z;
+  if (!z.Open(file))
+    return false;
+  out->clear();
+  const mz_uint count = mz_zip_reader_get_num_files(&z.zip);
+  for (mz_uint i = 0; i < count; ++i) {
+    mz_zip_archive_file_stat st{};
+    if (!mz_zip_reader_file_stat(&z.zip, i, &st))
+      return false;
+    out->push_back({st.m_filename, st.m_uncomp_size, st.m_crc32});
+  }
+  return true;
+}
 
 bool ExtractPack(const fs::path& pack, const fs::path& destDir, fs::path* gsprojOut, Manifest* manifestOut,
                  std::string* err) {

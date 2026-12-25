@@ -7,9 +7,14 @@
 // The file rules themselves (where a copy goes, what is recorded, what is missing) are the pure
 // io/ProjectFiles; this is the glue that reads and writes AppCommandState. No window here.
 
+#include "GoSurvey/IO/ContentsPagePdf.hpp"
 #include "CadCommands.hpp"
+#include "GoSurvey/IO/ProjectTurnover.hpp"
 #include "io/src/ProjectFiles.hpp"
 
+#include <array>
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -83,12 +88,92 @@ bool RestoreMissingProjectFile(AppCommandState& st, std::uint32_t projectUid, co
 bool ForgetMissingProjectFile(AppCommandState& st, std::uint32_t projectUid, const std::string& itemPath,
                               std::vector<std::string>& log);
 
-/// REQ-381 (#696 P8). Writes a turnover record for project \p projectUid listing \p chosen (tracked item
-/// paths) for \p recipient, after Project Health (\p acknowledged = the user accepted its problems), and
-/// saves the .gsproj. Reports the outcome in \p log (REQ-201). False when refused or not writable.
-bool CreateProjectTurnover(AppCommandState& st, std::uint32_t projectUid, const std::string& recipient,
-                           const std::vector<std::string>& chosen, bool acknowledged,
-                           std::vector<std::string>& log);
+// ---- Turnovers (#1931, #1883; ProjectTurnoverFlow.cpp) --------------------------------------------
+// The list of what a project can hand over, and the package itself: sheets plotted to PDF, drawings, survey
+// points and a contents list. projturn::Deliver writes the package and its record, so a failure at any point
+// leaves the project as it was.
+
+/// The column orders a point file can have, in the order SurveyCsvLayoutFromUiIndex counts them.
+struct PointOrder {
+  const char* brief;
+  const char* columns;
+};
+inline constexpr std::array<PointOrder, 4> kPointOrders = {{
+    {"P, N, E, Z, D", "Point, Northing, Easting, Elevation, Description"},
+    {"P, E, N, Z, D", "Point, Easting, Northing, Elevation, Description"},
+    {"N, E, Z", "Northing, Easting, Elevation"},
+    {"E, N, Z", "Easting, Northing, Elevation"},
+}};
+
+/// One thing the user can put in a turnover.
+struct TurnoverRow {
+  enum class Kind : std::uint8_t {
+    Sheets,   ///< a drawing's layouts, plotted to one PDF
+    Drawing,  ///< the DWG as it was last saved
+    Points,   ///< the project's shared points, as a point file
+    File,     ///< any other file the project lists
+    Extra,    ///< a file from anywhere, added for this turnover only
+  };
+  Kind           kind = Kind::File;
+  std::string    path;      ///< as the project lists it; absolute for Extra
+  std::string    itemKind;  ///< in-project or a link
+  std::string    name;      ///< for the list
+  bool           include = false;
+  bool           read = true;    ///< false until ReadTurnoverSheets has looked for sheets
+  std::string    problem;        ///< why it cannot be handed over; empty when it can
+  std::string    note;           ///< something to know about it
+  std::uintmax_t sizeBytes = 0;
+  std::size_t    points = 0;
+  std::vector<std::string> sheets;   ///< layouts with something on them
+  std::vector<char>        sheetOn;  ///< parallel to sheets
+  std::vector<std::string> uses;     ///< files the drawing shows, as the project lists them
+  std::string    absolute;  ///< on disk now
+  std::string    zoneCode;  ///< Sheets, once read: the coordinate system saved in the drawing
+  bool           localToGrid = false;  ///< Sheets, once read: drawn in local coordinates, with a conversion to grid
+
+  bool Included() const;
+};
+
+/// What project \p projectUid can hand over: sheets, drawings, points, other files, in that order. Quick: no
+/// drawing is opened, so the sheets are not known yet.
+std::vector<TurnoverRow> ListTurnover(const AppCommandState& st, std::uint32_t projectUid);
+
+/// A file from outside the project's list, for this turnover only.
+TurnoverRow ExtraTurnoverRow(const std::string& path);
+
+/// Opens the drawing of a Sheets row in a private copy and lists its sheets.
+void ReadTurnoverSheets(const AppCommandState& st, std::uint32_t projectUid, TurnoverRow* row,
+                        std::vector<std::string>& log);
+
+struct TurnoverRequest {
+  std::string              recipient;
+  std::string              packageName;  ///< without ".zip"
+  std::string              preset;
+  std::string              preparedBy;  ///< who sends it, for the contents page; may be empty
+  contentspdf::Image       logo;
+  int                      pointLayout = 0;  ///< SurveyCsvLayoutFromUiIndex
+  std::string              dateText;         ///< today, as the contents list says it
+  std::int64_t             nowUnix = 0;
+  std::vector<TurnoverRow> rows;
+};
+
+/// What a package is called after: the project's name and job number, made safe for a file name, and a date
+/// as YYYY-MM-DD.
+struct TurnoverNaming {
+  std::string project, job, date;
+};
+
+/// Names the next package the way \p earlier (a package's name without ".zip") was named: the project, job
+/// number and date in it become the new ones, and a "(2)" at its end goes. Empty when \p earlier says nothing
+/// of its project, so it is no pattern for another one.
+std::string TurnoverNameLike(const std::string& earlier, const TurnoverNaming& from, const TurnoverNaming& to);
+
+/// Makes the package and its record. False, with \p err saying why and nothing left behind, when it cannot.
+/// Open drawings are not touched; a drawing goes in as it was last saved. \p progress is told what is being
+/// worked on.
+bool CreateTurnover(AppCommandState& st, std::uint32_t projectUid, const TurnoverRequest& request,
+                    const std::function<void(const std::string&)>& progress, projturn::Record* out,
+                    std::string* err, std::vector<std::string>& log);
 
 /// REQ-514: register an active project surface as an authoritative project data shortcut.
 bool CreateSurfaceDataShortcut(AppCommandState& st, size_t surfaceIndex, std::vector<std::string>& log);

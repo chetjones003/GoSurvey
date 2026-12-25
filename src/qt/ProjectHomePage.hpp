@@ -37,6 +37,7 @@ struct ProjectHomeModel {
     QString detail;  ///< "12 Dec 2026 · 4 files"
     State state = State::Checking;
     QStringList differences;  ///< the files that changed or are gone
+    QString package;          ///< the file that was handed over, when it is still there
   };
   struct FileCount {
     QString label;

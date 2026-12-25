@@ -6,6 +6,7 @@
 
 #include "ProjectFiles.hpp"
 #include "ProjectPoints.hpp"
+#include "ProjectText.hpp"
 #include "GoSurvey/IO/SurveyCsv.hpp"
 
 #include <algorithm>
@@ -24,14 +25,10 @@ using File = NewProjectFile;
 using Kind = NewProjectFile::Kind;
 using State = NewProjectFile::State;
 using Session = AppCommandState::ProjectSession;
+using projtext::Counted;
+using projtext::FileName;
 
 constexpr std::uint32_t kScratchUid = 1;
-
-std::string Counted(size_t n, const char* one, const char* many) {
-  std::string digits = std::to_string(n);
-  for (size_t at = digits.size(); at > 3;) digits.insert(at -= 3, ",");
-  return digits + ' ' + (n == 1 ? one : many);
-}
 
 Kind KindOf(const fs::path& path) {
   std::string e = path.extension().u8string();
@@ -96,8 +93,6 @@ std::map<int, projadd::Choice> RenumberAll(const projadd::Summary& summary) {
   return choices;
 }
 
-std::string FileName(const std::string& path) { return fs::u8path(path).filename().u8string(); }
-
 void Note(File* f, State state, std::string note) {
   f->state = state;
   f->note = std::move(note);
@@ -151,15 +146,6 @@ void CheckDrawing(AppCommandState& st, File* f) {
   if (lead.empty())
     lead = settings.zoneCode.empty() ? "Ready" : "Matches the project's coordinates";
   NotePoints(f, std::move(lead), plan.summary, 0, 0);
-}
-
-std::string SizeText(std::uintmax_t bytes) {
-  const double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
-  char buf[48];
-  if (mb >= 1024.0) std::snprintf(buf, sizeof(buf), "%.1f GB", mb / 1024.0);
-  else if (mb >= 0.1) std::snprintf(buf, sizeof(buf), "%.1f MB", mb);
-  else std::snprintf(buf, sizeof(buf), "%.0f KB", std::max(1.0, mb * 1024.0));
-  return buf;
 }
 
 /// What a creation wrote, so a failed one can be taken back without touching anything that was there before.
@@ -316,7 +302,7 @@ void CheckNewProjectFiles(const ProjectSettings& settings, std::vector<NewProjec
       if (f.include)
         projadd::Apply(&db, points, RenumberAll(summary), FileName(f.path), 0.0);
     } else {
-      f.note = SizeText(f.sizeBytes) + ", copied into the project";
+      f.note = projtext::FileSize(f.sizeBytes) + ", copied into the project";
     }
   }
 }
