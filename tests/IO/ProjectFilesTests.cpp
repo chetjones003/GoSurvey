@@ -262,6 +262,26 @@ TEST_CASE("req379 a different outside file sharing a copied file's name stays it
   CHECK(Find(p, "PDFs/site (2).pdf") != nullptr);
 }
 
+TEST_CASE("issue1931 linked point clouds stay linked when only the other files are copied in", "[req379][issue1931]") {
+  TempDir root("copylinks");
+  gsproj::Project p = MakeProject(root.path / "proj");
+  const fs::path deed = root.path / "elsewhere" / "deed.pdf", scan = root.path / "elsewhere" / "scan.e57";
+  WriteText(deed, "deed");
+  WriteText(scan, "scan");
+  REQUIRE(projfiles::SyncDrawing(&p, "Drawings/EG.dwg", {{scan, {}}}, {{deed, "{}"}}));
+
+  const projfiles::CopyLinksResult without = projfiles::CopyLinksIn(&p, false);
+  CHECK(without.converted == 1);
+  CHECK(without.failed.empty());
+  CHECK(Find(p, "PDFs/deed.pdf") != nullptr);
+  CHECK(projfiles::CheckHealth(p, {}).linked == std::vector<std::string>{fs::weakly_canonical(scan).u8string()});
+  CHECK_FALSE(fs::exists(p.Folder() / "PointClouds" / "scan.e57"));
+
+  CHECK(projfiles::CopyLinksIn(&p).converted == 1);
+  CHECK(fs::exists(p.Folder() / "PointClouds" / "scan.e57"));
+  CHECK(fs::exists(scan));
+}
+
 TEST_CASE("req379 clause 5: TrackFile tracks a PDF on its own, once, and links an outside one", "[req379][issue732]") {
   TempDir root("trackfile");
   gsproj::Project p = MakeProject(root.path / "proj");

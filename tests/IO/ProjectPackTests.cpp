@@ -9,6 +9,7 @@
 #include <miniz.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -238,7 +239,7 @@ TEST_CASE("req380 excluding point clouds leaves them out and marks them unavaila
 TEST_CASE("req380 a pack with an unsafe entry is rejected and extracts nothing", "[req380]") {
   const char* bad[] = {"../evil.txt",       "Drawings/../../evil.txt", "/abs/evil.txt",
                        "C:/evil.txt",       "Drawings\\evil.txt",      "Drawings//evil.txt",
-                       "Drawings/evil.",    "Drawings/./evil.txt"};
+                       "Drawings/evil.",    "Drawings/./evil.txt",   "Drawings/\xff\xfe.txt"};
   for (const char* name : bad) {
     TempDir tmp("unsafe");
     const fs::path pack = tmp.path / "evil.gspack";
@@ -427,4 +428,91 @@ TEST_CASE("req380 a pack that cannot be written leaves no half file", "[req380]"
   CHECK_FALSE(PackTo(p, tmp.path / "no-such-folder" / "Job.gspack", false, &err));
   CHECK_FALSE(err.empty());
   CHECK_FALSE(fs::exists(tmp.path / "no-such-folder"));
+}
+
+TEST_CASE("issue1931 past turnover packages can stay behind while their records go along", "[req380][issue1931]") {
+  TempDir tmp("turnovers");
+  const gsproj::Project p = MakeProject(tmp.path / "src");
+  WriteText(p.Folder() / "Turnovers" / "2026-12-01.gsturnover", "record");
+  WriteText(p.Folder() / "Turnovers" / "To client.zip", std::string(5000, 'z'));
+  WriteText(p.Folder() / "Received" / "photos.zip", "not a turnover");
+  gspack::PackPlan plan;
+  std::string err;
+  REQUIRE(gspack::PlanPack(p, {}, &plan, &err));
+  CHECK(plan.turnoverBytes == 5000);
+
+  gspack::PackOptions opt;
+  opt.excludeTurnovers = true;
+  const fs::path pack = tmp.path / "Job.gspack";
+  std::vector<std::string> told;
+  REQUIRE(gspack::WritePack(p, plan, opt, pack, &err, [&](const std::string& file) { told.push_back(file); }));
+  CHECK(told.size() == plan.files.size() - 1);
+
+  gspack::PackInfo info;
+  REQUIRE(gspack::ReadPackInfo(pack, &info, &err));
+  CHECK(info.manifest.projectName == "Job");
+  CHECK(info.manifest.excluded == std::vector<std::string>{"Turnovers/To client.zip"});
+  CHECK(info.fileCount == plan.files.size() - 1);
+  CHECK(info.totalBytes == plan.totalBytes - 5000);
+
+  const fs::path dest = tmp.path / "opened";
+  fs::path marker;
+  REQUIRE(gspack::ExtractPack(pack, dest, &marker, nullptr, &err));
+  CHECK_FALSE(fs::exists(dest / "Turnovers" / "To client.zip"));
+  CHECK(ReadText(dest / "Turnovers" / "2026-12-01.gsturnover") == "record");
+  CHECK(fs::exists(dest / "Received" / "photos.zip"));
+  gsproj::Project opened;
+  REQUIRE(gsproj::Load(marker, &opened, &err));
+  CHECK(projfiles::PackOmitted(opened).empty());  // that list is for point clouds
+}
+
+TEST_CASE("issue1931 a linked point cloud that stays behind is left out, not missing, and stays so", "[req380][issue1931]") {
+  TempDir tmp("linkedcloud");
+  gsproj::Project p = MakeProject(tmp.path / "src");
+  const fs::path scan = tmp.path / "elsewhere" / "big scan.e57";
+  WriteText(scan, "scan");
+  gsproj::TrackedItem link;
+  link.path = scan.u8string();
+  link.kind = gsproj::kKindLocalLink;
+  p.items.push_back(link);
+  std::string err;
+  REQUIRE(gsproj::Save(p, &err));
+  REQUIRE(PackTo(p, tmp.path / "one.gspack", true, &err));
+  fs::remove(scan);  // the receiver's computer does not have it
+
+  fs::path marker;
+  gspack::Manifest m;
+  REQUIRE(gspack::ExtractPack(tmp.path / "one.gspack", tmp.path / "first", &marker, &m, &err));
+  CHECK(std::count(m.excluded.begin(), m.excluded.end(), "PointClouds/big scan.e57") == 1);
+  gsproj::Project first;
+  REQUIRE(gsproj::Load(marker, &first, &err));
+  projfiles::Health h = projfiles::CheckHealth(first, {});
+  CHECK(h.missing.empty());
+  CHECK(h.linked.empty());
+  CHECK(h.omitted.size() == 2);
+
+  // Sent on from there, it is still known to have been left out.
+  REQUIRE(PackTo(first, tmp.path / "two.gspack", false, &err));
+  REQUIRE(gspack::ExtractPack(tmp.path / "two.gspack", tmp.path / "second", &marker, nullptr, &err));
+  gsproj::Project second;
+  REQUIRE(gsproj::Load(marker, &second, &err));
+  h = projfiles::CheckHealth(second, {});
+  CHECK(h.missing.empty());
+  CHECK(h.omitted.size() == 2);
+}
+
+TEST_CASE("issue1931 a pack is only offered a folder it can be unpacked into", "[req380][issue1931]") {
+  TempDir tmp("place");
+  WriteText(tmp.path / "Used" / "notes.txt", "mine");
+  fs::create_directories(tmp.path / "Empty");
+  CHECK(gspack::UnpackProblem(tmp.path, "New").empty());
+  CHECK(gspack::UnpackProblem(tmp.path, "Empty").empty());
+  CHECK_FALSE(gspack::UnpackProblem(tmp.path, "Used").empty());
+  CHECK_FALSE(gspack::UnpackProblem(tmp.path, "").empty());
+  CHECK_FALSE(gspack::UnpackProblem(tmp.path, "a:b").empty());
+
+  gspack::PackInfo info;
+  std::string err;
+  CHECK_FALSE(gspack::ReadPackInfo(tmp.path / "Used" / "notes.txt", &info, &err));
+  CHECK_FALSE(err.empty());
 }

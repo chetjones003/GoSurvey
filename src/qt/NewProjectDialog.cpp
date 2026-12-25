@@ -36,40 +36,24 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
   setWindowModality(Qt::WindowModal);
   setAcceptDrops(true);
   setMinimumSize(560, 400);
-  const QSize room = parent ? parent->window()->size() - QSize(60, 40) : QSize(720, 640);
-  resize(std::min(720, room.width()), std::min(640, room.height()));
+  SizeToWindow(this, {720, 640});
+  m_Shell = BuildShell(this);
+  auto* page = m_Shell.page;
 
-  auto* outer = new QVBoxLayout(this);
-  outer->setContentsMargins(0, 0, 0, 0);
-  outer->setSpacing(0);
-  auto* scroll = new QScrollArea(this);
-  scroll->setObjectName("newProjectScroll");
-  scroll->setFrameShape(QFrame::NoFrame);
-  scroll->setWidgetResizable(true);
-  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  m_Body = new QWidget(scroll);
-  m_Body->setObjectName("newProjectBody");
-  m_Body->setProperty("wheelNeedsFocus", true);
-  auto* page = new QVBoxLayout(m_Body);
-  page->setContentsMargins(16, 12, 16, 8);
-  page->setSpacing(8);
-  scroll->setWidget(m_Body);
-  outer->addWidget(scroll, 1);
-
-  auto* lead = new QLabel("Everything in a project shares one set of survey points and one coordinate system.", m_Body);
+  auto* lead = new QLabel("Everything in a project shares one set of survey points and one coordinate system.", m_Shell.body);
   lead->setWordWrap(true);
   QtSetTone(lead, "secondary");
   page->addWidget(lead);
 
   // The job. Only the name is needed.
   const auto edit = [this](const char* objectName, const QString& value, const QString& placeholder) {
-    auto* field = new QLineEdit(value, m_Body);
+    auto* field = new QLineEdit(value, m_Shell.body);
     field->setObjectName(objectName);
     field->setPlaceholderText(placeholder);
     field->setAcceptDrops(false);  // a file dropped on a field is one to bring in, not text
     return field;
   };
-  auto* job = Card(m_Body);
+  auto* job = Card(m_Shell.body);
   auto* jobGrid = FieldGrid(job);
   jobGrid->setColumnStretch(1, 3);
   jobGrid->setColumnStretch(3, 2);
@@ -96,7 +80,7 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
   page->addWidget(job);
 
   // Where it goes and what it is measured in.
-  auto* setup = Card(m_Body);
+  auto* setup = Card(m_Shell.body);
   auto* setupGrid = FieldGrid(setup);
   setupGrid->setColumnStretch(1, 1);
   m_Folder = edit("newProjectFolder", QDir::toNativeSeparators(m_Options.start.folder), "Choose a folder");
@@ -129,21 +113,21 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
   page->addWidget(setup);
 
   // Files to bring in.
-  auto* files = Card(m_Body);
+  auto* files = Card(m_Shell.body);
   auto* filesLayout = new QVBoxLayout(files);
   filesLayout->setContentsMargins(12, 10, 12, 10);
   filesLayout->setSpacing(4);
   auto* filesTitle = new QLabel("Bring in what you already have", files);
-  filesTitle->setObjectName("newProjectHeading");
+  filesTitle->setObjectName("projectFormHeading");
   filesLayout->addWidget(filesTitle);
   m_FileList = new QWidget(files);
-  m_FileList->setObjectName("newProjectFiles");
+  m_FileList->setObjectName("projectFormFiles");
   m_FileRows = new QVBoxLayout(m_FileList);
   m_FileRows->setContentsMargins(0, 0, 0, 0);
   m_FileRows->setSpacing(0);
   filesLayout->addWidget(m_FileList);
   m_Drop = new QFrame(files);
-  m_Drop->setObjectName("newProjectDrop");
+  m_Drop->setObjectName("projectFormDrop");
   auto* drop = new QHBoxLayout(m_Drop);
   drop->setContentsMargins(12, 8, 12, 8);
   drop->setSpacing(4);
@@ -160,31 +144,13 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
   drop->addStretch(1);
   filesLayout->addWidget(m_Drop);
   auto* copies = new QLabel("Files are copied and points are added to the project. Your originals stay where they are.", files);
-  copies->setObjectName("newProjectHint");
+  copies->setObjectName("projectFormHint");
   QtSetTone(copies, "secondary");
   filesLayout->addWidget(copies);
   page->addWidget(files);
   page->addStretch(1);
 
-  auto* footerFrame = new QFrame(this);
-  footerFrame->setObjectName("newProjectFooter");
-  auto* footer = new QHBoxLayout(footerFrame);
-  footer->setContentsMargins(16, 8, 16, 10);
-  footer->setSpacing(8);
-  m_Status = new QLabel(footerFrame);
-  m_Status->setObjectName("newProjectStatus");
-  m_Status->setTextFormat(Qt::PlainText);
-  m_Status->setWordWrap(true);
-  auto* cancel = new QPushButton("Cancel", footerFrame);
-  cancel->setObjectName("newProjectCancel");
-  m_Create = new QPushButton("Create project", footerFrame);
-  m_Create->setObjectName("newProjectCreate");
-  m_Create->setProperty("primaryAction", true);
-  m_Create->setDefault(true);
-  footer->addWidget(m_Status, 1);
-  footer->addWidget(cancel);
-  footer->addWidget(m_Create);
-  outer->addWidget(footerFrame);
+  AddFooter(this, &m_Shell, "newProject", "Create project");
 
   m_SystemChoices = new QStandardItemModel(this);
   m_SystemPopup = new QCompleter(m_SystemChoices, this);
@@ -249,8 +215,7 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
     AddFiles(QFileDialog::getOpenFileNames(this, "Choose files to bring in", m_Folder->text(),
         "Survey files (*.dwg *.csv *.txt *.pdf *.e57 *.las *.laz *.pts *.ptx);;All files (*)"));
   });
-  connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-  connect(m_Create, &QPushButton::clicked, this, &NewProjectDialog::Create);
+  connect(m_Shell.action, &QPushButton::clicked, this, &NewProjectDialog::Create);
 
   if (!m_Options.sources.empty()) {
     const auto& first = m_Options.sources.front();
@@ -321,8 +286,8 @@ void NewProjectDialog::ReadNextFile() {
   if (m_Reading.isEmpty() || m_Working) return;
   const QString path = m_Reading.front();
   m_Working = true;  // reading a big drawing takes a moment, and must not start twice
-  Say(m_Status, "Checking " + QFileInfo(path).fileName() + QString::fromUtf8("…"), "secondary");
-  m_Status->repaint();
+  Say(m_Shell.status, "Checking " + QFileInfo(path).fileName() + QString::fromUtf8("…"), "secondary");
+  m_Shell.status->repaint();
   NewProjectSystem system;
   int unit = -1;
   QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -384,12 +349,12 @@ void NewProjectDialog::ShowFiles() {
     auto* text = new QVBoxLayout;
     text->setSpacing(1);
     auto* name = new ElidedLabel(file.name, Qt::ElideMiddle, row);
-    name->setObjectName("newProjectFileName");
+    name->setObjectName("projectFormFileName");
     name->setToolTip(QDir::toNativeSeparators(file.path));
     text->addWidget(name);
     using Tone = NewProjectRow::Tone;
     auto* note = new QLabel(file.include ? file.note : QString("Left out"), row);
-    note->setObjectName("newProjectHint");
+    note->setObjectName("projectFormHint");
     note->setTextFormat(Qt::PlainText);
     note->setWordWrap(true);
     QtSetTone(note, !file.include ? "secondary" : file.tone == Tone::Error ? "error" : file.tone == Tone::Warning ? "warning" : "secondary");
@@ -410,7 +375,7 @@ void NewProjectDialog::ShowFiles() {
       columns->addWidget(order);
       if (!file.firstPoint.isEmpty()) {
         auto* sample = new QLabel(file.firstPoint, row);
-        sample->setObjectName("newProjectHint");
+        sample->setObjectName("projectFormHint");
         sample->setToolTip("The first point in the file, read in this order");
         QtSetTone(sample, "secondary");
         columns->addWidget(sample);
@@ -454,25 +419,25 @@ void NewProjectDialog::Validate() {
   else if (!m_PlaceProblem.isEmpty()) why = m_PlaceProblem;
   else if (systemOpen) why = "Pick a coordinate system or clear that field.";
   else why = m_FileProblem;
-  Say(m_Status, why, "secondary");
-  m_Create->setEnabled(why.isEmpty());
+  Say(m_Shell.status, why, "secondary");
+  m_Shell.action->setEnabled(why.isEmpty());
 }
 
 void NewProjectDialog::Create() {
   m_FolderCheck->stop();
   Validate();
-  if (!m_Create->isEnabled()) return;
+  if (!m_Shell.action->isEnabled()) return;
   m_Working = true;
   QWidget* focus = focusWidget();
-  m_Body->setEnabled(false);
-  m_Create->setEnabled(false);
-  m_Create->setText(QString::fromUtf8("Creating…"));
+  m_Shell.body->setEnabled(false);
+  m_Shell.action->setEnabled(false);
+  m_Shell.action->setText(QString::fromUtf8("Creating…"));
   QApplication::setOverrideCursor(Qt::WaitCursor);
   const auto progress = [this](const QString& file) {
-    Say(m_Status, "Bringing in " + file + QString::fromUtf8("…"), "secondary");
+    Say(m_Shell.status, "Bringing in " + file + QString::fromUtf8("…"), "secondary");
     QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
   };
-  Say(m_Status, QString::fromUtf8("Creating the project…"), "secondary");
+  Say(m_Shell.status, QString::fromUtf8("Creating the project…"), "secondary");
   QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
   const QString problem = m_Actions.create(Form(), progress);
   QApplication::restoreOverrideCursor();
@@ -482,11 +447,11 @@ void NewProjectDialog::Create() {
     return;
   }
   // Nothing was created; everything typed is still here.
-  m_Body->setEnabled(true);
-  m_Create->setText("Create project");
+  m_Shell.body->setEnabled(true);
+  m_Shell.action->setText("Create project");
   ShowFiles();
   if (focus) focus->setFocus();
-  Say(m_Status, problem, "error");
+  Say(m_Shell.status, problem, "error");
 }
 
 void NewProjectDialog::done(int result) {

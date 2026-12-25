@@ -85,6 +85,8 @@ WizardStyle=modern dynamic
 AppMutex=GoSurveyAppMutex,Global\GoSurveyAppMutex
 CloseApplications=yes
 RestartApplications=yes
+; [Registry] makes GoSurvey open projects, so Explorer must reread the file types.
+ChangesAssociations=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -128,6 +130,18 @@ Source: "{#BuildDir}\vc_redist.x64.exe"; DestDir: "{app}\redist"; DestName: "VC_
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Registry]
+; Double-clicking a project, or one a coworker sent, opens it (#1931). Per-user like the install itself.
+; Drawings (.dwg) are left with whichever CAD program the user has chosen for them.
+Root: HKCU; Subkey: "Software\Classes\.gsproj"; ValueType: string; ValueData: "GoSurvey.Project"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\GoSurvey.Project"; ValueType: string; ValueData: "GoSurvey project"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\GoSurvey.Project\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyAppExeName},0"
+Root: HKCU; Subkey: "Software\Classes\GoSurvey.Project\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.gspack"; ValueType: string; ValueData: "GoSurvey.SharedProject"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\GoSurvey.SharedProject"; ValueType: string; ValueData: "GoSurvey shared project"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\GoSurvey.SharedProject\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyAppExeName},0"
+Root: HKCU; Subkey: "Software\Classes\GoSurvey.SharedProject\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
 
 [Code]
 const

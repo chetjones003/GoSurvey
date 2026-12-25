@@ -1,6 +1,7 @@
 #include "ProjectPack.hpp"
 
 #include "ProjectFiles.hpp"
+#include "ProjectTurnover.hpp"
 
 #include <miniz.h>
 #include <nlohmann/json.hpp>
@@ -8,7 +9,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <map>
 #include <set>
+#include <system_error>
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -86,6 +89,11 @@ bool IsReservedDeviceName(std::string seg) {
 /// A name that may be extracted: relative, inside the folder, forward slashes, no empty / "." / ".."
 /// segment and no segment Windows would quietly rewrite (trailing dot or space).
 bool SafeEntryName(const std::string& name) {
+  try {
+    (void)fs::u8path(name);
+  } catch (const std::system_error&) {
+    return false;  // not UTF-8: no file can be made of it
+  }
   if (!gsproj::IsSafeRelativePath(name) || name.find('\\') != std::string::npos)
     return false;
   std::string seg;
@@ -115,7 +123,8 @@ bool PlanPack(const gsproj::Project& p, const fs::path& skip, PackPlan* out, std
   std::error_code ec;
   const fs::path root = p.Folder();
   if (!fs::is_regular_file(p.file, ec))
-    return Fail(err, "The project file is missing, so there is nothing to pack. Save the project first.");
+    return Fail(err, "The project file is missing, so there is nothing to send. Save the project first.");
+  const std::string turnovers = projturn::FolderName(p) + "/";
   const fs::path skipAbs = skip.empty() ? fs::path() : fs::weakly_canonical(skip, ec);
   for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
        !ec && it != end; it.increment(ec)) {
@@ -135,7 +144,10 @@ bool PlanPack(const gsproj::Project& p, const fs::path& skip, PackPlan* out, std
       return Fail(err, "A project file could not be read: " + f.rel);
     f.mtimeTicks = TicksOf(file);
     f.pointCloud = IsPointCloudFile(p, f.rel);
+    f.turnover = f.rel.compare(0, turnovers.size(), turnovers) == 0 && EndsWith(f.rel, ".zip");
     plan.totalBytes += f.sizeBytes;
+    if (f.turnover)
+      plan.turnoverBytes += f.sizeBytes;
     if (f.pointCloud)
       plan.pointCloudBytes += f.sizeBytes;
     plan.files.push_back(std::move(f));
@@ -210,18 +222,31 @@ bool WriteZip(const std::vector<ZipSource>& entries, const std::string& what, st
 }
 
 bool WritePack(const gsproj::Project& p, const PackPlan& plan, const PackOptions& opt, const fs::path& out,
-               std::string* err) {
+               std::string* err, const std::function<void(const std::string&)>& progress) {
   Manifest m;
   m.projectId = p.id;
   m.projectName = p.name;
   m.packedUnix = opt.nowUnix;
   std::vector<const PackFile*> keep;
   for (const PackFile& f : plan.files) {
-    if (opt.excludePointClouds && f.pointCloud)
+    if ((opt.excludePointClouds && f.pointCloud) || (opt.excludeTurnovers && f.turnover))
       m.excluded.push_back(f.rel);
     else
       keep.push_back(&f);
   }
+  // Point clouds that are not in the folder are named too, so the receiver is told they were left out: a link
+  // that was not copied in, and one already left out of the pack this project came from.
+  const auto alsoLeftOut = [&](const std::string& rel) {
+    std::error_code ec;
+    if (!fs::exists(p.Folder() / fs::u8path(rel), ec) &&
+        std::find(m.excluded.begin(), m.excluded.end(), rel) == m.excluded.end())
+      m.excluded.push_back(rel);
+  };
+  for (const std::string& rel : projfiles::PackOmitted(p))
+    alsoLeftOut(rel);
+  for (const gsproj::TrackedItem& item : p.items)
+    if (item.kind == gsproj::kKindLocalLink && IsPointCloudFile(p, item.path))
+      alsoLeftOut(gsproj::StandardLayout().at("pointClouds") + "/" + fs::u8path(item.path).filename().u8string());
 
   json mj;
   mj["formatVersion"] = m.formatVersion;
@@ -239,8 +264,13 @@ bool WritePack(const gsproj::Project& p, const PackPlan& plan, const PackOptions
   entries.push_back({{}, kManifestName, manifestText});
   // A point cloud and a PDF are already dense; the fast level keeps packing a big scan quick.
   for (const PackFile* f : keep)
-    entries.push_back({f->abs, f->rel, {}, f->sizeBytes, f->pointCloud || EndsWith(f->rel, ".pdf")});
-  return WriteZip(entries, "pack", 0, out, {}, err);
+    entries.push_back({f->abs, f->rel, {}, f->sizeBytes, f->pointCloud || f->turnover || EndsWith(f->rel, ".pdf")});
+  return WriteZip(entries, "pack", 0, out,
+                  [&](std::size_t i) {
+                    if (progress && i > 0)  // the first is the manifest
+                      progress(entries[i].name);
+                  },
+                  err);
 }
 
 namespace {
@@ -300,32 +330,21 @@ void CleanDest(const fs::path& dest, bool created) {
   }
 }
 
-}  // namespace
+/// A pack that passed every check (clause 4), ready to extract.
+struct CheckedPack {
+  ZipReader                           z;
+  std::vector<EntryInfo>              entries;
+  std::size_t                         manifestIdx = 0, markerIdx = 0;  ///< into entries
+  Manifest                            manifest;
+  std::map<std::string, std::int64_t> mtimes;
+};
 
-bool ReadZipEntries(const fs::path& file, std::vector<ZipEntryInfo>* out) {
-  ZipReader z;
-  if (!z.Open(file))
-    return false;
-  out->clear();
-  const mz_uint count = mz_zip_reader_get_num_files(&z.zip);
-  for (mz_uint i = 0; i < count; ++i) {
-    mz_zip_archive_file_stat st{};
-    if (!mz_zip_reader_file_stat(&z.zip, i, &st))
-      return false;
-    out->push_back({st.m_filename, st.m_uncomp_size, st.m_crc32});
-  }
-  return true;
-}
-
-bool ExtractPack(const fs::path& pack, const fs::path& destDir, fs::path* gsprojOut, Manifest* manifestOut,
-                 std::string* err) {
+/// Checks every entry; nothing is written.
+bool CheckPack(const fs::path& pack, CheckedPack* out, std::string* err) {
   const std::string packName = pack.filename().u8string();
-  ZipReader z;
+  ZipReader& z = out->z;
   if (!z.Open(pack))
-    return Fail(err, "'" + packName + "' is not a readable GoSurvey pack.");
-
-  // --- 1. Check every entry before anything is written (clause 4) ---------------------------------
-  std::vector<EntryInfo> entries;
+    return Fail(err, "'" + packName + "' is damaged, or is not a project shared from GoSurvey.");
   std::set<std::string> seen;
   int manifestIdx = -1;
   std::vector<size_t> markers;  // indices into entries
@@ -347,18 +366,18 @@ bool ExtractPack(const fs::path& pack, const fs::path& destDir, fs::path* gsproj
     if (!seen.insert(Lower(checkName)).second)
       return Fail(err, "'" + packName + "' was rejected: '" + e.name + "' appears twice. Nothing was extracted.");
     if (!e.isDir && e.name == kManifestName)
-      manifestIdx = static_cast<int>(entries.size());
+      manifestIdx = static_cast<int>(out->entries.size());
     else if (!e.isDir && e.name.find('/') == std::string::npos && EndsWith(e.name, gsproj::kExtension))
-      markers.push_back(entries.size());
-    entries.push_back(std::move(e));
+      markers.push_back(out->entries.size());
+    out->entries.push_back(std::move(e));
   }
   if (manifestIdx < 0)
-    return Fail(err, "'" + packName + "' has no manifest, so it is not a GoSurvey pack. Nothing was extracted.");
+    return Fail(err, "'" + packName + "' is not a project shared from GoSurvey. Nothing was extracted.");
   if (markers.size() != 1)
     return Fail(err, "'" + packName + "' must hold exactly one project file (.gsproj). Nothing was extracted.");
 
   std::string text;
-  if (!ReadText(z, entries[static_cast<size_t>(manifestIdx)].index, &text))
+  if (!ReadText(z, out->entries[static_cast<size_t>(manifestIdx)].index, &text))
     return Fail(err, "'" + packName + "' is damaged (the manifest failed its checksum). Nothing was extracted.");
   const json mj = json::parse(text, nullptr, false);
   auto str = [](const json& j, const char* key) {
@@ -367,7 +386,7 @@ bool ExtractPack(const fs::path& pack, const fs::path& destDir, fs::path* gsproj
   if (!mj.is_object() || str(mj, "projectId").empty() || !mj.contains("formatVersion") ||
       !mj["formatVersion"].is_number_integer())
     return Fail(err, "'" + packName + "' has an unreadable manifest. Nothing was extracted.");
-  Manifest m;
+  Manifest& m = out->manifest;
   m.formatVersion = mj["formatVersion"].get<int>();
   if (m.formatVersion > kFormatVersion)
     return Fail(err, "'" + packName + "' was made by a newer GoSurvey (pack format " + std::to_string(m.formatVersion) +
@@ -380,19 +399,77 @@ bool ExtractPack(const fs::path& pack, const fs::path& destDir, fs::path* gsproj
       if (x.is_string() && SafeEntryName(x.get<std::string>()))
         m.excluded.push_back(x.get<std::string>());
 
-  const EntryInfo& marker = entries[markers[0]];
+  const EntryInfo& marker = out->entries[markers[0]];
   if (!ReadText(z, marker.index, &text))
     return Fail(err, "'" + packName + "' is damaged (the project file failed its checksum). Nothing was extracted.");
   const json pj = json::parse(text, nullptr, false);
   if (!pj.is_object() || str(pj, "id") != m.projectId)
     return Fail(err, "'" + packName + "' was rejected: its project file does not match its manifest. Nothing was extracted.");
 
-  std::map<std::string, std::int64_t> mtimes;
   if (mj.contains("files") && mj["files"].is_array())
     for (const auto& f : mj["files"])
       if (f.is_object() && f.contains("path") && f["path"].is_string() && f.contains("mtimeTicks") &&
           f["mtimeTicks"].is_number_integer())
-        mtimes[f["path"].get<std::string>()] = f["mtimeTicks"].get<std::int64_t>();
+        out->mtimes[f["path"].get<std::string>()] = f["mtimeTicks"].get<std::int64_t>();
+  out->manifestIdx = static_cast<std::size_t>(manifestIdx);
+  out->markerIdx = markers[0];
+  return true;
+}
+
+}  // namespace
+
+bool ReadZipEntries(const fs::path& file, std::vector<ZipEntryInfo>* out) {
+  ZipReader z;
+  if (!z.Open(file))
+    return false;
+  out->clear();
+  const mz_uint count = mz_zip_reader_get_num_files(&z.zip);
+  for (mz_uint i = 0; i < count; ++i) {
+    mz_zip_archive_file_stat st{};
+    if (!mz_zip_reader_file_stat(&z.zip, i, &st))
+      return false;
+    out->push_back({st.m_filename, st.m_uncomp_size, st.m_crc32});
+  }
+  return true;
+}
+
+bool ReadPackInfo(const fs::path& pack, PackInfo* out, std::string* err) {
+  CheckedPack checked;
+  if (!CheckPack(pack, &checked, err))
+    return false;
+  PackInfo info;
+  for (std::size_t i = 0; i < checked.entries.size(); ++i) {
+    if (i == checked.manifestIdx || checked.entries[i].isDir)
+      continue;
+    ++info.fileCount;
+    info.totalBytes += checked.entries[i].size;
+  }
+  info.manifest = std::move(checked.manifest);
+  *out = std::move(info);
+  return true;
+}
+
+std::string UnpackProblem(const fs::path& parentDir, const std::string& name) {
+  if (std::string problem = gsproj::CreateProblem(parentDir, name); !problem.empty())
+    return problem;
+  std::error_code ec;
+  const fs::path folder = parentDir / fs::u8path(name);
+  if (fs::exists(folder, ec) && fs::directory_iterator(folder, ec) != fs::directory_iterator())
+    return "A folder with that name already holds files. Use another name.";
+  return {};
+}
+
+bool ExtractPack(const fs::path& pack, const fs::path& destDir, fs::path* gsprojOut, Manifest* manifestOut,
+                 std::string* err, const std::function<void(const std::string&)>& progress) {
+  const std::string packName = pack.filename().u8string();
+  // --- 1. Check every entry before anything is written (clause 4) ---------------------------------
+  CheckedPack checked;
+  if (!CheckPack(pack, &checked, err))
+    return false;
+  ZipReader& z = checked.z;
+  const std::vector<EntryInfo>& entries = checked.entries;
+  const EntryInfo& marker = entries[checked.markerIdx];
+  Manifest& m = checked.manifest;
 
   // --- 2. The destination: empty or new, with room for everything -----------------------------------
   std::error_code ec;
@@ -425,7 +502,7 @@ bool ExtractPack(const fs::path& pack, const fs::path& destDir, fs::path* gsproj
 
   // --- 3. Extract (checksums are verified as each file is read) -------------------------------------
   for (const EntryInfo& e : entries) {
-    if (&e == &entries[static_cast<size_t>(manifestIdx)])
+    if (&e == &entries[checked.manifestIdx])
       continue;
     std::string rel = e.name;
     if (e.isDir && !rel.empty() && rel.back() == '/')
@@ -440,6 +517,8 @@ bool ExtractPack(const fs::path& pack, const fs::path& destDir, fs::path* gsproj
       }
       continue;
     }
+    if (progress)
+      progress(rel);
     fs::create_directories(target.parent_path(), te);
     bool ok = !te;
     if (ok) {
@@ -451,8 +530,8 @@ bool ExtractPack(const fs::path& pack, const fs::path& destDir, fs::path* gsproj
       CleanDest(destDir, created);
       return Fail(err, "'" + packName + "' is damaged or could not be written ('" + rel + "'). Nothing was kept.");
     }
-    const auto mt = mtimes.find(rel);
-    if (mt != mtimes.end())
+    const auto mt = checked.mtimes.find(rel);
+    if (mt != checked.mtimes.end())
       fs::last_write_time(target, fs::file_time_type(fs::file_time_type::duration(mt->second)), te);
   }
 
@@ -467,7 +546,7 @@ bool ExtractPack(const fs::path& pack, const fs::path& destDir, fs::path* gsproj
   }
   std::vector<std::string> omitted;
   for (const std::string& x : m.excluded)
-    if (!EndsWith(x, ".gscloud"))  // the cache is derived; the cloud itself is what the user sees
+    if (IsPointCloudFile(proj, x) && !EndsWith(x, ".gscloud"))  // the cache is derived; the cloud itself is what the user sees
       omitted.push_back(x);
   // The manifest is the truth: a list carried in the pack's own .gsproj (re-packed from an opened pack) is
   // replaced, and cleared when this pack left nothing out.

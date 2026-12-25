@@ -68,6 +68,9 @@ std::string DateText(std::int64_t unix);
 /// The project's Turnovers folder, project-relative.
 std::string FolderName(const gsproj::Project& p);
 
+/// Why no file can be called \p name, for the user; empty when one can.
+std::string FileNameProblem(const std::string& name);
+
 /// Why the package cannot be called \p name (without ".zip"), for the user; empty when it can. Reads the disk.
 std::string PackageNameProblem(const gsproj::Project& p, const std::string& name);
 

@@ -10,6 +10,8 @@
 #include "ProjectAddFlow.hpp"
 #include "ProjectFiles.hpp"
 #include "NewProjectDialog.hpp"
+#include "OpenPackDialog.hpp"
+#include "ShareProjectDialog.hpp"
 #include "CompanyLogo.hpp"
 #include "ProjectHomePage.hpp"
 #include "ProjectPack.hpp"
@@ -52,9 +54,11 @@
 #include <QDir>
 #include <QFile>
 #include <QLocale>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QUrl>
 #include <algorithm>
 #include <array>
@@ -65,6 +69,7 @@
 #include <ctime>
 #include <future>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 
@@ -531,76 +536,6 @@ void EditorWindow::ShowProjectHealth(std::uint32_t uid) {
   layout->addWidget(buttons); m_ModalOpen = true; dialog.exec(); m_ModalOpen = false;
 }
 
-void EditorWindow::ShowProjectPack(std::uint32_t uid) {
-  auto* session = ProjectSession(m_State, uid);
-  if (!session) return;
-  QDialog dialog(this); dialog.setObjectName("projectPackDialog");
-  dialog.setWindowTitle("Pack Project — " + QString::fromUtf8(session->project.name.c_str())); dialog.setMinimumWidth(590);
-  ApplyProjectWorkflowDarkStyle(dialog);
-  auto* layout = new QVBoxLayout(&dialog);
-  auto* healthLabel = new QLabel(&dialog); healthLabel->setObjectName("projectPackHealth"); healthLabel->setWordWrap(true); layout->addWidget(healthLabel);
-  auto* acceptIssues = new QCheckBox("Pack anyway, with the problems above", &dialog); acceptIssues->setObjectName("projectPackAnyway"); layout->addWidget(acceptIssues);
-  auto* summary = new QLabel(&dialog); summary->setObjectName("projectPackSummary"); summary->setWordWrap(true); layout->addWidget(summary);
-  auto* omitClouds = new QCheckBox("Leave point clouds out of the pack", &dialog); omitClouds->setObjectName("projectPackExcludeClouds"); layout->addWidget(omitClouds);
-  auto* error = new QLabel(&dialog); error->setObjectName("projectPackError"); error->setWordWrap(true); QtSetTone(error, "error"); layout->addWidget(error);
-  gspack::PackPlan plan; std::string planError;
-  if (!FlushProjectPointDb(*session, m_Log)) {
-    QMessageBox::warning(this, "Pack Project", "The project's shared point database could not be saved. No pack was created.");
-    return;
-  }
-  const bool planned = gspack::PlanPack(session->project, {}, &plan, &planError);
-  if (!planned) error->setText(QString::fromUtf8(planError.c_str()));
-  auto refresh = [&] {
-    const auto h = ProjectHealthFor(m_State, uid); const QString health = HealthText(h);
-    healthLabel->setText(h.Clean() ? "Project Health: no problems found." : "Project Health\n" + health);
-    acceptIssues->setVisible(!h.Clean());
-    const auto bytes = plan.totalBytes - (omitClouds->isChecked() ? plan.pointCloudBytes : 0);
-    summary->setText(planned ? QString("%1 file%2 · %3 before compression.%4")
-      .arg(plan.files.size()).arg(plan.files.size() == 1 ? "" : "s")
-      .arg(QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0), 'f', 1) + " MB")
-      .arg(plan.pointCloudBytes ? QString("\nPoint clouds account for %1 MB.").arg(static_cast<double>(plan.pointCloudBytes) / (1024.0 * 1024.0), 0, 'f', 1) : QString())
-      : QString("Project files could not be listed: %1").arg(QString::fromUtf8(planError.c_str())));
-    if (bytes >= gspack::kEmailWarnBytes) summary->setText(summary->text() + "\nThis is large for an email attachment (25 MB or more).");
-    if (plan.pointCloudBytes) omitClouds->setVisible(true); else omitClouds->setVisible(false);
-  };
-  refresh(); connect(omitClouds, &QCheckBox::toggled, &dialog, refresh);
-  auto* buttons = new QDialogButtonBox(&dialog); auto* pack = buttons->addButton("Pack…", QDialogButtonBox::AcceptRole);
-  auto* cancel = buttons->addButton(QDialogButtonBox::Cancel); pack->setObjectName("projectPackStart");
-  auto updatePackEnabled = [&] {
-    const auto h = ProjectHealthFor(m_State, uid);
-    pack->setEnabled(planned && (h.Clean() || acceptIssues->isChecked()));
-  };
-  connect(acceptIssues, &QCheckBox::toggled, &dialog, updatePackEnabled);
-  updatePackEnabled();
-  connect(pack, &QPushButton::clicked, &dialog, [&] {
-    const auto h = ProjectHealthFor(m_State, uid); if (!planned || (!h.Clean() && !acceptIssues->isChecked())) return;
-    const QString suggested = QString::fromUtf8(session->project.name.c_str()) + ".gspack";
-    const QString out = QFileDialog::getSaveFileName(&dialog, "Pack Project", suggested, "GoSurvey project pack (*.gspack)");
-    if (out.isEmpty()) return;
-    gspack::PackPlan current; std::string why;
-    gspack::PackOptions options; options.excludePointClouds = omitClouds->isChecked(); options.nowUnix = QDateTime::currentSecsSinceEpoch();
-    if (!gspack::PlanPack(session->project, std::filesystem::path(out.toStdWString()), &current, &why) ||
-        !gspack::WritePack(session->project, current, options, std::filesystem::path(out.toStdWString()), &why)) {
-      error->setText(QString::fromUtf8(why.c_str())); return;
-    }
-    dialog.accept();
-  });
-  connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject); layout->addWidget(buttons);
-  m_ModalOpen = true; dialog.exec(); m_ModalOpen = false;
-}
-
-void EditorWindow::OpenPackedProject() {
-  const QString pack = QFileDialog::getOpenFileName(this, "Open Packed Project", {}, "GoSurvey project pack (*.gspack)");
-  if (pack.isEmpty()) return;
-  const QString folder = QFileDialog::getExistingDirectory(this, "Choose an empty folder for the project");
-  if (folder.isEmpty()) return;
-  std::filesystem::path marker; gspack::Manifest manifest; std::string error;
-  if (!gspack::ExtractPack(std::filesystem::path(pack.toStdWString()), std::filesystem::path(folder.toStdWString()), &marker, &manifest, &error)) {
-    QMessageBox::warning(this, "Open Packed Project", QString::fromUtf8(error.c_str())); return;
-  }
-  OpenProject(QString::fromStdWString(marker.wstring()), true);
-}
-
 void EditorWindow::RefreshProjectFiles() {
   if (!::RefreshProjectFiles(m_State, m_Log)) {
     if (!m_Log.empty()) QMessageBox::information(this, "Refresh Project Files", QString::fromUtf8(m_Log.back().c_str()));
@@ -713,6 +648,72 @@ struct TurnoverCheck {
 };
 
 namespace {
+/// "1,284 points".
+QString Counted(std::size_t n, const char* one, const char* many) {
+  return QLocale().toString(static_cast<qulonglong>(n)) + ' ' + (n == 1 ? one : many);
+}
+
+/// "1.8 MB".
+QString FileSizeText(std::uintmax_t bytes) {
+  return QLocale().formattedDataSize(static_cast<qint64>(bytes), 1, QLocale::DataSizeTraditionalFormat);
+}
+
+/// \p text as part of a file name.
+QString SafeFileName(QString text) {
+  static const QRegularExpression notInAName(R"([<>:"/\\|?*\x00-\x1f])");
+  return text.replace(notInAName, "-").left(100).trimmed();
+}
+
+/// Shows \p path selected in its folder.
+void ShowInFolder(const QString& path) {
+#ifdef _WIN32
+  QProcess explorer;
+  explorer.setProgram("explorer.exe");
+  explorer.setNativeArguments("/select,\"" + QDir::toNativeSeparators(path) + '"');
+  if (explorer.startDetached()) return;
+#endif
+  QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+}
+
+/// Asks where the project file listed as \p listed is now. Empty when the user gave up.
+QString PickMissingFile(QWidget* parent, const QString& listed) {
+  const QFileInfo old(listed);
+  const QString suffix = old.suffix();
+  return QFileDialog::getOpenFileName(parent, "Find " + old.fileName(), {},
+                                      suffix.isEmpty() ? QString("All files (*)") : QString("%1 files (*.%2)").arg(suffix.toUpper(), suffix));
+}
+
+/// What the project functions reported after the first \p from lines of \p log, for the user.
+QString LoggedSince(const std::vector<std::string>& log, std::size_t from) {
+  QStringList why;
+  for (std::size_t i = from; i < log.size(); ++i) why << QString::fromUtf8(log[i].c_str()).remove("Project Health - ");
+  return why.join('\n');
+}
+
+/// Runs \p work on another thread while the window keeps painting, so a big scan does not look like a crash.
+/// \p work is given a function to name the file it is at, which \p progress is told here.
+bool RunShowingProgress(const std::function<bool(const std::function<void(const std::string&)>&)>& work,
+                        const std::function<void(const QString&)>& progress) {
+  std::mutex guard;
+  std::string at;
+  auto running = std::async(std::launch::async, [&] {
+    return work([&](const std::string& file) {
+      const std::lock_guard<std::mutex> hold(guard);
+      at = file;
+    });
+  });
+  std::string shown;
+  while (running.wait_for(std::chrono::milliseconds(30)) != std::future_status::ready) {
+    {
+      const std::lock_guard<std::mutex> hold(guard);
+      shown = at;
+    }
+    if (!shown.empty()) progress(QFileInfo(QString::fromUtf8(shown.c_str())).fileName());
+    QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+  }
+  return running.get();
+}
+
 QString Utf8Text(const std::string& text) { return QString::fromUtf8(text.c_str()); }
 
 QString WhenText(const QDateTime& when) {
@@ -726,6 +727,31 @@ bool SameFile(const QString& a, const QString& b) {
   if (a.isEmpty() || b.isEmpty()) return false;
   std::error_code ec;
   return std::filesystem::equivalent(std::filesystem::path(a.toStdWString()), std::filesystem::path(b.toStdWString()), ec) && !ec;
+}
+
+/// The file of drawing tab \p i when it has unsaved changes ("" when it was never saved).
+std::optional<std::string> UnsavedDrawing(const AppCommandState& state, int i) {
+  const bool active = i == state.activeDrawingIdx;
+  const auto& document = state.documents[static_cast<std::size_t>(i)];
+  const bool dirty = active ? state.cadGpuRevision != state.activeDocSavedRevision : document.cadGpuRevision != document.savedRevision;
+  if (!dirty) return std::nullopt;
+  return active ? state.activeDocFilePath : document.filePath;
+}
+
+/// The open tab that shows the drawing \p path with unsaved changes, or 0.
+int UnsavedTab(const AppCommandState& state, const QString& path) {
+  for (int i = 1; i < static_cast<int>(state.drawingTabs.size()); ++i)
+    if (const auto file = UnsavedDrawing(state, i); file && SameFile(Utf8Text(*file), path)) return i;
+  return 0;
+}
+
+/// Why a project cannot be put in \p folder, or empty.
+QString ProjectFolderProblem(const QString& folder) {
+  if (folder.isEmpty()) return "Choose a folder to save the project in.";
+  if (!QDir::isAbsolutePath(folder)) return "Enter the whole path, such as C:\\Jobs, or use Browse.";
+  if (gsproj::FindProjectFor(std::filesystem::path(folder.toStdWString()) / "drawing.dwg").state != gsproj::FindState::None)
+    return "This folder is inside another project. Choose a folder outside it.";
+  return {};
 }
 }
 
@@ -848,26 +874,14 @@ void EditorWindow::NewProject(const QStringList& files) {
     if (unit.code == 2) settings.defaults.footDefinition = unit.foot;
     return settings;
   };
-  const auto unsaved = [this](const QString& path) {
-    for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
-      const bool active = i == m_State.activeDrawingIdx;
-      const auto& document = m_State.documents[static_cast<std::size_t>(i)];
-      const bool dirty = active ? m_State.cadGpuRevision != m_State.activeDocSavedRevision
-                                : document.cadGpuRevision != document.savedRevision;
-      if (dirty && SameFile(Utf8Text(active ? m_State.activeDocFilePath : document.filePath), path)) return true;
-    }
-    return false;
-  };
+  const auto unsaved = [this](const QString& path) { return UnsavedTab(m_State, path) > 0; };
 
   std::vector<NewProjectFile> listed;
   QString created;
   NewProjectActions actions;
   actions.checkPlace = [](const QString& folder, const QString& name) -> NewProjectActions::PlaceCheck {
-    if (folder.isEmpty()) return {{}, "Choose a folder to save the project in.", {}};
-    if (!QDir::isAbsolutePath(folder)) return {{}, "Enter the whole path, such as C:\\Jobs, or use Browse.", {}};
+    if (const QString problem = ProjectFolderProblem(folder); !problem.isEmpty()) return {{}, problem, {}};
     const std::filesystem::path parent(folder.toStdWString());
-    if (gsproj::FindProjectFor(parent / "drawing.dwg").state != gsproj::FindState::None)
-      return {{}, "This folder is inside another project. Choose a folder outside it.", {}};
     if (const auto problem = gsproj::CreateProblem(parent, name.toUtf8().toStdString()); !problem.empty())
       return {Utf8Text(problem), {}, {}};
     const QString target = QDir::toNativeSeparators(QDir::cleanPath(folder + "/" + name));
@@ -964,8 +978,7 @@ void EditorWindow::ShowProjectTurnover(std::uint32_t uid) {
   const QString today = QDate::currentDate().toString(Qt::ISODate);
   const auto naming = [&](const gsproj::Project& project) {
     const auto safe = [](const std::string& text) {
-      static const QRegularExpression notInAName(R"([<>:"/\\|?*\x00-\x1f])");
-      return Utf8Text(text).replace(notInAName, "-").left(100).trimmed().toUtf8().toStdString();
+      return SafeFileName(Utf8Text(text)).toUtf8().toStdString();
     };
     return TurnoverNaming{safe(project.name), safe(project.details.jobNumber), today.toUtf8().toStdString()};
   };
@@ -1034,17 +1047,7 @@ void EditorWindow::ShowProjectTurnover(std::uint32_t uid) {
   };
   const auto applyAll = [&] { for (auto& row : rows) apply(row); };
 
-  // The open tab that shows a drawing with unsaved changes, or 0.
-  const auto unsavedTab = [this](const std::string& path) {
-    for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
-      const bool active = i == m_State.activeDrawingIdx;
-      const auto& document = m_State.documents[static_cast<std::size_t>(i)];
-      const bool dirty = active ? m_State.cadGpuRevision != m_State.activeDocSavedRevision
-                                : document.cadGpuRevision != document.savedRevision;
-      if (dirty && SameFile(Utf8Text(active ? m_State.activeDocFilePath : document.filePath), Utf8Text(path))) return i;
-    }
-    return 0;
-  };
+  const auto unsavedTab = [this](const std::string& path) { return UnsavedTab(m_State, Utf8Text(path)); };
   // Sheets that turn out not to exist are said once below the list, not shown as a line each.
   const auto shown = [&] {
     std::vector<std::size_t> at;
@@ -1084,7 +1087,7 @@ void EditorWindow::ShowProjectTurnover(std::uint32_t uid) {
         line.tone = Tone::Error;
       } else {
         if (row.kind == Kind::Sheets && line.sheets.size() == 1) notes << "Sheet " + line.sheets.front() + ".";
-        if (row.kind == Kind::File || row.kind == Kind::Extra) notes << QLocale().formattedDataSize(static_cast<qint64>(row.sizeBytes), 1, QLocale::DataSizeTraditionalFormat) + ".";
+        if (row.kind == Kind::File || row.kind == Kind::Extra) notes << FileSizeText(row.sizeBytes) + ".";
         if (row.kind == Kind::Sheets || row.kind == Kind::Drawing) line.unsaved = unsavedTab(row.absolute) > 0;
         if (line.unsaved) warn("Has unsaved changes, so the version saved before them goes in.");
         if (line.include && !row.note.empty()) warn(Utf8Text(row.note));
@@ -1141,14 +1144,7 @@ void EditorWindow::ShowProjectTurnover(std::uint32_t uid) {
   };
   actions.save = [&](int id) {
     const std::string path = rowAt(id).absolute;
-    const int before = m_State.activeDrawingIdx;
-    const auto home = m_State.projectHomeUid;
-    if (const int tab = unsavedTab(path); tab > 0 && SwitchDrawing(tab)) {
-      SaveDrawing();
-      WaitForBackgroundSave();
-    }
-    if (before == 0 && home != 0) ShowProjectHome(home);
-    else SwitchDrawing(before);
+    if (const int tab = unsavedTab(path); tab > 0) SaveDrawingInPlace(tab);
     for (auto& row : rows)
       if (row.kind == TurnoverRow::Kind::Sheets && row.absolute == path) row.read = false;  // its sheets may be others now
   };
@@ -1230,7 +1226,7 @@ void EditorWindow::ShowProjectTurnover(std::uint32_t uid) {
   actions.nameProblem = [&](const QString& name) {
     return Utf8Text(projturn::PackageNameProblem(session->project, name.toUtf8().toStdString()));
   };
-  actions.showInFolder = [](const QString& path) { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath())); };
+  actions.showInFolder = ShowInFolder;
   actions.create = [&](const QString& recipient, const QString& name, const TurnoverSender& sender,
                        const std::function<void(const QString&)>& progress, TurnoverMade* made) -> QString {
     TurnoverRequest request;
@@ -1262,7 +1258,7 @@ void EditorWindow::ShowProjectTurnover(std::uint32_t uid) {
     const auto size = std::filesystem::file_size(package_, ec);
     made->path = QString::fromStdWString(package_.wstring());
     made->summary = QString::fromUtf8("For %1  ·  %2  ·  in the project's Turnovers folder")
-                        .arg(Utf8Text(record.recipient), QLocale().formattedDataSize(ec ? 0 : static_cast<qint64>(size), 1, QLocale::DataSizeTraditionalFormat));
+                        .arg(Utf8Text(record.recipient), FileSizeText(ec ? 0 : size));
     for (const auto& content : record.contents) made->files << Utf8Text(content.name);
     return {};
   };
@@ -1272,6 +1268,369 @@ void EditorWindow::ShowProjectTurnover(std::uint32_t uid) {
   dialog.exec();
   m_ModalOpen = false;
   Refresh();
+}
+
+void EditorWindow::SaveDrawingInPlace(int tab) {
+  const int before = m_State.activeDrawingIdx;
+  const auto home = m_State.projectHomeUid;
+  WaitForBackgroundSave();
+  if (SwitchDrawing(tab)) {
+    SaveDrawing();
+    WaitForBackgroundSave();
+  }
+  if (before == 0 && home != 0) ShowProjectHome(home);
+  else SwitchDrawing(before);
+}
+
+namespace {
+constexpr const char* kPointsNotSaved = "The project's survey points could not be saved, so there is nothing to send yet. "
+                                        "Check that the project folder can be written to.";
+
+/// A file the project uses from outside its folder.
+struct LinkedFile {
+  QString name;
+  std::uintmax_t bytes = 0;
+  bool cloud = false;
+};
+
+/// The linked files that are there. One that is gone is listed as missing instead.
+std::vector<LinkedFile> LinkedFiles(const gsproj::Project& project) {
+  std::vector<LinkedFile> linked;
+  for (const auto& item : project.items) {
+    if (item.kind != gsproj::kKindLocalLink) continue;
+    const auto file = std::filesystem::u8path(item.path);
+    std::error_code ec;
+    const auto bytes = std::filesystem::file_size(file, ec);
+    if (ec) continue;  // listed as missing instead
+    LinkedFile one{QFileInfo(Utf8Text(item.path)).fileName(), bytes, projfiles::RoleForFile(file) == projfiles::Role::PointCloud};
+    if (one.cloud) {  // its cache is copied with it
+      const auto cache = std::filesystem::file_size(std::filesystem::u8path(item.path + ".gscloud"), ec);
+      if (!ec) one.bytes += cache;
+    }
+    linked.push_back(std::move(one));
+  }
+  return linked;
+}
+
+/// What the user has settled on in the Share form so far.
+struct ShareDraft {
+  struct Fix {
+    int tab = 0;      ///< a drawing to save
+    QString missing;  ///< or a tracked file to find
+  };
+  bool pointsSaved = false;
+  bool copyLinks = false, turnovers = false;
+  std::optional<bool> cloudsPicked;
+  bool clouds = false;         ///< included, as last shown
+  bool cloudsLeftOut = false;  ///< there are some, and they stay behind
+  std::vector<Fix> fixes;      ///< by the number the form knows each problem by
+};
+
+/// What the coworker gets with \p draft, and what would be missing.
+ShareContents DescribeShare(const AppCommandState& state, const AppCommandState::ProjectSession& session, ShareDraft* draft) {
+  ShareContents contents;
+  gspack::PackPlan plan;
+  std::string error;
+  if (!draft->pointsSaved) contents.error = kPointsNotSaved;
+  else if (!gspack::PlanPack(session.project, {}, &plan, &error)) contents.error = Utf8Text(error);
+  const auto linked = LinkedFiles(session.project);
+  std::uintmax_t linkedClouds = 0, linkedOthers = 0;
+  QStringList linkedNames, cloudNames;
+  for (const auto& file : linked) {
+    (file.cloud ? linkedClouds : linkedOthers) += file.bytes;
+    (file.cloud ? cloudNames : linkedNames) << file.name;
+  }
+  if (!draft->copyLinks) linkedClouds = linkedOthers = 0;
+  const std::uintmax_t cloudBytes = plan.pointCloudBytes + linkedClouds;
+  const std::uintmax_t others = plan.totalBytes - plan.pointCloudBytes - plan.turnoverBytes + linkedOthers;
+  // Small scans go along; ones that would make the file too big to email wait to be asked for.
+  draft->clouds = draft->cloudsPicked.value_or(cloudBytes > 0 && others + cloudBytes < gspack::kEmailWarnBytes);
+
+  std::size_t drawings = 0, pdfs = 0, scans = 0, other = 0, sent = 0;
+  const auto count = [&](const QString& name, bool cloud) {
+    const QString suffix = QFileInfo(name).suffix().toLower();
+    if (suffix == "dwg") ++drawings;
+    else if (suffix == "pdf") ++pdfs;
+    else if (cloud) scans += suffix != "gscloud";
+    else if (suffix != "gsproj" && suffix != "gspdb" && suffix != "gsturnover") ++other;
+  };
+  for (const auto& file : plan.files) {
+    if (file.turnover) ++sent;
+    else if (!file.pointCloud) count(Utf8Text(file.rel), false);
+    else if (Utf8Text(file.rel).endsWith(".gscloud", Qt::CaseInsensitive)) continue;
+    else {
+      cloudNames << QFileInfo(Utf8Text(file.rel)).fileName();
+      if (draft->clouds) ++scans;
+    }
+  }
+  const bool cloudLinks = std::any_of(linked.begin(), linked.end(), [](const LinkedFile& file) { return file.cloud; });
+  draft->cloudsLeftOut = draft->clouds ? cloudLinks && !draft->copyLinks : !cloudNames.isEmpty();
+  if (draft->copyLinks)
+    for (const auto& file : linked)
+      if (!file.cloud || draft->clouds) count(file.name, file.cloud);
+  QStringList parts;
+  const auto part = [&parts](std::size_t n, const char* one, const char* many) {
+    if (n) parts << Counted(n, one, many);
+  };
+  part(drawings, "drawing", "drawings");
+  part(session.points ? session.points->points.size() : 0, "point", "points");
+  part(pdfs, "PDF", "PDFs");
+  part(scans, "point cloud", "point clouds");
+  part(other, "other file", "other files");
+  if (parts.isEmpty()) contents.summary = "The project and its settings";
+  else {
+    const QString last = parts.takeLast();
+    contents.summary = parts.isEmpty() ? last : parts.join(", ") + " and " + last;
+  }
+  const std::uintmax_t total = others + (draft->clouds ? cloudBytes : 0) + (draft->turnovers ? plan.turnoverBytes : 0);
+  contents.large = total >= gspack::kEmailWarnBytes;
+  contents.size = FileSizeText(total) + ", and usually less once it is made." +
+                  (contents.large ? " That may be too big to email; a file-sharing link works better." : "");
+
+  auto& links = contents.choices[static_cast<std::size_t>(ShareChoice::Links)];
+  if (draft->clouds || (cloudLinks && !draft->copyLinks))
+    for (const auto& file : linked)
+      if (file.cloud) linkedNames << file.name;
+  links.offered = !linkedNames.isEmpty();
+  links.on = draft->copyLinks;
+  links.available = !session.readOnly;
+  links.label = linkedNames.size() == 1 ? QString("Copy in 1 linked file so nothing is missing")
+                                        : QString("Copy in %1 linked files so nothing is missing").arg(linkedNames.size());
+  links.tip = linkedNames.join('\n');
+  const QString named = linkedNames.size() > 3 ? QStringList(linkedNames.mid(0, 3)).join(", ") + QString(" and %1 more").arg(linkedNames.size() - 3)
+                                               : linkedNames.join(", ");
+  links.note = session.readOnly ? named + QString::fromUtf8("  ·  Someone else has the project open, so files cannot be copied into it from here.")
+               : draft->copyLinks ? named + QString::fromUtf8("  ·  Copied into the project folder; the originals stay where they are.")
+                           : named + QString::fromUtf8("  ·  Your coworker will not have ") + (linkedNames.size() == 1 ? "it." : "them.");
+
+  auto& scan = contents.choices[static_cast<std::size_t>(ShareChoice::Clouds)];
+  scan.offered = cloudBytes > 0;
+  scan.on = draft->clouds;
+  scan.label = "Include point clouds (" + FileSizeText(cloudBytes) + ")";
+  scan.tip = cloudNames.join('\n');
+  scan.note = draft->clouds ? QString() : QString("The project opens without them and says which ones were left out.");
+
+  auto& past = contents.choices[static_cast<std::size_t>(ShareChoice::Turnovers)];
+  past.offered = sent > 0;
+  past.on = draft->turnovers;
+  past.label = "Include " + Counted(sent, "past turnover package", "past turnover packages") + " (" +
+               FileSizeText(plan.turnoverBytes) + ")";
+  past.note = draft->turnovers ? QString() : QString("The list of what was sent and when always goes along.");
+
+  draft->fixes.clear();
+  const auto problem = [&](ShareDraft::Fix fix, const QString& text, const QString& note, const QString& label) -> ShareContents::Problem& {
+    contents.problems.push_back({static_cast<int>(draft->fixes.size()), text, note, {}, session.readOnly ? QString() : label});
+    draft->fixes.push_back(std::move(fix));
+    return contents.problems.back();
+  };
+  QStringList listed;
+  for (int i = 1; i < static_cast<int>(state.drawingTabs.size()); ++i) {
+    const auto path = UnsavedDrawing(state, i);
+    if (state.drawingTabs[static_cast<std::size_t>(i)].projectUid != session.uid || !path) continue;
+    const QString file = Utf8Text(*path);
+    if (std::any_of(listed.begin(), listed.end(), [&](const QString& other) { return SameFile(other, file); })) continue;
+    if (!file.isEmpty()) listed << file;
+    problem({i, {}}, Utf8Text(state.drawingTabs[static_cast<std::size_t>(i)].name) + (file.isEmpty() ? " has never been saved" : " has unsaved changes"),
+            file.isEmpty() ? "It is not sent until you save it." : "It is sent as it was last saved.", "Save it");
+  }
+  const auto health = ProjectHealthFor(state, session.uid);
+  const auto absent = [&](const std::string& path, const QString& what, const QString& note) {
+    const QString file = Utf8Text(path);
+    problem({0, file}, QFileInfo(file).fileName() + what, note, QString::fromUtf8("Find it…")).tip = QDir::toNativeSeparators(file);
+  };
+  for (const auto& path : health.missing) absent(path, " is missing", "The project lists it, but it is not on disk, so it is not sent.");
+  for (const auto& path : health.omitted) absent(path, " was left out of the file you were sent", "Your coworker will not have it either.");
+  return contents;
+}
+}  // namespace
+
+void EditorWindow::ShowProjectShare(std::uint32_t uid) {
+  if (!ProjectSession(m_State, uid)) return;
+  WaitForBackgroundSave();
+  RefreshProjects();  // the shared points have every edit made so far
+  // Saving or copying files in may move the open projects, so each action looks its project up again.
+  const auto session = [this, uid] { return ProjectSession(m_State, uid); };
+  const auto savePoints = [this, session] { return FlushProjectPointDb(*session(), m_Log); };
+  ShareDraft draft;
+  draft.copyLinks = !session()->readOnly;
+  draft.pointsSaved = savePoints();
+
+  ShareOptions options;
+  options.project = Utf8Text(session()->project.name);
+  options.folder = QSettings().value("share/folder").toString();
+  if (options.folder.isEmpty() || !QFileInfo(options.folder).isDir())
+    options.folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+  const QString baseName = SafeFileName(options.project);
+
+  ShareActions actions;
+  actions.contents = [&] { return DescribeShare(m_State, *session(), &draft); };
+  actions.choose = [&](ShareChoice choice, bool on) {
+    if (choice == ShareChoice::Links) draft.copyLinks = on;
+    else if (choice == ShareChoice::Clouds) draft.cloudsPicked = on;
+    else draft.turnovers = on;
+  };
+  actions.fix = [&](int id) -> QString {
+    const ShareDraft::Fix fix = draft.fixes[static_cast<std::size_t>(id)];
+    if (fix.tab > 0) {
+      SaveDrawingInPlace(fix.tab);
+      RefreshProjects();
+      draft.pointsSaved = savePoints();
+      return UnsavedDrawing(m_State, fix.tab)
+                 ? Utf8Text(m_State.drawingTabs[static_cast<std::size_t>(fix.tab)].name) + " was not saved." : QString();
+    }
+    const QString picked = PickMissingFile(this, fix.missing);
+    if (picked.isEmpty()) return {};
+    const std::size_t logged = m_Log.size();
+    return RestoreMissingProjectFile(m_State, uid, fix.missing.toUtf8().toStdString(), picked.toUtf8().toStdString(), m_Log)
+               ? QString() : LoggedSince(m_Log, logged);
+  };
+  actions.suggestedName = [baseName](const QString& folder) {
+    QString name = baseName;
+    for (int n = 2; QFileInfo::exists(folder + "/" + name + ".gspack") && n < 100; ++n) name = QString("%1 (%2)").arg(baseName).arg(n);
+    return name;
+  };
+  actions.checkPlace = [](const QString& folder, const QString& name) {
+    ShareActions::Place place;
+    if (folder.isEmpty()) place.folderProblem = "Choose a folder to save the file in.";
+    else if (!QDir::isAbsolutePath(folder)) place.folderProblem = "Enter the whole path, such as C:\\Jobs, or use Browse.";
+    else if (!QFileInfo(folder).isDir()) place.folderProblem = "This folder does not exist.";
+    place.nameProblem = Utf8Text(projturn::FileNameProblem(name.toUtf8().toStdString()));
+    if (!place.nameProblem.isEmpty() || !place.folderProblem.isEmpty()) return place;
+    const QFileInfo there(folder + "/" + name + ".gspack");
+    if (there.isDir()) place.nameProblem = "A folder with this name is already there.";
+    else if (there.exists()) {
+      place.replaces = true;
+      place.note = "Replaces the file with this name, made " + WhenText(there.lastModified()) + ".";
+    }
+    return place;
+  };
+  actions.showInFolder = ShowInFolder;
+  actions.create = [&](const QString& folder, const QString& name, const std::function<void(const QString&)>& progress,
+                       ShareActions::Made* made) -> QString {
+    if (!(draft.pointsSaved = savePoints())) return kPointsNotSaved;
+    if (draft.copyLinks) {
+      const auto linked = LinkedFiles(session()->project);
+      const auto expected = static_cast<std::size_t>(
+          std::count_if(linked.begin(), linked.end(), [&](const LinkedFile& file) { return draft.clouds || !file.cloud; }));
+      const std::size_t logged = m_Log.size();
+      gsproj::Project copied = session()->project;
+      projfiles::CopyLinksResult links;
+      if (expected > 0)
+        RunShowingProgress([&](const auto& at) { links = projfiles::CopyLinksIn(&copied, draft.clouds, at); return true; }, progress);
+      if (!KeepCopiedLinks(m_State, uid, copied, links, m_Log) || links.converted < expected)
+        return LoggedSince(m_Log, logged) + "\nUntick the linked files to go on without them.";
+    }
+    const QString path = QDir::cleanPath(folder + "/" + name + ".gspack");
+    const std::filesystem::path out(path.toStdWString());
+    const gsproj::Project project = session()->project;  // the worker's own copy
+    gspack::PackPlan plan;
+    std::string error;
+    if (!gspack::PlanPack(project, out, &plan, &error)) return Utf8Text(error);
+    gspack::PackOptions pack;
+    pack.excludePointClouds = !draft.clouds;
+    pack.excludeTurnovers = !draft.turnovers;
+    pack.nowUnix = QDateTime::currentSecsSinceEpoch();
+    if (!RunShowingProgress([&](const auto& at) { return gspack::WritePack(project, plan, pack, out, &error, at); }, progress))
+      return Utf8Text(error);
+    QSettings().setValue("share/folder", folder);
+    const auto bytes = static_cast<std::uintmax_t>(QFileInfo(path).size());
+    made->path = path;
+    made->summary = "Send this file to your coworker. They double-click it and the project opens in GoSurvey.";
+    made->lines << FileSizeText(bytes) + QString::fromUtf8("  ·  in ") + QDir::toNativeSeparators(folder);
+    if (bytes >= gspack::kEmailWarnBytes) made->lines << "May be too big to email. A file-sharing link works better.";
+    if (draft.cloudsLeftOut) made->lines << "Point clouds were left out.";
+    return {};
+  };
+
+  ShareProjectDialog dialog(std::move(options), std::move(actions), this);
+  m_ModalOpen = true;
+  dialog.exec();
+  m_ModalOpen = false;
+  Refresh();
+}
+
+void EditorWindow::OpenPackedProject(const QString& given) {
+  if (RefuseDrawingChangeDuringBlockEdit("Open project")) return;
+  const QString pack = !given.isEmpty() ? given
+                                        : QFileDialog::getOpenFileName(this, "Choose the file you were sent", {}, "GoSurvey project to share (*.gspack)");
+  if (pack.isEmpty()) return;
+  QString folder;  // beside the project worked in last
+  for (const auto& entry : recent::Load(RecentProjectStorePath())) {
+    const QDir home = QFileInfo(Utf8Text(entry.path)).absoluteDir();
+    QDir parent = home;
+    if (!home.exists() || !parent.cdUp()) continue;
+    folder = parent.absolutePath();
+    break;
+  }
+  if (folder.isEmpty()) folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+
+  QString opened;
+  OpenPackActions actions;
+  actions.read = [](const QString& path) {
+    OpenPackActions::Pack about;
+    if (path.isEmpty()) about.problem = "Choose the .gspack file you were sent.";
+    else if (!QFileInfo(path).isFile()) about.problem = "This file is not there.";
+    if (!about.problem.isEmpty()) return about;
+    gspack::PackInfo info;
+    std::string error;
+    if (!gspack::ReadPackInfo(std::filesystem::path(path.toStdWString()), &info, &error)) {
+      about.problem = Utf8Text(error);
+      return about;
+    }
+    about.project = Utf8Text(info.manifest.projectName);
+    if (about.project.isEmpty()) about.project = QFileInfo(path).completeBaseName();
+    QStringList parts{about.project};
+    if (info.manifest.packedUnix > 0) parts << "made " + WhenText(QDateTime::fromSecsSinceEpoch(info.manifest.packedUnix));
+    parts << Counted(info.fileCount, "file", "files") << FileSizeText(info.totalBytes) + " unpacked";
+    about.about = parts.join(QString::fromUtf8("  ·  "));
+    QStringList left;
+    for (const auto& name : info.manifest.excluded)
+      if (projfiles::RoleForFile(std::filesystem::u8path(name)) == projfiles::Role::PointCloud && !Utf8Text(name).endsWith(".gscloud", Qt::CaseInsensitive))
+        left << QFileInfo(Utf8Text(name)).fileName();
+    if (!left.isEmpty()) about.leftOut = "The sender left out " + (left.size() == 1 ? left.front() : QString("%1 point clouds").arg(left.size())) + ".";
+    return about;
+  };
+  actions.suggestedName = [](const QString& in, const QString& project) {
+    const QString base = SafeFileName(project);
+    QString name = base;
+    const std::filesystem::path parent(in.toStdWString());
+    for (int n = 2; !in.isEmpty() && n < 100 && QFileInfo::exists(in + "/" + name) &&
+                    !gspack::UnpackProblem(parent, name.toUtf8().toStdString()).empty(); ++n)
+      name = QString("%1 (%2)").arg(base).arg(n);
+    return name;
+  };
+  actions.checkPlace = [](const QString& in, const QString& name) -> OpenPackActions::Place {
+    if (const QString problem = ProjectFolderProblem(in); !problem.isEmpty()) return {{}, problem, {}};
+    if (const auto problem = gspack::UnpackProblem(std::filesystem::path(in.toStdWString()), name.toUtf8().toStdString()); !problem.empty())
+      return {Utf8Text(problem), {}, {}};
+    return {{}, {}, "Creates " + QDir::toNativeSeparators(QDir::cleanPath(in + "/" + name))};
+  };
+  actions.open = [&](const QString& file, const QString& in, const QString& name, const std::function<void(const QString&)>& progress) -> QString {
+    const std::filesystem::path from(file.toStdWString());
+    const std::filesystem::path to = std::filesystem::path(in.toStdWString()) / std::filesystem::path(name.toStdWString());
+    std::filesystem::path marker;
+    std::string error;
+    if (!RunShowingProgress([&](const auto& at) { return gspack::ExtractPack(from, to, &marker, nullptr, &error, at); }, progress))
+      return Utf8Text(error);
+    opened = QString::fromStdWString(marker.wstring());
+    return {};
+  };
+  OpenPackDialog dialog(pack, folder, std::move(actions), this);
+  m_ModalOpen = true;
+  dialog.exec();
+  m_ModalOpen = false;
+  if (!opened.isEmpty()) OpenProject(opened, true);
+}
+
+void EditorWindow::OpenFile(const QString& path) {
+  if (m_ModalOpen) {  // another file was double-clicked while a form is open: it waits its turn
+    QTimer::singleShot(300, this, [this, path] { OpenFile(path); });
+    return;
+  }
+  const QString suffix = QFileInfo(path).suffix().toLower();
+  if (suffix == "gspack") OpenPackedProject(path);
+  else if (suffix == "gsproj") OpenProject(path, true);
+  else OpenDrawing(path);
 }
 
 void EditorWindow::CreateProjectHomePage() {
@@ -1308,9 +1667,7 @@ void EditorWindow::CreateProjectHomePage() {
     if (const auto* session = ProjectSession(m_State, uid()))
       QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdWString(session->project.Folder().wstring())));
   };
-  actions.showInFolder = [](const QString& path) {
-    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
-  };
+  actions.showInFolder = ShowInFolder;
   actions.openFile = [](const QString& path) {
     const QFileInfo file(path);
     const bool pdf = file.suffix().compare("pdf", Qt::CaseInsensitive) == 0;
@@ -1326,11 +1683,7 @@ void EditorWindow::CreateProjectHomePage() {
     const std::size_t logged = m_Log.size();
     bool ok = true;
     switch (problem.kind) {
-      case Kind::Unsaved:
-        WaitForBackgroundSave();
-        if (SwitchDrawing(problem.tab)) SaveDrawing();
-        ShowProjectHome(project);
-        return;
+      case Kind::Unsaved: SaveDrawingInPlace(problem.tab); Refresh(); return;
       case Kind::Linked: {
         const auto health = ProjectHealthFor(m_State, project);
         const auto reachable = std::count_if(health.linked.begin(), health.linked.end(), [&](const std::string& path) {
@@ -1341,10 +1694,7 @@ void EditorWindow::CreateProjectHomePage() {
         break;
       }
       case Kind::Missing: {
-        const QFileInfo old(problem.id);
-        const QString suffix = old.suffix();
-        const QString picked = QFileDialog::getOpenFileName(this, "Find " + old.fileName(), {},
-            suffix.isEmpty() ? QString("All files (*)") : QString("%1 files (*.%2)").arg(suffix.toUpper(), suffix));
+        const QString picked = PickMissingFile(this, problem.id);
         if (picked.isEmpty()) return;
         ok = RestoreMissingProjectFile(m_State, project, problem.id.toUtf8().toStdString(),
                                        picked.toUtf8().toStdString(), m_Log);
@@ -1353,11 +1703,7 @@ void EditorWindow::CreateProjectHomePage() {
       case Kind::Untracked: Submit("REFRESH"); return;
       case Kind::Notice: return;
     }
-    if (!ok) {
-      QStringList why;
-      for (std::size_t i = logged; i < m_Log.size(); ++i) why << Utf8Text(m_Log[i]).remove("Project Health - ");
-      QMessageBox::warning(this, "Project", why.join('\n'));
-    }
+    if (!ok) QMessageBox::warning(this, "Project", LoggedSince(m_Log, logged));
     Refresh();
   };
   actions.forget = [this, uid](const ProjectHomeModel::Problem& problem) {

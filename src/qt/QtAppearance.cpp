@@ -108,12 +108,12 @@ QString DialogStyle(bool dark) {
     QMessageBox QLabel#qt_msgbox_label { padding:10px 12px 8px 4px; }
     QMessageBox QLabel#qt_msgboxex_icon_label { padding:8px 4px 8px 8px; }
     QLabel[dialogTitle="true"] { color:@n20@; font-size:17px; font-weight:600; background:transparent; }
-    QScrollArea#newProjectScroll, QWidget#newProjectBody { background:transparent; border:0; }
-    QLabel#newProjectHeading { font-size:12px; font-weight:600; background:transparent; }
-    QLabel#newProjectHint { font-size:11px; background:transparent; }
-    QLabel#newProjectFileName { font-weight:600; background:transparent; }
-    QFrame#newProjectDrop { border:1px dashed @n8/7@; border-radius:6px; background:transparent; }
-    QFrame#newProjectDrop[over="true"] { border-color:@strong@; background:@selection@; }
+    QScrollArea#projectFormScroll, QWidget#projectFormBody { background:transparent; border:0; }
+    QLabel#projectFormHeading { font-size:12px; font-weight:600; background:transparent; }
+    QLabel#projectFormHint { font-size:11px; background:transparent; }
+    QLabel#projectFormFileName { font-weight:600; background:transparent; }
+    QFrame#projectFormDrop { border:1px dashed @n8/7@; border-radius:6px; background:transparent; }
+    QFrame#projectFormDrop[over="true"] { border-color:@strong@; background:@selection@; }
     QToolButton#turnoverLogo { color:@n18@; background:@n4/1@; border:1px solid @n6/4@; border-radius:5px; padding:3px 8px; font-size:12px; }
     QToolButton#turnoverLogo:hover { background:@n5/1@; border-color:@n8/8@; }
     QToolButton#turnoverLogo:focus { border-color:@strong@; }
@@ -122,7 +122,7 @@ QString DialogStyle(bool dark) {
     QToolButton#turnoverSheets:hover { background:@n5/1@; border-color:@n8/8@; }
     QToolButton#turnoverSheets:focus { border-color:@strong@; }
     QToolButton#turnoverSheets::menu-indicator { subcontrol-origin:padding; subcontrol-position:right center; right:4px; width:8px; height:8px; }
-    QFrame#newProjectFooter { background:transparent; border:0; border-top:1px solid @n6/4@; }
+    QFrame#projectFormFooter { background:transparent; border:0; border-top:1px solid @n6/4@; }
     QLabel[cardTitle="true"] { color:@n16/15@; font-size:11px; font-weight:600; background:transparent; }
     QLabel[tone="secondary"] { color:@n13@; }
     QLabel[tone="warning"] { color:@warn@; }

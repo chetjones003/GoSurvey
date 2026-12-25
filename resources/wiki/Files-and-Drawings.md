@@ -70,6 +70,10 @@ its Home tab.
 | **Files** | The project's PDFs, point clouds and other files. Click a count to list them |
 | **Open folder**, **Settings…**, **Share…**, **Create turnover** | Open the project folder, [[Commands/projectsettings]], [[Commands/packproject]] and [[Commands/turnover]] |
 
+To send the whole project to a coworker, choose **Share…**. It makes one `.gspack` file that they double-click
+to open the project; see [[Commands/packproject]] and [[Commands/openpack]]. Double-clicking a project's
+`.gsproj` file opens it too.
+
 **Remove** only takes a missing file off the project's list; nothing on disk is deleted. **Find…** copies the
 file you choose to the place the project expects it.
 

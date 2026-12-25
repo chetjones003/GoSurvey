@@ -45,6 +45,9 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/ProjectHomePage.cpp
   src/qt/NewProjectDialog.cpp
   src/qt/TurnoverDialog.cpp
+  src/qt/ProjectFormParts.cpp
+  src/qt/ShareProjectDialog.cpp
+  src/qt/OpenPackDialog.cpp
   src/qt/CompanyLogo.cpp
   src/qt/EditorProjectSettings.cpp
   src/qt/EditorProjectAttach.cpp
@@ -131,7 +134,8 @@ set_source_files_properties(
   src/qt/EditorViewportAnnotationLayer.cpp src/qt/EditorViewportCursor.cpp
   src/qt/EditorViewportTransparent.cpp src/qt/EditorCalcDialog.cpp
   src/qt/EditorStartPage.cpp src/qt/ProjectHomePage.cpp src/qt/NewProjectDialog.cpp
-  src/qt/TurnoverDialog.cpp src/qt/CompanyLogo.cpp
+  src/qt/TurnoverDialog.cpp src/qt/ProjectFormParts.cpp src/qt/ShareProjectDialog.cpp src/qt/OpenPackDialog.cpp
+  src/qt/CompanyLogo.cpp
   src/qt/EditorGradingOptimizer3D.cpp  # GLEW must be included before any Qt OpenGL headers.
   src/qt/EditorAlignmentCreate.cpp src/qt/EditorAlignmentStyle.cpp
   src/qt/EditorContextMenu.cpp src/qt/EditorLayerManager.cpp

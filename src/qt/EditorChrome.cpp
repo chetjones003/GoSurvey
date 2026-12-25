@@ -116,7 +116,7 @@ bool EditorWindow::nativeEvent(const QByteArray& type, void* message, qintptr* r
           showNormal();
           raise();
           activateWindow();
-          OpenDrawing(path);
+          OpenFile(path);
         }, Qt::QueuedConnection);
         *result = TRUE;
         return true;

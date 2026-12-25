@@ -458,24 +458,36 @@ projfiles::Health ProjectHealthFor(const AppCommandState& st, std::uint32_t proj
 bool CopyProjectLinksIn(AppCommandState& st, std::uint32_t projectUid, std::vector<std::string>& log,
                         size_t* converted) {
   *converted = 0;
-  Session* s = FindSessionMut(st, projectUid);
+  const Session* s = FindSession(st, projectUid);
   if (s == nullptr || s->readOnly) {
     log.push_back("Project Health - the project is read-only; nothing was copied.");
     return false;
   }
-  const projfiles::CopyLinksResult r = projfiles::CopyLinksIn(&s->project);
-  for (const std::string& f : r.failed)
-    log.push_back("Project Health - could not copy " + f);
+  gsproj::Project copied = s->project;
+  const projfiles::CopyLinksResult r = projfiles::CopyLinksIn(&copied);
   *converted = r.converted;
-  if (r.converted == 0)
+  return KeepCopiedLinks(st, projectUid, copied, r, log);
+}
+
+bool KeepCopiedLinks(AppCommandState& st, std::uint32_t projectUid, const gsproj::Project& copied,
+                     const projfiles::CopyLinksResult& result, std::vector<std::string>& log) {
+  for (const std::string& f : result.failed)
+    log.push_back("Project Health - could not copy " + f);
+  if (result.converted == 0)
     return true;
+  Session* s = FindSessionMut(st, projectUid);
+  if (s == nullptr || s->readOnly)
+    return false;
+  const std::vector<gsproj::TrackedItem> before = s->project.items;
+  s->project.items = copied.items;
   std::string err;
   if (!gsproj::Save(s->project, &err)) {
+    s->project.items = before;
     log.push_back("Project Health - the project file could not be saved: " + err);
     return false;
   }
-  RepointOpenDrawings(st, projectUid, r.moved, log);
-  log.push_back("Project Health - copied " + std::to_string(r.converted) + " linked file(s) into the project.");
+  RepointOpenDrawings(st, projectUid, result.moved, log);
+  log.push_back("Project Health - copied " + std::to_string(result.converted) + " linked file(s) into the project.");
   return true;
 }
 

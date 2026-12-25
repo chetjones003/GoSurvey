@@ -3,6 +3,8 @@
 // A plain view, like ProjectHomePage: EditorWindow fills NewProjectOptions and does the work in NewProjectActions,
 // so nothing here knows about project files, coordinate systems or commands.
 
+#include "ProjectFormParts.hpp"
+
 #include <QDialog>
 #include <QString>
 #include <QStringList>
@@ -15,7 +17,6 @@ class QCompleter;
 class QFrame;
 class QLabel;
 class QLineEdit;
-class QPushButton;
 class QStandardItemModel;
 class QTimer;
 class QVBoxLayout;
@@ -99,14 +100,13 @@ class NewProjectDialog final : public QDialog {
 
   NewProjectOptions m_Options;
   NewProjectActions m_Actions;
-  QWidget* m_Body = nullptr;
+  projectform::Shell m_Shell;
   QLineEdit *m_Name = nullptr, *m_Job = nullptr, *m_Client = nullptr, *m_Location = nullptr, *m_Folder = nullptr, *m_System = nullptr;
   QComboBox *m_Source = nullptr, *m_Unit = nullptr;
-  QLabel *m_NameProblem = nullptr, *m_FolderHint = nullptr, *m_SystemHint = nullptr, *m_UnitHint = nullptr, *m_Status = nullptr;
+  QLabel *m_NameProblem = nullptr, *m_FolderHint = nullptr, *m_SystemHint = nullptr, *m_UnitHint = nullptr;
   QFrame* m_Drop = nullptr;
   QVBoxLayout* m_FileRows = nullptr;
   QWidget* m_FileList = nullptr;
-  QPushButton* m_Create = nullptr;
   QTimer* m_FolderCheck = nullptr;
   QStandardItemModel* m_SystemChoices = nullptr;
   QCompleter* m_SystemPopup = nullptr;

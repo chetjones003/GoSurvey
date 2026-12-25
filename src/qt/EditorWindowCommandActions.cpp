@@ -192,8 +192,8 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   else if (verb == "PASTECLIP") StartPasteCommand(m_State, m_Log);
   else if (verb == "NEWPROJECT") NewProject();
   else if (verb == "OPENPROJECT") {
-    const auto path = QFileDialog::getOpenFileName(this, "Open project", {}, "GoSurvey project (*.gsproj)");
-    if (!path.isEmpty()) OpenProject(path, true);
+    const auto path = QFileDialog::getOpenFileName(this, "Open project", {}, "GoSurvey projects (*.gsproj *.gspack)");
+    if (!path.isEmpty()) OpenFile(path);
   }
   else if (verb == "PROJECTSETTINGS") {
     if (const auto uid = ActiveOrHomeProjectUid(m_State)) ShowProjectSettings(uid);
@@ -233,7 +233,7 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     const std::uint32_t uid = ActiveOrHomeProjectUid(m_State);
     if (!uid) QMessageBox::information(this, "Project", "Open a project first.");
     else if (verb == "PROJECTHEALTH") ShowProjectHealth(uid);
-    else if (verb == "PACKPROJECT") ShowProjectPack(uid);
+    else if (verb == "PACKPROJECT") ShowProjectShare(uid);
     else if (verb == "TURNOVER") ShowProjectTurnover(uid);
     else RefreshProjectFiles();
   }

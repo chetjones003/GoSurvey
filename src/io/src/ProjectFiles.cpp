@@ -335,14 +335,15 @@ Health CheckHealth(const gsproj::Project& p, const std::vector<std::string>& uns
       h.unavailable.push_back(it.path);
       continue;
     }
+    const bool absent = !fs::exists(fs::u8path(abs), ec);
+    if (absent && IsPackOmittedName(p, it.path)) {
+      h.omitted.push_back(it.path);  // the sender's link, too, when that is what was left out
+      continue;
+    }
     if (it.kind == gsproj::kKindLocalLink)
       h.linked.push_back(it.path);
-    if (!fs::exists(fs::u8path(abs), ec)) {
-      if (IsPackOmittedName(p, it.path))
-        h.omitted.push_back(it.path);
-      else
-        h.missing.push_back(it.path);
-    }
+    if (absent)
+      h.missing.push_back(it.path);
   }
   h.unsaved = unsavedDrawings;
   return h;
@@ -441,13 +442,17 @@ bool ForgetMissing(gsproj::Project* p, const std::string& itemPath, std::string*
   return true;
 }
 
-CopyLinksResult CopyLinksIn(gsproj::Project* p) {
+CopyLinksResult CopyLinksIn(gsproj::Project* p, bool pointClouds, const std::function<void(const std::string&)>& progress) {
   CopyLinksResult r;
   for (gsproj::TrackedItem& it : p->items) {
     if (it.kind != gsproj::kKindLocalLink)
       continue;
     const fs::path src = fs::u8path(it.path);
     const Role role = RoleForFile(src);
+    if (role == Role::PointCloud && !pointClouds)
+      continue;
+    if (progress)
+      progress(it.path);
     AttachPlan plan;
     std::string err;
     if (!PlanAttach(*p, src, role, &plan, &err) || !CopyIn(plan, role, &err)) {

@@ -31,17 +31,20 @@ struct PackFile {
   std::uintmax_t        sizeBytes = 0;
   std::int64_t          mtimeTicks = 0;  ///< exact modified time (file_time_type ticks), restored on open
   bool                  pointCloud = false;
+  bool                  turnover = false;  ///< a package Create Turnover made, which can be made again
 };
 
 struct PackPlan {
   std::vector<PackFile> files;
   std::uintmax_t        totalBytes = 0;       ///< before compression
   std::uintmax_t        pointCloudBytes = 0;  ///< the point clouds' share of totalBytes
+  std::uintmax_t        turnoverBytes = 0;    ///< the past turnover packages' share of totalBytes
   bool Large() const { return totalBytes >= kEmailWarnBytes; }
 };
 
 struct PackOptions {
   bool         excludePointClouds = false;
+  bool         excludeTurnovers = false;  ///< the packages only; the records of what was sent always go
   std::int64_t nowUnix = 0;
 };
 
@@ -78,19 +81,37 @@ struct ZipEntryInfo {
 /// The entries of the ZIP \p file, in order. False when it cannot be read.
 bool ReadZipEntries(const std::filesystem::path& file, std::vector<ZipEntryInfo>* out);
 
-/// Lists what a pack of \p p would hold: every file in the project folder except the lock file and
-/// temporary files, and \p skip (the pack's own output when it lies in the project). Changes nothing.
+/// Lists what a pack of \p p would hold: every file in the project folder except the lock file,
+/// temporary files and earlier packs, and \p skip (the pack's own output when it lies in the project). Changes nothing.
 bool PlanPack(const gsproj::Project& p, const std::filesystem::path& skip, PackPlan* out, std::string* err);
 
 /// Writes \p out as a ZIP of the plan (point clouds and their caches left out when asked) plus the
 /// `gspack.json` manifest. Written to a temporary file and renamed, so a failure leaves no half pack.
+/// \p progress (may be empty) is told each file's project-relative path before it is written.
 bool WritePack(const gsproj::Project& p, const PackPlan& plan, const PackOptions& opt,
-               const std::filesystem::path& out, std::string* err);
+               const std::filesystem::path& out, std::string* err,
+               const std::function<void(const std::string&)>& progress = {});
+
+/// What a pack holds, read without extracting it.
+struct PackInfo {
+  Manifest       manifest;
+  std::size_t    fileCount = 0;   ///< without the manifest
+  std::uintmax_t totalBytes = 0;  ///< once unpacked
+};
+
+/// Checks \p pack the way ExtractPack does before it writes anything. False with \p err when it would be refused.
+bool ReadPackInfo(const std::filesystem::path& pack, PackInfo* out, std::string* err);
+
+/// Why the project cannot be unpacked into a folder \p name in \p parentDir, for the user; empty when it can.
+/// Reads the disk.
+std::string UnpackProblem(const std::filesystem::path& parentDir, const std::string& name);
 
 /// Checks every entry of \p pack, then extracts it into \p destDir (empty or not yet existing) and
 /// points the opened project's left-out point clouds at "unavailable". On any problem nothing is left
-/// behind (REQ-380 clause 4). \p gsprojOut receives the extracted marker file.
+/// behind (REQ-380 clause 4). \p gsprojOut receives the extracted marker file. \p progress (may be empty)
+/// is told each file's path before it is extracted.
 bool ExtractPack(const std::filesystem::path& pack, const std::filesystem::path& destDir,
-                 std::filesystem::path* gsprojOut, Manifest* manifestOut, std::string* err);
+                 std::filesystem::path* gsprojOut, Manifest* manifestOut, std::string* err,
+                 const std::function<void(const std::string&)>& progress = {});
 
 }  // namespace gspack

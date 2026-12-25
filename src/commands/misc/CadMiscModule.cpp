@@ -593,7 +593,7 @@ void RegisterMiscCommands(CommandRegistry& reg) {
              }
            }});
   reg.Add({"packproject", "",
-           "Pack Project: write the whole project as one .gspack file to send (REQ-380)",
+           "Share Project: put the whole project in one .gspack file to send",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              const uint32_t uid = ActiveOrHomeProjectUid(st);
@@ -602,7 +602,7 @@ void RegisterMiscCommands(CommandRegistry& reg) {
              } else {
                st.projectPackPrompt = {};
                st.projectPackPrompt.projectUid = uid;
-               log.push_back("PACKPROJECT — Pack Project opened.");
+               log.push_back("PACKPROJECT — Share Project opened.");
              }
            }});
   reg.Add({"turnover", "",
@@ -619,7 +619,7 @@ void RegisterMiscCommands(CommandRegistry& reg) {
              }
            }});
   reg.Add({"openpack", "",
-           "Open Packed Project: unpack a .gspack into a folder and open it (REQ-380)",
+           "Open a project you were sent: unpack a .gspack into a folder of its own and open it",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              st.openPackRequested = true;

@@ -123,6 +123,9 @@ different outlets.
 shared points, files and turnovers. The project stays open, and locked for editing, until this tab closes.
 _Avoid_: dashboard.
 
+**Shared project**: The whole working project as one `.gspack` file, sent to a coworker who opens it as a copy of
+their own. Not a **Turnover**, which is finished work for a client.
+
 **Turnover**: What a client is handed at one time: one ZIP of sheets, drawings, points and other files with a
 contents page, and the project's record of what went in it, to whom, and when. The record tells whether the
 project files have changed since.
