@@ -26,7 +26,7 @@ constexpr int kGap = 12;
 constexpr int kCardMinWidth = 190;
 constexpr int kCardHeight = 176;
 constexpr int kPanelMinWidth = 330;
-constexpr size_t kMaxRows = 6;  ///< rows a panel lists before it says how many more there are
+constexpr size_t kMaxRows = 6;  ///< rows a panel lists before "Show all"
 
 /// One line of text that elides instead of widening the page.
 class LineLabel final : public QLabel {
@@ -174,7 +174,7 @@ class DrawingCard final : public QToolButton {
     card->setSpacing(0);
     card->addWidget(MakeDrawingPreview(drawing.picture, this), 1);
     auto* caption = new QVBoxLayout;
-    caption->setContentsMargins(11, 7, 11, 8);
+    caption->setContentsMargins(12, 8, 12, 8);
     caption->setSpacing(1);
     for (auto* label : {new LineLabel(drawing.name, "startTileTitle", this),
                         new LineLabel(drawing.status, "startTileDetail", this)}) {
@@ -186,16 +186,21 @@ class DrawingCard final : public QToolButton {
   QSize sizeHint() const override { return {kCardMinWidth, kCardHeight}; }
 };
 
+/// By contents: a picture is read from disk again for every refresh, so its cache key always differs.
+QString PictureKey(const QImage& picture) {
+  return QString::number(picture.isNull() ? 0 : qHashBits(picture.constBits(), static_cast<size_t>(picture.sizeInBytes()), 1));
+}
+
 QString Fingerprint(const ProjectHomeModel& m) {
   QStringList key{m.name, m.detail, m.folder, QString::number(m.readOnly), QString::number(m.hasCoordinateSystem),
                   QString::number(m.pointsAvailable),
                   QString::number(m.pointCount), qApp->property("cadLightTheme").toString()};
   for (const auto& d : m.drawings)
-    key << "d" << d.name << d.path << d.status << QString::number(d.tab) << QString::number(d.picture.cacheKey());
+    key << "d" << d.name << d.path << d.status << QString::number(d.tab) << PictureKey(d.picture);
   for (const auto& p : m.problems) key << "p" << p.text << p.tip << p.id << QString::number(p.tab);
   for (const auto& t : m.turnovers)
-    key << "t" << t.recipient << t.detail << t.file << QString::number(static_cast<int>(t.state)) << t.differences;
-  for (const auto& f : m.files) key << "f" << f.label << QString::number(f.count);
+    key << "t" << t.recipient << t.detail << QString::number(static_cast<int>(t.state)) << t.differences;
+  for (const auto& f : m.files) key << "f" << f.label << f.paths;
   return key.join(QChar(0x1f));
 }
 
@@ -206,8 +211,7 @@ QString FixLabel(ProjectHomeModel::Problem::Kind kind) {
     case Kind::Linked: return "Copy in";
     case Kind::Missing: return QString::fromUtf8("Find…");
     case Kind::Untracked: return QString::fromUtf8("Add…");
-    case Kind::Unavailable:
-    case Kind::Points: break;
+    case Kind::Notice: break;
   }
   return {};
 }
@@ -236,8 +240,10 @@ ProjectHomePage::ProjectHomePage(ProjectHomeActions actions, QWidget* parent)
 void ProjectHomePage::SetModel(const ProjectHomeModel& model) {
   const QString key = Fingerprint(model);
   if (key == m_Shown) return;
+  if (model.folder != m_Model.folder) m_AllProblems = m_AllTurnovers = false;  // another project
   m_Shown = key;
-  Rebuild(model);
+  m_Model = model;
+  Rebuild(m_Model);
 }
 
 void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
@@ -308,7 +314,7 @@ void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
   page->addSpacing(8);
 
   auto* drawingsHeader = new QHBoxLayout;
-  drawingsHeader->setSpacing(14);
+  drawingsHeader->setSpacing(12);
   drawingsHeader->addWidget(Heading("Drawings", m_Content));
   drawingsHeader->addStretch(1);
   const QString addText = QString::fromUtf8("Add existing…"), addName = "Add an existing drawing";
@@ -330,7 +336,7 @@ void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
     auto* card = new QFrame(m_Content);
     card->setObjectName("projectHomePanel");
     auto* box = new QVBoxLayout(card);
-    box->setContentsMargins(16, 18, 16, 18);
+    box->setContentsMargins(16, 16, 16, 16);
     box->setSpacing(4);
     auto* lead = Heading("This project has no drawings yet", card);
     auto* note = new QLabel("Start a new one, or bring in a drawing you already have. "
@@ -355,7 +361,7 @@ void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
       if (!drawing.path.isEmpty()) {
         card->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(card, &QWidget::customContextMenuRequested, this, [this, card, drawing](const QPoint& at) {
-          QMenu menu(card);
+          QMenu menu(this);  // not the card: a refresh while the menu is open replaces the cards
           auto* open = menu.addAction("Open");
           auto* show = menu.addAction("Show in folder");
           const auto* picked = menu.exec(card->mapToGlobal(at));
@@ -376,7 +382,15 @@ void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
     row->addWidget(Dot("good", attention));
     row->addWidget(new LineLabel("Everything is saved and in the project", "projectHomeText", attention), 1);
   }
-  for (size_t i = 0; i < model.problems.size() && i < kMaxRows; ++i) {
+  const auto addShowAll = [&](Panel* panel, size_t count, bool* all) {
+    if (*all || count <= kMaxRows) return;
+    auto* row = panel->AddRow();
+    row->addStretch(1);
+    auto* show = LinkButton(QString("Show all %1").arg(count), "Show all", panel);
+    run(show, [this, all] { *all = true; Rebuild(m_Model); });
+    row->addWidget(show);
+  };
+  for (size_t i = 0; i < model.problems.size() && (m_AllProblems || i < kMaxRows); ++i) {
     const auto& problem = model.problems[i];
     auto* row = attention->AddRow();
     row->addWidget(Dot("warning", attention));
@@ -397,15 +411,14 @@ void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
       row->addWidget(fix);
     }
   }
-  if (model.problems.size() > kMaxRows)
-    attention->AddNote(QString("and %1 more").arg(model.problems.size() - kMaxRows));
+  addShowAll(attention, model.problems.size(), &m_AllProblems);
   panels->Add(attention);
 
   auto* turnovers = new Panel("Turnovers", panels);
   if (model.turnovers.empty())
     turnovers->AddNote("Nothing handed over yet. Each turnover you create is listed here, "
                        "with what has changed since.");
-  for (size_t i = 0; i < model.turnovers.size() && i < kMaxRows; ++i) {
+  for (size_t i = 0; i < model.turnovers.size() && (m_AllTurnovers || i < kMaxRows); ++i) {
     const auto& record = model.turnovers[i];
     auto* row = turnovers->AddRow();
     auto* who = new QVBoxLayout;
@@ -426,8 +439,7 @@ void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
                                                              : QString());
     row->addWidget(state);
   }
-  if (model.turnovers.size() > kMaxRows)
-    turnovers->AddNote(QString("and %1 earlier").arg(model.turnovers.size() - kMaxRows));
+  addShowAll(turnovers, model.turnovers.size(), &m_AllTurnovers);
   panels->Add(turnovers);
 
   auto* points = new Panel("Survey points", panels);
@@ -458,9 +470,19 @@ void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
   for (const auto& file : model.files) {
     auto* row = files->AddRow();
     row->addWidget(new LineLabel(file.label, "projectHomeText", files), 1);
-    auto* count = new QLabel(QLocale().toString(file.count), files);
-    count->setObjectName("projectHomeDetail");
-    row->addWidget(count);
+    auto* list = LinkButton(QLocale().toString(file.paths.size()) + QString::fromUtf8(" ▾"), "List " + file.label, files);
+    connect(list, &QPushButton::clicked, this, [this, list, paths = file.paths] {
+      QMenu menu(this);
+      menu.setToolTipsVisible(true);
+      for (const QString& path : paths) {
+        QString name = path.section('/', -1);
+        auto* action = menu.addAction(name.replace('&', "&&"));
+        action->setData(path);
+        action->setToolTip(path);
+      }
+      if (const auto* picked = menu.exec(list->mapToGlobal(QPoint(0, list->height())))) m_Actions.openFile(picked->data().toString());
+    });
+    row->addWidget(list);
   }
   panels->Add(files);
   page->addWidget(panels);

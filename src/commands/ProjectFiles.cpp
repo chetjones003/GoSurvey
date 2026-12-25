@@ -233,7 +233,7 @@ bool RefreshProjectFiles(AppCommandState& st, std::vector<std::string>& log) {
   const std::uint32_t uid = ActiveOrHomeProjectUid(st);
   const Session* s = FindSession(st, uid);
   if (s == nullptr) {
-    log.push_back("Refresh - this drawing is not in a project.");
+    log.push_back("Refresh - open a project first.");
     return false;
   }
   if (s->readOnly) {
@@ -259,7 +259,7 @@ bool AddPdfToProject(AppCommandState& st, const std::string& path, std::vector<s
   const std::uint32_t uid = ActiveOrHomeProjectUid(st);
   const Session* s = FindSession(st, uid);
   if (s == nullptr || path.empty()) {
-    log.push_back("Add PDF - open a project drawing first.");
+    log.push_back("Add PDF - open a project first.");
     return false;
   }
   if (s->readOnly) {
@@ -497,6 +497,10 @@ bool RestoreMissingProjectFile(AppCommandState& st, std::uint32_t projectUid, co
   if (!moved.second.empty()) {
     if (!gsproj::Save(s->project, &err)) {
       s->project.items = before;
+      // The copy was made just now; left behind, it would block trying again.
+      std::error_code ec;
+      fs::remove(fs::u8path(moved.second), ec);
+      fs::remove(fs::u8path(moved.second + ".gscloud"), ec);
       log.push_back("Project Health - the project file could not be saved: " + err);
       return false;
     }
@@ -545,7 +549,7 @@ bool CreateProjectTurnover(AppCommandState& st, std::uint32_t projectUid, const 
 }
 
 bool CreateSurfaceDataShortcut(AppCommandState& st, size_t surfaceIndex, std::vector<std::string>& log) {
-  const std::uint32_t uid = ActiveOrHomeProjectUid(st);
+  const std::uint32_t uid = st.activeDrawingIdx > 0 ? ActiveOrHomeProjectUid(st) : 0u;  // the source is a drawing's surface
   Session* session = FindSessionMut(st, uid);
   if (!session) { log.push_back("Data Shortcut — open a project drawing first."); return false; }
   if (session->readOnly) { log.push_back("Data Shortcut — this project is read-only; no shortcut was created."); return false; }
@@ -585,7 +589,7 @@ save_shortcut:
 bool CreateSurfaceReference(AppCommandState& st, const std::string& requestedSourceRel,
                             std::uint64_t sourceSurfaceId,
                             const std::string& referenceName, std::vector<std::string>& log) {
-  Session* session = FindSessionMut(st, ActiveOrHomeProjectUid(st));
+  Session* session = FindSessionMut(st, st.activeDrawingIdx > 0 ? ActiveOrHomeProjectUid(st) : 0u);
   if (!session) { log.push_back("Create Surface Reference — open a project drawing first."); return false; }
   if (session->readOnly) { log.push_back("Create Surface Reference — this project is read-only; no reference was created."); return false; }
   if (!sourceSurfaceId || !gsproj::IsSafeRelativePath(requestedSourceRel) || referenceName.empty() ||

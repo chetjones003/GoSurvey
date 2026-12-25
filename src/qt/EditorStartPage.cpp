@@ -408,10 +408,10 @@ QWidget* MakeDrawingPreview(const QImage& picture, QWidget* parent) {
   }), parent);
 }
 
-QImage EditorWindow::DrawingThumbnail(const QString& drawingPath) const {
+QImage EditorWindow::DrawingThumbnail(const QString& drawingPath, const std::vector<recent::Entry>& recents) const {
   std::error_code ec;
   const std::filesystem::path file(drawingPath.toStdWString());
-  for (const auto& entry : recent::Load(m_StartDataDirectory / "gosurvey-recent.json")) {
+  for (const auto& entry : recents) {
     if (!std::filesystem::equivalent(std::filesystem::u8path(entry.path), file, ec) || ec) continue;
     QImage image = LoadThumbnail(m_StartDataDirectory, entry);
     return HasVisibleDrawingPreview(image) ? image : QImage();

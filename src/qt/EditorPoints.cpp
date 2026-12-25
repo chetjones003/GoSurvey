@@ -49,7 +49,7 @@ double PointGridNow() {
 bool PointsReadOnly(const AppCommandState& state) {
   const int index = state.activeDrawingIdx;
   if (index >= static_cast<int>(state.drawingTabs.size()) || (index <= 0 && state.projectHomeUid == 0)) return true;
-  const auto uid = index <= 0 ? state.projectHomeUid : state.drawingTabs[index].projectUid;
+  const auto uid = ActiveOrHomeProjectUid(state);
   return std::any_of(state.openProjects.begin(), state.openProjects.end(),
       [uid](const auto& session) { return session.uid == uid && session.readOnly; });
 }
@@ -114,7 +114,7 @@ void EditorWindow::ShowPoints(bool database) {
     for (int row = 0; row < table->rowCount(); ++row) {
       bool match = filter->text().isEmpty();
       for (int column = 0; column < table->columnCount(); ++column)
-        match |= table->item(row, column)->text().contains(filter->text(), Qt::CaseInsensitive);
+        if (!table->isColumnHidden(column)) match |= table->item(row, column)->text().contains(filter->text(), Qt::CaseInsensitive);
       table->setRowHidden(row, !match);
     }
   };

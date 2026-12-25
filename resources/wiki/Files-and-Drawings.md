@@ -34,6 +34,29 @@ Tabs can be hidden with **Settings → Display → Display File Tabs**.
 
 ---
 
+## Projects
+
+A project keeps a job's drawings, survey points, PDFs and scans in one folder, with one coordinate system.
+Opening a project shows its **Home** page. No drawing is created, and the project stays open until you close
+its Home tab.
+
+| On the Home page | What it does |
+|---|---|
+| **Drawings** | Click a card to open the drawing. **New drawing** and **Add existing…** add one to the project. Right-click a card for **Show in folder** |
+| **Needs attention** | Lists what could cause trouble later, with its fix: **Save** unsaved changes, **Find…** or **Remove** a missing file, **Copy in** files outside the project folder, **Add…** files found in the folder |
+| **Turnovers** | Every past turnover, compared with the files as they are now: **Still current**, or which files changed since |
+| **Survey points** | Opens the points every drawing shares, or imports more from a point file |
+| **Files** | The project's PDFs, point clouds and other files. Click a count to list them |
+| **Open folder**, **Settings…**, **Share…**, **Create turnover** | Open the project folder, [[Commands/projectsettings]], [[Commands/packproject]] and [[Commands/turnover]] |
+
+**Remove** only takes a missing file off the project's list; nothing on disk is deleted. **Find…** copies the
+file you choose to the place the project expects it.
+
+Closing the Home tab closes the project's drawings first and asks about unsaved changes. **Cancel** keeps the
+project open. While someone else has the project open, it opens read-only and its Home page says so.
+
+---
+
 ## New, Open, Save
 
 | Action | How | Behaviour |
@@ -78,7 +101,7 @@ disk for the next offer.
 
 The standalone **New Drawing** chooser offers **Blank Drawing** and `.gst` templates discovered in
 the bundled and personal template folders. Selecting a template loads its content into a fresh
-drawing tab; it does not modify the source template. If a drawing in an open project is active,
+drawing tab; it does not modify the source template. If a project's Home page or one of its drawings is active,
 creating a new drawing starts empty with that project's defaults and skips the standalone chooser.
 
 Use **File → Save as Template…** to save reusable setup from the current drawing. Templates keep

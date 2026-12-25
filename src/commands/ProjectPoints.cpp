@@ -382,9 +382,7 @@ EditDatabasePointResult EditDatabasePoint(AppCommandState& st, int pointNumber, 
   EditDatabasePointResult r;
   if (!ActiveProjectDb(st))
     return r;
-  const int i = st.activeDrawingIdx;
-  AppCommandState::ProjectSession* s =
-      SessionOf(st, i < 1 ? st.projectHomeUid : st.drawingTabs[static_cast<size_t>(i)].projectUid);
+  AppCommandState::ProjectSession* s = SessionOf(st, ActiveOrHomeProjectUid(st));
   if (s->readOnly) {
     r.status = EditDatabasePointStatus::ReadOnly;
     return r;

@@ -181,6 +181,11 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     else { HandleVpscaleCommand(value.toUtf8().toStdString(), m_State, m_Log); Refresh(); }
     return;
   }
+  if (m_State.activeDrawingIdx == 0) {
+    // With no drawing there is nothing to undo or paste into, and the fallback below would create one.
+    static const QStringList needDrawing{"UNDO", "U", "REDO", "PASTE", "PASTECLIP", "COPYCLIP", "CUT"};
+    if (needDrawing.contains(verb)) return;
+  }
   if (verb == "NEW") NewDrawing();
   else if (verb == "COPYCLIP") CopySelectionToClipboard(m_State, m_Log);
   else if (verb == "CUT") CutSelection();

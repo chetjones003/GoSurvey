@@ -24,7 +24,7 @@ struct ProjectHomeModel {
     int tab = 0;     ///< its open drawing tab, or 0
   };
   struct Problem {
-    enum class Kind { Unsaved, Linked, Missing, Untracked, Unavailable, Points };
+    enum class Kind { Unsaved, Linked, Missing, Untracked, Notice };  ///< Notice has no fix here
     Kind kind = Kind::Missing;
     QString text;
     QString tip;
@@ -37,11 +37,10 @@ struct ProjectHomeModel {
     QString detail;  ///< "12 Dec 2026 · 4 files"
     State state = State::Checking;
     QStringList differences;  ///< the files that changed or are gone
-    QString file;             ///< the record, absolute
   };
   struct FileCount {
     QString label;
-    int count = 0;
+    QStringList paths;  ///< absolute
   };
 
   QString name;
@@ -60,7 +59,7 @@ struct ProjectHomeModel {
 struct ProjectHomeActions {
   std::function<void()> settings, share, turnover, newDrawing, addDrawing, openPoints, importPoints, addPdf, openFolder;
   std::function<void(const ProjectHomeModel::Drawing&)> openDrawing;
-  std::function<void(const QString& path)> showInFolder;
+  std::function<void(const QString& path)> showInFolder, openFile;
   std::function<void(const ProjectHomeModel::Problem&)> fix;
   std::function<void(const ProjectHomeModel::Problem&)> forget;  ///< take a missing file off the list
 };
@@ -77,6 +76,9 @@ class ProjectHomePage final : public QWidget {
   QVBoxLayout* m_Body = nullptr;
   QWidget* m_Content = nullptr;
   QString m_Shown;  ///< fingerprint of the model on screen
+  ProjectHomeModel m_Model;
+  bool m_AllProblems = false;  ///< the long lists were opened with "Show all"
+  bool m_AllTurnovers = false;
 };
 
 /// A drawing's picture, cropped to its linework, for a card (EditorStartPage.cpp). Null shows a placeholder.

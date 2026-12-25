@@ -18,6 +18,7 @@ namespace update { struct UpdateState; }
 namespace telemetry { struct TelemetryTask; }
 namespace toolspace { struct SelectionSummary; }
 namespace autosave { struct RecoveryEntry; }
+namespace recent { struct Entry; }
 struct EditorAutosaveState;
 
 class EditorViewport;
@@ -261,7 +262,7 @@ private:
   void ActivateDocumentTab(int tab);
   void CloseDocumentTab(int tab);
   /// The saved picture of a recent drawing, or null (EditorStartPage.cpp).
-  [[nodiscard]] QImage DrawingThumbnail(const QString& drawingPath) const;
+  [[nodiscard]] QImage DrawingThumbnail(const QString& drawingPath, const std::vector<recent::Entry>& recents) const;
   void NewProject();
   void RefreshProjects();
   void ServiceUiRequests();

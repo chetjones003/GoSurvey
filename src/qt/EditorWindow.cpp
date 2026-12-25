@@ -756,6 +756,12 @@ void EditorWindow::showEvent(QShowEvent* event) {
 void EditorWindow::NewDrawing(std::uint32_t projectUid) {
   RefreshProjects();
   if (projectUid == 0) projectUid = ActiveOrHomeProjectUid(m_State);
+  if (m_State.activeDrawingIdx == 0 &&
+      std::any_of(m_State.openProjects.begin(), m_State.openProjects.end(),
+                  [&](const auto& session) { return session.uid == projectUid && session.readOnly; })) {
+    QMessageBox::information(this, "New drawing", "This project is open read-only, so no drawing can be added to it.");
+    return;
+  }
   if (projectUid == 0) {
     QString templatePath = QString::fromUtf8(m_State.defaultDrawingTemplatePathUtf8);
     if (templatePath.isEmpty()) {

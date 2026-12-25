@@ -42,7 +42,7 @@ QString StartPageStyle(bool dark) {
   QLabel#recentDrawingEmptyState, QLabel#recentProjectsEmptyState { color:@n13@; background:transparent; border:1px solid @n5/4@; border-radius:8px; padding:14px; font-size:12px; }
   QWidget#projectHomePage { background:@n2@; }
   QWidget#projectHomeBody, QScrollArea#projectHomeScroll { background:transparent; border:0; }
-  QLabel#projectHomeTitle { color:@n20@; font-size:17px; font-weight:600; background:transparent; }
+  QLabel#projectHomeTitle { color:@n20@; font-size:16px; font-weight:600; background:transparent; }
   QLabel#projectHomeHeading { color:@n20@; font-size:13px; font-weight:600; background:transparent; }
   QLabel#projectHomeText { color:@n19@; font-size:12px; background:transparent; }
   QLabel#projectHomeDetail, QLabel#projectHomeNote { color:@n13@; font-size:12px; background:transparent; }
@@ -50,7 +50,7 @@ QString StartPageStyle(bool dark) {
   QFrame#projectHomePanel { background:@n4/1@; border:1px solid @n6/4@; border-top-color:@n7/4@; border-radius:8px; }
   QWidget#projectHomeFirstRow { background:transparent; border:0; }
   QWidget#projectHomeRow { background:transparent; border:0; border-top:1px solid @n6/3@; }
-  QPushButton#projectHomeLink { color:@link@; background:transparent; border:1px solid transparent; border-radius:4px; padding:1px 5px; min-width:0; min-height:0; font-size:12px; font-weight:600; }
+  QPushButton#projectHomeLink { color:@link@; background:transparent; border:1px solid transparent; border-radius:5px; padding:1px 5px; min-width:0; min-height:0; font-size:12px; font-weight:600; }
   QPushButton#projectHomeLink:hover { color:@linkHover@; background:@n6/3@; }
   QPushButton#projectHomeLink:focus { border-color:@strong@; }
   QPushButton#projectHomeLink:disabled { color:@n9/10@; background:transparent; }

@@ -235,18 +235,6 @@ void ExtractCenterlineSession::onViewportPick(AppCommandState& st, const StepPic
 void ExtractCenterlineSession::onCancel(AppCommandState&, std::vector<std::string>&) {}
 
 // ---------------------------------------------------------------------------
-// Helper for active drawing's project UID
-// ---------------------------------------------------------------------------
-
-namespace {
-
-uint32_t ActiveDrawingProjectUid(const AppCommandState& st) {
-  return ActiveOrHomeProjectUid(st);
-}
-
-} // namespace
-
-// ---------------------------------------------------------------------------
 // Module registration
 // ---------------------------------------------------------------------------
 
@@ -584,9 +572,9 @@ void RegisterMiscCommands(CommandRegistry& reg) {
            "Project Settings: the project's coordinate system, units and defaults (REQ-375)",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             const uint32_t uid = ActiveDrawingProjectUid(st);
+             const uint32_t uid = ActiveOrHomeProjectUid(st);
              if (uid == 0) {
-               log.push_back("PROJECTSETTINGS — this drawing is not in a project.");
+               log.push_back("PROJECTSETTINGS — open a project first.");
              } else {
                st.projectSettingsUid = uid;
                log.push_back("PROJECTSETTINGS — Project Settings opened.");
@@ -596,9 +584,9 @@ void RegisterMiscCommands(CommandRegistry& reg) {
            "Project Health: linked, missing and unsaved files before you pack or hand over (REQ-379)",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             const uint32_t uid = ActiveDrawingProjectUid(st);
+             const uint32_t uid = ActiveOrHomeProjectUid(st);
              if (uid == 0) {
-               log.push_back("PROJECTHEALTH — this drawing is not in a project.");
+               log.push_back("PROJECTHEALTH — open a project first.");
              } else {
                st.projectHealthUid = uid;
                log.push_back("PROJECTHEALTH — Project Health opened.");
@@ -608,9 +596,9 @@ void RegisterMiscCommands(CommandRegistry& reg) {
            "Pack Project: write the whole project as one .gspack file to send (REQ-380)",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             const uint32_t uid = ActiveDrawingProjectUid(st);
+             const uint32_t uid = ActiveOrHomeProjectUid(st);
              if (uid == 0) {
-               log.push_back("PACKPROJECT — this drawing is not in a project.");
+               log.push_back("PACKPROJECT — open a project first.");
              } else {
                st.projectPackPrompt = {};
                st.projectPackPrompt.projectUid = uid;
@@ -621,9 +609,9 @@ void RegisterMiscCommands(CommandRegistry& reg) {
            "Create Turnover: record which project files were handed to whom, and when (REQ-381)",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             const uint32_t uid = ActiveDrawingProjectUid(st);
+             const uint32_t uid = ActiveOrHomeProjectUid(st);
              if (uid == 0) {
-               log.push_back("TURNOVER — this drawing is not in a project.");
+               log.push_back("TURNOVER — open a project first.");
              } else {
                st.projectTurnoverPrompt = {};
                st.projectTurnoverPrompt.projectUid = uid;
@@ -641,9 +629,9 @@ void RegisterMiscCommands(CommandRegistry& reg) {
            "Add Drawing to Project: bring an existing drawing and its points into this project (REQ-378)",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             const uint32_t uid = ActiveDrawingProjectUid(st);
+             const uint32_t uid = ActiveOrHomeProjectUid(st);
              if (uid == 0) {
-               log.push_back("ADDDRAWING — open a drawing of the project first.");
+               log.push_back("ADDDRAWING — open a project first.");
              } else {
                st.addDrawingToProjectUid = uid;
                log.push_back("ADDDRAWING — choose the drawing to add.");

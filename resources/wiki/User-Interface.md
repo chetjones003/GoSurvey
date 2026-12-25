@@ -14,7 +14,7 @@ one before entering drawing commands.
 ## Start page
 
 Choose **New drawing**, **Open drawing**, **New project**, or **Open project** to get
-to work. Recent drawings and recent projects open from cards. Use the search box to filter by
+to work. Recent drawings and recent projects open from cards; a project opens to its Home page. Use the search box to filter by
 name or path, or switch to the list view to scan drawing details. **Getting started**
 walks through a first drawing. **User guide** opens the documentation index.
 
@@ -111,8 +111,11 @@ or click the arrow at the right of the tabs. Only the tabs stay. Click a tab, or
 Above the viewport. Each tab is an independent document — geometry, layers, survey points, paper
 layouts, plot scale, and undo history are all per-tab. Switching tabs switches all of it.
 
-The active tab is raised, with an amber line under it. **Start** cannot be closed; each drawing has its own close
-button, and **+** opens a new drawing. Long names are shortened to keep the close button visible;
+An open project has a tab too, with a folder icon, which shows its Home page. The tabs stay visible on
+**Start** and on a project's Home page while anything is open. See [[Files and Drawings]].
+
+The active tab is raised, with an amber line under it. **Start** cannot be closed; each project and drawing has its
+own close button, and **+** opens a new drawing, in the project when its Home page is showing. Long names are shortened to keep the close button visible;
 scroll buttons appear when the open drawings do not fit.
 
 Tabs can be hidden with **Settings → Display → Display File Tabs**.

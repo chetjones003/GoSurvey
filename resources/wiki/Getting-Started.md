@@ -92,9 +92,9 @@ A new tab appears named `Drawing 1` (then `Drawing 2`, `Drawing 3`, and so on). 
 document**: its own geometry, layers, survey points, paper layouts, plot scale, and undo history.
 Switching tabs switches all of it.
 
-When no project drawing is active, **File → New** creates a drawing from the default `.gst` template
+When no project is active, **File → New** creates a drawing from the default `.gst` template
 configured in **Options → Files**. Choose **Use GoSurvey default** there to use the bundled template.
-The source template is not changed. When a drawing in an open project is active, a new drawing
+The source template is not changed. When a project's Home page or one of its drawings is active, a new drawing
 starts empty with that project's defaults instead.
 
 The startup workspace template is a separate setting; it does not control New Drawing.
