@@ -51,7 +51,8 @@ Choose **New project** on the Start page to create one. Only the name is require
 
 Files are copied, and the points in a point file are added to the project's shared points; the originals are only read.
 A point file shows its first point, so you can check that the northing and easting are the right way round and change
-the column order if not. A point number that is already used gets a new number, so both points are kept. A drawing in
+the column order if not. A point number already used for a different point gets a new number, so both are kept; an exact repeat of a
+point is left out. A drawing in
 another coordinate system or unit is converted as it is copied. If a file cannot come in, untick it or fix it.
 
 If anything fails while the project is being created, nothing is left behind and the form keeps what you typed.

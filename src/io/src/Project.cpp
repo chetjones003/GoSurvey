@@ -47,7 +47,7 @@ bool NameIsLegal(const std::string& name) {
 }
 
 bool IsGsproj(const fs::path& p) {
-  std::string e = p.extension().string();
+  std::string e = p.extension().u8string();  // string() throws on a character the system code page lacks
   std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return e == kExtension;
 }
@@ -143,8 +143,12 @@ std::string CreateProblem(const fs::path& parentDir, const std::string& name) {
     return "The project name is empty or contains characters a folder name cannot have.";
   std::error_code ec;
   const fs::path folder = parentDir / fs::u8path(name);
-  // The longest file every project has is the point database; Windows stops at 260 characters.
-  if (folder.native().size() + sizeof("/Points/survey-points.gspdb.tmp") > 259 || folder.native().size() + name.size() > 245)
+  const fs::path points = folder / "Points" / "survey-points.gspdb";
+  const fs::path pointsTemp = folder / "Points" / "survey-points.gspdb.tmp";
+  const fs::path projectTemp = folder / fs::u8path(name + kExtension + ".tmp");
+  const fs::path lock = folder / fs::u8path(name + kExtension + ".lock");
+  // Windows stops at 260 characters, the end mark included. native() counts them as Windows does.
+  if (std::max({pointsTemp.native().size(), projectTemp.native().size(), lock.native().size()}) > 259)
     return "The folder path is too long for Windows. Use a shorter name or another folder.";
   if (fs::exists(folder, ec)) {
     if (!fs::is_directory(folder, ec))
@@ -154,8 +158,10 @@ std::string CreateProblem(const fs::path& parentDir, const std::string& name) {
         return "A project with that name is already in this folder.";
     if (ec)
       return "That folder cannot be read: " + ec.message();
-    if (fs::exists(folder / "Points" / "survey-points.gspdb", ec))
+    if (fs::exists(points, ec))
       return "The folder with that name still holds another project's survey points. Use another name.";
+    if (fs::exists(pointsTemp, ec) || fs::exists(projectTemp, ec))
+      return "The folder with that name holds a project file that was never finished. Use another name.";
   }
   return {};
 }
@@ -206,6 +212,10 @@ static bool LoadUnchecked(const fs::path& gsprojFile, Project* out, std::string*
     if (!j.contains(key)) return std::string();
     return j[key].is_string() ? j[key].get<std::string>() : j[key].is_number() ? j[key].dump() : std::string();
   };
+  // A detail of any other type is left with the unknown fields, so saving gives it back as it was.
+  const auto isDetail = [&j](const std::string& key) {
+    return (key == "jobNumber" || key == "client" || key == "location") && (j[key].is_string() || j[key].is_number());
+  };
   p.details = {detail("jobNumber"), detail("client"), detail("location")};
   if (j.contains("layout") && j["layout"].is_object())
     for (auto it = j["layout"].begin(); it != j["layout"].end(); ++it) {
@@ -232,11 +242,11 @@ static bool LoadUnchecked(const fs::path& gsprojFile, Project* out, std::string*
         t.placementsJson = it["placements"].dump();
       p.items.push_back(std::move(t));
     }
-  static const char* const known[] = {"formatVersion", "id", "name", "layout", "settings", "items",
-                                      "jobNumber", "client", "location"};
+  static const char* const known[] = {"formatVersion", "id", "name", "layout", "settings", "items"};
   json extra = json::object();
   for (auto it = j.begin(); it != j.end(); ++it)
-    if (std::find_if(std::begin(known), std::end(known), [&](const char* key) { return it.key() == key; }) == std::end(known))
+    if (std::find_if(std::begin(known), std::end(known), [&](const char* key) { return it.key() == key; }) == std::end(known) &&
+        !isDetail(it.key()))
       extra[it.key()] = it.value();
   p.extraJson = extra.dump();
   p.file = gsprojFile;

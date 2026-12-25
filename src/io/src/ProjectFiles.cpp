@@ -116,7 +116,7 @@ const char* LayoutRole(Role r) {
 }
 
 Role RoleForFile(const fs::path& file) {
-  const std::string e = Lower(file.extension().string());
+  const std::string e = Lower(file.extension().u8string());
   if (e == ".e57" || e == ".pts" || e == ".ptx" || e == ".las" || e == ".laz" || e == ".gscloud")
     return Role::PointCloud;
   if (e == ".pdf")

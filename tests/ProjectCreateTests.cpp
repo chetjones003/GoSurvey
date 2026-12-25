@@ -248,6 +248,13 @@ TEST_CASE("[issue1931] a folder with another project's points is refused, and a 
   std::vector<std::string> log;
   CHECK_FALSE(CreateNewProject(request, &files, 0.0, nullptr, &file, &err, log));
   CHECK(ReadBytes(fs::u8path(old)) == "their points");
+  for (const char* left : {"Points/survey-points.gspdb.tmp", "Third.gsproj.tmp"}) {
+    request.name = "Third";
+    const std::string kept = WriteText(tmp.path / "Third" / left, "kept");
+    CHECK_FALSE(CreateNewProject(request, &files, 0.0, nullptr, &file, &err, log));
+    CHECK(ReadBytes(fs::u8path(kept)) == "kept");
+    fs::remove(fs::u8path(kept));
+  }
 
   const std::string scan = WriteText(tmp.path / "in" / "scan.e57", "scan");
   WriteText(tmp.path / "in" / "scan.e57.gscloud", "cache");
@@ -265,8 +272,28 @@ TEST_CASE("[issue1931] a name Windows cannot use is refused before anything is w
   for (const char* name : {"", "CON", "com1.job", "a:b", "ends.", "tab\there"}) CHECK_FALSE(gsproj::CreateProblem(tmp.path, name).empty());
   CHECK_FALSE(gsproj::CreateProblem(tmp.path, std::string(240, 'x')).empty());
   CHECK(gsproj::CreateProblem(tmp.path, "24-118 Miller Ranch").empty());
+  // Length is counted in characters, not in UTF-8 bytes: the longest name that fits is the same in any script.
+  const auto longest = [&](const std::string& letter) {
+    std::string name;
+    int n = 0;
+    while (gsproj::CreateProblem(tmp.path, name + letter).empty()) name += letter, ++n;
+    return n;
+  };
+  CHECK(longest("x") > 20);
+  CHECK(longest("\xC3\xA9") == longest("x"));
   WriteText(tmp.path / "Bad" / "Bad.gsproj", R"({"formatVersion":"one","id":"x","name":"y"})");
   gsproj::Project p;
   std::string err;
   CHECK_FALSE(gsproj::Load(tmp.path / "Bad" / "Bad.gsproj", &p, &err));  // wrong type: refused, not thrown
+
+  // A detail this version cannot show is still there after a save.
+  const fs::path odd = tmp.path / "Odd" / "Odd.gsproj";
+  WriteText(odd, R"({"formatVersion":1,"id":"x","name":"Odd","jobNumber":24118,"client":{"name":"Miller"},"location":true})");
+  REQUIRE(gsproj::Load(odd, &p, &err));
+  CHECK(p.details.jobNumber == "24118");
+  CHECK(p.details.client.empty());
+  REQUIRE(gsproj::Save(p, &err));
+  const std::string saved = ReadBytes(odd);
+  CHECK(saved.find("Miller") != std::string::npos);
+  CHECK(saved.find("\"location\": true") != std::string::npos);
 }
