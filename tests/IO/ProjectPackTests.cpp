@@ -483,13 +483,14 @@ TEST_CASE("issue1931 a linked point cloud that stays behind is left out, not mis
   fs::path marker;
   gspack::Manifest m;
   REQUIRE(gspack::ExtractPack(tmp.path / "one.gspack", tmp.path / "first", &marker, &m, &err));
-  CHECK(std::count(m.excluded.begin(), m.excluded.end(), "PointClouds/big scan.e57") == 1);
+  CHECK(std::count(m.excluded.begin(), m.excluded.end(), "Linked files left out/big scan.e57") == 1);
   gsproj::Project first;
   REQUIRE(gsproj::Load(marker, &first, &err));
   projfiles::Health h = projfiles::CheckHealth(first, {});
   CHECK(h.missing.empty());
   CHECK(h.linked.empty());
-  CHECK(h.omitted.size() == 2);
+  const std::vector<std::string> leftOut{"PointClouds/site.e57", link.path};  // each once
+  CHECK(h.omitted == leftOut);
 
   // Sent on from there, it is still known to have been left out.
   REQUIRE(PackTo(first, tmp.path / "two.gspack", false, &err));
@@ -498,7 +499,40 @@ TEST_CASE("issue1931 a linked point cloud that stays behind is left out, not mis
   REQUIRE(gsproj::Load(marker, &second, &err));
   h = projfiles::CheckHealth(second, {});
   CHECK(h.missing.empty());
-  CHECK(h.omitted.size() == 2);
+  CHECK(h.omitted == leftOut);
+
+  // Found and copied in, it goes along like any other and is no longer said to be left out.
+  WriteText(scan, "scan");
+  REQUIRE(projfiles::CopyLinksIn(&second).converted == 1);
+  REQUIRE(gsproj::Save(second, &err));
+  REQUIRE(PackTo(second, tmp.path / "three.gspack", false, &err));
+  gspack::PackInfo info;
+  REQUIRE(gspack::ReadPackInfo(tmp.path / "three.gspack", &info, &err));
+  CHECK(info.manifest.excluded == std::vector<std::string>{"PointClouds/site.e57"});
+}
+
+TEST_CASE("issue1931 a left-out link is told apart from a project file of the same name", "[req380][issue1931]") {
+  TempDir tmp("samename");
+  gsproj::Project p = MakeProject(tmp.path / "src");
+  const fs::path scan = tmp.path / "elsewhere" / "site.e57";
+  WriteText(scan, "another scan");
+  gsproj::TrackedItem link;
+  link.path = scan.u8string();
+  link.kind = gsproj::kKindLocalLink;
+  p.items.push_back(link);
+  std::string err;
+  REQUIRE(gsproj::Save(p, &err));
+  REQUIRE(PackTo(p, tmp.path / "Job.gspack", false, &err));  // the project's own site.e57 goes along
+  fs::remove(scan);
+
+  fs::path marker;
+  REQUIRE(gspack::ExtractPack(tmp.path / "Job.gspack", tmp.path / "opened", &marker, nullptr, &err));
+  CHECK(fs::exists(tmp.path / "opened" / "PointClouds" / "site.e57"));
+  gsproj::Project opened;
+  REQUIRE(gsproj::Load(marker, &opened, &err));
+  const projfiles::Health h = projfiles::CheckHealth(opened, {});
+  CHECK(h.missing.empty());
+  CHECK(h.omitted == std::vector<std::string>{link.path});
 }
 
 TEST_CASE("issue1931 a pack is only offered a folder it can be unpacked into", "[req380][issue1931]") {

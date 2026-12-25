@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <map>
 #include <set>
-#include <system_error>
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -64,6 +63,10 @@ bool EndsWith(const std::string& s, const std::string& suffix) {
   return s.size() >= suffix.size() && Lower(s.substr(s.size() - suffix.size())) == suffix;
 }
 
+/// Where a pack says a linked point cloud would be. No project has this folder, so a different file of the same name
+/// in the project does not make the link look delivered.
+const std::string kLeftOutLinks = "Linked files left out/";
+
 /// REQ-380 clause 1: never packed — the lock file (REQ-382) and temporary files.
 bool NeverPacked(const std::string& name) {
   return EndsWith(name, ".gsproj.lock") || EndsWith(name, ".tmp") || EndsWith(name, kExtension);
@@ -90,8 +93,8 @@ bool IsReservedDeviceName(std::string seg) {
 /// segment and no segment Windows would quietly rewrite (trailing dot or space).
 bool SafeEntryName(const std::string& name) {
   try {
-    (void)fs::u8path(name);
-  } catch (const std::system_error&) {
+    (void)json(name).dump();
+  } catch (const json::exception&) {
     return false;  // not UTF-8: no file can be made of it
   }
   if (!gsproj::IsSafeRelativePath(name) || name.find('\\') != std::string::npos)
@@ -234,19 +237,20 @@ bool WritePack(const gsproj::Project& p, const PackPlan& plan, const PackOptions
     else
       keep.push_back(&f);
   }
-  // Point clouds that are not in the folder are named too, so the receiver is told they were left out: a link
-  // that was not copied in, and one already left out of the pack this project came from.
+  // Point clouds that are not in the folder are named too, so the receiver is told they were left out: one already
+  // left out of the pack this project came from, and a link that was not copied in.
   const auto alsoLeftOut = [&](const std::string& rel) {
-    std::error_code ec;
-    if (!fs::exists(p.Folder() / fs::u8path(rel), ec) &&
-        std::find(m.excluded.begin(), m.excluded.end(), rel) == m.excluded.end())
+    if (std::find(m.excluded.begin(), m.excluded.end(), rel) == m.excluded.end())
       m.excluded.push_back(rel);
   };
-  for (const std::string& rel : projfiles::PackOmitted(p))
-    alsoLeftOut(rel);
+  for (const std::string& rel : projfiles::PackOmitted(p)) {
+    std::error_code ec;
+    if (rel.compare(0, kLeftOutLinks.size(), kLeftOutLinks) != 0 && !fs::exists(p.Folder() / fs::u8path(rel), ec))
+      alsoLeftOut(rel);
+  }
   for (const gsproj::TrackedItem& item : p.items)
     if (item.kind == gsproj::kKindLocalLink && IsPointCloudFile(p, item.path))
-      alsoLeftOut(gsproj::StandardLayout().at("pointClouds") + "/" + fs::u8path(item.path).filename().u8string());
+      alsoLeftOut(kLeftOutLinks + fs::u8path(item.path).filename().u8string());
 
   json mj;
   mj["formatVersion"] = m.formatVersion;

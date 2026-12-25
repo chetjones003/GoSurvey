@@ -1344,7 +1344,8 @@ ShareContents DescribeShare(const AppCommandState& state, const AppCommandState:
   const std::uintmax_t cloudBytes = plan.pointCloudBytes + linkedClouds;
   const std::uintmax_t others = plan.totalBytes - plan.pointCloudBytes - plan.turnoverBytes + linkedOthers;
   // Small scans go along; ones that would make the file too big to email wait to be asked for.
-  draft->clouds = draft->cloudsPicked.value_or(cloudBytes > 0 && others + cloudBytes < gspack::kEmailWarnBytes);
+  const std::uintmax_t pastBytes = draft->turnovers ? plan.turnoverBytes : 0;
+  draft->clouds = draft->cloudsPicked.value_or(cloudBytes > 0 && others + cloudBytes + pastBytes < gspack::kEmailWarnBytes);
 
   std::size_t drawings = 0, pdfs = 0, scans = 0, other = 0, sent = 0;
   const auto count = [&](const QString& name, bool cloud) {
@@ -1382,7 +1383,7 @@ ShareContents DescribeShare(const AppCommandState& state, const AppCommandState:
     const QString last = parts.takeLast();
     contents.summary = parts.isEmpty() ? last : parts.join(", ") + " and " + last;
   }
-  const std::uintmax_t total = others + (draft->clouds ? cloudBytes : 0) + (draft->turnovers ? plan.turnoverBytes : 0);
+  const std::uintmax_t total = others + (draft->clouds ? cloudBytes : 0) + pastBytes;
   contents.large = total >= gspack::kEmailWarnBytes;
   contents.size = FileSizeText(total) + ", and usually less once it is made." +
                   (contents.large ? " That may be too big to email; a file-sharing link works better." : "");
