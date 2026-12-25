@@ -21,6 +21,7 @@ add_executable(GoSurveyFastTests
   tests/Geometry/CurveIntersectTests.cpp
   tests/Geometry/MeshGeomTests.cpp
   tests/Geometry/RevisionCloudTests.cpp
+  tests/Survey/TransparentMathTests.cpp
   tests/CommandLineTests.cpp
   tests/MtextToolbarTests.cpp
   tests/RichTextLayoutTests.cpp)
@@ -40,6 +41,7 @@ if(GOSURVEY_BUILD_APP)
     tests/DraftingPrecisionTests.cpp
     tests/SnapKindTests.cpp
     tests/TestSoundGuard.cpp
+    tests/TransparentCommandTests.cpp
     tests/ZoomCommandTests.cpp
     tests/IO/PointTableTests.cpp
     tests/IO/DxfEntityEmitTests.cpp

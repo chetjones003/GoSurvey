@@ -687,6 +687,9 @@ void EditorWindow::ShowSettings() {
   connect(anglePrecision, &QSpinBox::valueChanged, anglePrecision,
           [anglePrecision, setPrecisionSuffix](int value) { setPrecisionSuffix(anglePrecision, value); });
   auto *clockwise = new QCheckBox("Angles run clockwise", dialog);
+  auto *alwaysDms = new QCheckBox("Always enter DMS (DD.MMSS: 45.3030 = 45\xC2\xB0" "30'30\")", dialog);
+  alwaysDms->setObjectName("settingsAlwaysEnterDms"); alwaysDms->setChecked(m_State.angleInputDdmmss);
+  displayForm->addRow("", alwaysDms); commits->push_back([this, alwaysDms] { m_State.angleInputDdmmss = alwaysDms->isChecked(); });
   clockwise->setObjectName("settingsAngleClockwise");
   clockwise->setChecked(m_State.angleDisplayClockwise);
   displayForm->addRow(new QLabel(QString(), dialog), clockwise);
@@ -1647,6 +1650,7 @@ void EditorWindow::ServiceUiRequests() {
     m_State.showDrawingSettingsWindow = false;
     m_State.drawingSettingsShowUnitsAndZone = false;
     ShowUnits();
+  } else if (m_State.showQuickCalcWindow) { m_State.showQuickCalcWindow = false; ToggleQuickCalc();
   } else if (m_State.showQuickSelectWindow) {
     m_State.showQuickSelectWindow = false;
     ShowQuickSelect();
@@ -2083,10 +2087,11 @@ void EditorWindow::ShowUnits() {
   scaleRowLayout->addWidget(scale, 1); scaleRowLayout->addWidget(customScale);
   auto* scaleInserted = new QCheckBox("Scale objects inserted from other drawings", unitsPage);
   scaleInserted->setChecked(staged.scaleInsertedObjects);
-  auto* setVariables = new QCheckBox("Set drawing variables to match", unitsPage);
-  setVariables->setChecked(staged.setDrawingVariables);
+  auto* setVariables = new QCheckBox("Set drawing variables to match", unitsPage); setVariables->setChecked(staged.setDrawingVariables);
+  auto* alwaysEnterDms = new QCheckBox("Always enter DMS (DD.MMSS: 45.3030 = 45\xC2\xB0" "30'30\")", unitsPage);
+  alwaysEnterDms->setObjectName("unitsAlwaysEnterDms"); alwaysEnterDms->setChecked(m_State.angleInputDdmmss);
   unitsForm->addRow("Drawing units (relabels geometry)", units);
-  unitsForm->addRow("Angular units", angular);
+  unitsForm->addRow("Angular units", angular); unitsForm->addRow("", alwaysEnterDms);
   unitsForm->addRow("Imperial to Metric conversion", foot);
   unitsForm->addRow("Plot scale", scaleRow);
   unitsForm->addRow(scaleInserted); unitsForm->addRow(setVariables);
@@ -2296,7 +2301,10 @@ void EditorWindow::ShowUnits() {
     }
     if (const auto error = ValidateObjectLayers(staged); !error.empty()) { QMessageBox::warning(dialog, "Object Layers", QString::fromUtf8(error.c_str())); return; }
     if (const auto error = ValidateDrawingTransform(staged); !error.empty()) { QMessageBox::warning(dialog, "Transformation", QString::fromUtf8(error.c_str())); return; }
-    if (ApplyDrawingSettings(m_State, stagedUnits, plotScale, staged, m_Log)) { Refresh(); if (closeAfter) dialog->accept(); }
+    if (ApplyDrawingSettings(m_State, stagedUnits, plotScale, staged, m_Log)) {
+      if (m_State.angleInputDdmmss != alwaysEnterDms->isChecked()) { m_State.angleInputDdmmss = alwaysEnterDms->isChecked(); (void)SaveUserStartupPrefs(m_State); }
+      Refresh(); if (closeAfter) dialog->accept();
+    }
     else Refresh();
   };
   connect(ok, &QPushButton::clicked, dialog, [applySettings] { applySettings(true); });

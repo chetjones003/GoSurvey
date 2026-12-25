@@ -52,6 +52,9 @@ public:
   /// Issue #1783: a one-shot point pick for a modeless window. The next left click in the view, snapped as a
   /// command's click would be, is handed over in drawing-local coordinates; Esc hands over nothing.
   std::function<void(std::optional<ray3d::Vec3>)> pointPick;
+  /// When true alongside pointPick, shows the select-objects pickbox cursor, highlights hovered objects,
+  /// and pauses active command rubber-banding without cancelling the underlying command.
+  bool pointPickSelectObject = false;
   /// The opposite corner a typed Length / Width gives RECT (storage space); drawn to in place of the cursor.
   std::optional<ray3d::Vec3> draftCorner;
   void SetOrientation(float azimuth, float elevation);
@@ -64,6 +67,7 @@ public:
   /// A press at 'point' on the ViewCube (face, arrow or home) sets the view it stands for.
   void ClickViewCube(QPointF point);
   void SetGrid(bool enabled) { m_Grid = enabled; update(); }
+  void SetTransparentLiveText(const QString& text);
   QColor ModelBackgroundColor() const;
   int SurveyPointAt(QPointF position) const;
   void InvalidateGeometry();
@@ -99,6 +103,7 @@ private:
   /// Empty when it has to be painted: held on a point, or too large for a system cursor.
   [[nodiscard]] std::optional<QCursor> NativeCrosshair();
   void DrawObjectTracking(QPainter& painter);
+  void PaintTransparentOverlay(QPainter& painter);
   void AppendGuideLines(const Camera& camera, std::vector<double>* out) const;
   /// The model's annotations and survey points, painted over the scene now in the widget's framebuffer. They are
   /// kept as a picture a little larger than the view, so moving the cursor or panning does not paint them again.
@@ -315,6 +320,7 @@ private:
   bool m_WheelBurstViewportLocked = false;
   std::uint64_t m_WheelBurstSerial = 0;
   bool m_NavDragRecordedHistory = false;
+  QString m_TransparentLiveText;
   void RecordViewHistoryForWheel();
   void RecordViewHistoryForDrag();
 };

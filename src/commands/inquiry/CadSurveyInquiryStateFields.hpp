@@ -274,6 +274,10 @@
   int    angleDisplayPrecision = 1;   ///< decimals on the smallest unit (deg for DD; sec for DMS/Surveyor)
   bool   angleDisplayClockwise = true;
   double angleDisplayBaseDeg = 0.0;   ///< canonical CW-from-north degrees of the 0° direction (N=0,E=90,S=180,W=270)
+  /// When true, bare decimal angles like 45.3030 are entered as DD.MMSS (45°30′30″).
+  bool   angleInputDdmmss = false;
+  /// Modeless Surveyor QuickCalc window (Ctrl+8 / QUICKCALC).
+  bool   showQuickCalcWindow = false;
 
   // Display tab — Zoom. Wheel zoom factor per notch (AutoCAD ZOOMFACTOR analog). 1.10 = 10% per notch.
   // Clamped 1.01..3.0 at the call site; higher = faster zoom, lower = finer control.

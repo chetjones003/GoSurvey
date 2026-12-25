@@ -246,6 +246,12 @@ FloatingCommandBar::FloatingCommandBar(QWidget* viewport) : QFrame(viewport) {
   // Idle it is a prompt sign; while a command runs it is that command's icon and name, as on the cursor.
   m_Icon = new QLabel(m_Card); m_Icon->setObjectName("commandIcon"); m_Icon->setFixedSize(20, 24); m_Icon->setAlignment(Qt::AlignCenter); row->addWidget(m_Icon);
   m_Badge = new QLabel(m_Card); m_Badge->setObjectName("commandBadge"); m_Badge->hide(); row->addWidget(m_Badge);
+  m_TransparentSep = new QLabel(QString(QChar(0x203a)), m_Card);
+  m_TransparentSep->setObjectName("commandTransparentSep"); m_TransparentSep->hide(); row->addWidget(m_TransparentSep);
+  m_TransparentBadge = new QLabel(m_Card);
+  m_TransparentBadge->setObjectName("commandTransparentBadge");
+  m_TransparentBadge->setToolTip("Active transparent command. Press Esc to return to parent command.");
+  m_TransparentBadge->hide(); row->addWidget(m_TransparentBadge);
   m_Input = new QLineEdit(m_Card); m_Input->setObjectName("commandInput"); m_Input->setPlaceholderText("Type a command"); row->addWidget(m_Input, 1);
   m_Input->installEventFilter(this);
   auto* history = new QToolButton(m_Card); history->setObjectName("commandHistoryToggle"); history->setIconSize(QSize(16, 16)); history->setFixedSize(24, 24); history->setAutoRaise(true); history->setToolTip("Command log (F2)");
@@ -434,7 +440,7 @@ void FloatingCommandBar::DropOpeningRequest() {
 }
 
 void FloatingCommandBar::SetPrompt(const Prompt& prompt) {
-  QStringList parts{prompt.command, prompt.icon, prompt.instruction, prompt.notes};
+  QStringList parts{prompt.command, prompt.icon, prompt.instruction, prompt.notes, prompt.transparentBadge};
   for (const PromptChip& chip : prompt.options) parts << chip.html << chip.shortcut;
   const QString key = parts.join(QChar(0x1f));
   if (key == m_PromptKey) return;
@@ -442,6 +448,10 @@ void FloatingCommandBar::SetPrompt(const Prompt& prompt) {
   if (!prompt.command.isEmpty() && prompt.command != m_Badge->text()) DropOpeningRequest();
   m_Badge->setText(prompt.command);
   m_Badge->setVisible(!prompt.command.isEmpty());
+  const bool hasTrans = !prompt.transparentBadge.isEmpty();
+  m_TransparentSep->setVisible(hasTrans && !prompt.command.isEmpty());
+  m_TransparentBadge->setText(prompt.transparentBadge);
+  m_TransparentBadge->setVisible(hasTrans);
   m_IconName = prompt.icon;
   RefreshCommandIcon();
   m_PromptLayout->Clear();

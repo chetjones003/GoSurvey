@@ -347,7 +347,7 @@ void EditorWindow::RefreshDraftingInput(const std::optional<QString>& hint) {
   const QString readout = QString::fromUtf8(m_State.alignmentCursorReadout.c_str());
   const bool gripDrag = m_State.activeDrawingIdx > 0 && m_State.entityGripMoveActive;
   const bool showReadout = !readout.isEmpty() && ((active && !bearingPickAwaitingCommand && prompt.pointEntry) || gripDrag);
-  const bool showCommandInput = active && !bearingPickAwaitingCommand;
+  const bool showCommandInput = active && !bearingPickAwaitingCommand && !m_State.transparentSession;
   m_DynamicInputForCommand = showCommandInput;
   m_DynamicInput->setVisible(showCommandInput || showReadout);
   m_DynamicAlignment->setVisible(showReadout);
@@ -484,9 +484,10 @@ void EditorWindow::RefreshCommandBarPrompt(const QString& hint) {
     if (m_Command->placeholderText() != text) m_Command->setPlaceholderText(text);
   };
   const QString icon = running.isEmpty() ? QString() : CommandIconName(running);
+  const QString transparentBadge = QString::fromStdString(stepengine::ActiveTransparentBadge(m_State));
   if (hint.trimmed().isEmpty()) {
-    m_CommandBar->SetPrompt({running, icon, {}, {}, {}});
-    setPlaceholder(running.isEmpty() ? QString("Type a command") : pointEntry ? QString("Pick or type a point")
+    m_CommandBar->SetPrompt({running, icon, {}, {}, {}, transparentBadge});
+    setPlaceholder(running.isEmpty() ? QString("Type a command") : pointEntry ? QString("Pick or type a point (or ' for transparent)")
                                                                               : QString("Type a value"));
     return;
   }
@@ -495,8 +496,9 @@ void EditorWindow::RefreshCommandBarPrompt(const QString& hint) {
   DynamicPromptView view = ReadDynamicPrompt(hint, running, QtAccentFor(dark).strong, pointEntry);
   using stepengine::StepKind;
   const StepKind kind = m_State.activeSession ? m_State.activeSession->currentStep(m_State).kind : StepKind::Custom;
-  QString wanted = pointEntry ? "Pick or type a point"
-      : kind == StepKind::Distance ? "Type a distance"
+  QString wanted = !transparentBadge.isEmpty() ? QString("Enter value — Esc returns to %1").arg(running)
+      : pointEntry ? "Pick or type a point (or ' for transparent)"
+      : kind == StepKind::Distance ? "Type a distance (or 'ML / 'MR)"
       : kind == StepKind::Angle ? "Type an angle"
       : kind == StepKind::Text ? "Type the text"
       : kind == StepKind::KeywordOptions ? "Type an option"
@@ -511,7 +513,7 @@ void EditorWindow::RefreshCommandBarPrompt(const QString& hint) {
     html += QString("&nbsp;<span style=\"color:%1;\">&lt;%2&gt;</span>").arg(MutedTextColor(dark), view.defaultValue.toHtmlEscaped());
   const QString notes = view.notes.isEmpty() ? QString()
       : QString("<span style=\"color:%1;\">%2</span>").arg(MutedTextColor(dark), view.notes.join(OptionSeparator(dark)));
-  m_CommandBar->SetPrompt({view.command, icon, html, view.options, notes});
+  m_CommandBar->SetPrompt({running.isEmpty() ? view.command : running, icon, html, view.options, notes, transparentBadge});
 }
 
 bool EditorWindow::SubmitDraftingInput(bool click) {
@@ -548,7 +550,7 @@ void EditorWindow::CancelDraftingInput() {
     }
   }
   ClearPendingOneShotObjectSnap(m_State);
-  ResetDraftingInput(); m_Command->clear(); m_Viewport->InvalidateGeometry(); Refresh();
+  ResetDraftingInput(); m_Command->clear(); m_Viewport->SetTransparentLiveText({}); m_Viewport->InvalidateGeometry(); Refresh();
 }
 
 bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
@@ -592,6 +594,11 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
     if (focus->isWindow()) break;
   }
   const bool ctrl = key->modifiers().testFlag(Qt::ControlModifier);
+  if (ctrl && key->key() == Qt::Key_8) {
+    if (event->type() == QEvent::ShortcutOverride) { key->accept(); return false; }
+    if (event->type() == QEvent::KeyPress && !key->isAutoRepeat()) ToggleQuickCalc();
+    return true;
+  }
   if (event->type() == QEvent::KeyPress && ctrl && key->key() == Qt::Key_Z &&
       widget == m_Command && m_Command->text().isEmpty()) {
     DoUndo(m_State, m_Log);
@@ -620,7 +627,7 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
       Submit(line, true);
       return true;
     }
-    if (widget == m_Command && DynamicInputAcceptsInput()) return SubmitDraftingInput();
+    if (widget == m_Command && DynamicInputAcceptsInput() && !m_Command->text().trimmed().startsWith('\'')) return SubmitDraftingInput();
     if (m_CommandSuggestions && m_CommandSuggestions->isVisible() &&
         m_CommandSuggestionModel && m_CommandSuggestionModel->rowCount() > 0) {
       QModelIndex selected = m_CommandSuggestions->currentIndex();
@@ -649,6 +656,7 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
         command = selected.data(Qt::DisplayRole).toString();
       m_CommandSuggestions->hide();
       m_Command->clear();
+      if (m_Viewport) m_Viewport->SetTransparentLiveText({});
       Submit(command);
       m_Command->setFocus(Qt::OtherFocusReason);
       return true;
@@ -656,6 +664,7 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
     if (widget != m_Command) return false;
     const QString line = m_Command->text();
     m_Command->clear();
+    if (m_Viewport) m_Viewport->SetTransparentLiveText({});
     Submit(line);
     return true;  // Keep this Enter from bubbling to the window's blank-Enter handler.
   }
@@ -746,6 +755,14 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
       return SubmitDraftingInput();
     const bool spaceAsEnter = widget != m_Viewport && key->key() == Qt::Key_Space;
     if (key->key() == Qt::Key_Tab || (!spaceAsEnter && !key->text().isEmpty() && key->text()[0].isPrint())) {
+      // Typing `'` at any eligible prompt opens the Transparent Command quick-picker in the command bar.
+      if (key->text() == QStringLiteral("'") && stepengine::ParentAcceptsAnyTransparent(m_State)) {
+        if (widget == m_Command) return false;  // let m_Command receive `'` directly without re-entering this filter
+        m_Command->setFocus(Qt::OtherFocusReason);
+        m_Command->setText(QStringLiteral("'"));
+        Q_EMIT m_Command->textEdited(QStringLiteral("'"));
+        return true;
+      }
       auto* edit = m_DynamicFields[0]; edit->setFocus(); edit->selectAll();
       if (key->key() != Qt::Key_Tab) QApplication::sendEvent(edit, key);
       return true;

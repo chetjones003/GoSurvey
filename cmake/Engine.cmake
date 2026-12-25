@@ -111,6 +111,8 @@ gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
     src/survey/src/PointGroupRule.cpp
     src/survey/src/SurveyPoints.cpp
     src/survey/src/SurveyPointStyleEdit.cpp
+    src/survey/src/TransparentMath.cpp
+    src/survey/src/SurveyCalc.cpp
   PRIVATE_INCLUDES src src/alignment src/util
   DEPS GoSurvey::Document GoSurvey::Geometry GoSurvey::Math GoSurvey::Core
   PRIVATE_DEPS CsMap::csmap)
@@ -280,6 +282,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/CadPickingHelpers.cpp
   src/commands/engine/CommandRegistry.cpp
   src/commands/engine/StepEngine.cpp
+  src/commands/engine/TransparentCommand.cpp
   src/commands/modify/CadModifyPilotModule.cpp
   src/commands/modify/CadModifyRestModule.cpp
   src/commands/modify/CadSelectionTransform.cpp
@@ -471,6 +474,7 @@ target_link_libraries(gosurvey_domain PUBLIC
 gosurvey_target_warnings(gosurvey_domain)
 set_source_files_properties(
   src/platform/StbImage.cpp
+  src/commands/engine/TransparentCommand.cpp
   src/commands/CadCommands_Geo.cpp src/commands/ProjectFiles.cpp
   src/commands/alignment/CadAlignmentEditCommands.cpp
   src/commands/alignment/CadAlignmentLayoutCommands.cpp

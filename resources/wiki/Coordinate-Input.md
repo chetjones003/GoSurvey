@@ -83,7 +83,9 @@ bearings — is a separate setting in `UNITS`, and changing it does not change w
 | Form | Meaning |
 |---|---|
 | `132.5` | Decimal degrees |
-| `132d30m00s` | Degrees, minutes, seconds |
+| `132d30m00s` / `45d30'30"` | Degrees, minutes, seconds |
+| `45-30-30` / `45-30` | Dash-separated degrees, minutes, seconds |
+| `45.3030` | `DD.MMSS` dot notation when **Always enter DMS** is enabled in `UNITS` / Settings |
 | `132d30m` | Degrees and minutes; seconds default to 0 |
 | `132d` | Degrees only |
 | `-45` | Negative, i.e. counter-clockwise |
@@ -208,6 +210,37 @@ The status bar shows `X … Y … Z …` for the crosshair, plus the current wor
 
 `ID` reports the coordinates of a picked point into the command log. `INVERSE` reports ΔE, ΔN,
 distance, and bearing between two picks. See [[Inquiry Commands]].
+
+---
+
+## Transparent commands (`'BD`, `'AD`, `'SO`, `'PN`, …)
+
+While any command (`LINE`, `PLINE`, `FEATURELINE`, `MOVE`, `COPY`, `CIRCLE`, `PIPERUN`, etc.) asks
+for a **point** or **distance**, type a leading apostrophe `'` to open the **Transparent Command
+Quick-Picker** or invoke a surveyor command directly without cancelling the active command.
+
+- Press **`Esc` once** to exit only the transparent command and return to the parent command.
+- Press **`Esc` twice** to cancel the parent command.
+
+| Command | Name | Examples / Notes |
+|---|---|---|
+| `'BD` | Bearing & Distance | Quadrant `1`–`4` then bearing & distance, or one-shot `N67.0015E 179.25`. Options: `R` (Reverse +180°), `G` (Grid/Ground CSF), `D` (DD.MMSS / Decimal), `C` (Close to POB). |
+| `'AD` | Angle & Distance | Turned horizontal angle Right (`R`) or Left (`L`) from a backsight, advancing along the traverse. |
+| `'SS` | Side Shot | Fixed occupied point + backsight for rapid radial angle & distance shots. |
+| `'ZD` | Azimuth & Distance | Azimuth clockwise from North + horizontal distance. |
+| `'DD` | Deflection & Distance | Deflection Right (`+`) or Left (`-`) from the incoming segment tangent. |
+| `'NE` | Northing / Easting | Survey order `N, E [, Z]`. |
+| `'GN` | Grid Northing / Easting | Projected CRS Grid `N, E [, Z]` converted via the active drawing transform. |
+| `'LL` | Latitude / Longitude | Geographic `Lat, Lon` (decimal or DMS) via the drawing's CRS. |
+| `'SE` | Surface Elevation | Pick/type XY and sample Z live from a built TIN surface (+ optional `O` vertical offset). |
+| `'GR` | Grade / Slope | Set next point Z by `%` grade (`2.5%`) or `H:V` slope (`-3:1`) from the previous vertex. |
+| `'PN` | Point Number | Single (`104`), comma list (`104,108,112`), range (`101-106`), or code-filtered range (`101-150 EP`). |
+| `'PA` | Point Name | Find COGO point by description / code prefix. |
+| `'PO` | Point Object | Click any COGO point to feed its exact 3D N, E, Z. |
+| `'SO` | Station & Offset | Pick an alignment once, then enter `12+50 -25` (`-` LT / `+` RT). Option `S` samples surface Z. |
+| `'BI` / `'DI` / `'BDX` | COGO Intersections | Inline Bearing–Bearing, Distance–Distance, and Bearing–Distance intersections (`F` flips between 2 solutions). |
+| `'CAL` | Inline Calculator | Evaluate math, trig (degrees), 3D vectors, and 3-letter OSNAP picks inline (e.g. `end + cen + int + [0, 1, 0]` or `dist(end, end)/2`). Press **`Ctrl+8`** (or `QUICKCALC` / `QC`) for the Surveyor GUI Calculator. |
+| `'ML` / `'MR` | Match Length / Radius | Click an existing line/segment (`'ML`) or arc/circle (`'MR`) to inject its length or radius into a distance prompt. |
 
 ---
 

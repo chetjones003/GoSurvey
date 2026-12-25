@@ -1001,7 +1001,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
                                    &pdfForRender);
       pdfAttachments = &pdfForRender;
     }
-    if (thumbnail) rubber.clear();
+    if (thumbnail || (pointPick && pointPickSelectObject)) rubber.clear();
     std::vector<double> guides;
     if (!thumbnail) AppendGuideLines(camera, &guides);
     tuning.guideLines = &guides;
@@ -1649,6 +1649,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
   if (!paperSpace) PaintViewCube(painter, cube, m_PointerInside ? viewcube::HitTest(cube, m_Last.x(), m_Last.y()) : viewcube::Hit{});
   // PAN and ORBIT show their own native cursor (RefreshCommandCursor); painting the crosshair too would
   // draw two cursors.
+  if (!paperSpace) PaintTransparentOverlay(painter);
   if (m_Ready && m_PointerInside && m_State.active != AppCommandState::Kind::Pan &&
       m_State.active != AppCommandState::Kind::Orbit &&
       !childAt(mapFromGlobal(QCursor::pos())) &&
@@ -1720,13 +1721,13 @@ QColor EditorViewport::ModelBackgroundColor() const {
 bool EditorViewport::IsDrag(double movedPx, double heldMs) { return ViewportPressWasDrag(movedPx, heldMs); }
 
 bool EditorViewport::CursorHeldOnPoint() const {
-  return (m_Snap.valid || m_Tracking.valid) && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State));
+  return (m_Snap.valid || m_Tracking.valid) && !(pointPick && pointPickSelectObject) && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State));
 }
 
 std::optional<QCursor> EditorViewport::NativeCrosshair() {
   constexpr double kMaxCursorPx = 255.0;  // larger cursors are not drawn by the display hardware
   if (!m_Ready || CursorHeldOnPoint()) return std::nullopt;
-  const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, width(), height());
+  ViewportCursorShape shape = ViewportCursorShapeFor(m_State, width(), height()); if (pointPick && pointPickSelectObject) shape.arms = false;
   const double dpr = devicePixelRatioF();
   const double arm = shape.arms ? shape.armLengthPx * 0.5 : 0.0;
   const int reach = qCeil(std::max(arm, static_cast<double>(shape.pickHalfPx)) * dpr);
@@ -1764,7 +1765,7 @@ std::optional<QCursor> EditorViewport::NativeCrosshair() {
 
 // REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
 void EditorViewport::DrawCursor(QPainter& painter) {
-  const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, width(), height());
+  ViewportCursorShape shape = ViewportCursorShapeFor(m_State, width(), height()); if (pointPick && pointPickSelectObject) shape.arms = false;
   const QColor color = QColor::fromRgbF(std::clamp(m_State.viewportCrosshairR, 0.f, 1.f),
                                         std::clamp(m_State.viewportCrosshairG, 0.f, 1.f),
                                         std::clamp(m_State.viewportCrosshairB, 0.f, 1.f));
@@ -1975,7 +1976,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     const bool gripActive = m_State.entityGripMoveActive || m_State.dimGripMoveActive || m_State.mtextGripMoveActive;
     const bool paperModifyActive = m_State.paperLengthenPhase || m_State.paperExtendPhase || m_State.paperBreakPhase ||
         m_State.paperStretchPhase || m_State.paperFilletPhase || m_State.paperChamferPhase;
-    const bool objectSelectionStep = ViewportIsObjectSelectionStep(m_State);
+    const bool objectSelectionStep = ViewportIsObjectSelectionStep(m_State) || (pointPick && pointPickSelectObject);
     const bool createPointsPlacement = (m_State.showCreatePointsWindow || pointPick) &&
                                        m_State.active == AppCommandState::Kind::None;
     const bool midCmdUsesSnap = (m_State.active != AppCommandState::Kind::None || gripActive || paperModifyActive ||
@@ -2024,10 +2025,10 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     // Issue #1783: a modeless window asked for one point; this click is it, and nothing else happens.
     if (pointPick) {
       auto pick = std::move(pointPick);
-      pointPick = nullptr;
+      pointPick = nullptr; pointPickSelectObject = false;
       if (m_Snap.valid) m_State.objectSnapKindOverrideValid = false;
       pick(m_Cursor);
-      event->accept();
+      RefreshCommandCursor(); event->accept();
       update();
       return;
     }
@@ -2677,7 +2678,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     const auto* onlyKind = m_State.objectSnapKindOverrideValid ? &overrideKind : nullptr;
     const bool paperModifyActive = m_State.paperLengthenPhase || m_State.paperExtendPhase || m_State.paperBreakPhase ||
         m_State.paperStretchPhase || m_State.paperFilletPhase || m_State.paperChamferPhase;
-    const bool objectSelectionStep = ViewportIsObjectSelectionStep(m_State);
+    const bool objectSelectionStep = ViewportIsObjectSelectionStep(m_State) || (pointPick && pointPickSelectObject);
     // CREATEPOINTS is a modeless dialog: no AppCommandState::Kind is active, but placement still
     // follows the normal object-snap pipeline. Without this branch its click path receives raw cursor
     // coordinates and survey-point snaps appear disabled only while the dialog is open.
@@ -2841,7 +2842,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       SelectedSubObject hovered;
       m_State.subObjectHoverValid = PickSubObjectAcrossSolids(m_State, ray, tolerance, &hovered);
       if (m_State.subObjectHoverValid) m_State.subObjectHover = hovered;
-    } else if ((m_State.active == AppCommandState::Kind::None || ViewportIsObjectSelectionStep(m_State)) &&
+    } else if ((m_State.active == AppCommandState::Kind::None || ViewportIsObjectSelectionStep(m_State) || (pointPick && pointPickSelectObject)) &&
                !m_State.entityGripMoveActive && !m_State.selBoxWaitingSecond) {
       // Idle, or a command asking "which objects?": pre-highlight what a click would take.
       m_State.subObjectHoverValid = false;
@@ -2904,9 +2905,9 @@ void EditorViewport::keyPressEvent(QKeyEvent* event) {
   ClearObjectHoverCard();
   if (event->key() == Qt::Key_Escape && pointPick) {  // issue #1783: Esc gives the window its pick back, empty
     auto pick = std::move(pointPick);
-    pointPick = nullptr;
+    pointPick = nullptr; pointPickSelectObject = false;
     pick(std::nullopt);
-    event->accept();
+    RefreshCommandCursor(); update(); event->accept();
     return;
   }
   if (event->key() == Qt::Key_Escape) {

@@ -88,6 +88,8 @@ QString CommandLineStyle(bool dark) {
     #commandInstruction { color:@n19@; background:transparent; font-size:12px; }
     #commandNotes { color:@n12@; background:transparent; font-size:11px; }
     #commandBadge { color:@link@; background:transparent; font-size:11px; font-weight:700; padding-right:3px; }
+    #commandTransparentSep { color:@n11@; background:transparent; font-size:11px; font-weight:700; padding:0 2px; }
+    #commandTransparentBadge { color:@strong@; background:@selection@; border:1px solid @edge@; border-radius:4px; font-size:11px; font-weight:700; padding:1px 6px; }
     #commandIcon, #commandDragGrip, #commandResizeGrip { background:transparent; }
     #commandInput { background:transparent; border:0; color:@n19@; padding:3px 4px; font-size:13px; selection-background-color:@fill@; }
     #commandInput:hover, #commandInput:focus { background:transparent; border:0; }
