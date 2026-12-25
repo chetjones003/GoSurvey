@@ -7,6 +7,7 @@
 #include "ProjectWarnings.hpp"
 #include "ProjectAddFlow.hpp"
 #include "ProjectFiles.hpp"
+#include "NewProjectDialog.hpp"
 #include "ProjectHomePage.hpp"
 #include "ProjectPack.hpp"
 #include "ProjectTurnover.hpp"
@@ -21,7 +22,6 @@
 #include <QDateTime>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QInputDialog>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QDialog>
@@ -49,15 +49,19 @@
 #include <QDir>
 #include <QFile>
 #include <QLocale>
+#include <QStandardPaths>
 #include <QUrl>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <ctime>
 #include <future>
 #include <map>
 #include <optional>
+#include <set>
 
 namespace {
 double Now() {
@@ -243,21 +247,6 @@ std::uint32_t EditorWindow::OpenProject(const QString& path, bool showHome) {
   if (showHome) ShowProjectHome(uid);
   else Refresh();
   return uid;
-}
-
-void EditorWindow::NewProject() {
-  const QString folder = QFileDialog::getExistingDirectory(this, "Choose parent folder for the project");
-  if (folder.isEmpty()) return;
-  bool accepted = false;
-  const QString name = QInputDialog::getText(this, "New project", "Project name", QLineEdit::Normal, {}, &accepted);
-  if (!accepted || name.trimmed().isEmpty()) return;
-  gsproj::Project project;
-  std::string error;
-  if (!gsproj::Create(std::filesystem::path(folder.toStdWString()), name.toUtf8().toStdString(), &project, &error)) {
-    QMessageBox::warning(this, "New project", QString::fromUtf8(error.c_str()));
-    return;
-  }
-  OpenProject(QString::fromStdWString(project.file.wstring()), true);
 }
 
 void EditorWindow::ShowAddDrawing(std::uint32_t projectUid, const QString& selectedPath) {
@@ -771,6 +760,210 @@ bool SameFile(const QString& a, const QString& b) {
 }
 }
 
+void EditorWindow::NewProject(const QStringList& files) {
+  struct Unit {
+    const char* label;
+    int code;
+    DrawingSettings::FootDefinition foot;
+  };
+  using Foot = DrawingSettings::FootDefinition;
+  constexpr std::array<Unit, 6> kUnits = {{{"US survey feet", 2, Foot::UsSurvey},
+                                           {"International feet", 2, Foot::International},
+                                           {"Meters", 6, Foot::UsSurvey},
+                                           {"Millimeters", 4, Foot::UsSurvey},
+                                           {"Inches", 1, Foot::UsSurvey},
+                                           {"No units", 0, Foot::UsSurvey}}};
+  const auto unitIndex = [&](int code, Foot foot) {
+    for (std::size_t i = 0; i < kUnits.size(); ++i)
+      if (kUnits[i].code == code && (code != 2 || kUnits[i].foot == foot)) return static_cast<int>(i);
+    return -1;
+  };
+  const auto systemFor = [](const std::string& code) {
+    NewProjectSystem system;
+    if (code.empty()) return system;
+    system.code = Utf8Text(code);
+    const auto info = geo::FindCoordinateSystem(code);
+    system.label = info && !info->description.empty() ? Utf8Text(info->description) : system.code;
+    if (info && !info->geographic) {
+      const double size = info->metersPerUnit;
+      system.unit = std::abs(size - 1200.0 / 3937.0) < 1e-9 ? 0 : std::abs(size - 0.3048) < 1e-9 ? 1 : std::abs(size - 1.0) < 1e-9 ? 2 : -1;
+    }
+    return system;
+  };
+
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  LoadCoordinateSystemDictionaries();
+  // The projects the user has worked in supply the settings, the names to offer and the folder.
+  struct Earlier {
+    ProjectSettings settings;
+    std::string json = "{}";
+  };
+  std::vector<Earlier> earlier;
+  std::vector<NewProjectSystem> usedSystems;
+  NewProjectOptions options;
+  const auto offer = [](QStringList* list, const std::string& value) {
+    if (const QString text = Utf8Text(value); !text.isEmpty() && !list->contains(text, Qt::CaseInsensitive)) *list << text;
+  };
+  for (const auto& entry : recent::Load(RecentProjectStorePath())) {
+    const auto file = std::filesystem::u8path(entry.path);
+    gsproj::Project project;
+    Earlier from;
+    if (!gsproj::Load(file, &project, nullptr) || !ParseProjectSettings(project.settingsJson, &from.settings, nullptr)) continue;
+    from.json = project.settingsJson;
+    if (options.start.folder.isEmpty()) options.start.folder = QString::fromStdWString(project.Folder().parent_path().wstring());
+    offer(&options.clients, project.details.client);
+    offer(&options.locations, project.details.location);
+    NewProjectOptions::Source source;
+    source.label = Utf8Text(project.name);
+    source.system = systemFor(from.settings.zoneCode);
+    const int unit = unitIndex(from.settings.insUnits, from.settings.defaults.footDefinition);
+    source.unit = unit >= 0 ? unit : std::max(source.system.unit, 0);
+    if (!source.system.code.isEmpty() &&
+        std::none_of(usedSystems.begin(), usedSystems.end(), [&](const auto& used) { return used.code == source.system.code; }))
+      usedSystems.push_back(source.system);
+    options.sources.push_back(std::move(source));
+    earlier.push_back(std::move(from));
+  }
+  QApplication::restoreOverrideCursor();
+  options.sources.push_back({"Standard settings", {}, 0});
+  earlier.emplace_back();
+  if (options.start.folder.isEmpty()) options.start.folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+  if (files.size() == 1) options.start.name = QFileInfo(files.front()).completeBaseName();
+  options.files = files;
+  for (const auto& unit : kUnits) options.units << unit.label;
+  options.pointOrders = {"P, N, E, Z, D", "P, E, N, Z, D", "N, E, Z", "E, N, Z"};
+
+  const auto settingsFor = [&](const NewProjectForm& form) {
+    ProjectSettings settings = earlier[static_cast<std::size_t>(std::max(form.source, 0))].settings;
+    const Unit& unit = kUnits[static_cast<std::size_t>(std::max(form.unit, 0))];
+    settings.zoneCode = form.systemCode.toUtf8().toStdString();
+    settings.insUnits = unit.code;
+    settings.hasDefaults = true;
+    settings.defaults.overridden = 0;
+    if (unit.code == 2) settings.defaults.footDefinition = unit.foot;
+    return settings;
+  };
+  const auto unsaved = [this](const QString& path) {
+    for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
+      const bool active = i == m_State.activeDrawingIdx;
+      const auto& document = m_State.documents[static_cast<std::size_t>(i)];
+      const bool dirty = active ? m_State.cadGpuRevision != m_State.activeDocSavedRevision
+                                : document.cadGpuRevision != document.savedRevision;
+      if (dirty && SameFile(Utf8Text(active ? m_State.activeDocFilePath : document.filePath), path)) return true;
+    }
+    return false;
+  };
+
+  std::vector<NewProjectFile> listed;
+  // Every system there is, read once on the first search: the dictionary does not change while the app runs.
+  static std::vector<NewProjectSystem> everySystem;
+  QString created;
+  NewProjectActions actions;
+  actions.checkPlace = [](const QString& folder, const QString& name) -> NewProjectActions::PlaceCheck {
+    if (folder.isEmpty()) return {{}, "Choose a folder to save the project in.", {}};
+    if (!QDir::isAbsolutePath(folder)) return {{}, "Enter the whole path, such as C:\\Jobs, or use Browse.", {}};
+    const std::filesystem::path parent(folder.toStdWString());
+    if (gsproj::FindProjectFor(parent / "drawing.dwg").state != gsproj::FindState::None)
+      return {{}, "This folder is inside another project. Choose a folder outside it.", {}};
+    if (const auto problem = gsproj::CreateProblem(parent, name.toUtf8().toStdString()); !problem.empty())
+      return {Utf8Text(problem), {}, {}};
+    const QString target = QDir::toNativeSeparators(QDir::cleanPath(folder + "/" + name));
+    return {{}, {}, QFileInfo::exists(target) ? target + " is there already. The project is set up in it and its files stay as they are."
+                                              : "Creates " + target};
+  };
+  actions.findSystems = [&](const QString& search) {
+    if (everySystem.empty()) {
+      QApplication::setOverrideCursor(Qt::WaitCursor);
+      std::set<QString> seen;
+      for (const auto& category : geo::Categories())
+        for (const auto& code : geo::CoordinateSystemsIn(category))
+          if (seen.insert(Utf8Text(code)).second) everySystem.push_back(systemFor(code));
+      QApplication::restoreOverrideCursor();
+    }
+    const QStringList words = search.simplified().split(' ', Qt::SkipEmptyParts);
+    std::vector<NewProjectSystem> found;
+    const auto matches = [&](const NewProjectSystem& system) {
+      return std::all_of(words.begin(), words.end(), [&](const QString& word) {
+        return system.label.contains(word, Qt::CaseInsensitive) || system.code.contains(word, Qt::CaseInsensitive);
+      });
+    };
+    std::copy_if(usedSystems.begin(), usedSystems.end(), std::back_inserter(found), matches);
+    const auto used = [&](const NewProjectSystem& system) {
+      return std::any_of(usedSystems.begin(), usedSystems.end(), [&](const auto& other) { return other.code == system.code; });
+    };
+    for (const auto& system : everySystem) {
+      if (found.size() >= 200) break;
+      if (matches(system) && !used(system)) found.push_back(system);
+    }
+    return found;
+  };
+  actions.addFile = [&](const QString& path, NewProjectSystem* system, int* unit) {
+    for (const auto& file : listed)
+      if (SameFile(Utf8Text(file.path), path)) return false;
+    listed.push_back(ReadNewProjectFile(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).toUtf8().toStdString(), m_Log));
+    const auto& file = listed.back();
+    if (file.drawing) {
+      *system = systemFor(file.zoneCode);
+      *unit = file.insUnits > 0 ? unitIndex(file.insUnits, file.usSurveyFoot ? Foot::UsSurvey : Foot::International) : -1;
+    }
+    return true;
+  };
+  actions.includeFile = [&](int row, bool include) { listed[static_cast<std::size_t>(row)].include = include; };
+  actions.setPointOrder = [&](int row, int order) {
+    auto& file = listed[static_cast<std::size_t>(row)];
+    file.pointLayout = order;
+    ReadNewProjectPoints(&file);
+  };
+  actions.checkFiles = [&](const NewProjectForm& form) {
+    CheckNewProjectFiles(settingsFor(form), &listed);
+    std::vector<NewProjectRow> rows;
+    for (const auto& file : listed) {
+      NewProjectRow row;
+      row.path = Utf8Text(file.path);
+      row.name = QFileInfo(row.path).fileName();
+      row.include = file.include;
+      row.note = Utf8Text(file.note);
+      using State = NewProjectFile::State;
+      row.tone = file.state == State::Blocked ? NewProjectRow::Tone::Error
+                 : file.state == State::Changed ? NewProjectRow::Tone::Warning : NewProjectRow::Tone::Good;
+      if (file.drawing && row.tone != NewProjectRow::Tone::Error && unsaved(row.path)) {
+        row.note += (row.note.isEmpty() ? "" : ". ") + QString("It is open with unsaved changes, which are not included until you save it");
+        row.tone = NewProjectRow::Tone::Warning;
+      }
+      if (file.kind == NewProjectFile::Kind::Points && QFileInfo::exists(row.path)) {
+        row.pointOrder = file.pointLayout;
+        if (!file.points.empty()) {
+          const auto& p = file.points.front();
+          row.firstPoint = QString("N %1  E %2").arg(p.northing, 0, 'f', 2).arg(p.easting, 0, 'f', 2);
+        }
+      }
+      rows.push_back(std::move(row));
+    }
+    return rows;
+  };
+  actions.create = [&](const NewProjectForm& form, const std::function<void(const QString&)>& progress) -> QString {
+    NewProjectRequest request;
+    request.parentFolder = form.folder.toUtf8().toStdString();
+    request.name = form.name.toUtf8().toStdString();
+    request.details = {form.jobNumber.toUtf8().toStdString(), form.client.toUtf8().toStdString(), form.location.toUtf8().toStdString()};
+    request.settings = settingsFor(form);
+    request.settingsJson = earlier[static_cast<std::size_t>(std::max(form.source, 0))].json;
+    std::string file, error;
+    if (!CreateNewProject(request, &listed, Now(),
+                          [&](std::size_t i) { progress(QFileInfo(Utf8Text(listed[i].path)).fileName()); }, &file, &error, m_Log))
+      return Utf8Text(error);
+    created = Utf8Text(file);
+    return {};
+  };
+
+  NewProjectDialog dialog(std::move(options), std::move(actions), this);
+  m_ModalOpen = true;
+  dialog.exec();
+  m_ModalOpen = false;
+  if (!created.isEmpty()) OpenProject(created, true);
+  else Refresh();
+}
+
 void EditorWindow::CreateProjectHomePage() {
   const auto uid = [this] { return m_State.projectHomeUid; };
   ProjectHomeActions actions;
@@ -888,6 +1081,8 @@ ProjectHomeModel EditorWindow::BuildProjectHomeModel(std::uint32_t projectUid) {
   model.folder = QDir::toNativeSeparators(QString::fromStdWString(project.Folder().wstring()));
   model.readOnly = session->readOnly;
   QStringList about;
+  for (const std::string* fact : {&project.details.jobNumber, &project.details.client, &project.details.location})
+    if (!fact->empty()) about << Utf8Text(*fact);
   if (session->settings && !session->settings->zoneCode.empty()) {
     const auto zone = geo::FindCoordinateSystem(session->settings->zoneCode);
     about << Utf8Text(zone && !zone->description.empty() ? zone->description : session->settings->zoneCode);

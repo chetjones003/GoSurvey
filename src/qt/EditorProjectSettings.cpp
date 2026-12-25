@@ -145,6 +145,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   navigation->setFixedWidth(170);
   navigation->addItem("Units and Zone");
   navigation->addItem("Object Layers");
+  navigation->addItem("Details");
   navigation->setCurrentRow(0);
   body->addWidget(navigation);
 
@@ -340,6 +341,33 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   layerInfo->setStyleSheet(QString("color:%1;font-size:11px;").arg(secondaryText));
   layersLayout->addWidget(layerInfo);
   pages->addWidget(layersPage);
+
+  // Details page: who and where the job is, as typed on the New Project form.
+  auto* detailsPage = new QWidget(pages);
+  auto* detailsLayout = new QVBoxLayout(detailsPage);
+  detailsLayout->setContentsMargins(8, 6, 8, 6);
+  detailsLayout->setSpacing(6);
+  detailsLayout->addWidget(SectionTitle("Details", detailsPage));
+  auto* detailsHelp = new QLabel("Shown on the project's Home page and on Start. All optional.", detailsPage);
+  detailsHelp->setStyleSheet(QString("color:%1;").arg(secondaryText));
+  detailsLayout->addWidget(detailsHelp);
+  auto* detailsGrid = new QGridLayout();
+  detailsGrid->setContentsMargins(8, 0, 8, 0);
+  detailsGrid->setColumnMinimumWidth(0, 90);
+  detailsGrid->setColumnStretch(1, 1);
+  const auto addDetail = [&](int row, const char* objectName, const QString& label, const std::string& value) {
+    auto* field = new QLineEdit(Utf8(value), detailsPage);
+    field->setObjectName(objectName);
+    field->setAccessibleName(label);
+    AddLabeledControl(detailsGrid, detailsPage, row, label, field);
+    return field;
+  };
+  auto* jobNumber = addDetail(0, "projectJobNumber", "Job number", session->project.details.jobNumber);
+  auto* client = addDetail(1, "projectClient", "Client", session->project.details.client);
+  auto* location = addDetail(2, "projectLocation", "Location", session->project.details.location);
+  detailsLayout->addLayout(detailsGrid);
+  detailsLayout->addStretch();
+  pages->addWidget(detailsPage);
 
   // NOLINTBEGIN(bugprone-exception-escape): Qt callbacks catch exceptions; clang-tidy still flags possible STL allocation failures.
   QObject::connect(navigation, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
@@ -573,6 +601,8 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
     ProjectSettings nextSettings = readStaged();
     gsproj::Project nextProject = current->project;
     nextProject.settingsJson = WriteProjectSettings(nextProject.settingsJson, nextSettings);
+    nextProject.details = {Utf8String(jobNumber->text().trimmed()), Utf8String(client->text().trimmed()),
+                           Utf8String(location->text().trimmed())};
     std::string error;
     if (!gsproj::Save(nextProject, &error)) {
       QMessageBox::warning(&dialog, "Project Settings",

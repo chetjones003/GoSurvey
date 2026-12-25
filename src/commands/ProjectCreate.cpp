@@ -90,7 +90,7 @@ void Note(File* f, State state, std::string note) {
 void NotePoints(File* f, std::string lead, const projadd::Summary& s, int badRows) {
   std::string note = std::move(lead);
   if (s.total > 0)
-    note += (note.empty() ? "" : ", ") + Counted(s.total, "point", "points");
+    note += (note.empty() ? "" : ". ") + Counted(s.total, "point", "points");
   const auto add = [&](size_t n, const char* one, const char* many) {
     if (n == 0) return;
     note += "; " + Counted(n, one, many);

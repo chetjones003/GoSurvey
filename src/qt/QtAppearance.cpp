@@ -16,10 +16,10 @@ QString StartPageStyle(bool dark) {
   QPushButton[startNav="true"]:hover { background:@n5/3@; color:@n20@; }
   QPushButton[startNav="true"]:pressed { background:@selection@; color:@onTint@; }
   QPushButton[startNav="true"]:focus { border-color:@strong@; }
-  QPushButton#startNewDrawing { color:white; background:@fill@; border-color:@strong@; min-height:32px; font-weight:600; }
-  QPushButton#startNewDrawing:hover { color:white; background:@fillHover@; }
-  QPushButton#startNewDrawing:pressed { color:white; background:@fillPressed@; }
-  QPushButton#startNewDrawing:focus { border-color:@linkHover@; }
+  QPushButton#startNewProject { color:white; background:@fill@; border-color:@strong@; min-height:32px; font-weight:600; }
+  QPushButton#startNewProject:hover { color:white; background:@fillHover@; }
+  QPushButton#startNewProject:pressed { color:white; background:@fillPressed@; }
+  QPushButton#startNewProject:focus { border-color:@linkHover@; }
   QLabel#startSidebarCaption { color:@n11/12@; font-size:11px; font-weight:600; letter-spacing:1px; padding:0 0 2px 11px; background:transparent; }
   QLabel#startVersion { color:@n11/12@; font-size:11px; padding-left:11px; background:transparent; }
   QLabel#startSectionHeading { color:@n20@; font-size:16px; font-weight:600; background:transparent; }
@@ -35,6 +35,8 @@ QString StartPageStyle(bool dark) {
   QToolButton#recentDrawingTile:hover, QToolButton#recentProjectTile:hover { background:@n5/1@; border-color:@n8/8@; }
   QToolButton#recentDrawingTile:focus, QToolButton#recentProjectTile:focus { border-color:@strong@; }
   QLabel#startTileTitle { color:@n19@; font-size:13px; font-weight:600; background:transparent; }
+  QPushButton#startTileLink { color:@link@; background:transparent; border:0; padding:0; min-width:0; min-height:0; font-size:11px; font-weight:600; text-align:left; }
+  QPushButton#startTileLink:hover, QPushButton#startTileLink:focus { color:@linkHover@; text-decoration:underline; }
   QLabel#startTileDetail { color:@n13@; font-size:11px; background:transparent; }
   QToolButton#recentDrawingMore { color:@n14@; background:transparent; border:1px solid transparent; border-radius:4px; padding:0; font-size:16px; }
   QToolButton#recentDrawingMore:hover { color:@n20@; background:@n6/3@; }
@@ -106,6 +108,13 @@ QString DialogStyle(bool dark) {
     QMessageBox QLabel#qt_msgbox_label { padding:10px 12px 8px 4px; }
     QMessageBox QLabel#qt_msgboxex_icon_label { padding:8px 4px 8px 8px; }
     QLabel[dialogTitle="true"] { color:@n20@; font-size:17px; font-weight:600; background:transparent; }
+    QScrollArea#newProjectScroll, QWidget#newProjectBody { background:transparent; border:0; }
+    QLabel#newProjectHeading { font-size:12px; font-weight:600; background:transparent; }
+    QLabel#newProjectHint { font-size:11px; background:transparent; }
+    QLabel#newProjectFileName { font-weight:600; background:transparent; }
+    QFrame#newProjectDrop { border:1px dashed @n8/7@; border-radius:6px; background:transparent; }
+    QFrame#newProjectDrop[over="true"] { border-color:@strong@; background:@selection@; }
+    QFrame#newProjectFooter { background:transparent; border:0; border-top:1px solid @n6/4@; }
     QLabel[cardTitle="true"] { color:@n16/15@; font-size:11px; font-weight:600; background:transparent; }
     QLabel[tone="secondary"] { color:@n13@; }
     QLabel[tone="warning"] { color:@warn@; }

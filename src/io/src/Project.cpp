@@ -151,7 +151,7 @@ std::string CreateProblem(const fs::path& parentDir, const std::string& name) {
       return "A file with that name is already there.";
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
       if (IsGsproj(it->path()))
-        return "That folder already contains a project.";
+        return "A project with that name is already in this folder.";
     if (ec)
       return "That folder cannot be read: " + ec.message();
   }
