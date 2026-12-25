@@ -340,7 +340,11 @@ void SyncProjectPoints(AppCommandState& st, std::vector<std::string>& log, doubl
 
 projpts::Db* ActiveProjectDb(AppCommandState& st) {
   const int i = st.activeDrawingIdx;
-  if (i < 1 || i >= static_cast<int>(st.drawingTabs.size()))
+  if (i < 1) {
+    AppCommandState::ProjectSession* home = SessionOf(st, st.projectHomeUid);  // the project Home page (#1931)
+    return home ? home->points.get() : nullptr;
+  }
+  if (i >= static_cast<int>(st.drawingTabs.size()))
     return nullptr;
   const Tab& tab = st.drawingTabs[static_cast<size_t>(i)];
   if (tab.projectUid == 0 || tab.pointsMode != Tab::PointsMode::Shared)
@@ -376,15 +380,9 @@ std::vector<std::string> ProjectPointSources(AppCommandState& st) {
 EditDatabasePointResult EditDatabasePoint(AppCommandState& st, int pointNumber, const SurveyPoint& newValues,
                                           double now, std::vector<std::string>& log) {
   EditDatabasePointResult r;
-  const int i = st.activeDrawingIdx;
-  if (i < 1 || i >= static_cast<int>(st.drawingTabs.size()))
+  if (!ActiveProjectDb(st))
     return r;
-  const Tab& tab = st.drawingTabs[static_cast<size_t>(i)];
-  if (tab.projectUid == 0 || tab.pointsMode != Tab::PointsMode::Shared)
-    return r;
-  AppCommandState::ProjectSession* s = SessionOf(st, tab.projectUid);
-  if (!s || !s->points)
-    return r;
+  AppCommandState::ProjectSession* s = SessionOf(st, ActiveOrHomeProjectUid(st));
   if (s->readOnly) {
     r.status = EditDatabasePointStatus::ReadOnly;
     return r;

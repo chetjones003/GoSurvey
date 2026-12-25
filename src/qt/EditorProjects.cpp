@@ -7,6 +7,7 @@
 #include "ProjectWarnings.hpp"
 #include "ProjectAddFlow.hpp"
 #include "ProjectFiles.hpp"
+#include "ProjectHomePage.hpp"
 #include "ProjectPack.hpp"
 #include "ProjectTurnover.hpp"
 #include "ProjectWarnings.hpp"
@@ -15,6 +16,7 @@
 #include "io/src/ProjectTurnover.hpp"
 #include "RecentDrawings.hpp"
 #include "AppPaths.hpp"
+#include "GoSurvey/Survey/CoordinateSystems.hpp"
 #include <QApplication>
 #include <QDateTime>
 #include <QFileDialog>
@@ -43,12 +45,18 @@
 #include <QPlainTextEdit>
 #include <QFormLayout>
 #include <QDialogButtonBox>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QLocale>
+#include <QUrl>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <ctime>
+#include <future>
+#include <map>
 #include <optional>
 
 namespace {
@@ -185,18 +193,17 @@ EditorWindow::~EditorWindow() {
   }
 }
 
-std::uint32_t EditorWindow::OpenProject(const QString& path, bool createDrawing) {
+std::uint32_t EditorWindow::OpenProject(const QString& path, bool showHome) {
+  if (showHome && RefuseDrawingChangeDuringBlockEdit("Open project")) return 0;
   const std::filesystem::path file(path.toStdWString());
   for (const auto& session : m_State.openProjects) {
     std::error_code ec;
     if (!std::filesystem::equivalent(session.project.file, file, ec)) continue;
     NoteRecentProject(session.project.file);
     RefreshRecentProjects();
-    if (createDrawing) {
-      for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i)
-        if (m_State.drawingTabs[i].projectUid == session.uid) { SwitchDrawing(i); break; }
-    }
-    return session.uid;
+    const auto open = session.uid;
+    if (showHome) ShowProjectHome(open);
+    return open;
   }
   AppCommandState::ProjectSession session;
   std::string error;
@@ -231,12 +238,10 @@ std::uint32_t EditorWindow::OpenProject(const QString& path, bool createDrawing)
   OpenProjectPointDb(session, m_Log);
   NoteRecentProject(session.project.file);
   m_State.openProjects.push_back(std::move(session));
-  if (createDrawing) {
-    NewDrawing(uid);
-  }
   RefreshProjects();
   RefreshRecentProjects();
-  Refresh();
+  if (showHome) ShowProjectHome(uid);
+  else Refresh();
   return uid;
 }
 
@@ -734,4 +739,375 @@ void EditorWindow::ShowProjectPointWarning() {
   }
   m_ModalOpen = false;
   Refresh();
+}
+
+// --- The project Home page (#1931) --------------------------------------------------------------
+
+/// Past turnovers compared with the files on disk now. One runs at a time, for the project on screen; its result is
+/// kept until a compared file or the list of turnovers changes.
+struct TurnoverCheck {
+  std::string signature;  ///< projturn::ComparisonKey of what was compared
+  std::atomic<bool> cancel{false};
+  std::map<std::string, projturn::Changes> results;  ///< by record path, once done
+  bool done = false;
+  std::future<std::map<std::string, projturn::Changes>> work;  // last: its destructor waits for the worker, which reads the flag
+  ~TurnoverCheck() { cancel = true; }
+};
+
+namespace {
+QString Utf8Text(const std::string& text) { return QString::fromUtf8(text.c_str()); }
+
+QString WhenText(const QDateTime& when) {
+  const qint64 days = when.date().daysTo(QDate::currentDate());
+  if (days == 0) return QLocale().toString(when.time(), QLocale::ShortFormat);
+  if (days == 1) return "yesterday";
+  return when.toString("d MMM yyyy");
+}
+
+bool SameFile(const QString& a, const QString& b) {
+  if (a.isEmpty() || b.isEmpty()) return false;
+  std::error_code ec;
+  return std::filesystem::equivalent(std::filesystem::path(a.toStdWString()), std::filesystem::path(b.toStdWString()), ec) && !ec;
+}
+}
+
+void EditorWindow::CreateProjectHomePage() {
+  const auto uid = [this] { return m_State.projectHomeUid; };
+  ProjectHomeActions actions;
+  actions.settings = [this] { Submit("PROJECTSETTINGS"); };
+  actions.share = [this] { Submit("PACKPROJECT"); };
+  actions.turnover = [this] { Submit("TURNOVER"); };
+  actions.newDrawing = [this, uid] { NewDrawing(uid()); };
+  actions.addDrawing = [this] { Submit("ADDDRAWING"); };
+  actions.addPdf = [this] { Submit("ADDPDFTOPROJECT"); };
+  actions.openPoints = [this] { ShowPoints(true); };
+  actions.importPoints = [this, uid] {
+    const auto project = uid();
+    if (!ActivateProjectDrawing(project)) return;
+    RefreshProjects();
+    if (!ActiveProjectDb(m_State)) {  // this drawing keeps points of its own, so an import into it would not be shared
+      if (QMessageBox::question(this, "Import survey points",
+                                QString("“%1” keeps its own survey points, so points imported there would not be shared "
+                                        "with the project.\n\nImport into a new project drawing instead?")
+                                    .arg(Utf8Text(m_State.drawingTabs[static_cast<std::size_t>(m_State.activeDrawingIdx)].name)),
+                                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes) != QMessageBox::Yes) {
+        ShowProjectHome(project);
+        return;
+      }
+      const auto tabs = m_State.drawingTabs.size();
+      NewDrawing(project);
+      if (m_State.drawingTabs.size() == tabs) return;
+      RefreshProjects();
+    }
+    Submit("IMPORTPOINTS");
+  };
+  actions.openFolder = [this, uid] {
+    if (const auto* session = ProjectSession(m_State, uid()))
+      QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdWString(session->project.Folder().wstring())));
+  };
+  actions.showInFolder = [](const QString& path) {
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+  };
+  actions.openFile = [](const QString& path) {
+    const QFileInfo file(path);
+    const bool pdf = file.suffix().compare("pdf", Qt::CaseInsensitive) == 0;
+    QDesktopServices::openUrl(QUrl::fromLocalFile(pdf ? path : file.absolutePath()));
+  };
+  actions.openDrawing = [this](const ProjectHomeModel::Drawing& drawing) {
+    if (drawing.tab > 0) SwitchDrawing(drawing.tab);
+    else OpenDrawing(drawing.path);
+  };
+  actions.fix = [this, uid](const ProjectHomeModel::Problem& problem) {
+    using Kind = ProjectHomeModel::Problem::Kind;
+    const auto project = uid();
+    const std::size_t logged = m_Log.size();
+    bool ok = true;
+    switch (problem.kind) {
+      case Kind::Unsaved:
+        WaitForBackgroundSave();
+        if (SwitchDrawing(problem.tab)) SaveDrawing();
+        ShowProjectHome(project);
+        return;
+      case Kind::Linked: {
+        const auto health = ProjectHealthFor(m_State, project);
+        const auto reachable = std::count_if(health.linked.begin(), health.linked.end(), [&](const std::string& path) {
+          return std::find(health.missing.begin(), health.missing.end(), path) == health.missing.end();
+        });
+        std::size_t copied = 0;
+        ok = CopyProjectLinksIn(m_State, project, m_Log, &copied) && copied >= static_cast<std::size_t>(reachable);
+        break;
+      }
+      case Kind::Missing: {
+        const QFileInfo old(problem.id);
+        const QString suffix = old.suffix();
+        const QString picked = QFileDialog::getOpenFileName(this, "Find " + old.fileName(), {},
+            suffix.isEmpty() ? QString("All files (*)") : QString("%1 files (*.%2)").arg(suffix.toUpper(), suffix));
+        if (picked.isEmpty()) return;
+        ok = RestoreMissingProjectFile(m_State, project, problem.id.toUtf8().toStdString(),
+                                       picked.toUtf8().toStdString(), m_Log);
+        break;
+      }
+      case Kind::Untracked: Submit("REFRESH"); return;
+      case Kind::Notice: return;
+    }
+    if (!ok) {
+      QStringList why;
+      for (std::size_t i = logged; i < m_Log.size(); ++i) why << Utf8Text(m_Log[i]).remove("Project Health - ");
+      QMessageBox::warning(this, "Project", why.join('\n'));
+    }
+    Refresh();
+  };
+  actions.forget = [this, uid](const ProjectHomeModel::Problem& problem) {
+    if (QMessageBox::question(this, "Remove from project",
+                              QString("Stop listing “%1” in this project?\nNothing on disk is deleted.")
+                                  .arg(QFileInfo(problem.id).fileName()),
+                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+    if (!ForgetMissingProjectFile(m_State, uid(), problem.id.toUtf8().toStdString(), m_Log))
+      QMessageBox::warning(this, "Project", Utf8Text(m_Log.back()));
+    Refresh();
+  };
+  m_ProjectHome = new ProjectHomePage(std::move(actions), m_Pages);
+  m_Pages->addWidget(m_ProjectHome);
+}
+
+ProjectHomeModel EditorWindow::BuildProjectHomeModel(std::uint32_t projectUid) {
+  using Problem = ProjectHomeModel::Problem;
+  ProjectHomeModel model;
+  const auto* session = ProjectSession(m_State, projectUid);
+  if (!session) return model;
+  const auto& project = session->project;
+  const auto addProblem = [&model](Problem::Kind kind, const QString& text, const QString& tip) -> Problem& {
+    Problem problem;
+    problem.kind = kind;
+    problem.text = text;
+    problem.tip = tip;
+    model.problems.push_back(std::move(problem));
+    return model.problems.back();
+  };
+  model.name = Utf8Text(project.name);
+  model.folder = QDir::toNativeSeparators(QString::fromStdWString(project.Folder().wstring()));
+  model.readOnly = session->readOnly;
+  QStringList about;
+  if (session->settings && !session->settings->zoneCode.empty()) {
+    const auto zone = geo::FindCoordinateSystem(session->settings->zoneCode);
+    about << Utf8Text(zone && !zone->description.empty() ? zone->description : session->settings->zoneCode);
+    model.hasCoordinateSystem = true;
+  } else {
+    about << "No coordinate system yet";
+  }
+  if (session->settings && session->settings->insUnits > 0)
+    about << Utf8Text(CadDrawingInsUnitsName(session->settings->insUnits));
+  model.detail = about.join("  ·  ");
+
+  // Open drawings first, in tab order, then the project's other saved drawings by name.
+  const auto recents = recent::Load(m_StartDataDirectory / "gosurvey-recent.json");
+  QStringList openPaths, unsavedPaths;
+  for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
+    const auto& tab = m_State.drawingTabs[static_cast<std::size_t>(i)];
+    if (tab.projectUid != projectUid) continue;
+    const auto& document = m_State.documents[static_cast<std::size_t>(i)];  // no drawing is active on this page
+    ProjectHomeModel::Drawing drawing;
+    drawing.name = Utf8Text(tab.name);
+    drawing.path = Utf8Text(document.filePath);
+    drawing.tab = i;
+    const bool dirty = document.cadGpuRevision != document.savedRevision;
+    drawing.status = drawing.path.isEmpty() ? "Open  ·  not saved yet" : dirty ? "Open  ·  unsaved changes" : "Open";
+    if (!drawing.path.isEmpty()) drawing.picture = DrawingThumbnail(drawing.path, recents);
+    // The same file open in two tabs is one drawing with unsaved changes (issue #726).
+    if (dirty && std::none_of(unsavedPaths.begin(), unsavedPaths.end(),
+                              [&](const QString& listed) { return SameFile(listed, drawing.path); })) {
+      addProblem(Problem::Kind::Unsaved, drawing.name + " has unsaved changes", {}).tab = i;
+      unsavedPaths << drawing.path;
+    }
+    openPaths << drawing.path;
+    model.drawings.push_back(std::move(drawing));
+  }
+  const auto openCount = static_cast<std::ptrdiff_t>(model.drawings.size());
+  QStringList pdfs, clouds, others;
+  for (const auto& item : project.items) {
+    if (projturn::IsRecordPath(project, item.path)) continue;
+    if (QFileInfo(Utf8Text(item.path)).suffix().compare("dwg", Qt::CaseInsensitive) != 0) {
+      const auto role = projfiles::RoleForFile(std::filesystem::u8path(item.path));
+      (role == projfiles::Role::Pdf ? pdfs : role == projfiles::Role::PointCloud ? clouds : others)
+          << QDir::fromNativeSeparators(Utf8Text(projfiles::ResolveItem(project, item)));
+      continue;
+    }
+    const QString path = Utf8Text(projfiles::ResolveItem(project, item));
+    const QFileInfo info(path);
+    if (!info.exists() || std::any_of(openPaths.begin(), openPaths.end(),
+                                      [&](const QString& open) { return SameFile(open, path); })) continue;
+    ProjectHomeModel::Drawing drawing;
+    drawing.name = info.completeBaseName();
+    drawing.path = path;
+    drawing.status = "Saved " + WhenText(info.lastModified());
+    drawing.picture = DrawingThumbnail(path, recents);
+    model.drawings.push_back(std::move(drawing));
+  }
+  std::sort(model.drawings.begin() + openCount, model.drawings.end(),
+            [](const auto& a, const auto& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
+  if (!pdfs.isEmpty()) model.files.push_back({"PDFs", pdfs});
+  if (!clouds.isEmpty()) model.files.push_back({"Point clouds", clouds});
+  if (!others.isEmpty()) model.files.push_back({"Other files", others});
+
+  const auto list = [](const std::vector<std::string>& paths) {
+    QStringList lines;
+    for (const auto& path : paths) lines << Utf8Text(path);
+    return lines.join('\n');
+  };
+  const auto fileName = [](const std::string& path) { return QFileInfo(Utf8Text(path)).fileName(); };
+  if (!session->pointsError.empty())
+    addProblem(Problem::Kind::Notice, "The shared survey points could not be read", Utf8Text(session->pointsError));
+  const auto health = ProjectHealthFor(m_State, projectUid);
+  for (const auto& path : health.missing)
+    addProblem(Problem::Kind::Missing, fileName(path) + " is missing",
+               Utf8Text(path) + "\nThe project lists this file, but it is not on disk.").id = Utf8Text(path);
+  std::vector<std::string> linked;  // one that is also missing is listed above: it cannot be copied in
+  for (const auto& path : health.linked)
+    if (std::find(health.missing.begin(), health.missing.end(), path) == health.missing.end()) linked.push_back(path);
+  if (!linked.empty())
+    addProblem(Problem::Kind::Linked,
+               linked.size() == 1 ? fileName(linked.front()) + " is outside the project"
+                                  : QString("%1 files are outside the project").arg(linked.size()),
+               "Not included when you share the project:\n" + list(linked));
+  for (const auto& path : health.unavailable)
+    addProblem(Problem::Kind::Notice, fileName(path) + " needs a newer GoSurvey", Utf8Text(path));
+  if (const auto untracked = projfiles::FindUntracked(project); !untracked.empty())
+    addProblem(Problem::Kind::Untracked,
+               untracked.size() == 1 ? fileName(untracked.front()) + " is in the folder but not in the project"
+                                     : QString("%1 files are in the folder but not in the project").arg(untracked.size()),
+               list(untracked));
+  model.pointsAvailable = session->points != nullptr;
+  model.pointCount = session->points ? static_cast<int>(session->points->points.size()) : 0;
+
+  std::vector<std::string> unreadable;
+  const auto records = projturn::List(project, &unreadable);
+  for (const auto& why : unreadable) {
+    const QString text = Utf8Text(why);
+    addProblem(Problem::Kind::Notice, "Turnover record " + text.section(": ", 0, 0) + " could not be read", text);
+  }
+  const std::string signature = projturn::ComparisonKey(project, records);
+  if (!m_TurnoverCheck || m_TurnoverCheck->signature != signature) {
+    m_TurnoverCheck.reset();  // stops one still running
+    auto check = std::make_shared<TurnoverCheck>();
+    check->signature = signature;
+    if (records.empty()) check->done = true;
+    else check->work = std::async(std::launch::async, [project, records, cancel = &check->cancel] {
+      std::map<std::string, projturn::Changes> results;
+      projturn::Checksums checksums;
+      for (const auto& record : records) {
+        if (cancel->load()) break;
+        results[record.file] = projturn::CompareWithDisk(project, record, cancel, &checksums);
+      }
+      return results;
+    });
+    m_TurnoverCheck = std::move(check);
+  }
+  for (const auto& record : records) {
+    ProjectHomeModel::Turnover turnover;
+    turnover.recipient = Utf8Text(record.recipient);
+    const auto count = record.items.size();
+    turnover.detail = QString("%1  ·  %2 file%3")
+                          .arg(QDateTime::fromSecsSinceEpoch(record.createdUnix).toString("d MMM yyyy"))
+                          .arg(count).arg(count == 1 ? "" : "s");
+    if (const auto found = m_TurnoverCheck->results.find(record.file);
+        found != m_TurnoverCheck->results.end() && !found->second.cancelled) {
+      for (const auto& path : found->second.changed) turnover.differences << Utf8Text(path);
+      for (const auto& path : found->second.missing) turnover.differences << Utf8Text(path) + " (missing)";
+      turnover.state = found->second.Current() ? ProjectHomeModel::Turnover::State::Current
+                                               : ProjectHomeModel::Turnover::State::Changed;
+    }
+    model.turnovers.push_back(std::move(turnover));
+  }
+  return model;
+}
+
+void EditorWindow::ServiceTurnoverCheck() {
+  if (!m_TurnoverCheck || m_TurnoverCheck->done || !m_TurnoverCheck->work.valid() ||
+      m_TurnoverCheck->work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  m_TurnoverCheck->results = m_TurnoverCheck->work.get();
+  m_TurnoverCheck->done = true;
+  if (m_State.activeDrawingIdx == 0 && m_State.projectHomeUid != 0) RefreshProjectHome();
+}
+
+void EditorWindow::RefreshProjectHome() {
+  if (m_ProjectHome && ProjectSession(m_State, m_State.projectHomeUid))
+    m_ProjectHome->SetModel(BuildProjectHomeModel(m_State.projectHomeUid));
+}
+
+void EditorWindow::ShowProjectHome(std::uint32_t projectUid) {
+  if (!ProjectSession(m_State, projectUid)) return;
+  if (m_State.activeDrawingIdx != 0 && !SwitchDrawing(0)) return;
+  m_State.projectHomeUid = projectUid;
+  LoadCoordinateSystemDictionaries();  // the page names the project's coordinate system
+  Refresh();
+}
+
+int EditorWindow::DocumentTabOf(int drawingIndex) const {
+  const auto& projects = m_State.openProjects;
+  if (drawingIndex > 0) return static_cast<int>(projects.size()) + drawingIndex;
+  for (std::size_t i = 0; i < projects.size(); ++i)
+    if (projects[i].uid == m_State.projectHomeUid) return 1 + static_cast<int>(i);
+  return 0;
+}
+
+void EditorWindow::ActivateDocumentTab(int tab) {
+  const int homes = static_cast<int>(m_State.openProjects.size());
+  if (tab >= 1 && tab <= homes) ShowProjectHome(m_State.openProjects[static_cast<std::size_t>(tab - 1)].uid);
+  else if (tab >= 0) SwitchDrawing(tab == 0 ? 0 : tab - homes);
+}
+
+void EditorWindow::CloseDocumentTab(int tab) {
+  const int homes = static_cast<int>(m_State.openProjects.size());
+  if (tab >= 1 && tab <= homes) CloseProject(m_State.openProjects[static_cast<std::size_t>(tab - 1)].uid);
+  else if (tab > homes) CloseDrawing(tab - homes);
+}
+
+bool EditorWindow::CloseProject(std::uint32_t projectUid) {
+  if (RefuseDrawingChangeDuringBlockEdit("Close project")) return false;
+  WaitForBackgroundSave();
+  // Closing the drawings brings each one to the front; go back to where the user was afterwards.
+  const auto homeBefore = m_State.projectHomeUid;
+  const auto tabBefore = m_State.activeDrawingIdx > 0 ? m_State.drawingTabs[static_cast<std::size_t>(m_State.activeDrawingIdx)].uid : 0;
+  for (int i = static_cast<int>(m_State.drawingTabs.size()) - 1; i > 0; --i) {
+    if (m_State.drawingTabs[static_cast<std::size_t>(i)].projectUid != projectUid) continue;
+    const auto before = m_State.drawingTabs.size();
+    CloseDrawing(i);
+    if (m_State.drawingTabs.size() == before) return false;  // the user kept it open
+  }
+  auto* session = ProjectSession(m_State, projectUid);
+  if (!session) return true;
+  if (!FlushProjectPointDb(*session, m_Log)) {
+    QMessageBox::warning(this, "Close project", "The project's survey points could not be saved, so the project stays "
+                                                "open. Resolve the write error and close it again.");
+    return false;
+  }
+  if (!session->readOnly) gsproj::Release(session->project.file, session->me);
+  m_State.openProjects.erase(m_State.openProjects.begin() + (session - m_State.openProjects.data()));
+  if (m_State.projectHomeUid == projectUid) m_State.projectHomeUid = 0;
+  if (tabBefore != 0) {
+    for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i)
+      if (m_State.drawingTabs[static_cast<std::size_t>(i)].uid == tabBefore) { SwitchDrawing(i); break; }
+  } else if (homeBefore != projectUid && ProjectSession(m_State, homeBefore)) {
+    ShowProjectHome(homeBefore);
+  } else if (m_State.activeDrawingIdx != 0) {
+    SwitchDrawing(0);
+  }
+  Refresh();
+  return true;
+}
+
+bool EditorWindow::ActivateProjectDrawing(std::uint32_t projectUid) {
+  const auto* session = ProjectSession(m_State, projectUid);
+  if (!session) return false;
+  for (int i = static_cast<int>(m_State.drawingTabs.size()) - 1; i > 0; --i)
+    if (m_State.drawingTabs[static_cast<std::size_t>(i)].projectUid == projectUid) return SwitchDrawing(i);
+  QFileInfo latest;
+  for (const auto& item : session->project.items) {
+    const QFileInfo info(Utf8Text(projfiles::ResolveItem(session->project, item)));
+    if (info.suffix().compare("dwg", Qt::CaseInsensitive) == 0 && info.exists() &&
+        (!latest.exists() || info.lastModified() > latest.lastModified())) latest = info;
+  }
+  if (latest.exists()) OpenDrawing(latest.absoluteFilePath());
+  else NewDrawing(projectUid);
+  return m_State.activeDrawingIdx > 0;
 }

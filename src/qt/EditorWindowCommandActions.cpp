@@ -181,6 +181,11 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     else { HandleVpscaleCommand(value.toUtf8().toStdString(), m_State, m_Log); Refresh(); }
     return;
   }
+  if (m_State.activeDrawingIdx == 0) {
+    // With no drawing there is nothing to undo or paste into, and the fallback below would create one.
+    static const QStringList needDrawing{"UNDO", "U", "REDO", "PASTE", "PASTECLIP", "COPYCLIP", "CUT"};
+    if (needDrawing.contains(verb)) return;
+  }
   if (verb == "NEW") NewDrawing();
   else if (verb == "COPYCLIP") CopySelectionToClipboard(m_State, m_Log);
   else if (verb == "CUT") CutSelection();
@@ -191,15 +196,14 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     if (!path.isEmpty()) OpenProject(path, true);
   }
   else if (verb == "PROJECTSETTINGS") {
-    if (m_State.activeDrawingIdx > 0 &&
-        m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size()) &&
-        m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid != 0) {
-      ShowProjectSettings(m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid);
-    } else {
-      QMessageBox::information(this, "Project Settings", "Open a drawing that belongs to a project first.");
-    }
+    if (const auto uid = ActiveOrHomeProjectUid(m_State)) ShowProjectSettings(uid);
+    else QMessageBox::information(this, "Project Settings", "Open a project first.");
   }
   else if (verb == "ADDPDFTOPROJECT") AddPdfToProjectFromDisk();
+  else if (verb == "ADDDRAWING" && m_State.activeDrawingIdx == 0) {
+    if (const auto uid = ActiveOrHomeProjectUid(m_State)) ShowAddDrawing(uid);
+    else QMessageBox::information(this, "Add Drawing to Project", "Open a project first.");
+  }
   else if (verb == "POINTCLOUDATTACH" || verb == "IMPORTPOINTCLOUD") ShowPointCloudAttach();
   else if ((verb.startsWith("POINTCLOUDATTACH ") || verb.startsWith("IMPORTPOINTCLOUD ")) && ActiveDrawingReadOnly())
     QMessageBox::information(this, "Attach Point Cloud", "This drawing is read-only. No point cloud was attached.");
@@ -226,10 +230,8 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     }
   }
   else if (verb == "PROJECTHEALTH" || verb == "PACKPROJECT" || verb == "TURNOVER" || verb == "REFRESH") {
-    const auto idx = m_State.activeDrawingIdx;
-    const std::uint32_t uid = idx > 0 && idx < static_cast<int>(m_State.drawingTabs.size())
-        ? m_State.drawingTabs[static_cast<size_t>(idx)].projectUid : 0;
-    if (!uid) QMessageBox::information(this, "Project", "Open a drawing that belongs to a project first.");
+    const std::uint32_t uid = ActiveOrHomeProjectUid(m_State);
+    if (!uid) QMessageBox::information(this, "Project", "Open a project first.");
     else if (verb == "PROJECTHEALTH") ShowProjectHealth(uid);
     else if (verb == "PACKPROJECT") ShowProjectPack(uid);
     else if (verb == "TURNOVER") ShowProjectTurnover(uid);
@@ -446,11 +448,17 @@ bool EditorWindow::RefuseDrawingChangeDuringBlockEdit(const QString& title) {
 
 bool EditorWindow::SwitchDrawing(int index) {
   if (index < 0 || index >= static_cast<int>(m_State.drawingTabs.size())) return false;
-  if (index == m_State.activeDrawingIdx) return true;
+  if (index == m_State.activeDrawingIdx) {
+    if (index == 0 && m_State.projectHomeUid != 0) {  // from a project's Home page to Start
+      m_State.projectHomeUid = 0;
+      Refresh();
+    }
+    return true;
+  }
   if (m_State.blockEditActive) {
     {
       const QSignalBlocker blocker(m_Tabs);
-      m_Tabs->setCurrentIndex(m_State.activeDrawingIdx);
+      m_Tabs->setCurrentIndex(DocumentTabOf(m_State.activeDrawingIdx));
     }
     RefuseDrawingChangeDuringBlockEdit("Switch drawing");
     return false;
@@ -462,6 +470,7 @@ bool EditorWindow::SwitchDrawing(int index) {
   RestoreDocumentFromSnapshot(m_State, index);
   m_State.activeDrawingIdx = index;
   m_State.prevDrawingIdx = index;
+  if (index == 0) m_State.projectHomeUid = 0;
   RefreshProjects();
   m_Viewport->InvalidateGeometry();
   Refresh();

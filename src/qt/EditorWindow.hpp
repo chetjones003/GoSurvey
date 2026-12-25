@@ -18,9 +18,13 @@ namespace update { struct UpdateState; }
 namespace telemetry { struct TelemetryTask; }
 namespace toolspace { struct SelectionSummary; }
 namespace autosave { struct RecoveryEntry; }
+namespace recent { struct Entry; }
 struct EditorAutosaveState;
 
 class EditorViewport;
+class ProjectHomePage;
+struct ProjectHomeModel;
+struct TurnoverCheck;
 class PdfWindow;
 class QTabBar;
 class QImage;
@@ -240,7 +244,25 @@ private:
   void OpenPackedProject();
   void RefreshProjectFiles();
   void ShowAddDrawing(std::uint32_t projectUid, const QString& sourcePath = {});
-  std::uint32_t OpenProject(const QString& path, bool createDrawing);
+  /// Opens a project, or finds it already open. `showHome` brings its Home page to the front.
+  std::uint32_t OpenProject(const QString& path, bool showHome);
+  /// The project Home page (#1931): the document tab every open project has, beside its drawings' tabs.
+  void CreateProjectHomePage();
+  void ShowProjectHome(std::uint32_t projectUid);
+  void RefreshProjectHome();
+  ProjectHomeModel BuildProjectHomeModel(std::uint32_t projectUid);
+  /// Compares past turnovers with the files on disk, off the UI thread.
+  void ServiceTurnoverCheck();
+  /// Closes the project's drawings, asking about unsaved work, then the project. False when the user cancels.
+  bool CloseProject(std::uint32_t projectUid);
+  /// Makes a drawing of the project active: an open one, else its last saved one, else a new one.
+  bool ActivateProjectDrawing(std::uint32_t projectUid);
+  /// The document tabs are Start, one Home per open project, then the drawings.
+  [[nodiscard]] int DocumentTabOf(int drawingIndex) const;
+  void ActivateDocumentTab(int tab);
+  void CloseDocumentTab(int tab);
+  /// The saved picture of a recent drawing, or null (EditorStartPage.cpp).
+  [[nodiscard]] QImage DrawingThumbnail(const QString& drawingPath, const std::vector<recent::Entry>& recents) const;
   void NewProject();
   void RefreshProjects();
   void ServiceUiRequests();
@@ -357,6 +379,8 @@ private:
   QTabBar* m_Tabs = nullptr;
   QTabBar* m_SpaceTabs = nullptr;
   QStackedWidget* m_Pages = nullptr;
+  ProjectHomePage* m_ProjectHome = nullptr;
+  std::shared_ptr<TurnoverCheck> m_TurnoverCheck;
   std::filesystem::path m_StartDataDirectory;
   QWidget* m_RecentTiles = nullptr;
   QWidget* m_ProjectTiles = nullptr;

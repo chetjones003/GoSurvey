@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <set>
 
 namespace projturn {
@@ -56,7 +57,8 @@ std::string FileStem(const std::string& recipient) {
 }
 
 /// CRC-32 and size of a file, streamed. False when it cannot be read.
-bool Fingerprint(const fs::path& file, std::uintmax_t* size, std::string* crcHex) {
+bool Fingerprint(const fs::path& file, std::uintmax_t* size, std::string* crcHex,
+                 const std::atomic<bool>* cancel = nullptr) {
   std::ifstream in(file, std::ios::binary);
   if (!in)
     return false;
@@ -64,6 +66,8 @@ bool Fingerprint(const fs::path& file, std::uintmax_t* size, std::string* crcHex
   std::uintmax_t total = 0;
   std::vector<char> buf(1 << 20);
   while (in) {
+    if (cancel && cancel->load())
+      return false;
     in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
     const std::streamsize n = in.gcount();
     if (n > 0) {
@@ -224,6 +228,103 @@ bool Create(gsproj::Project* p, const std::string& recipient, const std::vector<
   return true;
 }
 
+fs::path DeliveredFile(const gsproj::Project& p, const Entry& e) {
+  if (e.kind == gsproj::kKindInProject) {
+    if (!gsproj::IsSafeRelativePath(e.path))
+      return {};
+    gsproj::TrackedItem item;
+    item.path = e.path;
+    item.kind = e.kind;
+    return fs::u8path(projfiles::ResolveItem(p, item));
+  }
+  if (e.kind != gsproj::kKindLocalLink)
+    return {};
+  for (const gsproj::TrackedItem& t : p.items)
+    if (t.kind == gsproj::kKindLocalLink && t.path == e.path)
+      return fs::u8path(projfiles::ResolveItem(p, t));
+  // "Copy links into the project" keeps the file name, so a former link is looked for by name.
+  const fs::path name = fs::u8path(e.path).filename();
+  for (const gsproj::TrackedItem& t : p.items)
+    if (t.kind == gsproj::kKindInProject && fs::u8path(t.path).filename() == name)
+      return fs::u8path(projfiles::ResolveItem(p, t));
+  return {};
+}
+
+std::string ComparisonKey(const gsproj::Project& p, const std::vector<Record>& records) {
+  std::string key = p.id + '\n' + p.file.u8string();
+  std::map<std::string, std::string> states;  // records mostly name the same files: look at each once
+  for (const Record& r : records) {
+    key += "\n#" + r.file;
+    for (const Entry& e : r.items) {
+      const std::string id = e.kind + '\n' + e.path;
+      if (e.missing) {  // never compared
+        key += '\n' + id + "\nnot delivered";
+        continue;
+      }
+      const auto [state, added] = states.try_emplace(id);
+      if (added) {
+        const fs::path file = DeliveredFile(p, e);
+        std::error_code ec;
+        const std::uintmax_t size = file.empty() ? 0 : fs::file_size(file, ec);
+        state->second = file.u8string();
+        if (!file.empty() && !ec) {
+          state->second += '\n' + std::to_string(size);
+          const auto time = fs::last_write_time(file, ec);
+          if (!ec)
+            state->second += '@' + std::to_string(time.time_since_epoch().count());
+        }
+      }
+      key += '\n' + id + '\n' + std::to_string(e.sizeBytes) + '\n' + e.crcHex + '\n' + state->second;
+    }
+  }
+  return key;
+}
+
+Changes CompareWithDisk(const gsproj::Project& p, const Record& r, const std::atomic<bool>* cancel,
+                        Checksums* checksums) {
+  Checksums own;
+  if (checksums == nullptr)
+    checksums = &own;
+  Changes out;
+  for (const Entry& e : r.items) {
+    if (cancel && cancel->load()) {
+      out.cancelled = true;
+      return out;
+    }
+    if (e.missing)
+      continue;
+    const fs::path file = DeliveredFile(p, e);
+    std::error_code ec;
+    const std::uintmax_t size = file.empty() ? 0 : fs::file_size(file, ec);
+    if (file.empty() || ec) {
+      out.missing.push_back(e.path);
+      continue;
+    }
+    if (size != e.sizeBytes) {
+      out.changed.push_back(e.path);
+      continue;
+    }
+    auto known = checksums->find(file);
+    if (known == checksums->end()) {
+      std::uintmax_t readSize = 0;
+      std::string crc;
+      if (!Fingerprint(file, &readSize, &crc, cancel)) {
+        if (cancel && cancel->load()) {
+          out.cancelled = true;
+          return out;
+        }
+        crc.clear();
+      }
+      known = checksums->emplace(file, crc).first;
+    }
+    if (known->second.empty())
+      out.missing.push_back(e.path);
+    else if (known->second != e.crcHex)
+      out.changed.push_back(e.path);
+  }
+  return out;
+}
+
 bool Read(const fs::path& file, Record* out, std::string* err) {
   std::ifstream f(file, std::ios::binary);
   if (!f)
@@ -233,24 +334,28 @@ bool Read(const fs::path& file, Record* out, std::string* err) {
       !j["recipient"].is_string())
     return Fail(err, "not a turnover record");
   Record r;
-  r.formatVersion = j.value("formatVersion", 0);
-  if (r.formatVersion > kFormatVersion)
-    return Fail(err, "was made by a newer GoSurvey");
-  r.projectId = j.value("projectId", std::string());
-  r.projectName = j.value("projectName", std::string());
-  r.recipient = j["recipient"].get<std::string>();
-  r.createdUnix = j.value("createdUnix", static_cast<std::int64_t>(0));
-  r.date = j.value("date", std::string());
-  for (const json& ji : j["items"]) {
-    if (!ji.is_object() || !ji.contains("path") || !ji["path"].is_string())
-      return Fail(err, "an item has no path");
-    Entry e;
-    e.path = ji["path"].get<std::string>();
-    e.kind = ji.value("kind", std::string(gsproj::kKindInProject));
-    e.sizeBytes = ji.value("sizeBytes", static_cast<std::uintmax_t>(0));
-    e.crcHex = ji.value("crc32", std::string());
-    e.missing = ji.value("missing", false);
-    r.items.push_back(std::move(e));
+  try {
+    r.formatVersion = j.value("formatVersion", 0);
+    if (r.formatVersion > kFormatVersion)
+      return Fail(err, "was made by a newer GoSurvey");
+    r.projectId = j.value("projectId", std::string());
+    r.projectName = j.value("projectName", std::string());
+    r.recipient = j["recipient"].get<std::string>();
+    r.createdUnix = j.value("createdUnix", static_cast<std::int64_t>(0));
+    r.date = j.value("date", std::string());
+    for (const json& ji : j["items"]) {
+      if (!ji.is_object() || !ji.contains("path") || !ji["path"].is_string())
+        return Fail(err, "an item has no path");
+      Entry e;
+      e.path = ji["path"].get<std::string>();
+      e.kind = ji.value("kind", std::string(gsproj::kKindInProject));
+      e.sizeBytes = ji.value("sizeBytes", static_cast<std::uintmax_t>(0));
+      e.crcHex = ji.value("crc32", std::string());
+      e.missing = ji.value("missing", false);
+      r.items.push_back(std::move(e));
+    }
+  } catch (const json::exception&) {  // a field of the wrong type
+    return Fail(err, "not a turnover record");
   }
   if (out)
     *out = std::move(r);

@@ -114,6 +114,17 @@ void SetPackOmitted(gsproj::Project* p, const std::vector<std::string>& rels);
 /// that is not on disk, so the caller can say "unavailable" instead of "missing".
 bool IsPackOmittedName(const gsproj::Project& p, const std::string& fileName);
 
+/// Puts \p picked in the place of the missing tracked file \p itemPath (#1931). An in-project item gets a copy
+/// at the path the project already records, so every drawing that uses it finds it again; a missing link
+/// becomes a copy in its role's folder under its old file name. \p moved receives (old, new) absolute paths
+/// for a former link. Refused (with \p err, nothing changed) when the item is not missing, the file types
+/// differ, or a different file is in the way. The caller saves the .gsproj.
+bool RestoreMissing(gsproj::Project* p, const std::string& itemPath, const std::filesystem::path& picked,
+                    std::pair<std::string, std::string>* moved, std::string* err);
+
+/// Stops tracking \p itemPath, which must be missing from disk. No file is touched.
+bool ForgetMissing(gsproj::Project* p, const std::string& itemPath, std::string* err);
+
 struct CopyLinksResult {
   size_t                   converted = 0;
   std::vector<std::string> failed;  ///< "<path>: why", REQ-201

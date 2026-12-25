@@ -117,6 +117,12 @@ one named drain and nowhere else. Without one, each point drains to the nearest 
 from a large share of the infill gathers on its way to an outlet; a ridge is where neighbouring points drain to
 different outlets.
 
+## Projects
+
+**Project Home**: The page a project opens to and the document tab it keeps while open: its drawings, problems,
+shared points, files and turnovers. The project stays open, and locked for editing, until this tab closes.
+_Avoid_: dashboard.
+
 ## PDF underlays
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.

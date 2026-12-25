@@ -48,8 +48,8 @@ double PointGridNow() {
 }
 bool PointsReadOnly(const AppCommandState& state) {
   const int index = state.activeDrawingIdx;
-  if (index <= 0 || index >= static_cast<int>(state.drawingTabs.size())) return true;
-  const auto uid = state.drawingTabs[index].projectUid;
+  if (index >= static_cast<int>(state.drawingTabs.size()) || (index <= 0 && state.projectHomeUid == 0)) return true;
+  const auto uid = ActiveOrHomeProjectUid(state);
   return std::any_of(state.openProjects.begin(), state.openProjects.end(),
       [uid](const auto& session) { return session.uid == uid && session.readOnly; });
 }
@@ -69,7 +69,7 @@ void EditorWindow::ShowPoints(bool database) {
   // Shared points are edited at their database authority, including hidden entries.
   database = database || ActiveProjectDb(m_State) != nullptr;
   if (database && !ActiveProjectDb(m_State)) {
-    m_Log.push_back("Survey Point Database: open a drawing with shared project points first.");
+    m_Log.push_back("Survey Point Database: open a project, or a drawing that shares its project's points, first.");
     Refresh(); return;
   }
   m_ModalOpen = true;
@@ -94,6 +94,9 @@ void EditorWindow::ShowPoints(bool database) {
   auto* tools = new QHBoxLayout;
   auto* select = new QPushButton("Select in drawing", &dialog); select->setObjectName("selectGridPoints");
   auto* hide = new QPushButton("Hide here", &dialog); hide->setVisible(database);
+  if (m_State.activeDrawingIdx <= 0) {  // opened from the project's Home page: there is no drawing to select or hide in
+    select->hide(); hide->hide(); table->setColumnHidden(6, true); table->setColumnHidden(8, true);
+  }
   auto* remove = new QPushButton("Delete selected", &dialog); remove->setVisible(!database);
   auto* reload = new QPushButton("Refresh", &dialog);
   tools->addWidget(select); tools->addWidget(hide); tools->addWidget(remove); tools->addWidget(reload); tools->addStretch();
@@ -111,7 +114,7 @@ void EditorWindow::ShowPoints(bool database) {
     for (int row = 0; row < table->rowCount(); ++row) {
       bool match = filter->text().isEmpty();
       for (int column = 0; column < table->columnCount(); ++column)
-        match |= table->item(row, column)->text().contains(filter->text(), Qt::CaseInsensitive);
+        if (!table->isColumnHidden(column)) match |= table->item(row, column)->text().contains(filter->text(), Qt::CaseInsensitive);
       table->setRowHidden(row, !match);
     }
   };

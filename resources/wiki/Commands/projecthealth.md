@@ -5,7 +5,7 @@
 
 Opens Project Health: the project's linked, missing and unsaved files, to check before you pack or hand over.
 
-The current drawing must belong to a project.
+Run it from the project's Home page, or with one of the project's drawings active.
 
 ---
 

@@ -74,6 +74,15 @@ projfiles::Health ProjectHealthFor(const AppCommandState& st, std::uint32_t proj
 bool CopyProjectLinksIn(AppCommandState& st, std::uint32_t projectUid, std::vector<std::string>& log,
                         size_t* converted);
 
+/// #1931. Puts \p pickedPath in the place of the missing tracked file \p itemPath (projfiles::RestoreMissing),
+/// saves the project and repoints open drawings. False, with the reason in \p log, when nothing changed.
+bool RestoreMissingProjectFile(AppCommandState& st, std::uint32_t projectUid, const std::string& itemPath,
+                               const std::string& pickedPath, std::vector<std::string>& log);
+
+/// #1931. Takes the missing file \p itemPath off the project's list and saves the project.
+bool ForgetMissingProjectFile(AppCommandState& st, std::uint32_t projectUid, const std::string& itemPath,
+                              std::vector<std::string>& log);
+
 /// REQ-381 (#696 P8). Writes a turnover record for project \p projectUid listing \p chosen (tracked item
 /// paths) for \p recipient, after Project Health (\p acknowledged = the user accepted its problems), and
 /// saves the .gsproj. Reports the outcome in \p log (REQ-201). False when refused or not writable.

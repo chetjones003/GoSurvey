@@ -100,7 +100,7 @@ QSize DrawingDocumentTabBar::tabSizeHint(int index) const {
 // Exactly the tabs' width, so what follows the bar sits right beside the last tab.
 QSize DrawingDocumentTabBar::sizeHint() const {
   QSize size = QTabBar::sizeHint();
-  if (m_Kind == Kind::Space && count() > 0) {
+  if (count() > 0) {
     int width = 2;
     for (int i = 0; i < count(); ++i) width += tabSizeHint(i).width();
     size.setWidth(width);

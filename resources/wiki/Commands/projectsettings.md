@@ -5,7 +5,7 @@
 
 Opens Project Settings: the project's coordinate system, units and defaults.
 
-The current drawing must belong to a project.
+Run it from the project's Home page, or with one of the project's drawings active.
 
 ---
 

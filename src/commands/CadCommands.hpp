@@ -2355,3 +2355,11 @@ bool ComputeSectionClipIndicatorBounds(const AppCommandState& st, ray3d::Vec3* o
 
 bool ComputeCircumcircle(double ax, double ay, double bx, double by, double cx, double cy, double* ox, double* oy,
                          double* r);
+
+/// The project the project commands act on: the active drawing's, or, with no drawing active, the one whose
+/// Home page is showing (#1931). 0 = none.
+inline uint32_t ActiveOrHomeProjectUid(const AppCommandState& st) {
+  if (st.activeDrawingIdx <= 0) return st.projectHomeUid;
+  const auto i = static_cast<size_t>(st.activeDrawingIdx);
+  return i < st.drawingTabs.size() ? st.drawingTabs[i].projectUid : 0u;
+}
