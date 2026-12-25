@@ -5,6 +5,7 @@
 #include <vector>
 
 struct AppCommandState;
+struct SurveyPoint;
 
 enum class SurveyCsvLayout {
   PENZD_PN, ///< P,N,E,Z,D
@@ -22,6 +23,15 @@ struct SurveyFilePoint {
   double northing = 0.0;
   double  elevation = 0.0;
 };
+
+/// Reads a point file as survey points in WORLD coordinates, with no drawing (#1931). A row that cannot be read is
+/// skipped and counted. Files without point numbers are numbered from 1.
+bool SurveyCsvReadPoints(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
+                         std::vector<SurveyPoint>* out, int* skippedOut, std::string* errorOut);
+
+/// A first guess at how a point file is laid out, from its header or its first row. Northing before easting
+/// unless the header says otherwise, so show the user what was assumed.
+void SurveyCsvGuessLayout(const char* pathUtf8, SurveyCsvLayout* layout, bool* hasHeader);
 
 bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
                              std::vector<SurveyFilePoint>* out, int* skippedOut, std::string* errorOut);

@@ -139,7 +139,56 @@ bool OpenInput(const char* path, std::ifstream* out) {
   return static_cast<bool>(*out);
 }
 
+bool IsUtf8(const std::string& s) {
+  for (size_t i = 0; i < s.size();) {
+    const auto c = static_cast<unsigned char>(s[i]);
+    const size_t n = c < 0x80 ? 1 : c >= 0xc2 && c < 0xe0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : c >= 0xf0 && c < 0xf5 ? 4 : 0;
+    if (n == 0 || i + n > s.size())
+      return false;
+    unsigned code = n == 1 ? c : c & (0xffu >> (n + 1));
+    for (size_t k = 1; k < n; ++k) {
+      const auto next = static_cast<unsigned char>(s[i + k]);
+      if ((next & 0xc0) != 0x80)
+        return false;
+      code = (code << 6) | (next & 0x3fu);
+    }
+    if ((n == 3 && (code < 0x800 || (code >= 0xd800 && code < 0xe000))) || (n == 4 && (code < 0x10000 || code > 0x10ffff)))
+      return false;
+    i += n;
+  }
+  return true;
+}
 
+/// Reads one line as UTF-8. Data collectors often write descriptions in Windows-1252 instead, and text that is
+/// not UTF-8 cannot be saved in a project.
+bool NextLine(std::istream& in, std::string* line) {
+  if (!std::getline(in, *line))
+    return false;
+  if (IsUtf8(*line))
+    return true;
+  // What 0x80-0x9f stand for in Windows-1252; the five it leaves undefined become a question mark.
+  static constexpr unsigned kHigh[32] = {0x20ac, '?',    0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160,
+                                         0x2039, 0x0152, '?',    0x017d, '?',    '?',    0x2018, 0x2019, 0x201c, 0x201d, 0x2022,
+                                         0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, '?',    0x017e, 0x0178};
+  std::string out;
+  out.reserve(line->size() + 8);
+  for (const char ch : *line) {
+    const auto c = static_cast<unsigned char>(ch);
+    const unsigned code = c >= 0x80 && c < 0xa0 ? kHigh[c - 0x80] : c;
+    if (code < 0x80) {
+      out += static_cast<char>(code);
+    } else if (code < 0x800) {
+      out += static_cast<char>(0xc0 | (code >> 6));
+      out += static_cast<char>(0x80 | (code & 0x3f));
+    } else {
+      out += static_cast<char>(0xe0 | (code >> 12));
+      out += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+      out += static_cast<char>(0x80 | (code & 0x3f));
+    }
+  }
+  *line = std::move(out);
+  return true;
+}
 
 void SplitLines(const std::string& blob, std::vector<std::string>* lines) {
   lines->clear();
@@ -517,8 +566,8 @@ void SurveyCsvRefreshImportPreview(AppCommandState& st) {
   st.surveyImportPreviewDirty = false;
 }
 
-bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
-                             std::vector<SurveyFilePoint>* out, int* skippedOut, std::string* errorOut) {
+bool SurveyCsvReadPoints(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
+                         std::vector<SurveyPoint>* out, int* skippedOut, std::string* errorOut) {
   if (out)
     out->clear();
   if (skippedOut)
@@ -539,11 +588,11 @@ bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool 
   }
 
   const bool hasId = LayoutHasPointId(layout);
-  int autoId = 1;  // only feeds ParseDataRow's id column; nothing here is stored in the drawing
+  int autoId = 1;
   std::string line;
   size_t lineNo = 0;
 
-  while (std::getline(f, line)) {
+  while (NextLine(f, &line)) {
     ++lineNo;
     if (skipFirstRow && lineNo == 1)
       continue;
@@ -559,12 +608,77 @@ bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool 
     }
     if (!hasId)
       autoId = counter;
-    SurveyFilePoint p;
-    p.easting = pr.worldE;   // world, in double — the surface builder triangulates in world (ADR-028 (d))
-    p.northing = pr.worldN;
-    p.elevation = pr.pt.elevation;
-    out->push_back(p);
+    out->push_back(std::move(pr.pt));  // seeded with the world coordinates, in double
   }
+  if (f.bad()) {
+    out->clear();
+    if (errorOut)
+      *errorOut = "the file could not be read to its end";
+    return false;
+  }
+  return true;
+}
+
+void SurveyCsvGuessLayout(const char* pathUtf8, SurveyCsvLayout* layout, bool* hasHeader) {
+  *layout = SurveyCsvLayout::PENZD_PN;
+  *hasHeader = false;
+  std::ifstream f;
+  if (!pathUtf8 || !pathUtf8[0] || !OpenInput(pathUtf8, &f))
+    return;
+  std::string line;
+  for (size_t lineNo = 1; NextLine(f, &line); ++lineNo) {
+    if (Trim(line).empty())
+      continue;
+    const std::vector<std::string> cells = SplitCsvLine(line);
+    double number = 0.0;
+    // A heading or title has no numbers; a description in a data row is only ever one of several columns.
+    if (std::none_of(cells.begin(), cells.end(), [&](const std::string& c) { return ParseDoubleStrict(c, &number); })) {
+      *hasHeader = *hasHeader || lineNo == 1;
+      const auto columnOf = [&cells](char letter, char axis) {
+        for (size_t i = 0; i < cells.size(); ++i) {
+          std::string c = Trim(cells[i]);
+          std::transform(c.begin(), c.end(), c.begin(), [](unsigned char x) { return static_cast<char>(std::tolower(x)); });
+          const std::string word = letter == 'n' ? "north" : "east";
+          if (c == std::string(1, letter) || c == std::string(1, axis) || c.rfind(word, 0) == 0)
+            return static_cast<int>(i);
+        }
+        return -1;
+      };
+      const int north = columnOf('n', 'y'), east = columnOf('e', 'x');
+      if (north < 0 || east < 0)
+        continue;  // a title, or headings that do not say; the first row of numbers decides
+      if (std::min(north, east) > 0)
+        *layout = east < north ? SurveyCsvLayout::PENZD_PE : SurveyCsvLayout::PENZD_PN;
+      else
+        *layout = east < north ? SurveyCsvLayout::ENZ : SurveyCsvLayout::NEZ;
+      return;
+    }
+    size_t numbers = 0;
+    double value[3] = {};
+    while (numbers < cells.size() && ParseDoubleStrict(cells[numbers], &number)) {
+      if (numbers < 3)
+        value[numbers] = number;
+      ++numbers;
+    }
+    int id = 0;
+    const bool whole = ParseIntStrict(cells[0], &id);
+    // Three numbers can be P,N,E or N,E,Z: a point number is smaller than an easting, a northing larger than an elevation.
+    const bool numbered = whole && (numbers > 3 || (numbers == 3 && std::abs(value[2]) > std::abs(value[0])));
+    *layout = numbered ? SurveyCsvLayout::PENZD_PN : SurveyCsvLayout::NEZ;
+    return;
+  }
+}
+
+bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
+                             std::vector<SurveyFilePoint>* out, int* skippedOut, std::string* errorOut) {
+  std::vector<SurveyPoint> points;
+  if (out)
+    out->clear();
+  if (!SurveyCsvReadPoints(pathUtf8, layout, skipFirstRow, out ? &points : nullptr, skippedOut, errorOut))
+    return false;
+  out->reserve(points.size());
+  for (const SurveyPoint& p : points)
+    out->push_back({p.easting, p.northing, p.elevation});
   return true;
 }
 
@@ -603,7 +717,7 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log) {
   std::unordered_set<int> used;
   for (const auto& point : st.drawing.surveyPoints) used.insert(point.id);
 
-  while (std::getline(f, line)) {
+  while (NextLine(f, &line)) {
     ++lineNo;
     if (st.surveyImportCsvSkipFirstRow && lineNo == 1)
       continue;

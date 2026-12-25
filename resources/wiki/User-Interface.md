@@ -13,9 +13,11 @@ one before entering drawing commands.
 
 ## Start page
 
-Choose **New drawing**, **Open drawing**, **New project**, or **Open project** to get
-to work. Recent drawings and recent projects open from cards; a project opens to its Home page. Use the search box to filter by
-name or path, or switch to the list view to scan drawing details. **Getting started**
+Your projects come first, then your recent drawings, both as cards. **New project** opens the
+New Project form (see [[Files and Drawings]]), and a project card opens the project's Home page. A drawing's card names the
+project it is in; a DWG drawing that is in none offers **Make a project from this**. **New drawing** and
+**Open drawing** work without a project. Use the search box to filter projects by name, job number, client, location or
+path, and drawings by name or path, or switch to the list view to scan the details. **Getting started**
 walks through a first drawing. **User guide** opens the documentation index.
 
 ## Title bar

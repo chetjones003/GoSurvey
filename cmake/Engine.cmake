@@ -369,6 +369,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/ConvertDrawing.cpp
   src/commands/EntityId.cpp
   src/commands/ProjectAddFlow.cpp
+  src/commands/ProjectCreate.cpp
   src/commands/ProjectFiles.cpp
   src/commands/ProjectPoints.cpp
   src/commands/ProjectSettings.cpp

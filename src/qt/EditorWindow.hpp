@@ -7,6 +7,7 @@
 #include <QPointer>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <optional>
 #include "CadCommands.hpp"
@@ -263,7 +264,8 @@ private:
   void CloseDocumentTab(int tab);
   /// The saved picture of a recent drawing, or null (EditorStartPage.cpp).
   [[nodiscard]] QImage DrawingThumbnail(const QString& drawingPath, const std::vector<recent::Entry>& recents) const;
-  void NewProject();
+  /// Opens the New Project form, with \p files already listed to bring in.
+  void NewProject(const QStringList& files = {});
   void RefreshProjects();
   void ServiceUiRequests();
   void ShowLayers();
@@ -386,6 +388,11 @@ private:
   QWidget* m_ProjectTiles = nullptr;
   QLineEdit* m_RecentSearch = nullptr;
   std::vector<std::pair<std::filesystem::path, QImage>> m_ProjectPictures;  ///< a picture for each recent project, by its file
+  struct RecentProjectFacts {
+    QString jobNumber, client, location;
+    int drawings = -1;  ///< -1 when the project file cannot be read
+  };
+  std::map<std::string, RecentProjectFacts> m_ProjectFacts;  ///< for each recent project, by its path in the list
   QPlainTextEdit* m_Transcript = nullptr;
   QLineEdit* m_Command = nullptr;
   QListView* m_CommandSuggestions = nullptr;

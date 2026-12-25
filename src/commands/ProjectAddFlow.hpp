@@ -11,9 +11,12 @@
 //                           database. The user's original is never opened for writing.
 
 #include "CadCommands.hpp"
+#include "ProjectSettings.hpp"
 #include <GoSurvey/Survey/DrawingConversion.hpp>
 #include "io/src/ProjectAddDrawing.hpp"
 
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -49,6 +52,11 @@ struct AddDrawingPlan {
   bool CanConvert() const { return conversion.Needed() && !converted && conversion.ok && blockers.empty(); }
 };
 
+/// The two halves of step 1, for a caller that shows a drawing before its project exists (a new project,
+/// below): read it once, then check it again each time the project's settings change.
+bool LoadAddDrawing(const std::string& dwgPath, AddDrawingPlan* out, std::vector<std::string>& log);
+bool CheckAddDrawing(const AppCommandState& st, std::uint32_t projectUid, AddDrawingPlan* plan);
+
 /// Step 1. Never throws; a failure is in \p out->error.
 void PrepareAddDrawing(const AppCommandState& st, std::uint32_t projectUid, const std::string& dwgPath,
                        AddDrawingPlan* out, std::vector<std::string>& log);
@@ -68,4 +76,63 @@ struct AddDrawingResult {
 /// database is unavailable, the plan is still blocked, or the copy cannot be written. \p now is the
 /// caller's monotonic clock in seconds (the database's debounced save).
 bool CommitAddDrawing(AppCommandState& st, AddDrawingPlan& plan, double now, AddDrawingResult* out,
+                      std::vector<std::string>& log);
+
+// ---- A new project with the files the user already has (#1931, ProjectCreate.cpp) ----------------
+
+/// One file on the New Project form.
+struct NewProjectFile {
+  enum class Kind : std::uint8_t { Drawing, Points, Pdf, PointCloud, Unsupported };
+  enum class State : std::uint8_t {
+    Ready,    ///< comes in as it is
+    Changed,  ///< comes in, but not exactly as it is: the note says what differs
+    Blocked,  ///< cannot come in; the note says why
+  };
+  std::string    path;  ///< UTF-8, absolute; only ever read
+  Kind           kind = Kind::Unsupported;
+  bool           include = true;
+  State          state = State::Ready;
+  std::string    note;  ///< one line for the user, set by CheckNewProjectFiles
+  std::string    error;  ///< why it could not be read at all
+  std::uintmax_t sizeBytes = 0;
+
+  /// Points: which column is which (SurveyCsvLayoutFromUiIndex) and whether the first row is a heading.
+  int                      pointLayout = 0;
+  bool                     pointHeader = false;
+  std::vector<SurveyPoint> points;  ///< world coordinates
+  int                      badRows = 0;
+
+  /// Drawings: loaded once, with the coordinate system and units it was drawn in.
+  std::unique_ptr<AddDrawingPlan> drawing;
+  std::string                     zoneCode;
+  int                             insUnits = 0;
+  bool                            usSurveyFoot = true;
+
+  bool Blocks() const { return include && state == State::Blocked; }
+};
+
+/// Reads \p path for the form. A file that cannot be used comes back Blocked, never dropped.
+NewProjectFile ReadNewProjectFile(const std::string& path, std::vector<std::string>& log);
+
+/// Reads a point file again after its pointLayout or pointHeader was changed.
+void ReadNewProjectPoints(NewProjectFile* file);
+
+/// Sets every file's state and note for a project with these settings. The files are checked in order, as
+/// they will be brought in: a point number an earlier file already uses gets a new number.
+void CheckNewProjectFiles(const ProjectSettings& settings, std::vector<NewProjectFile>* files);
+
+struct NewProjectRequest {
+  std::string             parentFolder;  ///< UTF-8; the project gets its own folder in it
+  std::string             name;
+  gsproj::ProjectDetails  details;
+  ProjectSettings         settings;
+  std::string             settingsJson = "{}";  ///< the earlier project's settings text; members this version does not know are kept
+};
+
+/// Creates the project and copies the included files into it. All or nothing: on failure everything this call
+/// wrote is removed, files that were already in the folder are left alone, \p err says why, and the files are
+/// ready for another try. The originals are only read. \p progress (may be null) is told each file's index
+/// before it is brought in. \p now is the caller's monotonic clock.
+bool CreateNewProject(const NewProjectRequest& request, std::vector<NewProjectFile>* files, double now,
+                      const std::function<void(std::size_t)>& progress, std::string* projectFile, std::string* err,
                       std::vector<std::string>& log);

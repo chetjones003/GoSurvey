@@ -37,6 +37,27 @@ Tabs can be hidden with **Settings → Display → Display File Tabs**.
 ## Projects
 
 A project keeps a job's drawings, survey points, PDFs and scans in one folder, with one coordinate system.
+
+Choose **New project** on the Start page to create one. Only the name is required:
+
+| On the New Project form | What it does |
+|---|---|
+| **Name**, **Job number**, **Client**, **Location** | Say what the job is. Clients and locations from your other projects are offered as you type |
+| **Save in** | The folder the project's own folder is created in. It starts at the folder of your last project |
+| **Settings from** | Copies the settings of an earlier project, or starts from the standard ones |
+| **Coordinates** | Type part of a coordinate system's name or code and pick it from the list. Clear the field to choose later |
+| **Units** | Follow the coordinate system you pick. A note appears if you change them to something else |
+| **Bring in what you already have** | Drop or browse for DWG drawings, CSV or TXT point files, PDFs and scans. Each one says what will happen to it |
+
+Files are copied, and the points in a point file are added to the project's shared points; the originals are only read.
+A point file shows its first point, so you can check that the northing and easting are the right way round and change
+the column order if not. A point number already used for a different point gets a new number, so both are kept; an exact repeat of a
+point is left out. A drawing in
+another coordinate system or unit is converted as it is copied. If a file cannot come in, untick it or fix it.
+
+If anything fails while the project is being created, nothing is left behind and the form keeps what you typed.
+Change the job number, client or location later under **Details** in [[Commands/projectsettings]].
+
 Opening a project shows its **Home** page. No drawing is created, and the project stays open until you close
 its Home tab.
 

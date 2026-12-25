@@ -49,6 +49,7 @@ constexpr int kCardGap = 18;
 constexpr int kCardMinWidth = 190;
 constexpr int kCardMaxColumns = 8;
 constexpr int kCardFooterHeight = 56;
+constexpr int kCardFooterWithLinkHeight = 76;
 /// Room a shelf keeps around its cards so their shadows are not cut off.
 constexpr QMargins kShadowRoom(16, 8, 16, 26);
 
@@ -69,7 +70,7 @@ class TopographicStartBody final : public QWidget {
   }
 };
 
-/// The accent-filled New drawing button needs a white icon; the theme-tinted icons follow the text colour.
+/// The accent-filled New project button needs a white icon; the theme-tinted icons follow the text colour.
 QIcon WhiteIcon(const QString& name) {
   QIcon icon;
   for (int scale : {1, 2, 3}) {
@@ -83,8 +84,9 @@ QIcon WhiteIcon(const QString& name) {
   return icon;
 }
 
-QString RelativeDay(const QDateTime& when) {
+QString RelativeDay(const QDateTime& when, bool time = true) {
   const qint64 days = when.date().daysTo(QDate::currentDate());
+  if (days == 0 && !time) return "Today";
   if (days == 0) return "Today, " + QLocale().toString(when.time(), QLocale::ShortFormat);
   if (days == 1) return "Yesterday";
   return when.toString("d MMM yyyy");
@@ -139,6 +141,12 @@ public:
       for (int index = 0; index < grid->count(); ++index)
         if (auto* tile = qobject_cast<QToolButton*>(grid->itemAt(index)->widget()))
           tile->setFixedHeight(std::max(side, kCardMinWidth));
+      // This runs while the page is placing the shelf, too late for the new height to count; ask again after.
+      QTimer::singleShot(0, this, [this] {
+        if (layout()) layout()->invalidate();
+        updateGeometry();
+        if (auto* page = parentWidget() ? parentWidget()->layout() : nullptr) page->activate();
+      });
     }
     if (m_Columns == columns) return;
     m_Columns = columns;
@@ -332,9 +340,10 @@ QLabel* MakeTileLabel(const QString& text, const char* objectName, QWidget* pare
   return label;
 }
 
-/// A square card: the picture, then a caption with a title, a detail line and the actions button.
+/// A square card: the picture, then a caption with a title, a detail line and the actions button. `last` (may be null)
+/// is a third caption line.
 RecentTile* MakeCard(QWidget* parent, const char* objectName, const QImage& picture, const QString& title,
-                     const QString& detail, QToolButton* more) {
+                     const QString& detail, QToolButton* more, QWidget* last = nullptr) {
   auto* tile = new RecentTile(parent, true);
   tile->setObjectName(objectName);
   auto* card = new QVBoxLayout(tile);
@@ -342,7 +351,7 @@ RecentTile* MakeCard(QWidget* parent, const char* objectName, const QImage& pict
   card->setSpacing(0);
   card->addWidget(new RecentDrawingPreview(picture, tile), 1);
   auto* footer = new QWidget(tile);
-  footer->setFixedHeight(kCardFooterHeight);
+  footer->setFixedHeight(last ? kCardFooterWithLinkHeight : kCardFooterHeight);
   auto* caption = new QHBoxLayout(footer);
   caption->setContentsMargins(11, 8, 6, 8);
   caption->setSpacing(4);
@@ -350,6 +359,7 @@ RecentTile* MakeCard(QWidget* parent, const char* objectName, const QImage& pict
   text->setSpacing(1);
   text->addWidget(MakeTileLabel(title, "startTileTitle", footer));
   text->addWidget(MakeTileLabel(detail, "startTileDetail", footer));
+  if (last) text->addWidget(last);
   caption->addLayout(text, 1);
   caption->addWidget(more);
   card->addWidget(footer);
@@ -390,12 +400,13 @@ QImage PlaceholderPicture(bool dark, Draw&& draw) {
   return image;
 }
 
+/// The project a drawing belongs to, in words, or empty for a loose drawing.
 QString DrawingProjectTag(const QString& drawingPath) {
   const auto found = gsproj::FindProjectFor(std::filesystem::path(drawingPath.toStdWString()));
-  if (found.state == gsproj::FindState::Damaged) return "Project (damaged)";
-  if (found.state != gsproj::FindState::Found) return "Standalone";
+  if (found.state == gsproj::FindState::Damaged) return "In a damaged project";
+  if (found.state != gsproj::FindState::Found) return {};
   gsproj::Project project;
-  return gsproj::Load(found.file, &project, nullptr) ? QString::fromUtf8(project.name.c_str()) : "Project";
+  return gsproj::Load(found.file, &project, nullptr) ? "In " + QString::fromUtf8(project.name.c_str()) : "In a project";
 }
 
 } // namespace
@@ -483,15 +494,15 @@ void EditorWindow::CreateStartPage(std::filesystem::path dataDir) {
     rail->addWidget(button);
     return button;
   };
-  addNav("startNewDrawing", "file-new.svg", "New drawing", "Start a drawing from a survey template",
-         [this] { NewDrawing(); })->setIcon(WhiteIcon("file-new.svg"));
+  addNav("startNewProject", "folder-new.svg", "New project…", "Keep a job's drawings, points and files together",
+         [this] { NewProject(); })->setIcon(WhiteIcon("folder-new.svg"));
   rail->addSpacing(4);
-  addNav("startOpenDrawing", "file-open.svg", "Open drawing…", "Open a DWG or DXF drawing", [this] { Submit("OPEN"); });
-  addCaption("PROJECTS");
-  addNav("startNewProject", "folder-new.svg", "New project…", "Create a project for related drawings",
-         [this] { NewProject(); });
   addNav("startOpenProject", "file-open.svg", "Open project…", "Open a GoSurvey project",
          [this] { Submit("OPENPROJECT"); });
+  addCaption("DRAWINGS");
+  addNav("startNewDrawing", "file-new.svg", "New drawing", "Start a drawing from a survey template",
+         [this] { NewDrawing(); });
+  addNav("startOpenDrawing", "file-open.svg", "Open drawing…", "Open a DWG or DXF drawing", [this] { Submit("OPEN"); });
   addCaption("TOOLS");
   addNav("startImportPoints", "file-import.svg", "Import points…", "Import a survey point file",
          [this] { Submit("IMPORTPOINTS"); });
@@ -553,11 +564,11 @@ void EditorWindow::CreateStartPage(std::filesystem::path dataDir) {
     return header;
   };
 
-  auto* recentHeader = addSection("Recent drawings", "recentSeeAll", m_RecentShowAll, [this] { RefreshRecentDrawings(); });
+  auto* projectsHeader = addSection("Projects", "projectsSeeAll", m_ShowAllProjects, [this] { RefreshRecentProjects(); });
   m_RecentSearch = new QLineEdit(body);
   m_RecentSearch->setObjectName("recentDrawingSearch");
   m_RecentSearch->setAccessibleName("Search recent drawings and projects");
-  m_RecentSearch->setAccessibleDescription("Filter recent drawings and projects by name or file path.");
+  m_RecentSearch->setAccessibleDescription("Filter projects by name, job number, client or location, and drawings by name or file path.");
   m_RecentSearch->setPlaceholderText("Search recent work");
   m_RecentSearch->setMinimumWidth(130);
   m_RecentSearch->setMaximumWidth(230);
@@ -571,7 +582,12 @@ void EditorWindow::CreateStartPage(std::filesystem::path dataDir) {
   connect(m_RecentSearch, &QLineEdit::textChanged, clearDrawingSearch,
           [clearDrawingSearch](const QString& text) { clearDrawingSearch->setVisible(!text.isEmpty()); });
   connect(clearDrawingSearch, &QAction::triggered, m_RecentSearch, &QLineEdit::clear);
-  recentHeader->addWidget(m_RecentSearch, 2);
+  projectsHeader->addWidget(m_RecentSearch, 2);
+  m_ProjectTiles = new RecentShelf(body);
+  m_ProjectTiles->setObjectName("recentProjectTiles");
+  bodyLayout->addWidget(m_ProjectTiles);
+
+  auto* recentHeader = addSection("Recent drawings", "recentSeeAll", m_RecentShowAll, [this] { RefreshRecentDrawings(); });
   auto* sort = new QComboBox(body);
   sort->setObjectName("recentDrawingSort");
   sort->setAccessibleName("Sort recent drawings");
@@ -594,16 +610,11 @@ void EditorWindow::CreateStartPage(std::filesystem::path dataDir) {
   };
   addViewButton("recentGridMode", "Cards", false);
   addViewButton("recentListMode", "List", true);
-  recentHeader->addWidget(viewSwitch);
+  projectsHeader->addWidget(viewSwitch);
   m_RecentTiles = new RecentShelf(body);
   m_RecentTiles->setObjectName("recentDrawingTiles");
   bodyLayout->addWidget(m_RecentTiles);
   connect(sort, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) { RefreshRecentDrawings(); });
-
-  addSection("Recent projects", "projectsSeeAll", m_ShowAllProjects, [this] { RefreshRecentProjects(); });
-  m_ProjectTiles = new RecentShelf(body);
-  m_ProjectTiles->setObjectName("recentProjectTiles");
-  bodyLayout->addWidget(m_ProjectTiles);
   bodyLayout->addStretch(1);
   auto* searchPause = new QTimer(m_RecentSearch);
   searchPause->setSingleShot(true);
@@ -661,7 +672,8 @@ void EditorWindow::RefreshRecentDrawings() {
     const QString lastOpened = RelativeDay(opened);
     const QString projectTag = DrawingProjectTag(path);
     const QString folder = QDir::toNativeSeparators(QFileInfo(path).absolutePath());
-    const QString tip = name + "\n" + path + "\n" + lastOpened + " · " + projectTag;
+    const QString tip = name + "\n" + path + "\n" + lastOpened + (projectTag.isEmpty() ? QString() : " · " + projectTag);
+    const bool canStartProject = projectTag.isEmpty() && QFileInfo(path).suffix().compare("dwg", Qt::CaseInsensitive) == 0;
     QImage thumbnail = LoadThumbnail(dir, entry);
     if (!HasVisibleDrawingPreview(thumbnail)) {
       // No saved picture yet: show the file type.
@@ -687,12 +699,15 @@ void EditorWindow::RefreshRecentDrawings() {
         }
       });
     };
-    auto showDrawingMenu = [this, path, recentDrawingStore, openRecentDrawing](QWidget* owner, const QPoint& globalPosition) noexcept {
+    auto showDrawingMenu = [this, path, recentDrawingStore, openRecentDrawing, canStartProject](QWidget* owner, const QPoint& globalPosition) noexcept {
       RunUiActionSafely([&] {
       const bool fileExists = QFileInfo::exists(path);
       QMenu menu(owner);
       auto* openAction = menu.addAction("Open");
       openAction->setEnabled(fileExists);
+      if (canStartProject)
+        menu.addAction("Make a Project From This…", this, [this, path]() noexcept { RunUiActionSafely([&] { NewProject({path}); }); })
+            ->setEnabled(fileExists);
       auto* folderAction = menu.addAction("Open Containing Folder", this, [path, fileExists]() noexcept {
         RunUiActionSafely([&] {
           if (fileExists) QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
@@ -723,10 +738,22 @@ void EditorWindow::RefreshRecentDrawings() {
       menu.exec(globalPosition);
       });
     };
+    // Which project the drawing is in, or for a loose one the way to give it one.
+    const auto projectLine = [&](QWidget* parent) -> QWidget* {
+      if (!canStartProject || !QFileInfo::exists(path)) return MakeTileLabel(projectTag, "startTileDetail", parent);
+      auto* link = new QPushButton("Make a project from this", parent);
+      link->setObjectName("startTileLink");
+      link->setAccessibleName("Make a project from " + name);
+      link->setCursor(Qt::PointingHandCursor);
+      link->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+      // Later: creating the project fills this page again, which deletes the link.
+      connect(link, &QPushButton::clicked, this, [this, path] { NewProject({path}); }, Qt::QueuedConnection);
+      return link;
+    };
     if (!m_RecentListView) {
       auto* tile = MakeCard(m_RecentTiles, "recentDrawingTile", thumbnail, name,
                             QFileInfo(path).suffix().toUpper() + "  ·  " + lastOpened,
-                            MakeMoreButton(m_RecentTiles, name, "Drawing actions", showDrawingMenu));
+                            MakeMoreButton(m_RecentTiles, name, "Drawing actions", showDrawingMenu), projectLine(m_RecentTiles));
       tile->setAccessibleName("Open " + name);
       tile->setToolTip(tip);
       tile->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -756,6 +783,12 @@ void EditorWindow::RefreshRecentDrawings() {
     identity->addWidget(MakeTileLabel(name, "startTileTitle", tile));
     identity->addWidget(MakeTileLabel(folder, "startTileDetail", tile));
     row->addLayout(identity, 1);
+    auto* project = projectLine(tile);
+    if (!canStartProject) {
+      project->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+      project->setMaximumWidth(200);
+    }
+    row->addWidget(project);
     auto* modified = MakeTileLabel(lastOpened, "startTileDetail", tile);
     modified->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     row->addWidget(modified);
@@ -799,11 +832,31 @@ void EditorWindow::RefreshRecentProjects(bool keepPictures) {
   const auto recentProjectStore =
       std::make_shared<const std::filesystem::path>(m_StartDataDirectory / "gosurvey-recent-projects.json");
   auto entries = recent::Load(*recentProjectStore);
+  if (!keepPictures) {
+    m_ProjectFacts.clear();
+    for (const auto& entry : entries) {
+      gsproj::Project project;
+      if (!gsproj::Load(std::filesystem::u8path(entry.path), &project, nullptr)) continue;
+      const auto text = [](const std::string& value) { return QString::fromUtf8(value.c_str()); };
+      const auto drawings = std::count_if(project.items.begin(), project.items.end(), [&](const auto& item) {
+        return text(item.path).endsWith(".dwg", Qt::CaseInsensitive);
+      });
+      m_ProjectFacts[entry.path] = {text(project.details.jobNumber), text(project.details.client),
+                                    text(project.details.location), static_cast<int>(drawings)};
+    }
+  }
+  const auto factsOf = [this](const recent::Entry& entry) {
+    const auto found = m_ProjectFacts.find(entry.path);
+    return found == m_ProjectFacts.end() ? RecentProjectFacts{} : found->second;
+  };
   const QString query = m_RecentSearch ? m_RecentSearch->text().trimmed() : QString();
   if (!query.isEmpty())
     entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const auto& entry) {
-      return !QString::fromUtf8(entry.name.c_str()).contains(query, Qt::CaseInsensitive) &&
-             !QString::fromUtf8(entry.path.c_str()).contains(query, Qt::CaseInsensitive);
+      const auto facts = factsOf(entry);
+      const QStringList searched{QString::fromUtf8(entry.name.c_str()), QString::fromUtf8(entry.path.c_str()),
+                                 facts.jobNumber, facts.client, facts.location};
+      return std::none_of(searched.begin(), searched.end(),
+                          [&](const QString& text) { return text.contains(query, Qt::CaseInsensitive); });
     }), entries.end());
   constexpr size_t projectLimit = 6;
   if (auto* seeAll = findChild<QToolButton*>("projectsSeeAll"))
@@ -834,6 +887,13 @@ void EditorWindow::RefreshRecentProjects(bool keepPictures) {
     const QString name = QString::fromUtf8(entry.name.c_str());
     const QString path = QString::fromUtf8(entry.path.c_str());
     const QString lastOpened = RelativeDay(QDateTime::fromSecsSinceEpoch(entry.lastOpenedUnix));
+    const auto facts = factsOf(entry);
+    QStringList about;
+    if (!facts.jobNumber.isEmpty()) about << facts.jobNumber;
+    if (facts.drawings >= 0) about << (facts.drawings == 0 ? QString("No drawings") : facts.drawings == 1 ? QString("1 drawing") : QString("%1 drawings").arg(facts.drawings));
+    QStringList who;
+    for (const QString& value : {facts.client, facts.location})
+      if (!value.isEmpty()) who << value;
     const QString projectFolder = QDir::toNativeSeparators(QFileInfo(path).absolutePath());
     const auto openRecentProject = [this, path, recentProjectStore]() noexcept {
       RunUiActionSafely([&] {
@@ -878,18 +938,18 @@ void EditorWindow::RefreshRecentProjects(bool keepPictures) {
       auto* identity = new QVBoxLayout;
       identity->setSpacing(1);
       identity->addWidget(MakeTileLabel(name, "startTileTitle", tile));
-      identity->addWidget(MakeTileLabel(projectFolder, "startTileDetail", tile));
+      identity->addWidget(MakeTileLabel((about + who + QStringList{projectFolder}).join("  ·  "), "startTileDetail", tile));
       row->addLayout(identity, 1);
       auto* opened = MakeTileLabel(lastOpened, "startTileDetail", tile);
       opened->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
       row->addWidget(opened);
       row->addWidget(MakeMoreButton(tile, name, "Project actions", showProjectMenu));
     } else {
-      tile = MakeCard(m_ProjectTiles, "recentProjectTile", projectPicture(path), name, "Project  ·  " + lastOpened,
+      tile = MakeCard(m_ProjectTiles, "recentProjectTile", projectPicture(path), name, (about + QStringList{RelativeDay(QDateTime::fromSecsSinceEpoch(entry.lastOpenedUnix), false)}).join("  ·  "),
                       MakeMoreButton(m_ProjectTiles, name, "Project actions", showProjectMenu));
     }
     tile->setAccessibleName("Open project " + name);
-    tile->setToolTip(name + "\n" + projectFolder + "\n" + lastOpened);
+    tile->setToolTip((QStringList{name} + (who.isEmpty() ? who : QStringList{who.join("  ·  ").toHtmlEscaped()}) + QStringList{projectFolder, lastOpened}).join("\n"));
     tile->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(tile, &QWidget::customContextMenuRequested, this, [tile, showProjectMenu](const QPoint& position) {
       showProjectMenu(tile, tile->mapToGlobal(position));
@@ -899,7 +959,7 @@ void EditorWindow::RefreshRecentProjects(bool keepPictures) {
   }
   if (entries.empty()) {
     auto* empty = new QLabel(!query.isEmpty() ? "No projects match this search."
-        : "No recent projects yet. A project keeps related drawings and survey points together.", m_ProjectTiles);
+        : "No projects yet. A project keeps a job's drawings, survey points and files together. Choose New project to start one.", m_ProjectTiles);
     empty->setObjectName("recentProjectsEmptyState");
     empty->setWordWrap(true);
     rows->addWidget(empty, 0, 0);

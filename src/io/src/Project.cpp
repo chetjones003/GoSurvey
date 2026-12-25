@@ -35,11 +35,19 @@ std::string NewGuid() {
 bool NameIsLegal(const std::string& name) {
   if (name.empty() || name.front() == ' ' || name.back() == ' ' || name.back() == '.')
     return false;
-  return name.find_first_of("\\/:*?\"<>|") == std::string::npos;
+  if (name.find_first_of("\\/:*?\"<>|") != std::string::npos ||
+      std::any_of(name.begin(), name.end(), [](unsigned char c) { return c < 32; }))
+    return false;
+  // Windows keeps these names for devices, with or without an extension.
+  std::string stem = name.substr(0, name.find('.'));
+  std::transform(stem.begin(), stem.end(), stem.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+  if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL")
+    return false;
+  return !(stem.size() == 4 && (stem.rfind("COM", 0) == 0 || stem.rfind("LPT", 0) == 0) && stem[3] >= '1' && stem[3] <= '9');
 }
 
 bool IsGsproj(const fs::path& p) {
-  std::string e = p.extension().string();
+  std::string e = p.extension().u8string();  // string() throws on a character the system code page lacks
   std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return e == kExtension;
 }
@@ -130,17 +138,43 @@ std::map<std::string, std::string> StandardLayout() {
           {"pdfs", "PDFs"},         {"turnovers", "Turnovers"}, {"settings", "Settings"}};
 }
 
-bool Create(const fs::path& parentDir, const std::string& name, Project* out, std::string* err) {
+std::string CreateProblem(const fs::path& parentDir, const std::string& name) {
   if (!NameIsLegal(name))
-    return Fail(err, "The project name is empty or contains characters a folder name cannot have.");
+    return "The project name is empty or contains characters a folder name cannot have.";
   std::error_code ec;
   const fs::path folder = parentDir / fs::u8path(name);
+  const fs::path points = folder / "Points" / "survey-points.gspdb";
+  const fs::path pointsTemp = folder / "Points" / "survey-points.gspdb.tmp";
+  const fs::path projectTemp = folder / fs::u8path(name + kExtension + ".tmp");
+  const fs::path lock = folder / fs::u8path(name + kExtension + ".lock");
+  // Windows stops at 260 characters, the end mark included. native() counts them as Windows does.
+  if (std::max({pointsTemp.native().size(), projectTemp.native().size(), lock.native().size()}) > 259)
+    return "The folder path is too long for Windows. Use a shorter name or another folder.";
   if (fs::exists(folder, ec)) {
-    for (const auto& e : fs::directory_iterator(folder, ec))
-      if (IsGsproj(e.path()))
-        return Fail(err, "That folder already contains a project.");
+    if (!fs::is_directory(folder, ec))
+      return "A file with that name is already there.";
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+      if (IsGsproj(it->path()))
+        return "A project with that name is already in this folder.";
+    if (ec)
+      return "That folder cannot be read: " + ec.message();
+    if (fs::exists(points, ec))
+      return "The folder with that name still holds another project's survey points. Use another name.";
+    if (fs::exists(pointsTemp, ec) || fs::exists(projectTemp, ec))
+      return "The folder with that name holds a project file that was never finished. Use another name.";
   }
+  return {};
+}
+
+bool Create(const fs::path& parentDir, const std::string& name, Project* out, std::string* err,
+            const ProjectDetails& details, const std::string& settingsJson) {
+  if (const std::string problem = CreateProblem(parentDir, name); !problem.empty())
+    return Fail(err, problem);
+  std::error_code ec;
+  const fs::path folder = parentDir / fs::u8path(name);
   Project p;
+  p.details = details;
+  p.settingsJson = settingsJson;
   p.id = NewGuid();
   p.name = name;
   p.layout = StandardLayout();
@@ -157,7 +191,7 @@ bool Create(const fs::path& parentDir, const std::string& name, Project* out, st
   return true;
 }
 
-bool Load(const fs::path& gsprojFile, Project* out, std::string* err) {
+static bool LoadUnchecked(const fs::path& gsprojFile, Project* out, std::string* err) {
   std::string text;
   if (!ReadText(gsprojFile, &text))
     return Fail(err, "The project file could not be read.");
@@ -174,6 +208,15 @@ bool Load(const fs::path& gsprojFile, Project* out, std::string* err) {
   p.name = j.value("name", std::string());
   if (p.id.empty() || p.name.empty())
     return Fail(err, "The project file is missing its ID or name.");
+  const auto detail = [&j](const char* key) {
+    if (!j.contains(key)) return std::string();
+    return j[key].is_string() ? j[key].get<std::string>() : j[key].is_number() ? j[key].dump() : std::string();
+  };
+  // A detail of any other type is left with the unknown fields, so saving gives it back as it was.
+  const auto isDetail = [&j](const std::string& key) {
+    return (key == "jobNumber" || key == "client" || key == "location") && (j[key].is_string() || j[key].is_number());
+  };
+  p.details = {detail("jobNumber"), detail("client"), detail("location")};
   if (j.contains("layout") && j["layout"].is_object())
     for (auto it = j["layout"].begin(); it != j["layout"].end(); ++it) {
       if (!it.value().is_string() || !IsSafeRelativePath(it.value().get<std::string>()))
@@ -202,13 +245,22 @@ bool Load(const fs::path& gsprojFile, Project* out, std::string* err) {
   static const char* const known[] = {"formatVersion", "id", "name", "layout", "settings", "items"};
   json extra = json::object();
   for (auto it = j.begin(); it != j.end(); ++it)
-    if (std::find(std::begin(known), std::end(known), it.key()) == std::end(known))
+    if (std::find_if(std::begin(known), std::end(known), [&](const char* key) { return it.key() == key; }) == std::end(known) &&
+        !isDetail(it.key()))
       extra[it.key()] = it.value();
   p.extraJson = extra.dump();
   p.file = gsprojFile;
   if (out)
     *out = std::move(p);
   return true;
+}
+
+bool Load(const fs::path& gsprojFile, Project* out, std::string* err) {
+  try {
+    return LoadUnchecked(gsprojFile, out, err);
+  } catch (const json::exception&) {  // a field of the wrong type
+    return Fail(err, "The project file is not valid.");
+  }
 }
 
 bool Save(const Project& p, std::string* err) {
@@ -218,6 +270,13 @@ bool Save(const Project& p, std::string* err) {
   j["formatVersion"] = p.formatVersion;
   j["id"] = p.id;
   j["name"] = p.name;
+  const auto detail = [&j](const char* key, const std::string& value) {
+    if (!value.empty())
+      j[key] = value;
+  };
+  detail("jobNumber", p.details.jobNumber);
+  detail("client", p.details.client);
+  detail("location", p.details.location);
   j["layout"] = p.layout;
   const json settings = json::parse(p.settingsJson, nullptr, false);
   j["settings"] = settings.is_object() ? settings : json::object();
@@ -241,8 +300,12 @@ bool Save(const Project& p, std::string* err) {
       return Fail(err, "The project file could not be written.");
     f << j.dump(2);
     f.flush();
-    if (!f)
+    if (!f) {
+      f.close();
+      std::error_code ignored;
+      fs::remove(tmp, ignored);
       return Fail(err, "The project file could not be written.");
+    }
   }
   std::error_code ec;
   fs::rename(tmp, p.file, ec);
