@@ -43,16 +43,34 @@ QString StartPageStyle(bool dark) {
 )"), dark);
 }
 
-/// The ribbon deck: a recessed tray holding one raised card per panel.
-QString RibbonDeckStyle(bool dark) {
-  return QtApplyTheme(QString::fromLatin1(R"(
-    #ribbon::pane, #ribbonSharedLayers { border:1px solid @n5/4@; border-radius:7px; background:@n2/3@; }
-    #ribbon::pane { top:-1px; }
-    #ribbon QWidget[ribbonPanel="true"], #ribbonSharedLayers QWidget[ribbonPanel="true"], #ribbon QToolButton[ribbonCard="true"], #ribbonSharedLayers QToolButton[ribbonCard="true"] { %1 }
-    #ribbon QToolButton[ribbonCard="true"]:hover, #ribbonSharedLayers QToolButton[ribbonCard="true"]:hover { background:@n6/2@; border-color:@edge@; }
-    #ribbon QToolButton[ribbonCard="true"]:open, #ribbonSharedLayers QToolButton[ribbonCard="true"]:open { background:@selection@; border-color:@strong@; }
+/// A ribbon: its buttons and fields, and a recessed tray holding one raised card per panel. The main window's ribbon, the
+/// Layers panel beside it and the PDF window's ribbon all take these rules.
+QString RibbonStyle(bool dark) {
+  QString style;
+  for (const char* deck : {"#ribbon", "#ribbonSharedLayers", "#pdfRibbon"})
+    style += QtApplyTheme(QString::fromLatin1(R"(
+    %1::pane { border:1px solid @n5/4@; border-radius:7px; background:@n2/3@; top:-1px; }
+    %1 QTabBar { background:transparent; }
+    %1 QToolButton { font-size:11px; color:@n18@; padding:1px 4px; border:1px solid transparent; border-radius:5px; background:transparent; }
+    %1 QToolButton[popupMode="1"] { padding-right:16px; }
+    %1 QToolButton:hover { background:@n6/2@; border-color:@n8/5@; color:@n20@; }
+    %1 QToolButton:pressed, %1 QToolButton:checked, %1 QToolButton:open { background:@selection@; border-color:@strong@; color:%3; }
+    %1 QToolButton:disabled { color:@n11/9@; background:transparent; border-color:transparent; }
+    %1 QToolButton::menu-indicator { subcontrol-origin:padding; subcontrol-position:right center; right:3px; width:8px; height:8px; }
+    %1 QToolButton::menu-button { border:0; width:12px; }
+    %1 QComboBox, %1 QAbstractSpinBox { font-size:11px; padding:0 2px 0 6px; min-height:16px; border-radius:4px; background:@n3/1@; border:1px solid @n5@; }
+    %1 QComboBox:hover, %1 QAbstractSpinBox:hover { background:@n4/1@; border-color:@n7/8@; }
+    %1 QComboBox:on, %1 QComboBox:focus { border-color:@strong@; }
+    %1 QWidget[ribbonPanel="true"], %1 QToolButton[ribbonCard="true"] { %2 }
+    %1 QToolButton[ribbonCard="true"]:hover { background:@n6/2@; border-color:@edge@; }
+    %1 QToolButton[ribbonCard="true"]:open { background:@selection@; border-color:@strong@; }
+)").arg(QLatin1String(deck), QtCardRules(dark), dark ? "#fff7ec" : QtNeutral(false, 19)), dark);
+  return style + QtApplyTheme(QStringLiteral(R"(
+    #ribbonSharedLayers { border:1px solid @n5/4@; border-radius:7px; background:@n2/3@; }
+    #ribbonMinimize { border:1px solid transparent; border-radius:5px; padding:0; background:transparent; }
+    #ribbonMinimize:hover { background:@n5/3@; border-color:@n7/5@; }
     #ribbonPanelLabel { color:@n13/12@; font-size:10px; font-weight:600; border:0; background:transparent; padding:0 4px; }
-)").arg(QtCardRules(dark)), dark);
+)"), dark);
 }
 
 /// Dialogs and tool windows, built from the ribbon's pieces: raised cards, flat tabs with an amber bar, soft buttons.
@@ -167,22 +185,9 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QToolButton:hover { background:@n2@; border-color:@n5@; }
     QToolButton:pressed, QToolButton:checked { background:@selection@; border-color:@strong@; color:@n19@; }
     QToolButton:focus { border:1px solid @strong@; }
-    #ribbon QToolButton, #ribbonSharedLayers QToolButton { font-size:11px; color:@n18@; padding:1px 4px; border:1px solid transparent; border-radius:5px; background:transparent; }
-    #ribbon QToolButton:hover, #ribbonSharedLayers QToolButton:hover { background:@n2@; border-color:@n5@; color:@n20@; }
-    #ribbon QToolButton:pressed, #ribbon QToolButton:checked, #ribbon QToolButton:open, #ribbonSharedLayers QToolButton:pressed, #ribbonSharedLayers QToolButton:checked, #ribbonSharedLayers QToolButton:open { background:@selection@; border-color:@strong@; color:@n19@; }
-    #ribbon QToolButton:disabled, #ribbonSharedLayers QToolButton:disabled { color:@n9@; background:transparent; border-color:transparent; }
-    #ribbon QComboBox, #ribbon QAbstractSpinBox, #ribbonSharedLayers QComboBox { font-size:11px; padding:0 2px 0 6px; min-height:16px; border-radius:4px; background:@n1@; border:1px solid @n5@; }
-    #ribbon QComboBox:hover, #ribbon QAbstractSpinBox:hover, #ribbonSharedLayers QComboBox:hover { background:@n1@; border-color:@n8@; }
-    #ribbon QComboBox:on, #ribbon QComboBox:focus, #ribbonSharedLayers QComboBox:on, #ribbonSharedLayers QComboBox:focus { border-color:@strong@; }
-    #ribbon QToolButton::menu-indicator, #ribbonSharedLayers QToolButton::menu-indicator { subcontrol-origin:padding; subcontrol-position:right center; right:3px; width:8px; height:8px; }
     #statusAnnotationScale { font-size:11px; padding:0 6px; min-height:20px; }
-    #ribbon QToolButton[popupMode="1"] { padding-right:16px; }
-    #ribbon QToolButton::menu-button { border:0; width:12px; }
-    #ribbonMinimize { border:1px solid transparent; border-radius:5px; padding:0; background:transparent; }
-    #ribbonMinimize:hover { background:@n3@; border-color:@n5@; }
     #ribbonTabMenu, #ribbonCompactLayers { background:@n1@; color:@n18@; border:1px solid @n5@; border-radius:5px; padding:1px 9px; font-size:11px; font-weight:500; }
     #ribbonTabMenu:hover, #ribbonCompactLayers:hover { background:@n2@; border-color:@n8@; }
-    #ribbon QTabBar { background:transparent; }
     QGroupBox QLabel, QGroupBox QCheckBox, QGroupBox QRadioButton { background:transparent; }
     QTabWidget::pane { border:1px solid @n4@; border-radius:6px; background:@n1@; top:-1px; }
     QTabBar::tab { background:@n3@; color:@n14@; border:1px solid @n4@; border-bottom:2px solid transparent; border-top-left-radius:5px; border-top-right-radius:5px; padding:4px 12px; margin-right:2px; font-weight:500; }
@@ -281,7 +286,7 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QMenu::indicator { width:13px; height:13px; left:6px; border-radius:3px; border:1px solid @n6@; background:@n1@; }
     QMenu::indicator:checked { background:@fill@; border-color:@strong@; }
     QMenu::indicator:exclusive:checked { border-radius:6px; background:@strong@; border:3px solid @selection@; }
-  )") + WindowChromeStyle(false) + RibbonDeckStyle(false) + DialogStyle(false) + CommandLineStyle(false) + StartPageStyle(false) + QtInputSubcontrolStyle(false) +
+  )") + WindowChromeStyle(false) + RibbonStyle(false) + DialogStyle(false) + CommandLineStyle(false) + StartPageStyle(false) + QtInputSubcontrolStyle(false) +
       QtTabCloseButtonStyle(false) + QtCheckBoxIndicatorStyle(false), false));
   } else {
   // Graphite surfaces with topo-line amber interaction states (REQ-436); see QtTheme.hpp.
@@ -319,22 +324,9 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QToolButton:hover { background:@n5@; border-color:@n7@; }
     QToolButton:pressed, QToolButton:checked { background:@selection@; border-color:@strong@; color:#fff8f0; }
     #ribbonBar { background:@n3@; border-top:1px solid @n5@; border-bottom:1px solid @n5@; }
-    #ribbon QToolButton, #ribbonSharedLayers QToolButton { font-size:11px; color:@n18@; padding:1px 4px; border:1px solid transparent; border-radius:5px; background:transparent; }
-    #ribbon QComboBox, #ribbon QAbstractSpinBox, #ribbonSharedLayers QComboBox { font-size:11px; padding:0 2px 0 6px; min-height:16px; border-radius:4px; background:@n3@; border:1px solid @n5@; }
-    #ribbon QComboBox:hover, #ribbon QAbstractSpinBox:hover, #ribbonSharedLayers QComboBox:hover { background:@n4@; border-color:@n7@; }
-    #ribbon QComboBox:on, #ribbon QComboBox:focus, #ribbonSharedLayers QComboBox:on, #ribbonSharedLayers QComboBox:focus { border-color:@strong@; }
-    #ribbon QToolButton::menu-indicator, #ribbonSharedLayers QToolButton::menu-indicator { subcontrol-origin:padding; subcontrol-position:right center; right:3px; width:8px; height:8px; }
     #statusAnnotationScale { font-size:11px; padding:0 6px; min-height:20px; }
-    #ribbon QToolButton[popupMode="1"] { padding-right:16px; }
-    #ribbon QToolButton::menu-button { border:0; width:12px; }
-    #ribbonMinimize { border:1px solid transparent; border-radius:5px; padding:0; background:transparent; }
-    #ribbonMinimize:hover { background:@n5@; border-color:@n7@; }
     #ribbonTabMenu, #ribbonCompactLayers { background:@n4@; color:@n18@; border:1px solid @n6@; border-radius:5px; padding:1px 9px; font-size:11px; font-weight:500; }
     #ribbonTabMenu:hover, #ribbonCompactLayers:hover { background:@n5@; border-color:@n7@; }
-    #ribbon QToolButton:hover, #ribbonSharedLayers QToolButton:hover { background:@n6@; border-color:@n8@; color:@n20@; }
-    #ribbon QToolButton:pressed, #ribbon QToolButton:checked, #ribbon QToolButton:open, #ribbonSharedLayers QToolButton:pressed, #ribbonSharedLayers QToolButton:checked, #ribbonSharedLayers QToolButton:open { background:@selection@; border-color:@strong@; color:#fff7ec; }
-    #ribbon QToolButton:disabled, #ribbonSharedLayers QToolButton:disabled { color:@n11@; background:transparent; border-color:transparent; }
-    #ribbon QTabBar { background:transparent; }
     QGroupBox QLabel, QGroupBox QCheckBox, QGroupBox QRadioButton { background:transparent; }
     QTabWidget::pane { border:1px solid @n5@; border-radius:6px; background:@n3@; top:-1px; }
     QTabBar::tab { background:@n3@; color:@n13@; border:1px solid @n5@; border-bottom:2px solid transparent; border-top-left-radius:5px; border-top-right-radius:5px; padding:4px 12px; margin-right:2px; font-weight:500; }
@@ -433,7 +425,7 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QMenu::indicator:checked { background:@fill@; border-color:@strong@; }
     QMenu::indicator:exclusive:checked { border-radius:6px; background:@strong@; border:3px solid @selection@; }
     QToolTip { background:@n3@; color:@n19@; border:1px solid @n6@; border-radius:6px; padding:4px 8px; }
-  )") + WindowChromeStyle(true) + RibbonDeckStyle(true) + DialogStyle(true) + CommandLineStyle(true) + StartPageStyle(true) + QtInputSubcontrolStyle(true) +
+  )") + WindowChromeStyle(true) + RibbonStyle(true) + DialogStyle(true) + CommandLineStyle(true) + StartPageStyle(true) + QtInputSubcontrolStyle(true) +
       QtTabCloseButtonStyle(true) + QtCheckBoxIndicatorStyle(true), true));
   }
 }

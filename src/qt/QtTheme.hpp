@@ -164,7 +164,3 @@ inline QString QtTabCloseButtonStyle(bool dark) {
                  "#drawingTabs::close-button:hover { image:url(%1tab_close_hover.svg); }")
       .arg(icons, dark ? "dark" : "light");
 }
-
-inline QString QtPropertiesSectionHeadingStyle(bool dark) {
-  return QtApplyTheme("background:transparent; color:@n17/16@; font-size:11px; font-weight:600; border:0; padding:0;", dark);
-}

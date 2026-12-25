@@ -136,6 +136,8 @@ private:
   void OnScrolled();
   std::pair<int, int> VisiblePages() const;
   bool HandleViewportEvent(QObject* watched, QEvent* event);
+  bool RibbonMinimized() const;
+  void SetRibbonMinimized(bool minimized);
   // The page the input or the overlay being handled belongs to: the current page unless the continuous layout
   // routed the pointer (or the painter) to another one. Everything that used "the" page uses these.
   int ActivePage() const;
@@ -203,7 +205,7 @@ private:
   uint64_t m_SaveRevision = 0;
   QTimer* m_SavePoll = nullptr;
   std::atomic<bool> m_Cancel{false};
-  PdfCanvas* m_Page;
+  PdfCanvas* m_Page = nullptr;
   QSpinBox* m_PageNumber;
   QScrollArea* m_Scroll;
   QTimer* m_Poll;
@@ -277,7 +279,7 @@ private:
   int m_HitIndex = -1;
   // REQ-387 clause 2 / REQ-429: the thumbnail strip.
   QDockWidget* m_ThumbDock = nullptr;
-  int m_SidePanelWidth = 226;     ///< the side panel's width, and its wider one while Compare shows
+  int m_SidePanelWidth = 316;     ///< the side panel's width, and its wider one while Compare shows
   int m_ComparePanelWidth = 400;
   void ShowSidePage(int index);
   QListView* m_ThumbView = nullptr;

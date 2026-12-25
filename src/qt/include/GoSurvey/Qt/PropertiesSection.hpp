@@ -9,6 +9,19 @@
 #include <QLabel>
 #include <QVBoxLayout>
 
+/// The rules for the summary and section cards inside the widget named `body`.
+inline QString PropertiesCardStyle(const QString& body, bool dark) {
+  return QtApplyTheme(QString::fromLatin1(R"(
+    %1 #propertiesSummaryCard, %1 QFrame[propertiesSection="true"] { %2 }
+    %1 #propertiesSectionHeader { background:transparent; border-bottom:1px solid @n6/3@; }
+    %1 #propertiesSectionHeading { background:transparent; color:@n17/16@; font-size:11px; font-weight:600; border:0; padding:0; }
+    %1 #propertiesSummary { color:@n20/19@; font-size:14px; font-weight:600; background:transparent; }
+    %1 #propertiesSummaryDetail { color:@n13/12@; font-size:11px; background:transparent; }
+    %1 #propertiesRowLabel { color:@n14/13@; font-size:11px; background:transparent; }
+    %1 QLabel[propertiesReadOnly="true"] { color:@n17@; font-size:11px; font-weight:500; background:transparent; border:0; border-bottom:1px solid @n6/3@; padding:3px 7px 3px 2px; }
+  )").arg(body, QtCardRules(dark)), dark);
+}
+
 /// What is selected: an icon plate, a name and a line of detail. FillViewportProperties() updates it in place.
 inline void SetPropertiesSummary(QWidget* body, const QString& icon, const QString& title, const QString& detail) {
   if (auto* plate = body->findChild<QLabel*>("propertiesSummaryIcon"))
@@ -40,6 +53,11 @@ inline void AddPropertiesSummary(QWidget* body, QVBoxLayout* root, const QString
   SetPropertiesSummary(body, icon, title, detail);
 }
 
+/// Draws a section's icon in the colours of the current appearance.
+inline void SetPropertiesSectionIcon(QLabel* glyph) {
+  glyph->setPixmap(CadCommandIcon("ribbon:" + glyph->property("sectionIcon").toString()).pixmap(16, 16));
+}
+
 /// A titled card; the caller adds its rows to the returned layout.
 inline QVBoxLayout* AddPropertiesSection(QWidget* body, QVBoxLayout* root, const QString& title, const char* name,
                                          const QString& icon) {
@@ -56,11 +74,12 @@ inline QVBoxLayout* AddPropertiesSection(QWidget* body, QVBoxLayout* root, const
   headerRow->setContentsMargins(9, 6, 9, 5);
   headerRow->setSpacing(6);
   auto* glyph = new QLabel(header);
-  glyph->setPixmap(CadCommandIcon("ribbon:" + icon).pixmap(16, 16));
+  glyph->setObjectName("propertiesSectionIcon");
+  glyph->setProperty("sectionIcon", icon);
+  SetPropertiesSectionIcon(glyph);
   headerRow->addWidget(glyph);
   auto* heading = new QLabel(title, header);
   heading->setObjectName("propertiesSectionHeading");
-  heading->setStyleSheet(QtPropertiesSectionHeadingStyle(!qApp->property("cadLightTheme").toBool()));
   headerRow->addWidget(heading, 1);
   layout->addWidget(header);
   auto* rows = new QWidget(box);

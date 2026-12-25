@@ -74,7 +74,7 @@ QString VerdictButtonStyle(bool haveVerdict, Verdict worst) {
   const QString disabledStyle =
       QtApplyTheme(QStringLiteral("QPushButton:disabled{background:@n4/2@;color:@n11/9@;border:1px solid @n5/4@;}"), dark);
   return QString("QPushButton{background:%1;color:white;font-weight:600;border:1px solid rgba(255,255,255,95);"
-                 "border-radius:5px;padding:2px 10px;} ").arg(base) + disabledStyle;
+                 "border-radius:5px;padding:1px 10px;min-height:14px;} ").arg(base) + disabledStyle;
 }
 
 std::string Signed(double value, int decimals) { return (value >= 0.0 ? "+" : "-") + FormatValue(std::fabs(value), decimals); }
@@ -236,7 +236,8 @@ QPointF PdfWindow::PageToCanvas(float x, float y) const { // in the active page'
 
 // The scale and snap controls; the ribbon's Measure tab places them.
 void PdfWindow::BuildScaleControls() {
-  m_SetScaleAction = new QAction(CadCommandIcon("scale-list.svg"), "Set scale...", this);
+  m_SetScaleAction = new QAction(CadCommandIcon("ribbon:scale-list.svg"), "Set scale...", this);
+  m_SetScaleAction->setProperty("cadIcon", "ribbon:scale-list.svg");
   m_SetScaleAction->setObjectName("pdfSetScaleAction");
   m_SetScaleAction->setToolTip("Set the drawing scale of this page (preset, typed ratio, or calibrate from two points)");
   connect(m_SetScaleAction, &QAction::triggered, this, [this] { ShowSetScale(); });
@@ -252,7 +253,8 @@ void PdfWindow::BuildScaleControls() {
   m_ShowChecksBox->setChecked(true);
   m_ShowChecksBox->setToolTip("Show or hide the check lines and labels drawn on the sheet");
   connect(m_ShowChecksBox, &QCheckBox::toggled, this, [this] { m_Page->update(); });
-  m_SnapAction = new QAction(CadCommandIcon("snap.svg"), "Snap: off", this);
+  m_SnapAction = new QAction(CadCommandIcon("ribbon:snap.svg"), "Snap: off", this);
+  m_SnapAction->setProperty("cadIcon", "ribbon:snap.svg");
   m_SnapAction->setObjectName("pdfSnapAction");
   m_SnapAction->setCheckable(true);
   m_SnapAction->setShortcut(QKeySequence(Qt::Key_F3));
@@ -292,7 +294,7 @@ void PdfWindow::UpdateStatusBarLayout() {
     next->setVisible(true);
   m_StatusMore->setVisible(compact);
   m_ToolStatus->setMinimumWidth(compact ? 64 : 0);
-  m_PageNumber->setFixedWidth(40);
+  m_PageNumber->setFixedWidth(36);
   m_StatusPageCount->setMinimumWidth(0);
   m_ZoomBox->setFixedWidth(48);
 }
@@ -356,7 +358,7 @@ void PdfWindow::UpdateScaleDisplay() {
     const auto unusable = m_Annotations.Scales().count(page) ? m_FileScales.unusable.end() : m_FileScales.unusable.find(page);
     text = unusable != m_FileScales.unusable.end() ? "Unscaled (" + Q(unusable->second) + ")" : QString("Unscaled");
   }
-  m_ScaleLabel->setText(m_ScaleLabel->fontMetrics().elidedText(text, Qt::ElideRight, 168));
+  m_ScaleLabel->setText(m_ScaleLabel->fontMetrics().elidedText(text, Qt::ElideRight, 158));
   m_ScaleLabel->setToolTip(text);
   int count = 0;
   bool haveVerdict = false;
