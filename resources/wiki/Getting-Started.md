@@ -70,7 +70,7 @@ See [[Files and Drawings]] for how drawing compatibility is handled across updat
 ## Starting the application
 
 An animated splash screen appears while the program loads, then the **start screen** opens with your
-recent drawings and projects, **Open drawing**, and **New drawing**.
+projects and recent drawings, and **New project**, **Open drawing** and **New drawing** on the left.
 
 ![GoSurvey start screen](wiki-img:01-main-window.png)
 
