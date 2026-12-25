@@ -386,7 +386,7 @@ for a compact list inside the program.
 | `PROJECTHEALTH` | — | Project Health: linked, missing and unsaved files | [[Commands/projecthealth]] |
 | `PROJECTSETTINGS` | — | Project Settings: the project's coordinate system, units and defaults | [[Commands/projectsettings]] |
 | `TOOLSPACE` | `TS` | Open the Toolspace: TOOLSPACE [PROJECT\|PROSPECTOR\|SETTINGS\|LIST\|CLOSE] | [[Commands/toolspace]] |
-| `TURNOVER` | — | Create Turnover: record which files were handed to whom, and when | [[Commands/turnover]] |
+| `TURNOVER` | — | Create Turnover: put sheets, drawings and points in one ZIP to send, and record who got what, and when | [[Commands/turnover]] |
 | `UNITS` | `UN`, `DDUNITS` | Drawing units: display precision & angle format | [[Commands/units]] |
 
 ### Import and reference geometry

@@ -1,4 +1,6 @@
 #include "EditorWindow.hpp"
+#include "EditorLayerManager.hpp"
+#include "EditorViewport.hpp"
 #include "QtTheme.hpp"
 #include "update/UpdateService.hpp"
 #include "telemetry/TelemetryService.hpp"  // ~EditorWindow owns the in-flight ping
@@ -8,9 +10,10 @@
 #include "ProjectAddFlow.hpp"
 #include "ProjectFiles.hpp"
 #include "NewProjectDialog.hpp"
+#include "CompanyLogo.hpp"
 #include "ProjectHomePage.hpp"
 #include "ProjectPack.hpp"
-#include "ProjectTurnover.hpp"
+#include "TurnoverDialog.hpp"
 #include "ProjectWarnings.hpp"
 #include "io/src/ProjectFiles.hpp"
 #include "io/src/ProjectPack.hpp"
@@ -49,6 +52,8 @@
 #include <QDir>
 #include <QFile>
 #include <QLocale>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
 #include <algorithm>
@@ -596,42 +601,6 @@ void EditorWindow::OpenPackedProject() {
   OpenProject(QString::fromStdWString(marker.wstring()), true);
 }
 
-void EditorWindow::ShowProjectTurnover(std::uint32_t uid) {
-  auto* session = ProjectSession(m_State, uid); if (!session) return;
-  if (session->readOnly) { QMessageBox::warning(this, "Create Turnover", "This project is read-only. Nothing was written."); return; }
-  QDialog dialog(this); dialog.setObjectName("projectTurnoverDialog");
-  dialog.setWindowTitle("Create Turnover — " + QString::fromUtf8(session->project.name.c_str())); dialog.setMinimumSize(480, 400);
-  ApplyProjectWorkflowDarkStyle(dialog);
-  auto* layout = new QVBoxLayout(&dialog);
-  auto* healthLabel = new QLabel(&dialog); healthLabel->setObjectName("projectTurnoverHealth"); healthLabel->setWordWrap(true); layout->addWidget(healthLabel);
-  auto* acknowledge = new QCheckBox("Create the turnover anyway, with the problems above", &dialog); acknowledge->setObjectName("projectTurnoverAcknowledge"); layout->addWidget(acknowledge);
-  auto* copyLinks = new QPushButton("Copy links into the project", &dialog); copyLinks->setObjectName("projectTurnoverCopyLinks"); layout->addWidget(copyLinks);
-  auto* recipient = new QLineEdit(&dialog); recipient->setObjectName("projectTurnoverRecipient"); recipient->setPlaceholderText("Who receives this turnover");
-  auto* form = new QFormLayout(); form->addRow("Recipient", recipient); layout->addLayout(form);
-  auto* files = new QListWidget(&dialog); files->setObjectName("projectTurnoverFiles"); layout->addWidget(files, 1);
-  const auto candidates = projturn::Candidates(session->project);
-  for (const auto& path : candidates) { auto* item = new QListWidgetItem(QString::fromUtf8(path.c_str()), files); item->setFlags(item->flags() | Qt::ItemIsUserCheckable); item->setCheckState(Qt::Checked); item->setData(Qt::UserRole, QString::fromUtf8(path.c_str())); }
-  auto refresh = [&] {
-    const auto h = ProjectHealthFor(m_State, uid);
-    healthLabel->setText(h.Clean() ? "Project Health: no problems found." : "Project Health\n" + HealthText(h));
-    acknowledge->setVisible(!h.Clean());
-    copyLinks->setEnabled(!session->readOnly && !h.linked.empty());
-  };
-  refresh(); connect(copyLinks, &QPushButton::clicked, &dialog, [&] { size_t n=0; CopyProjectLinksIn(m_State, uid, m_Log, &n); refresh(); });
-  auto* buttons = new QDialogButtonBox(&dialog); auto* create = buttons->addButton("Create turnover", QDialogButtonBox::AcceptRole); auto* cancel = buttons->addButton(QDialogButtonBox::Cancel);
-  create->setObjectName("projectTurnoverCreate");
-  connect(create, &QPushButton::clicked, &dialog, [&] {
-    std::vector<std::string> chosen;
-    for (int i=0; i<files->count(); ++i) if(files->item(i)->checkState()==Qt::Checked) chosen.push_back(files->item(i)->data(Qt::UserRole).toString().toUtf8().toStdString());
-    if (!CreateProjectTurnover(m_State, uid, recipient->text().toUtf8().toStdString(), chosen, acknowledge->isChecked(), m_Log)) {
-      QMessageBox::warning(&dialog, "Create Turnover", m_Log.empty() ? "The turnover could not be created." : QString::fromUtf8(m_Log.back().c_str())); return;
-    }
-    dialog.accept();
-  });
-  connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject); layout->addWidget(buttons);
-  m_ModalOpen = true; dialog.exec(); m_ModalOpen = false;
-}
-
 void EditorWindow::RefreshProjectFiles() {
   if (!::RefreshProjectFiles(m_State, m_Log)) {
     if (!m_Log.empty()) QMessageBox::information(this, "Refresh Project Files", QString::fromUtf8(m_Log.back().c_str()));
@@ -867,7 +836,7 @@ void EditorWindow::NewProject(const QStringList& files) {
   if (files.size() == 1) options.start.name = QFileInfo(files.front()).completeBaseName();
   options.files = files;
   for (const auto& unit : kProjectUnits) options.units << unit.label;
-  options.pointOrders = {"P, N, E, Z, D", "P, E, N, Z, D", "N, E, Z", "E, N, Z"};
+  for (const auto& order : kPointOrders) options.pointOrders << order.brief;
 
   const auto settingsFor = [&](const NewProjectForm& form) {
     ProjectSettings settings = earlier[static_cast<std::size_t>(std::max(form.source, 0))].settings;
@@ -971,6 +940,338 @@ void EditorWindow::NewProject(const QStringList& files) {
   m_ModalOpen = false;
   if (!created.isEmpty()) OpenProject(created, true);
   else Refresh();
+}
+
+void EditorWindow::ShowProjectTurnover(std::uint32_t uid) {
+  auto* session = ProjectSession(m_State, uid);
+  if (!session) return;
+  if (session->readOnly) {
+    QMessageBox::information(this, "Create turnover",
+                             "Someone else has this project open, so a turnover cannot be added to it from here.");
+    return;
+  }
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  LoadCoordinateSystemDictionaries();
+  WaitForBackgroundSave();
+  RefreshProjects();  // the shared points have every edit made so far
+  // Sheets plot with the bundled hatch patterns and linetypes, which are read with the first drawing shown.
+  EnsureQtHatchPatternLibrary(m_State);
+  SyncQtLinetypes(m_State, ResolveBundledAssetPath(std::filesystem::path("resources") / "linetypes" / "acad.lin"));
+
+  enum Package { kStandard, kSheets, kEverything, kLast, kOwn };
+  constexpr std::array<const char*, 5> kPackageIds = {"standard", "sheets", "everything", "last", "own"};
+  const auto records = projturn::List(session->project, nullptr);
+  const QString today = QDate::currentDate().toString(Qt::ISODate);
+  const auto naming = [&](const gsproj::Project& project) {
+    const auto safe = [](const std::string& text) {
+      static const QRegularExpression notInAName(R"([<>:"/\\|?*\x00-\x1f])");
+      return Utf8Text(text).replace(notInAName, "-").left(100).trimmed().toUtf8().toStdString();
+    };
+    return TurnoverNaming{safe(project.name), safe(project.details.jobNumber), today.toUtf8().toStdString()};
+  };
+  const TurnoverNaming mine = naming(session->project);
+  // What each recipient got before: from this project, or from another one the user worked in.
+  struct Usual {
+    std::string preset;
+    int pointOrder = -1;
+    QString fileName;
+  };
+  TurnoverOptions options;
+  std::map<QString, Usual> usual;
+  const auto offer = [&](const std::string& who) {
+    const QString name = Utf8Text(who);
+    if (!name.isEmpty() && !options.recipients.contains(name, Qt::CaseInsensitive)) options.recipients << name;
+  };
+  const auto learn = [&](const gsproj::Project& project, const std::vector<projturn::Record>& from) {
+    offer(project.details.client);
+    for (const auto& record : from) {  // newest first
+      offer(record.recipient);
+      if (record.package.empty()) continue;
+      auto& known = usual[Utf8Text(record.recipient).toLower()];
+      if (known.preset.empty()) known.preset = record.preset;
+      for (const auto& content : record.contents)
+        if (content.kind == "points" && known.pointOrder < 0) known.pointOrder = std::clamp(content.pointLayout, 0, static_cast<int>(kPointOrders.size()) - 1);
+      if (known.fileName.isEmpty())
+        known.fileName = Utf8Text(TurnoverNameLike(std::filesystem::u8path(record.package).stem().u8string(), naming(project), mine));
+    }
+  };
+  learn(session->project, records);
+  for (const auto& entry : recent::Load(RecentProjectStorePath())) {
+    gsproj::Project other;
+    if (!gsproj::Load(std::filesystem::u8path(entry.path), &other, nullptr) || other.id == session->project.id) continue;
+    learn(other, projturn::List(other, nullptr));
+  }
+  QApplication::restoreOverrideCursor();
+  options.project = Utf8Text(session->project.name);
+  options.recipient = Utf8Text(session->project.details.client);
+  if (options.recipient.isEmpty() && !records.empty()) options.recipient = Utf8Text(records.front().recipient);
+  const std::filesystem::path logoFile = UserDataDirectory() / "company-logo.png";
+  options.sender = {QSettings().value("turnover/preparedBy").toString(), LoadCompanyLogo(logoFile)};
+  const QImage logoBefore = options.sender.logo;
+  for (const auto& order : kPointOrders) options.pointOrders << order.brief;
+  auto rows = ListTurnover(m_State, uid);
+  int package = kStandard;
+  bool packagePicked = false;
+  int pointOrder = 0;
+  bool pointOrderPicked = false;
+  Usual before;  ///< what the recipient in the form got
+  const projturn::Record* last = nullptr;
+  const auto apply = [&](TurnoverRow& row) {
+    using Kind = TurnoverRow::Kind;
+    if (package == kOwn || row.kind == Kind::Extra) return;
+    if (package != kLast) {
+      row.include = package == kEverything || row.kind == Kind::Sheets || (package == kStandard && row.kind != Kind::File);
+      std::fill(row.sheetOn.begin(), row.sheetOn.end(), char{1});
+      return;
+    }
+    const char* kind = row.kind == Kind::Sheets ? "sheets" : row.kind == Kind::Drawing ? "drawing" : row.kind == Kind::Points ? "points" : "file";
+    const auto had = std::find_if(last->contents.begin(), last->contents.end(),
+                                  [&](const auto& content) { return content.kind == kind && content.from == row.path; });
+    row.include = had != last->contents.end();
+    if (row.include)
+      for (std::size_t i = 0; i < row.sheets.size(); ++i)
+        row.sheetOn[i] = std::find(had->sheets.begin(), had->sheets.end(), row.sheets[i]) != had->sheets.end();
+  };
+  const auto applyAll = [&] { for (auto& row : rows) apply(row); };
+
+  // The open tab that shows a drawing with unsaved changes, or 0.
+  const auto unsavedTab = [this](const std::string& path) {
+    for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
+      const bool active = i == m_State.activeDrawingIdx;
+      const auto& document = m_State.documents[static_cast<std::size_t>(i)];
+      const bool dirty = active ? m_State.cadGpuRevision != m_State.activeDocSavedRevision
+                                : document.cadGpuRevision != document.savedRevision;
+      if (dirty && SameFile(Utf8Text(active ? m_State.activeDocFilePath : document.filePath), Utf8Text(path))) return i;
+    }
+    return 0;
+  };
+  // Sheets that turn out not to exist are said once below the list, not shown as a line each.
+  const auto shown = [&] {
+    std::vector<std::size_t> at;
+    for (std::size_t i = 0; i < rows.size(); ++i)
+      if (rows[i].kind != TurnoverRow::Kind::Sheets || (rows[i].read && !rows[i].sheets.empty())) at.push_back(i);
+    return at;
+  };
+  const auto rowAt = [&](int id) -> TurnoverRow& { return rows[static_cast<std::size_t>(id)]; };
+  const auto unread = [&] { return std::find_if(rows.begin(), rows.end(), [](const auto& row) { return !row.read; }); };
+
+  TurnoverActions actions;
+  actions.lines = [&] {
+    using Kind = TurnoverRow::Kind;
+    using Group = TurnoverLine::Group;
+    using Tone = TurnoverLine::Tone;
+    std::vector<TurnoverLine> lines;
+    for (const std::size_t at : shown()) {
+      const auto& row = rows[at];
+      TurnoverLine line;
+      line.id = static_cast<int>(at);
+      line.group = row.kind == Kind::Sheets ? Group::Sheets : row.kind == Kind::Drawing ? Group::Drawings
+                   : row.kind == Kind::Points ? Group::Points : Group::Files;
+      line.name = row.kind == Kind::Points && row.points
+                      ? QString("%1 point%2").arg(QLocale().toString(static_cast<qulonglong>(row.points)), row.points == 1 ? "" : "s")
+                      : Utf8Text(row.name);
+      line.tip = QDir::toNativeSeparators(Utf8Text(row.kind == Kind::Points ? std::string() : row.absolute));
+      line.include = row.Included();
+      line.available = row.problem.empty();
+      line.points = row.kind == Kind::Points && line.available;
+      line.pointOrder = pointOrder;
+      for (const auto& sheet : row.sheets) line.sheets << Utf8Text(sheet);
+      line.sheetOn = row.sheetOn;
+      QStringList notes;
+      const auto warn = [&](const QString& text) { notes << text; line.tone = Tone::Warning; };
+      if (!line.available) {
+        notes << Utf8Text(row.problem);
+        line.tone = Tone::Error;
+      } else {
+        if (row.kind == Kind::Sheets && line.sheets.size() == 1) notes << "Sheet " + line.sheets.front() + ".";
+        if (row.kind == Kind::File || row.kind == Kind::Extra) notes << QLocale().formattedDataSize(static_cast<qint64>(row.sizeBytes), 1, QLocale::DataSizeTraditionalFormat) + ".";
+        if (row.kind == Kind::Sheets || row.kind == Kind::Drawing) line.unsaved = unsavedTab(row.absolute) > 0;
+        if (line.unsaved) warn("Has unsaved changes, so the version saved before them goes in.");
+        if (line.include && !row.note.empty()) warn(Utf8Text(row.note));
+        QStringList left;
+        if (line.include)
+          for (const auto& used : row.uses)
+            if (std::none_of(rows.begin(), rows.end(), [&](const auto& other) { return other.kind == Kind::File && other.path == used && other.Included(); }))
+              left << QFileInfo(Utf8Text(used)).fileName();
+        if (!left.isEmpty()) warn("Shows " + left.join(", ") + (left.size() == 1 ? ", which is not ticked." : ", which are not ticked."));
+      }
+      line.note = notes.join(' ');
+      if (notes.size() == 1 && line.note.endsWith('.') && line.tone == Tone::Quiet) line.note.chop(1);
+      lines.push_back(std::move(line));
+    }
+    return lines;
+  };
+  actions.remarks = [&] {
+    QStringList remarks, blank, unreadable, never;
+    for (const auto& row : rows)
+      if (row.kind == TurnoverRow::Kind::Sheets && row.read && row.sheets.empty() && QFileInfo::exists(Utf8Text(row.absolute)))
+        (row.problem == "This drawing has no sheets." ? blank : unreadable) << Utf8Text(row.name);
+    if (!blank.isEmpty()) remarks << "No sheets to plot in " + blank.join(", ") + ".";
+    if (!unreadable.isEmpty()) remarks << "Sheets could not be read in " + unreadable.join(", ") + ".";
+    for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
+      const auto& tab = m_State.drawingTabs[static_cast<std::size_t>(i)];
+      const auto& path = i == m_State.activeDrawingIdx ? m_State.activeDocFilePath : m_State.documents[static_cast<std::size_t>(i)].filePath;
+      if (tab.projectUid == uid && path.empty()) never << Utf8Text(tab.name);
+    }
+    if (!never.isEmpty()) remarks << never.join(", ") + (never.size() == 1 ? " has never been saved, so it is not listed." : " have never been saved, so they are not listed.");
+    if (package == kLast) {
+      QStringList added;
+      for (const auto& content : last->contents)
+        if (content.kind == "file" && content.from.empty() &&
+            std::none_of(rows.begin(), rows.end(), [&](const auto& row) { return row.kind == TurnoverRow::Kind::Extra && row.Included() && "Files/" + row.name == content.name; }))
+          added << QFileInfo(Utf8Text(content.name)).fileName();
+      if (!added.isEmpty()) remarks << "Last time also had " + added.join(", ") + (added.size() == 1 ? ", added from outside the project. Add it again if it is needed." : ", added from outside the project. Add them again if they are needed.");
+    }
+    return remarks;
+  };
+  const auto own = [&] { package = kOwn; packagePicked = true; };
+  actions.include = [&](int id, bool on) {
+    auto& row = rowAt(id);
+    row.include = on;
+    if (on && std::none_of(row.sheetOn.begin(), row.sheetOn.end(), [](char s) { return s != 0; }))
+      std::fill(row.sheetOn.begin(), row.sheetOn.end(), char{1});
+    own();
+  };
+  actions.includeSheet = [&](int id, int sheet, bool on) {
+    auto& row = rowAt(id);
+    if (!row.include) std::fill(row.sheetOn.begin(), row.sheetOn.end(), char{0});  // picking one out of a line that was off
+    row.sheetOn[static_cast<std::size_t>(sheet)] = on;
+    row.include = std::any_of(row.sheetOn.begin(), row.sheetOn.end(), [](char s) { return s != 0; });
+    own();
+  };
+  actions.save = [&](int id) {
+    const std::string path = rowAt(id).absolute;
+    const int before = m_State.activeDrawingIdx;
+    const auto home = m_State.projectHomeUid;
+    if (const int tab = unsavedTab(path); tab > 0 && SwitchDrawing(tab)) {
+      SaveDrawing();
+      WaitForBackgroundSave();
+    }
+    if (before == 0 && home != 0) ShowProjectHome(home);
+    else SwitchDrawing(before);
+    for (auto& row : rows)
+      if (row.kind == TurnoverRow::Kind::Sheets && row.absolute == path) row.read = false;  // its sheets may be others now
+  };
+  actions.addFiles = [&](const QStringList& paths) {
+    for (const QString& path : paths) {
+      const QString native = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+      const auto listed = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
+        return row.kind != TurnoverRow::Kind::Sheets && row.kind != TurnoverRow::Kind::Points && SameFile(Utf8Text(row.absolute), native);
+      });
+      if (listed != rows.end()) listed->include = true;
+      else rows.push_back(ExtraTurnoverRow(native.toUtf8().toStdString()));
+    }
+    if (last == nullptr || package != kLast) own();
+  };
+  actions.setRecipient = [&](const QString& who) {
+    last = nullptr;
+    for (const auto& record : records)
+      if (!record.contents.empty() && Utf8Text(record.recipient).compare(who, Qt::CaseInsensitive) == 0) {
+        last = &record;
+        break;
+      }
+    const auto found = usual.find(who.toLower());
+    before = found != usual.end() ? found->second : Usual{};
+    if (!pointOrderPicked) pointOrder = std::max(before.pointOrder, 0);
+    if (packagePicked && package != kLast) return;
+    package = kStandard;
+    if (last != nullptr) {
+      package = kLast;
+    } else {
+      for (const int id : {kSheets, kEverything})
+        if (before.preset == kPackageIds[static_cast<std::size_t>(id)]) package = id;
+    }
+    applyAll();
+  };
+  std::vector<int> offered;
+  actions.packages = [&] {
+    TurnoverPackages packages;
+    offered = {kStandard, kSheets, kEverything};
+    packages.names << "Sheets, drawings and points" << "Sheets only" << "Everything in the project";
+    if (last != nullptr) {
+      offered.push_back(kLast);
+      packages.names << "Same as last time (" + QDateTime::fromSecsSinceEpoch(last->createdUnix).toString("d MMM yyyy") + ")";
+    }
+    if (package == kOwn) {
+      offered.push_back(kOwn);
+      packages.names << "Only what is ticked below";
+    }
+    packages.current = static_cast<int>(std::find(offered.begin(), offered.end(), package) - offered.begin());
+    return packages;
+  };
+  actions.pickPackage = [&](int index) {
+    package = offered[static_cast<std::size_t>(index)];
+    packagePicked = true;
+    applyAll();
+  };
+  actions.pickPointOrder = [&](int order) {
+    pointOrder = order;
+    pointOrderPicked = true;
+  };
+  actions.suggestedName = [&] {
+    const QString own = Utf8Text(mine.job.empty() ? mine.project : mine.job + " " + mine.project).left(100) + " " + today;
+    const QString base = before.fileName.isEmpty() ? own : before.fileName;
+    QString name = base;
+    for (int n = 2; !projturn::PackageNameProblem(session->project, name.toUtf8().toStdString()).empty() && n < 100; ++n)
+      name = QString("%1 (%2)").arg(base).arg(n);
+    return name;
+  };
+  actions.nextToRead = [&] { return unread() == rows.end() ? QString() : Utf8Text(unread()->name); };
+  actions.readNext = [&] {
+    auto& row = *unread();
+    const auto before = std::make_pair(row.sheets, row.sheetOn);
+    ReadTurnoverSheets(m_State, uid, &row, m_Log);
+    apply(row);
+    if (package == kOwn)  // read again after a save: sheets the user unticked stay unticked
+      for (std::size_t i = 0; i < row.sheets.size(); ++i)
+        if (const auto at = std::find(before.first.begin(), before.first.end(), row.sheets[i]); at != before.first.end())
+          row.sheetOn[i] = before.second[static_cast<std::size_t>(at - before.first.begin())];
+  };
+  actions.nameProblem = [&](const QString& name) {
+    return Utf8Text(projturn::PackageNameProblem(session->project, name.toUtf8().toStdString()));
+  };
+  actions.showInFolder = [](const QString& path) { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath())); };
+  actions.create = [&](const QString& recipient, const QString& name, const TurnoverSender& sender,
+                       const std::function<void(const QString&)>& progress, TurnoverMade* made) -> QString {
+    TurnoverRequest request;
+    request.recipient = recipient.toUtf8().toStdString();
+    request.packageName = name.toUtf8().toStdString();
+    // What was sent last time is remembered by the record itself; the next project only needs the kind.
+    request.preset = package == kLast ? before.preset : kPackageIds[static_cast<std::size_t>(package)];
+    request.preparedBy = sender.name.toUtf8().toStdString();
+    if (!sender.logo.isNull()) {
+      const QImage logo = sender.logo.convertToFormat(QImage::Format_RGB888);
+      request.logo.width = logo.width();
+      request.logo.height = logo.height();
+      for (int y = 0; y < logo.height(); ++y)
+        request.logo.rgb.insert(request.logo.rgb.end(), logo.constScanLine(y), logo.constScanLine(y) + 3 * logo.width());
+    }
+    request.pointLayout = pointOrder;
+    request.dateText = QLocale().toString(QDate::fromString(today, Qt::ISODate), "d MMMM yyyy").toUtf8().toStdString();
+    request.nowUnix = QDateTime::currentSecsSinceEpoch();
+    request.rows = rows;
+    projturn::Record record;
+    std::string error;
+    if (!CreateTurnover(m_State, uid, request, [&](const std::string& what) { progress(Utf8Text(what)); }, &record, &error, m_Log))
+      return Utf8Text(error);
+    QSettings().setValue("turnover/preparedBy", sender.name);
+    if (sender.logo != logoBefore && !KeepCompanyLogo(logoFile, sender.logo))
+      m_Log.push_back("Turnover - your logo could not be kept for next time.");
+    const std::filesystem::path package_ = session->project.Folder() / std::filesystem::u8path(record.package);
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(package_, ec);
+    made->path = QString::fromStdWString(package_.wstring());
+    made->summary = QString::fromUtf8("For %1  ·  %2  ·  in the project's Turnovers folder")
+                        .arg(Utf8Text(record.recipient), QLocale().formattedDataSize(ec ? 0 : static_cast<qint64>(size), 1, QLocale::DataSizeTraditionalFormat));
+    for (const auto& content : record.contents) made->files << Utf8Text(content.name);
+    return {};
+  };
+
+  TurnoverDialog dialog(std::move(options), std::move(actions), this);
+  m_ModalOpen = true;
+  dialog.exec();
+  m_ModalOpen = false;
+  Refresh();
 }
 
 void EditorWindow::CreateProjectHomePage() {
@@ -1209,14 +1510,24 @@ ProjectHomeModel EditorWindow::BuildProjectHomeModel(std::uint32_t projectUid) {
   for (const auto& record : records) {
     ProjectHomeModel::Turnover turnover;
     turnover.recipient = Utf8Text(record.recipient);
-    const auto count = record.items.size();
+    const auto count = record.contents.empty() ? record.items.size() : record.contents.size();
+    if (!record.package.empty()) {
+      const auto package = project.Folder() / std::filesystem::u8path(record.package);
+      std::error_code ec;
+      if (std::filesystem::is_regular_file(package, ec)) turnover.package = QString::fromStdWString(package.wstring());
+    }
     turnover.detail = QString("%1  ·  %2 file%3")
                           .arg(QDateTime::fromSecsSinceEpoch(record.createdUnix).toString("d MMM yyyy"))
                           .arg(count).arg(count == 1 ? "" : "s");
     if (const auto found = m_TurnoverCheck->results.find(record.file);
         found != m_TurnoverCheck->results.end() && !found->second.cancelled) {
-      for (const auto& path : found->second.changed) turnover.differences << Utf8Text(path);
-      for (const auto& path : found->second.missing) turnover.differences << Utf8Text(path) + " (missing)";
+      const auto named = [&](const std::string& path) {
+        const bool points = std::any_of(record.contents.begin(), record.contents.end(),
+                                        [&](const auto& content) { return content.kind == "points" && content.from == path; });
+        return points ? QString("Survey points") : Utf8Text(path);
+      };
+      for (const auto& path : found->second.changed) turnover.differences << named(path);
+      for (const auto& path : found->second.missing) turnover.differences << named(path) + " (missing)";
       turnover.state = found->second.Current() ? ProjectHomeModel::Turnover::State::Current
                                                : ProjectHomeModel::Turnover::State::Changed;
     }

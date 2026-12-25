@@ -1,6 +1,6 @@
 #include "NewProjectDialog.hpp"
 
-#include "QtTheme.hpp"
+#include "ProjectFormParts.hpp"
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -18,7 +18,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
-#include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStandardItemModel>
@@ -28,77 +27,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace {
-
-constexpr int kLabelWidth = 84;
-
-/// One line that elides instead of widening the form; the whole text is its tooltip.
-class ElidedLabel final : public QLabel {
- public:
-  ElidedLabel(const QString& text, Qt::TextElideMode mode, QWidget* parent) : QLabel(text, parent), m_Mode(mode) {
-    setTextFormat(Qt::PlainText);
-    setMinimumWidth(40);
-    setToolTip(text);
-  }
-
- protected:
-  void paintEvent(QPaintEvent*) override {
-    QPainter painter(this);
-    painter.setPen(palette().color(QPalette::WindowText));
-    painter.drawText(contentsRect(), Qt::AlignLeft | Qt::AlignVCenter,
-                     fontMetrics().elidedText(text(), m_Mode, contentsRect().width()));
-  }
-
- private:
-  Qt::TextElideMode m_Mode;
-};
-
-QFrame* Card(QWidget* parent) {
-  auto* card = new QFrame(parent);
-  card->setProperty("card", true);
-  return card;
-}
-
-QGridLayout* FieldGrid(QFrame* card) {
-  auto* grid = new QGridLayout(card);
-  grid->setContentsMargins(12, 10, 12, 10);
-  grid->setHorizontalSpacing(8);
-  grid->setVerticalSpacing(6);
-  grid->setColumnMinimumWidth(0, kLabelWidth);
-  return grid;
-}
-
-QLabel* Caption(const QString& text, QWidget* field, QWidget* parent) {
-  auto* label = new QLabel(text, parent);
-  label->setBuddy(field);
-  field->setAccessibleName(text);
-  return label;
-}
-
-/// The line under a field: what is wrong with it, or where its value came from. Takes no room while empty.
-QLabel* Hint(QWidget* parent) {
-  auto* label = new QLabel(parent);
-  label->setObjectName("newProjectHint");
-  label->setTextFormat(Qt::PlainText);
-  label->setWordWrap(true);
-  label->hide();
-  return label;
-}
-
-void Say(QLabel* label, const QString& text, const char* tone) {
-  QtSetTone(label, tone);
-  label->setText(text);
-  label->setVisible(!text.isEmpty() || label->objectName() == "newProjectStatus");  // the status holds the buttons in place
-}
-
-void OfferValues(QLineEdit* field, const QStringList& values) {
-  auto* completer = new QCompleter(values, field);
-  completer->setCaseSensitivity(Qt::CaseInsensitive);
-  completer->setFilterMode(Qt::MatchContains);
-  field->setCompleter(completer);
-}
-
-}  // namespace
+using namespace projectform;
 
 NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions actions, QWidget* parent)
     : QDialog(parent), m_Options(std::move(options)), m_Actions(std::move(actions)) {

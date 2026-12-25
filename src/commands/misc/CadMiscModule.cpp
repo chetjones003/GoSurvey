@@ -606,7 +606,7 @@ void RegisterMiscCommands(CommandRegistry& reg) {
              }
            }});
   reg.Add({"turnover", "",
-           "Create Turnover: record which project files were handed to whom, and when (REQ-381)",
+           "Create Turnover: one package of sheets, drawings and points for a client, and a record of it",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              const uint32_t uid = ActiveOrHomeProjectUid(st);

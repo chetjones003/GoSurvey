@@ -108,13 +108,6 @@
     },
     {
       "file": "src/commands/ProjectFiles.cpp",
-      "include": "io/src/ProjectTurnover.hpp",
-      "target": "IO",
-      "rule": "private-header include",
-      "message": "src/commands/ProjectFiles.cpp includes \"io/src/ProjectTurnover.hpp\": cross-system include must use GoSurvey/IO/ public headers (private-header include)"
-    },
-    {
-      "file": "src/commands/ProjectFiles.cpp",
       "include": "io/src/DwgIo.hpp",
       "target": "IO",
       "rule": "private-header include",

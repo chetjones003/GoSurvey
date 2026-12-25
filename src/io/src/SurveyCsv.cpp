@@ -362,14 +362,14 @@ std::string HeaderLine(SurveyCsvLayout layout) {
   return {};
 }
 
-std::string BuildExportCsvBody(const AppCommandState& st, SurveyCsvLayout layout, bool writeHeader) {
+std::string BuildExportCsvBody(const std::vector<SurveyPoint>& points, double originX, double originY, SurveyCsvLayout layout, bool writeHeader) {
   std::ostringstream oss;
   if (writeHeader)
     oss << HeaderLine(layout) << '\n';
-  for (const auto& p : st.drawing.surveyPoints) {
+  for (const auto& p : points) {
     const std::string d = CsvEscapeField(p.description);
-    const double e = static_cast<double>(p.easting) + st.drawing.worldDocumentOriginX;
-    const double n = static_cast<double>(p.northing) + st.drawing.worldDocumentOriginY;
+    const double e = static_cast<double>(p.easting) + originX;
+    const double n = static_cast<double>(p.northing) + originY;
     const double z = static_cast<double>(p.elevation);
     switch (layout) {
     case SurveyCsvLayout::PENZD_PN:
@@ -781,26 +781,19 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log) {
   return imported > 0 || skipped > 0;
 }
 
-bool SurveyCsvExportFile(AppCommandState& st, std::vector<std::string>& log) {
-  if (!st.surveyExportCsvPath[0]) {
-    log.push_back("EXPORTPOINTS — no file path.");
-    return false;
+namespace {
+
+/// Writes \p body through a temporary file beside \p destination, so a failure leaves what was there. Throws.
+void WritePointFile(const fs::path& destination, const std::string& body, const std::vector<SurveyPoint>& points,
+                    double originX, double originY) {
+  for (const auto& point : points) {
+    if (!std::isfinite(point.easting + originX) || !std::isfinite(point.northing + originY) || !std::isfinite(point.elevation))
+      throw std::runtime_error("Non-finite point coordinate.");
   }
-
-  const SurveyCsvLayout layout = SurveyCsvLayoutFromUiIndex(st.surveyExportCsvLayoutIdx);
-  const std::string body = BuildExportCsvBody(st, layout, st.surveyExportCsvWriteHeader);
-
-  fs::path temporary;
+  static std::atomic<unsigned long long> sequence{0};
+  fs::path temporary = destination;
+  temporary += ".tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(sequence++);
   try {
-    for (const auto& point : st.drawing.surveyPoints) {
-      if (!std::isfinite(point.easting + st.drawing.worldDocumentOriginX) ||
-          !std::isfinite(point.northing + st.drawing.worldDocumentOriginY) || !std::isfinite(point.elevation))
-        throw std::runtime_error("Non-finite point coordinate.");
-    }
-    const auto destination = fs::u8path(st.surveyExportCsvPath);
-    static std::atomic<unsigned long long> sequence{0};
-    temporary = destination;
-    temporary += ".tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(sequence++);
     std::ofstream f(temporary, std::ios::binary | std::ios::trunc);
     f.write(body.data(), static_cast<std::streamsize>(body.size()));
     f.flush();
@@ -808,9 +801,40 @@ bool SurveyCsvExportFile(AppCommandState& st, std::vector<std::string>& log) {
     f.close();
     if (!f) throw std::runtime_error("Point file close failed.");
     fs::rename(temporary, destination);
-  } catch (const std::exception& error) {
+  } catch (const std::exception&) {
     std::error_code ignored;
-    if (!temporary.empty()) fs::remove(temporary, ignored);
+    fs::remove(temporary, ignored);
+    throw;
+  }
+}
+
+}  // namespace
+
+bool SurveyCsvWritePoints(const char* pathUtf8, SurveyCsvLayout layout, bool writeHeader,
+                          const std::vector<SurveyPoint>& worldPoints, std::string* errorOut) {
+  try {
+    WritePointFile(fs::u8path(pathUtf8), BuildExportCsvBody(worldPoints, 0.0, 0.0, layout, writeHeader), worldPoints, 0.0, 0.0);
+  } catch (const std::exception& error) {
+    if (errorOut) *errorOut = error.what();
+    return false;
+  }
+  return true;
+}
+
+bool SurveyCsvExportFile(AppCommandState& st, std::vector<std::string>& log) {
+  if (!st.surveyExportCsvPath[0]) {
+    log.push_back("EXPORTPOINTS — no file path.");
+    return false;
+  }
+
+  const SurveyCsvLayout layout = SurveyCsvLayoutFromUiIndex(st.surveyExportCsvLayoutIdx);
+  const std::string body = BuildExportCsvBody(st.drawing.surveyPoints, st.drawing.worldDocumentOriginX,
+                                              st.drawing.worldDocumentOriginY, layout, st.surveyExportCsvWriteHeader);
+
+  try {
+    WritePointFile(fs::u8path(st.surveyExportCsvPath), body, st.drawing.surveyPoints, st.drawing.worldDocumentOriginX,
+                   st.drawing.worldDocumentOriginY);
+  } catch (const std::exception& error) {
     log.push_back(std::string("EXPORTPOINTS: ") + error.what());
     return false;
   }

@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,31 @@ struct Manifest {
   std::int64_t             packedUnix = 0;
   std::vector<std::string> excluded;  ///< project-relative files left out of the pack
 };
+
+/// One entry of a ZIP: a file on disk, or \p text when \p file is empty.
+struct ZipSource {
+  std::filesystem::path file;
+  std::string           name;  ///< in the ZIP, forward slashes
+  std::string           text;
+  std::uintmax_t        sizeBytes = 0;  ///< the size \p file must still have
+  bool                  dense = false;  ///< hardly compresses (a scan, a PDF), so little time is spent trying
+};
+
+/// Writes \p entries to \p out through a temporary file, so a failure leaves nothing. \p timeUnix dates the
+/// entries; 0 leaves them undated. \p progress (may be empty) is told each entry's index before it is written.
+/// On failure \p err is a sentence about "The <what>".
+bool WriteZip(const std::vector<ZipSource>& entries, const std::string& what, std::int64_t timeUnix,
+              const std::filesystem::path& out, const std::function<void(std::size_t)>& progress, std::string* err);
+
+/// An entry as the ZIP itself describes it.
+struct ZipEntryInfo {
+  std::string    name;
+  std::uintmax_t sizeBytes = 0;
+  std::uint32_t  crc = 0;
+};
+
+/// The entries of the ZIP \p file, in order. False when it cannot be read.
+bool ReadZipEntries(const std::filesystem::path& file, std::vector<ZipEntryInfo>* out);
 
 /// Lists what a pack of \p p would hold: every file in the project folder except the lock file and
 /// temporary files, and \p skip (the pack's own output when it lies in the project). Changes nothing.

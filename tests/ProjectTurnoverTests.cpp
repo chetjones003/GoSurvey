@@ -2,12 +2,15 @@
 // own temp folder, no window.
 
 #include "ProjectTurnover.hpp"
+#include "io/src/ProjectFiles.hpp"
+#include "io/src/ProjectPack.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 
 namespace fs = std::filesystem;
 
@@ -50,7 +53,37 @@ gsproj::Project MakeProject(const fs::path& parent) {
   return p;
 }
 
-const projfiles::Health kClean{};
+std::string ReadBytes(const fs::path& p) {
+  std::ifstream f(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+}
+
+/// Hands over \p chosen as they are, in a package of its own.
+bool HandOver(gsproj::Project* p, const std::string& recipient, const std::vector<std::string>& chosen, std::int64_t now,
+              projturn::Record* rec, std::string* err) {
+  projturn::Delivery d;
+  d.recipient = recipient;
+  d.nowUnix = now;
+  d.packageName = "Package " + std::to_string(now);
+  for (const std::string& path : chosen) {
+    projturn::DeliveryFile f;
+    f.source = projturn::Fingerprint(*p, path, gsproj::kKindInProject);
+    f.file = p->Folder() / fs::u8path(path);
+    f.content.name = path;
+    f.content.kind = path.find(".dwg") != std::string::npos ? "drawing" : "file";
+    f.content.from = path;
+    d.files.push_back(f);
+  }
+  return projturn::Deliver(p, d, {}, rec, err);
+}
+
+/// Everything in the Turnovers folder, by name.
+std::vector<std::string> TurnoverFiles(const gsproj::Project& p) {
+  std::vector<std::string> names;
+  for (const auto& entry : fs::directory_iterator(p.Folder() / "Turnovers")) names.push_back(entry.path().filename().u8string());
+  std::sort(names.begin(), names.end());
+  return names;
+}
 
 }  // namespace
 
@@ -60,7 +93,7 @@ TEST_CASE("[req381] a turnover record lists exactly the chosen items, the date a
   projturn::Record rec;
   std::string err;
   // 2026-10-05 12:00:00 UTC
-  REQUIRE(projturn::Create(&p, "  Acme Design  ", {"Drawings/EG.dwg", "PDFs/plan.pdf"}, 1791201600, kClean, false, &rec,
+  REQUIRE(HandOver(&p, "  Acme Design  ", {"Drawings/EG.dwg", "PDFs/plan.pdf"}, 1791201600, &rec,
                            &err));
   CHECK(rec.date == "2026-10-05");
   CHECK(rec.recipient == "Acme Design");
@@ -93,26 +126,11 @@ TEST_CASE("[req381] the fingerprint changes when the delivered file changes", "[
   gsproj::Project p = MakeProject(tmp.path);
   projturn::Record a, b;
   std::string err;
-  REQUIRE(projturn::Create(&p, "A", {"Drawings/EG.dwg"}, 100, kClean, false, &a, &err));
+  REQUIRE(HandOver(&p, "A", {"Drawings/EG.dwg"}, 100, &a, &err));
   WriteText(p.Folder() / "Drawings" / "EG.dwg", "drawing bytes EX");  // same size, different content
-  REQUIRE(projturn::Create(&p, "B", {"Drawings/EG.dwg"}, 200, kClean, false, &b, &err));
+  REQUIRE(HandOver(&p, "B", {"Drawings/EG.dwg"}, 200, &b, &err));
   CHECK(a.items[0].sizeBytes == b.items[0].sizeBytes);
   CHECK(a.items[0].crcHex != b.items[0].crcHex);
-}
-
-TEST_CASE("[req381] creation is refused until Health problems are acknowledged", "[req381]") {
-  TempDir tmp("health");
-  gsproj::Project p = MakeProject(tmp.path);
-  projfiles::Health bad;
-  bad.unsaved.push_back("EG");
-  projturn::Record rec;
-  std::string err;
-  CHECK_FALSE(projturn::Create(&p, "Acme", {"Drawings/EG.dwg"}, 100, bad, false, &rec, &err));
-  CHECK(!err.empty());
-  CHECK_FALSE(fs::exists(p.Folder() / "Turnovers" / "1970-01-01_Acme.gsturnover"));  // nothing written
-  CHECK(projturn::List(p, nullptr).empty());
-  REQUIRE(projturn::Create(&p, "Acme", {"Drawings/EG.dwg"}, 100, bad, true, &rec, &err));
-  CHECK(projturn::List(p, nullptr).size() == 1);
 }
 
 TEST_CASE("[req381] a blank recipient, an empty choice or an unknown file is refused", "[req381]") {
@@ -120,25 +138,89 @@ TEST_CASE("[req381] a blank recipient, an empty choice or an unknown file is ref
   gsproj::Project p = MakeProject(tmp.path);
   projturn::Record rec;
   std::string err;
-  CHECK_FALSE(projturn::Create(&p, "   ", {"Drawings/EG.dwg"}, 100, kClean, false, &rec, &err));
-  CHECK_FALSE(projturn::Create(&p, "Acme", {}, 100, kClean, false, &rec, &err));
-  CHECK_FALSE(projturn::Create(&p, "Acme", {"Drawings/Nope.dwg"}, 100, kClean, false, &rec, &err));
-  CHECK_FALSE(projturn::Create(&p, "Acme", {"../outside.txt"}, 100, kClean, false, &rec, &err));
+  CHECK_FALSE(HandOver(&p, "   ", {"Drawings/EG.dwg"}, 100, &rec, &err));
+  CHECK_FALSE(HandOver(&p, "Acme", {}, 100, &rec, &err));
+  CHECK_FALSE(HandOver(&p, "Acme", {"Drawings/Nope.dwg"}, 100, &rec, &err));
+  WriteText(tmp.path / "outside.txt", "secret");
+  CHECK_FALSE(HandOver(&p, "Acme", {"../outside.txt"}, 100, &rec, &err));
   CHECK(projturn::List(p, nullptr).empty());
 }
 
-TEST_CASE("[req381] a missing file is recorded as missing, a repeated choice once", "[req381]") {
-  TempDir tmp("missing");
+TEST_CASE("[issue1931] a turnover's record lists what its package holds, byte for byte", "[issue1931]") {
+  TempDir tmp("package");
   gsproj::Project p = MakeProject(tmp.path);
-  fs::remove(p.Folder() / "PDFs" / "plan.pdf");
-  projfiles::Health bad = projfiles::CheckHealth(p, {});
-  REQUIRE_FALSE(bad.Clean());
   projturn::Record rec;
   std::string err;
-  REQUIRE(projturn::Create(&p, "Acme", {"PDFs/plan.pdf", "PDFs/plan.pdf"}, 100, bad, true, &rec, &err));
-  REQUIRE(rec.items.size() == 1);
-  CHECK(rec.items[0].missing);
-  CHECK(rec.items[0].crcHex.empty());
+  REQUIRE(HandOver(&p, "Acme", {"Drawings/EG.dwg", "PointClouds/site.e57"}, 1791201600, &rec, &err));
+  CHECK(rec.package == "Turnovers/Package 1791201600.zip");
+  std::vector<gspack::ZipEntryInfo> entries;
+  REQUIRE(gspack::ReadZipEntries(p.Folder() / fs::u8path(rec.package), &entries));
+  projturn::Record back;
+  REQUIRE(projturn::Read(p.Folder() / fs::u8path(rec.file), &back, &err));
+  REQUIRE(entries.size() == 2);
+  REQUIRE(back.contents.size() == 2);
+  for (std::size_t i = 0; i < 2; ++i) {
+    CHECK(back.contents[i].name == entries[i].name);
+    CHECK(back.contents[i].sizeBytes == entries[i].sizeBytes);
+    CHECK(back.contents[i].crcHex == back.items[i].crcHex);
+    CHECK(back.contents[i].from == back.items[i].path);
+  }
+  CHECK(back.package == rec.package);
+  CHECK(projfiles::FindUntracked(p).empty());  // the package is not offered as a new file of the project
+}
+
+TEST_CASE("[issue1931] a turnover that fails leaves nothing behind", "[issue1931]") {
+  TempDir tmp("nothing");
+  gsproj::Project p = MakeProject(tmp.path);
+  const std::string before = ReadBytes(p.file);
+  const std::size_t items = p.items.size();
+  projturn::Record rec;
+  std::string err;
+
+  projturn::Delivery d;
+  d.recipient = "Acme";
+  d.packageName = "Plat";
+  projturn::DeliveryFile f;
+  f.source = projturn::Fingerprint(p, "Drawings/EG.dwg", gsproj::kKindInProject);
+  f.file = p.Folder() / "Drawings" / "EG.dwg";
+  f.content = {"Drawings/EG.dwg", "drawing", "Drawings/EG.dwg"};
+  d.files = {f};
+
+  WriteText(f.file, "drawing bytes XX");  // saved again after it was looked at, same size
+  CHECK_FALSE(projturn::Deliver(&p, d, {}, &rec, &err));
+  CHECK(err.find("changed while") != std::string::npos);
+  CHECK(TurnoverFiles(p).empty());
+
+  d.files[0].source = projturn::Fingerprint(p, "Drawings/EG.dwg", gsproj::kKindInProject);
+  auto twice = d;
+  twice.files.push_back(d.files[0]);
+  twice.files[1].content.name = "drawings/eg.DWG";  // one file on the recipient's disk
+  CHECK_FALSE(projturn::Deliver(&p, twice, {}, &rec, &err));
+
+  fs::create_directory(fs::u8path(p.file.u8string() + ".tmp"));  // the project file cannot be saved
+  CHECK_FALSE(projturn::Deliver(&p, d, {}, &rec, &err));
+  CHECK(TurnoverFiles(p).empty());
+  CHECK(p.items.size() == items);
+  CHECK(ReadBytes(p.file) == before);
+  fs::remove(fs::u8path(p.file.u8string() + ".tmp"));
+
+  REQUIRE(projturn::Deliver(&p, d, {}, &rec, &err));
+  const std::string first = ReadBytes(p.Folder() / fs::u8path(rec.package));
+  CHECK_FALSE(projturn::Deliver(&p, d, {}, &rec, &err));  // the name is taken: what was handed over stays as it was
+  CHECK(ReadBytes(p.Folder() / fs::u8path(rec.package)) == first);
+}
+
+TEST_CASE("[issue1931] a record made before packages is still read", "[issue1931]") {
+  TempDir tmp("old-record");
+  projturn::Record rec;
+  std::string err;
+  WriteText(tmp.path / "old.gsturnover",
+            R"({"formatVersion":1,"recipient":"A","date":"2026-10-05","items":[{"path":"Drawings/EG.dwg","kind":"in-project","sizeBytes":1,"crc32":"00000001"}]})");
+  REQUIRE(projturn::Read(tmp.path / "old.gsturnover", &rec, &err));
+  CHECK(rec.items.size() == 1);
+  CHECK(rec.package.empty());
+  WriteText(tmp.path / "bad.gsturnover", R"({"recipient":"A","items":[],"package":"../../elsewhere.zip"})");
+  CHECK_FALSE(projturn::Read(tmp.path / "bad.gsturnover", &rec, &err));
 }
 
 TEST_CASE("[req381] same day and recipient get distinct records; records are not candidates", "[req381]") {
@@ -146,8 +228,8 @@ TEST_CASE("[req381] same day and recipient get distinct records; records are not
   gsproj::Project p = MakeProject(tmp.path);
   projturn::Record a, b;
   std::string err;
-  REQUIRE(projturn::Create(&p, "Acme", {"Drawings/EG.dwg"}, 1791201600, kClean, false, &a, &err));
-  REQUIRE(projturn::Create(&p, "Acme", {"PDFs/plan.pdf"}, 1791201700, kClean, false, &b, &err));
+  REQUIRE(HandOver(&p, "Acme", {"Drawings/EG.dwg"}, 1791201600, &a, &err));
+  REQUIRE(HandOver(&p, "Acme", {"PDFs/plan.pdf"}, 1791201700, &b, &err));
   CHECK(a.file != b.file);
   const auto list = projturn::List(p, nullptr);
   REQUIRE(list.size() == 2);
@@ -155,7 +237,7 @@ TEST_CASE("[req381] same day and recipient get distinct records; records are not
   for (const std::string& c : projturn::Candidates(p))
     CHECK_FALSE(projturn::IsRecordPath(p, c));
   CHECK(projturn::Candidates(p).size() == 3);
-  CHECK_FALSE(projturn::Create(&p, "Acme", {a.file}, 1, kClean, false, &b, &err));  // a record is not handed over
+  CHECK_FALSE(HandOver(&p, "Acme", {a.file}, 1, &b, &err));  // a record is not handed over
 }
 
 TEST_CASE("[req381] a damaged record is skipped and named, not fatal", "[req381]") {
@@ -163,7 +245,7 @@ TEST_CASE("[req381] a damaged record is skipped and named, not fatal", "[req381]
   gsproj::Project p = MakeProject(tmp.path);
   projturn::Record rec;
   std::string err;
-  REQUIRE(projturn::Create(&p, "Acme", {"Drawings/EG.dwg"}, 100, kClean, false, &rec, &err));
+  REQUIRE(HandOver(&p, "Acme", {"Drawings/EG.dwg"}, 100, &rec, &err));
   WriteText(p.Folder() / "Turnovers" / "broken.gsturnover", "{ not json");
   std::vector<std::string> problems;
   CHECK(projturn::List(p, &problems).size() == 1);
@@ -182,8 +264,7 @@ TEST_CASE("[issue1931] a past turnover reports the files that changed or went mi
   gsproj::Project p = MakeProject(tmp.path);
   projturn::Record rec;
   std::string err;
-  REQUIRE(projturn::Create(&p, "Acme", {"Drawings/EG.dwg", "PDFs/plan.pdf", "PointClouds/site.e57"}, 1791201600, kClean,
-                           false, &rec, &err));
+  REQUIRE(HandOver(&p, "Acme", {"Drawings/EG.dwg", "PDFs/plan.pdf", "PointClouds/site.e57"}, 1791201600, &rec, &err));
   CHECK(projturn::CompareWithDisk(p, rec, nullptr).Current());
 
   WriteText(p.Folder() / "Drawings" / "EG.dwg", "drawing bytes XX");  // same size, so only the checksum can tell
@@ -234,7 +315,7 @@ TEST_CASE("[issue1931] the turnover comparison key follows the records and every
   gsproj::Project p = MakeProject(tmp.path);
   projturn::Record rec;
   std::string err;
-  REQUIRE(projturn::Create(&p, "Acme", {"Drawings/EG.dwg", "PDFs/plan.pdf"}, 1791201600, kClean, false, &rec, &err));
+  REQUIRE(HandOver(&p, "Acme", {"Drawings/EG.dwg", "PDFs/plan.pdf"}, 1791201600, &rec, &err));
   const auto key = [&] { return projturn::ComparisonKey(p, {rec}); };
   const std::string before = key();
   CHECK(key() == before);
@@ -257,7 +338,7 @@ TEST_CASE("[issue1931] turnovers that share a file read it once", "[issue1931]")
   gsproj::Project p = MakeProject(tmp.path);
   projturn::Record rec;
   std::string err;
-  REQUIRE(projturn::Create(&p, "Acme", {"Drawings/EG.dwg"}, 1791201600, kClean, false, &rec, &err));
+  REQUIRE(HandOver(&p, "Acme", {"Drawings/EG.dwg"}, 1791201600, &rec, &err));
   projturn::Checksums checksums;
   CHECK(projturn::CompareWithDisk(p, rec, nullptr, &checksums).Current());
   REQUIRE(checksums.size() == 1);

@@ -1,5 +1,8 @@
 #include "ProjectTurnover.hpp"
 
+#include "ProjectFiles.hpp"
+#include "ProjectPack.hpp"
+
 #include <miniz.h>
 #include <nlohmann/json.hpp>
 
@@ -32,11 +35,10 @@ std::string Trim(const std::string& s) {
   return s.substr(a, b - a);
 }
 
-std::string TurnoverFolder(const gsproj::Project& p) {
-  const auto it = p.layout.find("turnovers");
-  if (it != p.layout.end() && !it->second.empty())
-    return it->second;
-  return gsproj::StandardLayout().at("turnovers");
+std::string HexText(std::uint32_t crc) {
+  char hex[16];
+  std::snprintf(hex, sizeof(hex), "%08lx", static_cast<unsigned long>(crc));
+  return hex;
 }
 
 /// A recipient made safe for a file name: letters, digits, '-' and '_' kept, spaces become '-', the rest
@@ -57,7 +59,7 @@ std::string FileStem(const std::string& recipient) {
 }
 
 /// CRC-32 and size of a file, streamed. False when it cannot be read.
-bool Fingerprint(const fs::path& file, std::uintmax_t* size, std::string* crcHex,
+bool ReadChecksum(const fs::path& file, std::uintmax_t* size, std::string* crcHex,
                  const std::atomic<bool>* cancel = nullptr) {
   std::ifstream in(file, std::ios::binary);
   if (!in)
@@ -77,10 +79,8 @@ bool Fingerprint(const fs::path& file, std::uintmax_t* size, std::string* crcHex
   }
   if (in.bad())
     return false;
-  char hex[16];
-  std::snprintf(hex, sizeof(hex), "%08lx", static_cast<unsigned long>(crc));
   *size = total;
-  *crcHex = hex;
+  *crcHex = HexText(static_cast<std::uint32_t>(crc));
   return true;
 }
 
@@ -92,9 +92,27 @@ json ToJson(const Record& r) {
       j["missing"] = true;
     items.push_back(std::move(j));
   }
-  return {{"formatVersion", r.formatVersion}, {"projectId", r.projectId},   {"projectName", r.projectName},
-          {"recipient", r.recipient},         {"createdUnix", r.createdUnix}, {"date", r.date},
-          {"items", std::move(items)}};
+  json j = {{"formatVersion", r.formatVersion}, {"projectId", r.projectId},   {"projectName", r.projectName},
+            {"recipient", r.recipient},         {"createdUnix", r.createdUnix}, {"date", r.date},
+            {"items", std::move(items)}};
+  // Added in #1931. An older GoSurvey reads the record without them.
+  if (!r.package.empty()) {
+    json contents = json::array();
+    for (const Content& c : r.contents) {
+      json jc = {{"name", c.name}, {"kind", c.kind}, {"sizeBytes", c.sizeBytes}, {"crc32", c.crcHex}};
+      if (!c.from.empty())
+        jc["from"] = c.from;
+      if (!c.sheets.empty())
+        jc["sheets"] = c.sheets;
+      if (c.kind == "points")
+        jc["pointLayout"] = c.pointLayout;
+      contents.push_back(std::move(jc));
+    }
+    j["package"] = r.package;
+    j["preset"] = r.preset;
+    j["contents"] = std::move(contents);
+  }
+  return j;
 }
 
 }  // namespace
@@ -118,7 +136,7 @@ std::string DateText(std::int64_t unix) {
 }
 
 bool IsRecordPath(const gsproj::Project& p, const std::string& path) {
-  const std::string prefix = TurnoverFolder(p) + "/";
+  const std::string prefix = FolderName(p) + "/";
   const std::string ext = kExtension;
   return path.size() > prefix.size() + ext.size() && path.compare(0, prefix.size(), prefix) == 0 &&
          path.compare(path.size() - ext.size(), ext.size(), ext) == 0;
@@ -132,96 +150,170 @@ std::vector<std::string> Candidates(const gsproj::Project& p) {
   return out;
 }
 
-bool Create(gsproj::Project* p, const std::string& recipient, const std::vector<std::string>& chosen,
-            std::int64_t nowUnix, const projfiles::Health& health, bool acknowledged, Record* out,
-            std::string* err) {
+std::string FolderName(const gsproj::Project& p) {
+  const auto it = p.layout.find("turnovers");
+  if (it != p.layout.end() && !it->second.empty())
+    return it->second;
+  return gsproj::StandardLayout().at("turnovers");
+}
+
+std::string PackageNameProblem(const gsproj::Project& p, const std::string& name) {
+  if (Trim(name).empty())
+    return "The package needs a file name.";
+  if (name.find_first_of("<>:\"/\\|?*") != std::string::npos ||
+      std::any_of(name.begin(), name.end(), [](unsigned char c) { return c < 32; }))
+    return "A file name cannot contain < > : \" / \\ | ? *";
+  if (name.size() > 150)
+    return "This name is too long.";
+  std::string stem;  // Windows keeps these for devices, whatever comes after the dot
+  for (const char c : name.substr(0, name.find('.')))
+    stem += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  while (!stem.empty() && stem.back() == ' ')
+    stem.pop_back();
+  static const std::set<std::string> kDevices = {"CON",  "PRN",  "AUX",  "NUL",  "COM1", "COM2", "COM3", "COM4",
+                                                 "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3",
+                                                 "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"};
+  if (kDevices.count(stem) != 0)
+    return "Windows does not allow this name.";
+  std::error_code ec;
+  if (fs::exists(p.Folder() / fs::u8path(FolderName(p)) / fs::u8path(name + ".zip"), ec))
+    return "There is already a turnover with this name.";
+  return {};
+}
+
+Entry Fingerprint(const gsproj::Project& p, const std::string& path, const std::string& kind) {
+  Entry e;
+  e.path = path;
+  e.kind = kind;
+  gsproj::TrackedItem item;
+  item.path = path;
+  item.kind = kind;
+  const std::string abs = projfiles::ResolveItem(p, item);
+  if (abs.empty() || !ReadChecksum(fs::u8path(abs), &e.sizeBytes, &e.crcHex)) {
+    e.missing = true;
+    e.sizeBytes = 0;
+    e.crcHex.clear();
+  }
+  return e;
+}
+
+bool Deliver(gsproj::Project* p, const Delivery& delivery, const std::function<void(std::size_t)>& progress,
+             Record* out, std::string* err) {
   Record rec;
   rec.projectId = p->id;
   rec.projectName = p->name;
-  rec.recipient = Trim(recipient);
-  rec.createdUnix = nowUnix;
-  rec.date = DateText(nowUnix);
+  rec.recipient = Trim(delivery.recipient);
+  rec.createdUnix = delivery.nowUnix;
+  rec.date = DateText(delivery.nowUnix);
+  rec.preset = delivery.preset;
   if (rec.recipient.empty())
     return Fail(err, "A turnover needs a recipient.");
-  if (!health.Clean() && !acknowledged)
-    return Fail(err, "Project Health found problems; accept them first, or fix them and try again.");
-
-  const std::vector<std::string> allowed = Candidates(*p);
-  std::set<std::string> seen;
-  for (const std::string& path : chosen) {
-    if (!seen.insert(path).second)
-      continue;
-    if (std::find(allowed.begin(), allowed.end(), path) == allowed.end())
-      return Fail(err, "'" + path + "' is not a tracked file of this project.");
-    const gsproj::TrackedItem* item = nullptr;
-    for (const gsproj::TrackedItem& it : p->items)
-      if (it.path == path)
-        item = &it;
-    if (item == nullptr)
-      return Fail(err, "'" + path + "' is not a tracked file of this project.");
-    Entry e;
-    e.path = item->path;
-    e.kind = item->kind;
-    const std::string abs = projfiles::ResolveItem(*p, *item);
-    std::error_code ec;
-    if (abs.empty() || !Fingerprint(fs::u8path(abs), &e.sizeBytes, &e.crcHex)) {
-      e.missing = true;
-      e.sizeBytes = 0;
-      e.crcHex.clear();
-    }
-    rec.items.push_back(std::move(e));
-  }
-  if (rec.items.empty())
+  if (std::all_of(delivery.files.begin(), delivery.files.end(),
+                  [](const DeliveryFile& f) { return f.content.kind == "contents"; }))
     return Fail(err, "Choose at least one file to hand over.");
+  if (const std::string problem = PackageNameProblem(*p, delivery.packageName); !problem.empty())
+    return Fail(err, problem);
 
-  // Pick a name that is not taken: <date>_<recipient>.gsturnover, then -2, -3 ...
-  const std::string folder = TurnoverFolder(*p);
+  const std::vector<std::string> candidates = Candidates(*p);
+  std::vector<gspack::ZipSource> entries;
+  std::set<std::string> names, sources;
+  for (const DeliveryFile& f : delivery.files) {
+    if (!f.source.path.empty()) {
+      // The shared points are the project's own file, but it does not list them.
+      const bool ours = f.content.kind == "points"
+                            ? gsproj::IsSafeRelativePath(f.source.path)
+                            : std::find(candidates.begin(), candidates.end(), f.source.path) != candidates.end();
+      if (!ours)
+        return Fail(err, "'" + f.source.path + "' is not a file of this project.");
+      if (f.source.missing)
+        return Fail(err, "'" + f.source.path + "' could not be read.");
+      if (sources.insert(f.source.path).second)
+        rec.items.push_back(f.source);
+    }
+    for (const Entry& shown : f.shows) {
+      if (shown.kind != gsproj::kKindInProject || !gsproj::IsSafeRelativePath(shown.path) || shown.missing)
+        return Fail(err, "'" + shown.path + "' could not be read.");
+      if (sources.insert(shown.path).second)
+        rec.items.push_back(shown);
+    }
+    std::string lower = f.content.name;
+    for (char& c : lower)
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!gsproj::IsSafeRelativePath(f.content.name) || !names.insert(lower).second)
+      return Fail(err, "Two files in the package would be called '" + f.content.name + "'.");
+    std::error_code ec;
+    gspack::ZipSource entry;
+    entry.file = f.file;
+    entry.name = f.content.name;
+    entry.sizeBytes = fs::file_size(f.file, ec);
+    if (ec)
+      return Fail(err, "'" + f.file.filename().u8string() + "' could not be read.");
+    entry.dense = f.content.kind == "sheets" || projfiles::RoleForFile(f.file) != projfiles::Role::PointFile;
+    entries.push_back(std::move(entry));
+    rec.contents.push_back(f.content);
+  }
+
+  const std::string folder = FolderName(*p);
   std::error_code ec;
   fs::create_directories(p->Folder() / fs::u8path(folder), ec);
   if (ec)
     return Fail(err, "The Turnovers folder could not be created: " + ec.message());
+  // A free name for the record: <date>_<recipient>.gsturnover, then -2, -3 ...
   const std::string stem = rec.date + "_" + FileStem(rec.recipient);
-  std::string rel;
   for (int n = 1;; ++n) {
-    rel = folder + "/" + stem + (n == 1 ? std::string() : "-" + std::to_string(n)) + kExtension;
-    if (!fs::exists(p->Folder() / fs::u8path(rel), ec))
+    rec.file = folder + "/" + stem + (n == 1 ? std::string() : "-" + std::to_string(n)) + kExtension;
+    if (!fs::exists(p->Folder() / fs::u8path(rec.file), ec))
       break;
     if (n > 999)
       return Fail(err, "Too many turnovers with the same date and recipient.");
   }
-  rec.file = rel;
 
-  // Atomic write: temp file beside the record, then rename.
-  const fs::path target = p->Folder() / fs::u8path(rel);
+  rec.package = folder + "/" + delivery.packageName + ".zip";
+  const fs::path package = p->Folder() / fs::u8path(rec.package);
+  if (!gspack::WriteZip(entries, "package", rec.createdUnix, package, progress, err))
+    return false;
+  const fs::path target = p->Folder() / fs::u8path(rec.file);
   fs::path tmp = target;
   tmp += ".tmp";
-  {
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f)
-      return Fail(err, "The turnover record could not be written: " + tmp.u8string());
-    f << ToJson(rec).dump(2);
-    f.flush();
-    if (!f) {
-      f.close();
-      fs::remove(tmp, ec);
-      return Fail(err, "The turnover record could not be written: " + tmp.u8string());
-    }
-  }
-  fs::rename(tmp, target, ec);
-  if (ec) {
-    fs::remove(tmp, ec);
-    return Fail(err, "The turnover record could not be saved: " + ec.message());
+  const auto undo = [&](const std::string& why) {
+    std::error_code ignored;
+    for (const fs::path& file : {package, tmp, target})
+      fs::remove(file, ignored);
+    return Fail(err, why);
+  };
+
+  // What was delivered is what the package says it holds.
+  std::vector<gspack::ZipEntryInfo> written;
+  if (!gspack::ReadZipEntries(package, &written) || written.size() != rec.contents.size())
+    return undo("The package could not be read back, so it was not kept.");
+  for (std::size_t i = 0; i < written.size(); ++i) {
+    Content& c = rec.contents[i];
+    c.sizeBytes = written[i].sizeBytes;
+    c.crcHex = HexText(written[i].crc);
+    const Entry& source = delivery.files[i].source;
+    if ((c.kind == "drawing" || c.kind == "file") && !source.path.empty() && source.crcHex != c.crcHex)
+      return undo("'" + source.path + "' changed while the package was made. Try again.");
   }
 
-  // Track the record so Project Files lists it, then save the project. A failed save undoes both.
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    f << ToJson(rec).dump(2, ' ', false, json::error_handler_t::replace);
+    f.close();
+    if (!f)
+      return undo("The turnover record could not be written.");
+  }
+  fs::rename(tmp, target, ec);
+  if (ec)
+    return undo("The turnover record could not be saved: " + ec.message());
+
+  // Track the record so Project Files lists it, then save the project. A failed save undoes everything.
   gsproj::TrackedItem t;
-  t.path = rel;
+  t.path = rec.file;
   p->items.push_back(t);
   std::string saveErr;
   if (!gsproj::Save(*p, &saveErr)) {
     p->items.pop_back();
-    fs::remove(target, ec);
-    return Fail(err, "The project file could not be saved: " + saveErr);
+    return undo("The project file could not be saved: " + saveErr);
   }
   if (out)
     *out = std::move(rec);
@@ -308,7 +400,7 @@ Changes CompareWithDisk(const gsproj::Project& p, const Record& r, const std::at
     if (known == checksums->end()) {
       std::uintmax_t readSize = 0;
       std::string crc;
-      if (!Fingerprint(file, &readSize, &crc, cancel)) {
+      if (!ReadChecksum(file, &readSize, &crc, cancel)) {
         if (cancel && cancel->load()) {
           out.cancelled = true;
           return out;
@@ -354,6 +446,23 @@ bool Read(const fs::path& file, Record* out, std::string* err) {
       e.missing = ji.value("missing", false);
       r.items.push_back(std::move(e));
     }
+    if (j.contains("package")) {
+      r.package = j["package"].get<std::string>();
+      if (!gsproj::IsSafeRelativePath(r.package))
+        return Fail(err, "its package is outside the project");
+      r.preset = j.value("preset", std::string());
+      for (const json& jc : j.value("contents", json::array())) {
+        Content c;
+        c.name = jc.at("name").get<std::string>();
+        c.kind = jc.value("kind", std::string());
+        c.from = jc.value("from", std::string());
+        c.sheets = jc.value("sheets", std::vector<std::string>());
+        c.pointLayout = jc.value("pointLayout", 0);
+        c.sizeBytes = jc.value("sizeBytes", static_cast<std::uintmax_t>(0));
+        c.crcHex = jc.value("crc32", std::string());
+        r.contents.push_back(std::move(c));
+      }
+    }
   } catch (const json::exception&) {  // a field of the wrong type
     return Fail(err, "not a turnover record");
   }
@@ -365,14 +474,14 @@ bool Read(const fs::path& file, Record* out, std::string* err) {
 std::vector<Record> List(const gsproj::Project& p, std::vector<std::string>* problems) {
   std::vector<Record> out;
   std::error_code ec;
-  const fs::path dir = p.Folder() / fs::u8path(TurnoverFolder(p));
+  const fs::path dir = p.Folder() / fs::u8path(FolderName(p));
   for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
     if (!it->is_regular_file(ec) || it->path().extension() != kExtension)
       continue;
     Record r;
     std::string why;
     if (Read(it->path(), &r, &why)) {
-      r.file = TurnoverFolder(p) + "/" + it->path().filename().u8string();
+      r.file = FolderName(p) + "/" + it->path().filename().u8string();
       out.push_back(std::move(r));
     } else if (problems) {
       problems->push_back(it->path().filename().u8string() + ": " + why);

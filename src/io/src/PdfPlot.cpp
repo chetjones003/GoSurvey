@@ -521,6 +521,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
     return it == layerPlot.end() ? true : it->second;
   };
 
+  FPDF_InitLibrary();  // idempotent; nothing may have opened a PDF in this process yet
   FPDF_DOCUMENT doc = FPDF_CreateNewDocument();
   if (!doc) {
     log.push_back("PLOT — could not create the PDF document.");

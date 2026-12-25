@@ -1,6 +1,5 @@
 #include "ProjectFiles.hpp"
 
-#include "io/src/ProjectTurnover.hpp"
 #include "GoSurvey/IO/PdfPlacementJson.hpp"
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
 #include "io/src/DwgIo.hpp"
@@ -525,26 +524,6 @@ bool ForgetMissingProjectFile(AppCommandState& st, std::uint32_t projectUid, con
     return false;
   }
   log.push_back("Project Health - '" + itemPath + "' was removed from the project's file list.");
-  return true;
-}
-
-bool CreateProjectTurnover(AppCommandState& st, std::uint32_t projectUid, const std::string& recipient,
-                           const std::vector<std::string>& chosen, bool acknowledged,
-                           std::vector<std::string>& log) {
-  Session* s = FindSessionMut(st, projectUid);
-  if (s == nullptr || s->readOnly) {
-    log.push_back("Turnover - the project is read-only; nothing was written.");
-    return false;
-  }
-  projturn::Record rec;
-  std::string err;
-  if (!projturn::Create(&s->project, recipient, chosen, static_cast<std::int64_t>(std::time(nullptr)),
-                        ProjectHealthFor(st, projectUid), acknowledged, &rec, &err)) {
-    log.push_back("Turnover - " + err);
-    return false;
-  }
-  log.push_back("Turnover - recorded " + std::to_string(rec.items.size()) + " file(s) for " + rec.recipient + " on " +
-                rec.date + " (" + rec.file + ").");
   return true;
 }
 

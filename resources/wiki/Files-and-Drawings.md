@@ -65,7 +65,7 @@ its Home tab.
 |---|---|
 | **Drawings** | Click a card to open the drawing. **New drawing** and **Add existing…** add one to the project. Right-click a card for **Show in folder** |
 | **Needs attention** | Lists what could cause trouble later, with its fix: **Save** unsaved changes, **Find…** or **Remove** a missing file, **Copy in** files outside the project folder, **Add…** files found in the folder |
-| **Turnovers** | Every past turnover, compared with the files as they are now: **Still current**, or which files changed since |
+| **Turnovers** | Every past turnover, compared with the files as they are now: **Still current**, or which files changed since. **Show** opens the folder with its ZIP file; see [[Commands/turnover]] |
 | **Survey points** | Opens the points every drawing shares, or imports more from a point file |
 | **Files** | The project's PDFs, point clouds and other files. Click a count to list them |
 | **Open folder**, **Settings…**, **Share…**, **Create turnover** | Open the project folder, [[Commands/projectsettings]], [[Commands/packproject]] and [[Commands/turnover]] |
