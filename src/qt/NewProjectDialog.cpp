@@ -174,7 +174,6 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
   auto* browse = new QPushButton(QString::fromUtf8("Browse…"), setup);
   browse->setObjectName("newProjectBrowse");
   browse->setAccessibleName("Choose the folder to save in");
-  browse->setAutoDefault(false);
   m_FolderHint = Hint(setup);
   m_Source = new QComboBox(setup);
   m_Source->setObjectName("newProjectSource");
@@ -225,14 +224,13 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
   add->setObjectName("projectHomeLink");
   add->setAccessibleName("Browse for files to bring in");
   add->setFlat(true);
-  add->setAutoDefault(false);
   add->setCursor(Qt::PointingHandCursor);
   drop->addStretch(1);
   drop->addWidget(dropText);
   drop->addWidget(add);
   drop->addStretch(1);
   filesLayout->addWidget(m_Drop);
-  auto* copies = new QLabel("Files are copied. Your originals stay where they are.", files);
+  auto* copies = new QLabel("Files are copied and points are added to the project. Your originals stay where they are.", files);
   copies->setObjectName("newProjectHint");
   QtSetTone(copies, "secondary");
   filesLayout->addWidget(copies);
@@ -250,7 +248,6 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
   m_Status->setWordWrap(true);
   auto* cancel = new QPushButton("Cancel", footerFrame);
   cancel->setObjectName("newProjectCancel");
-  cancel->setAutoDefault(false);
   m_Create = new QPushButton("Create project", footerFrame);
   m_Create->setObjectName("newProjectCreate");
   m_Create->setProperty("primaryAction", true);
@@ -287,7 +284,7 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
   });
   connect(m_Source, qOverload<int>(&QComboBox::activated), this, [this](int index) {
     const auto& source = m_Options.sources[static_cast<size_t>(index)];
-    m_SystemIsUsers = false;
+    m_SettingsChosen = false;
     m_Unit->setCurrentIndex(source.unit);
     SetSystem(source.system, {});
     m_Unit->setCurrentIndex(source.unit);
@@ -295,13 +292,28 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
   });
   connect(m_System, &QLineEdit::textEdited, this, &NewProjectDialog::SearchSystems);
   connect(m_SystemPopup, qOverload<const QModelIndex&>(&QCompleter::activated), this, [this](const QModelIndex& at) {
-    m_SystemIsUsers = true;
+    m_SettingsChosen = true;
     NewProjectSystem system{at.data(Qt::UserRole).toString(), at.data(Qt::DisplayRole).toString(), at.data(Qt::UserRole + 1).toInt()};
     // After the completer has put its own text in the field.
     QTimer::singleShot(0, this, [this, system] { SetSystem(system, {}); SettingsChanged(); });
   });
+  // Arrowing through the list puts each name in the field, so what is left there is the choice, even after Esc.
+  auto* settle = new QTimer(this);
+  settle->setSingleShot(true);
+  settle->setInterval(300);
+  connect(m_SystemPopup, qOverload<const QString&>(&QCompleter::highlighted), settle, [settle] { settle->start(); });
+  connect(settle, &QTimer::timeout, this, [this] {
+    if (!m_Chosen.code.isEmpty()) return;
+    for (int row = 0; row < m_SystemChoices->rowCount(); ++row) {
+      const auto* item = m_SystemChoices->item(row);
+      if (item->text() != m_System->text()) continue;
+      SetSystem({item->data(Qt::UserRole).toString(), item->text(), item->data(Qt::UserRole + 1).toInt()}, {});
+      SettingsChanged();
+      return;
+    }
+  });
   connect(m_Unit, qOverload<int>(&QComboBox::activated), this, [this] {
-    m_SystemIsUsers = true;
+    m_SettingsChosen = true;
     SettingsChanged();
   });
   connect(add, &QPushButton::clicked, this, [this] {
@@ -344,7 +356,7 @@ void NewProjectDialog::SetSystem(const NewProjectSystem& system, const QString& 
 }
 
 void NewProjectDialog::SearchSystems(const QString& text) {
-  m_SystemIsUsers = true;
+  m_SettingsChosen = true;
   m_Chosen = {};
   m_SystemChoices->clear();
   if (!text.trimmed().isEmpty())
@@ -390,12 +402,12 @@ void NewProjectDialog::ReadNextFile() {
   m_Working = false;
   m_Reading.removeFirst();
   // Until the user picks one, the project takes the coordinate system of the first drawing that has one.
-  if (added && !m_SystemIsUsers && !system.code.isEmpty()) {
-    m_SystemIsUsers = true;
+  if (added && !m_SettingsChosen && !system.code.isEmpty()) {
+    m_SettingsChosen = true;
     const bool same = system.code == m_Chosen.code;
     SetSystem(system, same ? QString() : QFileInfo(path).fileName());
     if (unit >= 0) m_Unit->setCurrentIndex(unit);
-  } else if (added && !m_SystemIsUsers && !m_UnitFromFile && m_Chosen.code.isEmpty() && unit >= 0) {
+  } else if (added && !m_SettingsChosen && !m_UnitFromFile && m_Chosen.code.isEmpty() && unit >= 0) {
     m_UnitFromFile = true;
     m_Unit->setCurrentIndex(unit);
   }
@@ -551,6 +563,12 @@ void NewProjectDialog::Create() {
 void NewProjectDialog::done(int result) {
   if (m_Working) return;  // Esc or the close button while the project is being written
   QDialog::done(result);
+}
+
+void NewProjectDialog::changeEvent(QEvent* event) {
+  QDialog::changeEvent(event);
+  // Back from another program, where the user may have put a file right.
+  if (event->type() == QEvent::ActivationChange && isActiveWindow() && !m_Working && !m_FileProblem.isEmpty()) ShowFiles();
 }
 
 void NewProjectDialog::MarkDrop(bool over) {

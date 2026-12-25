@@ -211,7 +211,53 @@ TEST_CASE("[issue1931] the column order of a point file is guessed from its head
   CHECK(guess("Point,Easting,Northing,Elev,Desc\n") == std::pair{SurveyCsvLayout::PENZD_PE, true});
   CHECK(guess("E,N,Z\n1,2,3\n") == std::pair{SurveyCsvLayout::ENZ, true});
   CHECK(guess("5000.1,6000.2,10\n") == std::pair{SurveyCsvLayout::NEZ, false});
+  CHECK(guess("5000,6000,100\n") == std::pair{SurveyCsvLayout::NEZ, false});
+  CHECK(guess("12,5000,6000\n") == std::pair{SurveyCsvLayout::PENZD_PN, false});
+  CHECK(guess("Job 24-118\n1,5000.1,6000.2,10,IP\n") == std::pair{SurveyCsvLayout::PENZD_PN, true});
+  CHECK(guess("\nP,E,N,Z,D\n1,6000.2,5000.1,10,IP\n") == std::pair{SurveyCsvLayout::PENZD_PE, false});
   CHECK(guess("") == std::pair{SurveyCsvLayout::PENZD_PN, false});
+}
+
+TEST_CASE("[issue1931] a number used twice in a point file and text that is not UTF-8 are both kept", "[issue1931]") {
+  TempDir tmp("repeat");
+  // Windows-1252: 0xB0 is the degree sign and 0x93 a curly quote. The last row repeats the first exactly.
+  const std::string csv = WriteText(tmp.path / "in" / "f.csv", "7,10.5,20.5,1,90\xB0 \x93IP\n7,11.5,21.5,2,EP\n7,10.5,20.5,1,90\xB0 \x93IP\n");
+  auto files = Read({csv});
+  const auto request = Request(tmp.path);
+  CheckNewProjectFiles(request.settings, &files);
+  CHECK(files[0].state == State::Changed);
+  std::string file, err;
+  std::vector<std::string> log;
+  REQUIRE(CreateNewProject(request, &files, 0.0, nullptr, &file, &err, log));
+  gsproj::Project p;
+  REQUIRE(gsproj::Load(fs::u8path(file), &p, &err));
+  const projpts::Db db = LoadPoints(file, p);
+  REQUIRE(db.points.size() == 2);
+  CHECK(db.points[0].point.id == 7);
+  CHECK(db.points[0].point.description == "90\xC2\xB0 \xE2\x80\x9CIP");
+  CHECK(db.points[1].point.id == 8);
+  CHECK(db.points[1].point.northing == 11.5);
+}
+
+TEST_CASE("[issue1931] a folder with another project's points is refused, and a scan's cache is rolled back", "[issue1931]") {
+  TempDir tmp("folder");
+  const std::string old = WriteText(tmp.path / "Miller Ranch" / "Points" / "survey-points.gspdb", "their points");
+  auto files = Read({});
+  auto request = Request(tmp.path);
+  std::string file, err;
+  std::vector<std::string> log;
+  CHECK_FALSE(CreateNewProject(request, &files, 0.0, nullptr, &file, &err, log));
+  CHECK(ReadBytes(fs::u8path(old)) == "their points");
+
+  const std::string scan = WriteText(tmp.path / "in" / "scan.e57", "scan");
+  WriteText(tmp.path / "in" / "scan.e57.gscloud", "cache");
+  const std::string pdf = WriteText(tmp.path / "in" / "deed.pdf", "%PDF");
+  files = Read({scan, pdf});
+  request.name = "Second";
+  const auto removePdf = [&](std::size_t i) { if (i == 1) fs::remove(fs::u8path(pdf)); };
+  CHECK_FALSE(CreateNewProject(request, &files, 0.0, removePdf, &file, &err, log));
+  CHECK_FALSE(fs::exists(tmp.path / "Second"));
+  CHECK(files[1].Blocks());
 }
 
 TEST_CASE("[issue1931] a name Windows cannot use is refused before anything is written", "[issue1931]") {

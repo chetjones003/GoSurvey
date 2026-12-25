@@ -760,37 +760,73 @@ bool SameFile(const QString& a, const QString& b) {
 }
 }
 
-void EditorWindow::NewProject(const QStringList& files) {
-  struct Unit {
-    const char* label;
-    int code;
-    DrawingSettings::FootDefinition foot;
-  };
-  using Foot = DrawingSettings::FootDefinition;
-  constexpr std::array<Unit, 6> kUnits = {{{"US survey feet", 2, Foot::UsSurvey},
-                                           {"International feet", 2, Foot::International},
-                                           {"Meters", 6, Foot::UsSurvey},
-                                           {"Millimeters", 4, Foot::UsSurvey},
-                                           {"Inches", 1, Foot::UsSurvey},
-                                           {"No units", 0, Foot::UsSurvey}}};
-  const auto unitIndex = [&](int code, Foot foot) {
-    for (std::size_t i = 0; i < kUnits.size(); ++i)
-      if (kUnits[i].code == code && (code != 2 || kUnits[i].foot == foot)) return static_cast<int>(i);
-    return -1;
-  };
-  const auto systemFor = [](const std::string& code) {
-    NewProjectSystem system;
-    if (code.empty()) return system;
-    system.code = Utf8Text(code);
-    const auto info = geo::FindCoordinateSystem(code);
-    system.label = info && !info->description.empty() ? Utf8Text(info->description) : system.code;
-    if (info && !info->geographic) {
-      const double size = info->metersPerUnit;
-      system.unit = std::abs(size - 1200.0 / 3937.0) < 1e-9 ? 0 : std::abs(size - 0.3048) < 1e-9 ? 1 : std::abs(size - 1.0) < 1e-9 ? 2 : -1;
-    }
-    return system;
-  };
+namespace {
+using Foot = DrawingSettings::FootDefinition;
 
+/// A choice in the New Project form's Units list.
+struct ProjectUnit {
+  const char* label;
+  int code;  ///< INSUNITS
+  Foot foot;
+  double meters;
+};
+constexpr std::array<ProjectUnit, 6> kProjectUnits = {{{"US survey feet", 2, Foot::UsSurvey, 1200.0 / 3937.0},
+                                                       {"International feet", 2, Foot::International, 0.3048},
+                                                       {"Meters", 6, Foot::UsSurvey, 1.0},
+                                                       {"Millimeters", 4, Foot::UsSurvey, 0.001},
+                                                       {"Inches", 1, Foot::UsSurvey, 0.0254},
+                                                       {"No units", 0, Foot::UsSurvey, 0.0}}};
+
+template <typename Match>
+int ProjectUnitIndex(const Match& match) {
+  const auto at = std::find_if(kProjectUnits.begin(), kProjectUnits.end(), match);
+  return at == kProjectUnits.end() ? -1 : static_cast<int>(at - kProjectUnits.begin());
+}
+
+int ProjectUnitIndex(int code, Foot foot) {
+  return ProjectUnitIndex([&](const ProjectUnit& unit) { return unit.code == code && (code != 2 || unit.foot == foot); });
+}
+
+NewProjectSystem SystemFor(const std::string& code) {
+  NewProjectSystem system;
+  if (code.empty()) return system;
+  system.code = Utf8Text(code);
+  const auto info = geo::FindCoordinateSystem(code);
+  system.label = info && !info->description.empty() ? Utf8Text(info->description) : system.code;
+  if (info && !info->geographic)
+    system.unit = ProjectUnitIndex([&](const ProjectUnit& unit) { return std::abs(unit.meters - info->metersPerUnit) < 1e-9; });
+  return system;
+}
+
+/// Systems with every word of \p search in their name or code, those in \p used first.
+std::vector<NewProjectSystem> FindSystems(const QString& search, const std::vector<NewProjectSystem>& used) {
+  constexpr std::size_t kMost = 200;
+  // Read once: the dictionary does not change while the app runs.
+  static std::vector<NewProjectSystem> every;
+  if (every.empty()) {
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    std::set<std::string> seen;
+    for (const auto& category : geo::Categories())
+      for (const auto& code : geo::CoordinateSystemsIn(category))
+        if (seen.insert(code).second) every.push_back(SystemFor(code));
+    QApplication::restoreOverrideCursor();
+  }
+  const QStringList words = search.simplified().split(' ', Qt::SkipEmptyParts);
+  std::vector<NewProjectSystem> found;
+  const auto add = [&](const NewProjectSystem& system) {
+    const bool matches = std::all_of(words.begin(), words.end(), [&](const QString& word) {
+      return system.label.contains(word, Qt::CaseInsensitive) || system.code.contains(word, Qt::CaseInsensitive);
+    });
+    const bool listed = std::any_of(found.begin(), found.end(), [&](const auto& other) { return other.code == system.code; });
+    if (matches && !listed && found.size() < kMost) found.push_back(system);
+  };
+  for (const auto& system : used) add(system);
+  for (const auto& system : every) add(system);
+  return found;
+}
+}  // namespace
+
+void EditorWindow::NewProject(const QStringList& files) {
   QApplication::setOverrideCursor(Qt::WaitCursor);
   LoadCoordinateSystemDictionaries();
   // The projects the user has worked in supply the settings, the names to offer and the folder.
@@ -815,8 +851,8 @@ void EditorWindow::NewProject(const QStringList& files) {
     offer(&options.locations, project.details.location);
     NewProjectOptions::Source source;
     source.label = Utf8Text(project.name);
-    source.system = systemFor(from.settings.zoneCode);
-    const int unit = unitIndex(from.settings.insUnits, from.settings.defaults.footDefinition);
+    source.system = SystemFor(from.settings.zoneCode);
+    const int unit = ProjectUnitIndex(from.settings.insUnits, from.settings.defaults.footDefinition);
     source.unit = unit >= 0 ? unit : std::max(source.system.unit, 0);
     if (!source.system.code.isEmpty() &&
         std::none_of(usedSystems.begin(), usedSystems.end(), [&](const auto& used) { return used.code == source.system.code; }))
@@ -830,12 +866,12 @@ void EditorWindow::NewProject(const QStringList& files) {
   if (options.start.folder.isEmpty()) options.start.folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
   if (files.size() == 1) options.start.name = QFileInfo(files.front()).completeBaseName();
   options.files = files;
-  for (const auto& unit : kUnits) options.units << unit.label;
+  for (const auto& unit : kProjectUnits) options.units << unit.label;
   options.pointOrders = {"P, N, E, Z, D", "P, E, N, Z, D", "N, E, Z", "E, N, Z"};
 
   const auto settingsFor = [&](const NewProjectForm& form) {
     ProjectSettings settings = earlier[static_cast<std::size_t>(std::max(form.source, 0))].settings;
-    const Unit& unit = kUnits[static_cast<std::size_t>(std::max(form.unit, 0))];
+    const ProjectUnit& unit = kProjectUnits[static_cast<std::size_t>(std::max(form.unit, 0))];
     settings.zoneCode = form.systemCode.toUtf8().toStdString();
     settings.insUnits = unit.code;
     settings.hasDefaults = true;
@@ -855,8 +891,6 @@ void EditorWindow::NewProject(const QStringList& files) {
   };
 
   std::vector<NewProjectFile> listed;
-  // Every system there is, read once on the first search: the dictionary does not change while the app runs.
-  static std::vector<NewProjectSystem> everySystem;
   QString created;
   NewProjectActions actions;
   actions.checkPlace = [](const QString& folder, const QString& name) -> NewProjectActions::PlaceCheck {
@@ -871,40 +905,15 @@ void EditorWindow::NewProject(const QStringList& files) {
     return {{}, {}, QFileInfo::exists(target) ? target + " is there already. The project is set up in it and its files stay as they are."
                                               : "Creates " + target};
   };
-  actions.findSystems = [&](const QString& search) {
-    if (everySystem.empty()) {
-      QApplication::setOverrideCursor(Qt::WaitCursor);
-      std::set<QString> seen;
-      for (const auto& category : geo::Categories())
-        for (const auto& code : geo::CoordinateSystemsIn(category))
-          if (seen.insert(Utf8Text(code)).second) everySystem.push_back(systemFor(code));
-      QApplication::restoreOverrideCursor();
-    }
-    const QStringList words = search.simplified().split(' ', Qt::SkipEmptyParts);
-    std::vector<NewProjectSystem> found;
-    const auto matches = [&](const NewProjectSystem& system) {
-      return std::all_of(words.begin(), words.end(), [&](const QString& word) {
-        return system.label.contains(word, Qt::CaseInsensitive) || system.code.contains(word, Qt::CaseInsensitive);
-      });
-    };
-    std::copy_if(usedSystems.begin(), usedSystems.end(), std::back_inserter(found), matches);
-    const auto used = [&](const NewProjectSystem& system) {
-      return std::any_of(usedSystems.begin(), usedSystems.end(), [&](const auto& other) { return other.code == system.code; });
-    };
-    for (const auto& system : everySystem) {
-      if (found.size() >= 200) break;
-      if (matches(system) && !used(system)) found.push_back(system);
-    }
-    return found;
-  };
+  actions.findSystems = [&](const QString& search) { return FindSystems(search, usedSystems); };
   actions.addFile = [&](const QString& path, NewProjectSystem* system, int* unit) {
     for (const auto& file : listed)
       if (SameFile(Utf8Text(file.path), path)) return false;
     listed.push_back(ReadNewProjectFile(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).toUtf8().toStdString(), m_Log));
     const auto& file = listed.back();
     if (file.drawing) {
-      *system = systemFor(file.zoneCode);
-      *unit = file.insUnits > 0 ? unitIndex(file.insUnits, file.usSurveyFoot ? Foot::UsSurvey : Foot::International) : -1;
+      *system = SystemFor(file.zoneCode);
+      *unit = file.insUnits > 0 ? ProjectUnitIndex(file.insUnits, file.usSurveyFoot ? Foot::UsSurvey : Foot::International) : -1;
     }
     return true;
   };
@@ -934,7 +943,7 @@ void EditorWindow::NewProject(const QStringList& files) {
         row.pointOrder = file.pointLayout;
         if (!file.points.empty()) {
           const auto& p = file.points.front();
-          row.firstPoint = QString("N %1  E %2").arg(p.northing, 0, 'f', 2).arg(p.easting, 0, 'f', 2);
+          row.firstPoint = QString("N %1  E %2").arg(QLocale().toString(p.northing, 'f', 2), QLocale().toString(p.easting, 'f', 2));
         }
       }
       rows.push_back(std::move(row));

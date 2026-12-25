@@ -949,7 +949,7 @@ void EditorWindow::RefreshRecentProjects(bool keepPictures) {
                       MakeMoreButton(m_ProjectTiles, name, "Project actions", showProjectMenu));
     }
     tile->setAccessibleName("Open project " + name);
-    tile->setToolTip((QStringList{name} + (who.isEmpty() ? who : QStringList{who.join("  ·  ")}) + QStringList{projectFolder, lastOpened}).join("\n"));
+    tile->setToolTip((QStringList{name} + (who.isEmpty() ? who : QStringList{who.join("  ·  ").toHtmlEscaped()}) + QStringList{projectFolder, lastOpened}).join("\n"));
     tile->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(tile, &QWidget::customContextMenuRequested, this, [tile, showProjectMenu](const QPoint& position) {
       showProjectMenu(tile, tile->mapToGlobal(position));

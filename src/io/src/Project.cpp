@@ -154,6 +154,8 @@ std::string CreateProblem(const fs::path& parentDir, const std::string& name) {
         return "A project with that name is already in this folder.";
     if (ec)
       return "That folder cannot be read: " + ec.message();
+    if (fs::exists(folder / "Points" / "survey-points.gspdb", ec))
+      return "The folder with that name still holds another project's survey points. Use another name.";
   }
   return {};
 }
@@ -201,7 +203,8 @@ static bool LoadUnchecked(const fs::path& gsprojFile, Project* out, std::string*
   if (p.id.empty() || p.name.empty())
     return Fail(err, "The project file is missing its ID or name.");
   const auto detail = [&j](const char* key) {
-    return j.contains(key) && j[key].is_string() ? j[key].get<std::string>() : std::string();
+    if (!j.contains(key)) return std::string();
+    return j[key].is_string() ? j[key].get<std::string>() : j[key].is_number() ? j[key].dump() : std::string();
   };
   p.details = {detail("jobNumber"), detail("client"), detail("location")};
   if (j.contains("layout") && j["layout"].is_object())
@@ -287,8 +290,12 @@ bool Save(const Project& p, std::string* err) {
       return Fail(err, "The project file could not be written.");
     f << j.dump(2);
     f.flush();
-    if (!f)
+    if (!f) {
+      f.close();
+      std::error_code ignored;
+      fs::remove(tmp, ignored);
       return Fail(err, "The project file could not be written.");
+    }
   }
   std::error_code ec;
   fs::rename(tmp, p.file, ec);

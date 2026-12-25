@@ -80,6 +80,7 @@ class NewProjectDialog final : public QDialog {
   void done(int result) override;
 
  protected:
+  void changeEvent(QEvent* event) override;
   void dragEnterEvent(QDragEnterEvent* event) override;
   void dragLeaveEvent(QDragLeaveEvent* event) override;
   void dropEvent(QDropEvent* event) override;
@@ -110,7 +111,7 @@ class NewProjectDialog final : public QDialog {
   QStandardItemModel* m_SystemChoices = nullptr;
   QCompleter* m_SystemPopup = nullptr;
   NewProjectSystem m_Chosen;
-  bool m_SystemIsUsers = false;  ///< the user picked the system or units, so a drawing's own no longer replaces it
+  bool m_SettingsChosen = false;  ///< the user or a drawing settled the system, so another drawing's no longer replaces it
   bool m_UnitFromFile = false;
   bool m_NameTouched = false;
   bool m_Working = false;

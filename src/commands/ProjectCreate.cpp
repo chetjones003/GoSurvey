@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <unordered_map>
 
 namespace fs = std::filesystem;
 
@@ -26,7 +27,11 @@ using Session = AppCommandState::ProjectSession;
 
 constexpr std::uint32_t kScratchUid = 1;
 
-std::string Counted(size_t n, const char* one, const char* many) { return std::to_string(n) + ' ' + (n == 1 ? one : many); }
+std::string Counted(size_t n, const char* one, const char* many) {
+  std::string digits = std::to_string(n);
+  for (size_t at = digits.size(); at > 3;) digits.insert(at -= 3, ",");
+  return digits + ' ' + (n == 1 ? one : many);
+}
 
 Kind KindOf(const fs::path& path) {
   std::string e = path.extension().u8string();
@@ -53,8 +58,9 @@ std::unique_ptr<AppCommandState> ScratchState(gsproj::Project project, const Pro
 }
 
 /// The file's points as the project will hold them: on the project's point layer, and numbered on from the
-/// project's highest number when the file has no numbers of its own.
-std::vector<SurveyPoint> PointsFor(AppCommandState& st, const File& f) {
+/// project's highest number when the file has no numbers of its own. A number the file uses again for another
+/// point gets a free one, counted in \p renumbered.
+std::vector<SurveyPoint> PointsFor(AppCommandState& st, const File& f, size_t* renumbered) {
   std::vector<SurveyPoint> points = f.points;
   const SurveyCsvLayout layout = SurveyCsvLayoutFromUiIndex(f.pointLayout);
   int next = 0;
@@ -64,9 +70,20 @@ std::vector<SurveyPoint> PointsFor(AppCommandState& st, const File& f) {
   if (next > std::numeric_limits<int>::max() - static_cast<int>(points.size()))
     next = 0;
   const std::string layer = points.empty() ? std::string() : EnsureObjectLayer(st, ObjectLayerKind::SurveyPoint, {});
+  int last = 0;
   for (SurveyPoint& p : points) {
     p.id += next;
     p.layer = layer;
+    last = std::max(last, p.id);
+  }
+  for (const projpts::Entry& e : st.openProjects[0].points->points) last = std::max(last, e.point.id);
+  std::unordered_map<int, const SurveyPoint*> first;
+  *renumbered = 0;
+  for (SurveyPoint& p : points) {
+    const auto [at, fresh] = first.emplace(p.id, &p);
+    if (fresh || projpts::SamePoint(*at->second, p) || last == std::numeric_limits<int>::max()) continue;
+    p.id = ++last;
+    ++*renumbered;
   }
   return points;
 }
@@ -87,7 +104,7 @@ void Note(File* f, State state, std::string note) {
 }
 
 /// "412 points", plus what will not come in unchanged.
-void NotePoints(File* f, std::string lead, const projadd::Summary& s, int badRows) {
+void NotePoints(File* f, std::string lead, const projadd::Summary& s, size_t renumbered, int badRows) {
   std::string note = std::move(lead);
   if (s.total > 0)
     note += (note.empty() ? "" : ". ") + Counted(s.total, "point", "points");
@@ -96,7 +113,7 @@ void NotePoints(File* f, std::string lead, const projadd::Summary& s, int badRow
     note += "; " + Counted(n, one, many);
     f->state = State::Changed;
   };
-  add(s.differing, "number already used, so it gets a new one", "numbers already used, so they get new ones");
+  add(s.differing + renumbered, "number already used, so it gets a new one", "numbers already used, so they get new ones");
   add(s.duplicates, "repeated number left out", "repeated numbers left out");
   add(static_cast<size_t>(badRows), "row could not be read", "rows could not be read");
   f->note = std::move(note);
@@ -123,15 +140,17 @@ void CheckDrawing(AppCommandState& st, File* f) {
   }
   f->state = plan.Blocked() ? State::Changed : State::Ready;
   std::string lead;
+  const bool takesZone = !settings.zoneCode.empty() && f->zoneCode.empty();
   if (plan.Blocked())
     lead = plan.conversion.zoneDiffers ? "Copy is converted to the project's coordinates" : "Copy is converted to the project's units";
-  else if (!settings.zoneCode.empty() && f->zoneCode.empty())
-    lead = "Has no coordinate system, so it takes the project's";
-  else
-    lead = settings.zoneCode.empty() ? "Ready" : "Matches the project's coordinates";
-  if (!settings.zoneCode.empty() && f->zoneCode.empty())
+  if (takesZone) {
+    lead += lead.empty() ? "" : ". ";
+    lead += "Has no coordinate system, so it takes the project's";
     f->state = State::Changed;
-  NotePoints(f, std::move(lead), plan.summary, 0);
+  }
+  if (lead.empty())
+    lead = settings.zoneCode.empty() ? "Ready" : "Matches the project's coordinates";
+  NotePoints(f, std::move(lead), plan.summary, 0, 0);
 }
 
 std::string SizeText(std::uintmax_t bytes) {
@@ -179,11 +198,12 @@ bool BringIn(AppCommandState& st, File* f, double now, Rollback* rollback, std::
     return false;
   };
   if (f->kind == Kind::Points) {
-    const std::vector<SurveyPoint> points = PointsFor(st, *f);
+    size_t repeated = 0;
+    const std::vector<SurveyPoint> points = PointsFor(st, *f, &repeated);
     const auto choices = RenumberAll(projadd::Analyze(*s.points, points));
     const projadd::Outcome done = projadd::Apply(s.points.get(), points, choices, FileName(f->path), now);
-    log.push_back("New project - " + Counted(done.added + done.renumbered, "point", "points") + " from " + FileName(f->path) +
-                  (done.renumbered ? ", " + std::to_string(done.renumbered) + " with a new number." : "."));
+    log.push_back("New project - " + Counted(static_cast<size_t>(done.added + done.renumbered), "point", "points") + " from " + FileName(f->path) +
+                  (done.renumbered + repeated ? ", " + std::to_string(done.renumbered + repeated) + " with a new number." : "."));
     return true;
   }
   if (f->kind == Kind::Drawing) {
@@ -214,8 +234,7 @@ bool BringIn(AppCommandState& st, File* f, double now, Rollback* rollback, std::
     return fail(why);
   if (!plan.alreadyInProject && !plan.reuseExisting) {
     rollback->Will(plan.dest);
-    fs::path cache = plan.dest;
-    rollback->Will(cache.replace_extension(".gscloud"));
+    rollback->Will(fs::u8path(plan.dest.u8string() + ".gscloud"));
     if (!projfiles::CopyIn(plan, role, &why))
       return fail(why);
   }
@@ -280,16 +299,20 @@ void CheckNewProjectFiles(const ProjectSettings& settings, std::vector<NewProjec
   for (File& f : *files) {
     f.state = State::Ready;
     f.note.clear();
+    std::error_code ec;
     if (!f.error.empty()) {
       Note(&f, State::Blocked, f.error);
+    } else if (!fs::is_regular_file(fs::u8path(f.path), ec)) {
+      Note(&f, State::Blocked, "This file is no longer there.");
     } else if (f.kind == Kind::Drawing) {
       CheckDrawing(*st, &f);
       if (f.include && f.state != State::Blocked)
         projadd::Apply(&db, f.drawing->pointsWorld, RenumberAll(f.drawing->summary), FileName(f.path), 0.0);
     } else if (f.kind == Kind::Points) {
-      const std::vector<SurveyPoint> points = PointsFor(*st, f);
+      size_t repeated = 0;
+      const std::vector<SurveyPoint> points = PointsFor(*st, f, &repeated);
       const projadd::Summary summary = projadd::Analyze(db, points);
-      NotePoints(&f, {}, summary, f.badRows);
+      NotePoints(&f, {}, summary, repeated, f.badRows);
       if (f.include)
         projadd::Apply(&db, points, RenumberAll(summary), FileName(f.path), 0.0);
     } else {
@@ -304,34 +327,44 @@ bool CreateNewProject(const NewProjectRequest& request, std::vector<NewProjectFi
   const fs::path parent = fs::u8path(request.parentFolder);
   if (*err = gsproj::CreateProblem(parent, request.name); !err->empty())
     return false;
-  Rollback rollback(parent / fs::u8path(request.name));
+  CheckNewProjectFiles(request.settings, files);  // they may have changed since the form last looked
+  const fs::path folder = parent / fs::u8path(request.name);
+  Rollback rollback(folder);
   gsproj::Project project;
   const std::string settingsJson = WriteProjectSettings(request.settingsJson, request.settings);
-  rollback.Will(parent / fs::u8path(request.name) / fs::u8path(request.name + gsproj::kExtension));
-  bool ok = gsproj::Create(parent, request.name, &project, err, request.details, settingsJson);
+  for (const char* suffix : {"", ".tmp"}) {
+    rollback.Will(folder / fs::u8path(request.name + gsproj::kExtension + suffix));
+    rollback.Will(fs::u8path(projpts::DbPath(folder, "Points").u8string() + suffix));
+  }
+  bool ok = false;
   bool drawingsUsed = false;
-  if (ok) {
-    rollback.Will(projpts::DbPath(project.Folder(), project.layout.at("points")));
-    const auto st = ScratchState(std::move(project), request.settings);
-    for (std::size_t i = 0; ok && i < files->size(); ++i) {
-      File& f = (*files)[i];
-      if (!f.include) continue;
-      if (progress) progress(i);
-      if (f.state == State::Blocked || !f.error.empty()) {
-        *err = FileName(f.path) + " cannot be brought in: " + f.note;
-        ok = false;
-        break;
+  try {
+    ok = gsproj::Create(parent, request.name, &project, err, request.details, settingsJson);
+    if (ok) {
+      const auto st = ScratchState(std::move(project), request.settings);
+      for (std::size_t i = 0; ok && i < files->size(); ++i) {
+        File& f = (*files)[i];
+        if (!f.include) continue;
+        if (progress) progress(i);
+        if (f.state == State::Blocked || !f.error.empty()) {
+          *err = FileName(f.path) + " cannot be brought in: " + f.note;
+          ok = false;
+          break;
+        }
+        drawingsUsed = drawingsUsed || f.kind == Kind::Drawing;
+        ok = BringIn(*st, &f, now, &rollback, err, log);
       }
-      drawingsUsed = drawingsUsed || f.kind == Kind::Drawing;
-      ok = BringIn(*st, &f, now, &rollback, err, log);
+      Session& s = st->openProjects[0];
+      if (ok && !FlushProjectPointDb(s, log)) {
+        *err = "The project's survey points could not be saved.";
+        ok = false;
+      }
+      if (ok) ok = gsproj::Save(s.project, err);
+      if (ok) *projectFile = s.project.file.u8string();
     }
-    Session& s = st->openProjects[0];
-    if (ok && !FlushProjectPointDb(s, log)) {
-      *err = "The project's survey points could not be saved.";
-      ok = false;
-    }
-    if (ok) ok = gsproj::Save(s.project, err);
-    if (ok) *projectFile = s.project.file.u8string();
+  } catch (const std::exception& error) {
+    *err = std::string("The project could not be written: ") + error.what();
+    ok = false;
   }
   if (!ok) {
     rollback.Undo();

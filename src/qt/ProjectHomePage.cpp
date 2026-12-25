@@ -277,11 +277,12 @@ void ProjectHomePage::Rebuild(const ProjectHomeModel& model) {
   about->setSpacing(8);
   if (model.hasCoordinateSystem || model.readOnly) {
     auto* detail = new LineLabel(model.detail, "projectHomeDetail", m_Content);
-    detail->setToolTip(model.detail);
+    detail->setToolTip(model.detail.toHtmlEscaped());
     about->addWidget(detail, 1);
   } else {
-    auto* detail = new QLabel(model.detail, m_Content);
-    detail->setObjectName("projectHomeDetail");
+    auto* detail = new LineLabel(model.detail, "projectHomeDetail", m_Content);
+    detail->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);  // Choose… stays right after it
+    detail->setToolTip(model.detail.toHtmlEscaped());
     auto* choose = LinkButton(QString::fromUtf8("Choose…"), "Choose the coordinate system", m_Content);
     run(choose, m_Actions.settings);
     about->addWidget(detail);
