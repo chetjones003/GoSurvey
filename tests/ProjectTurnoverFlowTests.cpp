@@ -152,7 +152,12 @@ TEST_CASE("[issue1931] a turnover holds the sheets, drawing, points and contents
   CHECK(ReadBytes(fs::u8path(request.rows[1].absolute)) == drawingBefore);
   CHECK(Unzip(zip, "Files/Closure.txt") == "closes flat");
   CHECK(Unzip(zip, "Sheets/Plat.pdf").rfind("%PDF", 0) == 0);
-  CHECK(Unzip(zip, "Contents.pdf").rfind("%PDF", 0) == 0);
+  const fs::path contents = tmp.path / "Contents.pdf";
+  std::ofstream(contents, std::ios::binary) << Unzip(zip, "Contents.pdf");
+  std::u16string listed;
+  for (const auto& page : PdfPages(contents)) listed += page;
+  for (const char16_t* name : {u"Plat.pdf", u"Plat.dwg", u"Miller1points.csv", u"Closure.txt"})
+    CHECK(listed.find(name) != std::u16string::npos);
   CHECK(rec.contents[1].sheets == std::vector<std::string>{"P-2"});
 
   // Every point comes back from the package exactly as the project has it.
@@ -297,6 +302,30 @@ TEST_CASE("[issue1931] a turnover of sheets alone is out of date once a shared p
   session.points->dirty = true;
   REQUIRE(FlushProjectPointDb(session, log));
   CHECK(projturn::CompareWithDisk(session.project, rec, nullptr).changed.size() == 1);
+}
+
+TEST_CASE("[issue1931] a turnover that cannot be made is refused before the project is saved", "[issue1931]") {
+  TempDir tmp;
+  AppCommandState st;
+  OpenProject(st, tmp.path);
+  std::vector<std::string> log;
+  TurnoverRequest good;
+  good.recipient = "Acme";
+  good.packageName = "Sheets";
+  good.rows = ListTurnover(st, 1);
+  good.rows[1].include = true;
+  TurnoverRequest badName = good, nobody = good, nothing = good;
+  badName.packageName = "a:b";
+  nobody.recipient = "  ";
+  nothing.rows[1].include = false;
+  auto& points = *st.openProjects[0].points;
+  points.dirty = true;
+  for (const TurnoverRequest* request : {&badName, &nobody, &nothing}) {
+    std::string err;
+    CHECK_FALSE(CreateTurnover(st, 1, *request, {}, nullptr, &err, log));
+    CHECK_FALSE(err.empty());
+    CHECK(points.dirty);
+  }
 }
 
 TEST_CASE("[issue1931] the next turnover is named like the last one", "[issue1931]") {

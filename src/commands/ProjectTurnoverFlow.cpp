@@ -439,6 +439,11 @@ bool CreateTurnover(AppCommandState& st, std::uint32_t projectUid, const Turnove
   const gsproj::Project& p = session->project;
   if (const std::string problem = projturn::PackageNameProblem(p, request.packageName); !problem.empty())
     return fail(problem);
+  if (request.recipient.find_first_not_of(" \t\r\n") == std::string::npos)
+    return fail("A turnover needs a recipient.");
+  if (std::none_of(request.rows.begin(), request.rows.end(), [](const Row& row) { return row.Included(); }))
+    return fail("Choose at least one file to hand over.");
+  // Saves edits the user has already made, as autosave does moments later; it stays saved if the package fails.
   if (!FlushProjectPointDb(*session, log))
     return fail("The project's survey points could not be saved first.");
 
