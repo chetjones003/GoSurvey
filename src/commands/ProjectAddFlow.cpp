@@ -79,6 +79,33 @@ bool LoadDrawing(const std::string& path, std::unique_ptr<AppCommandState>* out,
 
 }  // namespace
 
+bool LoadAddDrawing(const std::string& dwgPath, AddDrawingPlan* out, std::vector<std::string>& log) {
+  *out = AddDrawingPlan{};
+  out->sourcePath = dwgPath;
+  std::error_code ec;
+  if (dwgPath.empty() || !fs::is_regular_file(fs::u8path(dwgPath), ec))
+    out->error = "Add Drawing to Project - the drawing was not found: " + dwgPath;
+  else if (!LoadDrawing(dwgPath, &out->drawing, log))
+    out->error = "Add Drawing to Project - the drawing could not be read: " + dwgPath;
+  return out->error.empty();
+}
+
+bool CheckAddDrawing(const AppCommandState& st, std::uint32_t projectUid, AddDrawingPlan* plan) {
+  const Session* s = FindSession(st, projectUid);
+  if (!plan->error.empty() || !plan->drawing || !s || !s->points || !s->settings)
+    return false;
+  plan->projectUid = projectUid;
+  plan->projectName = s->project.name;
+  if (!plan->converted) {
+    plan->conversion = geo::PlanConversion(InputFor(*plan->drawing, *s->settings));
+    plan->blockers.clear();
+    if (plan->conversion.Needed())
+      plan->blockers = UnconvertibleKinds(*plan->drawing, plan->conversion.zoneDiffers);
+  }
+  Refresh(st, plan);
+  return true;
+}
+
 void PrepareAddDrawing(const AppCommandState& st, std::uint32_t projectUid, const std::string& dwgPath,
                        AddDrawingPlan* out, std::vector<std::string>& log) {
   *out = AddDrawingPlan{};
@@ -100,19 +127,8 @@ void PrepareAddDrawing(const AppCommandState& st, std::uint32_t projectUid, cons
                  "), so nothing can be added to it.";
     return;
   }
-  std::error_code ec;
-  if (dwgPath.empty() || !fs::is_regular_file(fs::u8path(dwgPath), ec)) {
-    out->error = "Add Drawing to Project - the drawing was not found: " + dwgPath;
-    return;
-  }
-  if (!LoadDrawing(dwgPath, &out->drawing, log)) {
-    out->error = "Add Drawing to Project - the drawing could not be read: " + dwgPath;
-    return;
-  }
-  out->conversion = geo::PlanConversion(InputFor(*out->drawing, *s->settings));
-  if (out->conversion.Needed())
-    out->blockers = UnconvertibleKinds(*out->drawing, out->conversion.zoneDiffers);
-  Refresh(st, out);
+  if (LoadAddDrawing(dwgPath, out, log))
+    CheckAddDrawing(st, projectUid, out);
 }
 
 bool ChooseAddConvert(const AppCommandState& st, AddDrawingPlan* plan, std::vector<std::string>& log) {

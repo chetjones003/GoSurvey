@@ -517,8 +517,8 @@ void SurveyCsvRefreshImportPreview(AppCommandState& st) {
   st.surveyImportPreviewDirty = false;
 }
 
-bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
-                             std::vector<SurveyFilePoint>* out, int* skippedOut, std::string* errorOut) {
+bool SurveyCsvReadPoints(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
+                         std::vector<SurveyPoint>* out, int* skippedOut, std::string* errorOut) {
   if (out)
     out->clear();
   if (skippedOut)
@@ -539,7 +539,7 @@ bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool 
   }
 
   const bool hasId = LayoutHasPointId(layout);
-  int autoId = 1;  // only feeds ParseDataRow's id column; nothing here is stored in the drawing
+  int autoId = 1;
   std::string line;
   size_t lineNo = 0;
 
@@ -559,12 +559,66 @@ bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool 
     }
     if (!hasId)
       autoId = counter;
-    SurveyFilePoint p;
-    p.easting = pr.worldE;   // world, in double — the surface builder triangulates in world (ADR-028 (d))
-    p.northing = pr.worldN;
-    p.elevation = pr.pt.elevation;
-    out->push_back(p);
+    out->push_back(std::move(pr.pt));  // seeded with the world coordinates, in double
   }
+  if (f.bad()) {
+    out->clear();
+    if (errorOut)
+      *errorOut = "the file could not be read to its end";
+    return false;
+  }
+  return true;
+}
+
+void SurveyCsvGuessLayout(const char* pathUtf8, SurveyCsvLayout* layout, bool* hasHeader) {
+  *layout = SurveyCsvLayout::PENZD_PN;
+  *hasHeader = false;
+  std::ifstream f;
+  std::string line;
+  if (!pathUtf8 || !pathUtf8[0] || !OpenInput(pathUtf8, &f) || !std::getline(f, line))
+    return;
+  std::vector<std::string> cells = SplitCsvLine(line);
+  double number = 0.0;
+  // A header has no numbers; a description in a data row is only ever one of several columns.
+  *hasHeader = !Trim(line).empty() &&
+               std::none_of(cells.begin(), cells.end(), [&](const std::string& c) { return ParseDoubleStrict(c, &number); });
+  bool eastingFirst = false;
+  if (*hasHeader) {
+    const auto columnOf = [&cells](char letter, char axis) {
+      for (size_t i = 0; i < cells.size(); ++i) {
+        std::string c = Trim(cells[i]);
+        std::transform(c.begin(), c.end(), c.begin(), [](unsigned char x) { return static_cast<char>(std::tolower(x)); });
+        const std::string word = letter == 'n' ? "north" : "east";
+        if (c == std::string(1, letter) || c == std::string(1, axis) || c.rfind(word, 0) == 0)
+          return static_cast<int>(i);
+      }
+      return -1;
+    };
+    const int north = columnOf('n', 'y'), east = columnOf('e', 'x');
+    eastingFirst = north >= 0 && east >= 0 && east < north;
+    const bool numbered = north >= 0 && east >= 0 ? std::min(north, east) > 0 : cells.size() > 3;
+    *layout = numbered ? (eastingFirst ? SurveyCsvLayout::PENZD_PE : SurveyCsvLayout::PENZD_PN)
+                       : (eastingFirst ? SurveyCsvLayout::ENZ : SurveyCsvLayout::NEZ);
+    return;
+  }
+  while (Trim(line).empty())
+    if (!std::getline(f, line))
+      return;
+  cells = SplitCsvLine(line);
+  int id = 0;
+  *layout = ParseIntStrict(cells[0], &id) && cells.size() >= 3 ? SurveyCsvLayout::PENZD_PN : SurveyCsvLayout::NEZ;
+}
+
+bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
+                             std::vector<SurveyFilePoint>* out, int* skippedOut, std::string* errorOut) {
+  std::vector<SurveyPoint> points;
+  if (out)
+    out->clear();
+  if (!SurveyCsvReadPoints(pathUtf8, layout, skipFirstRow, out ? &points : nullptr, skippedOut, errorOut))
+    return false;
+  out->reserve(points.size());
+  for (const SurveyPoint& p : points)
+    out->push_back({p.easting, p.northing, p.elevation});
   return true;
 }
 
