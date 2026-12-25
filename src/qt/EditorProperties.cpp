@@ -402,12 +402,7 @@ void EditorWindow::RefreshProperties() {
       height: 0;
     }
   )"), darkTheme));
-  body->setStyleSheet(QtApplyTheme(QString::fromLatin1(R"(
-    #propertiesSummaryCard, #propertiesBody QFrame[propertiesSection="true"] { %1 }
-    #propertiesSectionHeader { background:transparent; border-bottom:1px solid @n6/3@; }
-    #propertiesSummary { color:@n20/19@; font-size:14px; font-weight:600; background:transparent; }
-    #propertiesSummaryDetail { color:@n13/12@; font-size:11px; background:transparent; }
-    #propertiesRowLabel { color:@n14/13@; font-size:11px; background:transparent; }
+  body->setStyleSheet(PropertiesCardStyle("#propertiesBody", darkTheme) + QtApplyTheme(QString::fromLatin1(R"(
     #propertiesBody QLineEdit, #propertiesBody QAbstractSpinBox, #propertiesBody QComboBox {
       min-height:20px; padding:1px 7px; border:1px solid @n6/4@; border-radius:5px;
       background:@n2/1@; color:@n19@; font-size:11px;
@@ -418,11 +413,10 @@ void EditorWindow::RefreshProperties() {
     #propertiesBody QLineEdit:hover, #propertiesBody QComboBox:hover, #propertiesBody QAbstractSpinBox:hover { border-color:@n8@; }
     #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QComboBox:on, #propertiesBody QAbstractSpinBox:focus { border-color:@strong@; }
     #propertiesBody QLineEdit:disabled, #propertiesBody QComboBox:disabled, #propertiesBody QAbstractSpinBox:disabled { color:@n11@; background:@n4/2@; border-color:@n5/3@; }
-    #propertiesBody QLabel[propertiesReadOnly="true"] { color:@n17@; font-size:11px; font-weight:500; background:transparent; border:0; border-bottom:1px solid @n6/3@; padding:3px 7px 3px 2px; }
     #propertiesBody QPlainTextEdit { border:1px solid @n6/4@; border-radius:5px; background:@n2/1@; color:@n19@; padding:4px 6px; font-size:11px; }
     #propertiesBody QPlainTextEdit:focus { border-color:@strong@; }
     #propertiesBody QPushButton { border-radius:5px; padding:1px 8px; min-height:20px; font-size:11px; }
-  )").arg(QtCardRules(darkTheme)), darkTheme));
+  )"), darkTheme));
   auto* root = new QVBoxLayout(body);
   root->setContentsMargins(8, 8, 8, 10);
   root->setSpacing(6);

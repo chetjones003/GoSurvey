@@ -1,6 +1,7 @@
 #include <GoSurvey/Qt/EditorToolspace.hpp>
 
 #include "QtTheme.hpp"
+#include "SegmentedTabs.hpp"
 #include "TopographicArtwork.hpp"
 
 #include <QAbstractItemView>
@@ -490,11 +491,8 @@ class ToolspaceTabBar final : public QTabBar {
     // Seamless header canvas background
     p.fillRect(rect(), QColor(QtNeutral(dark, 3, 1)));
 
-    // Recessed track capsule
     const QRectF track = QRectF(rect()).adjusted(8.0, 7.0, -8.0, -5.0);
-    p.setBrush(QColor(QtNeutral(dark, 2, 3)));
-    p.setPen(QPen(QColor(QtNeutral(dark, 4)), 1.0));
-    p.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), 7.0, 7.0);
+    PaintSegmentTrack(p, track, dark);
 
     const int n = count();
     if (n <= 0) return;
@@ -511,38 +509,7 @@ class ToolspaceTabBar final : public QTabBar {
       if (seg.isEmpty()) continue;
       const QRectF pill = seg.adjusted(0.5, 0.0, -0.5, 0.0);
 
-      if (active) {
-        if (dark) {
-          QLinearGradient grad(pill.topLeft(), pill.bottomLeft());
-          grad.setColorAt(0.0, QColor(QtNeutral(true, 5)));
-          grad.setColorAt(1.0, QColor(QtNeutral(true, 4)));
-          p.setBrush(grad);
-          p.setPen(QPen(QColor(QtNeutral(true, 6)), 1.0));
-          p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
-          // Subtle specular top edge
-          p.setPen(QPen(QColor(255, 255, 255, 24), 1.0));
-          p.drawLine(QPointF(pill.left() + 5.0, pill.top() + 1.0),
-                     QPointF(pill.right() - 5.0, pill.top() + 1.0));
-        } else {
-          // Soft bottom lift shadow
-          p.setPen(Qt::NoPen);
-          p.setBrush(QColor(15, 25, 40, 18));
-          p.drawRoundedRect(pill.translated(0.0, 1.0), 5.0, 5.0);
-          p.setBrush(QColor(QtNeutral(false, 1)));
-          p.setPen(QPen(QColor(QtNeutral(false, 5)), 1.0));
-          p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
-        }
-        // Refined centered amber accent pill along bottom inner edge
-        const qreal barW = std::min(22.0, pill.width() * 0.34);
-        const QRectF bar(pill.center().x() - barW * 0.5, pill.bottom() - 2.4, barW, 2.0);
-        p.setPen(Qt::NoPen);
-        p.setBrush(accent);
-        p.drawRoundedRect(bar, 1.0, 1.0);
-      } else if (hovered) {
-        p.setPen(Qt::NoPen);
-        p.setBrush(dark ? QColor(255, 255, 255, 11) : QColor(255, 255, 255, 120));
-        p.drawRoundedRect(pill, 5.0, 5.0);
-      }
+      PaintSegment(p, pill, dark, active, hovered);
 
       QFont f = baseFont;
       f.setWeight(active ? QFont::DemiBold : QFont::Medium);

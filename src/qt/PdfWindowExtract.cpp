@@ -38,7 +38,6 @@
 #include <utility>
 #include <chrono>
 
-QString PdfWorkflowDialogStyle(bool dark);
 
 namespace {
 void ResizeCoordinateReviewRows(QTableWidget* table, int availableTextWidth = -1) {
@@ -169,13 +168,11 @@ void PdfWindow::ShowExtractReview() {
   if (!m_ExtractReview) {
     m_ExtractReview = new QDialog(this, Qt::Window);
     m_ExtractReview->setObjectName("pdfCoordinateReview");
-    m_ExtractReview->setStyleSheet(PdfWorkflowDialogStyle(!qApp->property("cadLightTheme").toBool()));
     m_ExtractReview->setWindowTitle("Review extracted coordinates");
     auto* layout = new QVBoxLayout(m_ExtractReview);
     auto* heading = new QLabel("Review extracted coordinates", m_ExtractReview);
     heading->setObjectName("pdfCoordinateReviewHeading");
-    QFont headingFont = heading->font(); headingFont.setBold(true); headingFont.setPointSize(headingFont.pointSize() + 1);
-    heading->setFont(headingFont);
+    heading->setProperty("dialogTitle", true);
     layout->addWidget(heading);
     auto* intro = new QLabel("Compare each candidate with the highlighted text on the PDF. Accept creates drawing geometry; Deny leaves the drawing unchanged.", m_ExtractReview);
     intro->setObjectName("pdfCoordinateReviewIntro");
@@ -235,7 +232,7 @@ void PdfWindow::ShowExtractReview() {
       if (m_Page != nullptr) m_Page->update(); // review closed: the box goes
     });
     auto* acceptAll = new QPushButton("Accept all", m_ExtractReview); acceptAll->setObjectName("pdfCoordinateAcceptAll");
-    acceptAll->setProperty("pdfPrimaryAction", true);
+    acceptAll->setProperty("primaryAction", true);
     auto* denyAll = new QPushButton("Deny all", m_ExtractReview); denyAll->setObjectName("pdfCoordinateDenyAll");
     // Accept all walks the list top to bottom through the same per-candidate path (so an id conflict still asks);
     // it stops at the first candidate that could not be created, leaving that one and the rest for review.
@@ -410,7 +407,6 @@ void PdfWindow::ShowExtractReview() {
     auto* accept = new QPushButton("Accept", decisions); auto* deny = new QPushButton("Deny", decisions);
     accept->setMinimumSize(96, 24); deny->setMinimumSize(96, 24);
     accept->setObjectName(QString("pdfCoordinateAccept_%1").arg(row)); deny->setObjectName(QString("pdfCoordinateDeny_%1").arg(row));
-    accept->setProperty("pdfPrimaryAction", true);
     buttons->addWidget(accept); buttons->addWidget(deny); table->setCellWidget(row, 1, decisions);
     connect(accept, &QPushButton::clicked, this, [this, row] { DecideExtractCandidate(row, true); });
     connect(deny, &QPushButton::clicked, this, [this, row] { DecideExtractCandidate(row, false); });
@@ -440,7 +436,7 @@ void PdfWindow::ShowExtractReview() {
   }
   if (auto* close = m_ExtractReview->findChild<QPushButton*>("pdfCoordinateReviewClose"))
   {
-    close->setProperty("pdfPrimaryAction", !hasCandidates);
+    close->setProperty("primaryAction", !hasCandidates);
     close->style()->unpolish(close); close->style()->polish(close); close->update();
   }
   table->clearSelection(); table->setCurrentCell(-1, -1);

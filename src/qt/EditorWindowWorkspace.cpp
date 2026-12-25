@@ -771,7 +771,7 @@ void EditorWindow::changeEvent(QEvent* event) {
     if (auto* pipePalette = findChild<QDialog*>("pipeFittingPalette"); pipePalette && pipePalette->isVisible())
       ShowPipeFittingPalette();
     ApplySurveyReportsAppearance(dark);
-    ApplyRibbonAppearance(dark);
+    ApplyRibbonAppearance();
     ApplyCommandSuggestionAppearance(m_CommandSuggestions, dark);
     const QIcon searchIcon(QtAsset(dark ? "icons/search_dark.svg" : "icons/search_light.svg"));
     if (auto* search = findChild<QLineEdit*>("recentDrawingSearch"))

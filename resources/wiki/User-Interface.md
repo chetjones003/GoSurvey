@@ -102,7 +102,8 @@ equivalent. Tooltips can be turned off in **Settings → Display**.
 
 **Minimize the ribbon** to give its height to the drawing: double-click a ribbon tab, press `Ctrl+F1`,
 or click the arrow at the right of the tabs. Only the tabs stay. Click a tab, or use the arrow or
-`Ctrl+F1` again, to bring the ribbon back. GoSurvey remembers the choice.
+`Ctrl+F1` again, to bring the ribbon back. GoSurvey remembers the choice. The PDF viewer's ribbon works the same
+way and remembers its own choice.
 
 ---
 
