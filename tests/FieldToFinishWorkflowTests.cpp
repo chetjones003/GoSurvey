@@ -723,5 +723,42 @@ TEST_CASE("F2F workflow: sample site topo CSVs, APWA survey layer colors, and Fi
     CHECK(st.viewportZoom < 4.0f);
     REQUIRE(!st.selectedSurveyPointIndices.empty());
     CHECK(st.selectedSurveyPointIndices[0] == ptIdx);
+
+    // End-to-end auto-resolution test: applying the #1 suggested fix for every single finding
+    // across all 7 categories resolves the entire QA site topo down to 0 findings, and single undo reverts cleanly.
+    std::size_t steps = 0;
+    while (steps < 30) {
+      const std::vector<f2f::FieldReviewItem> cur = RunFullFieldReview(st);
+      if (cur.empty()) break;
+      const f2f::FieldReviewItem& first = cur.front();
+      if (first.kind == f2f::ReviewIssueKind::UnknownCode) {
+        const int idx = SurveyPointIndexForId(st, first.primaryPointId);
+        REQUIRE(idx >= 0);
+        const auto cands = f2f::SuggestFieldCodeCandidates(
+            st.drawing.surveyPoints[static_cast<std::size_t>(idx)].rawDescription,
+            st.drawing.fieldToFinish.library, 3);
+        REQUIRE(!cands.empty());
+        f2f::FieldReviewResolution codeFix;
+        codeFix.action = f2f::ReviewResolutionAction::SetRawCode;
+        codeFix.pointIdA = first.primaryPointId;
+        codeFix.newRawCode = cands[0].suggestedRaw;
+        codeFix.label = "Fix code to " + cands[0].suggestedRaw;
+        REQUIRE(ApplyFieldReviewResolution(st, codeFix, &log));
+      } else {
+        const auto resolutions = SuggestResolutionsForFieldReviewItem(st, first);
+        INFO("No resolution for: " << first.title << " (" << first.reason << ")");
+        REQUIRE(!resolutions.empty());
+        REQUIRE(ApplyFieldReviewResolution(st, resolutions[0], &log));
+      }
+      ++steps;
+    }
+    const std::vector<f2f::FieldReviewItem> remaining = RunFullFieldReview(st);
+    INFO("Remaining after " << steps << " fixes: " << remaining.size()
+         << (remaining.empty() ? "" : (" first=" + remaining[0].title + " / " + remaining[0].reason)));
+    CHECK(remaining.empty());
+
+    // Single undo reverts the last conflict resolution and restores its finding.
+    REQUIRE(DoUndo(st, log));
+    CHECK(!RunFullFieldReview(st).empty());
   }
 }

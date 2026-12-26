@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <unordered_map>
@@ -493,12 +494,75 @@ FieldCodeLibrary DefaultFieldCodeLibrary() {
   return lib;
 }
 
+ParsedFieldToFinishKey ParseFieldToFinishKey(std::string_view key) {
+  ParsedFieldToFinishKey out;
+  if (key.empty()) return out;
+
+  auto parseCheckedPositiveInt = [](std::string_view digits) -> int {
+    if (digits.empty()) return 0;
+    std::uint64_t val = 0;
+    for (char c : digits) {
+      if (!IsAsciiDigit(c)) return 0;
+      val = val * 10u + static_cast<std::uint64_t>(c - '0');
+      if (val > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) return 0;
+    }
+    return static_cast<int>(val);
+  };
+
+  // Symbol key format: "SYM:<pointId>:<CODE>" (no '@' anchor; line keys always use '@' for start point).
+  if (key.size() > 4 && key.substr(0, 4) == "SYM:" && key.find('@') == std::string_view::npos) {
+    out.isSymbol = true;
+    const std::string_view rest = key.substr(4);
+    const std::size_t colon = rest.find(':');
+    if (colon != std::string_view::npos) {
+      out.anchorPointId = parseCheckedPositiveInt(rest.substr(0, colon));
+      out.code = std::string(rest.substr(colon + 1));
+    } else {
+      out.code = std::string(rest);
+    }
+    out.displayName = out.code;
+    return out;
+  }
+
+  // String key format: "<CODE>:<strNum>@<startPtId>[#<dup>]"
+  const std::size_t at = key.find('@');
+  const std::string_view base = (at == std::string_view::npos) ? key : key.substr(0, at);
+  if (at != std::string_view::npos && at + 1 < key.size()) {
+    std::string_view afterAt = key.substr(at + 1);
+    const std::size_t hash = afterAt.find('#');
+    if (hash != std::string_view::npos) afterAt = afterAt.substr(0, hash);
+    out.anchorPointId = parseCheckedPositiveInt(afterAt);
+  }
+
+  const std::size_t colon = base.find(':');
+  if (colon == std::string_view::npos) {
+    out.code = std::string(base);
+    out.displayName = out.code;
+  } else {
+    out.code = std::string(base.substr(0, colon));
+    out.stringNumber = std::string(base.substr(colon + 1));
+    out.displayName = out.code + out.stringNumber;
+  }
+  return out;
+}
+
 std::vector<ParsedCodeAction> ParseFieldRawDescription(std::string_view raw,
                                                        const FieldCodeLibrary& library) {
   std::vector<ParsedCodeAction> result;
   std::size_t start = 0;
   while (start <= raw.size()) {
-    const std::size_t slash = raw.find('/', start);
+    // Split on '/' except when embedded between two digits (e.g. "5/8 REBAR" or "1/2 IN").
+    std::size_t slash = std::string_view::npos;
+    for (std::size_t pos = start; pos < raw.size(); ++pos) {
+      if (raw[pos] == '/') {
+        const bool isFraction = (pos > 0 && pos + 1 < raw.size() &&
+                                 IsAsciiDigit(raw[pos - 1]) && IsAsciiDigit(raw[pos + 1]));
+        if (!isFraction) {
+          slash = pos;
+          break;
+        }
+      }
+    }
     const std::string_view clause =
         TrimAscii(slash == std::string_view::npos ? raw.substr(start) : raw.substr(start, slash - start));
     if (!clause.empty()) ParseClause(clause, library, result);
@@ -533,15 +597,22 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
     if (TrimAscii(effectiveRaw).empty()) continue;
 
     const std::vector<ParsedCodeAction> actions = ParseFieldRawDescription(effectiveRaw, library);
-    if (actions.empty()) continue;
+    if (actions.empty()) {
+      out.unmatchedPointIds.push_back(pt.id);
+      continue;
+    }
 
     bool matchedAny = false;
+    bool unmatchedAny = false;
     bool assignedPrimary = false;
     std::unordered_set<std::string> emittedSymbolCodes;
 
     for (const ParsedCodeAction& act : actions) {
       const FieldCodeEntry* entry = library.Find(act.code);
-      if (!entry) continue;
+      if (!entry) {
+        unmatchedAny = true;
+        continue;
+      }
       matchedAny = true;
 
       const std::string canonCode = UpperAscii(entry->code);
@@ -622,7 +693,7 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
       }
     }
 
-    if (!matchedAny) {
+    if (!matchedAny || unmatchedAny) {
       out.unmatchedPointIds.push_back(pt.id);
     }
   }

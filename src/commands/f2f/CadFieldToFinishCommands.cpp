@@ -484,6 +484,8 @@ std::vector<f2f::FieldReviewItem> RunFullFieldReview(const AppCommandState& st, 
       item.x = sp.x;
       item.y = sp.y;
       item.z = sp.z;
+      item.hasExpectedZ = true;
+      item.expectedZ = sp.z - sp.elevDeltaFromNeighbors;
       items.push_back(std::move(item));
     }
   }
@@ -619,6 +621,147 @@ bool FocusFieldReviewItem(AppCommandState& st, const f2f::FieldReviewItem& item,
     }
   }
   BumpCadGpuCacheOnly(st);
+  return true;
+}
+
+std::vector<f2f::FieldReviewResolution> SuggestResolutionsForFieldReviewItem(
+    const AppCommandState& st, const f2f::FieldReviewItem& item) {
+  const std::unordered_set<std::string> detached(st.drawing.fieldToFinish.detachedKeys.begin(),
+                                                 st.drawing.fieldToFinish.detachedKeys.end());
+  const f2f::FieldToFinishResult built =
+      f2f::BuildFieldToFinish(st.drawing.surveyPoints, st.drawing.fieldToFinish.library, detached);
+  return f2f::SuggestFieldReviewResolutions(item, st.drawing.surveyPoints, st.drawing.fieldToFinish.library, built);
+}
+
+bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResolution& res,
+                                std::vector<std::string>* log) {
+  if (ActiveProjectPointsReadOnly(st) || st.blockEditActive) return false;
+
+  auto findIdx = [&](int pid) -> int {
+    if (pid <= 0) return -1;
+    const int idx = SurveyPointIndexForId(st, pid);
+    return (idx >= 0 && static_cast<std::size_t>(idx) < st.drawing.surveyPoints.size()) ? idx : -1;
+  };
+
+  auto applyRawToPoint = [&](int idx, const std::string& newRaw) {
+    SurveyPoint& pt = st.drawing.surveyPoints[static_cast<std::size_t>(idx)];
+    if (pt.description.empty() || pt.description == pt.rawDescription) pt.description = newRaw;
+    pt.rawDescription = newRaw;
+    EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(idx), nullptr);
+  };
+
+  switch (res.action) {
+  case f2f::ReviewResolutionAction::SetRawCode: {
+    const int idx = findIdx(res.pointIdA);
+    if (idx < 0) return false;
+    PushUndoSnapshot(st, "Field Review: " + res.label);
+    applyRawToPoint(idx, res.newRawCode);
+    break;
+  }
+
+  case f2f::ReviewResolutionAction::SetElevation: {
+    const int idx = findIdx(res.pointIdA);
+    if (idx < 0 || !std::isfinite(res.newElevation)) return false;
+    PushUndoSnapshot(st, "Field Review: " + res.label);
+    st.drawing.surveyPoints[static_cast<std::size_t>(idx)].elevation = res.newElevation;
+    EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(idx), nullptr);
+    break;
+  }
+
+  case f2f::ReviewResolutionAction::SwapPointIds: {
+    const int idxA = findIdx(res.pointIdA);
+    const int idxB = findIdx(res.pointIdB);
+    if (idxA < 0 || idxB < 0 || idxA == idxB) return false;
+    PushUndoSnapshot(st, "Field Review: " + res.label);
+    const int idA = st.drawing.surveyPoints[static_cast<std::size_t>(idxA)].id;
+    const int idB = st.drawing.surveyPoints[static_cast<std::size_t>(idxB)].id;
+    st.drawing.surveyPoints[static_cast<std::size_t>(idxA)].id = idB;
+    st.drawing.surveyPoints[static_cast<std::size_t>(idxB)].id = idA;
+
+    // Swap linked MTEXT label ownership so each label stays attached to its physical survey point.
+    constexpr int kTempSentinel = -99999991;
+    for (CadAnnotation& ann : st.drawing.cadAnnotations) {
+      if (ann.surveyPointLabelForId == idA) ann.surveyPointLabelForId = kTempSentinel;
+      else if (ann.surveyPointLabelForId == idB) ann.surveyPointLabelForId = idA;
+    }
+    for (CadAnnotation& ann : st.drawing.cadAnnotations) {
+      if (ann.surveyPointLabelForId == kTempSentinel) ann.surveyPointLabelForId = idB;
+    }
+
+    auto& expanded = st.drawing.fieldToFinish.autoExpandedDescriptions;
+    const auto itA = expanded.find(idA);
+    const auto itB = expanded.find(idB);
+    const bool hasA = (itA != expanded.end());
+    const bool hasB = (itB != expanded.end());
+    const std::string valA = hasA ? itA->second : std::string{};
+    const std::string valB = hasB ? itB->second : std::string{};
+    if (hasA) expanded.erase(idA);
+    if (hasB) expanded.erase(idB);
+    if (hasA) expanded[idB] = valA;
+    if (hasB) expanded[idA] = valB;
+
+    EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(idxA), nullptr);
+    EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(idxB), nullptr);
+    break;
+  }
+
+  case f2f::ReviewResolutionAction::TrimStringEnd: {
+    const int idxKeep = findIdx(res.pointIdA);
+    const int idxTrim = findIdx(res.pointIdB);
+    if (idxKeep < 0 || idxTrim < 0 || idxKeep == idxTrim) return false;
+    PushUndoSnapshot(st, "Field Review: " + res.label);
+
+    // Append END to the new terminal shot if not already ended/closed.
+    SurveyPoint& keepPt = st.drawing.surveyPoints[static_cast<std::size_t>(idxKeep)];
+    const std::string upperKeep = f2f::UpperAscii(keepPt.rawDescription);
+    const bool alreadyEnded = (upperKeep.find(" END") != std::string::npos ||
+                               upperKeep.find(" CLO") != std::string::npos ||
+                               upperKeep.find(" CLS") != std::string::npos);
+    if (!alreadyEnded && !keepPt.rawDescription.empty()) {
+      applyRawToPoint(idxKeep, keepPt.rawDescription + " END");
+    }
+    applyRawToPoint(idxTrim, res.newRawCode);
+    break;
+  }
+
+  case f2f::ReviewResolutionAction::DeletePoint: {
+    const int idx = findIdx(res.pointIdA);
+    if (idx < 0) return false;
+    PushUndoSnapshot(st, "Field Review: " + res.label);
+    RemoveSurveyPointAt(st, static_cast<std::size_t>(idx));
+    break;
+  }
+
+  case f2f::ReviewResolutionAction::AverageAndMerge: {
+    const int idxKeep = findIdx(res.pointIdA);
+    const int idxDrop = findIdx(res.pointIdB);
+    if (idxKeep < 0 || idxDrop < 0 || idxKeep == idxDrop) return false;
+    PushUndoSnapshot(st, "Field Review: " + res.label);
+    const SurveyPoint dropCopy = st.drawing.surveyPoints[static_cast<std::size_t>(idxDrop)];
+    SurveyPoint& keepPt = st.drawing.surveyPoints[static_cast<std::size_t>(idxKeep)];
+    keepPt.easting = 0.5 * (keepPt.easting + dropCopy.easting);
+    keepPt.northing = 0.5 * (keepPt.northing + dropCopy.northing);
+    keepPt.elevation = 0.5 * (keepPt.elevation + dropCopy.elevation);
+    const int keepId = keepPt.id;
+    RemoveSurveyPointAt(st, static_cast<std::size_t>(idxDrop));
+    const int newKeepIdx = findIdx(keepId);
+    if (newKeepIdx >= 0) {
+      EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(newKeepIdx), nullptr);
+    }
+    break;
+  }
+  }
+
+  RebuildFieldToFinish(st, log, /*forceEvenIfAutoOff=*/true);
+  std::vector<std::string> surfLog;
+  for (CadSurface& surf : st.drawing.cadSurfaces) {
+    if ((surf.fieldToFinishBreaklines || surf.fieldToFinishPoints) && !surf.dataShortcutReadOnly) {
+      BuildSurfaceFromSources(st, surf, log ? *log : surfLog);
+      surf.builtAtRevision = st.cadGpuRevision;
+    }
+  }
+  BumpCadGpuCache(st);
+  if (log) log->push_back("FIELDREVIEW — applied fix: " + res.label + ".");
   return true;
 }
 

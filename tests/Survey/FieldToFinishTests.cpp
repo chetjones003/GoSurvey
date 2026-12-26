@@ -444,15 +444,93 @@ TEST_CASE("Field Review checks detect rod-height bust, zig-zag, crossing breakli
     CHECK(foundDup);
   }
 
-  SECTION("Unknown raw codes are reported as UnknownCode findings") {
+  SECTION("Unknown raw codes, control-only codes, and broken multi-codes are reported while fractions stay intact") {
     const std::vector<SurveyPoint> pts = {
         MakePoint(1, 0.0, 0.0, 100.0, "EPP1"),
-        MakePoint(2, 10.0, 0.0, 100.0, "EG"),
+        MakePoint(2, 10.0, 0.0, 100.0, "IP SE CORNER 5/8 REBAR"),
+        MakePoint(3, 20.0, 0.0, 100.0, "EP1 / MHH"),
+        MakePoint(4, 30.0, 0.0, 100.0, "BEG"),
     };
     const FieldToFinishResult built = BuildFieldToFinish(pts, lib);
     const auto items = RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2));
-    REQUIRE(items.size() == 1);
-    CHECK(items[0].kind == ReviewIssueKind::UnknownCode);
-    CHECK(items[0].primaryPointId == 1);
+    std::vector<int> unknownIds;
+    for (const auto& it : items) {
+      if (it.kind == ReviewIssueKind::UnknownCode) unknownIds.push_back(it.primaryPointId);
+    }
+    CHECK(unknownIds == std::vector<int>{1, 3, 4});
+    // Point 2's 5/8 fraction must stay intact in the expanded description without splitting into a bogus clause.
+    bool foundPt2 = false;
+    for (const auto& pa : built.pointAssignments) {
+      if (pa.pointId == 2) {
+        foundPt2 = true;
+        CHECK(pa.fullDescription == "Iron Pin SE CORNER 5/8 REBAR");
+      }
+    }
+    CHECK(foundPt2);
+  }
+
+  SECTION("ParseFieldToFinishKey decodes line and symbol provenance keys") {
+    const ParsedFieldToFinishKey lineKey = ParseFieldToFinishKey("FNC:1@1540");
+    CHECK_FALSE(lineKey.isSymbol);
+    CHECK(lineKey.code == "FNC");
+    CHECK(lineKey.stringNumber == "1");
+    CHECK(lineKey.anchorPointId == 1540);
+    CHECK(lineKey.displayName == "FNC1");
+
+    const ParsedFieldToFinishKey dupKey = ParseFieldToFinishKey("EP:2@10#2");
+    CHECK(dupKey.code == "EP");
+    CHECK(dupKey.stringNumber == "2");
+    CHECK(dupKey.anchorPointId == 10);
+    CHECK(dupKey.displayName == "EP2");
+
+    const ParsedFieldToFinishKey symKey = ParseFieldToFinishKey("SYM:1501:MH");
+    CHECK(symKey.isSymbol);
+    CHECK(symKey.code == "MH");
+    CHECK(symKey.anchorPointId == 1501);
+    CHECK(symKey.displayName == "MH");
+
+    // A line feature whose code is "SYM" carries '@' and must not be mistaken for a symbol key.
+    const ParsedFieldToFinishKey symLineKey = ParseFieldToFinishKey("SYM:1@1540");
+    CHECK_FALSE(symLineKey.isSymbol);
+    CHECK(symLineKey.code == "SYM");
+    CHECK(symLineKey.stringNumber == "1");
+    CHECK(symLineKey.anchorPointId == 1540);
+    CHECK(symLineKey.displayName == "SYM1");
+
+    // Oversized point IDs must not overflow signed int.
+    CHECK(ParseFieldToFinishKey("SYM:2147483648:MH").anchorPointId == 0);
+    CHECK(ParseFieldToFinishKey("EP:1@2147483648").anchorPointId == 0);
+  }
+
+  SECTION("SuggestFieldCodeCandidates ranks close typos and preserves string numbers, controls, and notes") {
+    const auto epp = SuggestFieldCodeCandidates("EPP1", lib, 5);
+    REQUIRE(!epp.empty());
+    CHECK(epp[0].code == "EP");
+    CHECK(epp[0].suggestedRaw == "EP1");
+
+    const auto buld = SuggestFieldCodeCandidates("BULD1", lib, 5);
+    REQUIRE(!buld.empty());
+    CHECK(buld[0].code == "BLDG");
+    CHECK(buld[0].suggestedRaw == "BLDG1");
+
+    const auto mhh = SuggestFieldCodeCandidates("MHH STORM RIM", lib, 5);
+    REQUIRE(!mhh.empty());
+    CHECK(mhh[0].code == "MH");
+    CHECK(mhh[0].suggestedRaw == "MH STORM RIM");
+
+    const auto hydrnt = SuggestFieldCodeCandidates("HYDRNT RED 3-WAY", lib, 5);
+    REQUIRE(!hydrnt.empty());
+    CHECK(hydrnt[0].code == "HYD");
+    CHECK(hydrnt[0].suggestedRaw == "HYD RED 3-WAY");
+
+    const auto curb = SuggestFieldCodeCandidates("CURB1 BEG", lib, 5);
+    REQUIRE(!curb.empty());
+    CHECK((curb[0].code == "TBC" || curb[0].code == "BC" || curb[0].code == "TC"));
+    CHECK(curb[0].suggestedRaw == curb[0].code + "1 BEG");
+
+    const auto multi = SuggestFieldCodeCandidates("EP1 / MHH", lib, 5);
+    REQUIRE(!multi.empty());
+    CHECK(multi[0].code == "MH");
+    CHECK(multi[0].suggestedRaw == "EP1 / MH");
   }
 }

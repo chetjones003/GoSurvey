@@ -146,4 +146,16 @@ struct FieldToFinishResult {
 /// Uppercases ASCII characters in \p s.
 [[nodiscard]] std::string UpperAscii(std::string_view s);
 
+/// Decoded pieces of a Field-to-Finish provenance key (e.g. "FNC:1@1540" or "SYM:1501:MH").
+struct ParsedFieldToFinishKey {
+  bool isSymbol = false;
+  std::string code;          ///< Base feature code (e.g. "FNC", "MH").
+  std::string stringNumber;  ///< String number for line keys (e.g. "1"); empty when unnumbered.
+  int anchorPointId = 0;     ///< Starting shot ID (line) or host point ID (symbol), 0 if unavailable.
+  std::string displayName;   ///< Human-friendly label (e.g. "FNC1", "SW", "MH").
+};
+
+/// Decodes a Field-to-Finish provenance key into human-readable components.
+[[nodiscard]] ParsedFieldToFinishKey ParseFieldToFinishKey(std::string_view key);
+
 }  // namespace GoSurvey::Survey::f2f

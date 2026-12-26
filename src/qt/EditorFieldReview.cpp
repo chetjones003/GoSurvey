@@ -15,8 +15,12 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMap>
+#include <QPainter>
+#include <QPixmap>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QTreeWidget>
@@ -54,6 +58,49 @@ QColor CategoryTint(f2f::ReviewIssueKind kind, bool dark) {
   case f2f::ReviewIssueKind::DuplicatePoint: return QColor(dark ? "#a78bfa" : "#6d28d9");
   }
   return QColor(QtNeutral(dark, 15));
+}
+
+QColor ResolveSwatchColor(const std::string& rawColor, bool dark) {
+  const QString c = Utf8(rawColor).trimmed();
+  if (c.isEmpty() || c.compare("ByLayer", Qt::CaseInsensitive) == 0 ||
+      c.compare("ByBlock", Qt::CaseInsensitive) == 0) {
+    return QColor(dark ? "#94a3b8" : "#64748b");
+  }
+  if (c.compare("Red", Qt::CaseInsensitive) == 0) return QColor("#ef4444");
+  if (c.compare("Yellow", Qt::CaseInsensitive) == 0) return QColor("#eab308");
+  if (c.compare("Green", Qt::CaseInsensitive) == 0) return QColor("#22c55e");
+  if (c.compare("Cyan", Qt::CaseInsensitive) == 0) return QColor("#06b6d4");
+  if (c.compare("Blue", Qt::CaseInsensitive) == 0) return QColor("#3b82f6");
+  if (c.compare("Magenta", Qt::CaseInsensitive) == 0) return QColor("#d946ef");
+  if (c.compare("Orange", Qt::CaseInsensitive) == 0) return QColor("#f97316");
+  if (c.compare("Gray", Qt::CaseInsensitive) == 0 || c.compare("Grey", Qt::CaseInsensitive) == 0)
+    return QColor("#9ca3af");
+  if (c.compare("White", Qt::CaseInsensitive) == 0) return QColor(dark ? "#e2e8f0" : "#475569");
+  if (c.compare("Black", Qt::CaseInsensitive) == 0) return QColor(dark ? "#94a3b8" : "#1e293b");
+  const QColor parsed(c);
+  return parsed.isValid() ? parsed : QColor(dark ? "#94a3b8" : "#64748b");
+}
+
+QIcon MakeColorDotIcon(const QColor& color) {
+  QPixmap pm(12, 12);
+  pm.fill(Qt::transparent);
+  QPainter p(&pm);
+  p.setRenderHint(QPainter::Antialiasing, true);
+  p.setPen(QPen(color.darker(145), 1.0));
+  p.setBrush(color);
+  p.drawEllipse(QRectF(1.5, 1.5, 9.0, 9.0));
+  return QIcon(pm);
+}
+
+bool RawCodeMatchesLibrary(const std::string& raw, const f2f::FieldCodeLibrary& library) {
+  const QString trimmed = Utf8(raw).trimmed();
+  if (trimmed.isEmpty()) return true;
+  const auto actions = f2f::ParseFieldRawDescription(raw, library);
+  if (actions.empty()) return false;
+  for (const auto& act : actions) {
+    if (!library.Find(act.code)) return false;
+  }
+  return true;
 }
 
 }  // namespace
@@ -114,6 +161,30 @@ void EditorWindow::ShowFieldReviewDock() {
         QTreeWidget#fieldReviewTree::item:selected {
           background:@selection@;
           color:@onTint@;
+        }
+        QListWidget#fieldReviewCandidates, QListWidget#fieldReviewResolutions {
+          background:@n2/1@;
+          color:@n18@;
+          border:1px solid @n6/4@;
+          border-radius:6px;
+          padding:2px;
+          outline:0;
+          font-size:11.5px;
+        }
+        QListWidget#fieldReviewCandidates::item, QListWidget#fieldReviewResolutions::item {
+          padding:4px 6px;
+          border-radius:4px;
+        }
+        QListWidget#fieldReviewCandidates::item:hover, QListWidget#fieldReviewResolutions::item:hover {
+          background:@n4/2@;
+        }
+        QListWidget#fieldReviewCandidates::item:selected, QListWidget#fieldReviewResolutions::item:selected {
+          background:@selection@;
+          color:@onTint@;
+        }
+        QScrollArea#fieldReviewFixScroll {
+          background:transparent;
+          border:0;
         }
       )"),
                    dark) +
@@ -253,8 +324,14 @@ void EditorWindow::ShowFieldReviewDock() {
   tree->setTextElideMode(Qt::ElideRight);
   splitter->addWidget(tree);
 
-  // Quick-Fix Card
-  auto* fixCard = new QFrame(splitter);
+  // Quick-Fix Card inside a clean frameless scroll area so candidate suggestions never clip.
+  auto* fixScroll = new QScrollArea(splitter);
+  fixScroll->setObjectName("fieldReviewFixScroll");
+  fixScroll->setWidgetResizable(true);
+  fixScroll->setFrameShape(QFrame::NoFrame);
+  fixScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+  auto* fixCard = new QFrame(fixScroll);
   fixCard->setObjectName("fieldReviewFixFrame");
   fixCard->setProperty("frCard", true);
   auto* cardLay = new QVBoxLayout(fixCard);
@@ -314,6 +391,82 @@ void EditorWindow::ShowFieldReviewDock() {
   fixForm->addRow("Elevation", fixElevSpin);
   cardLay->addLayout(fixForm);
 
+  // Candidate code suggestions box (shown automatically for unmatched/broken codes).
+  auto* candidatesBox = new QWidget(fixCard);
+  candidatesBox->setObjectName("fieldReviewCandidatesBox");
+  candidatesBox->setVisible(false);
+  auto* candLay = new QVBoxLayout(candidatesBox);
+  candLay->setContentsMargins(0, 2, 0, 2);
+  candLay->setSpacing(4);
+
+  auto* candHeader = new QHBoxLayout;
+  candHeader->setContentsMargins(0, 0, 0, 0);
+  candHeader->setSpacing(6);
+  auto* candTitle = new QLabel("Suggested codes", candidatesBox);
+  candTitle->setProperty("frTitle", true);
+  auto* candHint = new QLabel("Click to fill \u00B7 Double-click to apply", candidatesBox);
+  candHint->setProperty("frMuted", true);
+  auto* candAllToggle = new QPushButton("All", candidatesBox);
+  candAllToggle->setObjectName("fieldReviewCandidatesAll");
+  candAllToggle->setCheckable(true);
+  candAllToggle->setToolTip("Show every code in the active Field Code Library");
+  candAllToggle->setMaximumWidth(44);
+  candHeader->addWidget(candTitle);
+  candHeader->addWidget(candHint, 1);
+  candHeader->addWidget(candAllToggle);
+  candLay->addLayout(candHeader);
+
+  auto* candList = new QListWidget(candidatesBox);
+  candList->setObjectName("fieldReviewCandidates");
+  candList->setMinimumHeight(104);
+  candList->setMaximumHeight(164);
+  candList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  candList->setTextElideMode(Qt::ElideRight);
+  candList->setUniformItemSizes(true);
+  candLay->addWidget(candList);
+  cardLay->addWidget(candidatesBox);
+
+  // Conflict-resolution suggestions box (shown for ZigZag, RodHeightBust, CrossingBreaklines,
+  // OpenBegin, DuplicatePoint, and SurfaceSpike findings).
+  auto* resBox = new QWidget(fixCard);
+  resBox->setObjectName("fieldReviewResolutionsBox");
+  resBox->setVisible(false);
+  auto* resLay = new QVBoxLayout(resBox);
+  resLay->setContentsMargins(0, 2, 0, 2);
+  resLay->setSpacing(4);
+
+  auto* resHeader = new QHBoxLayout;
+  resHeader->setContentsMargins(0, 0, 0, 0);
+  resHeader->setSpacing(6);
+  auto* resTitle = new QLabel("Suggested fixes", resBox);
+  resTitle->setProperty("frTitle", true);
+  auto* resHint = new QLabel("Double-click or click Apply", resBox);
+  resHint->setProperty("frMuted", true);
+  resHeader->addWidget(resTitle);
+  resHeader->addWidget(resHint, 1);
+  resLay->addLayout(resHeader);
+
+  auto* resList = new QListWidget(resBox);
+  resList->setObjectName("fieldReviewResolutions");
+  resList->setMinimumHeight(82);
+  resList->setMaximumHeight(138);
+  resList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  resList->setTextElideMode(Qt::ElideRight);
+  resList->setUniformItemSizes(true);
+  resLay->addWidget(resList);
+
+  auto* resDetailLabel = new QLabel(resBox);
+  resDetailLabel->setObjectName("fieldReviewResolutionDetail");
+  resDetailLabel->setProperty("frMuted", true);
+  resDetailLabel->setWordWrap(true);
+  resLay->addWidget(resDetailLabel);
+
+  auto* applyResBtn = new QPushButton("Apply Suggested Fix", resBox);
+  applyResBtn->setObjectName("fieldReviewApplyResolution");
+  applyResBtn->setProperty("primaryAction", true);
+  resLay->addWidget(applyResBtn);
+  cardLay->addWidget(resBox);
+
   auto* actionRow = new QHBoxLayout;
   actionRow->setSpacing(6);
   auto* applyFixBtn = new QPushButton("Apply Fix", fixCard);
@@ -328,11 +481,13 @@ void EditorWindow::ShowFieldReviewDock() {
   actionRow->addWidget(zoomBtn);
   actionRow->addWidget(dismissBtn);
   cardLay->addLayout(actionRow);
+  cardLay->addStretch(1);
 
-  splitter->addWidget(fixCard);
+  fixScroll->setWidget(fixCard);
+  splitter->addWidget(fixScroll);
   splitter->setStretchFactor(0, 3);
-  splitter->setStretchFactor(1, 2);
-  splitter->setSizes({340, 240});
+  splitter->setStretchFactor(1, 3);
+  splitter->setSizes({310, 310});
   root->addWidget(splitter, 1);
 
   // Subtle footer for dismissed items
@@ -348,6 +503,7 @@ void EditorWindow::ShowFieldReviewDock() {
   // Logic & live syncing
   // =========================================================================
   auto itemsPtr = std::make_shared<std::vector<f2f::FieldReviewItem>>();
+  auto resolutionsPtr = std::make_shared<std::vector<f2f::FieldReviewResolution>>();
   auto suppressAutoZoom = std::make_shared<bool>(false);
 
   auto viewportAspect = [this]() -> float {
@@ -397,24 +553,63 @@ void EditorWindow::ShowFieldReviewDock() {
     return out;
   };
 
+  auto refreshCandidates = [=](const std::string& rawForSuggestions) {
+    const f2f::FieldReviewItem* it = currentItemPtr();
+    const bool hasPoint = targetPtCombo->currentData().toInt() > 0;
+    const auto& lib = m_State.drawing.fieldToFinish.library;
+    const bool unmatched = !RawCodeMatchesLibrary(rawForSuggestions, lib);
+    const bool isUnknownIssue = (it != nullptr && it->kind == f2f::ReviewIssueKind::UnknownCode);
+    const bool show = hasPoint && !lib.entries.empty() && (isUnknownIssue || unmatched);
+
+    candidatesBox->setVisible(show);
+    if (!show) return;
+
+    const std::size_t limit = candAllToggle->isChecked() ? lib.entries.size() : std::size_t{6};
+    const std::vector<f2f::FieldCodeCandidate> cands =
+        f2f::SuggestFieldCodeCandidates(rawForSuggestions, lib, limit);
+
+    const QSignalBlocker block(candList);
+    candList->clear();
+    for (const f2f::FieldCodeCandidate& c : cands) {
+      QString label = Utf8(c.suggestedRaw);
+      if (!c.fullDescription.empty()) {
+        label += QString::fromUtf8("  \u2014  ") + Utf8(c.fullDescription);
+      }
+      auto* row = new QListWidgetItem(MakeColorDotIcon(ResolveSwatchColor(c.color, dark)), label, candList);
+      row->setData(Qt::UserRole, Utf8(c.suggestedRaw));
+      const QString kindStr = (c.kind == f2f::FeatureKind::Line) ? "Line" : "Point";
+      row->setToolTip(QString("%1 (%2)\nLayer: %3  \u00B7  %4\nMatch: %5")
+                          .arg(Utf8(c.code), Utf8(c.fullDescription), Utf8(c.layer), kindStr, Utf8(c.matchHint)));
+    }
+    candList->setEnabled(!ActiveDrawingReadOnly() && !m_State.blockEditActive);
+  };
+
   auto loadSelectedPointIntoEditors = [=] {
     const bool writable = !ActiveDrawingReadOnly() && !m_State.blockEditActive;
     const int pid = targetPtCombo->currentData().toInt();
     const int ptIdx = pid > 0 ? SurveyPointIndexForId(m_State, pid) : -1;
     if (ptIdx >= 0 && static_cast<std::size_t>(ptIdx) < m_State.drawing.surveyPoints.size()) {
       const SurveyPoint& pt = m_State.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)];
-      fixCodeEdit->setText(Utf8(pt.rawDescription));
+      {
+        const QSignalBlocker b(fixCodeEdit);
+        fixCodeEdit->setText(Utf8(pt.rawDescription));
+      }
       fixElevSpin->setValue(pt.elevation);
       fixCodeEdit->setEnabled(writable);
       fixElevSpin->setEnabled(writable);
       applyFixBtn->setEnabled(writable);
       zoomPtBtn->setEnabled(true);
+      refreshCandidates(pt.rawDescription);
     } else {
-      fixCodeEdit->clear();
+      {
+        const QSignalBlocker b(fixCodeEdit);
+        fixCodeEdit->clear();
+      }
       fixCodeEdit->setEnabled(false);
       fixElevSpin->setEnabled(false);
       applyFixBtn->setEnabled(false);
       zoomPtBtn->setEnabled(false);
+      candidatesBox->setVisible(false);
     }
   };
 
@@ -437,6 +632,9 @@ void EditorWindow::ShowFieldReviewDock() {
       zoomPtBtn->setEnabled(false);
       zoomBtn->setEnabled(false);
       dismissBtn->setEnabled(false);
+      candidatesBox->setVisible(false);
+      resBox->setVisible(false);
+      resolutionsPtr->clear();
       return;
     }
 
@@ -469,6 +667,30 @@ void EditorWindow::ShowFieldReviewDock() {
       targetPtCombo->setEnabled(targetPtCombo->count() > 0);
     }
     loadSelectedPointIntoEditors();
+
+    // Populate conflict-resolution suggestions for non-code issues.
+    *resolutionsPtr = SuggestResolutionsForFieldReviewItem(m_State, *it);
+    const bool showRes = !resolutionsPtr->empty();
+    resBox->setVisible(showRes);
+    if (showRes) {
+      const QSignalBlocker block(resList);
+      resList->clear();
+      for (std::size_t ri = 0; ri < resolutionsPtr->size(); ++ri) {
+        const f2f::FieldReviewResolution& r = (*resolutionsPtr)[ri];
+        const QColor dotColor = r.recommended ? QColor(dark ? "#4ade80" : "#16a34a")
+                                              : QColor(dark ? "#94a3b8" : "#64748b");
+        const QString text = r.recommended ? (Utf8(r.label) + "  (Recommended)") : Utf8(r.label);
+        auto* row = new QListWidgetItem(MakeColorDotIcon(dotColor), text, resList);
+        row->setData(Qt::UserRole, static_cast<int>(ri));
+        row->setToolTip(Utf8(r.detail));
+      }
+      resList->setCurrentRow(0);
+      resDetailLabel->setText(Utf8((*resolutionsPtr)[0].detail));
+      resList->setEnabled(writable);
+      applyResBtn->setEnabled(writable);
+    } else {
+      resDetailLabel->clear();
+    }
 
     if (autoZoomCheck->isChecked() && !*suppressAutoZoom) {
       focusItem(*it, 0);
@@ -588,6 +810,7 @@ void EditorWindow::ShowFieldReviewDock() {
     const int ptIdx = SurveyPointIndexForId(m_State, pid);
     if (ptIdx < 0 || static_cast<std::size_t>(ptIdx) >= m_State.drawing.surveyPoints.size()) return;
 
+    fixElevSpin->interpretText();
     const std::string newRaw = ToUtf8(fixCodeEdit->text().trimmed());
     const double newElev = fixElevSpin->value();
     const SurveyPoint& cur = m_State.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)];
@@ -641,6 +864,49 @@ void EditorWindow::ShowFieldReviewDock() {
   connect(rescanBtn, &QPushButton::clicked, content, populate);
   connect(applyFixBtn, &QPushButton::clicked, content, applyFix);
   connect(fixCodeEdit, &QLineEdit::returnPressed, content, applyFix);
+  if (auto* elevLine = fixElevSpin->findChild<QLineEdit*>()) {
+    connect(elevLine, &QLineEdit::returnPressed, content, applyFix);
+  }
+  connect(fixCodeEdit, &QLineEdit::textEdited, content, [=](const QString& text) {
+    refreshCandidates(ToUtf8(text));
+  });
+  connect(candAllToggle, &QPushButton::toggled, content, [=] {
+    refreshCandidates(ToUtf8(fixCodeEdit->text()));
+  });
+  connect(candList, &QListWidget::itemClicked, content, [=](QListWidgetItem* item) {
+    if (!item || !fixCodeEdit->isEnabled()) return;
+    const QSignalBlocker b(fixCodeEdit);
+    fixCodeEdit->setText(item->data(Qt::UserRole).toString());
+  });
+  connect(candList, &QListWidget::itemDoubleClicked, content, [=](QListWidgetItem* item) {
+    if (!item || !fixCodeEdit->isEnabled()) return;
+    {
+      const QSignalBlocker b(fixCodeEdit);
+      fixCodeEdit->setText(item->data(Qt::UserRole).toString());
+    }
+    applyFix();
+  });
+  auto applySelectedResolution = [=] {
+    if (ActiveDrawingReadOnly() || m_State.blockEditActive) return;
+    const auto* row = resList->currentItem();
+    if (!row) return;
+    const int idx = row->data(Qt::UserRole).toInt();
+    if (idx < 0 || static_cast<std::size_t>(idx) >= resolutionsPtr->size()) return;
+    if (ApplyFieldReviewResolution(m_State, (*resolutionsPtr)[static_cast<std::size_t>(idx)], &m_Log)) {
+      Refresh();
+      if (m_Viewport) m_Viewport->update();
+      populate();
+    }
+  };
+  connect(resList, &QListWidget::currentRowChanged, content, [=](int row) {
+    if (row >= 0 && static_cast<std::size_t>(row) < resolutionsPtr->size()) {
+      resDetailLabel->setText(Utf8((*resolutionsPtr)[static_cast<std::size_t>(row)].detail));
+    } else {
+      resDetailLabel->clear();
+    }
+  });
+  connect(resList, &QListWidget::itemDoubleClicked, content, [=] { applySelectedResolution(); });
+  connect(applyResBtn, &QPushButton::clicked, content, applySelectedResolution);
   connect(dismissBtn, &QPushButton::clicked, content, [=] {
     if (const auto* it = currentItemPtr()) {
       DismissFieldReviewItem(m_State, it->itemKey, &m_Log);

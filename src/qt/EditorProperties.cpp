@@ -13,6 +13,8 @@
 #include <QPainter>
 
 #include "GoSurvey/Survey/AlignmentDesign.hpp"
+#include <GoSurvey/Survey/FieldReview.hpp>
+#include <GoSurvey/Survey/FieldToFinish.hpp>
 #include "CadColor.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "CadLinetype.hpp"
@@ -403,11 +405,15 @@ void EditorWindow::RefreshProperties() {
     }
   )"), darkTheme));
   body->setStyleSheet(PropertiesCardStyle("#propertiesBody", darkTheme) + QtApplyTheme(QString::fromLatin1(R"(
-    #propertiesBody QLineEdit, #propertiesBody QAbstractSpinBox, #propertiesBody QComboBox {
-      min-height:20px; padding:1px 7px; border:1px solid @n6/4@; border-radius:5px;
+    #propertiesBody QLineEdit, #propertiesBody QComboBox {
+      min-height:22px; padding:2px 7px; border:1px solid @n6/4@; border-radius:5px;
       background:@n2/1@; color:@n19@; font-size:11px;
     }
-    #propertiesBody QComboBox { padding-right:2px; }
+    #propertiesBody QAbstractSpinBox {
+      min-height:22px; padding:2px 22px 2px 7px; border:1px solid @n6/4@; border-radius:5px;
+      background:@n2/1@; color:@n19@; font-size:11px;
+    }
+    #propertiesBody QComboBox { padding-right:22px; }
     #propertiesBody QComboBox::drop-down { width:20px; border:0; background:transparent; }
     #propertiesBody QLineEdit[propertiesAxisField="true"] { border-top-left-radius:0; border-bottom-left-radius:0; }
     #propertiesBody QLineEdit:hover, #propertiesBody QComboBox:hover, #propertiesBody QAbstractSpinBox:hover { border-color:@n8@; }
@@ -415,7 +421,33 @@ void EditorWindow::RefreshProperties() {
     #propertiesBody QLineEdit:disabled, #propertiesBody QComboBox:disabled, #propertiesBody QAbstractSpinBox:disabled { color:@n11@; background:@n4/2@; border-color:@n5/3@; }
     #propertiesBody QPlainTextEdit { border:1px solid @n6/4@; border-radius:5px; background:@n2/1@; color:@n19@; padding:4px 6px; font-size:11px; }
     #propertiesBody QPlainTextEdit:focus { border-color:@strong@; }
-    #propertiesBody QPushButton { border-radius:5px; padding:1px 8px; min-height:20px; font-size:11px; }
+    #propertiesBody QPushButton { border-radius:5px; padding:3px 10px; min-height:24px; font-size:11px; }
+    #propertiesBody QPushButton[f2fAction="true"] {
+      background:@n4/2@; border:1px solid @n7/4@; color:@n19@; font-weight:500; padding:4px 10px; min-height:26px;
+    }
+    #propertiesBody QPushButton[f2fAction="true"]:hover { background:@n5/3@; border-color:@n9@; }
+    #propertiesBody QPushButton[f2fAction="true"]:disabled { color:@n11@; background:@n3/1@; border-color:@n5/3@; }
+    #propertiesBody QLabel[f2fCaption="true"] { color:@n12@; font-size:11px; }
+    #propertiesBody QLabel[f2fPill="locked"] {
+      background:rgba(242, 155, 68, 34); color:@strong@; border:1px solid rgba(242, 155, 68, 105);
+      border-radius:9px; padding:1px 8px; font-size:10.5px; font-weight:600;
+    }
+    #propertiesBody QLabel[f2fPill="matched"] {
+      background:rgba(62, 166, 102, 34); color:#5ec985; border:1px solid rgba(94, 201, 133, 95);
+      border-radius:9px; padding:1px 8px; font-size:10.5px; font-weight:600;
+    }
+    #propertiesBody QLabel[f2fPill="warn"] {
+      background:rgba(242, 155, 68, 38); color:@strong@; border:1px solid rgba(242, 155, 68, 115);
+      border-radius:9px; padding:1px 8px; font-size:10.5px; font-weight:600;
+    }
+    #propertiesBody QLabel[f2fPill="muted"] {
+      background:@n4/2@; color:@n13@; border:1px solid @n6/4@;
+      border-radius:9px; padding:1px 8px; font-size:10.5px; font-weight:600;
+    }
+    #propertiesBody QLabel[f2fCodeTag="true"] {
+      background:@n4/2@; color:@n19@; border:1px solid @n6/4@;
+      border-radius:5px; padding:1px 7px; font-size:11px; font-weight:600;
+    }
   )"), darkTheme));
   auto* root = new QVBoxLayout(body);
   root->setContentsMargins(8, 8, 8, 10);
@@ -612,6 +644,7 @@ void EditorWindow::RefreshProperties() {
         {"propertiesObjectDetails", "properties"}, {"propertiesSectionPlane", "section-plane"},
         {"propertiesGrading", "grading"},          {"propertiesSurface", "surface-tin"},
         {"propertiesSpline", "draw-spline"},       {"propertiesAlignment", "alignment"},
+        {"propertiesFieldToFinish", "layers"},
         {"propertiesSurveyPointStyles", "text"},   {"propertiesSurveyPoint", "survey-point-single"}};
     return AddPropertiesSection(body, root, title, name, kIcons.value(name, "properties"));
   };
@@ -1288,18 +1321,6 @@ void EditorWindow::RefreshProperties() {
         readOnly(details, "Vertices", QString::number(std::max(0, last - first)), "propPolylineVertices");
         const bool closed = valid(st.drawing.userPolylineClosed.size()) && st.drawing.userPolylineClosed[static_cast<size_t>(i)];
         readOnly(details, "Closed", closed ? "Yes" : "No", "propPolylineClosed");
-        if (valid(st.drawing.userPolylineAttrs.size()) && !st.drawing.userPolylineAttrs[static_cast<size_t>(i)].fieldToFinishKey.empty()) {
-          const QString f2fKey = Text(st.drawing.userPolylineAttrs[static_cast<size_t>(i)].fieldToFinishKey);
-          readOnly(details, "Field-to-Finish", f2fKey + " (locked)", "propFieldToFinishKey");
-          auto* detachBtn = new QPushButton("Detach from Field-to-Finish", body);
-          detachBtn->setObjectName("propFieldToFinishDetach");
-          detachBtn->setEnabled(!ActiveDrawingReadOnly());
-          connect(detachBtn, &QPushButton::clicked, detachBtn, [this, finish] {
-            DetachSelectedFieldToFinishEntities(m_State, &m_Log);
-            finish({});
-          });
-          addRow(details, "Live link", detachBtn);
-        }
         if (last > first && static_cast<size_t>(last) <= st.drawing.vertexCount()) {
           double lo = st.drawing.vertex(first).z, hi = lo;
           for (int v = first; v < last; ++v) { const double z = st.drawing.vertex(v).z; lo = std::min(lo, z); hi = std::max(hi, z); }
@@ -1435,19 +1456,6 @@ void EditorWindow::RefreshProperties() {
         readOnly(details, "Scale X / Y / Z", fmt(block.xf.sx) + " / " + fmt(block.xf.sy) + " / " + fmt(block.xf.sz), "propBlockScale");
         readOnly(details, "Rotation Z", fmt(block.xf.rotZ * 180.0 / 3.14159265358979323846) + "°", "propBlockRotation");
         readOnly(details, "Attributes", QString::number(block.attributes.size()), "propBlockAttributes");
-        if (valid(st.drawing.cadBlockRefAttrs.size()) &&
-            !st.drawing.cadBlockRefAttrs[static_cast<size_t>(i)].fieldToFinishKey.empty()) {
-          const QString f2fKey = Text(st.drawing.cadBlockRefAttrs[static_cast<size_t>(i)].fieldToFinishKey);
-          readOnly(details, "Field-to-Finish", f2fKey + " (locked)", "propFieldToFinishKey");
-          auto* detachBtn = new QPushButton("Detach from Field-to-Finish", body);
-          detachBtn->setObjectName("propFieldToFinishDetach");
-          detachBtn->setEnabled(!ActiveDrawingReadOnly());
-          connect(detachBtn, &QPushButton::clicked, detachBtn, [this, finish] {
-            DetachSelectedFieldToFinishEntities(m_State, &m_Log);
-            finish({});
-          });
-          addRow(details, "Live link", detachBtn);
-        }
       } else if (e.type == SelectedEntity::Type::Table && valid(st.drawing.cadTables.size())) {
         const auto& table = st.drawing.cadTables[static_cast<size_t>(i)];
         readOnly(details, "Rows × columns", QString("%1 × %2").arg(CadTableRowCount(table)).arg(table.cols), "propTableSize");
@@ -1490,6 +1498,118 @@ void EditorWindow::RefreshProperties() {
                  "propPositionMarkerLatLong");
         readOnly(details, "Label", Text(marker.label.text), "propPositionMarkerLabel");
       }
+    }
+  }
+  // Dedicated Field-to-Finish section for any managed F2F polyline(s) or symbol(s) in the selection.
+  {
+    std::vector<std::string> f2fKeys;
+    for (const auto& e : effectiveSelection) {
+      if (e.index < 0) continue;
+      if (e.type == SelectedEntity::Type::Polyline &&
+          static_cast<size_t>(e.index) < st.drawing.userPolylineAttrs.size()) {
+        const std::string& k = st.drawing.userPolylineAttrs[static_cast<size_t>(e.index)].fieldToFinishKey;
+        if (!k.empty()) f2fKeys.push_back(k);
+      } else if (e.type == SelectedEntity::Type::BlockRef &&
+                 static_cast<size_t>(e.index) < st.drawing.cadBlockRefAttrs.size()) {
+        const std::string& k = st.drawing.cadBlockRefAttrs[static_cast<size_t>(e.index)].fieldToFinishKey;
+        if (!k.empty()) f2fKeys.push_back(k);
+      }
+    }
+    if (!f2fKeys.empty()) {
+      namespace f2f = GoSurvey::Survey::f2f;
+      auto* f2fRows = section("Field-to-Finish", "propertiesFieldToFinish");
+
+      auto* statusRow = new QWidget(body);
+      auto* statusLay = new QHBoxLayout(statusRow);
+      statusLay->setContentsMargins(0, 0, 0, 2);
+      statusLay->setSpacing(6);
+      auto* statusPill = new QLabel(
+          f2fKeys.size() == 1 ? QStringLiteral("Live \u00B7 Locked")
+                              : QString("Live \u00B7 %1 locked").arg(f2fKeys.size()),
+          statusRow);
+      statusPill->setProperty("f2fPill", "locked");
+      statusLay->addWidget(statusPill);
+      statusLay->addStretch(1);
+
+      if (f2fKeys.size() == 1) {
+        const f2f::ParsedFieldToFinishKey parsed = f2f::ParseFieldToFinishKey(f2fKeys.front());
+        const f2f::FieldCodeEntry* entry = st.drawing.fieldToFinish.library.Find(parsed.code);
+        auto* codeTag = new QLabel(Text(parsed.displayName.empty() ? f2fKeys.front() : parsed.displayName), statusRow);
+        codeTag->setProperty("f2fCodeTag", true);
+        codeTag->setToolTip("Internal key: " + Text(f2fKeys.front()));
+        statusLay->addWidget(codeTag);
+        f2fRows->addWidget(statusRow);
+
+        QString featureText = Text(parsed.displayName.empty() ? f2fKeys.front() : parsed.displayName);
+        if (entry && !entry->fullDescription.empty()) {
+          featureText += QString::fromUtf8(" \u2014 ") + Text(entry->fullDescription);
+        }
+        auto* keyLabel = new QLabel(featureText, body);
+        keyLabel->setObjectName("propFieldToFinishKey");
+        keyLabel->setProperty("propertiesReadOnly", true);
+        keyLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        keyLabel->setWordWrap(true);
+        keyLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        keyLabel->setToolTip("Managed Field-to-Finish key: " + Text(f2fKeys.front()));
+        addRow(f2fRows, parsed.isSymbol ? "Symbol" : "Feature", keyLabel);
+
+        QString ruleText;
+        if (parsed.isSymbol) {
+          ruleText = "Point symbol";
+        } else if (entry) {
+          ruleText = entry->breakline ? (entry->connect3d ? "3D breakline" : "2D breakline")
+                                      : (entry->connect3d ? "3D linework" : "2D linework");
+        } else {
+          ruleText = "Linework";
+        }
+        readOnly(f2fRows, "Rule", ruleText, "propFieldToFinishRule");
+        if (parsed.anchorPointId > 0) {
+          readOnly(f2fRows, parsed.isSymbol ? "Source shot" : "Start shot",
+                   QString("Pt %1").arg(parsed.anchorPointId), "propFieldToFinishShot");
+        }
+      } else {
+        f2fRows->addWidget(statusRow);
+        readOnly(f2fRows, "Managed items", QString::number(f2fKeys.size()), "propFieldToFinishKey");
+      }
+
+      auto* caption = new QLabel(
+          "Driven by survey point codes. Edit point codes or detach to draft freely.", body);
+      caption->setProperty("f2fCaption", true);
+      caption->setWordWrap(true);
+      f2fRows->addWidget(caption);
+
+      auto* detachBtn = new QPushButton(
+          f2fKeys.size() == 1 ? QStringLiteral("Detach from Field-to-Finish")
+                              : QString("Detach %1 from Field-to-Finish").arg(f2fKeys.size()),
+          body);
+      detachBtn->setObjectName("propFieldToFinishDetach");
+      detachBtn->setProperty("f2fAction", true);
+      detachBtn->setCursor(Qt::PointingHandCursor);
+      detachBtn->setToolTip("Convert managed Field-to-Finish geometry into ordinary editable CAD objects (F2FDETACH).");
+      detachBtn->setEnabled(!ActiveDrawingReadOnly());
+      connect(detachBtn, &QPushButton::clicked, detachBtn, [this, finish] {
+        DetachSelectedFieldToFinishEntities(m_State, &m_Log);
+        finish({});
+      });
+      f2fRows->addWidget(detachBtn);
+
+      auto* linksRow = new QWidget(body);
+      auto* linksLay = new QHBoxLayout(linksRow);
+      linksLay->setContentsMargins(0, 0, 0, 0);
+      linksLay->setSpacing(6);
+      auto* libBtn = new QPushButton("Code Library\u2026", linksRow);
+      libBtn->setObjectName("propFieldToFinishLibrary");
+      libBtn->setCursor(Qt::PointingHandCursor);
+      libBtn->setMinimumWidth(0);
+      connect(libBtn, &QPushButton::clicked, libBtn, [this] { Submit("F2FLIBRARY"); });
+      auto* reviewBtn = new QPushButton("Field Review", linksRow);
+      reviewBtn->setObjectName("propFieldToFinishReview");
+      reviewBtn->setCursor(Qt::PointingHandCursor);
+      reviewBtn->setMinimumWidth(0);
+      connect(reviewBtn, &QPushButton::clicked, reviewBtn, [this] { Submit("FIELDREVIEW"); });
+      linksLay->addWidget(libBtn, 1);
+      linksLay->addWidget(reviewBtn, 1);
+      f2fRows->addWidget(linksRow);
     }
   }
   if (st.sectionPlaneSelected) {
@@ -1574,6 +1694,12 @@ void EditorWindow::RefreshProperties() {
     readOnly(rows, "Definition", QString("%1 group(s), %2 file(s), %3 breakline(s), %4 boundary(ies)")
                                      .arg(surface.sourcePointGroups.size()).arg(surface.sourcePointFiles.size())
                                      .arg(surface.breaklines.size()).arg(surface.boundaries.size()), "propSurfaceDefinition");
+    if (surface.fieldToFinishBreaklines || surface.fieldToFinishPoints) {
+      QString f2fFeed = (surface.fieldToFinishBreaklines && surface.fieldToFinishPoints)
+                            ? "Breaklines & ground points (live)"
+                            : (surface.fieldToFinishBreaklines ? "Breaklines (live)" : "Ground points (live)");
+      readOnly(rows, "Field-to-Finish", f2fFeed, "propSurfaceFieldToFinish");
+    }
     // REQ-086: a surface showing an older triangulation than its definition describes must SAY so.
     if (surface.lastBuildIncomplete)
       readOnly(rows, "Status", QString::fromUtf8("out of date \xE2\x80\x94 ") + Text(surface.lastBuildMessage), "propSurfaceStatus");
@@ -1941,6 +2067,98 @@ void EditorWindow::RefreshProperties() {
           finish({});
         });
         addRow(rows, "Raw code", rawEdit);
+
+        // Dedicated Field-to-Finish card for the selected survey point so rule matching and unknown codes are clear.
+        namespace f2f = GoSurvey::Survey::f2f;
+        auto* f2fRows = section("Field-to-Finish", "propertiesFieldToFinish");
+        const std::vector<f2f::ParsedCodeAction> actions =
+            f2f::ParseFieldRawDescription(point.rawDescription, st.drawing.fieldToFinish.library);
+        const f2f::FieldCodeEntry* primaryEntry = nullptr;
+        QStringList matchedCodes;
+        bool hasUnmatched = false;
+        for (const auto& act : actions) {
+          if (const f2f::FieldCodeEntry* e = st.drawing.fieldToFinish.library.Find(act.code)) {
+            if (!primaryEntry) primaryEntry = e;
+            matchedCodes << Text(e->code + act.stringNumber);
+          } else {
+            hasUnmatched = true;
+          }
+        }
+        const bool isEmptyRaw = Text(point.rawDescription).trimmed().isEmpty();
+        if (!isEmptyRaw && actions.empty()) hasUnmatched = true;
+
+        auto* statusRow = new QWidget(body);
+        auto* statusLay = new QHBoxLayout(statusRow);
+        statusLay->setContentsMargins(0, 0, 0, 2);
+        statusLay->setSpacing(6);
+        auto* pill = new QLabel(statusRow);
+        if (isEmptyRaw) {
+          pill->setText("No field code");
+          pill->setProperty("f2fPill", "muted");
+        } else if (hasUnmatched || !primaryEntry) {
+          pill->setText("Unknown code");
+          pill->setProperty("f2fPill", "warn");
+        } else {
+          pill->setText("Matched");
+          pill->setProperty("f2fPill", "matched");
+        }
+        statusLay->addWidget(pill);
+        statusLay->addStretch(1);
+        if (!matchedCodes.isEmpty()) {
+          auto* tag = new QLabel(matchedCodes.join(" / "), statusRow);
+          tag->setProperty("f2fCodeTag", true);
+          statusLay->addWidget(tag);
+        }
+        f2fRows->addWidget(statusRow);
+
+        if (primaryEntry && !hasUnmatched) {
+          if (!primaryEntry->fullDescription.empty()) {
+            readOnly(f2fRows, "Feature", Text(primaryEntry->fullDescription), "propPointF2fFeature");
+          }
+          const QString ruleStr =
+              primaryEntry->kind == f2f::FeatureKind::Line
+                  ? (primaryEntry->breakline ? (primaryEntry->connect3d ? "3D breakline" : "2D breakline")
+                                             : (primaryEntry->connect3d ? "3D linework" : "2D linework"))
+                  : "Point feature";
+          readOnly(f2fRows, "Rule", ruleStr, "propPointF2fRule");
+          if (!primaryEntry->layer.empty()) {
+            readOnly(f2fRows, "Target layer", Text(primaryEntry->layer), "propPointF2fLayer");
+          }
+        } else if (!isEmptyRaw) {
+          const auto suggestions = f2f::SuggestFieldCodeCandidates(point.rawDescription,
+                                                                   st.drawing.fieldToFinish.library, 1);
+          if (!suggestions.empty() && suggestions.front().score > 0) {
+            QString topHint = Text(suggestions.front().suggestedRaw);
+            if (!suggestions.front().fullDescription.empty()) {
+              topHint += QString::fromUtf8(" \u2014 ") + Text(suggestions.front().fullDescription);
+            }
+            readOnly(f2fRows, "Closest match", topHint, "propPointF2fClosest");
+          }
+          auto* caption = new QLabel(
+              "Code not found in active library. Fix it in Field Review or add it in Code Library.", body);
+          caption->setProperty("f2fCaption", true);
+          caption->setWordWrap(true);
+          f2fRows->addWidget(caption);
+        }
+
+        auto* linksRow = new QWidget(body);
+        auto* linksLay = new QHBoxLayout(linksRow);
+        linksLay->setContentsMargins(0, 2, 0, 0);
+        linksLay->setSpacing(6);
+        auto* reviewBtn = new QPushButton(hasUnmatched ? "Fix in Field Review" : "Field Review", linksRow);
+        reviewBtn->setObjectName("propPointF2fReview");
+        reviewBtn->setProperty("f2fAction", hasUnmatched);
+        reviewBtn->setCursor(Qt::PointingHandCursor);
+        reviewBtn->setMinimumWidth(0);
+        connect(reviewBtn, &QPushButton::clicked, reviewBtn, [this] { Submit("FIELDREVIEW"); });
+        auto* libBtn = new QPushButton("Code Library\u2026", linksRow);
+        libBtn->setObjectName("propPointF2fLibrary");
+        libBtn->setCursor(Qt::PointingHandCursor);
+        libBtn->setMinimumWidth(0);
+        connect(libBtn, &QPushButton::clicked, libBtn, [this] { Submit("F2FLIBRARY"); });
+        linksLay->addWidget(reviewBtn, 1);
+        linksLay->addWidget(libBtn, 1);
+        f2fRows->addWidget(linksRow);
       }
     } else {
       readOnly(rows, "Selected points", QString::number(st.selectedSurveyPointIndices.size()), "propSurveyPointCount");
@@ -1972,8 +2190,25 @@ void EditorWindow::PropertiesInputEvent(QObject* watched, QEvent* event) {
   }
   if (event->type() == QEvent::FocusIn && m_PropertiesScroll) {
     auto* edit = qobject_cast<QLineEdit*>(watched);
-    if (edit && !edit->isReadOnly() && m_PropertiesScroll->isAncestorOf(edit)) {
-      // Run after the click has positioned the caret. The edit owns the callback's lifetime.
+    const auto reason = static_cast<QFocusEvent*>(event)->reason();
+    if (edit && !edit->isReadOnly() && m_PropertiesScroll->isAncestorOf(edit) &&
+        (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason || reason == Qt::MouseFocusReason)) {
+      // Only select all if the user isn't mid-drag (never clobber a partial mouse drag selection).
+      QTimer::singleShot(0, edit, [edit, reason] {
+        if (!edit->hasFocus()) return;
+        if (reason == Qt::MouseFocusReason &&
+            (QApplication::mouseButtons() != Qt::NoButton || edit->hasSelectedText())) {
+          return;
+        }
+        edit->selectAll();
+      });
+    }
+  }
+  if (event->type() == QEvent::MouseButtonDblClick && m_PropertiesScroll) {
+    auto* edit = qobject_cast<QLineEdit*>(watched);
+    if (edit && !edit->isReadOnly() && m_PropertiesScroll->isAncestorOf(edit) &&
+        edit->alignment().testFlag(Qt::AlignRight)) {
+      // Double-clicking a numeric field selects the whole number across the decimal point.
       QTimer::singleShot(0, edit, [edit] { if (edit->hasFocus()) edit->selectAll(); });
     }
   }

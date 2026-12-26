@@ -79,7 +79,8 @@ QString RibbonStyle(bool dark) {
     %1 QToolButton:disabled { color:@n11/9@; background:transparent; border-color:transparent; }
     %1 QToolButton::menu-indicator { subcontrol-origin:padding; subcontrol-position:right center; right:3px; width:8px; height:8px; }
     %1 QToolButton::menu-button { border:0; width:12px; }
-    %1 QComboBox, %1 QAbstractSpinBox { font-size:11px; padding:0 2px 0 6px; min-height:16px; border-radius:4px; background:@n3/1@; border:1px solid @n5@; }
+    %1 QComboBox { font-size:11px; padding:0 20px 0 6px; min-height:16px; border-radius:4px; background:@n3/1@; border:1px solid @n5@; }
+    %1 QAbstractSpinBox { font-size:11px; padding:0 22px 0 6px; min-height:16px; border-radius:4px; background:@n3/1@; border:1px solid @n5@; }
     %1 QComboBox:hover, %1 QAbstractSpinBox:hover { background:@n4/1@; border-color:@n7/8@; }
     %1 QComboBox:on, %1 QComboBox:focus { border-color:@strong@; }
     %1 QWidget[ribbonPanel="true"], %1 QToolButton[ribbonCard="true"] { %2 }
@@ -257,9 +258,10 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QTableView::item, QTableWidget::item { padding:2px 6px; }
     QTableView::item:selected, QTableWidget::item:selected { background:@selection@; color:@n19@; }
     QHeaderView::section { background:@n2@; border:0; border-right:1px solid @n4@; border-bottom:1px solid @n4@; padding:4px 7px; color:@n15@; font-size:11px; font-weight:600; }
-    QLineEdit, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background:@n1@; color:@n19@; border:1px solid @n5@; border-radius:6px; padding:2px 7px; min-height:20px; selection-background-color:@fill@; selection-color:white; }
+    QLineEdit, QPlainTextEdit, QTextEdit { background:@n1@; color:@n19@; border:1px solid @n5@; border-radius:6px; padding:3px 8px; min-height:22px; selection-background-color:@fill@; selection-color:white; }
+    QAbstractSpinBox { background:@n1@; color:@n19@; border:1px solid @n5@; border-radius:6px; padding:3px 24px 3px 8px; min-height:22px; selection-background-color:@fill@; selection-color:white; }
     QLineEdit:hover, QAbstractSpinBox:hover, QPlainTextEdit:hover, QTextEdit:hover { border-color:@n8@; }
-    QComboBox { background:@n1@; color:@n19@; border:1px solid @n5@; border-radius:6px; padding:2px 2px 2px 8px; min-height:20px; selection-background-color:@fill@; selection-color:white; }
+    QComboBox { background:@n1@; color:@n19@; border:1px solid @n5@; border-radius:6px; padding:3px 24px 3px 8px; min-height:22px; selection-background-color:@fill@; selection-color:white; }
     QComboBox:hover { background:@n1@; border-color:@n8@; }
     QComboBox:on, QComboBox:focus { background:@n1@; border:1px solid @strong@; }
     QFrame#comboPopupFrame { background:transparent; border:0; }
@@ -396,9 +398,10 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QTableView::item, QTableWidget::item { padding:2px 6px; }
     QTableView::item:selected, QTableWidget::item:selected { background:@selection@; color:#fff8f0; }
     QHeaderView::section { background:@n4@; border:0; border-right:1px solid @n5@; border-bottom:1px solid @n6@; padding:4px 7px; color:@n17@; font-size:11px; font-weight:600; }
-    QLineEdit, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background:@n2@; color:@n19@; border:1px solid @n6@; border-radius:6px; padding:2px 7px; min-height:20px; selection-background-color:@fill@; selection-color:white; }
-    QLineEdit:hover, QAbstractSpinBox:hover, QPlainTextEdit:hover, QTextEdit:hover { border-color:@n7@; }
-    QComboBox { background:@n3@; color:@n19@; border:1px solid @n6@; border-radius:6px; padding:2px 2px 2px 8px; min-height:20px; selection-background-color:@fill@; selection-color:white; }
+    QLineEdit, QPlainTextEdit, QTextEdit { background:@n2@; color:@n19@; border:1px solid @n6@; border-radius:6px; padding:3px 8px; min-height:22px; selection-background-color:@fill@; selection-color:white; }
+    QAbstractSpinBox { background:@n2@; color:@n19@; border:1px solid @n6@; border-radius:6px; padding:3px 24px 3px 8px; min-height:22px; selection-background-color:@fill@; selection-color:white; }
+    QLineEdit:hover, QAbstractSpinBox:hover, QPlainTextEdit:hover, QTextEdit:hover { border-color:@n8@; }
+    QComboBox { background:@n3@; color:@n19@; border:1px solid @n6@; border-radius:6px; padding:3px 24px 3px 8px; min-height:22px; selection-background-color:@fill@; selection-color:white; }
     QComboBox:hover { background:@n4@; border-color:@n8@; }
     QComboBox:on, QComboBox:focus { background:@n3@; border:1px solid @strong@; }
     QFrame#comboPopupFrame { background:transparent; border:0; }
