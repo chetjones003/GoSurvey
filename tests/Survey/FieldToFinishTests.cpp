@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <GoSurvey/Survey/FieldReview.hpp>
 #include <GoSurvey/Survey/FieldToFinish.hpp>
 
 #include <cmath>
@@ -336,5 +337,99 @@ TEST_CASE("F2F uses persistent provenance keys, ignores office description, and 
     CHECK(CodeEqualsIgnoreCase("ip", "IP"));
     CHECK(UpperAscii("ip1 beg") == "IP1 BEG");
     CHECK(lib.Find("ip") != nullptr);
+  }
+}
+
+TEST_CASE("Field Review checks detect rod-height bust, zig-zag, crossing breaklines, open BEG, duplicates, and honor overrides & units",
+          "[f2f][review][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+
+  SECTION("Unit-aware default thresholds scale cleanly between Feet and Meters") {
+    const FieldReviewThresholds ft = DefaultFieldReviewThresholds(2);  // Feet
+    const FieldReviewThresholds m = DefaultFieldReviewThresholds(6);   // Meters
+    CHECK(ft.rodHeightJump == Catch::Approx(3.0).margin(1e-6));
+    CHECK(m.rodHeightJump == Catch::Approx(3.0 * 0.3048).margin(1e-4));
+    CHECK(m.crossingElevDelta == Catch::Approx(0.25 * 0.3048).margin(1e-4));
+    CHECK(m.duplicateTolerance == Catch::Approx(0.05 * 0.3048).margin(1e-4));
+  }
+
+  SECTION("Rod-height bust with per-code override") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(2, 10.0, 0.0, 105.0, "EP1"),      // +5 ft bust!
+        MakePoint(3, 20.0, 0.0, 100.0, "EP1 END"),
+    };
+    const FieldToFinishResult built = BuildFieldToFinish(pts, lib);
+    FieldReviewThresholds t = DefaultFieldReviewThresholds(2);
+    const auto items = RunSurveyFieldReview(pts, lib, built, t);
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].kind == ReviewIssueKind::RodHeightBust);
+    CHECK(items[0].primaryPointId == 2);
+
+    // Raising the per-code override for EP clears the item.
+    t.codeOverrides.push_back({"EP", 6.0, -1.0});
+    CHECK(RunSurveyFieldReview(pts, lib, built, t).empty());
+  }
+
+  SECTION("Zig-zag / out-of-sequence shot vs normal 90-degree corner") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(2, 20.0, 0.0, 100.0, "EP1"),
+        MakePoint(3, 5.0, 1.0, 100.0, "EP1"),       // Reverses back ~176 deg!
+        MakePoint(4, 30.0, 1.0, 100.0, "EP1 END"),
+        // Clean 90-degree corner on TBC1 must NOT trigger zig-zag:
+        MakePoint(10, 0.0, 50.0, 100.0, "TBC1 BEG"),
+        MakePoint(11, 10.0, 50.0, 100.0, "TBC1"),
+        MakePoint(12, 10.0, 60.0, 100.0, "TBC1 END"),
+    };
+    const FieldToFinishResult built = BuildFieldToFinish(pts, lib);
+    const auto items = RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2));
+    bool foundZig = false;
+    for (const auto& it : items) {
+      if (it.kind == ReviewIssueKind::ZigZag) {
+        foundZig = true;
+        CHECK(it.stringKey == "EP:1@1");
+      }
+    }
+    CHECK(foundZig);
+  }
+
+  SECTION("Crossing breaklines with elevation delta vs matching elevation") {
+    std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 5.0, 100.0, "EP1 BEG"),
+        MakePoint(2, 10.0, 5.0, 100.0, "EP1 END"),
+        MakePoint(3, 5.0, 0.0, 102.0, "TBC1 BEG"),
+        MakePoint(4, 5.0, 10.0, 102.0, "TBC1 END"),
+    };
+    auto built = BuildFieldToFinish(pts, lib);
+    auto items = RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2));
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].kind == ReviewIssueKind::CrossingBreaklines);
+    CHECK(items[0].x == Catch::Approx(5.0));
+    CHECK(items[0].y == Catch::Approx(5.0));
+
+    // When both breaklines meet at the same elevation (100.0), no crossing-elevation alert fires.
+    pts[2].elevation = 100.0;
+    pts[3].elevation = 100.0;
+    built = BuildFieldToFinish(pts, lib);
+    CHECK(RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2)).empty());
+  }
+
+  SECTION("Open BEG without END and duplicate points") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(2, 10.0, 0.0, 100.0, "EP1"),      // No END or CLO -> OpenBegin!
+        MakePoint(3, 10.01, 0.01, 100.0, "EG"),     // Within 0.05 ft of Pt 2 -> DuplicatePoint!
+    };
+    const FieldToFinishResult built = BuildFieldToFinish(pts, lib);
+    const auto items = RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2));
+    bool foundOpenBeg = false;
+    bool foundDup = false;
+    for (const auto& it : items) {
+      if (it.kind == ReviewIssueKind::OpenBegin) foundOpenBeg = true;
+      if (it.kind == ReviewIssueKind::DuplicatePoint) foundDup = true;
+    }
+    CHECK(foundOpenBeg);
+    CHECK(foundDup);
   }
 }

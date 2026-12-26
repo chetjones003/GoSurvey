@@ -637,6 +637,8 @@ void EditorWindow::ShowPointTransfer(bool importing) {
       const bool imported = SurveyCsvImportFile(m_State, m_Log, autoF2f->isChecked());
       summary->setPlainText(QString::fromUtf8(m_State.surveyImportPreviewValidation.c_str())); apply->setEnabled(false);
       if (!imported) summary->appendPlainText("Import did not complete. Check the command history for details.");
+      else if (m_State.drawing.fieldToFinish.autoRebuild && !RunFullFieldReview(m_State).empty())
+        m_State.showFieldReviewDock = true;
     } else {
       if (!sync()) return;
       if (QFileInfo::exists(path->text()) && QMessageBox::question(&dialog, "Replace point file", "Replace the existing point file?", QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;

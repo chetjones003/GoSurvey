@@ -103,6 +103,31 @@ json BuildRoot(const AppCommandState& st) {
         expObj[std::to_string(ptId)] = desc;
       f2fObj["autoExpandedDescriptions"] = std::move(expObj);
     }
+    if (f2fState.customReviewThresholds) {
+      const auto& rt = f2fState.reviewThresholds;
+      json rtObj = json::object();
+      rtObj["rodHeightJump"] = rt.rodHeightJump;
+      rtObj["zigZagTurnDeg"] = rt.zigZagTurnDeg;
+      rtObj["crossingElevDelta"] = rt.crossingElevDelta;
+      rtObj["duplicateTolerance"] = rt.duplicateTolerance;
+      rtObj["surfaceSpikeGradePct"] = rt.surfaceSpikeGradePct;
+      rtObj["surfaceSpikeNeighborRatio"] = rt.surfaceSpikeNeighborRatio;
+      if (!rt.codeOverrides.empty()) {
+        json ovArr = json::array();
+        for (const auto& ov : rt.codeOverrides) {
+          json ovo = json::object();
+          ovo["code"] = ov.code;
+          if (ov.rodHeightJump > 0.0) ovo["rodHeightJump"] = ov.rodHeightJump;
+          if (ov.zigZagTurnDeg > 0.0) ovo["zigZagTurnDeg"] = ov.zigZagTurnDeg;
+          ovArr.push_back(std::move(ovo));
+        }
+        rtObj["codeOverrides"] = std::move(ovArr);
+      }
+      f2fObj["reviewThresholds"] = std::move(rtObj);
+    }
+    if (!f2fState.dismissedReviewKeys.empty()) {
+      f2fObj["dismissedReviewKeys"] = f2fState.dismissedReviewKeys;
+    }
     doc["fieldToFinish"] = std::move(f2fObj);
   }
   doc["modelUnitsPerPlottedInch"] = st.drawing.modelUnitsPerPlottedInch;

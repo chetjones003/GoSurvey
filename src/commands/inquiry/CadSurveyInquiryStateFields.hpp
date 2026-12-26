@@ -78,6 +78,7 @@
   bool surfaceStyleUseSurfacesTitle = false;
   bool showPointGroupManagerWindow = false;  ///< Point Group manager (REQ-067).
   bool showFieldToFinishLibraryWindow = false;  ///< Field-to-Finish Code Library dialog (issue #1860).
+  bool showFieldReviewDock = false;             ///< Field Review dock panel (issue #1860 Slice 4).
   /// When set, the Point Group manager selects this named group on the next draw.
   std::string pointGroupManagerFocusName;
   bool showSurveyPointGridWindow = false;  ///< Survey Point Database grid (REQ-400).

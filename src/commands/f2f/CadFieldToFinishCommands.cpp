@@ -5,9 +5,13 @@
 #include "engine/CommandRegistry.hpp"
 
 #include <GoSurvey/Document/EntityKindOps.hpp>
+#include <GoSurvey/Survey/FieldReview.hpp>
 #include <GoSurvey/Survey/FieldToFinish.hpp>
+#include <GoSurvey/Terrain/surfaceanalysis.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -399,6 +403,123 @@ bool CreateOrLinkFieldToFinishSurface(AppCommandState& st, const std::string& su
   return built;
 }
 
+f2f::FieldReviewThresholds EffectiveFieldReviewThresholds(const AppCommandState& st) {
+  if (st.drawing.fieldToFinish.customReviewThresholds) {
+    return st.drawing.fieldToFinish.reviewThresholds;
+  }
+  return f2f::DefaultFieldReviewThresholds(st.drawing.drawingInsUnits);
+}
+
+std::vector<f2f::FieldReviewItem> RunFullFieldReview(const AppCommandState& st, std::size_t* outDismissedCount) {
+  const f2f::FieldReviewThresholds thresholds = EffectiveFieldReviewThresholds(st);
+  const std::unordered_set<std::string> detached(st.drawing.fieldToFinish.detachedKeys.begin(),
+                                                 st.drawing.fieldToFinish.detachedKeys.end());
+  const std::unordered_set<std::string> dismissed(st.drawing.fieldToFinish.dismissedReviewKeys.begin(),
+                                                  st.drawing.fieldToFinish.dismissedReviewKeys.end());
+  const f2f::FieldToFinishResult built =
+      f2f::BuildFieldToFinish(st.drawing.surveyPoints, st.drawing.fieldToFinish.library, detached);
+
+  std::size_t dismissedCount = 0;
+  std::vector<f2f::FieldReviewItem> items =
+      f2f::RunSurveyFieldReview(st.drawing.surveyPoints, st.drawing.fieldToFinish.library, built, thresholds,
+                                dismissed, &dismissedCount);
+
+  // Append Terrain-owned surface spike checks for every built TIN surface in the drawing.
+  auto fmtNum = [](double v, int dec = 1) -> std::string {
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.*f", dec, v);
+    return buf;
+  };
+  for (const CadSurface& surf : st.drawing.cadSurfaces) {
+    if (!surf.tin || surf.isVolumeSurface() || surf.tin->vertsXyz.empty() || surf.tin->indices.empty()) continue;
+    const std::vector<TinSurfaceSpike> spikes =
+        DetectTinSurfaceSpikes(surf.tin->vertsXyz, surf.tin->indices, thresholds.surfaceSpikeGradePct,
+                               thresholds.surfaceSpikeNeighborRatio);
+    for (const TinSurfaceSpike& sp : spikes) {
+      // Match the spike vertex back to the nearest survey point so the user can fix it directly in the panel.
+      int matchedPointId = 0;
+      double bestDist = std::max(thresholds.duplicateTolerance * 4.0, 0.25);
+      for (const SurveyPoint& pt : st.drawing.surveyPoints) {
+        const double d = std::hypot(pt.easting - sp.x, pt.northing - sp.y);
+        if (d <= bestDist) {
+          bestDist = d;
+          matchedPointId = pt.id;
+        }
+      }
+      const std::string key = matchedPointId > 0
+                                  ? ("SPIKE:" + surf.name + ":PT:" + std::to_string(matchedPointId))
+                                  : ("SPIKE:" + surf.name + ":V:" + std::to_string(sp.vertexIndex));
+      if (dismissed.find(key) != dismissed.end()) {
+        ++dismissedCount;
+        continue;
+      }
+      f2f::FieldReviewItem item;
+      item.itemKey = key;
+      item.kind = f2f::ReviewIssueKind::SurfaceSpike;
+      item.title = matchedPointId > 0
+                       ? ("Pt " + std::to_string(matchedPointId) + " — surface spike on \"" + surf.name + "\"")
+                       : ("Surface spike on \"" + surf.name + "\"");
+      item.reason = "Steep face (" + fmtNum(sp.maxGradePct, 0) + "% grade vs " +
+                    fmtNum(sp.neighborMedianGradePct, 1) + "% surrounding median; ΔZ=" +
+                    fmtNum(sp.elevDeltaFromNeighbors, 2) + ").";
+      item.primaryPointId = matchedPointId;
+      if (matchedPointId > 0) item.relatedPointIds.push_back(matchedPointId);
+      item.x = sp.x;
+      item.y = sp.y;
+      item.z = sp.z;
+      items.push_back(std::move(item));
+    }
+  }
+
+  if (outDismissedCount) *outDismissedCount = dismissedCount;
+  return items;
+}
+
+bool DismissFieldReviewItem(AppCommandState& st, const std::string& itemKey, std::vector<std::string>* log) {
+  if (itemKey.empty() || ActiveProjectPointsReadOnly(st)) return false;
+  auto& keys = st.drawing.fieldToFinish.dismissedReviewKeys;
+  if (std::find(keys.begin(), keys.end(), itemKey) != keys.end()) return false;
+  PushUndoSnapshot(st, "Dismiss Field Review item");
+  keys.push_back(itemKey);
+  std::sort(keys.begin(), keys.end());
+  BumpCadGpuCache(st);
+  if (log) log->push_back("FIELDREVIEW — dismissed item \"" + itemKey + "\".");
+  return true;
+}
+
+std::size_t RestoreDismissedFieldReviewItems(AppCommandState& st, std::vector<std::string>* log) {
+  if (ActiveProjectPointsReadOnly(st)) return 0;
+  auto& keys = st.drawing.fieldToFinish.dismissedReviewKeys;
+  if (keys.empty()) return 0;
+  const std::size_t count = keys.size();
+  PushUndoSnapshot(st, "Restore dismissed Field Review items");
+  keys.clear();
+  BumpCadGpuCache(st);
+  if (log) log->push_back("FIELDREVIEW — restored " + std::to_string(count) + " dismissed item(s).");
+  return count;
+}
+
+bool FocusFieldReviewItem(AppCommandState& st, const f2f::FieldReviewItem& item) {
+  if (!std::isfinite(item.x) || !std::isfinite(item.y)) return false;
+  st.viewportPanX = item.x;
+  st.viewportPanY = item.y;
+  st.viewportPanZ = std::isfinite(item.z) ? item.z : 0.0;
+  // Ensure a close, comfortable view around the flagged shot without zooming out if already close.
+  const float minCloseZoom = 15.0f;
+  if (st.viewportZoom < minCloseZoom) st.viewportZoom = minCloseZoom;
+  st.selection.clear();
+  st.selectedSurveyPointIndices.clear();
+  if (item.primaryPointId > 0) {
+    const int idx = SurveyPointIndexForId(st, item.primaryPointId);
+    if (idx >= 0) {
+      st.selectedSurveyPointIndices.push_back(idx);
+      SyncSurveyPointLinkedMtextSelection(st, idx);
+    }
+  }
+  BumpCadGpuCacheOnly(st);
+  return true;
+}
+
 namespace stepengine {
 
 void RegisterFieldToFinishCommands(CommandRegistry& reg) {
@@ -445,6 +566,19 @@ void RegisterFieldToFinishCommands(CommandRegistry& reg) {
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              CreateOrLinkFieldToFinishSurface(st, args, &log);
+           }});
+
+  reg.Add({"fieldreview", "f2freview",
+           "Open the Field Review panel to inspect and fix suspicious field shots",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
+             st.showFieldReviewDock = true;
+             std::size_t dismissed = 0;
+             const auto items = RunFullFieldReview(st, &dismissed);
+             std::string msg = "FIELDREVIEW — " + std::to_string(items.size()) + " item(s) to review";
+             if (dismissed > 0) msg += " (" + std::to_string(dismissed) + " dismissed)";
+             msg += ".";
+             log.push_back(std::move(msg));
            }});
 }
 

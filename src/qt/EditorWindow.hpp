@@ -280,6 +280,7 @@ private:
   void ShowCreatePoints();
   void ShowPoints(bool database);
   void ShowFieldToFinishLibrary();
+  void ShowFieldReviewDock();
   void SeedFieldToFinishLibraryForActiveDrawing(std::uint32_t projectUid);
   bool SaveFieldToFinishLibraryToUserDefault(const GoSurvey::Survey::f2f::FieldCodeLibrary& lib, std::string* err);
   bool SaveFieldToFinishLibraryToProject(std::uint32_t projectUid, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,

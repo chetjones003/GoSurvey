@@ -148,6 +148,34 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         }
       }
     }
+    if (f2fObj.contains("reviewThresholds") && f2fObj["reviewThresholds"].is_object()) {
+      const auto& rtObj = f2fObj["reviewThresholds"];
+      auto& rt = st.drawing.fieldToFinish.reviewThresholds;
+      st.drawing.fieldToFinish.customReviewThresholds = true;
+      rt.rodHeightJump = numOr(rtObj, "rodHeightJump", rt.rodHeightJump);
+      rt.zigZagTurnDeg = numOr(rtObj, "zigZagTurnDeg", rt.zigZagTurnDeg);
+      rt.crossingElevDelta = numOr(rtObj, "crossingElevDelta", rt.crossingElevDelta);
+      rt.duplicateTolerance = numOr(rtObj, "duplicateTolerance", rt.duplicateTolerance);
+      rt.surfaceSpikeGradePct = numOr(rtObj, "surfaceSpikeGradePct", rt.surfaceSpikeGradePct);
+      rt.surfaceSpikeNeighborRatio = numOr(rtObj, "surfaceSpikeNeighborRatio", rt.surfaceSpikeNeighborRatio);
+      if (rtObj.contains("codeOverrides") && rtObj["codeOverrides"].is_array()) {
+        for (const auto& ovo : rtObj["codeOverrides"]) {
+          if (!ovo.is_object()) continue;
+          GoSurvey::Survey::f2f::FieldReviewCodeOverride ov;
+          ov.code = strOr(ovo, "code", "");
+          if (ov.code.empty()) continue;
+          ov.rodHeightJump = numOr(ovo, "rodHeightJump", -1.0);
+          ov.zigZagTurnDeg = numOr(ovo, "zigZagTurnDeg", -1.0);
+          rt.codeOverrides.push_back(std::move(ov));
+        }
+      }
+    }
+    if (f2fObj.contains("dismissedReviewKeys") && f2fObj["dismissedReviewKeys"].is_array()) {
+      for (const auto& v : f2fObj["dismissedReviewKeys"]) {
+        if (v.is_string() && !v.get<std::string>().empty())
+          st.drawing.fieldToFinish.dismissedReviewKeys.push_back(v.get<std::string>());
+      }
+    }
   }
   st.drawing.modelUnitsPerPlottedInch = doc.value("modelUnitsPerPlottedInch", 50.f);
   st.drawing.drawingInsUnits = doc.value("drawingInsUnits", 2);

@@ -23,6 +23,7 @@
 #include "GoSurvey/Survey/AlignmentSampleLines.hpp"
 #include "GoSurvey/Survey/AlignmentStyleData.hpp"
 #include "GoSurvey/Survey/AlignmentViewFrames.hpp"
+#include "GoSurvey/Survey/FieldReview.hpp"
 #include "GoSurvey/Survey/FieldToFinish.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include "ProjectPointRules.hpp"  // projpts::Rules (REQ-377)
@@ -175,6 +176,9 @@ struct DrawingContent : CadDrawingEntityStore {
     GoSurvey::Survey::f2f::FieldCodeLibrary library = GoSurvey::Survey::f2f::DefaultFieldCodeLibrary();
     std::vector<std::string> detachedKeys;
     std::map<int, std::string> autoExpandedDescriptions;
+    bool customReviewThresholds = false;
+    GoSurvey::Survey::f2f::FieldReviewThresholds reviewThresholds;
+    std::vector<std::string> dismissedReviewKeys;
   };
   FieldToFinishDrawingState fieldToFinish;
 
