@@ -18,6 +18,7 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -88,11 +89,14 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   table->setColumnCount(ColCount);
   table->setHorizontalHeaderLabels({"Code", "Kind", "Layer", "Color", "Linetype", "Full description",
                                     "Breakline", "3D", "Point style", "Block symbol", "Block scale"});
+  table->verticalHeader()->hide();
+  table->verticalHeader()->setDefaultSectionSize(28);
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
   table->setSelectionMode(QAbstractItemView::SingleSelection);
   table->setAlternatingRowColors(true);
   table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-  table->horizontalHeader()->setStretchLastSection(true);
+  table->horizontalHeader()->setSectionResizeMode(ColFullDesc, QHeaderView::Stretch);
+  table->horizontalHeader()->setStretchLastSection(false);
   root->addWidget(table, 1);
 
   auto addEntryRow = [&](const f2f::FieldCodeEntry& e) {
@@ -136,6 +140,11 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     nameEdit->setText(Utf8(lib.name));
     for (const f2f::FieldCodeEntry& e : lib.entries) addEntryRow(e);
     table->resizeColumnsToContents();
+    table->setColumnWidth(ColCode, std::max(table->columnWidth(ColCode), 74));
+    table->setColumnWidth(ColKind, std::max(table->columnWidth(ColKind), 88));
+    table->setColumnWidth(ColBreakline, 74);
+    table->setColumnWidth(Col3D, 50);
+    table->setColumnWidth(ColBlockScale, 84);
   };
 
   auto readRowFromUi = [&](int row, bool allowBlankCode) -> std::optional<f2f::FieldCodeEntry> {
