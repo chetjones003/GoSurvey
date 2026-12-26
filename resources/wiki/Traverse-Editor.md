@@ -6,6 +6,8 @@ Open **LSA Editor** from the Survey ribbon or type `LSAEDITOR` or `LSA EDITOR`. 
 
 Use **Import** or drop field files onto the editor. Raw imports append to the working session. Opening a saved session replaces it after you have a chance to save your edits.
 
+Import a STAR*NET network into an empty session. The editor reports an error if an import would combine network observations with an existing session.
+
 | Extension | Format |
 |---|---|
 | `.fbk` | Autodesk Field Book |
@@ -36,7 +38,7 @@ Use the **Commands** tab to enter or edit GoSurvey traverse commands. **Go to** 
 
 Type the start of a command to see completions, or use **Suggest** or **Ctrl+Space** at the cursor. Use the arrow keys to choose and **Enter** or **Tab** to insert. The hint under the editor names the field at the cursor and lists valid options where applicable. If a mistyped command has a clear match, the error banner offers a **Use** button to replace just that command word.
 
-Hover over a command to see its syntax. Hover over a field or option to see what it controls, the field station name behind its ID, or the angle in degrees, minutes, and seconds.
+Hover over a command to see its syntax. Hover over a field or option to see what it controls, the field station name behind its ID, or the angle in degrees, minutes, and seconds. A dash in a raw shot's zenith field means the reading was absent.
 
 Put one directive on each line and separate its values with spaces. Start comments with `//`.
 Header directives set up the job. Per-leg directives refer to the station occupied (**AT**) and

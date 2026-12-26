@@ -14,10 +14,12 @@
 /// the reduced per-leg values live in \ref TraverseLeg.
 struct TraverseMeasSet {
     int setNo = 0;            ///< 1-based set number within the leg.
+    int sourceFileIndex = -1; ///< Index in TraverseData::rawSourceFiles, or -1 when unknown.
     double f1HzDec = 0.0;     ///< Face-1 horizontal circle reading.
     double f1VaDec = 90.0;    ///< Face-1 zenith angle.
     double f1Sd = 0.0;        ///< Face-1 slope distance.
     bool hasF1 = false;
+    bool f1HasZenith = true;
     bool f1Enabled = true;    ///< False when disabled (e.g. Leica "!Disabled by user" or turned off in UI).
     bool f1UseZ = true;       ///< False to ignore vertical/zenith in 3D LSA (keep horizontal active, like STAR*NET &&*).
     int f1SourceLine = 0;     ///< 1-based line number in the imported raw file, 0 if none.
@@ -29,6 +31,7 @@ struct TraverseMeasSet {
     double f2VaDec = 90.0;    ///< Face-2 zenith angle.
     double f2Sd = 0.0;        ///< Face-2 slope distance.
     bool hasF2 = false;
+    bool f2HasZenith = true;
     bool f2Enabled = true;    ///< False when disabled (excluded from reduction, preserved in audit trail).
     bool f2UseZ = true;       ///< False to ignore vertical/zenith in 3D LSA (keep horizontal active, like STAR*NET &&*).
     int f2SourceLine = 0;     ///< 1-based line number in the imported raw file, 0 if none.

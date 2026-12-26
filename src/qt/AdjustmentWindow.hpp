@@ -125,7 +125,7 @@ private:
   void SyncDimensionChips();
   void ForgetView();
   void RefreshRawSourceView();
-  void JumpToRawSourceLine(int line);
+  void JumpToRawSourceLine(int line, int fileIndex);
   void OnRawObservationEdited(int row, int col);
   void OnStationCellEdited(int row, int col);
   void AddRawObservation();

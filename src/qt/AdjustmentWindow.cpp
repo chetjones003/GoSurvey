@@ -307,7 +307,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   }
   m_Output->document()->setDocumentMargin(10);
   m_ReportHighlighter = CreateAdjustmentReportHighlighter(m_Output->document());
-  m_Output->setMinimumWidth(420);
+  m_Output->setMinimumWidth(280);
   SetAdjustmentMessage(m_Output, "Import observations or enter GoSurvey traverse commands, then run adjustment.");
   reportLayout->addWidget(m_Output, 1);
   results->addTab(reportPage, "Report");
@@ -791,7 +791,7 @@ QWidget* AdjustmentWindow::BuildObservationsPage(QWidget* parent) {
   editMenu->addSeparator();
   m_ViewRawSourceAction = editMenu->addAction("Jump to raw source", this, [this] {
     if (const auto* key = m_RawObservations->item(m_RawObservations->currentRow(), 0))
-      JumpToRawSourceLine(std::max(1, key->data(Qt::UserRole + 4).toInt()));
+      JumpToRawSourceLine(key->data(Qt::UserRole + 4).toInt(), key->data(Qt::UserRole + 8).toInt());
   });
   m_RemoveRawObsAction = editMenu->addAction("Remove selected shots", this, [this] { RemoveSelectedRawObservation(); });
   m_RemoveRawObsAction->setObjectName("adjustmentRemoveRawObs");
@@ -856,7 +856,8 @@ QWidget* AdjustmentWindow::BuildObservationsPage(QWidget* parent) {
   connect(m_RawObservations, &QTableWidget::itemSelectionChanged, this, [this] { if (!m_SyncingRawTable) UpdateShotActions(); });
   connect(m_RawObservations, &QTableWidget::cellDoubleClicked, this, [this](int row, int col) {
     const auto* key = m_RawObservations->item(row, 0);
-    if (const int source = key && col == 13 ? key->data(Qt::UserRole + 4).toInt() : 0; source > 0) JumpToRawSourceLine(source);
+    if (const int source = key && col == 13 ? key->data(Qt::UserRole + 4).toInt() : 0; source > 0)
+      JumpToRawSourceLine(source, key->data(Qt::UserRole + 8).toInt());
   });
   connect(m_RawObservations, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
     if (m_SyncingRawTable || row < 0) return;
@@ -1265,6 +1266,12 @@ bool IsRawTraverseFile(const QString& path) {
   const QString suffix = QFileInfo(path).suffix().toLower();
   return suffix == "fbk" || suffix == "dat" || suffix == "rw5" || suffix == "jxl" || suffix == "xml";
 }
+
+bool HasImportedNetwork(const TraverseData& data) {
+  return !data.networkStations.empty() || !data.networkAngles.empty() || !data.networkDists.empty() ||
+         !data.networkAzimuths.empty() || !data.networkElevDiffs.empty() || !data.networkZeniths.empty() ||
+         !data.networkDirections.empty();
+}
 }  // namespace
 
 /// Raw files add to the traverse; a saved one replaces it.
@@ -1377,6 +1384,12 @@ int AdjustmentWindow::ImportFiles(const QStringList& paths, QStringList& failure
     else if (suffix == "rw5") { ok = ImportTraverseMeasurements("rw5", utf8.constData(), imported, reason); format = "RW5"; }
     else if (suffix == "jxl" || suffix == "xml") { ok = ImportTraverseMeasurements("jxl", utf8.constData(), imported, reason); format = "JobXML"; }
     else reason = "Unsupported raw traverse file type.";
+
+    if (ok && (HasImportedNetwork(m_Data) ||
+               (HasImportedNetwork(imported) && (!m_Data.legs.empty() || !m_Data.sideShots.empty() || !m_Data.gpsVectors.empty())))) {
+      ok = false;
+      reason = "Import network observations into an empty session. The current observations have been kept.";
+    }
 
     if (!ok) {
       const QString message = QString("%1 — %2").arg(path, QString::fromUtf8(reason.c_str()));
@@ -1519,8 +1532,8 @@ void AdjustmentWindow::RefreshStationsTable() {
           dzSum += csd * std::cos(vr) + ((leg0.hasInstrumentHeight && hht) ? (leg0.instrumentHeight - ht) : 0.0);
           ++cnt;
         };
-        acc(ms.hasF1, ms.f1Enabled, ms.f1Sd, ms.f1VaDec, ms.hasF1PrismConstant, ms.f1PrismConstant, ms.hasF1TargetHeight, ms.f1TargetHeight);
-        acc(ms.hasF2, ms.f2Enabled, ms.f2Sd, 360.0 - ms.f2VaDec, ms.hasF2PrismConstant, ms.f2PrismConstant, ms.hasF2TargetHeight, ms.f2TargetHeight);
+        acc(ms.hasF1 && ms.f1HasZenith, ms.f1Enabled, ms.f1Sd, ms.f1VaDec, ms.hasF1PrismConstant, ms.f1PrismConstant, ms.hasF1TargetHeight, ms.f1TargetHeight);
+        acc(ms.hasF2 && ms.f2HasZenith, ms.f2Enabled, ms.f2Sd, 360.0 - ms.f2VaDec, ms.hasF2PrismConstant, ms.f2PrismConstant, ms.hasF2TargetHeight, ms.f2TargetHeight);
       }
       if (cnt > 0) {
         listed.insert(leg0.backsightStationId);
@@ -1721,14 +1734,17 @@ void AdjustmentWindow::OnRawObservationEdited(int row, int col) {
         dest = &setsPtr->back();
       }
       TraverseMeasSet& src = (*setsPtr)[setIdx];
+      if (src.sourceFileIndex >= 0) dest->sourceFileIndex = src.sourceFileIndex;
       if (isF2) {
         dest->hasF2 = true; dest->f2Enabled = src.f2Enabled; dest->f2UseZ = src.f2UseZ; dest->f2SourceLine = src.f2SourceLine;
+        dest->f2HasZenith = src.f2HasZenith;
         dest->f2HzDec = src.f2HzDec; dest->f2VaDec = src.f2VaDec; dest->f2Sd = src.f2Sd;
         dest->hasF2TargetHeight = src.hasF2TargetHeight; dest->f2TargetHeight = src.f2TargetHeight;
         dest->hasF2PrismConstant = src.hasF2PrismConstant; dest->f2PrismConstant = src.f2PrismConstant;
         src.hasF2 = false;
       } else {
         dest->hasF1 = true; dest->f1Enabled = src.f1Enabled; dest->f1UseZ = src.f1UseZ; dest->f1SourceLine = src.f1SourceLine;
+        dest->f1HasZenith = src.f1HasZenith;
         dest->f1HzDec = src.f1HzDec; dest->f1VaDec = src.f1VaDec; dest->f1Sd = src.f1Sd;
         dest->hasF1TargetHeight = src.hasF1TargetHeight; dest->f1TargetHeight = src.f1TargetHeight;
         dest->hasF1PrismConstant = src.hasF1PrismConstant; dest->f1PrismConstant = src.f1PrismConstant;
@@ -1745,6 +1761,7 @@ void AdjustmentWindow::OnRawObservationEdited(int row, int col) {
       if (targetF2) {
         if (ms.hasF2) { reject(QString("Set %1 already has an F2 observation.").arg(ms.setNo)); return; }
         ms.hasF2 = true; ms.f2Enabled = ms.f1Enabled; ms.f2UseZ = ms.f1UseZ; ms.f2SourceLine = ms.f1SourceLine;
+        ms.f2HasZenith = ms.f1HasZenith;
         ms.f2HzDec = ms.f1HzDec; ms.f2VaDec = ms.f1VaDec; ms.f2Sd = ms.f1Sd;
         ms.hasF2TargetHeight = ms.hasF1TargetHeight; ms.f2TargetHeight = ms.f1TargetHeight;
         ms.hasF2PrismConstant = ms.hasF1PrismConstant; ms.f2PrismConstant = ms.f1PrismConstant;
@@ -1752,6 +1769,7 @@ void AdjustmentWindow::OnRawObservationEdited(int row, int col) {
       } else {
         if (ms.hasF1) { reject(QString("Set %1 already has an F1 observation.").arg(ms.setNo)); return; }
         ms.hasF1 = true; ms.f1Enabled = ms.f2Enabled; ms.f1UseZ = ms.f2UseZ; ms.f1SourceLine = ms.f2SourceLine;
+        ms.f1HasZenith = ms.f2HasZenith;
         ms.f1HzDec = ms.f2HzDec; ms.f1VaDec = ms.f2VaDec; ms.f1Sd = ms.f2Sd;
         ms.hasF1TargetHeight = ms.hasF2TargetHeight; ms.f1TargetHeight = ms.f2TargetHeight;
         ms.hasF1PrismConstant = ms.hasF2PrismConstant; ms.f1PrismConstant = ms.f2PrismConstant;
@@ -1767,13 +1785,14 @@ void AdjustmentWindow::OnRawObservationEdited(int row, int col) {
     }
     case 7: {  // Slope distance
       double sd = 0.0;
-      if (!parseFiniteDouble(&sd) || sd < 0.0) { reject("Slope distance must be a non-negative number."); return; }
+      if (!text.isEmpty() && (!parseFiniteDouble(&sd) || sd < 0.0)) { reject("Slope distance must be a non-negative number."); return; }
       (isF2 ? ms.f2Sd : ms.f1Sd) = sd;
       break;
     }
     case 8: {  // Zenith angle
       double va = 0.0;
-      if (!parseAngle(&va)) { reject("Invalid zenith angle."); return; }
+      if (!text.isEmpty() && !parseAngle(&va)) { reject("Invalid zenith angle."); return; }
+      (isF2 ? ms.f2HasZenith : ms.f1HasZenith) = !text.isEmpty();
       (isF2 ? ms.f2VaDec : ms.f1VaDec) = va;
       break;
     }

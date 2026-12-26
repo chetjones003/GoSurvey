@@ -17,10 +17,12 @@ constexpr int kVersion = 1;
 json SetToJson(const TraverseMeasSet& s) {
   json j;
   j["setNo"] = s.setNo;
+  if (s.sourceFileIndex >= 0) j["sourceFileIndex"] = s.sourceFileIndex;
   j["f1HzDec"] = s.f1HzDec;
   j["f1VaDec"] = s.f1VaDec;
   j["f1Sd"] = s.f1Sd;
   j["hasF1"] = s.hasF1;
+  if (!s.f1HasZenith) j["f1HasZenith"] = false;
   if (!s.f1Enabled) j["f1Enabled"] = false;
   if (!s.f1UseZ) j["f1UseZ"] = false;
   if (s.f1SourceLine > 0) j["f1SourceLine"] = s.f1SourceLine;
@@ -30,6 +32,7 @@ json SetToJson(const TraverseMeasSet& s) {
   j["f2VaDec"] = s.f2VaDec;
   j["f2Sd"] = s.f2Sd;
   j["hasF2"] = s.hasF2;
+  if (!s.f2HasZenith) j["f2HasZenith"] = false;
   if (!s.f2Enabled) j["f2Enabled"] = false;
   if (!s.f2UseZ) j["f2UseZ"] = false;
   if (s.f2SourceLine > 0) j["f2SourceLine"] = s.f2SourceLine;
@@ -41,10 +44,12 @@ json SetToJson(const TraverseMeasSet& s) {
 TraverseMeasSet SetFromJson(const json& j) {
   TraverseMeasSet s;
   s.setNo = j.value("setNo", 0);
+  s.sourceFileIndex = j.value("sourceFileIndex", -1);
   s.f1HzDec = j.value("f1HzDec", 0.0);
   s.f1VaDec = j.value("f1VaDec", 90.0);
   s.f1Sd = j.value("f1Sd", 0.0);
   s.hasF1 = j.value("hasF1", false);
+  s.f1HasZenith = j.value("f1HasZenith", true);
   s.f1Enabled = j.value("f1Enabled", true);
   s.f1UseZ = j.value("f1UseZ", true);
   s.f1SourceLine = j.value("f1SourceLine", 0);
@@ -56,6 +61,7 @@ TraverseMeasSet SetFromJson(const json& j) {
   s.f2VaDec = j.value("f2VaDec", 90.0);
   s.f2Sd = j.value("f2Sd", 0.0);
   s.hasF2 = j.value("hasF2", false);
+  s.f2HasZenith = j.value("f2HasZenith", true);
   s.f2Enabled = j.value("f2Enabled", true);
   s.f2UseZ = j.value("f2UseZ", true);
   s.f2SourceLine = j.value("f2SourceLine", 0);

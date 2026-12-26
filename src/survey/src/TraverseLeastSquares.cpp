@@ -1008,8 +1008,8 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
                     dzSum += corrSd * std::cos(vaRad) + ((leg0.hasInstrumentHeight && hasHt) ? (leg0.instrumentHeight - ht) : 0.0);
                     ++cnt;
                 };
-                accum(ms.hasF1, ms.f1Enabled, ms.f1Sd, ms.f1VaDec, ms.hasF1PrismConstant, ms.f1PrismConstant, ms.hasF1TargetHeight, ms.f1TargetHeight);
-                accum(ms.hasF2, ms.f2Enabled, ms.f2Sd, 360.0 - ms.f2VaDec, ms.hasF2PrismConstant, ms.f2PrismConstant, ms.hasF2TargetHeight, ms.f2TargetHeight);
+                accum(ms.hasF1 && ms.f1HasZenith, ms.f1Enabled, ms.f1Sd, ms.f1VaDec, ms.hasF1PrismConstant, ms.f1PrismConstant, ms.hasF1TargetHeight, ms.f1TargetHeight);
+                accum(ms.hasF2 && ms.f2HasZenith, ms.f2Enabled, ms.f2Sd, 360.0 - ms.f2VaDec, ms.hasF2PrismConstant, ms.f2PrismConstant, ms.hasF2TargetHeight, ms.f2TargetHeight);
             }
             if (cnt > 0) {
                 bs0Id = leg0.backsightStationId;
@@ -1049,17 +1049,24 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
     };
     std::unordered_map<int, std::vector<SetupObs>> setupObsByAt;
 
+    const auto hasPerShotPrism = [](const std::vector<TraverseMeasSet>& sets) {
+        return std::any_of(sets.begin(), sets.end(), [](const TraverseMeasSet& set) {
+            return (set.hasF1 && set.f1Enabled && set.hasF1PrismConstant) ||
+                   (set.hasF2 && set.f2Enabled && set.hasF2PrismConstant);
+        });
+    };
     auto emitRawSets = [&](int atId, int targetId, const std::vector<TraverseMeasSet>& sets,
                            bool hasHi, double hi, double fallbackPc, bool hasFallbackPc) {
+        hasFallbackPc = hasFallbackPc && !hasPerShotPrism(sets);
         auto& list = setupObsByAt[atId];
         for (const TraverseMeasSet& ms : sets) {
-            auto pushFace = [&](bool has, bool en, bool useZ, double hzF1, double sd, double vaF1,
+            auto pushFace = [&](bool has, bool en, bool useZ, double hzF1, double sd, double vaF1, bool hasZenith,
                                 bool hasHt, double ht, bool hasPc, double pc) {
                 if (!has || !en) return;
                 SetupObs o;
                 o.targetId = targetId;
                 o.dirDeg = TraverseNormBearing(hzF1);
-                if (sd > 0.0) {
+                if (sd > 0.0 && hasZenith) {
                     const double corrSd = sd + (hasPc ? pc : (hasFallbackPc ? fallbackPc : 0.0));
                     const double vaRad = vaF1 * kDeg2Rad;
                     const double hdGeom = corrSd * std::sin(vaRad);
@@ -1075,9 +1082,9 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
                 }
                 list.push_back(o);
             };
-            pushFace(ms.hasF1, ms.f1Enabled, ms.f1UseZ, ms.f1HzDec, ms.f1Sd, ms.f1VaDec,
+            pushFace(ms.hasF1, ms.f1Enabled, ms.f1UseZ, ms.f1HzDec, ms.f1Sd, ms.f1VaDec, ms.f1HasZenith,
                      ms.hasF1TargetHeight, ms.f1TargetHeight, ms.hasF1PrismConstant, ms.f1PrismConstant);
-            pushFace(ms.hasF2, ms.f2Enabled, ms.f2UseZ, TraverseNormBearing(ms.f2HzDec + 180.0), ms.f2Sd, 360.0 - ms.f2VaDec,
+            pushFace(ms.hasF2, ms.f2Enabled, ms.f2UseZ, TraverseNormBearing(ms.f2HzDec + 180.0), ms.f2Sd, 360.0 - ms.f2VaDec, ms.f2HasZenith,
                      ms.hasF2TargetHeight, ms.f2TargetHeight, ms.hasF2PrismConstant, ms.f2PrismConstant);
         }
     };
@@ -1088,7 +1095,7 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
         const int bsId = (k == 0) ? bs0Id : ((k == 1) ? td.startStationId : td.legs[k - 2].stationId);
         if (bsId != 0 && addedStations.count(bsId) && !leg.backsightRawSets.empty()) {
             emitRawSets(atId, bsId, leg.backsightRawSets, leg.hasInstrumentHeight, leg.instrumentHeight,
-                        leg.prismConstant, leg.hasPrismConstant);
+                        0.0, false);
         }
         if (!leg.rawSets.empty()) {
             emitRawSets(atId, leg.stationId, leg.rawSets, leg.hasInstrumentHeight, leg.instrumentHeight,
@@ -1239,7 +1246,7 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
         else if (gv.computed || gv.hasCovariance || !gv.errorMsg.empty()) ++r.gpsVectorsSkipped;
     }
     const bool hasGps = !usableGps.empty();
-    const int dim = hasGps ? 3 : 2;  // E,N[,Up] per free station.
+    const int dim = hasGps || w.adjustmentIs3D ? 3 : 2;  // E,N[,Up] per free station.
     r.usedGpsVectors = hasGps;
 
     // Approximate coordinates, keyed by station id. Loop stations come from
@@ -1293,10 +1300,49 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
     const int u = dim * static_cast<int>(freeIds.size());
     r.unknowns = u;
     int vertObsCount = 0;
-    if (dim == 3)
-        for (int k = 0; k < m; ++k)
-            if (td.legs[k].hasVertAngle) ++vertObsCount;
+    std::vector<double> obsVert(m);
+    std::vector<bool> hasVert(m, false);
+    if (dim == 3) for (int k = 0; k < m; ++k) {
+        const TraverseLeg& leg = td.legs[k];
+        obsVert[k] = leg.computedDeltaZ;
+        hasVert[k] = leg.hasVertAngle;
+        const bool hasExcludedZenith = std::any_of(leg.rawSets.begin(), leg.rawSets.end(), [](const TraverseMeasSet& s) {
+            return (s.hasF1 && s.f1Enabled && (!s.f1UseZ || !s.f1HasZenith)) ||
+                   (s.hasF2 && s.f2Enabled && (!s.f2UseZ || !s.f2HasZenith));
+        });
+        if (hasExcludedZenith && leg.hasVertAngle) {
+            double sum = 0.0;
+            int count = 0;
+            const auto add = [&](bool use, double sd, double zenith, bool hasHt, double ht, bool hasPc, double pc) {
+                if (!use) return;
+                const double angle = zenith * kDeg2Rad;
+                const double corrected = sd + (hasPc ? pc : 0.0);
+                const double sine = std::sin(angle);
+                if (sd <= 0.0 && std::abs(sine) < 1e-10) return;
+                const double hd = sd > 0.0 ? corrected * sine : leg.computedGroundHorizDist;
+                double dz = sd > 0.0 ? corrected * std::cos(angle) : hd * std::cos(angle) / sine;
+                if (hasHt && (leg.hasInstrumentHeight || leg.instrumentHeight != 0.0)) dz += leg.instrumentHeight - ht;
+                if (td.applyCurvRefCorr)
+                    dz += (1.0 - td.refractionCoeff) * hd * hd * td.metersPerUnit / (2.0 * kTraverseEarthRadiusM);
+                sum += dz;
+                ++count;
+            };
+            for (const auto& s : leg.rawSets) {
+                add(s.hasF1 && s.f1Enabled && s.f1UseZ && s.f1HasZenith, s.f1Sd, s.f1VaDec,
+                    s.hasF1TargetHeight, s.f1TargetHeight, s.hasF1PrismConstant, s.f1PrismConstant);
+                add(s.hasF2 && s.f2Enabled && s.f2UseZ && s.f2HasZenith, s.f2Sd, 360.0 - s.f2VaDec,
+                    s.hasF2TargetHeight, s.f2TargetHeight, s.hasF2PrismConstant, s.f2PrismConstant);
+            }
+            hasVert[k] = count > 0;
+            if (hasVert[k]) obsVert[k] = sum / count;
+        }
+        if (hasVert[k]) ++vertObsCount;
+    }
     const int nObsConventional = 2 * m + vertObsCount;  // dist + angle per leg, + vert where measured.
+    if (dim == 3 && !hasGps && vertObsCount < m - 1) {
+        r.message = "Not enough vertical readings to connect every station to a known elevation.";
+        return r;
+    }
 
     // GPS vector weight blocks (3x3, 1/ft²) and observed ENU delta (ft), fixed
     // before iteration: a direct rotation of the raw ECEF baseline (REQ-417).
@@ -1346,14 +1392,11 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
     }
 
     // Observations fixed before iteration (derived once from raw measurements).
-    std::vector<double> obsDist(m), obsAng(m), obsVert(m);
-    std::vector<bool> hasVert(m, false);
+    std::vector<double> obsDist(m), obsAng(m);
     for (int k = 0; k < m; ++k) {
         if (IsCancelled(cancelRequested)) return CancelledResult();
         obsDist[k] = td.legs[k].computedHorizDist;
         obsAng[k]  = td.legs[k].computedHorizAngleDeg * kDeg2Rad;
-        obsVert[k] = td.legs[k].computedDeltaZ;
-        hasVert[k] = td.legs[k].hasVertAngle;
     }
     const double startBrgRad = td.startBearingDeg * kDeg2Rad;
 

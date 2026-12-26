@@ -65,7 +65,7 @@ void AppendRawSetLines(std::ostream& out, const char* f1Kw, const char* f2Kw, in
         const int setNo = ms.setNo > 0 ? ms.setNo : static_cast<int>(s) + 1;
         if (ms.hasF1) {
             out << f1Kw << " " << at << " " << to << " " << setNo << " "
-                << Fmt(ms.f1HzDec) << " " << Fmt(ms.f1Sd) << " " << Fmt(ms.f1VaDec);
+                << Fmt(ms.f1HzDec) << " " << Fmt(ms.f1Sd) << " " << (ms.f1HasZenith ? Fmt(ms.f1VaDec) : "-");
             if (ms.hasF1TargetHeight) out << " HT " << Fmt(ms.f1TargetHeight, 4);
             if (ms.hasF1PrismConstant) out << " PC " << Fmt(ms.f1PrismConstant, 4);
             if (!ms.f1UseZ) out << " NOZ";
@@ -75,7 +75,7 @@ void AppendRawSetLines(std::ostream& out, const char* f1Kw, const char* f2Kw, in
         }
         if (ms.hasF2) {
             out << f2Kw << " " << at << " " << to << " " << setNo << " "
-                << Fmt(ms.f2HzDec) << " " << Fmt(ms.f2Sd) << " " << Fmt(ms.f2VaDec);
+                << Fmt(ms.f2HzDec) << " " << Fmt(ms.f2Sd) << " " << (ms.f2HasZenith ? Fmt(ms.f2VaDec) : "-");
             if (ms.hasF2TargetHeight) out << " HT " << Fmt(ms.f2TargetHeight, 4);
             if (ms.hasF2PrismConstant) out << " PC " << Fmt(ms.f2PrismConstant, 4);
             if (!ms.f2UseZ) out << " NOZ";
@@ -915,8 +915,9 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                     return fail(directive + ": enter a horizontal circle angle");
                 if (toks.size() < 6 || !ParseDoubleTok(toks[5], &sd) || !std::isfinite(sd) || sd < 0.0)
                     return fail(directive + ": enter a slope distance of zero or greater");
-                if (toks.size() < 7 || !TraverseParseAngle(toks[6], &va) || !std::isfinite(va))
+                if (toks.size() < 7 || (toks[6] != "-" && (!TraverseParseAngle(toks[6], &va) || !std::isfinite(va))))
                     return fail(directive + ": enter a zenith angle");
+                const bool hasZenith = toks[6] != "-";
                 double ht = 0.0, pc = 0.0;
                 bool hasHt = false, hasPc = false, enabled = true, useZ = true;
                 for (size_t k = 7; k < toks.size(); ) {
@@ -958,6 +959,7 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 if (isF1) {
                     if (setPtr->hasF1) return fail("duplicate " + directive + " observation for set " + std::to_string(setNo));
                     setPtr->hasF1 = true;
+                    setPtr->f1HasZenith = hasZenith;
                     setPtr->f1Enabled = enabled;
                     setPtr->f1UseZ = useZ;
                     setPtr->f1HzDec = TraverseNormBearing(hz);
@@ -970,6 +972,7 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 } else {
                     if (setPtr->hasF2) return fail("duplicate " + directive + " observation for set " + std::to_string(setNo));
                     setPtr->hasF2 = true;
+                    setPtr->f2HasZenith = hasZenith;
                     setPtr->f2Enabled = enabled;
                     setPtr->f2UseZ = useZ;
                     setPtr->f2HzDec = TraverseNormBearing(hz);

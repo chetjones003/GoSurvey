@@ -16,6 +16,25 @@
 #include <fstream>
 #include <string>
 
+TEST_CASE("Raw shot provenance survives appending another source", "[traverse][issue1937]") {
+    TraverseData first;
+    first.startStationId = 1;
+    first.legs.emplace_back().stationId = 2;
+    TraverseMeasSet shot;
+    shot.hasF1 = true;
+    shot.f1SourceLine = 1;
+    first.legs.front().rawSets.push_back(shot);
+    TraverseData second = first;
+    first.rawSourceFiles.push_back({"first.rw5", "RW5", "first shot\n"});
+    second.rawSourceFiles.push_back({"second.rw5", "RW5", "second shot\n"});
+    TraverseAppendImported(first, std::move(second));
+    REQUIRE(first.rawSourceFiles.size() == 2);
+    REQUIRE(first.legs.size() == 2);
+    CHECK(first.legs[0].rawSets.front().sourceFileIndex == 0);
+    CHECK(first.legs[1].rawSets.front().sourceFileIndex == 1);
+    CHECK(first.legs[1].rawSets.front().f1SourceLine == 1);
+}
+
 TEST_CASE("FbkImport retains unmatched F1/F2 observations and per-observation rod height changes without shifting",
           "[fbk][issue1937]") {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gosurvey-issue1937";

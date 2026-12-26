@@ -17,6 +17,7 @@ struct Shot {
     bool enabled = true;
     double hz = 0.0;  ///< Face-1 frame, degrees.
     double va = 90.0; ///< Face-1 zenith, degrees.
+    bool hasVa = true;
     double dist = 0.0;
     bool hasHt = false;
     double ht = 0.0;
@@ -29,11 +30,11 @@ std::vector<Shot> ShotsOf(const std::vector<TraverseMeasSet>& round) {
     for (std::size_t i = 0; i < round.size(); ++i) {
         const TraverseMeasSet& s = round[i];
         if (s.hasF1)
-            shots.push_back({i, false, s.f1Enabled, s.f1HzDec, s.f1VaDec,
+            shots.push_back({i, false, s.f1Enabled, s.f1HzDec, s.f1VaDec, s.f1HasZenith,
                              s.f1Sd > 0.0 ? s.f1Sd + (s.hasF1PrismConstant ? s.f1PrismConstant : 0.0) : 0.0,
                              s.hasF1TargetHeight, s.f1TargetHeight, s.hasF1PrismConstant, s.f1PrismConstant});
         if (s.hasF2)
-            shots.push_back({i, true, s.f2Enabled, TraverseNormBearing(s.f2HzDec + 180.0), 360.0 - s.f2VaDec,
+            shots.push_back({i, true, s.f2Enabled, TraverseNormBearing(s.f2HzDec + 180.0), 360.0 - s.f2VaDec, s.f2HasZenith,
                              s.f2Sd > 0.0 ? s.f2Sd + (s.hasF2PrismConstant ? s.f2PrismConstant : 0.0) : 0.0,
                              s.hasF2TargetHeight, s.f2TargetHeight, s.hasF2PrismConstant, s.f2PrismConstant});
     }
@@ -64,7 +65,7 @@ Line LineOf(const std::vector<TraverseMeasSet>& round, bool hasHi, double hi) {
     int n = 0;
     bool heights = hasHi;
     for (const Shot& s : ShotsOf(round)) {
-        if (!s.enabled || s.dist <= 0.0) continue;
+        if (!s.enabled || s.dist <= 0.0 || !s.hasVa) continue;
         ++n;
         line.distance += s.dist * std::sin(s.va * kDegToRad);
         line.height += s.dist * std::cos(s.va * kDegToRad) + hi - s.ht;
@@ -138,24 +139,24 @@ std::vector<TraverseShotOffset> TraverseRoundOffsets(const std::vector<TraverseM
     const std::vector<Shot> shots = ShotsOf(round);
     std::vector<double> hz;
     double vaSum = 0.0, distSum = 0.0;
-    int distCount = 0;
+    int distCount = 0, vaCount = 0;
     for (const Shot& s : shots) {
         if (!s.enabled) continue;
         hz.push_back(s.hz);
-        vaSum += s.va;
+        if (s.hasVa) { vaSum += s.va; ++vaCount; }
         if (s.dist > 0.0) { distSum += s.dist; ++distCount; }
     }
     std::vector<TraverseShotOffset> offsets;
     if (hz.size() < 2) return offsets;
     const bool sameRod = FirstChange(shots, &Shot::hasHt, &Shot::ht) == nullptr;
     const double hzMean = TraverseMeanCircleDeg(hz);
-    const double vaMean = vaSum / static_cast<double>(hz.size());
+    const double vaMean = vaCount > 0 ? vaSum / vaCount : 0.0;
     for (const Shot& s : shots) {
         TraverseShotOffset o;
         o.setIndex = s.setIndex;
         o.isF2 = s.isF2;
         o.hzSec = std::remainder(s.hz - hzMean, 360.0) * 3600.0;
-        o.hasVa = sameRod;
+        o.hasVa = sameRod && s.hasVa && vaCount >= 2;
         if (o.hasVa) o.vaSec = (s.va - vaMean) * 3600.0;
         o.hasDist = s.dist > 0.0 && distCount >= 2;
         if (o.hasDist) o.dist = s.dist - distSum / distCount;

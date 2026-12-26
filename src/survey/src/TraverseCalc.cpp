@@ -220,7 +220,7 @@ void ReduceLegFromSets(TraverseLeg& leg) {
     for (const TraverseMeasSet& s : leg.rawSets) {
         if (s.hasF1 && s.f1Enabled) {
             f1Hz.push_back(s.f1HzDec);
-            f1Va.push_back(s.f1VaDec);
+            if (s.f1HasZenith) f1Va.push_back(s.f1VaDec);
             f1Sd.push_back(s.f1Sd);
             if (s.hasF1TargetHeight) targetHeights.push_back(s.f1TargetHeight);
             if (s.hasF1PrismConstant) {
@@ -230,7 +230,7 @@ void ReduceLegFromSets(TraverseLeg& leg) {
         }
         if (s.hasF2 && s.f2Enabled) {
             f2Hz.push_back(s.f2HzDec);
-            f2Va.push_back(s.f2VaDec);
+            if (s.f2HasZenith) f2Va.push_back(s.f2VaDec);
             f2Sd.push_back(s.f2Sd);
             if (s.hasF2TargetHeight) targetHeights.push_back(s.f2TargetHeight);
             if (s.hasF2PrismConstant) {
@@ -306,17 +306,17 @@ void ReduceLegFromSets(TraverseLeg& leg) {
     // --- Zenith: face-average (FBK vertical circle readings are zenith). ---
     const double avgF1Va = meanOf(f1Va);
     const double avgF2Va = meanOf(f2Va);
-    if (hasF1 && hasF2)
+    if (!f1Va.empty() && !f2Va.empty())
         leg.vertAngleDeg = TraverseAverageFaceZenith(avgF1Va, avgF2Va);
-    else if (hasF1)
+    else if (!f1Va.empty())
         leg.vertAngleDeg = avgF1Va;
-    else
+    else if (!f2Va.empty())
         leg.vertAngleDeg = 360.0 - avgF2Va;  // F2 only: onto the F1 frame, as for the circle above.
     leg.isZenithAngle = true;
-    leg.hasVertAngle  = true;
-    leg.vertAngleBuf  = TraverseFormatDist(leg.vertAngleDeg);
-    if (hasF1) { leg.face1VertDeg = avgF1Va; leg.face1VertBuf = TraverseFormatDist(avgF1Va); }
-    if (hasF2) { leg.face2VertDeg = avgF2Va; leg.face2VertBuf = TraverseFormatDist(avgF2Va); }
+    leg.hasVertAngle = !f1Va.empty() || !f2Va.empty();
+    leg.vertAngleBuf = leg.hasVertAngle ? TraverseFormatDist(leg.vertAngleDeg) : std::string();
+    if (!f1Va.empty()) { leg.face1VertDeg = avgF1Va; leg.face1VertBuf = TraverseFormatDist(avgF1Va); }
+    if (!f2Va.empty()) { leg.face2VertDeg = avgF2Va; leg.face2VertBuf = TraverseFormatDist(avgF2Va); }
 
     // --- Slope distance: mean across all faces' distances. ---
     std::vector<double> allSd = f1Sd;
@@ -408,7 +408,7 @@ TraverseLegDiagnostics ComputeLegDiagnostics(const TraverseLeg& leg) {
             if (s.f1Enabled) {
                 ++d.activeF1;
                 allHzF1Frame.push_back(s.f1HzDec);
-                allVaF1Frame.push_back(s.f1VaDec);
+                if (s.f1HasZenith) allVaF1Frame.push_back(s.f1VaDec);
                 noteMeta(s.hasF1TargetHeight, s.f1TargetHeight, s.hasF1PrismConstant, s.f1PrismConstant, s.f1Sd);
             } else {
                 ++d.disabledCount;
@@ -418,7 +418,7 @@ TraverseLegDiagnostics ComputeLegDiagnostics(const TraverseLeg& leg) {
             if (s.f2Enabled) {
                 ++d.activeF2;
                 allHzF1Frame.push_back(TraverseNormBearing(s.f2HzDec + 180.0));
-                allVaF1Frame.push_back(360.0 - s.f2VaDec);
+                if (s.f2HasZenith) allVaF1Frame.push_back(360.0 - s.f2VaDec);
                 noteMeta(s.hasF2TargetHeight, s.f2TargetHeight, s.hasF2PrismConstant, s.f2PrismConstant, s.f2Sd);
             } else {
                 ++d.disabledCount;
@@ -539,14 +539,33 @@ void TraverseAppendImported(TraverseData& into, TraverseData&& imported) {
         remap.emplace(oldId, newId);
         return newId;
     };
+    const auto offsetSource = [&](std::vector<TraverseMeasSet>& sets) {
+        for (auto& set : sets) {
+            if (set.sourceFileIndex < 0 && imported.rawSourceFiles.size() == 1 &&
+                (set.f1SourceLine > 0 || set.f2SourceLine > 0)) set.sourceFileIndex = 0;
+            if (set.sourceFileIndex >= 0) set.sourceFileIndex += static_cast<int>(into.rawSourceFiles.size());
+        }
+    };
+    // An older single-source session did not store the file index.
+    if (into.rawSourceFiles.size() == 1) {
+        const auto stamp = [](std::vector<TraverseMeasSet>& sets) {
+            for (auto& set : sets)
+                if (set.sourceFileIndex < 0 && (set.f1SourceLine > 0 || set.f2SourceLine > 0)) set.sourceFileIndex = 0;
+        };
+        for (auto& leg : into.legs) { stamp(leg.rawSets); stamp(leg.backsightRawSets); }
+        for (auto& shot : into.sideShots) stamp(shot.rawSets);
+    }
 
     for (TraverseLeg& leg : imported.legs) {
         leg.stationId = mapId(leg.stationId);
         if (leg.backsightStationId > 0) leg.backsightStationId = mapId(leg.backsightStationId);
+        offsetSource(leg.rawSets);
+        offsetSource(leg.backsightRawSets);
     }
     for (TraverseSideShot& shot : imported.sideShots) {
         shot.atStationId = mapId(shot.atStationId);
         shot.stationId = mapId(shot.stationId);
+        offsetSource(shot.rawSets);
     }
     for (TraverseGpsVector& vector : imported.gpsVectors) {
         vector.fromStationId = mapId(vector.fromStationId);

@@ -37,6 +37,7 @@ constexpr std::size_t kUndoLimit = 200;
 constexpr int kSetRole = Qt::UserRole + 2;
 constexpr int kFaceRole = Qt::UserRole + 3;
 constexpr int kLineRole = Qt::UserRole + 4;
+constexpr int kSourceFileRole = Qt::UserRole + 8;
 constexpr int kFromRole = Qt::UserRole + 5;
 constexpr int kToRole = Qt::UserRole + 6;
 constexpr int kOwnToRole = Qt::UserRole + 7;  // a tie shot's own station, where kToRole is the tie's common one
@@ -259,6 +260,8 @@ void AdjustmentWindow::RefreshRawObservations() {
     const ShotKey key{sight.role, sight.parent, setIndex, isF2};
     if (keep.count(key)) reselect.push_back(row);
     const int line = isF2 ? ms.f2SourceLine : ms.f1SourceLine;
+    const bool hasZenith = isF2 ? ms.f2HasZenith : ms.f1HasZenith;
+    const double slope = isF2 ? ms.f2Sd : ms.f1Sd;
     const bool hasHt = isF2 ? ms.hasF2TargetHeight : ms.hasF1TargetHeight;
     const double ht = isF2 ? ms.f2TargetHeight : ms.f1TargetHeight;
     const bool hasPc = isF2 ? ms.hasF2PrismConstant : ms.hasF1PrismConstant;
@@ -269,8 +272,8 @@ void AdjustmentWindow::RefreshRawObservations() {
         {}, {}, sight.roleText, sight.route, QString::number(ms.setNo > 0 ? ms.setNo : static_cast<int>(setIndex) + 1),
         isF2 ? "F2" : "F1",
         FormatAngleDisplay(isF2 ? ms.f2HzDec : ms.f1HzDec, useDms),
-        FormatTableNumber(isF2 ? ms.f2Sd : ms.f1Sd, 4),
-        FormatAngleDisplay(isF2 ? ms.f2VaDec : ms.f1VaDec, useDms),
+        slope > 0.0 ? FormatTableNumber(slope, 4) : QString(),
+        hasZenith ? FormatAngleDisplay(isF2 ? ms.f2VaDec : ms.f1VaDec, useDms) : QString(),
         sight.hasHi ? FormatTableNumber(sight.hi, 4) : QString(),
         hasHt ? FormatTableNumber(ht, 4) : QString(),
         hasPc ? FormatTableNumber(pc, 4) : QString(),
@@ -350,6 +353,7 @@ void AdjustmentWindow::RefreshRawObservations() {
     first->setData(kSetRole, static_cast<qulonglong>(setIndex));
     first->setData(kFaceRole, isF2);
     first->setData(kLineRole, line);
+    first->setData(kSourceFileRole, ms.sourceFileIndex);
     first->setData(kFromRole, sight.from);
     first->setData(kToRole, sight.to);
     first->setData(kOwnToRole, sight.ownTo);

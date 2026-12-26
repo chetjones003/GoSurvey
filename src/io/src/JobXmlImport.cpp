@@ -450,7 +450,8 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
         if (isF2) {
             targetSet->hasF2 = true;
             targetSet->f2HzDec = s.hz;
-            targetSet->f2VaDec = s.hasVa ? s.va : 90.0;
+            targetSet->f2HasZenith = s.hasVa;
+            targetSet->f2VaDec = s.va;
             targetSet->f2Sd = s.sd * kMetersToFeet;
             targetSet->hasF2TargetHeight = s.hasTargetHeight;
             targetSet->f2TargetHeight = s.hasTargetHeight ? s.targetHeight * kMetersToFeet : 0.0;
@@ -459,7 +460,8 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
         } else {
             targetSet->hasF1 = true;
             targetSet->f1HzDec = s.hz;
-            targetSet->f1VaDec = s.hasVa ? s.va : 90.0;
+            targetSet->f1HasZenith = s.hasVa;
+            targetSet->f1VaDec = s.va;
             targetSet->f1Sd = s.sd * kMetersToFeet;
             targetSet->hasF1TargetHeight = s.hasTargetHeight;
             targetSet->f1TargetHeight = s.hasTargetHeight ? s.targetHeight * kMetersToFeet : 0.0;

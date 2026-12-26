@@ -93,7 +93,7 @@ QString AdjustmentChromeStyle(bool dark) {
       background: @n2@; color: @n17@; border: 1px solid @n5@; border-radius: 5px; padding: 3px; outline: 0;
     }
     QListWidget#issue913ImportedFiles::item { padding: 4px 7px; border-radius: 4px; }
-    QListWidget#issue913ImportedFiles::item:selected { background: @selection@; color: #fff8f0; }
+    QListWidget#issue913ImportedFiles::item:selected { background: @selection@; color: @onTint@; }
     QPlainTextEdit#adjustmentOutput {
       background: @n2@; color: @n18@; border: 1px solid @n5@; border-radius: 6px; padding: 0;
       selection-background-color: @fill@; selection-color: @n20@;
@@ -101,7 +101,7 @@ QString AdjustmentChromeStyle(bool dark) {
     QTableWidget#adjustmentCoordinates, QTableWidget#adjustmentResiduals, QTableWidget#adjustmentRawObservations, QTableWidget#adjustmentLegReductions, QTableWidget#adjustmentStationsTable {
       background: @n2@; alternate-background-color: @n3@; color: @n18@;
       border: 1px solid @n5@; border-radius: 6px; gridline-color: transparent; outline: 0;
-      selection-background-color: @selection@; selection-color: #fff8f0;
+      selection-background-color: @selection@; selection-color: @onTint@;
     }
     QTableWidget#adjustmentCoordinates::item, QTableWidget#adjustmentResiduals::item, QTableWidget#adjustmentRawObservations::item, QTableWidget#adjustmentLegReductions::item, QTableWidget#adjustmentStationsTable::item {
       padding: 2px 6px; border-bottom: 1px solid @n4@;
@@ -179,7 +179,7 @@ QString AdjustmentChromeStyle(bool dark) {
       background: @n1@; color: @n18@; border: 1px solid @n4@; border-radius: 5px; padding: 3px; outline: 0;
     }
     QListWidget#issue913ImportedFiles::item { padding: 4px 7px; border-radius: 4px; }
-    QListWidget#issue913ImportedFiles::item:selected { background: @selection@; color: @n19@; }
+    QListWidget#issue913ImportedFiles::item:selected { background: @selection@; color: @onTint@; }
     QPlainTextEdit#adjustmentOutput {
       background: @n1@; color: @n19@; border: 1px solid @n4@; border-radius: 6px; padding: 0;
       selection-background-color: @fill@; selection-color: @n1@;
@@ -187,7 +187,7 @@ QString AdjustmentChromeStyle(bool dark) {
     QTableWidget#adjustmentCoordinates, QTableWidget#adjustmentResiduals, QTableWidget#adjustmentRawObservations, QTableWidget#adjustmentLegReductions, QTableWidget#adjustmentStationsTable {
       background: @n1@; alternate-background-color: @n2@; color: @n19@;
       border: 1px solid @n4@; border-radius: 6px; gridline-color: transparent; outline: 0;
-      selection-background-color: @selection@; selection-color: @n19@;
+      selection-background-color: @selection@; selection-color: @onTint@;
     }
     QTableWidget#adjustmentCoordinates::item, QTableWidget#adjustmentResiduals::item, QTableWidget#adjustmentRawObservations::item, QTableWidget#adjustmentLegReductions::item, QTableWidget#adjustmentStationsTable::item {
       padding: 2px 6px; border-bottom: 1px solid @n2@;
@@ -214,7 +214,7 @@ QString AdjustmentChromeStyle(bool dark) {
     QPushButton#issue915ApplySettings {
       background: @selection@; color: @onTint@; border: 1px solid @strong@; font-weight: 600; padding: 4px 12px;
     }
-    QPushButton#issue915ApplySettings:hover { background: @selectionHover@; color: #5d3002; }
+    QPushButton#issue915ApplySettings:hover { background: @selectionHover@; color: @onTint@; }
     QPushButton#issue915ApplySettings:disabled { background: @n2@; color: @n8@; border-color: @n3@; }
     QStatusBar { background: @n2@; border-top: 1px solid @n4@; min-height: 24px; padding: 0 8px; }
     QStatusBar::item { border: 0; }
@@ -281,7 +281,7 @@ QString AdjustmentToolbarStyle(bool dark) {
     QToolButton#adjustmentRunButton {
       background: @selection@; color: @onTint@; border: 1px solid @strong@; font-weight: 600; padding: 4px 12px;
     }
-    QToolButton#adjustmentRunButton:hover:!disabled { background: @selectionHover@; color: #5d3002; }
+    QToolButton#adjustmentRunButton:hover:!disabled { background: @selectionHover@; color: @onTint@; }
     QToolButton#adjustmentRunButton:pressed { background: @fill@; color: @n1@; }
     QToolButton#adjustmentRunButton:disabled { background: @n2@; color: @n8@; border-color: @n3@; }
   )"), dark);
@@ -440,6 +440,13 @@ FieldHelp HelpForField(const CursorField& field) {
     return {"Optional scale factor", {{"COMBINED", "Grid and elevation"}, {"GRID", "Grid only"}}};
   if (verb == "VANG" && pos == 4)
     return {"Optional angle type", {{"ZENITH", "Measured from straight up"}, {"ELEV", "Measured from horizontal"}}};
+  if (verb == "CTRL" && pos >= 4 && pos <= 7) {
+    const QVector<CommandCandidate> fixes{{"!", "Hold coordinate fixed"}, {"*", "Leave coordinate free"}};
+    if (pos == 4) return {"Optional elevation or easting fix", fixes};
+    if (pos == 5) return {"Easting fix with elevation, northing fix without", fixes};
+    if (pos == 6) return {"Northing fix with elevation", fixes};
+    return {"Elevation fix", fixes};
+  }
   if (verb == "STN" && pos == 3)
     return {"Optional shot type", {{"SIDE", "Side shot"}, {"CHECK", "Check shot"}}};
   if (verb == "STN" && before.value(3).compare("CHECK", Qt::CaseInsensitive) == 0) {
@@ -484,6 +491,10 @@ QString CommandTokenHover(const QString& token, const CursorField& field, const 
       QString detail;
       if (verb == "LOOP") syntax = token.toUpper() + " ON|OFF";
       if (verb == "SCALE") syntax = token.toUpper() + " ON|OFF [COMBINED|GRID]";
+      if (verb == "CTRL") {
+        syntax += " [<E fix> <N fix> or <Z> <E fix> <N fix> <Z fix>]";
+        detail = "Use ! to hold a coordinate fixed, * to leave it free, or a positive standard error to weight it.";
+      }
       if (verb == "STN") syntax += " [SIDE|CHECK]";
       if (verb == "F1" || verb == "F2" || verb == "BSF1" || verb == "BSF2") {
         syntax += " [HT height] [PC constant] [NOZ] [OFF]";
@@ -1156,6 +1167,7 @@ void CopySetSourceLinesHelper(std::vector<TraverseMeasSet>& dst, const std::vect
   for (TraverseMeasSet& d : dst) {
     for (const TraverseMeasSet& s : src) {
       if (s.setNo != d.setNo) continue;
+      d.sourceFileIndex = s.sourceFileIndex;
       if (d.hasF1 && s.hasF1 && d.f1SourceLine == 0) d.f1SourceLine = s.f1SourceLine;
       if (d.hasF2 && s.hasF2 && d.f2SourceLine == 0) d.f2SourceLine = s.f2SourceLine;
       break;
@@ -1323,15 +1335,21 @@ void AdjustmentWindow::RefreshRawSourceView() {
   if (m_ViewRawSourceAction) m_ViewRawSourceAction->setEnabled(!m_Data.rawSourceFiles.empty());
 }
 
-void AdjustmentWindow::JumpToRawSourceLine(int line) {
+void AdjustmentWindow::JumpToRawSourceLine(int line, int fileIndex) {
   if (!m_RawSourcePage || !m_RawSourceView || !m_WorkspaceTabs) return;
   if (m_Data.rawSourceFiles.empty()) {
     statusBar()->showMessage("No raw source file attached to this session.");
     return;
   }
+  if (fileIndex < 0 && m_Data.rawSourceFiles.size() == 1) fileIndex = 0;
+  if (line <= 0 || fileIndex < 0 || static_cast<std::size_t>(fileIndex) >= m_Data.rawSourceFiles.size()) {
+    statusBar()->showMessage("This shot has no exact raw source location. Browse its file in Raw source.");
+    m_WorkspaceTabs->setCurrentWidget(m_RawSourcePage);
+    return;
+  }
+  m_RawSourceSelector->setCurrentIndex(fileIndex);
   m_WorkspaceTabs->setCurrentWidget(m_RawSourcePage);
-  const int clamped = std::clamp(line, 1, std::max(1, m_RawSourceView->document()->blockCount()));
-  const QTextBlock block = m_RawSourceView->document()->findBlockByNumber(clamped - 1);
+  const QTextBlock block = m_RawSourceView->document()->findBlockByNumber(line - 1);
   if (!block.isValid()) return;
   QTextCursor cursor(block);
   cursor.select(QTextCursor::LineUnderCursor);
