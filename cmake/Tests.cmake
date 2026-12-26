@@ -22,6 +22,7 @@ add_executable(GoSurveyFastTests
   tests/Geometry/MeshGeomTests.cpp
   tests/Geometry/RevisionCloudTests.cpp
   tests/Survey/TransparentMathTests.cpp
+  tests/Survey/FieldToFinishTests.cpp
   tests/CommandLineTests.cpp
   tests/MtextToolbarTests.cpp
   tests/RichTextLayoutTests.cpp)
@@ -38,6 +39,7 @@ add_test(NAME unit.fast COMMAND GoSurveyFastTests)
 if(GOSURVEY_BUILD_APP)
   target_sources(GoSurveyFastTests PRIVATE
     tests/CoordinatePrecisionTests.cpp
+    tests/FieldToFinishWorkflowTests.cpp
     tests/DraftingPrecisionTests.cpp
     tests/SnapKindTests.cpp
     tests/TestSoundGuard.cpp

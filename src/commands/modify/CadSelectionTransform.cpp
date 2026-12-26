@@ -409,6 +409,20 @@ void TransformSelection(AppCommandState& st, const doc::SimilarityTransform& xf,
   if (!xf.valid())
     return;
   RefuseSelectionForTransform(st, op, xf, commandName, log);
+  if (!duplicate) {
+    size_t f2fLockedCount = 0;
+    st.selection.erase(std::remove_if(st.selection.begin(), st.selection.end(),
+                                      [&](const SelectedEntity& e) {
+                                        if (!CadEntityFieldToFinishLocked(st, e)) return false;
+                                        ++f2fLockedCount;
+                                        return true;
+                                      }),
+                       st.selection.end());
+    if (f2fLockedCount > 0) {
+      log.push_back(std::string(commandName) + " — " + std::to_string(f2fLockedCount) +
+                    " Field-to-Finish object(s) locked: edit the survey point codes or run F2FDETACH first.");
+    }
+  }
 
   doc::EntityTransformContext ctx;
   ctx.textUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;
@@ -439,6 +453,11 @@ void TransformSelection(AppCommandState& st, const doc::SimilarityTransform& xf,
       target = doc::DuplicateEntity(st.drawing, src);
       if (!target.valid())
         continue;
+      // A copied Field-to-Finish entity becomes ordinary drafted geometry, never a duplicate managed key.
+      if (auto* attrs = doc::EntityAttrsForKind(st.drawing, target.kind);
+          attrs && target.index >= 0 && static_cast<size_t>(target.index) < attrs->size()) {
+        (*attrs)[static_cast<size_t>(target.index)].fieldToFinishKey.clear();
+      }
     }
     bool ok = false;
     if (target.kind == EntityKind::Solid) {
@@ -481,11 +500,13 @@ void TransformSelection(AppCommandState& st, const doc::SimilarityTransform& xf,
   TransformSelectedPointClouds(st, xf, duplicate);
   TransformSelectedAlignmentsBy(st, xf, duplicate);
   if (!duplicate && !st.selectedSurveyPointIndices.empty()) {
-    if (xf.isPlanarZ())
+    if (xf.isPlanarZ()) {
       TransformSelectedSurveyPointsInPlace(st, xf);
-    else
+      RebuildFieldToFinish(st, nullptr);
+    } else {
       log.push_back(std::string(commandName) + " — " + std::to_string(st.selectedSurveyPointIndices.size()) +
                     " survey point(s) excluded: " + std::string(kPlanOnlyReason));
+    }
   }
   if (changed || !st.selection.empty() || !st.selectedSurveyPointIndices.empty())
     BumpCadGpuCache(st);

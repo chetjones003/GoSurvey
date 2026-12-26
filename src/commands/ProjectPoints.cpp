@@ -110,6 +110,7 @@ void Pull(AppCommandState& st, Tab& tab, const projpts::Db& db) {
   tab.pointsBaseWorld = std::move(base);
   tab.pointsRevision = db.revision;
   tab.pointsRulesApplied = st.drawing.pointVisibility;
+  RebuildFieldToFinish(st, nullptr);
   BumpCadGpuCache(st);
 }
 

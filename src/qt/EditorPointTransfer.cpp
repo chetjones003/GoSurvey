@@ -565,7 +565,18 @@ void EditorWindow::ShowPointTransfer(bool importing) {
   order->setCurrentIndex(importing ? m_State.surveyImportCsvLayoutIdx : m_State.surveyExportCsvLayoutIdx);
   auto* header = new QCheckBox(importing ? "Skip first row (header)" : "Write header row", &dialog); header->setObjectName("pointFileHeader");
   header->setChecked(importing ? m_State.surveyImportCsvSkipFirstRow : m_State.surveyExportCsvWriteHeader);
-  fields->addRow("Column order", order); fields->addRow(header); layout->addLayout(fields);
+  fields->addRow("Column order", order); fields->addRow(header);
+  auto* autoF2f = new QCheckBox("Auto-run Field-to-Finish after import", &dialog);
+  autoF2f->setObjectName("pointFileAutoF2f");
+  autoF2f->setChecked(m_State.drawing.fieldToFinish.autoRebuild);
+  autoF2f->setVisible(importing);
+  if (importing) {
+    fields->addRow(autoF2f);
+    connect(autoF2f, &QCheckBox::toggled, &dialog, [this](bool on) {
+      m_State.drawing.fieldToFinish.autoRebuild = on;
+    });
+  }
+  layout->addLayout(fields);
   const QFont mono = SurveyReportMonoFont();
   auto* summary = new QPlainTextEdit(&dialog); summary->setObjectName("pointFileValidation"); summary->setReadOnly(true); summary->setMaximumHeight(130);
   summary->setFont(mono); summary->document()->setDocumentMargin(8);

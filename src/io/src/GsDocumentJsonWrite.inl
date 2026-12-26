@@ -69,6 +69,42 @@ json BuildRoot(const AppCommandState& st) {
     }
     doc["pointGroups"] = std::move(groups);
   }
+  // Field-to-Finish (issue #1860): drawing-owned code library, auto-rebuild toggle, detached keys,
+  // and auto-expanded descriptions. Additive section; older readers ignore it.
+  {
+    const auto& f2fState = st.drawing.fieldToFinish;
+    json f2fObj = json::object();
+    f2fObj["autoRebuild"] = f2fState.autoRebuild;
+    json libObj = json::object();
+    libObj["name"] = f2fState.library.name;
+    json entriesArr = json::array();
+    for (const auto& e : f2fState.library.entries) {
+      if (e.code.empty()) continue;
+      json eo = json::object();
+      eo["code"] = e.code;
+      if (!e.fullDescription.empty()) eo["fullDescription"] = e.fullDescription;
+      if (!e.layer.empty()) eo["layer"] = e.layer;
+      if (!e.color.empty() && e.color != "ByLayer") eo["color"] = e.color;
+      if (!e.linetype.empty() && e.linetype != "ByLayer") eo["linetype"] = e.linetype;
+      eo["kind"] = (e.kind == GoSurvey::Survey::f2f::FeatureKind::Line) ? "line" : "point";
+      if (e.breakline) eo["breakline"] = true;
+      if (!e.connect3d) eo["connect3d"] = false;
+      if (!e.pointStyleName.empty()) eo["pointStyleName"] = e.pointStyleName;
+      if (!e.blockName.empty()) eo["blockName"] = e.blockName;
+      if (e.blockScale != 1.0) eo["blockScale"] = e.blockScale;
+      entriesArr.push_back(std::move(eo));
+    }
+    libObj["entries"] = std::move(entriesArr);
+    f2fObj["library"] = std::move(libObj);
+    if (!f2fState.detachedKeys.empty()) f2fObj["detachedKeys"] = f2fState.detachedKeys;
+    if (!f2fState.autoExpandedDescriptions.empty()) {
+      json expObj = json::object();
+      for (const auto& [ptId, desc] : f2fState.autoExpandedDescriptions)
+        expObj[std::to_string(ptId)] = desc;
+      f2fObj["autoExpandedDescriptions"] = std::move(expObj);
+    }
+    doc["fieldToFinish"] = std::move(f2fObj);
+  }
   doc["modelUnitsPerPlottedInch"] = st.drawing.modelUnitsPerPlottedInch;
   doc["drawingInsUnits"] = st.drawing.drawingInsUnits;
   const auto& source = st.drawing.sourceDrawing;

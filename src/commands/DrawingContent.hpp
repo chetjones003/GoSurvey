@@ -23,6 +23,7 @@
 #include "GoSurvey/Survey/AlignmentSampleLines.hpp"
 #include "GoSurvey/Survey/AlignmentStyleData.hpp"
 #include "GoSurvey/Survey/AlignmentViewFrames.hpp"
+#include "GoSurvey/Survey/FieldToFinish.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include "ProjectPointRules.hpp"  // projpts::Rules (REQ-377)
 #include <GoSurvey/Math/ucs.hpp>
@@ -167,6 +168,15 @@ struct DrawingContent : CadDrawingEntityStore {
   /// number. Undoable, so undoing a point creation also rewinds the number it used.
   CreatePointsOptions createPointsOpts;
   int createPointsNextId = 1;
+  /// Field-to-Finish (issue #1860): drawing-owned code library, auto-rebuild flag, detached provenance
+  /// keys, and auto-expanded descriptions. Undoable with DrawingContent and serialized per drawing.
+  struct FieldToFinishDrawingState {
+    bool autoRebuild = true;
+    GoSurvey::Survey::f2f::FieldCodeLibrary library = GoSurvey::Survey::f2f::DefaultFieldCodeLibrary();
+    std::vector<std::string> detachedKeys;
+    std::map<int, std::string> autoExpandedDescriptions;
+  };
+  FieldToFinishDrawingState fieldToFinish;
 
   // --- Layers and styles -------------------------------------------------------------------------
 

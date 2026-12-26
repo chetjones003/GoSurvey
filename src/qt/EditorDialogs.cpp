@@ -1645,21 +1645,16 @@ void EditorWindow::ServiceUiRequests() {
     ShowPointGroupManager(this, m_State, m_Log);
     m_ModalOpen = false;
     Refresh();
+  } else if (m_State.showFieldToFinishLibraryWindow) { m_State.showFieldToFinishLibraryWindow = false; ShowFieldToFinishLibrary();
   } else if (m_State.showUnitsWindow || m_State.showDrawingSettingsWindow) {
     m_State.showUnitsWindow = false;
     m_State.showDrawingSettingsWindow = false;
     m_State.drawingSettingsShowUnitsAndZone = false;
     ShowUnits();
   } else if (m_State.showQuickCalcWindow) { m_State.showQuickCalcWindow = false; ToggleQuickCalc();
-  } else if (m_State.showQuickSelectWindow) {
-    m_State.showQuickSelectWindow = false;
-    ShowQuickSelect();
-  } else if (m_State.showSettingsWindow) {
-    m_State.showSettingsWindow = false;  // OPTIONS / the shortcut menu's Options...
-    ShowSettings();
-  } else if (m_State.showSelectionCyclingWindow) {
-    m_State.showSelectionCyclingWindow = false;
-    ShowSelectionList();
+  } else if (m_State.showQuickSelectWindow) { m_State.showQuickSelectWindow = false; ShowQuickSelect();
+  } else if (m_State.showSettingsWindow) { m_State.showSettingsWindow = false; ShowSettings();
+  } else if (m_State.showSelectionCyclingWindow) { m_State.showSelectionCyclingWindow = false; ShowSelectionList();
   } else if (m_State.pendingOutlierInspector) {
     auto outliers = std::move(*m_State.pendingOutlierInspector);
     m_State.pendingOutlierInspector.reset();

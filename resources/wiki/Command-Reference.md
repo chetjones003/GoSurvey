@@ -178,6 +178,10 @@ for a compact list inside the program.
 | `CREATEPOINTS` | `CRTPTS` | Create survey points | [[Commands/createpoints]] |
 | `DIST` | `DI` | 3D distance between two points: dX, dY, dZ, slope distance | [[Commands/dist]] |
 | `EXPORTPOINTS` | `EXPPTS` | Export survey points | [[Commands/exportpoints]] |
+| `F2FDETACH` | — | Detach selected Field-to-Finish linework into ordinary editable geometry | [[Survey Points]] |
+| `F2FLIBRARY` | `CODELIBRARY` | Edit the Field-to-Finish code library | [[Survey Points]] |
+| `F2FREBUILD` | `FIELDTOFINISH` | Rebuild live Field-to-Finish linework and symbols from point codes | [[Survey Points]] |
+| `F2FRELINK` | — | Clear detached Field-to-Finish overrides and rebuild all strings | [[Survey Points]] |
 | `ID` | — | Identify point coordinates | [[Commands/id]] |
 | `IMPORTPOINTS` | `IMPPTS` | Import survey points | [[Commands/importpoints]] |
 | `INVERSE` | `INV` | Inverse between two points | [[Commands/inverse]] |

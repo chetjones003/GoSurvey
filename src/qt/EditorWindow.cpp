@@ -41,6 +41,7 @@
 #include "RecentDrawings.hpp"
 #include "WhatsNewLogic.hpp"
 #include "Project.hpp"
+#include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
 #include "update/UpdateService.hpp"
 #include "telemetry/TelemetryService.hpp"
 #include "platform/HttpFetch.hpp"
@@ -810,9 +811,54 @@ bool EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QSt
     m_State.activeDocFilePath.clear();
     m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   }
+  SeedFieldToFinishLibraryForActiveDrawing(projectUid);
   m_Viewport->InvalidateGeometry();
   Refresh();
   return true;
+}
+
+void EditorWindow::SeedFieldToFinishLibraryForActiveDrawing(std::uint32_t projectUid) {
+  std::string projectSettingsJson;
+  if (projectUid != 0) {
+    for (const auto& session : m_State.openProjects) {
+      if (session.uid == projectUid) {
+        projectSettingsJson = session.project.settingsJson;
+        break;
+      }
+    }
+  }
+  const std::filesystem::path dir = UserDataDirectory();
+  const std::filesystem::path userFile =
+      !dir.empty() ? (dir / "gosurvey-field-codes.json") : (AppExecutableDirectory() / "gosurvey-field-codes.json");
+  m_State.drawing.fieldToFinish.library = f2fio::SeedLibraryForNewDrawing(projectSettingsJson, userFile);
+}
+
+bool EditorWindow::SaveFieldToFinishLibraryToUserDefault(const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                                         std::string* err) {
+  const std::filesystem::path dir = UserDataDirectory();
+  const std::filesystem::path userFile =
+      !dir.empty() ? (dir / "gosurvey-field-codes.json") : (AppExecutableDirectory() / "gosurvey-field-codes.json");
+  const bool ok = f2fio::SaveLibraryFile(userFile, lib, err);
+  if (ok) m_Log.push_back("Field-to-Finish — saved user default code library.");
+  return ok;
+}
+
+bool EditorWindow::SaveFieldToFinishLibraryToProject(std::uint32_t projectUid,
+                                                     const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                                     std::string* err) {
+  for (auto& session : m_State.openProjects) {
+    if (session.uid != projectUid || session.readOnly) continue;
+    gsproj::Project updated = session.project;
+    updated.settingsJson = f2fio::WriteProjectLibrary(updated.settingsJson, lib);
+    if (gsproj::Save(updated, err)) {
+      session.project = std::move(updated);
+      m_Log.push_back("Field-to-Finish — saved code library to project \"" + session.project.name + "\".");
+      return true;
+    }
+    return false;
+  }
+  if (err) *err = "No writable open project found.";
+  return false;
 }
 
 void EditorWindow::ShowDrawingTemplateChooser() {

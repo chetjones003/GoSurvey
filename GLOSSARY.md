@@ -42,6 +42,18 @@ text and position are derived from the line and refreshed whenever the drawing c
 erased with the line. Like a surface label, it is drawing data. It is not a dimension.
 _Avoid_: segment label (Civil 3D's object name), dimension.
 
+## Field-to-Finish
+
+**Code library**: The drawing-owned table of field code rules (`FieldCodeLibrary`) mapping field
+codes to CAD layers, linetypes, point styles, block symbols, description expansions, and breakline
+flags. Seeded on new drawings from Project → User default → built-in defaults. See
+[ADR-0024](docs/adr/0024-field-to-finish-live-polylines-and-lock.md).
+
+**Managed linework**: Ordinary 3D polylines (`CadPolyline`) and block INSERTs (`CadBlockRef`)
+tagged with a non-empty `EntityAttributes::fieldToFinishKey` generated live from survey point raw
+codes. Locked against direct geometry edits until detached (`F2FDETACH`), and rebuilt atomically
+with point code edits. See [ADR-0024](docs/adr/0024-field-to-finish-live-polylines-and-lock.md).
+
 ## Commands
 
 **Command module**: One file per command or small family under `src/commands/<family>/`. It declares

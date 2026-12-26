@@ -762,8 +762,10 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log) {
   }
   st.drawing.createPointsNextId = std::max(st.drawing.createPointsNextId, autoId);
   st.selectedSurveyPointIndices.clear();
-  if (imported > 0)
+  if (imported > 0) {
     CadCoord::MaybeRebaseLargeCoordinates(st, &log);
+    RebuildFieldToFinish(st, &log);
+  }
   log.push_back("IMPORTPOINTS — imported " + std::to_string(imported) + " point(s); skipped " +
                 std::to_string(skipped) + " row(s).");
 

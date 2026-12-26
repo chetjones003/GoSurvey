@@ -279,6 +279,11 @@ private:
   void ShowViewManager();
   void ShowCreatePoints();
   void ShowPoints(bool database);
+  void ShowFieldToFinishLibrary();
+  void SeedFieldToFinishLibraryForActiveDrawing(std::uint32_t projectUid);
+  bool SaveFieldToFinishLibraryToUserDefault(const GoSurvey::Survey::f2f::FieldCodeLibrary& lib, std::string* err);
+  bool SaveFieldToFinishLibraryToProject(std::uint32_t projectUid, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                         std::string* err);
   void EditPointLabelStyle(const QString& styleName);
   void CopyPointLabelStyle(const QString& styleName);
   void CreatePointLabelStyle();

@@ -85,6 +85,58 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       st.drawing.pointGroups.push_back(std::move(g));
     }
   }
+  // Field-to-Finish (issue #1860). Absent in older files -> defaults (built-in library, autoRebuild=true).
+  st.drawing.fieldToFinish = {};
+  if (doc.contains("fieldToFinish") && doc["fieldToFinish"].is_object()) {
+    const auto& f2fObj = doc["fieldToFinish"];
+    st.drawing.fieldToFinish.autoRebuild = f2fObj.value("autoRebuild", true);
+    if (f2fObj.contains("library") && f2fObj["library"].is_object()) {
+      const auto& libObj = f2fObj["library"];
+      GoSurvey::Survey::f2f::FieldCodeLibrary lib;
+      lib.name = libObj.value("name", std::string("GoSurvey Default"));
+      if (libObj.contains("entries") && libObj["entries"].is_array()) {
+        for (const auto& eo : libObj["entries"]) {
+          if (!eo.is_object()) continue;
+          GoSurvey::Survey::f2f::FieldCodeEntry e;
+          e.code = eo.value("code", std::string());
+          if (e.code.empty()) continue;
+          e.fullDescription = eo.value("fullDescription", std::string());
+          e.layer = eo.value("layer", std::string());
+          e.color = eo.value("color", std::string("ByLayer"));
+          e.linetype = eo.value("linetype", std::string("ByLayer"));
+          const std::string kindStr = eo.value("kind", std::string("point"));
+          e.kind = (kindStr == "line" || kindStr == "Line")
+                       ? GoSurvey::Survey::f2f::FeatureKind::Line
+                       : GoSurvey::Survey::f2f::FeatureKind::Point;
+          e.breakline = eo.value("breakline", false);
+          e.connect3d = eo.value("connect3d", true);
+          e.pointStyleName = eo.value("pointStyleName", std::string());
+          e.blockName = eo.value("blockName", std::string());
+          e.blockScale = eo.value("blockScale", 1.0);
+          if (!std::isfinite(e.blockScale) || e.blockScale <= 0.0) e.blockScale = 1.0;
+          lib.entries.push_back(std::move(e));
+        }
+      }
+      st.drawing.fieldToFinish.library = std::move(lib);
+    }
+    if (f2fObj.contains("detachedKeys") && f2fObj["detachedKeys"].is_array()) {
+      for (const auto& v : f2fObj["detachedKeys"]) {
+        if (v.is_string() && !v.get<std::string>().empty())
+          st.drawing.fieldToFinish.detachedKeys.push_back(v.get<std::string>());
+      }
+    }
+    if (f2fObj.contains("autoExpandedDescriptions") && f2fObj["autoExpandedDescriptions"].is_object()) {
+      for (auto it = f2fObj["autoExpandedDescriptions"].begin();
+           it != f2fObj["autoExpandedDescriptions"].end(); ++it) {
+        if (!it.value().is_string()) continue;
+        try {
+          const int id = std::stoi(it.key());
+          st.drawing.fieldToFinish.autoExpandedDescriptions[id] = it.value().get<std::string>();
+        } catch (...) {
+        }
+      }
+    }
+  }
   st.drawing.modelUnitsPerPlottedInch = doc.value("modelUnitsPerPlottedInch", 50.f);
   st.drawing.drawingInsUnits = doc.value("drawingInsUnits", 2);
   auto& source = st.drawing.sourceDrawing;
