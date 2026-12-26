@@ -178,6 +178,13 @@ for a compact list inside the program.
 | `CREATEPOINTS` | `CRTPTS` | Create survey points | [[Commands/createpoints]] |
 | `DIST` | `DI` | 3D distance between two points: dX, dY, dZ, slope distance | [[Commands/dist]] |
 | `EXPORTPOINTS` | `EXPPTS` | Export survey points | [[Commands/exportpoints]] |
+| `F2FDETACH` | — | Detach selected Field-to-Finish linework into ordinary editable geometry | [[Commands/f2fdetach]] |
+| `F2FLIBRARY` | `CODELIBRARY` | Edit the Field-to-Finish code library | [[Commands/f2flibrary]] |
+| `F2FREBUILD` | `FIELDTOFINISH` | Rebuild live Field-to-Finish linework and symbols from point codes | [[Commands/f2frebuild]] |
+| `F2FRELINK` | — | Clear detached Field-to-Finish overrides and rebuild all strings | [[Commands/f2frelink]] |
+| `F2FSURFACE` | `F2FGROUND` | Create or link a live TIN surface driven by Field-to-Finish ground points and breaklines | [[Commands/f2fsurface]] |
+| `F2FTEMPLATE` | `F2FTEMPLATES`, `CODETEMPLATE` | Open the Field-to-Finish Template Creator window (Excel, Google Sheets, JSON code sets) | [[Commands/f2ftemplate]] |
+| `FIELDREVIEW` | `F2FREVIEW` | Open the Field Review panel to inspect and fix suspicious field shots | [[Commands/fieldreview]] |
 | `ID` | — | Identify point coordinates | [[Commands/id]] |
 | `IMPORTPOINTS` | `IMPPTS` | Import survey points | [[Commands/importpoints]] |
 | `INVERSE` | `INV` | Inverse between two points | [[Commands/inverse]] |

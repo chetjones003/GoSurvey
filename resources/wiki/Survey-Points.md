@@ -12,6 +12,12 @@ Deleting a point removes its label with it; importing a DXF keeps them.
 | `VIEWPOINTS` | `VWPTS` | The Viewpoints table |
 | `IMPORTPOINTS` | `IMPPTS` | CSV import |
 | `EXPORTPOINTS` | `EXPPTS` | CSV export |
+| `F2FLIBRARY` | `CODELIBRARY` | Field-to-Finish Code Library editor |
+| `F2FREBUILD` | `FIELDTOFINISH` | Rebuild live Field-to-Finish linework & symbols |
+| `F2FDETACH` | — | Detach selected Field-to-Finish linework into ordinary geometry |
+| `F2FRELINK` | — | Clear detached overrides and rebuild all strings |
+| `F2FSURFACE` | `F2FGROUND` | Create or link a live TIN surface from Field-to-Finish ground points & breaklines |
+| `FIELDREVIEW` | `F2FREVIEW` | Open the Field Review dock to inspect and fix suspicious shots |
 
 ---
 
@@ -22,7 +28,7 @@ Deleting a point removes its label with it; importing a DXF keeps them.
 | **ID** | The point number. A whole number, unique in the drawing |
 | **Easting** · **Northing** · **Elevation** | World coordinates |
 | **Description** | The office description. Editable |
-| **Raw description** | The field code exactly as the crew collected it. **Never rewritten when you edit the description** — so a point group keyed on the raw code keeps matching after the office edits the description |
+| **Raw description** | The field code collected in the field. Drives **Field-to-Finish** live linework; editable in **Properties** and `VIEWPOINTS` to fix mis-coded shots |
 | **Layer** | Per point |
 | **Label style** | Which fields the on-drawing label shows |
 

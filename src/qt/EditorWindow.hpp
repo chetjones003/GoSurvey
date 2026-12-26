@@ -279,6 +279,18 @@ private:
   void ShowViewManager();
   void ShowCreatePoints();
   void ShowPoints(bool database);
+  void ShowFieldToFinishLibrary();
+  void ShowFieldToFinishTemplateCreator();
+  void ShowFieldReviewDock();
+  QString BundledFieldCodeTemplatesDir() const;
+  void SeedFieldToFinishLibraryForActiveDrawing(std::uint32_t projectUid);
+  bool SaveFieldToFinishLibraryToUserDefault(const GoSurvey::Survey::f2f::FieldCodeLibrary& lib, std::string* err);
+  bool SaveFieldToFinishLibraryToProject(std::uint32_t projectUid, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                         std::string* err);
+  bool ImportFieldToFinishLibraryFromFile(const QString& path, GoSurvey::Survey::f2f::FieldCodeLibrary* outLib,
+                                          QString* outSummary, QString* outErr);
+  bool ExportFieldToFinishLibraryToFile(const QString& path, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                        QString* outErr);
   void EditPointLabelStyle(const QString& styleName);
   void CopyPointLabelStyle(const QString& styleName);
   void CreatePointLabelStyle();

@@ -313,6 +313,8 @@ void EntityAttributesToJson(const EntityAttributes& e, json& o) {
     if (!e.materialName.empty())
       o["materialName"] = e.materialName;
   }
+  if (!e.fieldToFinishKey.empty())
+    o["fieldToFinishKey"] = e.fieldToFinishKey;
 }
 
 EntityAttributes EntityAttributesFromJson(const json& o) {
@@ -333,6 +335,7 @@ EntityAttributes EntityAttributesFromJson(const json& o) {
   e.materialDiffuseG = o.value("materialDiffuseG", e.materialDiffuseG);
   e.materialDiffuseB = o.value("materialDiffuseB", e.materialDiffuseB);
   e.materialName = o.value("materialName", e.materialName);
+  e.fieldToFinishKey = o.value("fieldToFinishKey", e.fieldToFinishKey);
   return e;
 }
 

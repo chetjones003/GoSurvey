@@ -84,8 +84,8 @@ void EditorWindow::ShowPoints(bool database) {
   auto* table = new QTableWidget(&dialog); table->setObjectName("pointGrid");
   auto* coordinates = new PointCoordinateDelegate(m_State, table);
   for (int column = 1; column <= 3; ++column) table->setItemDelegateForColumn(column, coordinates);
-  table->setColumnCount(9);
-  table->setHorizontalHeaderLabels({"Number", "Northing", "Easting", "Elevation", "Description", "Layer", "Visible here", "Source drawing", "Point group"});
+  table->setColumnCount(10);
+  table->setHorizontalHeaderLabels({"Number", "Northing", "Easting", "Elevation", "Raw code", "Description", "Layer", "Visible here", "Source drawing", "Point group"});
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
   table->setSelectionMode(QAbstractItemView::ExtendedSelection);
   table->horizontalHeader()->setSectionsMovable(true);
@@ -95,7 +95,7 @@ void EditorWindow::ShowPoints(bool database) {
   auto* select = new QPushButton("Select in drawing", &dialog); select->setObjectName("selectGridPoints");
   auto* hide = new QPushButton("Hide here", &dialog); hide->setVisible(database);
   if (m_State.activeDrawingIdx <= 0) {  // opened from the project's Home page: there is no drawing to select or hide in
-    select->hide(); hide->hide(); table->setColumnHidden(6, true); table->setColumnHidden(8, true);
+    select->hide(); hide->hide(); table->setColumnHidden(7, true); table->setColumnHidden(9, true);
   }
   auto* remove = new QPushButton("Delete selected", &dialog); remove->setVisible(!database);
   auto* reload = new QPushButton("Refresh", &dialog);
@@ -136,12 +136,13 @@ void EditorWindow::ShowPoints(bool database) {
       }
       const QStringList values{QString::number(point.id), PointCellText(point.northing),
           PointCellText(point.easting), PointCellText(point.elevation),
+          QString::fromUtf8(point.rawDescription.c_str()),
           QString::fromUtf8(point.description.c_str()), QString::fromUtf8(point.layer.c_str()),
           visible ? "Yes" : "No", QString::fromUtf8(source.c_str()), group};
       for (int column = 0; column < values.size(); ++column) {
         auto* cell = new PointCell(values[column], column <= 3);
         cell->setData(Qt::UserRole, point.id);
-        if (readOnly || column >= 6 || (database && column == 5)) cell->setFlags(cell->flags() & ~Qt::ItemIsEditable);
+        if (readOnly || column >= 7 || (database && column == 6)) cell->setFlags(cell->flags() & ~Qt::ItemIsEditable);
         table->setItem(row, column, cell);
       }
     };
@@ -185,8 +186,12 @@ void EditorWindow::ShowPoints(bool database) {
       if (cell->column() == 1) point.northing = database ? number : number - m_State.drawing.worldDocumentOriginY;
       if (cell->column() == 2) point.easting = database ? number : number - m_State.drawing.worldDocumentOriginX;
       if (cell->column() == 3) point.elevation = number;
-    } else if (cell->column() == 4) point.description = text.toUtf8().toStdString();
-    else if (cell->column() == 5 && !database) { point.layer = text.trimmed().toUtf8().toStdString(); valid &= !point.layer.empty(); }
+    } else if (cell->column() == 4) {
+      const std::string newRaw = text.toUtf8().toStdString();
+      if (point.description.empty() || point.description == point.rawDescription) point.description = newRaw;
+      point.rawDescription = newRaw;
+    } else if (cell->column() == 5) point.description = text.toUtf8().toStdString();
+    else if (cell->column() == 6 && !database) { point.layer = text.trimmed().toUtf8().toStdString(); valid &= !point.layer.empty(); }
     else valid = false;
     if (valid && database) {
       const auto result = EditDatabasePoint(m_State, id, point, PointGridNow(), m_Log);
@@ -208,7 +213,10 @@ void EditorWindow::ShowPoints(bool database) {
         m_State.drawing.surveyPoints[index] = point;
         if (label >= 0) m_State.drawing.cadAnnotations[label].surveyPointLabelForId = point.id;
         if (static_cast<std::size_t>(index) < m_State.surveyPointIdBuffers.size()) m_State.surveyPointIdBuffers[index] = std::to_string(point.id);
-        EnsureSurveyPointLabelMtext(m_State, index, &m_Log); BumpCadGpuCache(m_State);
+        EnsureSurveyPointLabelMtext(m_State, index, &m_Log);
+        MigrateFieldToFinishPointId(m_State, id, point.id);
+        RebuildFieldToFinish(m_State, nullptr);
+        BumpCadGpuCache(m_State);
       }
     }
     if (!valid) QMessageBox::warning(&dialog, "Survey point edit", "The edit could not be applied. Enter a finite coordinate, a unique positive point number, or a valid layer in a writable project.");
@@ -234,6 +242,7 @@ void EditorWindow::ShowPoints(bool database) {
     if (QMessageBox::question(&dialog, "Delete survey points", QString("Delete %1 selected point(s)?").arg(ids.size()), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
     PushUndoSnapshot(m_State, "Delete survey points");
     for (int id : ids) { const int index = SurveyPointIndexForId(m_State, id); if (index >= 0) RemoveSurveyPointAt(m_State, index); }
+    RebuildFieldToFinish(m_State, nullptr);
     BumpCadGpuCache(m_State); RefreshProjects(); populate(); Refresh();
   });
   populate(); table->resizeColumnsToContents();

@@ -1,0 +1,619 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "CadCommands.hpp"
+#include "GsIo.hpp"
+#include "modify/CadModifyInternal.hpp"
+
+#include <GoSurvey/Document/EntityKindOps.hpp>
+#include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
+#include <GoSurvey/IO/SurveyCsv.hpp>
+#include <GoSurvey/Survey/FieldToFinish.hpp>
+#include <GoSurvey/Terrain/surfacequery.hpp>
+
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+
+namespace f2f = GoSurvey::Survey::f2f;
+namespace doc = GoSurvey::Document;
+
+namespace {
+
+SurveyPoint MakeSurveyPt(int id, double x, double y, double z, const char* raw) {
+  SurveyPoint p;
+  p.id = id;
+  p.easting = x;
+  p.northing = y;
+  p.elevation = z;
+  p.rawDescription = raw;
+  p.description = raw;
+  return p;
+}
+
+std::size_t PolylineCount(const AppCommandState& st) {
+  return st.drawing.userPolylineOffsets.size() > 1 ? st.drawing.userPolylineOffsets.size() - 1 : 0;
+}
+
+}  // namespace
+
+TEST_CASE("F2F workflow: live rebuild, stable IDs, single-step undo, lock/detach/relink, and persistence",
+          "[f2f][workflow]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+
+  // Add a block definition so managed block symbol placement is exercised too.
+  CadBlockDefinition mhDef;
+  mhDef.name = "MH_SYM";
+  st.drawing.blockDefs.push_back(mhDef);
+  for (f2f::FieldCodeEntry& e : st.drawing.fieldToFinish.library.entries) {
+    if (e.code == "MH") {
+      e.blockName = "MH_SYM";
+      e.blockScale = 1.5;
+    }
+  }
+
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(1, 0.0, 0.0, 100.0, "EP1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(2, 10.0, 0.0, 101.0, "EP1"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(3, 20.0, 0.0, 102.0, "EP1 END"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(4, 5.0, 5.0, 99.0, "MH"));
+
+  const FieldToFinishRebuildSummary s1 = RebuildFieldToFinish(st, &log);
+  CHECK(s1.stringsBuilt == 1);
+  CHECK(s1.symbolsBuilt == 1);
+  CHECK(s1.pointsStyled == 4);
+  REQUIRE(PolylineCount(st) == 1);
+  REQUIRE(st.drawing.userPolylineAttrs.size() == 1);
+  CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey == "EP:1@1");
+  CHECK(st.drawing.userPolylineAttrs[0].layer == "V-ROAD-EDGE");
+  CHECK(st.drawing.surveyPoints[0].layer == "V-ROAD-EDGE");
+  CHECK(st.drawing.surveyPoints[0].description == "Edge of Pavement");
+  CHECK(st.drawing.surveyPoints[3].description == "Manhole");
+  REQUIRE(st.drawing.cadBlockRefs.size() == 1);
+  CHECK(st.drawing.cadBlockRefAttrs[0].fieldToFinishKey == "SYM:4:MH");
+
+  const std::uint64_t stablePolyId = st.drawing.userPolylineAttrs[0].id;
+  REQUIRE(stablePolyId != 0);
+
+  // Code edit + rebuild in ONE undo step: change point 3 to a different code, then undo.
+  PushUndoSnapshot(st, "Edit point 3 code");
+  st.drawing.surveyPoints[2].rawDescription = "EG";
+  const FieldToFinishRebuildSummary s2 = RebuildFieldToFinish(st, &log);
+  CHECK(s2.stringsBuilt == 1);
+  REQUIRE(PolylineCount(st) == 1);
+  CHECK(st.drawing.userPolylineAttrs[0].id == stablePolyId);  // Stable ID preserved across rebuild!
+  CHECK(st.drawing.userPolylineOffsets[1] - st.drawing.userPolylineOffsets[0] == 2);  // Now 2 vertices (pts 1..2).
+  CHECK(st.drawing.surveyPoints[2].description == "Existing Ground");
+
+  // Single undo reverts BOTH the code change AND the rebuilt polyline + expanded description.
+  REQUIRE(DoUndo(st, log));
+  CHECK(st.drawing.surveyPoints[2].rawDescription == "EP1 END");
+  CHECK(st.drawing.surveyPoints[2].description == "Edge of Pavement");
+  REQUIRE(PolylineCount(st) == 1);
+  CHECK(st.drawing.userPolylineOffsets[1] - st.drawing.userPolylineOffsets[0] == 3);
+
+  // Edit-lock enforcement: grip edit, MOVE, and ERASE must all refuse managed F2F polylines.
+  const SelectedEntity polySel{SelectedEntity::Type::Polyline, 0};
+  CHECK(CadEntityFieldToFinishLocked(st, polySel));
+  CHECK(CadEntityGripEditLocked(st, polySel, &log, "Grip"));
+
+  st.selection = {polySel};
+  const double beforeX = st.drawing.vertex(0).x;
+  TransformSelection(st, doc::SimilarityTransform::Translation({100.0, 0.0, 0.0}),
+                     doc::EntityOp::Move, "MOVE", /*duplicate=*/false, log);
+  CHECK(st.drawing.vertex(0).x == Catch::Approx(beforeX));  // Refused to move.
+
+  // COPY is allowed and produces an ordinary detached polyline copy.
+  st.selection = {polySel};
+  TransformSelection(st, doc::SimilarityTransform::Translation({0.0, 50.0, 0.0}),
+                     doc::EntityOp::Copy, "COPY", /*duplicate=*/true, log);
+  REQUIRE(PolylineCount(st) == 2);
+  CHECK(st.drawing.userPolylineAttrs[1].fieldToFinishKey.empty());
+
+  // Direct ERASE refuses the managed polyline (index 0) while erasing the ordinary copy (index 1).
+  st.selection = {polySel, SelectedEntity{SelectedEntity::Type::Polyline, 1}};
+  ExecuteDeleteSelection(st, log);
+  REQUIRE(PolylineCount(st) == 1);
+  CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey == "EP:1@1");
+
+  // F2FDETACH unlocks the polyline and prevents rebuild from recreating or overwriting it.
+  st.selection = {polySel};
+  CHECK(DetachSelectedFieldToFinishEntities(st, &log) == 1);
+  CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey.empty());
+  CHECK_FALSE(CadEntityFieldToFinishLocked(st, polySel));
+  REQUIRE(st.drawing.fieldToFinish.detachedKeys.size() == 1);
+  CHECK(st.drawing.fieldToFinish.detachedKeys[0] == "EP:1@1");
+
+  // Rebuilding keeps the detached copy untouched and does not recreate "EP:1@1".
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(PolylineCount(st) == 1);
+  CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey.empty());
+
+  // Re-link restores the managed string alongside the detached drafted polyline.
+  RelinkAndRebuildFieldToFinish(st, &log);
+  CHECK(st.drawing.fieldToFinish.detachedKeys.empty());
+  REQUIRE(PolylineCount(st) == 2);
+  CHECK(st.drawing.userPolylineAttrs[1].fieldToFinishKey == "EP:1@1");
+
+  // Changing to an unmatched code resets a previously auto-expanded description back to rawDescription.
+  st.drawing.surveyPoints[3].rawDescription = "UNKNOWN_CODE";
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(st.drawing.surveyPoints[3].description == "UNKNOWN_CODE");
+  // Restore point 4 to MH before round-trip.
+  st.drawing.surveyPoints[3].rawDescription = "MH";
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(st.drawing.surveyPoints[3].description == "Manhole");
+
+  // Clearing rawDescription removes its auto-expanded description too.
+  st.drawing.surveyPoints[3].rawDescription.clear();
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(st.drawing.surveyPoints[3].description.empty());
+  st.drawing.surveyPoints[3].rawDescription = "MH";
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(st.drawing.surveyPoints[3].description == "Manhole");
+
+  // Renumbering migrates autoExpandedDescriptions so later code edits still update the description.
+  st.drawing.surveyPoints[3].id = 40;
+  MigrateFieldToFinishPointId(st, 4, 40);
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  st.drawing.surveyPoints[3].rawDescription = "HYD";
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(st.drawing.surveyPoints[3].description == "Fire Hydrant");
+  // Restore point 40 back to 4 / MH for round-trip check.
+  st.drawing.surveyPoints[3].id = 4;
+  MigrateFieldToFinishPointId(st, 40, 4);
+  st.drawing.surveyPoints[3].rawDescription = "MH";
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+
+  // JSON drawing save/load round-trip preserves fieldToFinish state and fieldToFinishKey.
+  const std::string savedJson = SerializeGoSurveyJson(st);
+  AppCommandState loaded;
+  std::vector<std::string> loadLog;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, savedJson, loadLog));
+  CHECK(loaded.drawing.fieldToFinish.autoRebuild == st.drawing.fieldToFinish.autoRebuild);
+  CHECK(loaded.drawing.fieldToFinish.library == st.drawing.fieldToFinish.library);
+  REQUIRE(PolylineCount(loaded) == 2);
+  CHECK(loaded.drawing.userPolylineAttrs[1].fieldToFinishKey == "EP:1@1");
+}
+
+TEST_CASE("F2F workflow: stable entity IDs across earlier string removal and atomic CSV autoRebuild undo",
+          "[f2f][workflow]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(10, 0.0, 0.0, 100.0, "EP1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(11, 10.0, 0.0, 100.0, "EP1 END"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(20, 0.0, 20.0, 100.0, "EP1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(21, 10.0, 20.0, 100.0, "EP1 END"));
+  RebuildFieldToFinish(st, &log);
+  REQUIRE(PolylineCount(st) == 2);
+  const std::uint64_t secondId = st.drawing.userPolylineAttrs[1].id;
+  REQUIRE(secondId != 0);
+  CHECK(st.drawing.userPolylineAttrs[1].fieldToFinishKey == "EP:1@20");
+
+  // Removing the first EP1 string must preserve the second string's own entity ID (never steal string 1's ID).
+  st.drawing.surveyPoints[0].rawDescription.clear();
+  st.drawing.surveyPoints[1].rawDescription.clear();
+  RebuildFieldToFinish(st, &log);
+  REQUIRE(PolylineCount(st) == 1);
+  CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey == "EP:1@20");
+  CHECK(st.drawing.userPolylineAttrs[0].id == secondId);
+
+  // CSV import autoF2fOverride is committed inside the import's undo transaction.
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path csvPath =
+      std::filesystem::temp_directory_path() / ("gosurvey_f2f_csv_" + std::to_string(stamp) + ".csv");
+  {
+    std::ofstream out(csvPath, std::ios::binary);
+    out << "100,0,0,50,TBC1 BEG\n101,0,10,50,TBC1 END\n";
+  }
+  AppCommandState importSt;
+  importSt.drawing.fieldToFinish.autoRebuild = true;
+  std::snprintf(importSt.surveyImportCsvPath, sizeof(importSt.surveyImportCsvPath), "%s", csvPath.u8string().c_str());
+  importSt.surveyImportCsvLayoutIdx = 0;
+  importSt.surveyImportCsvSkipFirstRow = false;
+  std::vector<std::string> importLog;
+  REQUIRE(SurveyCsvImportFile(importSt, importLog, /*autoF2fOverride=*/false));
+  CHECK_FALSE(importSt.drawing.fieldToFinish.autoRebuild);
+  CHECK(PolylineCount(importSt) == 0);  // autoRebuild was turned off for this import.
+  REQUIRE(DoUndo(importSt, importLog));
+  CHECK(importSt.drawing.fieldToFinish.autoRebuild);  // Restored by single undo!
+  CHECK(importSt.drawing.surveyPoints.empty());
+
+  std::error_code ec;
+  std::filesystem::remove(csvPath, ec);
+}
+
+TEST_CASE("FieldCodeLibraryIo seeds Project -> User -> Default and round-trips cleanly", "[f2f][io]") {
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path tempDir =
+      std::filesystem::temp_directory_path() / ("gosurvey_f2f_io_" + std::to_string(stamp));
+  std::filesystem::create_directories(tempDir);
+  const std::filesystem::path userFile = tempDir / "gosurvey-field-codes.json";
+
+  // 1. Neither project nor user file -> built-in default.
+  const f2f::FieldCodeLibrary defSeed = f2fio::SeedLibraryForNewDrawing("{}", userFile);
+  CHECK(defSeed.name == "GoSurvey Default");
+  CHECK(defSeed.Find("EP") != nullptr);
+
+  // 2. Save user default -> user file wins over built-in default.
+  f2f::FieldCodeLibrary userLib;
+  userLib.name = "User Custom";
+  f2f::FieldCodeEntry ue;
+  ue.code = "USR";
+  ue.layer = "V-USER";
+  ue.kind = f2f::FeatureKind::Line;
+  ue.breakline = true;
+  userLib.entries.push_back(ue);
+  std::string err;
+  REQUIRE(f2fio::SaveLibraryFile(userFile, userLib, &err));
+
+  const f2f::FieldCodeLibrary userSeed = f2fio::SeedLibraryForNewDrawing("{}", userFile);
+  CHECK(userSeed.name == "User Custom");
+  REQUIRE(userSeed.Find("USR") != nullptr);
+  CHECK(userSeed.Find("USR")->breakline);
+
+  // 3. Project library in settingsJson wins over user file, while preserving sibling settings keys.
+  f2f::FieldCodeLibrary projLib;
+  projLib.name = "Project Standard";
+  f2f::FieldCodeEntry pe;
+  pe.code = "PRJ";
+  pe.layer = "V-PROJ";
+  pe.kind = f2f::FeatureKind::Line;
+  projLib.entries.push_back(pe);
+
+  const std::string projSettings = f2fio::WriteProjectLibrary(R"({"units":2})", projLib);
+  CHECK(projSettings.find("\"units\"") != std::string::npos);
+
+  const f2f::FieldCodeLibrary projSeed = f2fio::SeedLibraryForNewDrawing(projSettings, userFile);
+  CHECK(projSeed.name == "Project Standard");
+  CHECK(projSeed.Find("PRJ") != nullptr);
+
+  // 4. Overwriting an existing user library file replaces atomically.
+  userLib.name = "User Updated";
+  REQUIRE(f2fio::SaveLibraryFile(userFile, userLib, &err));
+  f2f::FieldCodeLibrary reloaded;
+  REQUIRE(f2fio::LoadLibraryFile(userFile, &reloaded, &err));
+  CHECK(reloaded.name == "User Updated");
+
+  // 5. Malformed JSON field types return false / nullopt without throwing.
+  f2f::FieldCodeLibrary bad;
+  CHECK_FALSE(f2fio::LibraryFromJsonString(R"({"name":42,"entries":[]})", &bad, &err));
+  CHECK_FALSE(f2fio::LibraryFromJsonString(R"({"entries":[{"code":"EP","blockScale":"large"}]})", &bad, &err));
+  CHECK_FALSE(f2fio::ReadProjectLibrary(R"({"fieldToFinishLibrary":{"name":42,"entries":[]}})").has_value());
+  CHECK_FALSE(
+      f2fio::ReadProjectLibrary(R"({"fieldToFinishLibrary":{"entries":[{"code":"EP","blockScale":"large"}]}})")
+          .has_value());
+  const f2f::FieldCodeLibrary fallbackSeed =
+      f2fio::SeedLibraryForNewDrawing(R"({"fieldToFinishLibrary":{"name":42,"entries":[]}})", userFile);
+  CHECK(fallbackSeed.name == "User Updated");
+
+  std::error_code ec;
+  std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST_CASE("F2F Slice 3: live breaklines and ground points drive TIN surface and follow code edits",
+          "[f2f][surface]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+
+  // 4 corners of a 10x10 square with opposite elevations (10 on diagonal 1-3, 20 on diagonal 2-4),
+  // plus an overhead wire (OHW, non-ground) at Z=500 that must NOT spike the surface.
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(1, 0.0, 0.0, 10.0, "EP1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(2, 10.0, 0.0, 20.0, "EG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(3, 10.0, 10.0, 10.0, "EP1 END"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(4, 0.0, 10.0, 20.0, "EG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(5, 5.0, 5.0, 500.0, "OHW1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(6, 8.0, 5.0, 500.0, "OHW1 END"));
+
+  REQUIRE(CreateOrLinkFieldToFinishSurface(st, {}, &log));
+  REQUIRE(st.drawing.cadSurfaces.size() == 1);
+  CadSurface& surf = st.drawing.cadSurfaces[0];
+  CHECK(surf.name == "Existing Ground");
+  CHECK(surf.fieldToFinishBreaklines);
+  CHECK(surf.fieldToFinishPoints);
+  REQUIRE(surf.tin != nullptr);
+  CHECK(surf.vertexCount() == 4);  // OHW points (5, 6) excluded from ground surface!
+
+  // Because EP1 forces breakline edge (0,0,10)-(10,10,10), elevation at center (5,5) must be 10.0!
+  double zCenter1 = 0.0;
+  REQUIRE(TinSurfaceQuery(surf.tin->vertsXyz, surf.tin->indices).elevationAt(5.0, 5.0, &zCenter1));
+  CHECK(zCenter1 == Catch::Approx(10.0).margin(1e-6));
+
+  // Now change codes so EP1 runs across the OTHER diagonal (2-4 at Z=20) instead of (1-3 at Z=10).
+  st.drawing.surveyPoints[0].rawDescription = "EG";
+  st.drawing.surveyPoints[2].rawDescription = "EG";
+  st.drawing.surveyPoints[1].rawDescription = "EP1 BEG";
+  st.drawing.surveyPoints[3].rawDescription = "EP1 END";
+  RebuildFieldToFinish(st, &log);
+  CHECK(surf.builtAtRevision != st.cadGpuRevision);  // Surface is automatically marked dirty for dynamic rebuild!
+
+  REQUIRE(BuildSurfaceFromSources(st, surf, log));
+  double zCenter2 = 0.0;
+  REQUIRE(TinSurfaceQuery(surf.tin->vertsXyz, surf.tin->indices).elevationAt(5.0, 5.0, &zCenter2));
+  CHECK(zCenter2 == Catch::Approx(20.0).margin(1e-6));
+
+  // Round-trip persistence of CadSurface::fieldToFinishBreaklines & fieldToFinishPoints.
+  const std::string savedJson = SerializeGoSurveyJson(st);
+  AppCommandState loaded;
+  std::vector<std::string> loadLog;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, savedJson, loadLog));
+  REQUIRE(loaded.drawing.cadSurfaces.size() == 1);
+  CHECK(loaded.drawing.cadSurfaces[0].fieldToFinishBreaklines);
+  CHECK(loaded.drawing.cadSurfaces[0].fieldToFinishPoints);
+}
+
+TEST_CASE("F2F Slice 4: Field Review detects TIN surface spikes, clears after code/elev fix, and persists dismissals",
+          "[f2f][review][surface]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+
+  // Build a flat 5x5 grid of ground shots at Z=100 (spacing 10 ft), with ONE bad spike shot in the middle at Z=125!
+  int id = 1;
+  int spikeId = 0;
+  for (int gy = 0; gy < 5; ++gy) {
+    for (int gx = 0; gx < 5; ++gx) {
+      const bool isCenter = (gx == 2 && gy == 2);
+      const double z = isCenter ? 125.0 : 100.0;
+      if (isCenter) spikeId = id;
+      st.drawing.surveyPoints.push_back(MakeSurveyPt(id++, gx * 10.0, gy * 10.0, z, "EG"));
+    }
+  }
+
+  REQUIRE(CreateOrLinkFieldToFinishSurface(st, "Existing Ground", &log));
+  REQUIRE(st.drawing.cadSurfaces.size() == 1);
+
+  std::size_t dismissedCount = 0;
+  const auto items = RunFullFieldReview(st, &dismissedCount);
+  CHECK(dismissedCount == 0);
+  REQUIRE(items.size() == 1);
+  CHECK(items[0].kind == f2f::ReviewIssueKind::SurfaceSpike);
+  CHECK(items[0].primaryPointId == spikeId);
+
+  // Dismissing hides the item and persists across JSON round-trip.
+  const std::string spikeKey = items[0].itemKey;
+  REQUIRE(DismissFieldReviewItem(st, spikeKey, &log));
+  CHECK(RunFullFieldReview(st, &dismissedCount).empty());
+  CHECK(dismissedCount == 1);
+
+  const std::string savedJson = SerializeGoSurveyJson(st);
+  AppCommandState loaded;
+  std::vector<std::string> loadLog;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, savedJson, loadLog));
+  std::size_t loadedDismissed = 0;
+  CHECK(RunFullFieldReview(loaded, &loadedDismissed).empty());
+  CHECK(loadedDismissed == 1);
+
+  // Restoring brings the spike back; fixing the bad shot's elevation and rebuilding clears it cleanly.
+  CHECK(RestoreDismissedFieldReviewItems(st, &log) == 1);
+  REQUIRE(RunFullFieldReview(st).size() == 1);
+
+  const int spikeIdx = SurveyPointIndexForId(st, spikeId);
+  REQUIRE(spikeIdx >= 0);
+  st.drawing.surveyPoints[static_cast<std::size_t>(spikeIdx)].elevation = 100.0;
+  REQUIRE(BuildSurfaceFromSources(st, st.drawing.cadSurfaces[0], log));
+  CHECK(RunFullFieldReview(st).empty());
+}
+
+TEST_CASE("F2F Slice 5: import Carlson .fld and Civil 3D .fdb_x / .f2f_x / Description Key CSV & XML",
+          "[f2f][io][import]") {
+  SECTION("Carlson delimited .fld with header") {
+    const char* fld =
+        "Code|Description|Layer|Type|Symbol|Linetype|Color|Breakline\n"
+        "EP|Edge of Pavement|V-ROAD-EDGE|3D Polyline|None|Continuous|ByLayer|Yes\n"
+        "FNC|Fence Line|V-FENCE|2D Polyline||DASHED|Yellow|No\n"
+        "MH|Sanitary Manhole|V-SSWR-STRC|Points Only|MH_BLK|ByLayer|ByLayer|No\n";
+    f2fio::CodeLibraryImportResult res;
+    std::string err;
+    REQUIRE(f2fio::ImportCodeLibraryText(fld, "company.fld", &res, &err));
+    CHECK(res.importedCount == 3);
+    REQUIRE(res.library.Find("EP") != nullptr);
+    CHECK(res.library.Find("EP")->kind == f2f::FeatureKind::Line);
+    CHECK(res.library.Find("EP")->connect3d);
+    CHECK(res.library.Find("EP")->breakline);
+    CHECK(res.library.Find("EP")->layer == "V-ROAD-EDGE");
+
+    REQUIRE(res.library.Find("FNC") != nullptr);
+    CHECK(res.library.Find("FNC")->kind == f2f::FeatureKind::Line);
+    CHECK_FALSE(res.library.Find("FNC")->connect3d);
+    CHECK_FALSE(res.library.Find("FNC")->breakline);
+    CHECK(res.library.Find("FNC")->linetype == "DASHED");
+
+    REQUIRE(res.library.Find("MH") != nullptr);
+    CHECK(res.library.Find("MH")->kind == f2f::FeatureKind::Point);
+    CHECK(res.library.Find("MH")->blockName == "MH_BLK");
+  }
+
+  SECTION("Carlson key=value .fld block format") {
+    const char* fld =
+        "[TBC]\n"
+        "DESC=Top Back of Curb\n"
+        "LAYER=C-ROAD-CURB\n"
+        "ENTITY=3D Polyline\n"
+        "BREAKLINE=Yes\n"
+        "[TREE]\n"
+        "DESC=Tree\n"
+        "LAYER=V-SITE-TREE\n"
+        "ENTITY=Point\n"
+        "SYMBOL=TREE_SYM\n"
+        "SCALE=2.5\n";
+    f2fio::CodeLibraryImportResult res;
+    std::string err;
+    REQUIRE(f2fio::ImportCodeLibraryText(fld, "survey.fld", &res, &err));
+    CHECK(res.importedCount == 2);
+    REQUIRE(res.library.Find("TBC") != nullptr);
+    CHECK(res.library.Find("TBC")->breakline);
+    CHECK(res.library.Find("TBC")->kind == f2f::FeatureKind::Line);
+    REQUIRE(res.library.Find("TREE") != nullptr);
+    CHECK(res.library.Find("TREE")->blockName == "TREE_SYM");
+    CHECK(res.library.Find("TREE")->blockScale == Catch::Approx(2.5));
+  }
+
+  SECTION("Civil 3D Figure Prefix Database (.fdb_x XML)") {
+    const char* fdb =
+        R"(<?xml version="1.0" encoding="utf-8"?>)"
+        R"(<FigurePrefixDatabase Name="Standard">)"
+        R"(  <FigurePrefix Name="EP*" Breakline="True" LotLine="False" Layer="V-ROAD-EDGE" Style="Road Edge"/>)"
+        R"(  <FigurePrefix Name="BLDG" Breakline="False" LotLine="False" Layer="V-BLDG" Style="Building"/>)"
+        R"(</FigurePrefixDatabase>)";
+    f2fio::CodeLibraryImportResult res;
+    std::string err;
+    REQUIRE(f2fio::ImportCodeLibraryText(fdb, "standard.fdb_x", &res, &err));
+    CHECK(res.importedCount == 2);
+    REQUIRE(res.library.Find("EP") != nullptr);
+    CHECK(res.library.Find("EP")->kind == f2f::FeatureKind::Line);
+    CHECK(res.library.Find("EP")->breakline);
+    CHECK(res.library.Find("EP")->layer == "V-ROAD-EDGE");
+    REQUIRE(res.library.Find("BLDG") != nullptr);
+    CHECK_FALSE(res.library.Find("BLDG")->breakline);
+  }
+
+  SECTION("Civil 3D Description Key Set (CSV and XML) + Merge") {
+    const char* csv =
+        "Code,Point Style,Point Label Style,Format,Layer,Scale\n"
+        "HYD*,HydrantStyle,Standard,Fire Hydrant $*,V-DOMW-HYDR,1.5\n"
+        "CB*,StormStyle,Standard,Catch Basin,V-STRM-STRC,1.0\n";
+    f2fio::CodeLibraryImportResult csvRes;
+    std::string err;
+    REQUIRE(f2fio::ImportCodeLibraryText(csv, "desckeys.csv", &csvRes, &err));
+    CHECK(csvRes.importedCount == 2);
+    REQUIRE(csvRes.library.Find("HYD") != nullptr);
+    CHECK(csvRes.library.Find("HYD")->fullDescription == "Fire Hydrant");
+    CHECK(csvRes.library.Find("HYD")->pointStyleName == "HydrantStyle");
+    CHECK(csvRes.library.Find("HYD")->layer == "V-DOMW-HYDR");
+
+    const char* xml =
+        R"(<DescriptionKeySet Name="Client">)"
+        R"(  <DescriptionKey Code="PP*" Format="Power Pole $*" Layer="V-POWR-POLE" PointStyle="Pole" Block="POLE_BLK" Scale="1.25"/>)"
+        R"(</DescriptionKeySet>)";
+    f2fio::CodeLibraryImportResult xmlRes;
+    REQUIRE(f2fio::ImportCodeLibraryText(xml, "desckeys.xml", &xmlRes, &err));
+    CHECK(xmlRes.importedCount == 1);
+    REQUIRE(xmlRes.library.Find("PP") != nullptr);
+    CHECK(xmlRes.library.Find("PP")->blockName == "POLE_BLK");
+    CHECK(xmlRes.library.Find("PP")->blockScale == Catch::Approx(1.25));
+
+    // Merge Civil 3D Description Keys into GoSurvey default library without losing existing line codes.
+    f2f::FieldCodeLibrary merged = f2f::DefaultFieldCodeLibrary();
+    CHECK(f2fio::MergeFieldCodeLibraries(merged, csvRes.library) == 2);
+    CHECK(merged.Find("EP") != nullptr);
+    CHECK(merged.Find("HYD")->pointStyleName == "HydrantStyle");
+  }
+
+  SECTION("Civil 3D Linework Code Set (.f2f_x XML)") {
+    const char* f2fx =
+        R"(<LineworkCodeSet Name="Client LWC" Begin="B" End="E" Close="CLS" BeginCurve="PC" EndCurve="PT"/>)";
+    f2fio::CodeLibraryImportResult res;
+    std::string err;
+    REQUIRE(f2fio::ImportCodeLibraryText(f2fx, "client.f2f_x", &res, &err));
+    CHECK(res.importedCount > 0);
+    CHECK(!res.warnings.empty());
+  }
+
+  SECTION("Empty or malformed input fails cleanly with error message") {
+    f2fio::CodeLibraryImportResult res;
+    std::string err;
+    CHECK_FALSE(f2fio::ImportCodeLibraryText("   ", "empty.fld", &res, &err));
+    CHECK(!err.empty());
+    err.clear();
+    CHECK_FALSE(f2fio::ImportCodeLibraryText("<UnrelatedRoot/>", "bad.xml", &res, &err));
+    CHECK(!err.empty());
+  }
+
+  SECTION("Excel (.xlsx) and Google Sheets (.csv) template export and import round-trip") {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / ("gosurvey_f2f_templates_" + std::to_string(stamp));
+    std::filesystem::create_directories(tempDir);
+
+    f2f::FieldCodeLibrary lib;
+    lib.name = "Firm Standard";
+    {
+      f2f::FieldCodeEntry e;
+      e.code = "EP";
+      e.fullDescription = "Edge of Pavement";
+      e.layer = "V-ROAD-EDGE";
+      e.color = "ByLayer";
+      e.linetype = "ByLayer";
+      e.kind = f2f::FeatureKind::Line;
+      e.breakline = true;
+      e.connect3d = true;
+      lib.entries.push_back(e);
+    }
+    {
+      f2f::FieldCodeEntry e;
+      e.code = "OHW";
+      e.fullDescription = "Overhead Wire, 2D";
+      e.layer = "V-POWR-OHLN";
+      e.color = "Yellow";
+      e.linetype = "DASHED";
+      e.kind = f2f::FeatureKind::Line;
+      e.breakline = false;
+      e.connect3d = false;
+      lib.entries.push_back(e);
+    }
+    {
+      f2f::FieldCodeEntry e;
+      e.code = "HYD";
+      e.fullDescription = "Fire Hydrant";
+      e.layer = "V-DOMW-HYDR";
+      e.kind = f2f::FeatureKind::Point;
+      e.pointStyleName = "Utility";
+      e.blockName = "HYD_SYM";
+      e.blockScale = 1.75;
+      lib.entries.push_back(e);
+    }
+
+    std::string err;
+    const std::filesystem::path xlsxPath = tempDir / "firm.xlsx";
+    const std::filesystem::path csvPath = tempDir / "firm.csv";
+    REQUIRE(f2fio::ExportLibraryToXlsxFile(xlsxPath, lib, &err));
+    REQUIRE(f2fio::ExportLibraryToCsvFile(csvPath, lib, &err));
+
+    f2fio::CodeLibraryImportResult xlsxRes;
+    REQUIRE(f2fio::ImportCodeLibraryFile(xlsxPath, &xlsxRes, &err));
+    CHECK(xlsxRes.importedCount == 3);
+    REQUIRE(xlsxRes.library.Find("EP") != nullptr);
+    CHECK(xlsxRes.library.Find("EP")->kind == f2f::FeatureKind::Line);
+    CHECK(xlsxRes.library.Find("EP")->breakline);
+    CHECK(xlsxRes.library.Find("EP")->connect3d);
+    REQUIRE(xlsxRes.library.Find("OHW") != nullptr);
+    CHECK_FALSE(xlsxRes.library.Find("OHW")->connect3d);
+    CHECK(xlsxRes.library.Find("OHW")->fullDescription == "Overhead Wire, 2D");
+    REQUIRE(xlsxRes.library.Find("HYD") != nullptr);
+    CHECK(xlsxRes.library.Find("HYD")->blockName == "HYD_SYM");
+    CHECK(xlsxRes.library.Find("HYD")->blockScale == Catch::Approx(1.75));
+    CHECK(xlsxRes.library.Find("HYD")->pointStyleName == "Utility");
+
+    f2fio::CodeLibraryImportResult csvRes;
+    REQUIRE(f2fio::ImportCodeLibraryFile(csvPath, &csvRes, &err));
+    CHECK(csvRes.importedCount == 3);
+    REQUIRE(csvRes.library.Find("OHW") != nullptr);
+    CHECK_FALSE(csvRes.library.Find("OHW")->connect3d);
+    CHECK(csvRes.library.Find("OHW")->fullDescription == "Overhead Wire, 2D");
+    REQUIRE(csvRes.library.Find("HYD") != nullptr);
+    CHECK(csvRes.library.Find("HYD")->blockScale == Catch::Approx(1.75));
+
+    // Verify shipped templates in resources/field-code-templates/ parse cleanly if present in source tree.
+    const std::filesystem::path shippedDir =
+        std::filesystem::path(__FILE__).parent_path().parent_path() / "resources" / "field-code-templates";
+    if (std::filesystem::exists(shippedDir / "GoSurvey-Field-Code-Template.xlsx")) {
+      f2fio::CodeLibraryImportResult s1, s2, s3;
+      REQUIRE(f2fio::ImportCodeLibraryFile(shippedDir / "GoSurvey-Field-Code-Template.xlsx", &s1, &err));
+      CHECK(s1.importedCount >= 30);
+      CHECK(s1.library.Find("EP") != nullptr);
+      CHECK(s1.library.Find("EP")->breakline);
+      CHECK(s1.library.Find("OHW") != nullptr);
+      CHECK_FALSE(s1.library.Find("OHW")->connect3d);
+
+      REQUIRE(f2fio::ImportCodeLibraryFile(shippedDir / "GoSurvey-Field-Code-Template-Google-Sheets.xlsx", &s2, &err));
+      CHECK(s2.importedCount == s1.importedCount);
+
+      REQUIRE(f2fio::ImportCodeLibraryFile(shippedDir / "GoSurvey-Field-Code-Template-Google-Sheets.csv", &s3, &err));
+      CHECK(s3.importedCount == s1.importedCount);
+    }
+
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+  }
+}

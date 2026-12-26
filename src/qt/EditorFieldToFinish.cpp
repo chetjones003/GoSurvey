@@ -1,0 +1,411 @@
+// Field-to-Finish Code Library dialog (issue #1860).
+#include "EditorWindow.hpp"
+
+#include <GoSurvey/Survey/FieldToFinish.hpp>
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QTableWidget>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+
+namespace f2f = GoSurvey::Survey::f2f;
+
+namespace {
+
+QString Utf8(const std::string& s) { return QString::fromUtf8(s.c_str()); }
+
+std::string ToUtf8(const QString& s) { return s.toUtf8().toStdString(); }
+
+enum Col {
+  ColCode = 0,
+  ColKind,
+  ColLayer,
+  ColColor,
+  ColLinetype,
+  ColFullDesc,
+  ColBreakline,
+  Col3D,
+  ColPointStyle,
+  ColBlockName,
+  ColBlockScale,
+  ColCount
+};
+
+}  // namespace
+
+void EditorWindow::ShowFieldToFinishLibrary() {
+  m_ModalOpen = true;
+  QDialog dialog(this);
+  dialog.setObjectName("fieldToFinishLibraryDialog");
+  dialog.setWindowTitle("Field-to-Finish Code Library");
+  dialog.resize(1020, 560);
+
+  const bool readOnly = ActiveDrawingReadOnly();
+
+  auto* root = new QVBoxLayout(&dialog);
+  root->setContentsMargins(14, 12, 14, 12);
+  root->setSpacing(10);
+
+  if (readOnly) {
+    root->addWidget(new QLabel("This project is open read-only. Changes cannot be applied to the drawing.", &dialog));
+  }
+
+  auto* topBar = new QHBoxLayout;
+  topBar->addWidget(new QLabel("Library name:", &dialog));
+  auto* nameEdit = new QLineEdit(Utf8(m_State.drawing.fieldToFinish.library.name), &dialog);
+  nameEdit->setObjectName("f2fLibraryName");
+  nameEdit->setEnabled(!readOnly);
+  topBar->addWidget(nameEdit, 1);
+
+  auto* autoCheck = new QCheckBox("Auto-run Field-to-Finish on point imports and code edits", &dialog);
+  autoCheck->setObjectName("f2fAutoRebuild");
+  autoCheck->setChecked(m_State.drawing.fieldToFinish.autoRebuild);
+  autoCheck->setEnabled(!readOnly);
+  topBar->addWidget(autoCheck);
+  root->addLayout(topBar);
+
+  auto* filterEdit = new QLineEdit(&dialog);
+  filterEdit->setObjectName("f2fLibraryFilter");
+  filterEdit->setPlaceholderText("Filter codes by code, layer, or description...");
+  filterEdit->setClearButtonEnabled(true);
+  root->addWidget(filterEdit);
+
+  auto* table = new QTableWidget(&dialog);
+  table->setObjectName("f2fLibraryTable");
+  table->setColumnCount(ColCount);
+  table->setHorizontalHeaderLabels({"Code", "Kind", "Layer", "Color", "Linetype", "Full description",
+                                    "Breakline", "3D", "Point style", "Block symbol", "Block scale"});
+  table->verticalHeader()->hide();
+  table->verticalHeader()->setDefaultSectionSize(28);
+  table->setSelectionBehavior(QAbstractItemView::SelectRows);
+  table->setSelectionMode(QAbstractItemView::SingleSelection);
+  table->setAlternatingRowColors(true);
+  table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+  table->horizontalHeader()->setSectionResizeMode(ColFullDesc, QHeaderView::Stretch);
+  table->horizontalHeader()->setStretchLastSection(false);
+  root->addWidget(table, 1);
+
+  auto addEntryRow = [&](const f2f::FieldCodeEntry& e) {
+    const int row = table->rowCount();
+    table->insertRow(row);
+
+    auto makeText = [&](int col, const std::string& val) {
+      auto* item = new QTableWidgetItem(Utf8(val));
+      if (readOnly) item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+      table->setItem(row, col, item);
+    };
+    auto makeCheck = [&](int col, bool checked) {
+      auto* item = new QTableWidgetItem;
+      item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | (readOnly ? Qt::NoItemFlags : Qt::ItemIsUserCheckable));
+      item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+      table->setItem(row, col, item);
+    };
+
+    makeText(ColCode, e.code);
+
+    auto* kindCombo = new QComboBox(table);
+    kindCombo->addItems({"Point", "Line"});
+    kindCombo->setCurrentIndex(e.kind == f2f::FeatureKind::Line ? 1 : 0);
+    kindCombo->setEnabled(!readOnly);
+    table->setCellWidget(row, ColKind, kindCombo);
+
+    makeText(ColLayer, e.layer);
+    makeText(ColColor, e.color);
+    makeText(ColLinetype, e.linetype);
+    makeText(ColFullDesc, e.fullDescription);
+    makeCheck(ColBreakline, e.breakline);
+    makeCheck(Col3D, e.connect3d);
+    makeText(ColPointStyle, e.pointStyleName);
+    makeText(ColBlockName, e.blockName);
+    makeText(ColBlockScale, QString::number(e.blockScale, 'g', 17).toStdString());
+  };
+
+  auto populateTable = [&](const f2f::FieldCodeLibrary& lib) {
+    const QSignalBlocker block(table);
+    table->setRowCount(0);
+    nameEdit->setText(Utf8(lib.name));
+    for (const f2f::FieldCodeEntry& e : lib.entries) addEntryRow(e);
+    table->resizeColumnsToContents();
+    table->setColumnWidth(ColCode, std::max(table->columnWidth(ColCode), 74));
+    table->setColumnWidth(ColKind, std::max(table->columnWidth(ColKind), 88));
+    table->setColumnWidth(ColBreakline, 74);
+    table->setColumnWidth(Col3D, 50);
+    table->setColumnWidth(ColBlockScale, 84);
+  };
+
+  auto readRowFromUi = [&](int row, bool allowBlankCode) -> std::optional<f2f::FieldCodeEntry> {
+    if (row < 0 || row >= table->rowCount()) return std::nullopt;
+    auto cellText = [&](int col) -> std::string {
+      auto* item = table->item(row, col);
+      return item ? ToUtf8(item->text().trimmed()) : std::string();
+    };
+    f2f::FieldCodeEntry e;
+    e.code = f2f::UpperAscii(cellText(ColCode));
+    if (e.code.empty() && !allowBlankCode) return std::nullopt;
+    if (auto* combo = qobject_cast<QComboBox*>(table->cellWidget(row, ColKind))) {
+      e.kind = combo->currentIndex() == 1 ? f2f::FeatureKind::Line : f2f::FeatureKind::Point;
+    }
+    e.layer = cellText(ColLayer);
+    e.color = cellText(ColColor);
+    if (e.color.empty()) e.color = "ByLayer";
+    e.linetype = cellText(ColLinetype);
+    if (e.linetype.empty()) e.linetype = "ByLayer";
+    e.fullDescription = cellText(ColFullDesc);
+    e.breakline = table->item(row, ColBreakline) && table->item(row, ColBreakline)->checkState() == Qt::Checked;
+    e.connect3d = !table->item(row, Col3D) || table->item(row, Col3D)->checkState() == Qt::Checked;
+    e.pointStyleName = cellText(ColPointStyle);
+    e.blockName = cellText(ColBlockName);
+    bool ok = false;
+    const double sc = table->item(row, ColBlockScale) ? table->item(row, ColBlockScale)->text().toDouble(&ok) : 1.0;
+    e.blockScale = (ok && std::isfinite(sc) && sc > 0.0) ? sc : 1.0;
+    return e;
+  };
+
+  auto readLibraryFromUi = [&]() -> f2f::FieldCodeLibrary {
+    f2f::FieldCodeLibrary lib;
+    lib.name = ToUtf8(nameEdit->text().trimmed());
+    if (lib.name.empty()) lib.name = "Custom";
+    for (int row = 0; row < table->rowCount(); ++row) {
+      if (auto entry = readRowFromUi(row, /*allowBlankCode=*/false)) {
+        lib.entries.push_back(std::move(*entry));
+      }
+    }
+    return lib;
+  };
+
+  auto applyFilter = [&] {
+    const QString needle = filterEdit->text().trimmed();
+    for (int row = 0; row < table->rowCount(); ++row) {
+      bool match = needle.isEmpty();
+      for (int col : {ColCode, ColLayer, ColFullDesc, ColPointStyle, ColBlockName}) {
+        if (auto* item = table->item(row, col)) {
+          if (item->text().contains(needle, Qt::CaseInsensitive)) {
+            match = true;
+            break;
+          }
+        }
+      }
+      table->setRowHidden(row, !match);
+    }
+  };
+  connect(filterEdit, &QLineEdit::textChanged, &dialog, applyFilter);
+
+  auto* rowTools = new QHBoxLayout;
+  auto* addBtn = new QPushButton("Add code", &dialog);
+  auto* dupBtn = new QPushButton("Duplicate", &dialog);
+  auto* delBtn = new QPushButton("Remove", &dialog);
+  auto* resetBtn = new QPushButton("Reset to defaults", &dialog);
+  auto* importBtn = new QPushButton("Import…", &dialog);
+  importBtn->setObjectName("f2fImportLibrary");
+  importBtn->setToolTip("Import Excel .xlsx, Google Sheets .csv, Carlson .fld, Civil 3D .fdb_x/.f2f_x/Desc Keys, or GoSurvey JSON");
+  auto* exportBtn = new QPushButton("Export…", &dialog);
+  exportBtn->setObjectName("f2fExportLibrary");
+  auto* templateBtn = new QPushButton("Template Creator…", &dialog);
+  templateBtn->setObjectName("f2fOpenTemplateCreator");
+  templateBtn->setToolTip("Open the Field-to-Finish Template Creator window (F2FTEMPLATE)");
+  auto* saveUserBtn = new QPushButton("Save as user default", &dialog);
+  auto* saveProjBtn = new QPushButton("Save to project", &dialog);
+  auto* relinkBtn = new QPushButton("Re-link detached", &dialog);
+  auto* surfaceBtn = new QPushButton("Create / Link Surface", &dialog);
+
+  addBtn->setEnabled(!readOnly);
+  dupBtn->setEnabled(!readOnly);
+  delBtn->setEnabled(!readOnly);
+  resetBtn->setEnabled(!readOnly);
+  importBtn->setEnabled(!readOnly);
+  relinkBtn->setEnabled(!readOnly && !m_State.drawing.fieldToFinish.detachedKeys.empty());
+  surfaceBtn->setEnabled(!readOnly && !m_State.blockEditActive);
+
+  const std::uint32_t activeProjUid = ActiveOrHomeProjectUid(m_State);
+  bool projectWritable = false;
+  for (const auto& s : m_State.openProjects) {
+    if (s.uid == activeProjUid && !s.readOnly) {
+      projectWritable = true;
+      break;
+    }
+  }
+  saveProjBtn->setEnabled(projectWritable);
+
+  rowTools->addWidget(addBtn);
+  rowTools->addWidget(dupBtn);
+  rowTools->addWidget(delBtn);
+  rowTools->addWidget(resetBtn);
+  rowTools->addWidget(importBtn);
+  rowTools->addWidget(exportBtn);
+  rowTools->addWidget(templateBtn);
+  rowTools->addStretch();
+  rowTools->addWidget(relinkBtn);
+  rowTools->addWidget(surfaceBtn);
+  rowTools->addWidget(saveUserBtn);
+  rowTools->addWidget(saveProjBtn);
+  root->addLayout(rowTools);
+
+  connect(addBtn, &QPushButton::clicked, &dialog, [&] {
+    f2f::FieldCodeEntry e;
+    e.code = "NEW";
+    e.kind = f2f::FeatureKind::Line;
+    e.layer = "0";
+    addEntryRow(e);
+    const int r = table->rowCount() - 1;
+    table->selectRow(r);
+    table->scrollToItem(table->item(r, ColCode));
+    table->editItem(table->item(r, ColCode));
+  });
+
+  connect(dupBtn, &QPushButton::clicked, &dialog, [&] {
+    const int r = table->currentRow();
+    if (auto copy = readRowFromUi(r, /*allowBlankCode=*/true)) {
+      copy->code = copy->code.empty() ? "NEW_COPY" : (copy->code + "_COPY");
+      addEntryRow(*copy);
+      table->selectRow(table->rowCount() - 1);
+    }
+  });
+
+  connect(delBtn, &QPushButton::clicked, &dialog, [&] {
+    const int r = table->currentRow();
+    if (r >= 0) table->removeRow(r);
+  });
+
+  connect(resetBtn, &QPushButton::clicked, &dialog, [&] {
+    if (QMessageBox::question(&dialog, "Reset code library",
+                              "Replace the current table with GoSurvey's built-in default codes?",
+                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+      return;
+    }
+    populateTable(f2f::DefaultFieldCodeLibrary());
+    applyFilter();
+  });
+
+  connect(importBtn, &QPushButton::clicked, &dialog, [&] {
+    const QString file = QFileDialog::getOpenFileName(
+        &dialog, "Import Field-to-Finish Code Library", BundledFieldCodeTemplatesDir(),
+        "All supported code libraries (*.xlsx *.fld *.fdb_x *.f2f_x *.xml *.csv *.json);;"
+        "Excel / Google Sheets Workbook (*.xlsx);;"
+        "Carlson Field-to-Finish (*.fld);;"
+        "Civil 3D Figure Prefix / Linework / Desc Keys (*.fdb_x *.f2f_x *.xml *.csv);;"
+        "GoSurvey JSON (*.json);;All files (*)");
+    if (file.isEmpty()) return;
+
+    f2f::FieldCodeLibrary imported;
+    QString summary, err;
+    if (!ImportFieldToFinishLibraryFromFile(file, &imported, &summary, &err)) {
+      QMessageBox::warning(&dialog, "Import failed", err);
+      return;
+    }
+
+    QMessageBox modeBox(QMessageBox::Question, "Import Code Library",
+                        summary + "\n\nMerge imported codes into the current table, or replace it?",
+                        QMessageBox::NoButton, &dialog);
+    auto* mergeBtn = modeBox.addButton("Merge", QMessageBox::AcceptRole);
+    auto* replaceBtn = modeBox.addButton("Replace", QMessageBox::DestructiveRole);
+    modeBox.addButton(QMessageBox::Cancel);
+    modeBox.setDefaultButton(mergeBtn);
+    modeBox.exec();
+
+    if (modeBox.clickedButton() == mergeBtn) {
+      f2f::FieldCodeLibrary merged = readLibraryFromUi();
+      for (const f2f::FieldCodeEntry& incoming : imported.entries) {
+        bool updated = false;
+        for (f2f::FieldCodeEntry& existing : merged.entries) {
+          if (f2f::CodeEqualsIgnoreCase(existing.code, incoming.code)) {
+            existing = incoming;
+            updated = true;
+            break;
+          }
+        }
+        if (!updated) merged.entries.push_back(incoming);
+      }
+      populateTable(merged);
+      applyFilter();
+    } else if (modeBox.clickedButton() == replaceBtn) {
+      populateTable(imported);
+      applyFilter();
+    }
+  });
+
+  connect(exportBtn, &QPushButton::clicked, &dialog, [&] {
+    const QString file = QFileDialog::getSaveFileName(
+        &dialog, "Export Field-to-Finish Code Library", "field-codes.xlsx",
+        "Excel Workbook (*.xlsx);;Google Sheets / Excel CSV (*.csv);;GoSurvey Code Library (*.json);;All files (*)");
+    if (file.isEmpty()) return;
+    QString err;
+    if (ExportFieldToFinishLibraryToFile(file, readLibraryFromUi(), &err)) {
+      QMessageBox::information(&dialog, "Exported", "Saved Field-to-Finish code library.");
+    } else {
+      QMessageBox::warning(&dialog, "Export failed", err);
+    }
+  });
+
+  connect(templateBtn, &QPushButton::clicked, &dialog, [&] {
+    m_State.showFieldToFinishTemplateWindow = true;
+    dialog.reject();
+  });
+
+  connect(saveUserBtn, &QPushButton::clicked, &dialog, [&] {
+    std::string err;
+    if (SaveFieldToFinishLibraryToUserDefault(readLibraryFromUi(), &err)) {
+      QMessageBox::information(&dialog, "Saved user default",
+                               "Saved as your default Field-to-Finish code library for new drawings.");
+    } else {
+      QMessageBox::warning(&dialog, "Save failed", Utf8(err));
+    }
+  });
+
+  connect(saveProjBtn, &QPushButton::clicked, &dialog, [&] {
+    std::string err;
+    if (SaveFieldToFinishLibraryToProject(activeProjUid, readLibraryFromUi(), &err)) {
+      QMessageBox::information(&dialog, "Saved to project",
+                               "Saved the Field-to-Finish code library to the project.");
+    } else {
+      QMessageBox::warning(&dialog, "Save failed", Utf8(err));
+    }
+  });
+
+  connect(relinkBtn, &QPushButton::clicked, &dialog, [&] {
+    RelinkAndRebuildFieldToFinish(m_State, &m_Log);
+    relinkBtn->setEnabled(false);
+    Refresh();
+  });
+
+  connect(surfaceBtn, &QPushButton::clicked, &dialog, [&] {
+    if (readOnly) return;
+    CreateOrLinkFieldToFinishSurface(m_State, {}, &m_Log);
+    Refresh();
+  });
+
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+  auto* applyBtn = buttons->addButton("Apply && Rebuild", QDialogButtonBox::AcceptRole);
+  applyBtn->setObjectName("f2fApplyRebuild");
+  applyBtn->setProperty("primaryAction", true);
+  applyBtn->setEnabled(!readOnly);
+  root->addWidget(buttons);
+
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  connect(applyBtn, &QPushButton::clicked, &dialog, [&] {
+    if (readOnly) return;
+    PushUndoSnapshot(m_State, "Update Field-to-Finish code library");
+    m_State.drawing.fieldToFinish.library = readLibraryFromUi();
+    m_State.drawing.fieldToFinish.autoRebuild = autoCheck->isChecked();
+    RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true);
+    dialog.accept();
+  });
+
+  populateTable(m_State.drawing.fieldToFinish.library);
+  dialog.exec();
+  m_ModalOpen = false;
+  Refresh();
+}

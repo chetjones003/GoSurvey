@@ -41,6 +41,7 @@
 #include "RecentDrawings.hpp"
 #include "WhatsNewLogic.hpp"
 #include "Project.hpp"
+#include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
 #include "update/UpdateService.hpp"
 #include "telemetry/TelemetryService.hpp"
 #include "platform/HttpFetch.hpp"
@@ -810,8 +811,108 @@ bool EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QSt
     m_State.activeDocFilePath.clear();
     m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   }
+  SeedFieldToFinishLibraryForActiveDrawing(projectUid);
   m_Viewport->InvalidateGeometry();
   Refresh();
+  return true;
+}
+
+void EditorWindow::SeedFieldToFinishLibraryForActiveDrawing(std::uint32_t projectUid) {
+  std::string projectSettingsJson;
+  if (projectUid != 0) {
+    for (const auto& session : m_State.openProjects) {
+      if (session.uid == projectUid) {
+        projectSettingsJson = session.project.settingsJson;
+        break;
+      }
+    }
+  }
+  const std::filesystem::path dir = UserDataDirectory();
+  const std::filesystem::path userFile =
+      !dir.empty() ? (dir / "gosurvey-field-codes.json") : (AppExecutableDirectory() / "gosurvey-field-codes.json");
+  m_State.drawing.fieldToFinish.library = f2fio::SeedLibraryForNewDrawing(projectSettingsJson, userFile);
+}
+
+bool EditorWindow::SaveFieldToFinishLibraryToUserDefault(const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                                         std::string* err) {
+  const std::filesystem::path dir = UserDataDirectory();
+  const std::filesystem::path userFile =
+      !dir.empty() ? (dir / "gosurvey-field-codes.json") : (AppExecutableDirectory() / "gosurvey-field-codes.json");
+  const bool ok = f2fio::SaveLibraryFile(userFile, lib, err);
+  if (ok) m_Log.push_back("Field-to-Finish — saved user default code library.");
+  return ok;
+}
+
+bool EditorWindow::SaveFieldToFinishLibraryToProject(std::uint32_t projectUid,
+                                                     const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                                     std::string* err) {
+  for (auto& session : m_State.openProjects) {
+    if (session.uid != projectUid || session.readOnly) continue;
+    gsproj::Project updated = session.project;
+    updated.settingsJson = f2fio::WriteProjectLibrary(updated.settingsJson, lib);
+    if (gsproj::Save(updated, err)) {
+      session.project = std::move(updated);
+      m_Log.push_back("Field-to-Finish — saved code library to project \"" + session.project.name + "\".");
+      return true;
+    }
+    return false;
+  }
+  if (err) *err = "No writable open project found.";
+  return false;
+}
+
+bool EditorWindow::ImportFieldToFinishLibraryFromFile(const QString& path,
+                                                      GoSurvey::Survey::f2f::FieldCodeLibrary* outLib,
+                                                      QString* outSummary, QString* outErr) {
+  if (!outLib) return false;
+  f2fio::CodeLibraryImportResult res;
+  std::string err;
+  const std::filesystem::path fsPath = std::filesystem::u8path(path.toUtf8().toStdString());
+  if (!f2fio::ImportCodeLibraryFile(fsPath, &res, &err)) {
+    if (outErr) *outErr = QString::fromUtf8(err.c_str());
+    return false;
+  }
+  *outLib = std::move(res.library);
+  QString summary = QString("Imported %1 code(s) from %2.")
+                        .arg(res.importedCount)
+                        .arg(QString::fromUtf8(res.detectedFormat.c_str()));
+  if (res.skippedCount > 0) summary += QString(" (%1 row(s) skipped)").arg(res.skippedCount);
+  for (const std::string& w : res.warnings) {
+    summary += QStringLiteral("\n") + QString::fromUtf8(w.c_str());
+  }
+  if (outSummary) *outSummary = summary;
+  m_Log.push_back("F2FLIBRARY — " + summary.toUtf8().toStdString());
+  return true;
+}
+
+QString EditorWindow::BundledFieldCodeTemplatesDir() const {
+  const auto bundled = ResolveBundledAssetPath(std::filesystem::path("resources") / "field-code-templates");
+  std::error_code ec;
+  if (!bundled.empty() && std::filesystem::exists(bundled, ec)) {
+    return QString::fromStdWString(bundled.wstring());
+  }
+  return {};
+}
+
+bool EditorWindow::ExportFieldToFinishLibraryToFile(const QString& path,
+                                                    const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                                    QString* outErr) {
+  std::string err;
+  const std::filesystem::path fsPath = std::filesystem::u8path(path.toUtf8().toStdString());
+  const QString lower = path.toLower();
+  bool ok = false;
+  if (lower.endsWith(".xlsx")) {
+    ok = f2fio::ExportLibraryToXlsxFile(fsPath, lib, &err);
+  } else if (lower.endsWith(".csv")) {
+    ok = f2fio::ExportLibraryToCsvFile(fsPath, lib, &err);
+  } else {
+    ok = f2fio::SaveLibraryFile(fsPath, lib, &err);
+  }
+  if (!ok) {
+    if (outErr) *outErr = QString::fromUtf8(err.c_str());
+    return false;
+  }
+  m_Log.push_back("F2FLIBRARY — exported code library to \"" + path.toUtf8().toStdString() + "\".");
   return true;
 }
 

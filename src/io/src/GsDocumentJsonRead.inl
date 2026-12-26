@@ -85,6 +85,98 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       st.drawing.pointGroups.push_back(std::move(g));
     }
   }
+  // Field-to-Finish (issue #1860). Absent in older files -> defaults (built-in library, autoRebuild=true).
+  st.drawing.fieldToFinish = {};
+  if (doc.contains("fieldToFinish") && doc["fieldToFinish"].is_object()) {
+    const auto& f2fObj = doc["fieldToFinish"];
+    auto strOr = [](const nlohmann::json& o, const char* k, const char* def) -> std::string {
+      const auto it = o.find(k);
+      return (it != o.end() && it->is_string()) ? it->get<std::string>() : std::string(def);
+    };
+    auto boolOr = [](const nlohmann::json& o, const char* k, bool def) -> bool {
+      const auto it = o.find(k);
+      return (it != o.end() && it->is_boolean()) ? it->get<bool>() : def;
+    };
+    auto numOr = [](const nlohmann::json& o, const char* k, double def) -> double {
+      const auto it = o.find(k);
+      return (it != o.end() && it->is_number()) ? it->get<double>() : def;
+    };
+    st.drawing.fieldToFinish.autoRebuild = boolOr(f2fObj, "autoRebuild", true);
+    if (f2fObj.contains("library") && f2fObj["library"].is_object()) {
+      const auto& libObj = f2fObj["library"];
+      GoSurvey::Survey::f2f::FieldCodeLibrary lib;
+      lib.name = strOr(libObj, "name", "GoSurvey Default");
+      if (libObj.contains("entries") && libObj["entries"].is_array()) {
+        for (const auto& eo : libObj["entries"]) {
+          if (!eo.is_object()) continue;
+          GoSurvey::Survey::f2f::FieldCodeEntry e;
+          e.code = strOr(eo, "code", "");
+          if (e.code.empty()) continue;
+          e.fullDescription = strOr(eo, "fullDescription", "");
+          e.layer = strOr(eo, "layer", "");
+          e.color = strOr(eo, "color", "ByLayer");
+          e.linetype = strOr(eo, "linetype", "ByLayer");
+          const std::string kindStr = strOr(eo, "kind", "point");
+          e.kind = (kindStr == "line" || kindStr == "Line")
+                       ? GoSurvey::Survey::f2f::FeatureKind::Line
+                       : GoSurvey::Survey::f2f::FeatureKind::Point;
+          e.breakline = boolOr(eo, "breakline", false);
+          e.connect3d = boolOr(eo, "connect3d", true);
+          e.pointStyleName = strOr(eo, "pointStyleName", "");
+          e.blockName = strOr(eo, "blockName", "");
+          e.blockScale = numOr(eo, "blockScale", 1.0);
+          if (!std::isfinite(e.blockScale) || e.blockScale <= 0.0) e.blockScale = 1.0;
+          lib.entries.push_back(std::move(e));
+        }
+      }
+      st.drawing.fieldToFinish.library = std::move(lib);
+    }
+    if (f2fObj.contains("detachedKeys") && f2fObj["detachedKeys"].is_array()) {
+      for (const auto& v : f2fObj["detachedKeys"]) {
+        if (v.is_string() && !v.get<std::string>().empty())
+          st.drawing.fieldToFinish.detachedKeys.push_back(v.get<std::string>());
+      }
+    }
+    if (f2fObj.contains("autoExpandedDescriptions") && f2fObj["autoExpandedDescriptions"].is_object()) {
+      for (auto it = f2fObj["autoExpandedDescriptions"].begin();
+           it != f2fObj["autoExpandedDescriptions"].end(); ++it) {
+        if (!it.value().is_string()) continue;
+        try {
+          const int id = std::stoi(it.key());
+          st.drawing.fieldToFinish.autoExpandedDescriptions[id] = it.value().get<std::string>();
+        } catch (...) {
+        }
+      }
+    }
+    if (f2fObj.contains("reviewThresholds") && f2fObj["reviewThresholds"].is_object()) {
+      const auto& rtObj = f2fObj["reviewThresholds"];
+      auto& rt = st.drawing.fieldToFinish.reviewThresholds;
+      st.drawing.fieldToFinish.customReviewThresholds = true;
+      rt.rodHeightJump = numOr(rtObj, "rodHeightJump", rt.rodHeightJump);
+      rt.zigZagTurnDeg = numOr(rtObj, "zigZagTurnDeg", rt.zigZagTurnDeg);
+      rt.crossingElevDelta = numOr(rtObj, "crossingElevDelta", rt.crossingElevDelta);
+      rt.duplicateTolerance = numOr(rtObj, "duplicateTolerance", rt.duplicateTolerance);
+      rt.surfaceSpikeGradePct = numOr(rtObj, "surfaceSpikeGradePct", rt.surfaceSpikeGradePct);
+      rt.surfaceSpikeNeighborRatio = numOr(rtObj, "surfaceSpikeNeighborRatio", rt.surfaceSpikeNeighborRatio);
+      if (rtObj.contains("codeOverrides") && rtObj["codeOverrides"].is_array()) {
+        for (const auto& ovo : rtObj["codeOverrides"]) {
+          if (!ovo.is_object()) continue;
+          GoSurvey::Survey::f2f::FieldReviewCodeOverride ov;
+          ov.code = strOr(ovo, "code", "");
+          if (ov.code.empty()) continue;
+          ov.rodHeightJump = numOr(ovo, "rodHeightJump", -1.0);
+          ov.zigZagTurnDeg = numOr(ovo, "zigZagTurnDeg", -1.0);
+          rt.codeOverrides.push_back(std::move(ov));
+        }
+      }
+    }
+    if (f2fObj.contains("dismissedReviewKeys") && f2fObj["dismissedReviewKeys"].is_array()) {
+      for (const auto& v : f2fObj["dismissedReviewKeys"]) {
+        if (v.is_string() && !v.get<std::string>().empty())
+          st.drawing.fieldToFinish.dismissedReviewKeys.push_back(v.get<std::string>());
+      }
+    }
+  }
   st.drawing.modelUnitsPerPlottedInch = doc.value("modelUnitsPerPlottedInch", 50.f);
   st.drawing.drawingInsUnits = doc.value("drawingInsUnits", 2);
   auto& source = st.drawing.sourceDrawing;
@@ -1974,6 +2066,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         for (const auto& g : el["sourcePointGroups"])
           if (g.is_string())
             s.sourcePointGroups.push_back(g.get<std::string>());
+      s.fieldToFinishBreaklines = el.contains("fieldToFinishBreaklines") &&
+                                  el["fieldToFinishBreaklines"].is_boolean() &&
+                                  el["fieldToFinishBreaklines"].get<bool>();
+      s.fieldToFinishPoints = el.contains("fieldToFinishPoints") && el["fieldToFinishPoints"].is_boolean() &&
+                              el["fieldToFinishPoints"].get<bool>();
       // REQ-069. Ids are resolved lazily against the current drawing the next time the surface
       // rebuilds (BuildSurfaceFromSources / ResolveSurfaceInputs) — the same lazy-resolution rule
       // every other stable-id reference in this codebase already follows (ADR-027). An id that no

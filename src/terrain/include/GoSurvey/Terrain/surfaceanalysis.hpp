@@ -19,6 +19,7 @@
 /// The arithmetic is `double` over the TIN's `double` storage, per architecture §11.8 — the same
 /// widening `contourgen` and `TinElevationAt` document, and for the same reason.
 
+#include <cstdint>
 #include <vector>
 
 /// The three corners of one triangle, read from the TIN by the caller (§11.8).
@@ -87,3 +88,21 @@ bool TriangleDownhillAspectDeg(const AnalysisTriangle& t, double flatGradePct, d
 /// \p upperBounds must be **strictly ascending**. It is not sorted here: the returned index selects
 /// the caller's colour for that band, so reordering the bounds would silently repaint the surface.
 int AssignBand(double value, const std::vector<double>& upperBounds);
+
+/// One isolated steep vertex / spike detected on a TIN surface (issue #1860 Slice 4).
+struct TinSurfaceSpike {
+  std::uint32_t vertexIndex = 0;
+  double x = 0.0;
+  double y = 0.0;
+  double z = 0.0;
+  double maxGradePct = 0.0;
+  double neighborMedianGradePct = 0.0;
+  double elevDeltaFromNeighbors = 0.0;
+};
+
+/// Finds isolated steep TIN spikes (triangles >= \p minGradePct whose grade is also >= \p minNeighborRatio
+/// times the median grade of surrounding triangles), deduplicated per outlier vertex.
+[[nodiscard]] std::vector<TinSurfaceSpike> DetectTinSurfaceSpikes(const std::vector<double>& vertsXyz,
+                                                                  const std::vector<std::uint32_t>& indices,
+                                                                  double minGradePct = 100.0,
+                                                                  double minNeighborRatio = 3.0);

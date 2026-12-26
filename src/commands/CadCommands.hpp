@@ -1686,6 +1686,30 @@ void EnsureEntityIds(AppCommandState& st);
 /// Capture the active tab's current geometry into the undo stack; clears redo stack; trims to undoHistoryMaxSize.
 void PushUndoSnapshot(AppCommandState& st, const std::string& description);
 
+// Field-to-Finish live rebuild & edit-lock helpers (issue #1860; implemented in src/commands/f2f/CadFieldToFinishCommands.cpp).
+struct FieldToFinishRebuildSummary {
+  std::size_t stringsBuilt = 0;
+  std::size_t symbolsBuilt = 0;
+  std::size_t pointsStyled = 0;
+  std::size_t unmatchedPoints = 0;
+};
+FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log = nullptr,
+                                                 bool forceEvenIfAutoOff = false);
+[[nodiscard]] bool CadEntityFieldToFinishLocked(const AppCommandState& st, const SelectedEntity& e,
+                                                std::string* outKey = nullptr);
+[[nodiscard]] std::string FieldToFinishLockMessage(const char* action, std::string_view key);
+std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector<std::string>* log = nullptr);
+FieldToFinishRebuildSummary RelinkAndRebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log = nullptr);
+void MigrateFieldToFinishPointId(AppCommandState& st, int oldPointId, int newPointId);
+bool CreateOrLinkFieldToFinishSurface(AppCommandState& st, const std::string& surfaceName = {},
+                                      std::vector<std::string>* log = nullptr);
+[[nodiscard]] GoSurvey::Survey::f2f::FieldReviewThresholds EffectiveFieldReviewThresholds(const AppCommandState& st);
+[[nodiscard]] std::vector<GoSurvey::Survey::f2f::FieldReviewItem> RunFullFieldReview(
+    const AppCommandState& st, std::size_t* outDismissedCount = nullptr);
+bool DismissFieldReviewItem(AppCommandState& st, const std::string& itemKey, std::vector<std::string>* log = nullptr);
+std::size_t RestoreDismissedFieldReviewItems(AppCommandState& st, std::vector<std::string>* log = nullptr);
+bool FocusFieldReviewItem(AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewItem& item);
+
 /// Capture / restore the whole model-geometry set as a value (same fields the undo stack uses).
 /// Public so the block editor (ADR-043) can stash the drawing while a definition is edited in place.
 [[nodiscard]] DrawingGeometrySnapshot CadCaptureGeometrySnapshot(const AppCommandState& st,

@@ -1,0 +1,24 @@
+# 0024. Field-to-Finish generates edit-locked 3D polylines from point raw codes
+
+- Status: Accepted
+- Date: 2026-12-26
+
+## Context
+
+Field-to-Finish (#1860) makes the drawing a live result of survey point codes: fixing a mis-coded shot rebuilds its linework and downstream surface without hand-redrawing. Two hard-to-reverse data-model choices govern how linework stays live without breaking CAD interop or silently clobbering manual drafting:
+
+1. Whether generated linework is a new entity type or ordinary CAD polylines/blocks with provenance.
+2. What happens when a user attempts to move, stretch, trim, or delete generated linework directly.
+
+## Decision
+
+1. **Ordinary 3D polylines and block INSERTs with provenance.** Generated linework is stored as ordinary `CadPolyline` entities (preserving every surveyed shot as a vertex, with exact XY sub-arc bulges for `PC`..`PT` circular arcs so surveyed elevations stay intact for 3D breaklines) and optional `CadBlockRef` symbols. Each managed entity carries a deterministic `EntityAttributes::fieldToFinishKey` anchored to persistent point IDs (e.g. `EP:1@101`, `SYM:104:MH`), preserving stable `EntityAttributes::id` across rebuilds so surface breaklines and line labels remain linked.
+2. **Driven by `SurveyPoint::rawDescription`.** Editing a point's raw code in Properties, the Point Table, or the Field Review panel rebuilds affected strings in one atomic `PushUndoSnapshot` step and syncs through `ProjectPointDb`. Code entries optionally expand `SurveyPoint::description` unless the user has manually customized it.
+3. **Locked until explicitly detached.** Entities with a non-empty `fieldToFinishKey` refuse direct geometry edits (grips, `MOVE`, `ROTATE`, `SCALE`, `STRETCH`, `MIRROR`-erase, `TRIM`, `ERASE`) and direct the user to edit the point codes or run `F2FDETACH`. Detaching clears `fieldToFinishKey` and records the key in `DrawingContent::fieldToFinish.detachedKeys` so rebuilds leave the drafted geometry alone until `F2FRELINK`.
+4. **Embedded library with layered seeding.** The active `FieldCodeLibrary` lives in `DrawingContent` (self-contained and undoable) and seeds new drawings from Project (`.gsproj`) → User default (`gosurvey-field-codes.json`) → built-in defaults.
+
+## Consequences
+
+- Generated linework immediately works with snaps, DWG/DXF export, rendering, and breaklines with no parallel entity store.
+- Live linework and drafted edits cannot silently conflict: either the points own the line, or the user explicitly detaches it.
+- Copying (`COPY`) a managed entity clears `fieldToFinishKey` on the duplicate so copies behave as ordinary drafted geometry.

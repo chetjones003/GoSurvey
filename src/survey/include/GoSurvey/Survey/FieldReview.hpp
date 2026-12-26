@@ -1,0 +1,93 @@
+#pragma once
+
+#include <GoSurvey/Survey/FieldToFinish.hpp>
+
+#include <cstdint>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+namespace GoSurvey::Survey::f2f {
+
+/// Category of a Field Review diagnostic item (issue #1860 Slice 4).
+enum class ReviewIssueKind : std::uint8_t {
+  RodHeightBust = 0,
+  ZigZag = 1,
+  CrossingBreaklines = 2,
+  SurfaceSpike = 3,
+  OpenBegin = 4,
+  DuplicatePoint = 5,
+};
+
+/// Human-readable category label for UI grouping and command reports.
+[[nodiscard]] const char* ReviewIssueKindLabel(ReviewIssueKind kind);
+
+/// Optional per-code threshold override (negative values inherit global thresholds).
+struct FieldReviewCodeOverride {
+  std::string code;
+  double rodHeightJump = -1.0;
+  double zigZagTurnDeg = -1.0;
+
+  [[nodiscard]] bool operator==(const FieldReviewCodeOverride& o) const {
+    return code == o.code && rodHeightJump == o.rodHeightJump && zigZagTurnDeg == o.zigZagTurnDeg;
+  }
+  [[nodiscard]] bool operator!=(const FieldReviewCodeOverride& o) const { return !(*this == o); }
+};
+
+/// Configurable review thresholds in the drawing's linear units (plus degrees / percent).
+struct FieldReviewThresholds {
+  /// Elevation jump against neighbours on the same 3D string (default 3.0 ft or unit-scaled equivalent).
+  double rodHeightJump = 3.0;
+  /// Sharp horizontal direction reversal along a string in degrees (0 = straight, 180 = exact U-turn).
+  double zigZagTurnDeg = 135.0;
+  /// Elevation discrepancy at an XY crossing between two breakline segments (default 0.25 ft).
+  double crossingElevDelta = 0.25;
+  /// Plan distance tolerance within which two points are flagged as duplicates (default 0.05 ft).
+  double duplicateTolerance = 0.05;
+  /// Minimum TIN triangle grade (%) to be considered a surface spike candidate.
+  double surfaceSpikeGradePct = 100.0;
+  /// Minimum ratio of triangle grade to its neighbouring triangles' median grade.
+  double surfaceSpikeNeighborRatio = 3.0;
+  /// Optional per-code threshold overrides (matched case-insensitively on base code).
+  std::vector<FieldReviewCodeOverride> codeOverrides;
+
+  [[nodiscard]] bool operator==(const FieldReviewThresholds& o) const {
+    return rodHeightJump == o.rodHeightJump && zigZagTurnDeg == o.zigZagTurnDeg &&
+           crossingElevDelta == o.crossingElevDelta && duplicateTolerance == o.duplicateTolerance &&
+           surfaceSpikeGradePct == o.surfaceSpikeGradePct &&
+           surfaceSpikeNeighborRatio == o.surfaceSpikeNeighborRatio && codeOverrides == o.codeOverrides;
+  }
+  [[nodiscard]] bool operator!=(const FieldReviewThresholds& o) const { return !(*this == o); }
+};
+
+/// Unit-aware sensible defaults scaled from feet into \p drawingInsUnits (1=in, 2=ft, 4=mm, 6=m; 0=ft).
+[[nodiscard]] FieldReviewThresholds DefaultFieldReviewThresholds(int drawingInsUnits);
+
+/// One suspicious shot, string, or surface anomaly reported by Field Review.
+struct FieldReviewItem {
+  std::string itemKey;             ///< Deterministic stable key used for persisted Dismiss/Ignore.
+  ReviewIssueKind kind = ReviewIssueKind::RodHeightBust;
+  std::string title;
+  std::string reason;
+  std::string stringKey;           ///< Relevant Field-to-Finish string key, if any.
+  int primaryPointId = 0;          ///< Editable survey point ID (0 when no single shot owns the item).
+  std::vector<int> relatedPointIds;
+  double x = 0.0;                  ///< Drawing-local X target for click-to-zoom.
+  double y = 0.0;                  ///< Drawing-local Y target for click-to-zoom.
+  double z = 0.0;
+};
+
+/// Runs the pure Survey-owned Field Review checks:
+/// - Rod-height busts (elevation jump against neighbours on the same 3D string)
+/// - Zig-zag / out-of-sequence shots along a string
+/// - Crossing breaklines with elevation differences
+/// - Open BEG strings with no matching END or CLO
+/// - Duplicate survey points (same ID or within plan duplicate tolerance)
+///
+/// Any item whose \c itemKey is in \p dismissedKeys is omitted (and counted in \p outDismissedCount).
+[[nodiscard]] std::vector<FieldReviewItem> RunSurveyFieldReview(
+    const std::vector<SurveyPoint>& points, const FieldCodeLibrary& library,
+    const FieldToFinishResult& built, const FieldReviewThresholds& thresholds,
+    const std::unordered_set<std::string>& dismissedKeys = {}, std::size_t* outDismissedCount = nullptr);
+
+}  // namespace GoSurvey::Survey::f2f

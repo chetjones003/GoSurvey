@@ -266,6 +266,7 @@ bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, d
                   FormatLinear(elevation, st.surveyPointDisplayPrecision));
     advanceSequential(id);
     EnsureSurveyPointLabelMtext(st, st.drawing.surveyPoints.size() - 1, &log);
+    RebuildFieldToFinish(st, nullptr);
   };
 
   if (!SurveyIdExists(st.drawing.surveyPoints, idTry)) {
@@ -301,6 +302,7 @@ bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, d
     log.push_back("Survey point " + std::to_string(idTry) + " merged (coordinates/description updated).");
     advanceSequential(idTry);
     EnsureSurveyPointLabelMtext(st, static_cast<size_t>(ix), &log);
+    RebuildFieldToFinish(st, nullptr);
     return true;
   }
 
@@ -321,6 +323,7 @@ bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, d
     log.push_back("Survey point " + std::to_string(idTry) + " overwritten.");
     advanceSequential(idTry);
     EnsureSurveyPointLabelMtext(st, static_cast<size_t>(ix), &log);
+    RebuildFieldToFinish(st, nullptr);
     return true;
   }
   }
@@ -977,6 +980,8 @@ void ResolveConflictingWorldSurveyPoints(AppCommandState& st, const std::vector<
     st.drawing.surveyPoints.push_back(sp);
     EnsureSurveyPointLabelMtext(st, st.drawing.surveyPoints.size() - 1, log);
   }
+  if (!conflictsWorld.empty())
+    RebuildFieldToFinish(st, log);
 }
 
 SurveyPointLabelFormat SurveyPointLabelFormatOf(const DrawingContent& drawing) {

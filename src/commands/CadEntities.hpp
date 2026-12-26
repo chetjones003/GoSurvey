@@ -210,6 +210,11 @@ struct EntityAttributes {
   float materialDiffuseB = 0.f;
   /// AutoCAD MATERIAL name when known from DWG import (REQ-372 inc 3); empty if synthesized on export.
   std::string materialName;
+  /// Field-to-Finish provenance key (issue #1860). Empty means ordinary drafted geometry.
+  /// Non-empty means this entity is generated and managed live from survey point codes
+  /// (e.g. "EP:1#1" for a polyline or "SYM:104:MH" for a block INSERT) and is locked
+  /// against direct geometry edits until detached (F2FDETACH).
+  std::string fieldToFinishKey;
 };
 
 /// A named text style (REQ-044 / ADR-020): reusable font + size + slant + weight applied to TEXT/MTEXT.
@@ -2115,6 +2120,12 @@ struct CadSurface {
   /// (`BuildSurfaceFromSources`) — REQ-069's "deleting a polyline used as a breakline removes it from
   /// the definition."
   std::vector<CadSurfaceBreakline> breaklines;
+  /// Issue #1860 Slice 3: when true, every Field-to-Finish managed polyline whose code entry has
+  /// `breakline == true` feeds this surface as a breakline automatically on every rebuild.
+  bool fieldToFinishBreaklines = false;
+  /// Issue #1860 Slice 3: when true, 3D Field-to-Finish ground/breakline shots (and uncoded shots)
+  /// feed this surface automatically without requiring a separate point group.
+  bool fieldToFinishPoints = false;
   /// Per-crossing elevation decisions or surface-local segment trims (REQ-509). These never edit
   /// the shared source entities and are applied during the next TIN rebuild.
   std::vector<CadSurfaceCrossingCorrection> crossingCorrections;

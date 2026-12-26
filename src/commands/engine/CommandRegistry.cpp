@@ -118,6 +118,7 @@ void RegisterLineLabelCommands(CommandRegistry& reg);
 void RegisterUcsViewCommands(CommandRegistry& reg);
 void RegisterGizmoGeoPropCommands(CommandRegistry& reg);
 void RegisterBlocksCommands(CommandRegistry& reg);
+void RegisterFieldToFinishCommands(CommandRegistry& reg);
 void RegisterMiscCommands(CommandRegistry& reg);
 
 void RegisterAllCommandModules(CommandRegistry& reg) {
@@ -132,6 +133,7 @@ void RegisterAllCommandModules(CommandRegistry& reg) {
   RegisterUcsViewCommands(reg);
   RegisterGizmoGeoPropCommands(reg);
   RegisterBlocksCommands(reg);
+  RegisterFieldToFinishCommands(reg);
   RegisterMiscCommands(reg);
 }
 

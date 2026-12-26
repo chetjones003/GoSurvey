@@ -1,0 +1,435 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <GoSurvey/Survey/FieldReview.hpp>
+#include <GoSurvey/Survey/FieldToFinish.hpp>
+
+#include <cmath>
+#include <unordered_set>
+
+using namespace GoSurvey::Survey::f2f;
+
+namespace {
+
+SurveyPoint MakePoint(int id, double x, double y, double z, const char* rawDesc, const char* desc = "") {
+  SurveyPoint p;
+  p.id = id;
+  p.easting = x;
+  p.northing = y;
+  p.elevation = z;
+  p.rawDescription = rawDesc;
+  p.description = desc[0] != '\0' ? desc : rawDesc;
+  return p;
+}
+
+}  // namespace
+
+TEST_CASE("F2F default library contains core survey codes", "[f2f][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+  REQUIRE(!lib.entries.empty());
+
+  const FieldCodeEntry* ep = lib.Find("ep");
+  REQUIRE(ep != nullptr);
+  CHECK(ep->kind == FeatureKind::Line);
+  CHECK(ep->breakline);
+  CHECK(ep->connect3d);
+  CHECK(ep->layer == "V-ROAD-EDGE");
+
+  const FieldCodeEntry* fnc = lib.Find("FNC");
+  REQUIRE(fnc != nullptr);
+  CHECK(fnc->kind == FeatureKind::Line);
+  CHECK_FALSE(fnc->breakline);
+
+  const FieldCodeEntry* mh = lib.Find("MH");
+  REQUIRE(mh != nullptr);
+  CHECK(mh->kind == FeatureKind::Point);
+  CHECK_FALSE(mh->breakline);
+}
+
+TEST_CASE("F2F parser handles suffix, prefix, string numbers, multi-code and notes", "[f2f][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+
+  SECTION("Suffix control codes with string numbers") {
+    const auto a = ParseFieldRawDescription("ep1 beg pc", lib);
+    REQUIRE(a.size() == 1);
+    CHECK(a[0].code == "EP");
+    CHECK(a[0].stringNumber == "1");
+    CHECK(a[0].begin);
+    CHECK(a[0].beginCurve);
+    CHECK_FALSE(a[0].end);
+    CHECK_FALSE(a[0].close);
+    CHECK_FALSE(a[0].endCurve);
+  }
+
+  SECTION("Prefix control codes") {
+    const auto a = ParseFieldRawDescription("B EP-02", lib);
+    REQUIRE(a.size() == 1);
+    CHECK(a[0].code == "EP");
+    CHECK(a[0].stringNumber == "2");
+    CHECK(a[0].begin);
+  }
+
+  SECTION("Multi-code shot separated by space (suffix mode)") {
+    const auto a = ParseFieldRawDescription("EP1 BEG TBC2 CLO", lib);
+    REQUIRE(a.size() == 2);
+    CHECK(a[0].code == "EP");
+    CHECK(a[0].stringNumber == "1");
+    CHECK(a[0].begin);
+    CHECK_FALSE(a[0].close);
+
+    CHECK(a[1].code == "TBC");
+    CHECK(a[1].stringNumber == "2");
+    CHECK(a[1].close);
+    CHECK_FALSE(a[1].begin);
+  }
+
+  SECTION("Multi-code shot separated by space (prefix mode)") {
+    const auto a = ParseFieldRawDescription("B EP1 E TBC1", lib);
+    REQUIRE(a.size() == 2);
+    CHECK(a[0].code == "EP");
+    CHECK(a[0].stringNumber == "1");
+    CHECK(a[0].begin);
+    CHECK(a[1].code == "TBC");
+    CHECK(a[1].stringNumber == "1");
+    CHECK(a[1].end);
+  }
+
+  SECTION("Multi-code shot separated by slash with mixed prefix and suffix") {
+    const auto a = ParseFieldRawDescription("EP1 END / B TBC1", lib);
+    REQUIRE(a.size() == 2);
+    CHECK(a[0].code == "EP");
+    CHECK(a[0].stringNumber == "1");
+    CHECK(a[0].end);
+    CHECK(a[1].code == "TBC");
+    CHECK(a[1].stringNumber == "1");
+    CHECK(a[1].begin);
+  }
+
+  SECTION("Trailing attribute notes stay attached to the feature instead of becoming bogus codes") {
+    const auto a = ParseFieldRawDescription("TREE 18 OAK", lib);
+    REQUIRE(a.size() == 1);
+    CHECK(a[0].code == "TREE");
+    CHECK(a[0].stringNumber.empty());
+    CHECK(a[0].notes == "18 OAK");
+  }
+
+  SECTION("Single-letter B/E/C yield if defined as a code in the library") {
+    FieldCodeLibrary custom = lib;
+    FieldCodeEntry bCode;
+    bCode.code = "B";
+    bCode.kind = FeatureKind::Point;
+    bCode.layer = "V-CUSTOM";
+    custom.entries.push_back(bCode);
+
+    const auto a = ParseFieldRawDescription("B", custom);
+    REQUIRE(a.size() == 1);
+    CHECK(a[0].code == "B");
+    CHECK_FALSE(a[0].begin);
+  }
+}
+
+TEST_CASE("F2F builds strings in ascending point ID order with auto-start, BEG, END, CLO", "[f2f][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+
+  // Deliberately unsorted input order; F2F must sort by SurveyPoint::id.
+  const std::vector<SurveyPoint> pts = {
+      MakePoint(103, 20.0, 10.0, 102.0, "EP1 END"),
+      MakePoint(101, 0.0, 0.0, 100.0, "EP1"),
+      MakePoint(102, 10.0, 0.0, 101.0, "EP1"),
+      // Separate string number EP2 with explicit BEG and CLO
+      MakePoint(201, 0.0, 20.0, 100.0, "EP2 BEG"),
+      MakePoint(202, 10.0, 20.0, 100.5, "EP2"),
+      MakePoint(203, 10.0, 30.0, 101.0, "EP2 CLO"),
+      // Explicit BEG on EP1 starts a second string instance (#2)
+      MakePoint(301, 50.0, 0.0, 105.0, "EP1 BEG"),
+      MakePoint(302, 60.0, 0.0, 106.0, "EP1"),
+  };
+
+  const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+  REQUIRE(res.strings.size() == 3);
+
+  // String 0: EP:1@101 (101 -> 102 -> 103), auto-started and explicitly ended.
+  CHECK(res.strings[0].stringKey == "EP:1@101");
+  CHECK(res.strings[0].pointIds == std::vector<int>{101, 102, 103});
+  CHECK_FALSE(res.strings[0].closed);
+  CHECK_FALSE(res.strings[0].explicitBegin);
+  CHECK(res.strings[0].explicitEnd);
+  CHECK(res.strings[0].layer == "V-ROAD-EDGE");
+  CHECK(res.strings[0].breakline);
+  REQUIRE(res.strings[0].vertsXyz.size() == 9);
+  CHECK(res.strings[0].vertsXyz[2] == Catch::Approx(100.0));
+  CHECK(res.strings[0].vertsXyz[5] == Catch::Approx(101.0));
+  CHECK(res.strings[0].vertsXyz[8] == Catch::Approx(102.0));
+
+  // String 1: EP:2@201 (201 -> 202 -> 203), closed.
+  CHECK(res.strings[1].stringKey == "EP:2@201");
+  CHECK(res.strings[1].pointIds == std::vector<int>{201, 202, 203});
+  CHECK(res.strings[1].closed);
+  CHECK(res.strings[1].explicitBegin);
+  CHECK(res.strings[1].explicitEnd);
+
+  // String 2: EP:1@301 (301 -> 302).
+  CHECK(res.strings[2].stringKey == "EP:1@301");
+  CHECK(res.strings[2].pointIds == std::vector<int>{301, 302});
+  CHECK_FALSE(res.strings[2].closed);
+  CHECK(res.strings[2].explicitBegin);
+  CHECK_FALSE(res.strings[2].explicitEnd);
+}
+
+TEST_CASE("F2F fits true circular arcs for PC..PT while keeping every shot vertex and Z", "[f2f][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+
+  SECTION("3-point semicircle CCW preserves all 3 vertices and exact elevations") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 10.0, 0.0, 100.0, "EP1 BEG PC"),
+        MakePoint(2, 0.0, 10.0, 101.5, "EP1"),
+        MakePoint(3, -10.0, 0.0, 103.0, "EP1 PT END"),
+    };
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    REQUIRE(res.strings.size() == 1);
+    const GeneratedString& s = res.strings[0];
+    REQUIRE(s.pointIds == std::vector<int>{1, 2, 3});
+    REQUIRE(s.vertsXyz.size() == 9);
+    CHECK(s.vertsXyz[2] == Catch::Approx(100.0));
+    CHECK(s.vertsXyz[5] == Catch::Approx(101.5));
+    CHECK(s.vertsXyz[8] == Catch::Approx(103.0));
+
+    // Each quarter-circle sub-arc has sweep +pi/2 -> bulge = tan(pi/8) = sqrt(2) - 1.
+    const double expectedBulge = std::tan(3.14159265358979323846 / 8.0);
+    REQUIRE(s.bulges.size() == 3);
+    CHECK(s.bulges[0] == Catch::Approx(expectedBulge).margin(1e-6));
+    CHECK(s.bulges[1] == Catch::Approx(expectedBulge).margin(1e-6));
+    CHECK(s.bulges[2] == Catch::Approx(0.0));
+  }
+
+  SECTION("4-point CW quarter-circle fit produces negative sub-arc bulges") {
+    constexpr double kR = 20.0;
+    constexpr double kPi = 3.14159265358979323846;
+    const auto ptOnArc = [&](int id, double deg, double z, const char* code) {
+      const double rad = deg * kPi / 180.0;
+      return MakePoint(id, 500000.0 + kR * std::cos(rad), 200000.0 + kR * std::sin(rad), z, code);
+    };
+    const std::vector<SurveyPoint> pts = {
+        ptOnArc(10, 90.0, 50.0, "TBC1 PC"),
+        ptOnArc(11, 60.0, 50.5, "TBC1"),
+        ptOnArc(12, 30.0, 51.0, "TBC1"),
+        ptOnArc(13, 0.0, 51.5, "TBC1 PT"),
+    };
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    REQUIRE(res.strings.size() == 1);
+    const GeneratedString& s = res.strings[0];
+    REQUIRE(s.pointIds.size() == 4);
+    const double expectedBulge = std::tan((-kPi / 6.0) / 4.0);  // -30 deg each segment
+    CHECK(s.bulges[0] == Catch::Approx(expectedBulge).margin(1e-5));
+    CHECK(s.bulges[1] == Catch::Approx(expectedBulge).margin(1e-5));
+    CHECK(s.bulges[2] == Catch::Approx(expectedBulge).margin(1e-5));
+    CHECK(s.bulges[3] == Catch::Approx(0.0));
+  }
+
+  SECTION("Collinear PC..PT falls back to straight segments") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 10.0, "EP1 PC"),
+        MakePoint(2, 10.0, 0.0, 11.0, "EP1"),
+        MakePoint(3, 20.0, 0.0, 12.0, "EP1 PT"),
+    };
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    REQUIRE(res.strings.size() == 1);
+    CHECK(res.strings[0].bulges[0] == Catch::Approx(0.0));
+    CHECK(res.strings[0].bulges[1] == Catch::Approx(0.0));
+  }
+}
+
+TEST_CASE("F2F handles symbols, 2D flattening, point assignments, detached keys, and rebuild after code edit",
+          "[f2f][survey]") {
+  FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+  for (FieldCodeEntry& e : lib.entries) {
+    if (e.code == "MH") {
+      e.blockName = "MANHOLE_SYM";
+      e.blockScale = 2.0;
+      e.pointStyleName = "Utility";
+    }
+  }
+
+  std::vector<SurveyPoint> pts = {
+      MakePoint(1, 0.0, 0.0, 100.0, "OHW1 BEG"),
+      MakePoint(2, 10.0, 0.0, 120.0, "OHW1 END"),
+      MakePoint(3, 5.0, 5.0, 98.5, "MH"),
+      MakePoint(4, 15.0, 5.0, 99.0, "TREE 18 OAK"),
+      MakePoint(5, 25.0, 5.0, 99.0, "ZZZUNKNOWN"),
+  };
+
+  const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+
+  // OHW is connect3d=false -> Z flattened to 0.
+  REQUIRE(res.strings.size() == 1);
+  CHECK(res.strings[0].stringKey == "OHW:1@1");
+  CHECK(res.strings[0].vertsXyz[2] == Catch::Approx(0.0));
+  CHECK(res.strings[0].vertsXyz[5] == Catch::Approx(0.0));
+
+  // MH emits a managed block symbol and assigns point style.
+  REQUIRE(res.symbols.size() == 1);
+  CHECK(res.symbols[0].symbolKey == "SYM:3:MH");
+  CHECK(res.symbols[0].blockName == "MANHOLE_SYM");
+  CHECK(res.symbols[0].scale == Catch::Approx(2.0));
+  CHECK(res.symbols[0].z == Catch::Approx(98.5));
+
+  // TREE 18 OAK expands description with notes.
+  REQUIRE(res.pointAssignments.size() == 4);
+  CHECK(res.pointAssignments[2].pointStyleName == "Utility");
+  CHECK(res.pointAssignments[3].fullDescription == "Tree 18 OAK");
+
+  // Unmatched point reported.
+  CHECK(res.unmatchedPointIds == std::vector<int>{5});
+
+  // Detached keys exclude both strings and symbols from emitted output.
+  const std::unordered_set<std::string> detached = {"OHW:1@1", "SYM:3:MH"};
+  const FieldToFinishResult detachedRes = BuildFieldToFinish(pts, lib, detached);
+  CHECK(detachedRes.strings.empty());
+  CHECK(detachedRes.symbols.empty());
+
+  // Rebuilding after fixing a mis-coded point immediately updates linework.
+  pts[4].rawDescription = "OHW1";
+  pts.push_back(MakePoint(6, 35.0, 5.0, 99.0, "OHW1"));
+  const FieldToFinishResult rebuilt = BuildFieldToFinish(pts, lib);
+  REQUIRE(rebuilt.strings.size() == 2);
+  CHECK(rebuilt.strings[1].stringKey == "OHW:1@5");
+  CHECK(rebuilt.strings[1].pointIds == std::vector<int>{5, 6});
+  CHECK(rebuilt.unmatchedPointIds.empty());
+}
+
+TEST_CASE("F2F uses persistent provenance keys, ignores office description, and folds ASCII", "[f2f][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+
+  SECTION("Removing an earlier string preserves later string's key and detached state") {
+    std::vector<SurveyPoint> pts = {
+        MakePoint(10, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(11, 10.0, 0.0, 100.0, "EP1 END"),
+        MakePoint(20, 0.0, 20.0, 100.0, "EP1 BEG"),
+        MakePoint(21, 10.0, 20.0, 100.0, "EP1 END"),
+    };
+    const FieldToFinishResult initial = BuildFieldToFinish(pts, lib);
+    REQUIRE(initial.strings.size() == 2);
+    CHECK(initial.strings[0].stringKey == "EP:1@10");
+    CHECK(initial.strings[1].stringKey == "EP:1@20");
+
+    // Detach second string, then clear the first string's raw codes.
+    const std::unordered_set<std::string> detached = {"EP:1@20"};
+    pts[0].rawDescription.clear();
+    pts[1].rawDescription.clear();
+    const FieldToFinishResult after = BuildFieldToFinish(pts, lib, detached);
+    CHECK(after.strings.empty());  // Second string stayed EP:1@20 and remained detached.
+    REQUIRE(after.allStrings.size() == 1);
+    CHECK(after.allStrings[0].stringKey == "EP:1@20");
+  }
+
+  SECTION("Empty rawDescription never falls back to office description") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "", "EP"),
+        MakePoint(2, 10.0, 0.0, 100.0, "", "EP"),
+    };
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    CHECK(res.strings.empty());
+    CHECK(res.pointAssignments.empty());
+    CHECK(res.unmatchedPointIds.empty());
+  }
+
+  SECTION("ASCII case folding handles ip/IP consistently") {
+    CHECK(CodeEqualsIgnoreCase("ip", "IP"));
+    CHECK(UpperAscii("ip1 beg") == "IP1 BEG");
+    CHECK(lib.Find("ip") != nullptr);
+  }
+}
+
+TEST_CASE("Field Review checks detect rod-height bust, zig-zag, crossing breaklines, open BEG, duplicates, and honor overrides & units",
+          "[f2f][review][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+
+  SECTION("Unit-aware default thresholds scale cleanly between Feet and Meters") {
+    const FieldReviewThresholds ft = DefaultFieldReviewThresholds(2);  // Feet
+    const FieldReviewThresholds m = DefaultFieldReviewThresholds(6);   // Meters
+    CHECK(ft.rodHeightJump == Catch::Approx(3.0).margin(1e-6));
+    CHECK(m.rodHeightJump == Catch::Approx(3.0 * 0.3048).margin(1e-4));
+    CHECK(m.crossingElevDelta == Catch::Approx(0.25 * 0.3048).margin(1e-4));
+    CHECK(m.duplicateTolerance == Catch::Approx(0.05 * 0.3048).margin(1e-4));
+  }
+
+  SECTION("Rod-height bust with per-code override") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(2, 10.0, 0.0, 105.0, "EP1"),      // +5 ft bust!
+        MakePoint(3, 20.0, 0.0, 100.0, "EP1 END"),
+    };
+    const FieldToFinishResult built = BuildFieldToFinish(pts, lib);
+    FieldReviewThresholds t = DefaultFieldReviewThresholds(2);
+    const auto items = RunSurveyFieldReview(pts, lib, built, t);
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].kind == ReviewIssueKind::RodHeightBust);
+    CHECK(items[0].primaryPointId == 2);
+
+    // Raising the per-code override for EP clears the item.
+    t.codeOverrides.push_back({"EP", 6.0, -1.0});
+    CHECK(RunSurveyFieldReview(pts, lib, built, t).empty());
+  }
+
+  SECTION("Zig-zag / out-of-sequence shot vs normal 90-degree corner") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(2, 20.0, 0.0, 100.0, "EP1"),
+        MakePoint(3, 5.0, 1.0, 100.0, "EP1"),       // Reverses back ~176 deg!
+        MakePoint(4, 30.0, 1.0, 100.0, "EP1 END"),
+        // Clean 90-degree corner on TBC1 must NOT trigger zig-zag:
+        MakePoint(10, 0.0, 50.0, 100.0, "TBC1 BEG"),
+        MakePoint(11, 10.0, 50.0, 100.0, "TBC1"),
+        MakePoint(12, 10.0, 60.0, 100.0, "TBC1 END"),
+    };
+    const FieldToFinishResult built = BuildFieldToFinish(pts, lib);
+    const auto items = RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2));
+    bool foundZig = false;
+    for (const auto& it : items) {
+      if (it.kind == ReviewIssueKind::ZigZag) {
+        foundZig = true;
+        CHECK(it.stringKey == "EP:1@1");
+      }
+    }
+    CHECK(foundZig);
+  }
+
+  SECTION("Crossing breaklines with elevation delta vs matching elevation") {
+    std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 5.0, 100.0, "EP1 BEG"),
+        MakePoint(2, 10.0, 5.0, 100.0, "EP1 END"),
+        MakePoint(3, 5.0, 0.0, 102.0, "TBC1 BEG"),
+        MakePoint(4, 5.0, 10.0, 102.0, "TBC1 END"),
+    };
+    auto built = BuildFieldToFinish(pts, lib);
+    auto items = RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2));
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].kind == ReviewIssueKind::CrossingBreaklines);
+    CHECK(items[0].x == Catch::Approx(5.0));
+    CHECK(items[0].y == Catch::Approx(5.0));
+
+    // When both breaklines meet at the same elevation (100.0), no crossing-elevation alert fires.
+    pts[2].elevation = 100.0;
+    pts[3].elevation = 100.0;
+    built = BuildFieldToFinish(pts, lib);
+    CHECK(RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2)).empty());
+  }
+
+  SECTION("Open BEG without END and duplicate points") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(2, 10.0, 0.0, 100.0, "EP1"),      // No END or CLO -> OpenBegin!
+        MakePoint(3, 10.01, 0.01, 100.0, "EG"),     // Within 0.05 ft of Pt 2 -> DuplicatePoint!
+    };
+    const FieldToFinishResult built = BuildFieldToFinish(pts, lib);
+    const auto items = RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2));
+    bool foundOpenBeg = false;
+    bool foundDup = false;
+    for (const auto& it : items) {
+      if (it.kind == ReviewIssueKind::OpenBegin) foundOpenBeg = true;
+      if (it.kind == ReviewIssueKind::DuplicatePoint) foundDup = true;
+    }
+    CHECK(foundOpenBeg);
+    CHECK(foundDup);
+  }
+}

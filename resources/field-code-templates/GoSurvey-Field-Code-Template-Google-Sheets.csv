@@ -1,0 +1,33 @@
+Code,Kind,Layer,Color,Linetype,Full Description,Breakline,3D,Point Style,Block Symbol,Block Scale
+EP,Line,V-ROAD-EDGE,ByLayer,ByLayer,Edge of Pavement,Yes,Yes,,,1.0
+TBC,Line,V-ROAD-CURB,ByLayer,ByLayer,Top Back of Curb,Yes,Yes,,,1.0
+BC,Line,V-ROAD-CURB,ByLayer,ByLayer,Back of Curb,Yes,Yes,,,1.0
+TC,Line,V-ROAD-CURB,ByLayer,ByLayer,Top of Curb,Yes,Yes,,,1.0
+FL,Line,V-ROAD-GUTR,ByLayer,ByLayer,Flow Line,Yes,Yes,,,1.0
+GUT,Line,V-ROAD-GUTR,ByLayer,ByLayer,Gutter,Yes,Yes,,,1.0
+CL,Line,V-ROAD-CNTR,ByLayer,CENTER,Centerline,Yes,Yes,,,1.0
+SHLD,Line,V-ROAD-SHLD,ByLayer,ByLayer,Shoulder,Yes,Yes,,,1.0
+DWY,Line,V-ROAD-DRWY,ByLayer,ByLayer,Driveway,Yes,Yes,,,1.0
+SW,Line,V-ROAD-SWLK,ByLayer,ByLayer,Sidewalk,Yes,Yes,,,1.0
+TOE,Line,V-TOPO-BRKL,ByLayer,ByLayer,Toe of Slope,Yes,Yes,,,1.0
+TOP,Line,V-TOPO-BRKL,ByLayer,ByLayer,Top of Bank,Yes,Yes,,,1.0
+DITCH,Line,V-TOPO-DTCH,ByLayer,ByLayer,Ditch Flow Line,Yes,Yes,,,1.0
+WALL,Line,V-SITE-WALL,ByLayer,ByLayer,Retaining Wall,Yes,Yes,,,1.0
+BLDG,Line,V-BLDG,ByLayer,ByLayer,Building,No,Yes,,,1.0
+FNC,Line,V-SITE-FENC,ByLayer,DASHED,Fence,No,Yes,,,1.0
+OHW,Line,V-POWR-OHLN,ByLayer,DASHED,Overhead Wire,No,No,,,1.0
+UG,Line,V-UTIL-UGLN,ByLayer,DASHED,Underground Utility,No,No,,,1.0
+EG,Point,V-NODE-TOPO,ByLayer,ByLayer,Existing Ground,No,Yes,,,1.0
+GS,Point,V-NODE-TOPO,ByLayer,ByLayer,Ground Shot,No,Yes,,,1.0
+SPOT,Point,V-NODE-SPOT,ByLayer,ByLayer,Spot Elevation,No,Yes,,,1.0
+MH,Point,V-STRM-STRC,ByLayer,ByLayer,Manhole,No,Yes,,,1.0
+CB,Point,V-STRM-STRC,ByLayer,ByLayer,Catch Basin,No,Yes,,,1.0
+HYD,Point,V-DOMW-HYDR,ByLayer,ByLayer,Fire Hydrant,No,Yes,,,1.0
+WV,Point,V-DOMW-VALV,ByLayer,ByLayer,Water Valve,No,Yes,,,1.0
+PP,Point,V-POWR-POLE,ByLayer,ByLayer,Power Pole,No,Yes,,,1.0
+LP,Point,V-LITE-POLE,ByLayer,ByLayer,Light Pole,No,Yes,,,1.0
+TREE,Point,V-SITE-TREE,ByLayer,ByLayer,Tree,No,Yes,,,1.0
+SIGN,Point,V-SITE-SIGN,ByLayer,ByLayer,Sign,No,Yes,,,1.0
+MON,Point,V-PROP-MONU,ByLayer,ByLayer,Monument,No,Yes,,,1.0
+IP,Point,V-PROP-MONU,ByLayer,ByLayer,Iron Pin,No,Yes,,,1.0
+BM,Point,V-CTRL-BNCH,ByLayer,ByLayer,Benchmark,No,Yes,,,1.0
