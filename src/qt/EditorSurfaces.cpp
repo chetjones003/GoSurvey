@@ -341,6 +341,15 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
   summary->setFixedHeight(132);
   summary->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   definitionLayout->addWidget(summary);
+  auto* f2fBox = new QGroupBox("Field-to-Finish live sources", definition);
+  auto* f2fLayout = new QVBoxLayout(f2fBox);
+  auto* f2fBreaklinesCheck = new QCheckBox("Include Field-to-Finish breaklines (live)", f2fBox);
+  f2fBreaklinesCheck->setObjectName("surfacePropsF2fBreaklines");
+  auto* f2fPointsCheck = new QCheckBox("Include Field-to-Finish ground points (live)", f2fBox);
+  f2fPointsCheck->setObjectName("surfacePropsF2fPoints");
+  f2fLayout->addWidget(f2fBreaklinesCheck);
+  f2fLayout->addWidget(f2fPointsCheck);
+  definitionLayout->addWidget(f2fBox);
   definitionLayout->addWidget(new QLabel("Operations", definition));
   auto* operationsRow = new QHBoxLayout;
   auto* operations = MakeTable(definition, "surfacePropsOperations", {"Operation Type", "Parameters"});
@@ -433,8 +442,20 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
     summary->setItem(0, 0, ReadOnlyItem("Build"));
     summary->setItem(0, 1, ReadOnlyItem("automatic"));
     summary->setItem(1, 0, ReadOnlyItem("Data operations"));
-    summary->setItem(1, 1, ReadOnlyItem(QString("%1 group(s), %2 file(s), %3 breakline(s)")
-                                             .arg(s.sourcePointGroups.size()).arg(s.sourcePointFiles.size()).arg(s.breaklines.size())));
+    QString dataText = QString("%1 group(s), %2 file(s), %3 breakline(s)")
+                           .arg(s.sourcePointGroups.size()).arg(s.sourcePointFiles.size()).arg(s.breaklines.size());
+    if (s.fieldToFinishBreaklines || s.fieldToFinishPoints) dataText += " + Field-to-Finish (live)";
+    summary->setItem(1, 1, ReadOnlyItem(dataText));
+    const bool f2fEligible = !ActiveDrawingReadOnly() && !m_State.blockEditActive && !s.dataShortcutReadOnly &&
+                             !s.isVolumeSurface() && !s.gradingGroup && s.kind == SurfaceKind::Tin;
+    {
+      const QSignalBlocker b1(f2fBreaklinesCheck);
+      const QSignalBlocker b2(f2fPointsCheck);
+      f2fBreaklinesCheck->setChecked(s.fieldToFinishBreaklines);
+      f2fPointsCheck->setChecked(s.fieldToFinishPoints);
+      f2fBreaklinesCheck->setEnabled(f2fEligible);
+      f2fPointsCheck->setEnabled(f2fEligible);
+    }
     summary->setItem(2, 0, ReadOnlyItem("Edit operations"));
     summary->setItem(2, 1, ReadOnlyItem(QString("%1 edge swap(s), %2 added point(s), %3 deleted point(s)")
                                              .arg(s.swappedEdgePicks.size()).arg(s.addedPointXyz.size() / 3).arg(s.deletedPointPicks.size())));
@@ -530,6 +551,28 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
   };
   QObject::connect(moveUp, &QPushButton::clicked, &dialog, [&] { moveSelected(-1); });
   QObject::connect(moveDown, &QPushButton::clicked, &dialog, [&] { moveSelected(1); });
+  auto toggleF2fSource = [&](bool breaklinesFlag, bool checked) {
+    if (ActiveDrawingReadOnly() || m_State.blockEditActive) return;
+    CadSurface& s = surface();
+    if (s.dataShortcutReadOnly || s.isVolumeSurface() || s.gradingGroup || s.kind != SurfaceKind::Tin) return;
+    PushUndoSnapshot(m_State, breaklinesFlag ? "Toggle Field-to-Finish breaklines" : "Toggle Field-to-Finish points");
+    CadSurface& target = surface();
+    if (breaklinesFlag)
+      target.fieldToFinishBreaklines = checked;
+    else
+      target.fieldToFinishPoints = checked;
+    target.importedFixedTin = false;
+    BuildSurfaceFromSources(m_State, target, m_Log);
+    BumpCadGpuCache(m_State);
+    target.builtAtRevision = m_State.cadGpuRevision;
+    loadDefinition(operations->currentRow());
+    loadStatistics();
+    m_Viewport->update();
+  };
+  QObject::connect(f2fBreaklinesCheck, &QCheckBox::toggled, &dialog,
+                   [&](bool checked) { toggleF2fSource(true, checked); });
+  QObject::connect(f2fPointsCheck, &QCheckBox::toggled, &dialog,
+                   [&](bool checked) { toggleF2fSource(false, checked); });
   QObject::connect(analysisType, &QComboBox::activated, &dialog, [&](int index) {
     surfedit::SetAnalysisMode(m_State, si, static_cast<SurfaceAnalysisMode>(index), m_Log);
     afterStyleChange();

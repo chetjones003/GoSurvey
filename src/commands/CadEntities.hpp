@@ -2120,6 +2120,12 @@ struct CadSurface {
   /// (`BuildSurfaceFromSources`) — REQ-069's "deleting a polyline used as a breakline removes it from
   /// the definition."
   std::vector<CadSurfaceBreakline> breaklines;
+  /// Issue #1860 Slice 3: when true, every Field-to-Finish managed polyline whose code entry has
+  /// `breakline == true` feeds this surface as a breakline automatically on every rebuild.
+  bool fieldToFinishBreaklines = false;
+  /// Issue #1860 Slice 3: when true, 3D Field-to-Finish ground/breakline shots (and uncoded shots)
+  /// feed this surface automatically without requiring a separate point group.
+  bool fieldToFinishPoints = false;
   /// Per-crossing elevation decisions or surface-local segment trims (REQ-509). These never edit
   /// the shared source entities and are applied during the next TIN rebuild.
   std::vector<CadSurfaceCrossingCorrection> crossingCorrections;

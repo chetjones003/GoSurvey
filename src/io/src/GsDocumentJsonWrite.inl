@@ -1506,6 +1506,8 @@ json BuildRoot(const AppCommandState& st) {
       if (!s.styleName.empty())
         o["styleName"] = s.styleName;
       o["sourcePointGroups"] = s.sourcePointGroups;
+      if (s.fieldToFinishBreaklines) o["fieldToFinishBreaklines"] = true;
+      if (s.fieldToFinishPoints) o["fieldToFinishPoints"] = true;
       // REQ-086: linked point files travel with their layout, because a point file does not describe
       // its own column order and a link that re-guessed would swap northing for easting on reload.
       json pointFiles = json::array();

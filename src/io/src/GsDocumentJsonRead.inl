@@ -2038,6 +2038,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         for (const auto& g : el["sourcePointGroups"])
           if (g.is_string())
             s.sourcePointGroups.push_back(g.get<std::string>());
+      s.fieldToFinishBreaklines = el.contains("fieldToFinishBreaklines") &&
+                                  el["fieldToFinishBreaklines"].is_boolean() &&
+                                  el["fieldToFinishBreaklines"].get<bool>();
+      s.fieldToFinishPoints = el.contains("fieldToFinishPoints") && el["fieldToFinishPoints"].is_boolean() &&
+                              el["fieldToFinishPoints"].get<bool>();
       // REQ-069. Ids are resolved lazily against the current drawing the next time the surface
       // rebuilds (BuildSurfaceFromSources / ResolveSurfaceInputs) — the same lazy-resolution rule
       // every other stable-id reference in this codebase already follows (ADR-027). An id that no
