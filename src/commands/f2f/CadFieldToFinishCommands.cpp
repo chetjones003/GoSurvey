@@ -561,6 +561,14 @@ void RegisterFieldToFinishCommands(CommandRegistry& reg) {
              log.push_back("F2FLIBRARY — Field-to-Finish Code Library opened.");
            }});
 
+  reg.Add({"f2ftemplate", "f2ftemplates,codetemplate",
+           "Open the Field-to-Finish Template Creator to build, test, and export Excel/Google Sheets/JSON code sets",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
+             st.showFieldToFinishTemplateWindow = true;
+             log.push_back("F2FTEMPLATE — Field-to-Finish Template Creator opened.");
+           }});
+
   reg.Add({"f2fsurface", "f2fground",
            "Create or link a live TIN surface driven by Field-to-Finish ground points and breaklines",
            CadCommandKind::None, false, true,

@@ -103,6 +103,10 @@ WikiHelpTarget TargetFromUiTooltip(std::string_view tooltip) {
       {"Multi Selection", "Object-Selection"},
       {"Layouts & spaces", "Paper-Space-and-Layouts"},
       {"Traverse", "Traverse-Editor"},
+      {"Field-to-Finish", "Field-to-Finish"},
+      {"Field Review", "Field-to-Finish"},
+      {"Code Library", "Field-to-Finish"},
+      {"Template Creator", "Field-to-Finish"},
       {"Point Groups", "Point-Groups-and-Surfaces"},
       {"Surfaces", "Point-Groups-and-Surfaces"},
   };

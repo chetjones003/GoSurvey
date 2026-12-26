@@ -202,9 +202,12 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   auto* resetBtn = new QPushButton("Reset to defaults", &dialog);
   auto* importBtn = new QPushButton("Import…", &dialog);
   importBtn->setObjectName("f2fImportLibrary");
-  importBtn->setToolTip("Import Carlson .fld, Civil 3D .fdb_x/.f2f_x/Description Key CSV/XML, or GoSurvey JSON");
+  importBtn->setToolTip("Import Excel .xlsx, Google Sheets .csv, Carlson .fld, Civil 3D .fdb_x/.f2f_x/Desc Keys, or GoSurvey JSON");
   auto* exportBtn = new QPushButton("Export…", &dialog);
   exportBtn->setObjectName("f2fExportLibrary");
+  auto* templateBtn = new QPushButton("Template Creator…", &dialog);
+  templateBtn->setObjectName("f2fOpenTemplateCreator");
+  templateBtn->setToolTip("Open the Field-to-Finish Template Creator window (F2FTEMPLATE)");
   auto* saveUserBtn = new QPushButton("Save as user default", &dialog);
   auto* saveProjBtn = new QPushButton("Save to project", &dialog);
   auto* relinkBtn = new QPushButton("Re-link detached", &dialog);
@@ -234,6 +237,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   rowTools->addWidget(resetBtn);
   rowTools->addWidget(importBtn);
   rowTools->addWidget(exportBtn);
+  rowTools->addWidget(templateBtn);
   rowTools->addStretch();
   rowTools->addWidget(relinkBtn);
   rowTools->addWidget(surfaceBtn);
@@ -279,8 +283,9 @@ void EditorWindow::ShowFieldToFinishLibrary() {
 
   connect(importBtn, &QPushButton::clicked, &dialog, [&] {
     const QString file = QFileDialog::getOpenFileName(
-        &dialog, "Import Field-to-Finish Code Library", {},
-        "All supported code libraries (*.fld *.fdb_x *.f2f_x *.xml *.csv *.json);;"
+        &dialog, "Import Field-to-Finish Code Library", BundledFieldCodeTemplatesDir(),
+        "All supported code libraries (*.xlsx *.fld *.fdb_x *.f2f_x *.xml *.csv *.json);;"
+        "Excel / Google Sheets Workbook (*.xlsx);;"
         "Carlson Field-to-Finish (*.fld);;"
         "Civil 3D Figure Prefix / Linework / Desc Keys (*.fdb_x *.f2f_x *.xml *.csv);;"
         "GoSurvey JSON (*.json);;All files (*)");
@@ -325,8 +330,8 @@ void EditorWindow::ShowFieldToFinishLibrary() {
 
   connect(exportBtn, &QPushButton::clicked, &dialog, [&] {
     const QString file = QFileDialog::getSaveFileName(
-        &dialog, "Export Field-to-Finish Code Library", "field-codes.json",
-        "GoSurvey Code Library (*.json);;All files (*)");
+        &dialog, "Export Field-to-Finish Code Library", "field-codes.xlsx",
+        "Excel Workbook (*.xlsx);;Google Sheets / Excel CSV (*.csv);;GoSurvey Code Library (*.json);;All files (*)");
     if (file.isEmpty()) return;
     QString err;
     if (ExportFieldToFinishLibraryToFile(file, readLibraryFromUi(), &err)) {
@@ -334,6 +339,11 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     } else {
       QMessageBox::warning(&dialog, "Export failed", err);
     }
+  });
+
+  connect(templateBtn, &QPushButton::clicked, &dialog, [&] {
+    m_State.showFieldToFinishTemplateWindow = true;
+    dialog.reject();
   });
 
   connect(saveUserBtn, &QPushButton::clicked, &dialog, [&] {

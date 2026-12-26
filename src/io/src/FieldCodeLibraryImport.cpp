@@ -1,13 +1,26 @@
 #include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
 
+#pragma warning(push)
+#pragma warning(disable : 4244)
+#include <OpenXLSX.hpp>
+#pragma warning(pop)
+
 #include <pugixml.hpp>
 
 #include <algorithm>
-#include <cctype>
+#include <charconv>
 #include <cmath>
+#include <exception>
 #include <fstream>
 #include <sstream>
 #include <unordered_map>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace f2f = GoSurvey::Survey::f2f;
 
@@ -349,29 +362,23 @@ bool ImportCarlsonKeyValueFld(const std::vector<std::string>& lines, CodeLibrary
   return out->importedCount > 0;
 }
 
-bool ImportDelimitedTable(const std::vector<std::string>& lines, bool carlsonHint, CodeLibraryImportResult* out,
-                          std::string* err) {
-  std::vector<std::string> dataLines;
-  for (const std::string& l : lines) {
-    const std::string t = Trim(l);
-    if (t.empty() || t[0] == '#' || t[0] == ';') continue;
-    dataLines.push_back(t);
-  }
-  if (dataLines.empty()) {
+bool ImportTableRows(const std::vector<std::vector<std::string>>& rows, bool carlsonHint,
+                     const char* overrideFormat, const char* overrideName, CodeLibraryImportResult* out,
+                     std::string* err) {
+  if (rows.empty()) {
     if (err) *err = "Code library file is empty.";
     return false;
   }
 
-  const char delim = DetectDelimiter(dataLines.front());
-  const std::vector<std::string> firstRow = SplitDelimitedLine(dataLines.front(), delim);
+  const std::vector<std::string>& firstRow = rows.front();
 
   int colCode = -1, colDesc = -1, colLayer = -1, colType = -1, colSymbol = -1;
-  int colLinetype = -1, colColor = -1, colBreakline = -1, colPointStyle = -1, colScale = -1;
+  int colLinetype = -1, colColor = -1, colBreakline = -1, col3d = -1, colPointStyle = -1, colScale = -1;
 
-  // Detect header row by matching common Carlson / Civil 3D column titles.
+  // Detect header row by matching common GoSurvey / Carlson / Civil 3D column titles.
   int headerHits = 0;
   for (int i = 0; i < static_cast<int>(firstRow.size()); ++i) {
-    const std::string h = LowerAscii(firstRow[static_cast<std::size_t>(i)]);
+    const std::string h = LowerAscii(Trim(firstRow[static_cast<std::size_t>(i)]));
     if (h == "code" || h == "field code" || h == "raw description" || h == "prefix") {
       colCode = i;
       ++headerHits;
@@ -384,7 +391,7 @@ bool ImportDelimitedTable(const std::vector<std::string>& lines, bool carlsonHin
     } else if (h == "type" || h == "entity type" || h == "entity" || h == "linework" || h == "kind") {
       colType = i;
       ++headerHits;
-    } else if (h == "symbol" || h == "block" || h == "block name") {
+    } else if (h == "symbol" || h == "block" || h == "block name" || h == "block symbol") {
       colSymbol = i;
       ++headerHits;
     } else if (h == "linetype" || h == "ltype") {
@@ -395,6 +402,9 @@ bool ImportDelimitedTable(const std::vector<std::string>& lines, bool carlsonHin
       ++headerHits;
     } else if (h == "breakline" || h == "dtm" || h == "surface" || h == "is breakline") {
       colBreakline = i;
+      ++headerHits;
+    } else if (h == "3d" || h == "connect 3d" || h == "connect3d" || h == "3d polyline") {
+      col3d = i;
       ++headerHits;
     } else if (h == "point style" || h == "style") {
       colPointStyle = i;
@@ -420,17 +430,21 @@ bool ImportDelimitedTable(const std::vector<std::string>& lines, bool carlsonHin
 
   const bool isCivilDescKeys = !carlsonHint && (colPointStyle >= 0 && colType < 0);
   out->detectedFormat =
-      carlsonHint ? "Carlson Field-to-Finish (.fld)"
-                  : (isCivilDescKeys ? "Civil 3D Description Key Set (CSV)" : "Delimited Code Library (CSV)");
-  out->library.name = carlsonHint ? "Carlson Field-to-Finish"
-                                  : (isCivilDescKeys ? "Civil 3D Description Keys" : "Imported Code Library");
+      overrideFormat ? std::string(overrideFormat)
+                     : (carlsonHint ? "Carlson Field-to-Finish (.fld)"
+                                    : (isCivilDescKeys ? "Civil 3D Description Key Set (CSV)"
+                                                       : "Delimited Code Library (CSV)"));
+  out->library.name = overrideName ? std::string(overrideName)
+                                   : (carlsonHint ? "Carlson Field-to-Finish"
+                                                  : (isCivilDescKeys ? "Civil 3D Description Keys"
+                                                                     : "Imported Code Library"));
 
   const std::size_t startRow = hasHeader ? 1 : 0;
-  for (std::size_t r = startRow; r < dataLines.size(); ++r) {
-    const std::vector<std::string> row = SplitDelimitedLine(dataLines[r], delim);
+  for (std::size_t r = startRow; r < rows.size(); ++r) {
+    const std::vector<std::string>& row = rows[r];
     auto fieldAt = [&](int idx) -> std::string {
       if (idx < 0 || static_cast<std::size_t>(idx) >= row.size()) return {};
-      return row[static_cast<std::size_t>(idx)];
+      return Trim(row[static_cast<std::size_t>(idx)]);
     };
 
     const std::string code = CleanImportedCode(fieldAt(colCode));
@@ -441,7 +455,7 @@ bool ImportDelimitedTable(const std::vector<std::string>& lines, bool carlsonHin
 
     f2f::FieldCodeEntry e;
     e.code = code;
-    e.kind = isCivilDescKeys ? f2f::FeatureKind::Point : f2f::FeatureKind::Point;
+    e.kind = f2f::FeatureKind::Point;
     e.fullDescription = CleanCivilFormatDescription(fieldAt(colDesc));
     e.layer = fieldAt(colLayer);
     if (e.layer.empty()) e.layer = "0";
@@ -453,6 +467,7 @@ bool ImportDelimitedTable(const std::vector<std::string>& lines, bool carlsonHin
     const std::string col = fieldAt(colColor);
     if (!col.empty()) e.color = col;
     if (colBreakline >= 0) e.breakline = ParseBoolFlag(fieldAt(colBreakline), false);
+    if (col3d >= 0) e.connect3d = ParseBoolFlag(fieldAt(col3d), true);
     if (e.breakline && colType < 0) e.kind = f2f::FeatureKind::Line;
     if (colPointStyle >= 0) {
       const std::string ps = fieldAt(colPointStyle);
@@ -476,6 +491,128 @@ bool ImportDelimitedTable(const std::vector<std::string>& lines, bool carlsonHin
     if (err) *err = "No valid field codes found in file.";
     return false;
   }
+  return true;
+}
+
+bool ImportDelimitedTable(const std::vector<std::string>& lines, bool carlsonHint, CodeLibraryImportResult* out,
+                          std::string* err) {
+  std::vector<std::string> dataLines;
+  for (const std::string& rawLine : lines) {
+    const std::string t = Trim(rawLine);
+    if (t.empty() || t[0] == '#' || t[0] == ';') continue;
+    dataLines.push_back(t);
+  }
+  if (dataLines.empty()) {
+    if (err) *err = "Code library file is empty.";
+    return false;
+  }
+
+  const char delim = DetectDelimiter(dataLines.front());
+  std::vector<std::vector<std::string>> rows;
+  rows.reserve(dataLines.size());
+  for (const std::string& l : dataLines) {
+    rows.push_back(SplitDelimitedLine(l, delim));
+  }
+  return ImportTableRows(rows, carlsonHint, nullptr, nullptr, out, err);
+}
+
+std::string XlCellToString(const OpenXLSX::XLCellValue& v) {
+  switch (v.type()) {
+    case OpenXLSX::XLValueType::Empty:
+      return {};
+    case OpenXLSX::XLValueType::Boolean:
+      return v.get<bool>() ? "Yes" : "No";
+    case OpenXLSX::XLValueType::Integer:
+      return std::to_string(v.get<int64_t>());
+    case OpenXLSX::XLValueType::Float: {
+      char buf[64];
+      const auto res = std::to_chars(buf, buf + sizeof(buf), v.get<double>());
+      return std::string(buf, res.ptr);
+    }
+    case OpenXLSX::XLValueType::Error:
+      return {};
+    default:
+      return v.get<std::string>();
+  }
+}
+
+bool ImportXlsxFile(const std::filesystem::path& file, CodeLibraryImportResult* out, std::string* err) {
+  try {
+    OpenXLSX::XLDocument doc;
+    doc.open(file.u8string());
+    const std::vector<std::string> sheetNames = doc.workbook().worksheetNames();
+    if (sheetNames.empty()) {
+      doc.close();
+      if (err) *err = "Excel workbook contains no worksheets.";
+      return false;
+    }
+
+    // Prefer a sheet named "Field Codes" (case-insensitive); otherwise fall back to the first worksheet.
+    std::string chosenSheet = sheetNames.front();
+    for (const std::string& name : sheetNames) {
+      if (LowerAscii(Trim(name)) == "field codes") {
+        chosenSheet = name;
+        break;
+      }
+    }
+
+    OpenXLSX::XLWorksheet wks = doc.workbook().worksheet(chosenSheet);
+    const std::uint32_t rowCount = wks.rowCount();
+    const std::uint16_t colCount = wks.columnCount();
+
+    std::vector<std::vector<std::string>> rows;
+    rows.reserve(rowCount);
+    for (std::uint32_t r = 1; r <= rowCount; ++r) {
+      std::vector<std::string> row;
+      row.reserve(colCount);
+      bool anyNonEmpty = false;
+      for (std::uint16_t c = 1; c <= colCount; ++c) {
+        std::string text = Trim(XlCellToString(wks.cell(r, c).value()));
+        if (!text.empty()) anyNonEmpty = true;
+        row.push_back(std::move(text));
+      }
+      if (anyNonEmpty) rows.push_back(std::move(row));
+    }
+    doc.close();
+
+    const std::string stem = file.stem().u8string();
+    return ImportTableRows(rows, /*carlsonHint=*/false, "Excel / Google Sheets Workbook (.xlsx)",
+                           stem.empty() ? "Imported Excel Library" : stem.c_str(), out, err);
+  } catch (const std::exception& ex) {
+    if (err) *err = std::string("Could not read Excel workbook: ") + ex.what();
+    return false;
+  }
+}
+
+std::string CsvEscape(const std::string& s) {
+  if (s.find_first_of(",\"\r\n") == std::string::npos) return s;
+  std::string out = "\"";
+  for (char ch : s) {
+    if (ch == '"') out.push_back('"');
+    out.push_back(ch);
+  }
+  out.push_back('"');
+  return out;
+}
+
+bool AtomicReplaceFile(const std::filesystem::path& tmp, const std::filesystem::path& dst, std::string* err) {
+#if defined(_WIN32)
+  if (MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0) {
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+    if (err) *err = "Could not replace destination file.";
+    return false;
+  }
+#else
+  std::error_code ec;
+  std::filesystem::rename(tmp, dst, ec);
+  if (ec) {
+    std::error_code rmEc;
+    std::filesystem::remove(tmp, rmEc);
+    if (err) *err = "Could not replace destination file.";
+    return false;
+  }
+#endif
   return true;
 }
 
@@ -536,9 +673,16 @@ bool ImportCodeLibraryText(std::string_view text, std::string_view filenameHint,
 
 bool ImportCodeLibraryFile(const std::filesystem::path& file, CodeLibraryImportResult* out, std::string* err,
                            CodeLibraryImportFormat format) {
+  if (!out) return false;
+  *out = {};
   if (file.empty()) {
     if (err) *err = "No code library path provided.";
     return false;
+  }
+  const std::string ext = LowerAscii(file.extension().u8string());
+  if (format == CodeLibraryImportFormat::GoSurveyXlsx ||
+      (format == CodeLibraryImportFormat::Auto && ext == ".xlsx")) {
+    return ImportXlsxFile(file, out, err);
   }
   std::ifstream in(file, std::ios::binary);
   if (!in) {
@@ -552,6 +696,104 @@ bool ImportCodeLibraryFile(const std::filesystem::path& file, CodeLibraryImportR
     return false;
   }
   return ImportCodeLibraryText(ss.str(), file.filename().u8string(), out, err, format);
+}
+
+bool ExportLibraryToXlsxFile(const std::filesystem::path& file, const f2f::FieldCodeLibrary& lib, std::string* err) {
+  if (file.empty()) {
+    if (err) *err = "No destination path provided.";
+    return false;
+  }
+  std::error_code ec;
+  if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
+  std::filesystem::path tmp = file;
+  tmp += ".tmp.xlsx";
+  try {
+    OpenXLSX::XLDocument doc;
+    doc.create(tmp.u8string(), true);
+    auto wb = doc.workbook();
+    OpenXLSX::XLWorksheet wks = wb.worksheet("Sheet1");
+    wks.setName("Field Codes");
+
+    const char* headers[] = {"Code",      "Kind",        "Layer",        "Color",      "Linetype",
+                             "Full Description", "Breakline", "3D", "Point Style", "Block Symbol",
+                             "Block Scale"};
+    for (std::uint16_t c = 0; c < 11; ++c) {
+      wks.cell(1, static_cast<std::uint16_t>(c + 1)).value() = std::string(headers[c]);
+    }
+    std::uint32_t row = 2;
+    for (const f2f::FieldCodeEntry& e : lib.entries) {
+      if (e.code.empty()) continue;
+      wks.cell(row, 1).value() = e.code;
+      wks.cell(row, 2).value() = (e.kind == f2f::FeatureKind::Line) ? std::string("Line") : std::string("Point");
+      wks.cell(row, 3).value() = e.layer.empty() ? std::string("0") : e.layer;
+      wks.cell(row, 4).value() = e.color.empty() ? std::string("ByLayer") : e.color;
+      wks.cell(row, 5).value() = e.linetype.empty() ? std::string("ByLayer") : e.linetype;
+      wks.cell(row, 6).value() = e.fullDescription;
+      wks.cell(row, 7).value() = e.breakline ? std::string("Yes") : std::string("No");
+      wks.cell(row, 8).value() = e.connect3d ? std::string("Yes") : std::string("No");
+      wks.cell(row, 9).value() = e.pointStyleName;
+      wks.cell(row, 10).value() = e.blockName;
+      wks.cell(row, 11).value() = (std::isfinite(e.blockScale) && e.blockScale > 0.0) ? e.blockScale : 1.0;
+      ++row;
+    }
+
+    wb.addWorksheet("Instructions");
+    OpenXLSX::XLWorksheet info = wb.worksheet("Instructions");
+    info.cell(1, 1).value() = std::string("GoSurvey Field-to-Finish Template Set: ") + lib.name;
+    info.cell(3, 1).value() =
+        std::string("Edit the 'Field Codes' tab in Microsoft Excel or Google Sheets (File -> Import -> Upload).");
+    info.cell(4, 1).value() =
+        std::string("Import this .xlsx file (or a downloaded .csv) back into GoSurvey via F2FLIBRARY or F2FTEMPLATE.");
+    info.cell(6, 1).value() =
+        std::string("Control codes: BEG/B (begin), END/E (end), CLO/CLS/C (close), PC (begin arc), PT (end arc).");
+
+    doc.save();
+    doc.close();
+  } catch (const std::exception& ex) {
+    std::error_code rmEc;
+    std::filesystem::remove(tmp, rmEc);
+    if (err) *err = std::string("Could not write Excel workbook: ") + ex.what();
+    return false;
+  }
+  return AtomicReplaceFile(tmp, file, err);
+}
+
+bool ExportLibraryToCsvFile(const std::filesystem::path& file, const f2f::FieldCodeLibrary& lib, std::string* err) {
+  if (file.empty()) {
+    if (err) *err = "No destination path provided.";
+    return false;
+  }
+  std::error_code ec;
+  if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
+  std::filesystem::path tmp = file;
+  tmp += ".tmp";
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out) {
+      if (err) *err = "Could not create temporary CSV template file.";
+      return false;
+    }
+    out << "Code,Kind,Layer,Color,Linetype,Full Description,Breakline,3D,Point Style,Block Symbol,Block Scale\r\n";
+    for (const f2f::FieldCodeEntry& e : lib.entries) {
+      if (e.code.empty()) continue;
+      char scBuf[64];
+      const double sc = (std::isfinite(e.blockScale) && e.blockScale > 0.0) ? e.blockScale : 1.0;
+      const auto scRes = std::to_chars(scBuf, scBuf + sizeof(scBuf), sc);
+      out << CsvEscape(e.code) << ',' << (e.kind == f2f::FeatureKind::Line ? "Line" : "Point") << ','
+          << CsvEscape(e.layer.empty() ? "0" : e.layer) << ','
+          << CsvEscape(e.color.empty() ? "ByLayer" : e.color) << ','
+          << CsvEscape(e.linetype.empty() ? "ByLayer" : e.linetype) << ',' << CsvEscape(e.fullDescription) << ','
+          << (e.breakline ? "Yes" : "No") << ',' << (e.connect3d ? "Yes" : "No") << ','
+          << CsvEscape(e.pointStyleName) << ',' << CsvEscape(e.blockName) << ','
+          << std::string_view(scBuf, static_cast<std::size_t>(scRes.ptr - scBuf)) << "\r\n";
+    }
+    out.flush();
+    if (!out.good()) {
+      if (err) *err = "Failed writing CSV template file.";
+      return false;
+    }
+  }
+  return AtomicReplaceFile(tmp, file, err);
 }
 
 std::size_t MergeFieldCodeLibraries(f2f::FieldCodeLibrary& dst, const f2f::FieldCodeLibrary& src) {
