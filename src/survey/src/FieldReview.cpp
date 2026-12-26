@@ -67,10 +67,22 @@ bool SegmentProperCross2d(const BreaklineSeg& s1, const BreaklineSeg& s2, double
   return true;
 }
 
+std::string FriendlyStringLabel(std::string_view key) {
+  // Turn internal provenance keys like "EP:1@101" or "SW:@1140" into clean "EP1" or "SW".
+  const std::size_t at = key.find('@');
+  const std::string_view base = (at == std::string_view::npos) ? key : key.substr(0, at);
+  const std::size_t colon = base.find(':');
+  if (colon == std::string_view::npos) return std::string(base);
+  std::string out(base.substr(0, colon));
+  out.append(base.substr(colon + 1));
+  return out;
+}
+
 }  // namespace
 
 const char* ReviewIssueKindLabel(ReviewIssueKind kind) {
   switch (kind) {
+  case ReviewIssueKind::UnknownCode: return "Unknown code";
   case ReviewIssueKind::RodHeightBust: return "Rod-height bust";
   case ReviewIssueKind::ZigZag: return "Zig-zag / sequence";
   case ReviewIssueKind::CrossingBreaklines: return "Crossing breaklines";
@@ -112,6 +124,26 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
     items.push_back(std::move(item));
   };
 
+  // --- 0: Unknown / unmatched raw field codes ---
+  if (!built.unmatchedPointIds.empty()) {
+    std::unordered_set<int> unmatchedSet(built.unmatchedPointIds.begin(), built.unmatchedPointIds.end());
+    for (const SurveyPoint& pt : points) {
+      if (unmatchedSet.find(pt.id) == unmatchedSet.end()) continue;
+      FieldReviewItem it;
+      it.itemKey = "CODE:" + std::to_string(pt.id) + ":" + UpperAscii(pt.rawDescription);
+      it.kind = ReviewIssueKind::UnknownCode;
+      it.title = "Pt " + std::to_string(pt.id) + " — \"" + pt.rawDescription + "\"";
+      it.reason = "Raw code \"" + pt.rawDescription +
+                  "\" is not defined in the active Field Code Library. Fix the raw code below or add it in F2FLIBRARY.";
+      it.primaryPointId = pt.id;
+      it.relatedPointIds = {pt.id};
+      it.x = pt.easting;
+      it.y = pt.northing;
+      it.z = pt.elevation;
+      emit(std::move(it));
+    }
+  }
+
   // --- 1 & 2: Rod-height busts and zig-zag / out-of-sequence shots along strings ---
   for (const GeneratedString& gs : built.strings) {
     const std::size_t n = gs.vertexCount();
@@ -142,8 +174,10 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
           FieldReviewItem it;
           it.itemKey = "ROD:" + std::to_string(gs.pointIds[k]) + ":" + gs.stringKey;
           it.kind = ReviewIssueKind::RodHeightBust;
-          it.title = "Pt " + std::to_string(gs.pointIds[k]) + " — rod-height bust on " + gs.code + gs.stringNumber;
-          it.reason = "Elevation jumps by " + FmtNum(deltaInterp) + " relative to neighbours Pt " +
+          const std::string sign = deltaInterp >= 0.0 ? "+" : "";
+          it.title = "Pt " + std::to_string(gs.pointIds[k]) + " — " + gs.code + gs.stringNumber + " (" + sign +
+                     FmtNum(deltaInterp) + ")";
+          it.reason = "Elevation jumps by " + sign + FmtNum(deltaInterp) + " relative to neighbours Pt " +
                       std::to_string(gs.pointIds[k - 1]) + " (Z=" + FmtNum(vz(k - 1)) + ") and Pt " +
                       std::to_string(gs.pointIds[k + 1]) + " (Z=" + FmtNum(vz(k + 1)) + ").";
           it.stringKey = gs.stringKey;
@@ -164,9 +198,11 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
           FieldReviewItem it;
           it.itemKey = "ROD:" + std::to_string(gs.pointIds[0]) + ":" + gs.stringKey;
           it.kind = ReviewIssueKind::RodHeightBust;
-          it.title = "Pt " + std::to_string(gs.pointIds[0]) + " — rod-height bust at start of " + gs.code + gs.stringNumber;
-          it.reason = "Start shot Z=" + FmtNum(vz(0)) + " jumps by " + FmtNum(jumpFirst) + " from next shot Pt " +
-                      std::to_string(gs.pointIds[1]) + " (Z=" + FmtNum(vz(1)) + ").";
+          const std::string sign = jumpFirst >= 0.0 ? "+" : "";
+          it.title = "Pt " + std::to_string(gs.pointIds[0]) + " — " + gs.code + gs.stringNumber + " start (" + sign +
+                     FmtNum(jumpFirst) + ")";
+          it.reason = "Start shot Z=" + FmtNum(vz(0)) + " jumps by " + sign + FmtNum(jumpFirst) +
+                      " from next shot Pt " + std::to_string(gs.pointIds[1]) + " (Z=" + FmtNum(vz(1)) + ").";
           it.stringKey = gs.stringKey;
           it.primaryPointId = gs.pointIds[0];
           it.relatedPointIds = {gs.pointIds[0], gs.pointIds[1]};
@@ -182,9 +218,12 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
           FieldReviewItem it;
           it.itemKey = "ROD:" + std::to_string(gs.pointIds[n - 1]) + ":" + gs.stringKey;
           it.kind = ReviewIssueKind::RodHeightBust;
-          it.title = "Pt " + std::to_string(gs.pointIds[n - 1]) + " — rod-height bust at end of " + gs.code + gs.stringNumber;
-          it.reason = "End shot Z=" + FmtNum(vz(n - 1)) + " jumps by " + FmtNum(jumpLast) + " from previous shot Pt " +
-                      std::to_string(gs.pointIds[n - 2]) + " (Z=" + FmtNum(vz(n - 2)) + ").";
+          const std::string sign = jumpLast >= 0.0 ? "+" : "";
+          it.title = "Pt " + std::to_string(gs.pointIds[n - 1]) + " — " + gs.code + gs.stringNumber + " end (" + sign +
+                     FmtNum(jumpLast) + ")";
+          it.reason = "End shot Z=" + FmtNum(vz(n - 1)) + " jumps by " + sign + FmtNum(jumpLast) +
+                      " from previous shot Pt " + std::to_string(gs.pointIds[n - 2]) + " (Z=" + FmtNum(vz(n - 2)) +
+                      ").";
           it.stringKey = gs.stringKey;
           it.primaryPointId = gs.pointIds[n - 1];
           it.relatedPointIds = {gs.pointIds[n - 2], gs.pointIds[n - 1]};
@@ -212,11 +251,12 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
           FieldReviewItem it;
           it.itemKey = "ZIG:" + std::to_string(gs.pointIds[k]) + ":" + gs.stringKey;
           it.kind = ReviewIssueKind::ZigZag;
-          it.title = "Pt " + std::to_string(gs.pointIds[k]) + " — zig-zag (" + FmtNum(turnDeg, 0) + "°) on " +
-                     gs.code + gs.stringNumber;
+          it.title = "Pt " + std::to_string(gs.pointIds[k]) + " — " + gs.code + gs.stringNumber + " (" +
+                     FmtNum(turnDeg, 0) + "° turn)";
           it.reason = "String reverses sharply by " + FmtNum(turnDeg, 1) + "° between Pt " +
                       std::to_string(gs.pointIds[k - 1]) + " → Pt " + std::to_string(gs.pointIds[k]) +
-                      " → Pt " + std::to_string(gs.pointIds[k + 1]) + " (possible out-of-sequence shot or wrong string number).";
+                      " → Pt " + std::to_string(gs.pointIds[k + 1]) +
+                      " (out-of-sequence shot or wrong string number).";
           it.stringKey = gs.stringKey;
           it.primaryPointId = gs.pointIds[k];
           it.relatedPointIds = {gs.pointIds[k - 1], gs.pointIds[k], gs.pointIds[k + 1]};
@@ -272,12 +312,14 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
         if (dz <= thresholds.crossingElevDelta) continue;
 
         FieldReviewItem it;
+        const std::string labelA = FriendlyStringLabel(a.stringKey);
+        const std::string labelB = FriendlyStringLabel(b.stringKey);
         it.itemKey = "XING:" + a.stringKey + ":" + std::to_string(a.ptA) + "-" + std::to_string(a.ptB) +
                      ":" + b.stringKey + ":" + std::to_string(b.ptA) + "-" + std::to_string(b.ptB);
         it.kind = ReviewIssueKind::CrossingBreaklines;
-        it.title = "Crossing breaklines: " + a.stringKey + " × " + b.stringKey + " (ΔZ=" + FmtNum(dz) + ")";
-        it.reason = "Breakline " + a.stringKey + " (Pt " + std::to_string(a.ptA) + "–" + std::to_string(a.ptB) +
-                    ", Z=" + FmtNum(zA) + ") crosses " + b.stringKey + " (Pt " + std::to_string(b.ptA) + "–" +
+        it.title = labelA + " × " + labelB + " (ΔZ " + FmtNum(dz) + ")";
+        it.reason = "Breakline " + labelA + " (Pt " + std::to_string(a.ptA) + "–" + std::to_string(a.ptB) +
+                    ", Z=" + FmtNum(zA) + ") crosses " + labelB + " (Pt " + std::to_string(b.ptA) + "–" +
                     std::to_string(b.ptB) + ", Z=" + FmtNum(zB) + ") with elevation difference " + FmtNum(dz) + ".";
         it.stringKey = a.stringKey;
         it.primaryPointId = a.ptA;
@@ -296,10 +338,10 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
     FieldReviewItem it;
     it.itemKey = "BEG:" + gs.stringKey + ":" + std::to_string(gs.pointIds.front());
     it.kind = ReviewIssueKind::OpenBegin;
-    it.title = "Open BEG on " + gs.code + gs.stringNumber + " (Pt " + std::to_string(gs.pointIds.front()) + ")";
-    it.reason = "String " + gs.stringKey + " started with BEG at Pt " + std::to_string(gs.pointIds.front()) +
-                " and has " + std::to_string(gs.pointIds.size()) + " shot(s) with no END or CLO (last shot Pt " +
-                std::to_string(gs.pointIds.back()) + ").";
+    it.title = gs.code + gs.stringNumber + " — missing END (Pt " + std::to_string(gs.pointIds.back()) + ")";
+    it.reason = "String " + gs.code + gs.stringNumber + " started with BEG at Pt " +
+                std::to_string(gs.pointIds.front()) + " and has " + std::to_string(gs.pointIds.size()) +
+                " shot(s) with no END or CLO (last shot Pt " + std::to_string(gs.pointIds.back()) + ").";
     it.stringKey = gs.stringKey;
     it.primaryPointId = gs.pointIds.back();
     it.relatedPointIds = {gs.pointIds.front(), gs.pointIds.back()};
@@ -339,7 +381,7 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
         FieldReviewItem it;
         it.itemKey = key;
         it.kind = ReviewIssueKind::DuplicatePoint;
-        it.title = "Duplicate points: Pt " + std::to_string(idLo) + " & Pt " + std::to_string(idHi);
+        it.title = "Pt " + std::to_string(idLo) + " & Pt " + std::to_string(idHi) + " (" + FmtNum(dist, 3) + ")";
         it.reason = "Pt " + std::to_string(pa.id) + " (Z=" + FmtNum(pa.elevation) + ") and Pt " +
                     std::to_string(pb.id) + " (Z=" + FmtNum(pb.elevation) + ") are " + FmtNum(dist, 3) +
                     " apart in plan (ΔZ=" + FmtNum(std::fabs(pa.elevation - pb.elevation)) + ").";

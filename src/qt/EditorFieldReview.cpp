@@ -1,13 +1,12 @@
-// Field Review dock panel (issue #1860 Slice 4): lists suspicious shots from Field-to-Finish and
-// TIN surfaces, zooms to them, lets the user fix the raw code / elevation inline to immediately
-// rebuild linework and clear the item, and supports persisted per-item dismissals and thresholds.
-#include "EditorWindow.hpp"
+// Dockable Field Review panel (issue #1860 Slice 4).
 #include "EditorViewport.hpp"
+#include "EditorWindow.hpp"
+#include "QtTheme.hpp"
 
-#include <GoSurvey/Qt/EditorToolspace.hpp>
 #include <GoSurvey/Survey/FieldReview.hpp>
 
-#include <QAbstractItemView>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -17,7 +16,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMap>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -33,173 +31,337 @@ namespace f2f = GoSurvey::Survey::f2f;
 namespace {
 
 QString Utf8(const std::string& s) { return QString::fromUtf8(s.c_str()); }
-
 std::string ToUtf8(const QString& s) { return s.toUtf8().toStdString(); }
+
+QString LinearUnitSuffix(int drawingInsUnits) {
+  switch (drawingInsUnits) {
+  case 1: return " in";
+  case 4: return " mm";
+  case 5: return " cm";
+  case 6: return " m";
+  default: return " ft";
+  }
+}
+
+QColor CategoryTint(f2f::ReviewIssueKind kind, bool dark) {
+  switch (kind) {
+  case f2f::ReviewIssueKind::UnknownCode: return QColor(dark ? "#fb923c" : "#c2410c");
+  case f2f::ReviewIssueKind::RodHeightBust: return QColor(dark ? "#f87171" : "#b91c1c");
+  case f2f::ReviewIssueKind::ZigZag: return QColor(dark ? "#facc15" : "#a16207");
+  case f2f::ReviewIssueKind::CrossingBreaklines: return QColor(dark ? "#e879f9" : "#a21caf");
+  case f2f::ReviewIssueKind::SurfaceSpike: return QColor(dark ? "#fb7185" : "#be123c");
+  case f2f::ReviewIssueKind::OpenBegin: return QColor(dark ? "#38bdf8" : "#0369a1");
+  case f2f::ReviewIssueKind::DuplicatePoint: return QColor(dark ? "#a78bfa" : "#6d28d9");
+  }
+  return QColor(QtNeutral(dark, 15));
+}
 
 }  // namespace
 
 void EditorWindow::ShowFieldReviewDock() {
   auto* dock = findChild<QDockWidget*>("fieldReviewDock");
-  const bool newDock = !dock;
+  const bool newDock = (dock == nullptr);
   if (newDock) {
     dock = new QDockWidget("Field Review", this);
     dock->setObjectName("fieldReviewDock");
     dock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
-    dock->setFeatures(QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable);
-    toolspace::InstallDockTitleBar(dock, "Field Review", toolspace::DockEmblem::Properties);
   }
 
+  const bool dark = palette().color(QPalette::Window).lightness() < 128;
+  const QString unitSuffix = LinearUnitSuffix(m_State.drawing.drawingInsUnits);
+
   auto* content = new QWidget(dock);
-  content->setMinimumWidth(340);
+  content->setObjectName("fieldReviewPanel");
+
+  const QString okBg = dark ? "rgba(62, 166, 102, 42)" : "rgba(31, 116, 64, 24)";
+  const QString okFg = dark ? "#8fdba9" : "#1f7440";
+  const QString okBorder = dark ? "rgba(143, 219, 169, 90)" : "rgba(31, 116, 64, 90)";
+  const QString warnBg = dark ? "rgba(242, 155, 68, 38)" : "rgba(157, 84, 7, 22)";
+  const QString warnBorder = dark ? "rgba(242, 155, 68, 110)" : "rgba(157, 84, 7, 90)";
+
+  content->setStyleSheet(
+      QtApplyTheme(QStringLiteral(R"(
+        QWidget#fieldReviewPanel { background:@n2/2@; color:@n18@; }
+        QFrame[frCard="true"] {
+          background:@n3/1@;
+          border:1px solid @n6/4@;
+          border-radius:8px;
+        }
+        QFrame[frDivider="true"] { background:@n5/4@; max-height:1px; min-height:1px; border:0; }
+        QLabel[frMuted="true"] { color:@n12@; font-size:11px; }
+        QLabel[frTitle="true"] { color:@n19@; font-size:12.5px; font-weight:600; }
+        QLabel[frReason="true"] { color:@n15@; font-size:11.5px; }
+        QLabel[frBadge="true"] {
+          background:@n4/2@;
+          border:1px solid @n6/4@;
+          border-radius:9px;
+          padding:1px 8px;
+          font-size:10.5px;
+          font-weight:600;
+        }
+        QTreeWidget#fieldReviewTree {
+          background:@n2/1@;
+          alternate-background-color:@n3/2@;
+          color:@n18@;
+          border:1px solid @n6/4@;
+          border-radius:7px;
+          outline:0;
+        }
+        QTreeWidget#fieldReviewTree::item {
+          padding:3px 6px;
+          min-height:24px;
+        }
+        QTreeWidget#fieldReviewTree::item:selected {
+          background:@selection@;
+          color:@onTint@;
+        }
+      )"),
+                   dark) +
+      QString(
+          "QLabel[frStatus=\"ok\"] { background:%1; color:%2; border:1px solid %3; border-radius:10px; padding:2px 10px; font-size:11px; font-weight:600; }"
+          "QLabel[frStatus=\"warn\"] { background:%4; color:%5; border:1px solid %6; border-radius:10px; padding:2px 10px; font-size:11px; font-weight:600; }")
+          .arg(okBg, okFg, okBorder, warnBg, QString::fromLatin1(QtAccentFor(dark).link), warnBorder));
+
   auto* root = new QVBoxLayout(content);
-  root->setContentsMargins(12, 12, 12, 12);
+  root->setContentsMargins(10, 10, 10, 10);
   root->setSpacing(8);
 
-  // Header bar: summary count + Thresholds toggle + Rescan button
-  auto* headerRow = new QHBoxLayout;
-  auto* summaryLabel = new QLabel(content);
-  QFont boldFont = summaryLabel->font();
-  boldFont.setBold(true);
-  summaryLabel->setFont(boldFont);
-  headerRow->addWidget(summaryLabel, 1);
+  // =========================================================================
+  // Top Bar: Status pill + Prev / Next stepping + Thresholds + Rescan
+  // =========================================================================
+  auto* topRow = new QHBoxLayout;
+  topRow->setSpacing(6);
+  auto* summaryPill = new QLabel("Scanning…", content);
+  summaryPill->setObjectName("fieldReviewSummary");
 
-  auto* threshBtn = new QPushButton("Thresholds", content);
-  threshBtn->setCheckable(true);
-  headerRow->addWidget(threshBtn);
+  auto* prevBtn = new QPushButton(QString::fromUtf8("◀"), content);
+  prevBtn->setObjectName("fieldReviewPrev");
+  prevBtn->setToolTip("Previous issue (auto-zooms)");
+  prevBtn->setFixedWidth(28);
+
+  auto* nextBtn = new QPushButton(QString::fromUtf8("▶"), content);
+  nextBtn->setObjectName("fieldReviewNext");
+  nextBtn->setToolTip("Next issue (auto-zooms)");
+  nextBtn->setFixedWidth(28);
+
+  auto* threshToggle = new QPushButton("Thresholds", content);
+  threshToggle->setObjectName("fieldReviewThresholdsToggle");
+  threshToggle->setCheckable(true);
 
   auto* rescanBtn = new QPushButton("Rescan", content);
-  headerRow->addWidget(rescanBtn);
-  root->addLayout(headerRow);
+  rescanBtn->setObjectName("fieldReviewRescan");
 
-  // Collapsible thresholds panel
-  auto* threshPanel = new QFrame(content);
-  threshPanel->setFrameShape(QFrame::StyledPanel);
-  threshPanel->setVisible(false);
-  auto* threshForm = new QFormLayout(threshPanel);
-  threshForm->setContentsMargins(8, 8, 8, 8);
-  threshForm->setSpacing(6);
+  topRow->addWidget(summaryPill);
+  topRow->addStretch();
+  topRow->addWidget(prevBtn);
+  topRow->addWidget(nextBtn);
+  topRow->addWidget(threshToggle);
+  topRow->addWidget(rescanBtn);
+  root->addLayout(topRow);
 
-  const QString unit = QString::fromUtf8(CadDrawingInsUnitsAbbrev(m_State.drawing.drawingInsUnits));
-  const QString unitSuffix = unit.isEmpty() ? QString() : (QStringLiteral(" ") + unit);
+  // =========================================================================
+  // Collapsible Thresholds Card
+  // =========================================================================
+  auto* threshCard = new QFrame(content);
+  threshCard->setObjectName("fieldReviewThresholdsPanel");
+  threshCard->setProperty("frCard", true);
+  threshCard->setVisible(false);
+  auto* threshForm = new QFormLayout(threshCard);
+  threshForm->setContentsMargins(12, 10, 12, 10);
+  threshForm->setHorizontalSpacing(10);
+  threshForm->setVerticalSpacing(6);
 
-  auto makeSpin = [&](double lo, double hi, int dec, double step, const QString& suffix) {
-    auto* sp = new QDoubleSpinBox(threshPanel);
-    sp->setRange(lo, hi);
-    sp->setDecimals(dec);
-    sp->setSingleStep(step);
-    sp->setSuffix(suffix);
-    return sp;
+  auto makeSpin = [&](double minV, double maxV, int decimals, double step, const QString& suffix) {
+    auto* s = new QDoubleSpinBox(threshCard);
+    s->setRange(minV, maxV);
+    s->setDecimals(decimals);
+    s->setSingleStep(step);
+    s->setSuffix(suffix);
+    return s;
   };
-  auto* rodSpin = makeSpin(0.01, 10000.0, 2, 0.5, unitSuffix);
-  auto* zigSpin = makeSpin(15.0, 179.0, 0, 5.0, "°");
-  auto* xingSpin = makeSpin(0.0, 1000.0, 3, 0.05, unitSuffix);
-  auto* dupSpin = makeSpin(0.0, 100.0, 3, 0.01, unitSuffix);
-  auto* spikeGradeSpin = makeSpin(10.0, 10000.0, 0, 10.0, "%");
-  auto* spikeRatioSpin = makeSpin(1.1, 100.0, 1, 0.5, "×");
+  auto* rodSpin = makeSpin(0.0, 500.0, 2, 0.5, unitSuffix);
+  auto* zigSpin = makeSpin(45.0, 179.0, 1, 5.0, QString::fromUtf8(" °"));
+  auto* xingSpin = makeSpin(0.0, 100.0, 3, 0.05, unitSuffix);
+  auto* dupSpin = makeSpin(0.0, 50.0, 3, 0.01, unitSuffix);
+  auto* spikeGradeSpin = makeSpin(10.0, 2000.0, 0, 10.0, " %");
+  auto* spikeRatioSpin = makeSpin(1.5, 20.0, 1, 0.5, "x");
 
   threshForm->addRow("Rod-height jump", rodSpin);
-  threshForm->addRow("Zig-zag turn", zigSpin);
+  threshForm->addRow("Zig-zag angle", zigSpin);
   threshForm->addRow("Crossing ΔZ", xingSpin);
   threshForm->addRow("Duplicate tol", dupSpin);
-  threshForm->addRow("Spike grade", spikeGradeSpin);
+  threshForm->addRow("Spike min grade", spikeGradeSpin);
   threshForm->addRow("Spike ratio", spikeRatioSpin);
 
-  auto* threshBtns = new QHBoxLayout;
-  auto* applyThreshBtn = new QPushButton("Apply", threshPanel);
-  auto* resetThreshBtn = new QPushButton("Defaults", threshPanel);
-  threshBtns->addWidget(applyThreshBtn);
-  threshBtns->addWidget(resetThreshBtn);
-  threshForm->addRow(threshBtns);
-  root->addWidget(threshPanel);
+  auto* threshBtnRow = new QHBoxLayout;
+  auto* applyThreshBtn = new QPushButton("Apply", threshCard);
+  applyThreshBtn->setProperty("primaryAction", true);
+  auto* resetThreshBtn = new QPushButton("Reset defaults", threshCard);
+  threshBtnRow->addWidget(applyThreshBtn);
+  threshBtnRow->addWidget(resetThreshBtn);
+  threshBtnRow->addStretch();
+  threshForm->addRow(threshBtnRow);
+  root->addWidget(threshCard);
 
-  connect(threshBtn, &QPushButton::toggled, threshPanel, &QWidget::setVisible);
+  connect(threshToggle, &QPushButton::toggled, threshCard, &QWidget::setVisible);
 
-  // Filter box
+  // =========================================================================
+  // Filter Strip: Search + Category filter + Auto-zoom checkbox
+  // =========================================================================
+  auto* filterRow = new QHBoxLayout;
+  filterRow->setSpacing(6);
   auto* filterEdit = new QLineEdit(content);
   filterEdit->setObjectName("fieldReviewFilter");
-  filterEdit->setPlaceholderText("Filter by issue, code, or point ID...");
+  filterEdit->setPlaceholderText("Filter by code, point ID…");
   filterEdit->setClearButtonEnabled(true);
-  root->addWidget(filterEdit);
 
-  // Split tree + details / inline fix
+  auto* categoryCombo = new QComboBox(content);
+  categoryCombo->setObjectName("fieldReviewCategoryFilter");
+  categoryCombo->addItem("All types", -1);
+  categoryCombo->addItem("Unknown code", static_cast<int>(f2f::ReviewIssueKind::UnknownCode));
+  categoryCombo->addItem("Rod-height bust", static_cast<int>(f2f::ReviewIssueKind::RodHeightBust));
+  categoryCombo->addItem("Zig-zag", static_cast<int>(f2f::ReviewIssueKind::ZigZag));
+  categoryCombo->addItem("Crossing breaklines", static_cast<int>(f2f::ReviewIssueKind::CrossingBreaklines));
+  categoryCombo->addItem("Open BEG", static_cast<int>(f2f::ReviewIssueKind::OpenBegin));
+  categoryCombo->addItem("Duplicate point", static_cast<int>(f2f::ReviewIssueKind::DuplicatePoint));
+  categoryCombo->addItem("Surface spike", static_cast<int>(f2f::ReviewIssueKind::SurfaceSpike));
+  categoryCombo->setMaximumWidth(145);
+
+  filterRow->addWidget(filterEdit, 1);
+  filterRow->addWidget(categoryCombo);
+  root->addLayout(filterRow);
+
+  auto* autoZoomCheck = new QCheckBox("Auto-zoom viewport when selecting an issue", content);
+  autoZoomCheck->setObjectName("fieldReviewAutoZoom");
+  autoZoomCheck->setChecked(true);
+  root->addWidget(autoZoomCheck);
+
+  // =========================================================================
+  // Splitter: Findings Tree (top) + Clean Quick-Fix Inspector Card (bottom)
+  // =========================================================================
   auto* splitter = new QSplitter(Qt::Vertical, content);
   splitter->setChildrenCollapsible(false);
+  splitter->setHandleWidth(8);
 
   auto* tree = new QTreeWidget(splitter);
   tree->setObjectName("fieldReviewTree");
-  tree->setHeaderLabels({"Issue", "Point"});
-  tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-  tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-  tree->setUniformRowHeights(true);
+  tree->setColumnCount(1);
+  tree->setHeaderHidden(true);
   tree->setAlternatingRowColors(true);
-  tree->setSelectionMode(QAbstractItemView::SingleSelection);
+  tree->setRootIsDecorated(true);
+  tree->setIndentation(14);
+  tree->setTextElideMode(Qt::ElideRight);
   splitter->addWidget(tree);
 
-  auto* detailPane = new QWidget(splitter);
-  auto* detailLayout = new QVBoxLayout(detailPane);
-  detailLayout->setContentsMargins(0, 6, 0, 0);
-  detailLayout->setSpacing(6);
+  // Quick-Fix Card
+  auto* fixCard = new QFrame(splitter);
+  fixCard->setObjectName("fieldReviewFixFrame");
+  fixCard->setProperty("frCard", true);
+  auto* cardLay = new QVBoxLayout(fixCard);
+  cardLay->setContentsMargins(12, 10, 12, 10);
+  cardLay->setSpacing(8);
 
-  auto* detailTitle = new QLabel("Select an item to inspect or fix", detailPane);
-  detailTitle->setFont(boldFont);
+  auto* detailHeader = new QHBoxLayout;
+  detailHeader->setSpacing(8);
+  auto* kindBadge = new QLabel("Issue", fixCard);
+  kindBadge->setProperty("frBadge", true);
+  auto* detailTitle = new QLabel("Select an issue to inspect", fixCard);
+  detailTitle->setObjectName("fieldReviewDetailTitle");
+  detailTitle->setProperty("frTitle", true);
   detailTitle->setWordWrap(true);
-  detailLayout->addWidget(detailTitle);
+  detailHeader->addWidget(kindBadge, 0, Qt::AlignTop);
+  detailHeader->addWidget(detailTitle, 1);
+  cardLay->addLayout(detailHeader);
 
-  auto* detailReason = new QPlainTextEdit(detailPane);
-  detailReason->setObjectName("fieldReviewReason");
-  detailReason->setReadOnly(true);
-  detailReason->setMinimumHeight(64);
-  detailReason->setMaximumHeight(110);
-  detailLayout->addWidget(detailReason);
+  auto* detailReason = new QLabel(fixCard);
+  detailReason->setObjectName("fieldReviewDetailReason");
+  detailReason->setProperty("frReason", true);
+  detailReason->setWordWrap(true);
+  cardLay->addWidget(detailReason);
 
-  // Inline shot quick-fix form
-  auto* fixFrame = new QFrame(detailPane);
-  fixFrame->setFrameShape(QFrame::StyledPanel);
-  auto* fixForm = new QFormLayout(fixFrame);
-  fixForm->setContentsMargins(8, 8, 8, 8);
-  fixForm->setSpacing(6);
+  auto* cardDiv = new QFrame(fixCard);
+  cardDiv->setProperty("frDivider", true);
+  cardLay->addWidget(cardDiv);
 
-  auto* fixCodeEdit = new QLineEdit(fixFrame);
+  auto* fixForm = new QFormLayout;
+  fixForm->setContentsMargins(0, 0, 0, 0);
+  fixForm->setHorizontalSpacing(10);
+  fixForm->setVerticalSpacing(6);
+
+  auto* targetPtRow = new QHBoxLayout;
+  targetPtRow->setSpacing(6);
+  auto* targetPtCombo = new QComboBox(fixCard);
+  targetPtCombo->setObjectName("fieldReviewTargetPoint");
+  auto* zoomPtBtn = new QPushButton("Zoom Pt", fixCard);
+  zoomPtBtn->setObjectName("fieldReviewZoomPoint");
+  zoomPtBtn->setToolTip("Center viewport directly on this survey point");
+  targetPtRow->addWidget(targetPtCombo, 1);
+  targetPtRow->addWidget(zoomPtBtn);
+
+  auto* fixCodeEdit = new QLineEdit(fixCard);
   fixCodeEdit->setObjectName("fieldReviewFixCode");
-  fixCodeEdit->setPlaceholderText("Edit raw field code (e.g. EP1 END)...");
+  fixCodeEdit->setPlaceholderText("Raw field code (e.g. EP1 BEG)");
 
-  auto* fixElevSpin = new QDoubleSpinBox(fixFrame);
+  auto* fixElevSpin = new QDoubleSpinBox(fixCard);
   fixElevSpin->setObjectName("fieldReviewFixElev");
-  fixElevSpin->setRange(-1e7, 1e7);
+  fixElevSpin->setRange(-100000.0, 1000000.0);
   fixElevSpin->setDecimals(4);
+  fixElevSpin->setSingleStep(0.1);
   fixElevSpin->setSuffix(unitSuffix);
 
-  auto* fixBtnRow = new QHBoxLayout;
-  auto* applyFixBtn = new QPushButton("Apply Fix", fixFrame);
-  applyFixBtn->setObjectName("fieldReviewApplyFix");
-  applyFixBtn->setProperty("primaryAction", true);
-  auto* dismissBtn = new QPushButton("Dismiss", fixFrame);
-  dismissBtn->setObjectName("fieldReviewDismiss");
-  fixBtnRow->addWidget(applyFixBtn, 1);
-  fixBtnRow->addWidget(dismissBtn);
-
+  fixForm->addRow("Shot", targetPtRow);
   fixForm->addRow("Raw code", fixCodeEdit);
   fixForm->addRow("Elevation", fixElevSpin);
-  fixForm->addRow(fixBtnRow);
-  detailLayout->addWidget(fixFrame);
-  splitter->addWidget(detailPane);
+  cardLay->addLayout(fixForm);
+
+  auto* actionRow = new QHBoxLayout;
+  actionRow->setSpacing(6);
+  auto* applyFixBtn = new QPushButton("Apply Fix", fixCard);
+  applyFixBtn->setObjectName("fieldReviewApplyFix");
+  applyFixBtn->setProperty("primaryAction", true);
+  auto* zoomBtn = new QPushButton("Zoom Issue", fixCard);
+  zoomBtn->setObjectName("fieldReviewZoom");
+  zoomBtn->setToolTip("Frame the issue location in the viewport");
+  auto* dismissBtn = new QPushButton("Dismiss", fixCard);
+  dismissBtn->setObjectName("fieldReviewDismiss");
+  actionRow->addWidget(applyFixBtn, 1);
+  actionRow->addWidget(zoomBtn);
+  actionRow->addWidget(dismissBtn);
+  cardLay->addLayout(actionRow);
+
+  splitter->addWidget(fixCard);
   splitter->setStretchFactor(0, 3);
   splitter->setStretchFactor(1, 2);
+  splitter->setSizes({340, 240});
   root->addWidget(splitter, 1);
 
-  // Bottom action row
-  auto* bottomRow = new QHBoxLayout;
-  auto* zoomBtn = new QPushButton("Zoom to shot", content);
-  zoomBtn->setObjectName("fieldReviewZoom");
-  zoomBtn->setIcon(CadCommandIcon("zoom-extents.svg"));
-  zoomBtn->setIconSize(QSize(15, 15));
+  // Subtle footer for dismissed items
+  auto* footerRow = new QHBoxLayout;
   auto* restoreBtn = new QPushButton("Restore dismissed", content);
   restoreBtn->setObjectName("fieldReviewRestore");
-  bottomRow->addWidget(zoomBtn, 1);
-  bottomRow->addWidget(restoreBtn);
-  root->addLayout(bottomRow);
+  restoreBtn->setVisible(false);
+  footerRow->addStretch();
+  footerRow->addWidget(restoreBtn);
+  root->addLayout(footerRow);
 
+  // =========================================================================
+  // Logic & live syncing
+  // =========================================================================
   auto itemsPtr = std::make_shared<std::vector<f2f::FieldReviewItem>>();
+  auto suppressAutoZoom = std::make_shared<bool>(false);
+
+  auto viewportAspect = [this]() -> float {
+    if (!m_Viewport || m_Viewport->height() <= 0) return 1.6f;
+    return static_cast<float>(m_Viewport->width()) / static_cast<float>(m_Viewport->height());
+  };
+
+  auto focusItem = [this, viewportAspect](const f2f::FieldReviewItem& item, int pointIdOverride) {
+    if (FocusFieldReviewItem(m_State, item, viewportAspect(), pointIdOverride)) {
+      Refresh();
+      if (m_Viewport) m_Viewport->update();
+    }
+  };
+
   auto syncThresholdsToUi = [=] {
     const f2f::FieldReviewThresholds t = EffectiveFieldReviewThresholds(m_State);
     const QSignalBlocker b1(rodSpin), b2(zigSpin), b3(xingSpin), b4(dupSpin), b5(spikeGradeSpin), b6(spikeRatioSpin);
@@ -222,26 +384,23 @@ void EditorWindow::ShowFieldReviewDock() {
     return &(*itemsPtr)[static_cast<std::size_t>(idx)];
   };
 
-  auto updateDetailPane = [=] {
-    const bool writable = !ActiveDrawingReadOnly() && !m_State.blockEditActive;
-    const f2f::FieldReviewItem* it = currentItemPtr();
-    if (!it) {
-      detailTitle->setText(itemsPtr->empty() ? "No issues found" : "Select an item to inspect or fix");
-      detailReason->clear();
-      fixCodeEdit->clear();
-      fixCodeEdit->setEnabled(false);
-      fixElevSpin->setEnabled(false);
-      applyFixBtn->setEnabled(false);
-      dismissBtn->setEnabled(false);
-      zoomBtn->setEnabled(false);
-      return;
+  auto visibleLeafItems = [=]() -> QList<QTreeWidgetItem*> {
+    QList<QTreeWidgetItem*> out;
+    for (int g = 0; g < tree->topLevelItemCount(); ++g) {
+      auto* grp = tree->topLevelItem(g);
+      if (grp->isHidden()) continue;
+      for (int c = 0; c < grp->childCount(); ++c) {
+        auto* child = grp->child(c);
+        if (!child->isHidden()) out.push_back(child);
+      }
     }
-    detailTitle->setText(Utf8(it->title));
-    detailReason->setPlainText(Utf8(it->reason));
-    zoomBtn->setEnabled(true);
-    dismissBtn->setEnabled(writable);
+    return out;
+  };
 
-    const int ptIdx = it->primaryPointId > 0 ? SurveyPointIndexForId(m_State, it->primaryPointId) : -1;
+  auto loadSelectedPointIntoEditors = [=] {
+    const bool writable = !ActiveDrawingReadOnly() && !m_State.blockEditActive;
+    const int pid = targetPtCombo->currentData().toInt();
+    const int ptIdx = pid > 0 ? SurveyPointIndexForId(m_State, pid) : -1;
     if (ptIdx >= 0 && static_cast<std::size_t>(ptIdx) < m_State.drawing.surveyPoints.size()) {
       const SurveyPoint& pt = m_State.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)];
       fixCodeEdit->setText(Utf8(pt.rawDescription));
@@ -249,37 +408,120 @@ void EditorWindow::ShowFieldReviewDock() {
       fixCodeEdit->setEnabled(writable);
       fixElevSpin->setEnabled(writable);
       applyFixBtn->setEnabled(writable);
+      zoomPtBtn->setEnabled(true);
     } else {
       fixCodeEdit->clear();
       fixCodeEdit->setEnabled(false);
       fixElevSpin->setEnabled(false);
       applyFixBtn->setEnabled(false);
+      zoomPtBtn->setEnabled(false);
+    }
+  };
+
+  auto updateDetailPane = [=] {
+    const bool writable = !ActiveDrawingReadOnly() && !m_State.blockEditActive;
+    const f2f::FieldReviewItem* it = currentItemPtr();
+    if (!it) {
+      kindBadge->setText(itemsPtr->empty() ? QString::fromUtf8("✓ Clean") : "None");
+      detailTitle->setText(itemsPtr->empty() ? "No field review issues found" : "Select an issue above");
+      detailReason->setText(itemsPtr->empty() ? "All surveyed linework, codes, and surfaces passed checks." : "");
+      {
+        const QSignalBlocker b(targetPtCombo);
+        targetPtCombo->clear();
+        targetPtCombo->setEnabled(false);
+      }
+      fixCodeEdit->clear();
+      fixCodeEdit->setEnabled(false);
+      fixElevSpin->setEnabled(false);
+      applyFixBtn->setEnabled(false);
+      zoomPtBtn->setEnabled(false);
+      zoomBtn->setEnabled(false);
+      dismissBtn->setEnabled(false);
+      return;
+    }
+
+    const QColor tint = CategoryTint(it->kind, dark);
+    kindBadge->setText(f2f::ReviewIssueKindLabel(it->kind));
+    kindBadge->setStyleSheet(QString("color:%1;").arg(tint.name()));
+    detailTitle->setText(Utf8(it->title));
+    detailReason->setText(Utf8(it->reason));
+    zoomBtn->setEnabled(true);
+    dismissBtn->setEnabled(writable);
+
+    // Populate target shot combo with primary point first, then any related points.
+    {
+      const QSignalBlocker b(targetPtCombo);
+      targetPtCombo->clear();
+      std::vector<int> ids;
+      if (it->primaryPointId > 0) ids.push_back(it->primaryPointId);
+      for (int rid : it->relatedPointIds) {
+        if (rid > 0 && std::find(ids.begin(), ids.end(), rid) == ids.end()) ids.push_back(rid);
+      }
+      for (int pid : ids) {
+        const int idx = SurveyPointIndexForId(m_State, pid);
+        QString label = QString("Pt %1").arg(pid);
+        if (idx >= 0 && static_cast<std::size_t>(idx) < m_State.drawing.surveyPoints.size()) {
+          const SurveyPoint& pt = m_State.drawing.surveyPoints[static_cast<std::size_t>(idx)];
+          if (!pt.rawDescription.empty()) label += "  (" + Utf8(pt.rawDescription) + ")";
+        }
+        targetPtCombo->addItem(label, pid);
+      }
+      targetPtCombo->setEnabled(targetPtCombo->count() > 0);
+    }
+    loadSelectedPointIntoEditors();
+
+    if (autoZoomCheck->isChecked() && !*suppressAutoZoom) {
+      focusItem(*it, 0);
     }
   };
 
   auto applyFilter = [=] {
     const QString needle = filterEdit->text().trimmed();
+    const int wantedKind = categoryCombo->currentData().toInt();
     int visible = 0;
     for (int g = 0; g < tree->topLevelItemCount(); ++g) {
       auto* group = tree->topLevelItem(g);
+      const int groupKind = group->data(0, Qt::UserRole).toInt();
+      const bool kindOk = (wantedKind < 0) || (groupKind == wantedKind);
       int groupMatches = 0;
       for (int c = 0; c < group->childCount(); ++c) {
         auto* child = group->child(c);
-        const bool match = needle.isEmpty() || child->text(0).contains(needle, Qt::CaseInsensitive) ||
-                           child->text(1).contains(needle, Qt::CaseInsensitive) ||
-                           group->text(0).contains(needle, Qt::CaseInsensitive);
-        child->setHidden(!match);
-        if (match) ++groupMatches;
+        const bool textOk = needle.isEmpty() || child->text(0).contains(needle, Qt::CaseInsensitive) ||
+                            child->toolTip(0).contains(needle, Qt::CaseInsensitive) ||
+                            group->text(0).contains(needle, Qt::CaseInsensitive);
+        const bool show = kindOk && textOk;
+        child->setHidden(!show);
+        if (show) ++groupMatches;
       }
       group->setHidden(groupMatches == 0);
       visible += groupMatches;
     }
+
     if (itemsPtr->empty()) {
-      summaryLabel->setText("Field Review — all clear");
-    } else if (needle.isEmpty()) {
-      summaryLabel->setText(QString("%1 issue(s)").arg(visible));
+      summaryPill->setText(QString::fromUtf8("✓ All clear"));
+      summaryPill->setProperty("frStatus", "ok");
+    } else if (visible == static_cast<int>(itemsPtr->size())) {
+      summaryPill->setText(QString("%1 issue%2").arg(visible).arg(visible == 1 ? "" : "s"));
+      summaryPill->setProperty("frStatus", "warn");
     } else {
-      summaryLabel->setText(QString("%1 of %2 issue(s)").arg(visible).arg(itemsPtr->size()));
+      summaryPill->setText(QString("%1 of %2").arg(visible).arg(itemsPtr->size()));
+      summaryPill->setProperty("frStatus", "warn");
+    }
+    summaryPill->style()->unpolish(summaryPill);
+    summaryPill->style()->polish(summaryPill);
+
+    const bool hasVisible = visible > 0;
+    prevBtn->setEnabled(hasVisible);
+    nextBtn->setEnabled(hasVisible);
+
+    // Select the first visible leaf if current item is missing or hidden (without unexpectedly jerking camera).
+    if (!currentItemPtr()) {
+      const auto leaves = visibleLeafItems();
+      if (!leaves.isEmpty()) {
+        *suppressAutoZoom = true;
+        tree->setCurrentItem(leaves.first());
+        *suppressAutoZoom = false;
+      }
     }
     updateDetailPane();
   };
@@ -289,40 +531,61 @@ void EditorWindow::ShowFieldReviewDock() {
     std::size_t dismissedCount = 0;
     *itemsPtr = RunFullFieldReview(m_State, &dismissedCount);
 
-    const QSignalBlocker block(tree);
-    tree->clear();
-    QMap<int, QTreeWidgetItem*> groups;
-    for (std::size_t i = 0; i < itemsPtr->size(); ++i) {
-      const f2f::FieldReviewItem& it = (*itemsPtr)[i];
-      const int kindKey = static_cast<int>(it.kind);
-      auto*& grp = groups[kindKey];
-      if (!grp) {
-        grp = new QTreeWidgetItem(tree);
-        grp->setFont(0, boldFont);
-        grp->setData(0, Qt::UserRole, kindKey);
+    QFont groupFont = tree->font();
+    groupFont.setBold(true);
+
+    *suppressAutoZoom = true;
+    {
+      const QSignalBlocker block(tree);
+      tree->clear();
+      QMap<int, QTreeWidgetItem*> groups;
+      for (std::size_t i = 0; i < itemsPtr->size(); ++i) {
+        const f2f::FieldReviewItem& it = (*itemsPtr)[i];
+        const int kindKey = static_cast<int>(it.kind);
+        auto*& grp = groups[kindKey];
+        if (!grp) {
+          grp = new QTreeWidgetItem(tree);
+          grp->setFont(0, groupFont);
+          grp->setForeground(0, CategoryTint(it.kind, dark));
+          grp->setData(0, Qt::UserRole, kindKey);
+          grp->setFlags(grp->flags() & ~Qt::ItemIsSelectable);
+        }
+        auto* child = new QTreeWidgetItem(grp, {Utf8(it.title)});
+        child->setData(0, Qt::UserRole, static_cast<int>(i));
+        child->setToolTip(0, Utf8(it.reason));
       }
-      const QString ptCol = it.primaryPointId > 0 ? QString("Pt %1").arg(it.primaryPointId) : QString("—");
-      auto* child = new QTreeWidgetItem(grp, {Utf8(it.title), ptCol});
-      child->setData(0, Qt::UserRole, static_cast<int>(i));
-      child->setToolTip(0, Utf8(it.reason));
-    }
-    for (auto it = groups.begin(); it != groups.end(); ++it) {
-      const auto kind = static_cast<f2f::ReviewIssueKind>(it.key());
-      it.value()->setText(0, QString("%1 (%2)").arg(f2f::ReviewIssueKindLabel(kind)).arg(it.value()->childCount()));
-      it.value()->setExpanded(true);
+      for (auto it = groups.begin(); it != groups.end(); ++it) {
+        const auto kind = static_cast<f2f::ReviewIssueKind>(it.key());
+        it.value()->setText(0, QString("%1 (%2)").arg(f2f::ReviewIssueKindLabel(kind)).arg(it.value()->childCount()));
+        it.value()->setExpanded(true);
+      }
     }
 
-    restoreBtn->setEnabled(!ActiveDrawingReadOnly() && dismissedCount > 0);
-    restoreBtn->setText(dismissedCount > 0 ? QString("Restore (%1)").arg(dismissedCount)
-                                           : QString("Restore dismissed"));
+    restoreBtn->setVisible(dismissedCount > 0);
+    restoreBtn->setEnabled(!ActiveDrawingReadOnly() && !m_State.blockEditActive && dismissedCount > 0);
+    restoreBtn->setText(QString("Restore dismissed (%1)").arg(dismissedCount));
     applyFilter();
+    *suppressAutoZoom = false;
+  };
+
+  auto stepSelection = [=](qsizetype delta) {
+    const auto leaves = visibleLeafItems();
+    if (leaves.isEmpty()) return;
+    qsizetype pos = leaves.indexOf(tree->currentItem());
+    if (pos < 0) pos = (delta >= 0) ? 0 : (leaves.size() - 1);
+    else pos = (pos + delta + leaves.size()) % leaves.size();
+    tree->setCurrentItem(leaves[pos]);
+    tree->scrollToItem(leaves[pos]);
+    if (const auto* it = currentItemPtr()) {
+      focusItem(*it, 0);
+    }
   };
 
   auto applyFix = [=] {
     if (ActiveDrawingReadOnly() || m_State.blockEditActive) return;
-    const f2f::FieldReviewItem* it = currentItemPtr();
-    if (!it || it->primaryPointId <= 0) return;
-    const int ptIdx = SurveyPointIndexForId(m_State, it->primaryPointId);
+    const int pid = targetPtCombo->currentData().toInt();
+    if (pid <= 0) return;
+    const int ptIdx = SurveyPointIndexForId(m_State, pid);
     if (ptIdx < 0 || static_cast<std::size_t>(ptIdx) >= m_State.drawing.surveyPoints.size()) return;
 
     const std::string newRaw = ToUtf8(fixCodeEdit->text().trimmed());
@@ -337,7 +600,6 @@ void EditorWindow::ShowFieldReviewDock() {
     pt.elevation = newElev;
     EnsureSurveyPointLabelMtext(m_State, static_cast<std::size_t>(ptIdx), nullptr);
     RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true);
-    // Rebuild any live Field-to-Finish surfaces immediately so surface spikes clear right away.
     for (CadSurface& surf : m_State.drawing.cadSurfaces) {
       if ((surf.fieldToFinishBreaklines || surf.fieldToFinishPoints) && !surf.dataShortcutReadOnly) {
         BuildSurfaceFromSources(m_State, surf, m_Log);
@@ -346,26 +608,37 @@ void EditorWindow::ShowFieldReviewDock() {
     }
     BumpCadGpuCache(m_State);
     Refresh();
+    if (m_Viewport) m_Viewport->update();
     populate();
   };
 
   connect(tree, &QTreeWidget::currentItemChanged, content, updateDetailPane);
   connect(tree, &QTreeWidget::itemDoubleClicked, content, [=] {
     if (const auto* it = currentItemPtr()) {
-      FocusFieldReviewItem(m_State, *it);
-      Refresh();
-      m_Viewport->setFocus();
+      focusItem(*it, 0);
+      if (m_Viewport) m_Viewport->setFocus();
     }
   });
-  connect(filterEdit, &QLineEdit::textChanged, content, applyFilter);
-  connect(rescanBtn, &QPushButton::clicked, content, populate);
+  connect(targetPtCombo, qOverload<int>(&QComboBox::currentIndexChanged), content, loadSelectedPointIntoEditors);
+  connect(zoomPtBtn, &QPushButton::clicked, content, [=] {
+    const auto* it = currentItemPtr();
+    const int pid = targetPtCombo->currentData().toInt();
+    if (it && pid > 0) {
+      focusItem(*it, pid);
+      if (m_Viewport) m_Viewport->setFocus();
+    }
+  });
   connect(zoomBtn, &QPushButton::clicked, content, [=] {
     if (const auto* it = currentItemPtr()) {
-      FocusFieldReviewItem(m_State, *it);
-      Refresh();
-      m_Viewport->setFocus();
+      focusItem(*it, 0);
+      if (m_Viewport) m_Viewport->setFocus();
     }
   });
+  connect(prevBtn, &QPushButton::clicked, content, [=] { stepSelection(-1); });
+  connect(nextBtn, &QPushButton::clicked, content, [=] { stepSelection(+1); });
+  connect(filterEdit, &QLineEdit::textChanged, content, applyFilter);
+  connect(categoryCombo, qOverload<int>(&QComboBox::currentIndexChanged), content, applyFilter);
+  connect(rescanBtn, &QPushButton::clicked, content, populate);
   connect(applyFixBtn, &QPushButton::clicked, content, applyFix);
   connect(fixCodeEdit, &QLineEdit::returnPressed, content, applyFix);
   connect(dismissBtn, &QPushButton::clicked, content, [=] {
@@ -381,7 +654,7 @@ void EditorWindow::ShowFieldReviewDock() {
     populate();
   });
   connect(applyThreshBtn, &QPushButton::clicked, content, [=] {
-    if (ActiveDrawingReadOnly()) return;
+    if (ActiveDrawingReadOnly() || m_State.blockEditActive) return;
     PushUndoSnapshot(m_State, "Update Field Review thresholds");
     auto& f2fSt = m_State.drawing.fieldToFinish;
     f2fSt.customReviewThresholds = true;
@@ -392,10 +665,11 @@ void EditorWindow::ShowFieldReviewDock() {
     f2fSt.reviewThresholds.surfaceSpikeGradePct = spikeGradeSpin->value();
     f2fSt.reviewThresholds.surfaceSpikeNeighborRatio = spikeRatioSpin->value();
     BumpCadGpuCache(m_State);
+    threshToggle->setChecked(false);
     populate();
   });
   connect(resetThreshBtn, &QPushButton::clicked, content, [=] {
-    if (ActiveDrawingReadOnly()) return;
+    if (ActiveDrawingReadOnly() || m_State.blockEditActive) return;
     PushUndoSnapshot(m_State, "Reset Field Review thresholds");
     m_State.drawing.fieldToFinish.customReviewThresholds = false;
     m_State.drawing.fieldToFinish.reviewThresholds =

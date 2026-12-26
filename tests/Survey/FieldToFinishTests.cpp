@@ -111,6 +111,17 @@ TEST_CASE("F2F parser handles suffix, prefix, string numbers, multi-code and not
     CHECK(a[0].code == "TREE");
     CHECK(a[0].stringNumber.empty());
     CHECK(a[0].notes == "18 OAK");
+
+    // Compass directions or note words that happen to match line codes (SW, TOP, CL) must NOT hijack notes.
+    const auto mon = ParseFieldRawDescription("MON SW CORNER CONC", lib);
+    REQUIRE(mon.size() == 1);
+    CHECK(mon[0].code == "MON");
+    CHECK(mon[0].notes == "SW CORNER CONC");
+
+    const auto spot = ParseFieldRawDescription("SPOT PAD SW", lib);
+    REQUIRE(spot.size() == 1);
+    CHECK(spot[0].code == "SPOT");
+    CHECK(spot[0].notes == "PAD SW");
   }
 
   SECTION("Single-letter B/E/C yield if defined as a code in the library") {
@@ -431,5 +442,17 @@ TEST_CASE("Field Review checks detect rod-height bust, zig-zag, crossing breakli
     }
     CHECK(foundOpenBeg);
     CHECK(foundDup);
+  }
+
+  SECTION("Unknown raw codes are reported as UnknownCode findings") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "EPP1"),
+        MakePoint(2, 10.0, 0.0, 100.0, "EG"),
+    };
+    const FieldToFinishResult built = BuildFieldToFinish(pts, lib);
+    const auto items = RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2));
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].kind == ReviewIssueKind::UnknownCode);
+    CHECK(items[0].primaryPointId == 1);
   }
 }

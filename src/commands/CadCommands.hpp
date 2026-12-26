@@ -1694,7 +1694,7 @@ struct FieldToFinishRebuildSummary {
   std::size_t unmatchedPoints = 0;
 };
 FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log = nullptr,
-                                                 bool forceEvenIfAutoOff = false);
+                                                 bool forceEvenIfAutoOff = false, bool syncLayerStyles = false);
 [[nodiscard]] bool CadEntityFieldToFinishLocked(const AppCommandState& st, const SelectedEntity& e,
                                                 std::string* outKey = nullptr);
 [[nodiscard]] std::string FieldToFinishLockMessage(const char* action, std::string_view key);
@@ -1708,7 +1708,8 @@ bool CreateOrLinkFieldToFinishSurface(AppCommandState& st, const std::string& su
     const AppCommandState& st, std::size_t* outDismissedCount = nullptr);
 bool DismissFieldReviewItem(AppCommandState& st, const std::string& itemKey, std::vector<std::string>* log = nullptr);
 std::size_t RestoreDismissedFieldReviewItems(AppCommandState& st, std::vector<std::string>* log = nullptr);
-bool FocusFieldReviewItem(AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewItem& item);
+bool FocusFieldReviewItem(AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewItem& item,
+                          float viewportAspect = 1.6f, int focusPointId = 0);
 
 /// Capture / restore the whole model-geometry set as a value (same fields the undo stack uses).
 /// Public so the block editor (ADR-043) can stash the drawing while a definition is edited in place.

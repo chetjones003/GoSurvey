@@ -611,9 +611,117 @@ TEST_CASE("F2F Slice 5: import Carlson .fld and Civil 3D .fdb_x / .f2f_x / Descr
 
       REQUIRE(f2fio::ImportCodeLibraryFile(shippedDir / "GoSurvey-Field-Code-Template-Google-Sheets.csv", &s3, &err));
       CHECK(s3.importedCount == s1.importedCount);
+      CHECK(s1.library.Find("TBC")->color == "Yellow");
+      CHECK(s1.library.Find("CL")->color == "Red");
     }
 
     std::error_code ec;
     std::filesystem::remove_all(tempDir, ec);
+  }
+}
+
+TEST_CASE("F2F workflow: sample site topo CSVs, APWA survey layer colors, and Field Review zoom framing",
+          "[f2f][review][workflow]") {
+  const std::filesystem::path samplesDir =
+      std::filesystem::path(__FILE__).parent_path().parent_path() / "samples";
+  const std::filesystem::path cleanCsv = samplesDir / "topo-site-clean.csv";
+  const std::filesystem::path qaCsv = samplesDir / "topo-site-field-review-test.csv";
+  REQUIRE(std::filesystem::exists(cleanCsv));
+  REQUIRE(std::filesystem::exists(qaCsv));
+
+  SECTION("Clean site topo imports with 0 Field Review findings and authentic survey layer colors") {
+    AppCommandState st;
+    std::vector<std::string> log;
+    std::snprintf(st.surveyImportCsvPath, sizeof(st.surveyImportCsvPath), "%s", cleanCsv.u8string().c_str());
+    st.surveyImportCsvLayoutIdx = 0;  // P,N,E,Z,D
+    st.surveyImportCsvSkipFirstRow = false;
+    REQUIRE(SurveyCsvImportFile(st, log, /*autoF2fOverride=*/true));
+    CHECK(st.drawing.surveyPoints.size() >= 350);
+    CHECK(PolylineCount(st) >= 20);
+
+    // Every point must match a default code and pass Field Review with zero findings.
+    const std::vector<f2f::FieldReviewItem> findings = RunFullFieldReview(st);
+    INFO("Unexpected finding count: " << findings.size()
+         << (findings.empty() ? "" : (" first=" + findings[0].title + " / " + findings[0].reason)));
+    CHECK(findings.empty());
+
+    auto layerColor = [&](const char* name) -> std::string {
+      for (const CadLayerRow& row : st.drawing.drawingLayerTable) {
+        if (row.name == name) return row.color;
+      }
+      return {};
+    };
+    CHECK(layerColor("V-ROAD-CURB") == "Yellow");
+    CHECK(layerColor("V-ROAD-CNTR") == "Red");
+    CHECK(layerColor("V-ROAD-GUTR") == "Cyan");
+    CHECK(layerColor("V-TOPO-BRKL") == "#C68B59");
+    CHECK(layerColor("V-BLDG") == "#F59E0B");
+    CHECK(layerColor("V-POWR-OHLN") == "Red");
+    CHECK(layerColor("V-SITE-TREE") == "#22C55E");
+    CHECK(layerColor("V-DOMW-HYDR") == "#3B82F6");
+
+    // Updating a code color and applying with syncLayerStyles=true updates the existing layer color.
+    for (f2f::FieldCodeEntry& e : st.drawing.fieldToFinish.library.entries) {
+      if (e.code == "TBC") e.color = "Magenta";
+    }
+    RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true, /*syncLayerStyles=*/true);
+    CHECK(layerColor("V-ROAD-CURB") == "Magenta");
+  }
+
+  SECTION("Field Review QA site topo triggers every review category and frames issues cleanly") {
+    AppCommandState st;
+    std::vector<std::string> log;
+    std::snprintf(st.surveyImportCsvPath, sizeof(st.surveyImportCsvPath), "%s", qaCsv.u8string().c_str());
+    st.surveyImportCsvLayoutIdx = 0;
+    st.surveyImportCsvSkipFirstRow = false;
+    REQUIRE(SurveyCsvImportFile(st, log, /*autoF2fOverride=*/true));
+    REQUIRE(CreateOrLinkFieldToFinishSurface(st, "Existing Ground", &log));
+
+    const std::vector<f2f::FieldReviewItem> findings = RunFullFieldReview(st);
+    REQUIRE(!findings.empty());
+
+    auto countKind = [&](f2f::ReviewIssueKind k) -> std::size_t {
+      std::size_t n = 0;
+      for (const f2f::FieldReviewItem& it : findings) {
+        if (it.kind == k) ++n;
+      }
+      return n;
+    };
+    CHECK(countKind(f2f::ReviewIssueKind::UnknownCode) >= 1);
+    CHECK(countKind(f2f::ReviewIssueKind::RodHeightBust) >= 1);
+    CHECK(countKind(f2f::ReviewIssueKind::ZigZag) >= 1);
+    CHECK(countKind(f2f::ReviewIssueKind::CrossingBreaklines) >= 1);
+    CHECK(countKind(f2f::ReviewIssueKind::OpenBegin) >= 1);
+    CHECK(countKind(f2f::ReviewIssueKind::DuplicatePoint) >= 1);
+    CHECK(countKind(f2f::ReviewIssueKind::SurfaceSpike) >= 1);
+
+    // Verify FocusFieldReviewItem frames a CrossingBreaklines item comfortably at the crossing,
+    // and centers directly on the requested shot when focusPointId > 0.
+    const f2f::FieldReviewItem* xing = nullptr;
+    for (const f2f::FieldReviewItem& it : findings) {
+      if (it.kind == f2f::ReviewIssueKind::CrossingBreaklines) {
+        xing = &it;
+        break;
+      }
+    }
+    REQUIRE(xing != nullptr);
+    REQUIRE(FocusFieldReviewItem(st, *xing, 1.6f, 0));
+    CHECK(st.viewportPanX == Catch::Approx(xing->x).margin(0.01));
+    CHECK(st.viewportPanY == Catch::Approx(xing->y).margin(0.01));
+    CHECK(st.viewportZoom > 0.5f);
+    CHECK(st.viewportZoom < 4.0f);  // Never the old pinhole zoom=15!
+    CHECK(!st.selection.empty());   // Offending F2F polyline is highlighted.
+
+    REQUIRE(xing->primaryPointId > 0);
+    const int ptIdx = SurveyPointIndexForId(st, xing->primaryPointId);
+    REQUIRE(ptIdx >= 0);
+    const SurveyPoint& targetPt = st.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)];
+    REQUIRE(FocusFieldReviewItem(st, *xing, 1.6f, xing->primaryPointId));
+    CHECK(st.viewportPanX == Catch::Approx(targetPt.easting).margin(0.01));
+    CHECK(st.viewportPanY == Catch::Approx(targetPt.northing).margin(0.01));
+    CHECK(st.viewportZoom > 0.5f);
+    CHECK(st.viewportZoom < 4.0f);
+    REQUIRE(!st.selectedSurveyPointIndices.empty());
+    CHECK(st.selectedSurveyPointIndices[0] == ptIdx);
   }
 }
