@@ -68,14 +68,110 @@ bool SegmentProperCross2d(const BreaklineSeg& s1, const BreaklineSeg& s2, double
 }
 
 std::string FriendlyStringLabel(std::string_view key) {
-  // Turn internal provenance keys like "EP:1@101" or "SW:@1140" into clean "EP1" or "SW".
-  const std::size_t at = key.find('@');
-  const std::string_view base = (at == std::string_view::npos) ? key : key.substr(0, at);
-  const std::size_t colon = base.find(':');
-  if (colon == std::string_view::npos) return std::string(base);
-  std::string out(base.substr(0, colon));
-  out.append(base.substr(colon + 1));
+  const ParsedFieldToFinishKey parsed = ParseFieldToFinishKey(key);
+  return parsed.displayName.empty() ? std::string(key) : parsed.displayName;
+}
+
+constexpr bool IsSpaceAscii(char c) noexcept {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+constexpr bool IsDigitAscii(char c) noexcept {
+  return c >= '0' && c <= '9';
+}
+
+constexpr bool IsAlphaNumAscii(char c) noexcept {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+}
+
+bool IsControlKeyword(std::string_view upper, const FieldCodeLibrary& library) {
+  if (upper == "BEG" || upper == "END" || upper == "CLO" || upper == "CLS" || upper == "PC" || upper == "PT") {
+    return true;
+  }
+  if ((upper == "B" || upper == "E" || upper == "C") && !library.Find(upper)) return true;
+  return false;
+}
+
+int DamerauLevenshtein(std::string_view a, std::string_view b) {
+  const std::size_t m = a.size();
+  const std::size_t n = b.size();
+  if (m == 0) return static_cast<int>(n);
+  if (n == 0) return static_cast<int>(m);
+
+  std::vector<int> dp((m + 1) * (n + 1), 0);
+  auto at = [&](std::size_t i, std::size_t j) -> int& { return dp[i * (n + 1) + j]; };
+  for (std::size_t i = 0; i <= m; ++i) at(i, 0) = static_cast<int>(i);
+  for (std::size_t j = 0; j <= n; ++j) at(0, j) = static_cast<int>(j);
+
+  for (std::size_t i = 1; i <= m; ++i) {
+    for (std::size_t j = 1; j <= n; ++j) {
+      const int cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+      int best = std::min({at(i - 1, j) + 1, at(i, j - 1) + 1, at(i - 1, j - 1) + cost});
+      if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+        best = std::min(best, at(i - 2, j - 2) + 1);
+      }
+      at(i, j) = best;
+    }
+  }
+  return at(m, n);
+}
+
+bool IsSubsequence(std::string_view needle, std::string_view haystack) {
+  if (needle.empty()) return false;
+  std::size_t ni = 0;
+  for (char c : haystack) {
+    if (c == needle[ni]) {
+      if (++ni == needle.size()) return true;
+    }
+  }
+  return false;
+}
+
+std::vector<std::string> SplitUpperWords(std::string_view text) {
+  std::vector<std::string> words;
+  std::size_t i = 0;
+  while (i < text.size()) {
+    while (i < text.size() && !IsAlphaNumAscii(text[i])) ++i;
+    const std::size_t start = i;
+    while (i < text.size() && IsAlphaNumAscii(text[i])) ++i;
+    if (i > start) words.push_back(UpperAscii(text.substr(start, i - start)));
+  }
+  return words;
+}
+
+struct TokenSpan {
+  std::size_t start = 0;
+  std::size_t len = 0;
+  std::string upper;
+};
+
+std::vector<TokenSpan> TokenizeSpan(std::string_view raw, std::size_t segStart, std::size_t segEnd) {
+  std::vector<TokenSpan> out;
+  std::size_t i = segStart;
+  while (i < segEnd) {
+    while (i < segEnd && IsSpaceAscii(raw[i])) ++i;
+    const std::size_t s = i;
+    while (i < segEnd && !IsSpaceAscii(raw[i])) ++i;
+    if (i > s) {
+      out.push_back(TokenSpan{s, i - s, UpperAscii(raw.substr(s, i - s))});
+    }
+  }
   return out;
+}
+
+std::pair<std::string, std::string> SplitBaseAndDigits(std::string_view upperTok) {
+  std::size_t d = upperTok.size();
+  while (d > 0 && IsDigitAscii(upperTok[d - 1])) --d;
+  if (d == 0 || d == upperTok.size()) return {std::string(upperTok), {}};
+  std::size_t baseEnd = d;
+  if (baseEnd > 1 && (upperTok[baseEnd - 1] == '-' || upperTok[baseEnd - 1] == '_')) --baseEnd;
+  if (baseEnd == 0) return {std::string(upperTok), {}};
+  std::string num(upperTok.substr(d));
+  // Strip leading zeros on numeric suffix (matching FieldToFinish canonicalization).
+  std::size_t nz = 0;
+  while (nz + 1 < num.size() && num[nz] == '0') ++nz;
+  num.erase(0, nz);
+  return {std::string(upperTok.substr(0, baseEnd)), num};
 }
 
 }  // namespace
@@ -397,6 +493,223 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
 
   if (outDismissedCount) *outDismissedCount = dismissedCount;
   return items;
+}
+
+std::vector<FieldCodeCandidate> SuggestFieldCodeCandidates(std::string_view rawDescription,
+                                                           const FieldCodeLibrary& library,
+                                                           std::size_t maxResults) {
+  std::vector<FieldCodeCandidate> out;
+  if (library.entries.empty() || maxResults == 0) return out;
+
+  // Locate slash-separated clauses (ignoring fractions like "5/8").
+  struct ClauseRange {
+    std::size_t start = 0;
+    std::size_t end = 0;
+  };
+  std::vector<ClauseRange> clauses;
+  std::size_t pos = 0;
+  while (pos <= rawDescription.size()) {
+    std::size_t slash = std::string_view::npos;
+    for (std::size_t k = pos; k < rawDescription.size(); ++k) {
+      if (rawDescription[k] == '/') {
+        const bool isFraction = (k > 0 && k + 1 < rawDescription.size() &&
+                                 IsDigitAscii(rawDescription[k - 1]) && IsDigitAscii(rawDescription[k + 1]));
+        if (!isFraction) {
+          slash = k;
+          break;
+        }
+      }
+    }
+    const std::size_t end = (slash == std::string_view::npos) ? rawDescription.size() : slash;
+    clauses.push_back(ClauseRange{pos, end});
+    if (slash == std::string_view::npos) break;
+    pos = slash + 1;
+  }
+
+  // Pick the first unmatched clause (or fall back to the first non-empty clause).
+  std::size_t targetTokStart = 0;
+  std::size_t targetTokLen = 0;
+  bool haveTargetToken = false;
+  std::string queryBase;
+  std::string stringNumber;
+  bool looksLikeLine = false;
+  bool prependToControlOnly = false;
+
+  auto pickClause = [&](const ClauseRange& cr, bool requireUnmatched) -> bool {
+    const std::vector<TokenSpan> toks = TokenizeSpan(rawDescription, cr.start, cr.end);
+    if (toks.empty()) return false;
+    std::size_t featureIdx = 0;
+    bool sawCtrl = false;
+    for (const TokenSpan& t : toks) {
+      if (IsControlKeyword(t.upper, library)) sawCtrl = true;
+    }
+    // Skip leading prefix control tokens (e.g. "BEG EPP1") when a feature token follows.
+    while (featureIdx + 1 < toks.size() && IsControlKeyword(toks[featureIdx].upper, library)) {
+      ++featureIdx;
+    }
+    const TokenSpan& feat = toks[featureIdx];
+    const bool onlyControl = (toks.size() == 1 || featureIdx == toks.size() - 1) &&
+                             IsControlKeyword(feat.upper, library);
+    if (onlyControl) {
+      if (requireUnmatched) {
+        targetTokStart = toks.front().start;
+        targetTokLen = 0;
+        haveTargetToken = true;
+        prependToControlOnly = true;
+        looksLikeLine = true;
+        queryBase.clear();
+        stringNumber.clear();
+        return true;
+      }
+      return false;
+    }
+
+    const auto [base, num] = SplitBaseAndDigits(feat.upper);
+    const bool matched = (library.Find(feat.upper) != nullptr) || (library.Find(base) != nullptr);
+    if (requireUnmatched && matched) return false;
+
+    targetTokStart = feat.start;
+    targetTokLen = feat.len;
+    haveTargetToken = true;
+    prependToControlOnly = false;
+    queryBase = base;
+    stringNumber = num;
+    looksLikeLine = !num.empty() || sawCtrl;
+    return true;
+  };
+
+  for (const ClauseRange& cr : clauses) {
+    if (pickClause(cr, /*requireUnmatched=*/true)) break;
+  }
+  if (!haveTargetToken) {
+    for (const ClauseRange& cr : clauses) {
+      if (pickClause(cr, /*requireUnmatched=*/false)) break;
+    }
+  }
+
+  auto buildSuggestedRaw = [&](const FieldCodeEntry& entry) -> std::string {
+    std::string replacement = entry.code;
+    if (entry.kind == FeatureKind::Line && !stringNumber.empty()) {
+      replacement += stringNumber;
+    }
+    if (!haveTargetToken) {
+      return replacement;
+    }
+    if (prependToControlOnly) {
+      std::string s(rawDescription);
+      s.insert(targetTokStart, replacement + " ");
+      return s;
+    }
+    std::string s(rawDescription);
+    s.replace(targetTokStart, targetTokLen, replacement);
+    return s;
+  };
+
+  out.reserve(library.entries.size());
+  for (const FieldCodeEntry& entry : library.entries) {
+    if (entry.code.empty()) continue;
+    const std::string upperCode = UpperAscii(entry.code);
+    int score = 0;
+    std::string hint;
+
+    if (!queryBase.empty()) {
+      const int dist = DamerauLevenshtein(queryBase, upperCode);
+      const int maxLen = static_cast<int>(std::max(queryBase.size(), upperCode.size()));
+      const int lenDiff = static_cast<int>(std::abs(static_cast<int>(queryBase.size()) - static_cast<int>(upperCode.size())));
+
+      if (queryBase == upperCode) {
+        score += 180;
+        hint = "Exact code";
+      } else if (queryBase.size() >= 2 && upperCode.size() >= 2 &&
+                 (queryBase.rfind(upperCode, 0) == 0 || upperCode.rfind(queryBase, 0) == 0)) {
+        score += std::max(70, 140 - lenDiff * 12);
+        hint = "Prefix match";
+      }
+
+      // Damerau-Levenshtein similarity (handles extra/missing/swapped characters like EPP->EP, BULD->BLDG, CTB->TBC).
+      const int minLen = static_cast<int>(std::min(queryBase.size(), upperCode.size()));
+      const int sim = (maxLen > 0) ? ((maxLen - dist) * 100 / maxLen) : 0;
+      if (dist == 1) {
+        score += 110;
+        if (hint.empty()) hint = "1-char typo";
+      } else if (dist == 2 && minLen >= 3) {
+        score += 65 + sim / 3;
+        if (hint.empty()) hint = "Close spelling";
+      } else if (sim >= 50 && minLen >= 3) {
+        score += sim / 2;
+        if (hint.empty()) hint = "Similar code";
+      }
+
+      // Ordered character subsequence bonus (e.g. "BULD" shares B-L-D with "BLDG").
+      if (upperCode.size() >= 3 && IsSubsequence(upperCode, queryBase)) {
+        score += 25;
+      } else if (queryBase.size() >= 3 && IsSubsequence(queryBase, upperCode)) {
+        score += 25;
+      }
+
+      // First-letter agreement is a strong surveying cue (BULD->BLDG, HYDRNT->HYD, MHH->MH).
+      if (queryBase.front() == upperCode.front()) {
+        score += 14;
+      }
+
+      // Full-description word matching (e.g. "CURB" -> "Top Back of Curb", "HYDRNT" -> "Fire Hydrant").
+      const std::vector<std::string> descWords = SplitUpperWords(entry.fullDescription);
+      int bestDescBonus = 0;
+      for (const std::string& w : descWords) {
+        if (w.size() < 2) continue;
+        if (w == queryBase) {
+          bestDescBonus = std::max(bestDescBonus, 125);
+        } else if (queryBase.size() >= 3 && (w.rfind(queryBase, 0) == 0 || queryBase.rfind(w, 0) == 0)) {
+          bestDescBonus = std::max(bestDescBonus, 80);
+        } else if (queryBase.size() >= 3 && w.size() >= 3) {
+          const int wd = DamerauLevenshtein(queryBase, w);
+          const int wm = static_cast<int>(std::max(queryBase.size(), w.size()));
+          if (wd == 1) {
+            bestDescBonus = std::max(bestDescBonus, 90);
+          } else if (wd == 2 && wm >= 5) {
+            bestDescBonus = std::max(bestDescBonus, 58);
+          } else if (w.find(queryBase) != std::string::npos) {
+            bestDescBonus = std::max(bestDescBonus, 45);
+          }
+        }
+      }
+      if (bestDescBonus > 0) {
+        score += bestDescBonus;
+        if (hint.empty() || bestDescBonus >= 75) hint = "Matches description";
+      }
+    }
+
+    // Context affinity: line controls or string numbers favor Line codes; bare shots slightly favor Point codes.
+    if (looksLikeLine) {
+      if (entry.kind == FeatureKind::Line) {
+        score += 24;
+        if (hint.empty()) hint = "Line feature";
+      }
+    } else if (!queryBase.empty() && entry.kind == FeatureKind::Point) {
+      score += 4;
+    }
+
+    FieldCodeCandidate cand;
+    cand.code = entry.code;
+    cand.fullDescription = entry.fullDescription;
+    cand.layer = entry.layer.empty() ? "0" : entry.layer;
+    cand.color = entry.color;
+    cand.kind = entry.kind;
+    cand.suggestedRaw = buildSuggestedRaw(entry);
+    cand.score = score;
+    cand.matchHint = hint.empty() ? (entry.kind == FeatureKind::Line ? "Line code" : "Point code") : hint;
+    out.push_back(std::move(cand));
+  }
+
+  std::stable_sort(out.begin(), out.end(), [](const FieldCodeCandidate& a, const FieldCodeCandidate& b) {
+    if (a.score != b.score) return a.score > b.score;
+    return UpperAscii(a.code) < UpperAscii(b.code);
+  });
+
+  if (out.size() > maxResults) {
+    out.resize(maxResults);
+  }
+  return out;
 }
 
 }  // namespace GoSurvey::Survey::f2f

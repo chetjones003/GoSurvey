@@ -91,4 +91,22 @@ struct FieldReviewItem {
     const FieldToFinishResult& built, const FieldReviewThresholds& thresholds,
     const std::unordered_set<std::string>& dismissedKeys = {}, std::size_t* outDismissedCount = nullptr);
 
+/// One ranked replacement candidate for an unrecognized or broken raw field code.
+struct FieldCodeCandidate {
+  std::string code;             ///< Canonical code from library (e.g. "TBC").
+  std::string fullDescription;  ///< Entry description (e.g. "Top Back of Curb").
+  std::string layer;            ///< Target CAD layer (e.g. "V-ROAD-CURB").
+  std::string color;            ///< Entry/layer color string for UI preview.
+  FeatureKind kind = FeatureKind::Point;
+  std::string suggestedRaw;     ///< Full raw description ready to apply (preserves string number, controls & notes).
+  int score = 0;                ///< Match strength (higher is closer).
+  std::string matchHint;        ///< Brief human reason (e.g. "Close spelling", "Prefix match", "Matches description").
+};
+
+/// Returns ranked candidate codes from \p library for a raw field description that failed to match
+/// or needs correction. Preserves string numbers (for line features), control codes (BEG/END/CLO/PC/PT),
+/// trailing notes, and sibling slash-separated clauses in each candidate's \c suggestedRaw.
+[[nodiscard]] std::vector<FieldCodeCandidate> SuggestFieldCodeCandidates(
+    std::string_view rawDescription, const FieldCodeLibrary& library, std::size_t maxResults = 8);
+
 }  // namespace GoSurvey::Survey::f2f
