@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <unordered_map>
@@ -497,23 +498,24 @@ ParsedFieldToFinishKey ParseFieldToFinishKey(std::string_view key) {
   ParsedFieldToFinishKey out;
   if (key.empty()) return out;
 
-  // Symbol key format: "SYM:<pointId>:<CODE>"
-  if (key.size() > 4 && key.substr(0, 4) == "SYM:") {
+  auto parseCheckedPositiveInt = [](std::string_view digits) -> int {
+    if (digits.empty()) return 0;
+    std::uint64_t val = 0;
+    for (char c : digits) {
+      if (!IsAsciiDigit(c)) return 0;
+      val = val * 10u + static_cast<std::uint64_t>(c - '0');
+      if (val > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) return 0;
+    }
+    return static_cast<int>(val);
+  };
+
+  // Symbol key format: "SYM:<pointId>:<CODE>" (no '@' anchor; line keys always use '@' for start point).
+  if (key.size() > 4 && key.substr(0, 4) == "SYM:" && key.find('@') == std::string_view::npos) {
     out.isSymbol = true;
     const std::string_view rest = key.substr(4);
     const std::size_t colon = rest.find(':');
     if (colon != std::string_view::npos) {
-      const std::string_view idPart = rest.substr(0, colon);
-      int pid = 0;
-      bool allDigits = !idPart.empty();
-      for (char c : idPart) {
-        if (!IsAsciiDigit(c)) {
-          allDigits = false;
-          break;
-        }
-        pid = pid * 10 + (c - '0');
-      }
-      if (allDigits) out.anchorPointId = pid;
+      out.anchorPointId = parseCheckedPositiveInt(rest.substr(0, colon));
       out.code = std::string(rest.substr(colon + 1));
     } else {
       out.code = std::string(rest);
@@ -529,16 +531,7 @@ ParsedFieldToFinishKey ParseFieldToFinishKey(std::string_view key) {
     std::string_view afterAt = key.substr(at + 1);
     const std::size_t hash = afterAt.find('#');
     if (hash != std::string_view::npos) afterAt = afterAt.substr(0, hash);
-    int pid = 0;
-    bool allDigits = !afterAt.empty();
-    for (char c : afterAt) {
-      if (!IsAsciiDigit(c)) {
-        allDigits = false;
-        break;
-      }
-      pid = pid * 10 + (c - '0');
-    }
-    if (allDigits) out.anchorPointId = pid;
+    out.anchorPointId = parseCheckedPositiveInt(afterAt);
   }
 
   const std::size_t colon = base.find(':');

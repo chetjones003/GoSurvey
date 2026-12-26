@@ -488,6 +488,18 @@ TEST_CASE("Field Review checks detect rod-height bust, zig-zag, crossing breakli
     CHECK(symKey.code == "MH");
     CHECK(symKey.anchorPointId == 1501);
     CHECK(symKey.displayName == "MH");
+
+    // A line feature whose code is "SYM" carries '@' and must not be mistaken for a symbol key.
+    const ParsedFieldToFinishKey symLineKey = ParseFieldToFinishKey("SYM:1@1540");
+    CHECK_FALSE(symLineKey.isSymbol);
+    CHECK(symLineKey.code == "SYM");
+    CHECK(symLineKey.stringNumber == "1");
+    CHECK(symLineKey.anchorPointId == 1540);
+    CHECK(symLineKey.displayName == "SYM1");
+
+    // Oversized point IDs must not overflow signed int.
+    CHECK(ParseFieldToFinishKey("SYM:2147483648:MH").anchorPointId == 0);
+    CHECK(ParseFieldToFinishKey("EP:1@2147483648").anchorPointId == 0);
   }
 
   SECTION("SuggestFieldCodeCandidates ranks close typos and preserves string numbers, controls, and notes") {

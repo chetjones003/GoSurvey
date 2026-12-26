@@ -570,8 +570,11 @@ std::vector<FieldCodeCandidate> SuggestFieldCodeCandidates(std::string_view rawD
       return false;
     }
 
-    const auto [base, num] = SplitBaseAndDigits(feat.upper);
-    const bool matched = (library.Find(feat.upper) != nullptr) || (library.Find(base) != nullptr);
+    const bool exactMatch = library.Find(feat.upper) != nullptr;
+    const auto [base, num] = exactMatch
+        ? std::pair<std::string, std::string>{feat.upper, std::string{}}
+        : SplitBaseAndDigits(feat.upper);
+    const bool matched = exactMatch || (library.Find(base) != nullptr);
     if (requireUnmatched && matched) return false;
 
     targetTokStart = feat.start;

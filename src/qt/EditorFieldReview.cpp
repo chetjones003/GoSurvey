@@ -871,14 +871,7 @@ void EditorWindow::ShowFieldReviewDock() {
     refreshCandidates(ToUtf8(text));
   });
   connect(candAllToggle, &QPushButton::toggled, content, [=] {
-    const int pid = targetPtCombo->currentData().toInt();
-    const int ptIdx = pid > 0 ? SurveyPointIndexForId(m_State, pid) : -1;
-    std::string raw = ToUtf8(fixCodeEdit->text());
-    if (ptIdx >= 0 && static_cast<std::size_t>(ptIdx) < m_State.drawing.surveyPoints.size() &&
-        RawCodeMatchesLibrary(raw, m_State.drawing.fieldToFinish.library)) {
-      raw = m_State.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)].rawDescription;
-    }
-    refreshCandidates(raw);
+    refreshCandidates(ToUtf8(fixCodeEdit->text()));
   });
   connect(candList, &QListWidget::itemClicked, content, [=](QListWidgetItem* item) {
     if (!item || !fixCodeEdit->isEnabled()) return;
