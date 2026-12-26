@@ -34,6 +34,8 @@ The **Raw source** tab shows each imported file as received. Double-click a sour
 
 ## Command Text editor
 
+![Commands tab showing hover help for a Face 2 backsight](images/lsa-editor-commands.png)
+
 Use the **Commands** tab to enter or edit GoSurvey traverse commands. **Go to** jumps to an imported file, leg, side shot, or control point. Move the cursor to a line to see its fields in plain language below the editor. A raw shot shows the set, horizontal circle, slope distance, zenith, and any height, prism, or omission options on the line.
 
 Type the start of a command to see completions, or use **Suggest** or **Ctrl+Space** at the cursor. Use the arrow keys to choose and **Enter** or **Tab** to insert. The hint under the editor names the field at the cursor and lists valid options where applicable. If a mistyped command has a clear match, the error banner offers a **Use** button to replace just that command word.
