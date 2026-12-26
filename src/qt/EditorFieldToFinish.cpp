@@ -202,12 +202,14 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   auto* saveUserBtn = new QPushButton("Save as user default", &dialog);
   auto* saveProjBtn = new QPushButton("Save to project", &dialog);
   auto* relinkBtn = new QPushButton("Re-link detached", &dialog);
+  auto* surfaceBtn = new QPushButton("Create / Link Surface", &dialog);
 
   addBtn->setEnabled(!readOnly);
   dupBtn->setEnabled(!readOnly);
   delBtn->setEnabled(!readOnly);
   resetBtn->setEnabled(!readOnly);
   relinkBtn->setEnabled(!readOnly && !m_State.drawing.fieldToFinish.detachedKeys.empty());
+  surfaceBtn->setEnabled(!readOnly && !m_State.blockEditActive);
 
   const std::uint32_t activeProjUid = ActiveOrHomeProjectUid(m_State);
   bool projectWritable = false;
@@ -225,6 +227,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   rowTools->addWidget(resetBtn);
   rowTools->addStretch();
   rowTools->addWidget(relinkBtn);
+  rowTools->addWidget(surfaceBtn);
   rowTools->addWidget(saveUserBtn);
   rowTools->addWidget(saveProjBtn);
   root->addLayout(rowTools);
@@ -288,6 +291,12 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   connect(relinkBtn, &QPushButton::clicked, &dialog, [&] {
     RelinkAndRebuildFieldToFinish(m_State, &m_Log);
     relinkBtn->setEnabled(false);
+    Refresh();
+  });
+
+  connect(surfaceBtn, &QPushButton::clicked, &dialog, [&] {
+    if (readOnly) return;
+    CreateOrLinkFieldToFinishSurface(m_State, {}, &m_Log);
     Refresh();
   });
 

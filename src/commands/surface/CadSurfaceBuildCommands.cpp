@@ -1081,7 +1081,7 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
     if (surface.tin && !surface.isVolumeSurface() && surface.sourcePointGroups.empty() &&
         surface.sourcePointFiles.empty() && surface.addedPointXyz.empty() && surface.breaklines.empty() &&
         surface.contourSources.empty() && surface.boundaries.empty() && surface.movedPoints.empty() &&
-        surface.corridorFeatureLines.empty()) {
+        surface.corridorFeatureLines.empty() && !surface.fieldToFinishBreaklines && !surface.fieldToFinishPoints) {
       const bool refreshedLabels = RefreshSurfaceLabelValues(st, surface, false);
       const bool refreshedProfiles = RefreshSurfaceProfilesForSurface(st, surface, false);
       if (refreshedLabels || refreshedProfiles) BumpCadGpuCacheOnly(st);
@@ -1512,9 +1512,33 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
       in.pts.push_back({p.easting, p.northing, p.elevation});
   }
 
+  if (surface.fieldToFinishPoints) {
+    namespace f2f = GoSurvey::Survey::f2f;
+    const f2f::FieldCodeLibrary& lib = st.drawing.fieldToFinish.library;
+    for (const SurveyPoint& p : st.drawing.surveyPoints) {
+      const auto actions = f2f::ParseFieldRawDescription(p.rawDescription, lib);
+      bool matchedAny = false;
+      bool includePoint = false;
+      for (const f2f::ParsedCodeAction& act : actions) {
+        const f2f::FieldCodeEntry* entry = lib.Find(act.code);
+        if (!entry) continue;
+        matchedAny = true;
+        if (entry->connect3d && (entry->breakline || entry->kind == f2f::FeatureKind::Point)) {
+          includePoint = true;
+          break;
+        }
+      }
+      if (!matchedAny || includePoint) {
+        in.pts.push_back({p.easting + st.drawing.worldDocumentOriginX, p.northing + st.drawing.worldDocumentOriginY,
+                          static_cast<double>(p.elevation)});
+      }
+    }
+  }
+
   ApplyDefinitionPointEdits(surface, in);
 
   std::vector<CadSurfaceBreakline> resolvedBreaklines;
+  std::unordered_set<std::uint64_t> seenBreaklineIds;
   int droppedBreaklines = 0;
   for (const CadSurfaceBreakline& bl : surface.breaklines) {
     ResolvedChain chain;
@@ -1523,12 +1547,36 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
       continue;
     }
     resolvedBreaklines.push_back(bl);
+    seenBreaklineIds.insert(bl.entityId);
     AppendChainConstraints(chain, /*forceClosed=*/false, in.constraints, &in.constraintSourceIds, bl.entityId);
   }
   surface.breaklines = std::move(resolvedBreaklines);
   if (droppedBreaklines > 0)
     log.push_back("Surface \"" + surface.name + "\": " + std::to_string(droppedBreaklines) +
                   " breakline(s) no longer exist and were removed from the definition.");
+
+  // Issue #1860 Slice 3: live Field-to-Finish breaklines (all managed polylines whose code has breakline == true).
+  if (surface.fieldToFinishBreaklines) {
+    namespace f2f = GoSurvey::Survey::f2f;
+    const f2f::FieldCodeLibrary& lib = st.drawing.fieldToFinish.library;
+    const size_t polyCount =
+        st.drawing.userPolylineOffsets.size() > 1 ? st.drawing.userPolylineOffsets.size() - 1 : 0;
+    for (size_t pi = 0; pi < polyCount && pi < st.drawing.userPolylineAttrs.size(); ++pi) {
+      const EntityAttributes& attr = st.drawing.userPolylineAttrs[pi];
+      if (attr.fieldToFinishKey.empty() || attr.id == 0) continue;
+      if (seenBreaklineIds.count(attr.id) != 0) continue;
+      const size_t colon = attr.fieldToFinishKey.find(':');
+      const std::string_view code =
+          colon == std::string::npos ? std::string_view(attr.fieldToFinishKey)
+                                     : std::string_view(attr.fieldToFinishKey).substr(0, colon);
+      const f2f::FieldCodeEntry* entry = lib.Find(code);
+      if (!entry || !entry->breakline) continue;
+      ResolvedChain chain;
+      if (!ResolveDefinitionChain(st, attr.id, /*requireClosed=*/false, chain)) continue;
+      seenBreaklineIds.insert(attr.id);
+      AppendChainConstraints(chain, /*forceClosed=*/false, in.constraints, &in.constraintSourceIds, attr.id);
+    }
+  }
 
   std::vector<CadSurfaceBreakline> resolvedContours;
   int droppedContours = 0;

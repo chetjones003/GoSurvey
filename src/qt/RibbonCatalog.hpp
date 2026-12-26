@@ -95,6 +95,7 @@ inline constexpr Button kButtons[] = {
   {"Survey", "Field-to-Finish", "##SvyF2fLib", "Code\nLibrary", "layers", "F2FLIBRARY", "Field-to-Finish Code Library — edit field codes, layers, symbols, and breakline rules.\nCommand bar: F2FLIBRARY", true, false},
   {"Survey", "Field-to-Finish", "##SvyF2fRebuild", "Rebuild\nLinework", "refresh", "F2FREBUILD", "Rebuild Field-to-Finish — regenerate live linework and symbols from survey point codes.\nCommand bar: F2FREBUILD", true, false},
   {"Survey", "Field-to-Finish", "##SvyF2fDetach", "Detach Linework", "layer-unlock", "F2FDETACH", "Detach Field-to-Finish — convert selected managed polylines or symbols into ordinary editable geometry.\nCommand bar: F2FDETACH", false, false},
+  {"Survey", "Field-to-Finish", "##SvyF2fSurface", "Live\nSurface", "surface-tin", "F2FSURFACE", "Live Surface — create or link a TIN surface fed live by Field-to-Finish ground points and breaklines.\nCommand bar: F2FSURFACE", true, false},
   {"Survey", "Survey", "##SvyNetProps", "Network\nProperties", "survey-pda", "", "Network Properties — not implemented yet.", true, true},
   {"Survey", "Survey", "##SvyFigProps", "Figure\nProperties", "survey-figure", "", "Figure Properties — not implemented yet.", true, true},
   {"Survey", "Modify", "##SvyQuery", "Survey\nQuery", "survey-query", "", "Survey Query — not implemented yet.", true, true},

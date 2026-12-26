@@ -16,6 +16,7 @@ Deleting a point removes its label with it; importing a DXF keeps them.
 | `F2FREBUILD` | `FIELDTOFINISH` | Rebuild live Field-to-Finish linework & symbols |
 | `F2FDETACH` | — | Detach selected Field-to-Finish linework into ordinary geometry |
 | `F2FRELINK` | — | Clear detached overrides and rebuild all strings |
+| `F2FSURFACE` | `F2FGROUND` | Create or link a live TIN surface from Field-to-Finish ground points & breaklines |
 
 ---
 

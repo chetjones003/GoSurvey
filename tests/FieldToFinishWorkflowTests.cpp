@@ -9,6 +9,7 @@
 #include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
 #include <GoSurvey/IO/SurveyCsv.hpp>
 #include <GoSurvey/Survey/FieldToFinish.hpp>
+#include <GoSurvey/Terrain/surfacequery.hpp>
 
 #include <chrono>
 #include <cstdio>
@@ -289,4 +290,55 @@ TEST_CASE("FieldCodeLibraryIo seeds Project -> User -> Default and round-trips c
 
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST_CASE("F2F Slice 3: live breaklines and ground points drive TIN surface and follow code edits",
+          "[f2f][surface]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+
+  // 4 corners of a 10x10 square with opposite elevations (10 on diagonal 1-3, 20 on diagonal 2-4),
+  // plus an overhead wire (OHW, non-ground) at Z=500 that must NOT spike the surface.
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(1, 0.0, 0.0, 10.0, "EP1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(2, 10.0, 0.0, 20.0, "EG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(3, 10.0, 10.0, 10.0, "EP1 END"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(4, 0.0, 10.0, 20.0, "EG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(5, 5.0, 5.0, 500.0, "OHW1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(6, 8.0, 5.0, 500.0, "OHW1 END"));
+
+  REQUIRE(CreateOrLinkFieldToFinishSurface(st, {}, &log));
+  REQUIRE(st.drawing.cadSurfaces.size() == 1);
+  CadSurface& surf = st.drawing.cadSurfaces[0];
+  CHECK(surf.name == "Existing Ground");
+  CHECK(surf.fieldToFinishBreaklines);
+  CHECK(surf.fieldToFinishPoints);
+  REQUIRE(surf.tin != nullptr);
+  CHECK(surf.vertexCount() == 4);  // OHW points (5, 6) excluded from ground surface!
+
+  // Because EP1 forces breakline edge (0,0,10)-(10,10,10), elevation at center (5,5) must be 10.0!
+  double zCenter1 = 0.0;
+  REQUIRE(TinSurfaceQuery(surf.tin->vertsXyz, surf.tin->indices).elevationAt(5.0, 5.0, &zCenter1));
+  CHECK(zCenter1 == Catch::Approx(10.0).margin(1e-6));
+
+  // Now change codes so EP1 runs across the OTHER diagonal (2-4 at Z=20) instead of (1-3 at Z=10).
+  st.drawing.surveyPoints[0].rawDescription = "EG";
+  st.drawing.surveyPoints[2].rawDescription = "EG";
+  st.drawing.surveyPoints[1].rawDescription = "EP1 BEG";
+  st.drawing.surveyPoints[3].rawDescription = "EP1 END";
+  RebuildFieldToFinish(st, &log);
+  CHECK(surf.builtAtRevision != st.cadGpuRevision);  // Surface is automatically marked dirty for dynamic rebuild!
+
+  REQUIRE(BuildSurfaceFromSources(st, surf, log));
+  double zCenter2 = 0.0;
+  REQUIRE(TinSurfaceQuery(surf.tin->vertsXyz, surf.tin->indices).elevationAt(5.0, 5.0, &zCenter2));
+  CHECK(zCenter2 == Catch::Approx(20.0).margin(1e-6));
+
+  // Round-trip persistence of CadSurface::fieldToFinishBreaklines & fieldToFinishPoints.
+  const std::string savedJson = SerializeGoSurveyJson(st);
+  AppCommandState loaded;
+  std::vector<std::string> loadLog;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, savedJson, loadLog));
+  REQUIRE(loaded.drawing.cadSurfaces.size() == 1);
+  CHECK(loaded.drawing.cadSurfaces[0].fieldToFinishBreaklines);
+  CHECK(loaded.drawing.cadSurfaces[0].fieldToFinishPoints);
 }

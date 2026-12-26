@@ -328,6 +328,77 @@ FieldToFinishRebuildSummary RelinkAndRebuildFieldToFinish(AppCommandState& st, s
   return RebuildFieldToFinish(st, log, /*forceEvenIfAutoOff=*/true);
 }
 
+bool CreateOrLinkFieldToFinishSurface(AppCommandState& st, const std::string& surfaceName,
+                                      std::vector<std::string>* log) {
+  if (ActiveProjectPointsReadOnly(st)) {
+    if (log) log->push_back("F2FSURFACE — the project is read-only; no surface was created or linked.");
+    return false;
+  }
+  if (st.blockEditActive) {
+    if (log) log->push_back("F2FSURFACE — close the block editor first (BCLOSE).");
+    return false;
+  }
+  std::string name = surfaceName;
+  while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) name.erase(name.begin());
+  while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
+  if (name.empty()) name = "Existing Ground";
+
+  const int existing = FindSurfaceIndex(st, name);
+  if (existing >= 0) {
+    const CadSurface& cur = st.drawing.cadSurfaces[static_cast<std::size_t>(existing)];
+    if (cur.dataShortcutReadOnly || cur.isVolumeSurface() || cur.gradingGroup || cur.kind != SurfaceKind::Tin) {
+      if (log) {
+        log->push_back("F2FSURFACE — surface \"" + name +
+                       "\" cannot be linked to Field-to-Finish (must be a writable TIN surface).");
+      }
+      return false;
+    }
+    PushUndoSnapshot(st, "Link Field-to-Finish surface");
+    RebuildFieldToFinish(st, nullptr, /*forceEvenIfAutoOff=*/true);
+    CadSurface& target = st.drawing.cadSurfaces[static_cast<std::size_t>(existing)];
+    target.fieldToFinishBreaklines = true;
+    target.fieldToFinishPoints = true;
+    target.importedFixedTin = false;
+    std::vector<std::string> buildLog;
+    const bool built = BuildSurfaceFromSources(st, target, buildLog);
+    if (log) {
+      for (std::string& m : buildLog) log->push_back(std::move(m));
+      log->push_back("F2FSURFACE — linked live Field-to-Finish ground points and breaklines to \"" + name + "\".");
+    }
+    BumpCadGpuCache(st);
+    target.builtAtRevision = st.cadGpuRevision;
+    return built;
+  }
+
+  PushUndoSnapshot(st, "Create Field-to-Finish surface");
+  RebuildFieldToFinish(st, nullptr, /*forceEvenIfAutoOff=*/true);
+
+  CadSurface s;
+  s.name = name;
+  s.kind = SurfaceKind::Tin;
+  s.description = "Live surface driven by Field-to-Finish ground points and breaklines";
+  s.styleName = SurfaceStyles::kStandardName;
+  s.fieldToFinishBreaklines = true;
+  s.fieldToFinishPoints = true;
+  st.drawing.cadSurfaces.push_back(std::move(s));
+  AppendNewObjectAttrs(st, st.drawing.cadSurfaceAttrs, st.drawing.cadSurfaces.size(), ObjectLayerKind::Surface,
+                       st.drawing.cadSurfaces.back().name);
+  EnsureEntityIds(st);
+
+  CadSurface& created = st.drawing.cadSurfaces.back();
+  std::vector<std::string> buildLog;
+  const bool built = BuildSurfaceFromSources(st, created, buildLog);
+  if (log) {
+    for (std::string& m : buildLog) log->push_back(std::move(m));
+    log->push_back("F2FSURFACE — created live Field-to-Finish surface \"" + name + "\" (" +
+                   std::to_string(created.vertexCount()) + " point(s), " +
+                   std::to_string(created.triangleCount()) + " triangle(s)).");
+  }
+  BumpCadGpuCache(st);
+  created.builtAtRevision = st.cadGpuRevision;
+  return built;
+}
+
 namespace stepengine {
 
 void RegisterFieldToFinishCommands(CommandRegistry& reg) {
@@ -367,6 +438,13 @@ void RegisterFieldToFinishCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              st.showFieldToFinishLibraryWindow = true;
              log.push_back("F2FLIBRARY — Field-to-Finish Code Library opened.");
+           }});
+
+  reg.Add({"f2fsurface", "f2fground",
+           "Create or link a live TIN surface driven by Field-to-Finish ground points and breaklines",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             CreateOrLinkFieldToFinishSurface(st, args, &log);
            }});
 }
 

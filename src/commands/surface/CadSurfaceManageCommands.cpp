@@ -83,6 +83,8 @@ void ReportSurfaces(const AppCommandState& st, std::vector<std::string>& log) {
       log.push_back("  group " + std::to_string(i + 1) + ": \"" + s.sourcePointGroups[i] + "\"" +
                     (exists ? "" : "  (missing)"));
     }
+    if (s.fieldToFinishPoints) log.push_back("  field-to-finish: live ground points");
+    if (s.fieldToFinishBreaklines) log.push_back("  field-to-finish: live breaklines");
     for (size_t i = 0; i < s.sourcePointFiles.size(); ++i) {
       const CadSurfacePointFile& pf = s.sourcePointFiles[i];
       const char* lay = pf.layoutIndex == 1 ? "PENZD" : pf.layoutIndex == 2 ? "NEZ" : pf.layoutIndex == 3 ? "ENZ" : "PNEZD";
