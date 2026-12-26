@@ -87,7 +87,9 @@ ControlToken ClassifyControlToken(std::string_view upper, const FieldCodeLibrary
 std::pair<std::string, std::string> SplitCodeAndStringNumber(std::string_view upperToken,
                                                              const FieldCodeLibrary& library) {
   if (upperToken.empty()) return {{}, {}};
-  if (library.Find(upperToken) != nullptr) return {std::string(upperToken), {}};
+  if (library.Find(upperToken) != nullptr || library.FindAlias(upperToken) != nullptr) {
+    return {std::string(upperToken), {}};
+  }
 
   // Find trailing digits.
   std::size_t digitStart = upperToken.size();
@@ -417,11 +419,46 @@ std::string UpperAscii(std::string_view s) {
 }
 
 const FieldCodeEntry* FieldCodeLibrary::Find(std::string_view code) const {
-  if (code.empty()) return nullptr;
+  const std::string_view trimmed = TrimAscii(code);
+  if (trimmed.empty()) return nullptr;
   for (const FieldCodeEntry& e : entries) {
-    if (CodeEqualsIgnoreCase(e.code, code)) return &e;
+    if (CodeEqualsIgnoreCase(e.code, trimmed)) return &e;
   }
   return nullptr;
+}
+
+const FieldCodeAlias* FieldCodeLibrary::FindAlias(std::string_view fromCode) const {
+  const std::string_view trimmed = TrimAscii(fromCode);
+  if (trimmed.empty()) return nullptr;
+  for (const FieldCodeAlias& a : aliases) {
+    if (CodeEqualsIgnoreCase(a.fromCode, trimmed)) return &a;
+  }
+  return nullptr;
+}
+
+void FieldCodeLibrary::SetAlias(std::string_view fromCode, std::string_view toCode) {
+  const std::string from = UpperAscii(TrimAscii(fromCode));
+  const std::string to = UpperAscii(TrimAscii(toCode));
+  if (from.empty() || to.empty() || from == to) return;
+  for (FieldCodeAlias& a : aliases) {
+    if (CodeEqualsIgnoreCase(a.fromCode, from)) {
+      a.fromCode = from;
+      a.toCode = to;
+      return;
+    }
+  }
+  aliases.push_back(FieldCodeAlias{from, to});
+}
+
+bool FieldCodeLibrary::RemoveAlias(std::string_view fromCode) {
+  const std::string_view trimmed = TrimAscii(fromCode);
+  if (trimmed.empty()) return false;
+  const auto oldSize = aliases.size();
+  aliases.erase(std::remove_if(aliases.begin(), aliases.end(), [&](const FieldCodeAlias& a) {
+                  return CodeEqualsIgnoreCase(a.fromCode, trimmed);
+                }),
+                aliases.end());
+  return aliases.size() != oldSize;
 }
 
 FieldCodeLibrary DefaultFieldCodeLibrary() {
@@ -574,7 +611,8 @@ std::vector<ParsedCodeAction> ParseFieldRawDescription(std::string_view raw,
 
 FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
                                        const FieldCodeLibrary& library,
-                                       const std::unordered_set<std::string>& detachedKeys) {
+                                       const std::unordered_set<std::string>& detachedKeys,
+                                       const std::map<int, std::string>& pointCodeOverrides) {
   FieldToFinishResult out;
   if (points.empty()) return out;
 
@@ -593,7 +631,9 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
 
   for (const std::size_t ptIdx : order) {
     const SurveyPoint& pt = points[ptIdx];
-    const std::string& effectiveRaw = pt.rawDescription;
+    const auto ovIt = pointCodeOverrides.find(pt.id);
+    const bool hasOverride = (ovIt != pointCodeOverrides.end() && !TrimAscii(ovIt->second).empty());
+    const std::string& effectiveRaw = hasOverride ? ovIt->second : pt.rawDescription;
     if (TrimAscii(effectiveRaw).empty()) continue;
 
     const std::vector<ParsedCodeAction> actions = ParseFieldRawDescription(effectiveRaw, library);
@@ -609,6 +649,13 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
 
     for (const ParsedCodeAction& act : actions) {
       const FieldCodeEntry* entry = library.Find(act.code);
+      bool viaAlias = false;
+      if (!entry) {
+        if (const FieldCodeAlias* alias = library.FindAlias(act.code)) {
+          entry = library.Find(alias->toCode);
+          if (entry) viaAlias = true;
+        }
+      }
       if (!entry) {
         unmatchedAny = true;
         continue;
@@ -616,6 +663,23 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
       matchedAny = true;
 
       const std::string canonCode = UpperAscii(entry->code);
+      if (viaAlias) {
+        AppliedCodeMapping mp;
+        mp.pointId = pt.id;
+        mp.rawDescription = pt.rawDescription;
+        mp.fromCode = UpperAscii(act.code);
+        mp.toCode = canonCode;
+        mp.viaRememberedAlias = true;
+        out.appliedMappings.push_back(std::move(mp));
+      } else if (hasOverride && !assignedPrimary) {
+        AppliedCodeMapping mp;
+        mp.pointId = pt.id;
+        mp.rawDescription = pt.rawDescription;
+        mp.fromCode = pt.rawDescription;
+        mp.toCode = effectiveRaw;
+        mp.viaRememberedAlias = false;
+        out.appliedMappings.push_back(std::move(mp));
+      }
       const std::string resolvedLayer = entry->layer.empty() ? "0" : entry->layer;
 
       if (!assignedPrimary) {

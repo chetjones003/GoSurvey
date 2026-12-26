@@ -122,8 +122,9 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
 
   std::unordered_set<std::string> detachedSet(st.drawing.fieldToFinish.detachedKeys.begin(),
                                               st.drawing.fieldToFinish.detachedKeys.end());
-  const f2f::FieldToFinishResult built =
-      f2f::BuildFieldToFinish(st.drawing.surveyPoints, st.drawing.fieldToFinish.library, detachedSet);
+  const f2f::FieldToFinishResult built = f2f::BuildFieldToFinish(
+      st.drawing.surveyPoints, st.drawing.fieldToFinish.library, detachedSet,
+      st.drawing.fieldToFinish.pointCodeOverrides);
 
   // Emit generated 3D polylines (with exact XY sub-arc bulges).
   for (const f2f::GeneratedString& gs : built.strings) {
@@ -249,14 +250,21 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     }
   }
 
-  // Prune auto-expanded description records for deleted points.
-  if (!autoExpanded.empty()) {
+  // Prune auto-expanded description and code-override records for deleted points.
+  auto& codeOverrides = st.drawing.fieldToFinish.pointCodeOverrides;
+  if (!autoExpanded.empty() || !codeOverrides.empty()) {
     std::unordered_set<int> liveIds;
     liveIds.reserve(st.drawing.surveyPoints.size());
     for (const SurveyPoint& pt : st.drawing.surveyPoints) liveIds.insert(pt.id);
     for (auto it = autoExpanded.begin(); it != autoExpanded.end();) {
       if (liveIds.find(it->first) == liveIds.end())
         it = autoExpanded.erase(it);
+      else
+        ++it;
+    }
+    for (auto it = codeOverrides.begin(); it != codeOverrides.end();) {
+      if (liveIds.find(it->first) == liveIds.end())
+        it = codeOverrides.erase(it);
       else
         ++it;
     }
@@ -326,12 +334,15 @@ std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector
 
 void MigrateFieldToFinishPointId(AppCommandState& st, int oldPointId, int newPointId) {
   if (oldPointId == newPointId) return;
-  auto& map = st.drawing.fieldToFinish.autoExpandedDescriptions;
-  auto node = map.extract(oldPointId);
-  if (node.empty()) return;
-  map.erase(newPointId);
-  node.key() = newPointId;
-  map.insert(std::move(node));
+  auto migrateMap = [&](std::map<int, std::string>& m) {
+    auto node = m.extract(oldPointId);
+    if (node.empty()) return;
+    m.erase(newPointId);
+    node.key() = newPointId;
+    m.insert(std::move(node));
+  };
+  migrateMap(st.drawing.fieldToFinish.autoExpandedDescriptions);
+  migrateMap(st.drawing.fieldToFinish.pointCodeOverrides);
 }
 
 FieldToFinishRebuildSummary RelinkAndRebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log) {
@@ -432,8 +443,9 @@ std::vector<f2f::FieldReviewItem> RunFullFieldReview(const AppCommandState& st, 
                                                  st.drawing.fieldToFinish.detachedKeys.end());
   const std::unordered_set<std::string> dismissed(st.drawing.fieldToFinish.dismissedReviewKeys.begin(),
                                                   st.drawing.fieldToFinish.dismissedReviewKeys.end());
-  const f2f::FieldToFinishResult built =
-      f2f::BuildFieldToFinish(st.drawing.surveyPoints, st.drawing.fieldToFinish.library, detached);
+  const f2f::FieldToFinishResult built = f2f::BuildFieldToFinish(
+      st.drawing.surveyPoints, st.drawing.fieldToFinish.library, detached,
+      st.drawing.fieldToFinish.pointCodeOverrides);
 
   std::size_t dismissedCount = 0;
   std::vector<f2f::FieldReviewItem> items =
@@ -628,9 +640,11 @@ std::vector<f2f::FieldReviewResolution> SuggestResolutionsForFieldReviewItem(
     const AppCommandState& st, const f2f::FieldReviewItem& item) {
   const std::unordered_set<std::string> detached(st.drawing.fieldToFinish.detachedKeys.begin(),
                                                  st.drawing.fieldToFinish.detachedKeys.end());
-  const f2f::FieldToFinishResult built =
-      f2f::BuildFieldToFinish(st.drawing.surveyPoints, st.drawing.fieldToFinish.library, detached);
-  return f2f::SuggestFieldReviewResolutions(item, st.drawing.surveyPoints, st.drawing.fieldToFinish.library, built);
+  const f2f::FieldToFinishResult built = f2f::BuildFieldToFinish(
+      st.drawing.surveyPoints, st.drawing.fieldToFinish.library, detached,
+      st.drawing.fieldToFinish.pointCodeOverrides);
+  return f2f::SuggestFieldReviewResolutions(item, st.drawing.surveyPoints, st.drawing.fieldToFinish.library, built,
+                                            &st.drawing.fieldToFinish.pointCodeOverrides);
 }
 
 bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResolution& res,
@@ -643,11 +657,21 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
     return (idx >= 0 && static_cast<std::size_t>(idx) < st.drawing.surveyPoints.size()) ? idx : -1;
   };
 
-  auto applyRawToPoint = [&](int idx, const std::string& newRaw) {
+  auto applyCodeOverrideToPoint = [&](int idx, const std::string& newCode) {
     SurveyPoint& pt = st.drawing.surveyPoints[static_cast<std::size_t>(idx)];
-    if (pt.description.empty() || pt.description == pt.rawDescription) pt.description = newRaw;
-    pt.rawDescription = newRaw;
+    // Issue #1862: preserve SurveyPoint::rawDescription untouched; store corrected code alongside it.
+    if (newCode.empty() || newCode == pt.rawDescription) {
+      st.drawing.fieldToFinish.pointCodeOverrides.erase(pt.id);
+    } else {
+      st.drawing.fieldToFinish.pointCodeOverrides[pt.id] = newCode;
+    }
     EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(idx), nullptr);
+  };
+
+  auto effectiveCodeForPoint = [&](const SurveyPoint& pt) -> std::string {
+    const auto ov = st.drawing.fieldToFinish.pointCodeOverrides.find(pt.id);
+    if (ov != st.drawing.fieldToFinish.pointCodeOverrides.end() && !ov->second.empty()) return ov->second;
+    return pt.rawDescription;
   };
 
   switch (res.action) {
@@ -655,7 +679,7 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
     const int idx = findIdx(res.pointIdA);
     if (idx < 0) return false;
     PushUndoSnapshot(st, "Field Review: " + res.label);
-    applyRawToPoint(idx, res.newRawCode);
+    applyCodeOverrideToPoint(idx, res.newRawCode);
     break;
   }
 
@@ -688,17 +712,20 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
       if (ann.surveyPointLabelForId == kTempSentinel) ann.surveyPointLabelForId = idB;
     }
 
-    auto& expanded = st.drawing.fieldToFinish.autoExpandedDescriptions;
-    const auto itA = expanded.find(idA);
-    const auto itB = expanded.find(idB);
-    const bool hasA = (itA != expanded.end());
-    const bool hasB = (itB != expanded.end());
-    const std::string valA = hasA ? itA->second : std::string{};
-    const std::string valB = hasB ? itB->second : std::string{};
-    if (hasA) expanded.erase(idA);
-    if (hasB) expanded.erase(idB);
-    if (hasA) expanded[idB] = valA;
-    if (hasB) expanded[idA] = valB;
+    auto swapMapEntries = [&](std::map<int, std::string>& m) {
+      const auto itA = m.find(idA);
+      const auto itB = m.find(idB);
+      const bool hasA = (itA != m.end());
+      const bool hasB = (itB != m.end());
+      const std::string valA = hasA ? itA->second : std::string{};
+      const std::string valB = hasB ? itB->second : std::string{};
+      if (hasA) m.erase(idA);
+      if (hasB) m.erase(idB);
+      if (hasA) m[idB] = valA;
+      if (hasB) m[idA] = valB;
+    };
+    swapMapEntries(st.drawing.fieldToFinish.autoExpandedDescriptions);
+    swapMapEntries(st.drawing.fieldToFinish.pointCodeOverrides);
 
     EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(idxA), nullptr);
     EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(idxB), nullptr);
@@ -712,22 +739,26 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
     PushUndoSnapshot(st, "Field Review: " + res.label);
 
     // Append END to the new terminal shot if not already ended/closed.
-    SurveyPoint& keepPt = st.drawing.surveyPoints[static_cast<std::size_t>(idxKeep)];
-    const std::string upperKeep = f2f::UpperAscii(keepPt.rawDescription);
+    const SurveyPoint& keepPt = st.drawing.surveyPoints[static_cast<std::size_t>(idxKeep)];
+    const std::string effKeep = effectiveCodeForPoint(keepPt);
+    const std::string upperKeep = f2f::UpperAscii(effKeep);
     const bool alreadyEnded = (upperKeep.find(" END") != std::string::npos ||
                                upperKeep.find(" CLO") != std::string::npos ||
                                upperKeep.find(" CLS") != std::string::npos);
-    if (!alreadyEnded && !keepPt.rawDescription.empty()) {
-      applyRawToPoint(idxKeep, keepPt.rawDescription + " END");
+    if (!alreadyEnded && !effKeep.empty()) {
+      applyCodeOverrideToPoint(idxKeep, effKeep + " END");
     }
-    applyRawToPoint(idxTrim, res.newRawCode);
+    applyCodeOverrideToPoint(idxTrim, res.newRawCode);
     break;
   }
 
   case f2f::ReviewResolutionAction::DeletePoint: {
     const int idx = findIdx(res.pointIdA);
     if (idx < 0) return false;
+    const int dropId = st.drawing.surveyPoints[static_cast<std::size_t>(idx)].id;
     PushUndoSnapshot(st, "Field Review: " + res.label);
+    st.drawing.fieldToFinish.autoExpandedDescriptions.erase(dropId);
+    st.drawing.fieldToFinish.pointCodeOverrides.erase(dropId);
     RemoveSurveyPointAt(st, static_cast<std::size_t>(idx));
     break;
   }
@@ -743,11 +774,21 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
     keepPt.northing = 0.5 * (keepPt.northing + dropCopy.northing);
     keepPt.elevation = 0.5 * (keepPt.elevation + dropCopy.elevation);
     const int keepId = keepPt.id;
+    st.drawing.fieldToFinish.autoExpandedDescriptions.erase(dropCopy.id);
+    st.drawing.fieldToFinish.pointCodeOverrides.erase(dropCopy.id);
     RemoveSurveyPointAt(st, static_cast<std::size_t>(idxDrop));
     const int newKeepIdx = findIdx(keepId);
     if (newKeepIdx >= 0) {
       EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(newKeepIdx), nullptr);
     }
+    break;
+  }
+
+  case f2f::ReviewResolutionAction::ForgetAlias: {
+    if (res.newRawCode.empty()) return false;
+    if (!st.drawing.fieldToFinish.library.FindAlias(res.newRawCode)) return false;
+    PushUndoSnapshot(st, "Field Review: " + res.label);
+    st.drawing.fieldToFinish.library.RemoveAlias(res.newRawCode);
     break;
   }
   }
@@ -762,6 +803,106 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
   }
   BumpCadGpuCache(st);
   if (log) log->push_back("FIELDREVIEW — applied fix: " + res.label + ".");
+  return true;
+}
+
+bool ApplyFieldCodeOverride(AppCommandState& st, int pointId, const std::string& correctedRaw,
+                            const std::string& rememberFromCode, const std::string& rememberToCode,
+                            std::vector<std::string>* log) {
+  if (ActiveProjectPointsReadOnly(st) || st.blockEditActive || pointId <= 0) return false;
+  const int idx = SurveyPointIndexForId(st, pointId);
+  if (idx < 0 || static_cast<std::size_t>(idx) >= st.drawing.surveyPoints.size()) return false;
+
+  PushUndoSnapshot(st, "Override field code for Pt " + std::to_string(pointId));
+  const SurveyPoint& pt = st.drawing.surveyPoints[static_cast<std::size_t>(idx)];
+  if (correctedRaw.empty() || correctedRaw == pt.rawDescription) {
+    st.drawing.fieldToFinish.pointCodeOverrides.erase(pointId);
+  } else {
+    st.drawing.fieldToFinish.pointCodeOverrides[pointId] = correctedRaw;
+  }
+  if (!rememberFromCode.empty() && !rememberToCode.empty()) {
+    st.drawing.fieldToFinish.library.SetAlias(rememberFromCode, rememberToCode);
+  }
+  RebuildFieldToFinish(st, log, /*forceEvenIfAutoOff=*/true);
+  std::vector<std::string> surfLog;
+  for (CadSurface& surf : st.drawing.cadSurfaces) {
+    if ((surf.fieldToFinishBreaklines || surf.fieldToFinishPoints) && !surf.dataShortcutReadOnly) {
+      BuildSurfaceFromSources(st, surf, log ? *log : surfLog);
+      surf.builtAtRevision = st.cadGpuRevision;
+    }
+  }
+  BumpCadGpuCache(st);
+  if (log) {
+    log->push_back("FIELDREVIEW — applied code override for Pt " + std::to_string(pointId) +
+                   " (raw description preserved).");
+  }
+  return true;
+}
+
+std::size_t FixAllTypoCodeOccurrences(AppCommandState& st, const std::string& fromBaseCode,
+                                      const std::string& toCode, bool rememberAlias,
+                                      std::vector<std::string>* log) {
+  if (ActiveProjectPointsReadOnly(st) || st.blockEditActive) return 0;
+  const std::string fromUpper = f2f::UpperAscii(fromBaseCode);
+  const std::string toUpper = f2f::UpperAscii(toCode);
+  if (fromUpper.empty() || toUpper.empty() || fromUpper == toUpper) return 0;
+
+  std::vector<std::pair<int, std::string>> updates;
+  for (const SurveyPoint& pt : st.drawing.surveyPoints) {
+    const auto ov = st.drawing.fieldToFinish.pointCodeOverrides.find(pt.id);
+    const std::string& curEff = (ov != st.drawing.fieldToFinish.pointCodeOverrides.end() && !ov->second.empty())
+                                    ? ov->second
+                                    : pt.rawDescription;
+    if (curEff.empty()) continue;
+    const std::string replaced = f2f::ReplaceBaseCodeInRaw(curEff, fromUpper, toUpper, st.drawing.fieldToFinish.library);
+    if (!replaced.empty() && replaced != curEff) {
+      updates.emplace_back(pt.id, replaced);
+    }
+  }
+  if (updates.empty() && !rememberAlias) return 0;
+
+  PushUndoSnapshot(st, "Fix all typo \"" + fromUpper + "\" -> \"" + toUpper + "\"");
+  for (const auto& [pid, newCode] : updates) {
+    st.drawing.fieldToFinish.pointCodeOverrides[pid] = newCode;
+  }
+  if (rememberAlias) {
+    st.drawing.fieldToFinish.library.SetAlias(fromUpper, toUpper);
+  }
+  RebuildFieldToFinish(st, log, /*forceEvenIfAutoOff=*/true);
+  std::vector<std::string> surfLog;
+  for (CadSurface& surf : st.drawing.cadSurfaces) {
+    if ((surf.fieldToFinishBreaklines || surf.fieldToFinishPoints) && !surf.dataShortcutReadOnly) {
+      BuildSurfaceFromSources(st, surf, log ? *log : surfLog);
+      surf.builtAtRevision = st.cadGpuRevision;
+    }
+  }
+  BumpCadGpuCache(st);
+  if (log) {
+    log->push_back("FIELDREVIEW — fixed " + std::to_string(updates.size()) + " shot(s) with typo \"" + fromUpper +
+                   "\" -> \"" + toUpper + "\"" + (rememberAlias ? " (remembered for future imports)." : "."));
+  }
+  return updates.size();
+}
+
+bool RemoveRememberedTypoAlias(AppCommandState& st, const std::string& fromBaseCode,
+                               std::vector<std::string>* log) {
+  if (ActiveProjectPointsReadOnly(st) || st.blockEditActive || fromBaseCode.empty()) return false;
+  if (!st.drawing.fieldToFinish.library.FindAlias(fromBaseCode)) return false;
+
+  PushUndoSnapshot(st, "Remove remembered typo mapping \"" + fromBaseCode + "\"");
+  st.drawing.fieldToFinish.library.RemoveAlias(fromBaseCode);
+  RebuildFieldToFinish(st, log, /*forceEvenIfAutoOff=*/true);
+  std::vector<std::string> surfLog;
+  for (CadSurface& surf : st.drawing.cadSurfaces) {
+    if ((surf.fieldToFinishBreaklines || surf.fieldToFinishPoints) && !surf.dataShortcutReadOnly) {
+      BuildSurfaceFromSources(st, surf, log ? *log : surfLog);
+      surf.builtAtRevision = st.cadGpuRevision;
+    }
+  }
+  BumpCadGpuCache(st);
+  if (log) {
+    log->push_back("FIELDREVIEW — removed remembered typo mapping \"" + fromBaseCode + "\".");
+  }
   return true;
 }
 

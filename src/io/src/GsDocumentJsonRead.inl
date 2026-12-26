@@ -129,7 +129,27 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           lib.entries.push_back(std::move(e));
         }
       }
+      if (libObj.contains("aliases") && libObj["aliases"].is_array()) {
+        for (const auto& ao : libObj["aliases"]) {
+          if (!ao.is_object()) continue;
+          const std::string fromCode = strOr(ao, "from", "");
+          const std::string toCode = strOr(ao, "to", "");
+          if (!fromCode.empty() && !toCode.empty()) lib.SetAlias(fromCode, toCode);
+        }
+      }
       st.drawing.fieldToFinish.library = std::move(lib);
+    }
+    if (f2fObj.contains("pointCodeOverrides") && f2fObj["pointCodeOverrides"].is_object()) {
+      for (auto it = f2fObj["pointCodeOverrides"].begin();
+           it != f2fObj["pointCodeOverrides"].end(); ++it) {
+        if (!it.value().is_string()) continue;
+        try {
+          const int id = std::stoi(it.key());
+          const std::string val = it.value().get<std::string>();
+          if (!val.empty()) st.drawing.fieldToFinish.pointCodeOverrides[id] = val;
+        } catch (...) {
+        }
+      }
     }
     if (f2fObj.contains("detachedKeys") && f2fObj["detachedKeys"].is_array()) {
       for (const auto& v : f2fObj["detachedKeys"]) {

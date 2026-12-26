@@ -97,6 +97,17 @@ json LibraryToJsonObject(const f2f::FieldCodeLibrary& lib) {
     if (!e.code.empty()) arr.push_back(EntryToJson(e));
   }
   o["entries"] = std::move(arr);
+  if (!lib.aliases.empty()) {
+    json aliasArr = json::array();
+    for (const f2f::FieldCodeAlias& a : lib.aliases) {
+      if (a.fromCode.empty() || a.toCode.empty()) continue;
+      json ao = json::object();
+      ao["from"] = a.fromCode;
+      ao["to"] = a.toCode;
+      aliasArr.push_back(std::move(ao));
+    }
+    if (!aliasArr.empty()) o["aliases"] = std::move(aliasArr);
+  }
   return o;
 }
 
@@ -111,6 +122,16 @@ bool LibraryFromJsonObject(const json& o, f2f::FieldCodeLibrary* out) {
       f2f::FieldCodeEntry e;
       if (!EntryFromJson(item, &e)) return false;
       lib.entries.push_back(std::move(e));
+    }
+  }
+  const auto aliasesIt = o.find("aliases");
+  if (aliasesIt != o.end() && !aliasesIt->is_null()) {
+    if (!aliasesIt->is_array()) return false;
+    for (const auto& item : *aliasesIt) {
+      if (!item.is_object()) return false;
+      std::string fromCode, toCode;
+      if (!ReadStringField(item, "from", &fromCode) || !ReadStringField(item, "to", &toCode)) return false;
+      if (!fromCode.empty() && !toCode.empty()) lib.SetAlias(fromCode, toCode);
     }
   }
   *out = std::move(lib);

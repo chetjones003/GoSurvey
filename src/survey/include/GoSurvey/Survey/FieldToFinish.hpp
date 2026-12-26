@@ -3,6 +3,7 @@
 #include <GoSurvey/Survey/SurveyPointRecords.hpp>
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -38,16 +39,37 @@ struct FieldCodeEntry {
   [[nodiscard]] bool operator!=(const FieldCodeEntry& o) const { return !(*this == o); }
 };
 
+/// A remembered typo-to-code mapping (issue #1862), e.g. "EPP" -> "EP" or "TCB" -> "TBC".
+struct FieldCodeAlias {
+  std::string fromCode;  ///< Mistyped base code (matched case-insensitively).
+  std::string toCode;    ///< Canonical code in the library.
+
+  [[nodiscard]] bool operator==(const FieldCodeAlias& o) const {
+    return fromCode == o.fromCode && toCode == o.toCode;
+  }
+  [[nodiscard]] bool operator!=(const FieldCodeAlias& o) const { return !(*this == o); }
+};
+
 /// Named collection of field code rules owned by a drawing (seeded from project / user / built-in defaults).
 struct FieldCodeLibrary {
   std::string name = "GoSurvey Default";
   std::vector<FieldCodeEntry> entries;
+  std::vector<FieldCodeAlias> aliases;  ///< Remembered typo mappings applied automatically on rebuild/import.
 
   /// Case-insensitive lookup by base feature code. Returns nullptr when not present.
   [[nodiscard]] const FieldCodeEntry* Find(std::string_view code) const;
 
+  /// Case-insensitive lookup of a remembered typo alias. Returns nullptr when not present.
+  [[nodiscard]] const FieldCodeAlias* FindAlias(std::string_view fromCode) const;
+
+  /// Adds or updates a remembered typo mapping (case-insensitive on fromCode). Ignores empty/self mappings.
+  void SetAlias(std::string_view fromCode, std::string_view toCode);
+
+  /// Removes a remembered typo mapping by fromCode (case-insensitive). Returns true if removed.
+  bool RemoveAlias(std::string_view fromCode);
+
   [[nodiscard]] bool operator==(const FieldCodeLibrary& o) const {
-    return name == o.name && entries == o.entries;
+    return name == o.name && entries == o.entries && aliases == o.aliases;
   }
   [[nodiscard]] bool operator!=(const FieldCodeLibrary& o) const { return !(*this == o); }
 };
@@ -124,21 +146,34 @@ struct PointCodeAssignment {
   std::string fullDescription;
 };
 
+/// Records when a point's field code was resolved through a remembered typo alias or per-point override
+/// while preserving the original SurveyPoint::rawDescription untouched (issue #1862).
+struct AppliedCodeMapping {
+  int pointId = 0;
+  std::string rawDescription;
+  std::string fromCode;
+  std::string toCode;
+  bool viaRememberedAlias = false;
+};
+
 /// Output of one deterministic Field-to-Finish pass over a drawing's survey points.
 struct FieldToFinishResult {
   std::vector<GeneratedString> strings;     ///< Linework strings with >= 2 vertices (excluding detached keys).
   std::vector<GeneratedString> allStrings;  ///< Every built string including 1-vertex strings (for review checks).
   std::vector<GeneratedSymbol> symbols;     ///< Managed block INSERTs (excluding detached keys).
   std::vector<PointCodeAssignment> pointAssignments;
-  std::vector<int> unmatchedPointIds;       ///< Points with non-empty code matching no library entry.
+  std::vector<int> unmatchedPointIds;       ///< Points with non-empty code matching no library entry or alias.
+  std::vector<AppliedCodeMapping> appliedMappings;  ///< Auto-applied remembered aliases & non-destructive overrides.
 };
 
 /// Builds live strings, arc bulges, symbols, and point styling assignments from survey points.
 /// Points are connected in ascending SurveyPoint::id order.
 /// Any stringKey or symbolKey present in \p detachedKeys is omitted from \c strings / \c symbols.
+/// Optional \p pointCodeOverrides maps SurveyPoint::id -> effective raw description without mutating rawDescription.
 [[nodiscard]] FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
                                                      const FieldCodeLibrary& library,
-                                                     const std::unordered_set<std::string>& detachedKeys = {});
+                                                     const std::unordered_set<std::string>& detachedKeys = {},
+                                                     const std::map<int, std::string>& pointCodeOverrides = {});
 
 /// Case-insensitive ASCII equality helper shared by callers matching code names.
 [[nodiscard]] bool CodeEqualsIgnoreCase(std::string_view a, std::string_view b);

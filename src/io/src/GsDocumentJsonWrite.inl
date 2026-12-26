@@ -95,7 +95,25 @@ json BuildRoot(const AppCommandState& st) {
       entriesArr.push_back(std::move(eo));
     }
     libObj["entries"] = std::move(entriesArr);
+    if (!f2fState.library.aliases.empty()) {
+      json aliasArr = json::array();
+      for (const auto& a : f2fState.library.aliases) {
+        if (a.fromCode.empty() || a.toCode.empty()) continue;
+        json ao = json::object();
+        ao["from"] = a.fromCode;
+        ao["to"] = a.toCode;
+        aliasArr.push_back(std::move(ao));
+      }
+      if (!aliasArr.empty()) libObj["aliases"] = std::move(aliasArr);
+    }
     f2fObj["library"] = std::move(libObj);
+    if (!f2fState.pointCodeOverrides.empty()) {
+      json ovObj = json::object();
+      for (const auto& [ptId, code] : f2fState.pointCodeOverrides) {
+        if (!code.empty()) ovObj[std::to_string(ptId)] = code;
+      }
+      if (!ovObj.empty()) f2fObj["pointCodeOverrides"] = std::move(ovObj);
+    }
     if (!f2fState.detachedKeys.empty()) f2fObj["detachedKeys"] = f2fState.detachedKeys;
     if (!f2fState.autoExpandedDescriptions.empty()) {
       json expObj = json::object();

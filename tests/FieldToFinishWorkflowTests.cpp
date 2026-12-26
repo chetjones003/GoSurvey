@@ -762,3 +762,95 @@ TEST_CASE("F2F workflow: sample site topo CSVs, APWA survey layer colors, and Fi
     CHECK(!RunFullFieldReview(st).empty());
   }
 }
+
+TEST_CASE("F2F Issue #1862: Fix All preserves rawDescription, persists remembered aliases, and auto-maps on re-import",
+          "[f2f][review][workflow][issue1862]") {
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path tempDir =
+      std::filesystem::temp_directory_path() / ("gosurvey_f2f_1862_" + std::to_string(stamp));
+  std::filesystem::create_directories(tempDir);
+  const std::filesystem::path userLibFile = tempDir / "gosurvey-field-codes.json";
+  const std::filesystem::path csvPath = tempDir / "typos.csv";
+  {
+    std::ofstream out(csvPath, std::ios::binary);
+    out << "1,1000,2000,100.0,EPP1 BEG\n"
+        << "2,1010,2000,100.1,EPP1\n"
+        << "3,1020,2000,100.2,EPP1 END\n"
+        << "4,1000,2020,100.0,TCB1 BEG\n"
+        << "5,1020,2020,100.2,TCB1 END\n";
+  }
+
+  AppCommandState st;
+  std::vector<std::string> log;
+  std::snprintf(st.surveyImportCsvPath, sizeof(st.surveyImportCsvPath), "%s", csvPath.u8string().c_str());
+  st.surveyImportCsvLayoutIdx = 0;
+  st.surveyImportCsvSkipFirstRow = false;
+  REQUIRE(SurveyCsvImportFile(st, log, /*autoF2fOverride=*/true));
+  CHECK(PolylineCount(st) == 0);
+  CHECK(RunFullFieldReview(st).size() == 5);
+
+  // Fix All on EPP -> EP with rememberAlias=true fixes all 3 shots in ONE undo step without mutating rawDescription.
+  CHECK(FixAllTypoCodeOccurrences(st, "EPP", "EP", /*rememberAlias=*/true, &log) == 3);
+  CHECK(PolylineCount(st) == 1);
+  CHECK(st.drawing.surveyPoints[0].rawDescription == "EPP1 BEG");
+  CHECK(st.drawing.surveyPoints[1].rawDescription == "EPP1");
+  CHECK(st.drawing.surveyPoints[2].rawDescription == "EPP1 END");
+  CHECK(st.drawing.fieldToFinish.pointCodeOverrides.at(1) == "EP1 BEG");
+  CHECK(st.drawing.fieldToFinish.pointCodeOverrides.at(2) == "EP1");
+  CHECK(st.drawing.fieldToFinish.pointCodeOverrides.at(3) == "EP1 END");
+  REQUIRE(st.drawing.fieldToFinish.library.FindAlias("EPP") != nullptr);
+  CHECK(st.drawing.fieldToFinish.library.FindAlias("EPP")->toCode == "EP");
+
+  // Single undo cleanly restores the pre-Fix-All state.
+  REQUIRE(DoUndo(st, log));
+  CHECK(PolylineCount(st) == 0);
+  CHECK(st.drawing.fieldToFinish.pointCodeOverrides.empty());
+  CHECK(st.drawing.fieldToFinish.library.FindAlias("EPP") == nullptr);
+
+  // Re-apply Fix All for both EPP -> EP and TCB -> TBC and verify JSON drawing round-trip preserves overrides & aliases.
+  CHECK(FixAllTypoCodeOccurrences(st, "EPP", "EP", /*rememberAlias=*/true, &log) == 3);
+  CHECK(FixAllTypoCodeOccurrences(st, "TCB", "TBC", /*rememberAlias=*/true, &log) == 2);
+  CHECK(PolylineCount(st) == 2);
+
+  const std::string savedJson = SerializeGoSurveyJson(st);
+  AppCommandState loaded;
+  std::vector<std::string> loadLog;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, savedJson, loadLog));
+  CHECK(loaded.drawing.surveyPoints[0].rawDescription == "EPP1 BEG");
+  CHECK(loaded.drawing.fieldToFinish.pointCodeOverrides.size() == 5);
+  REQUIRE(loaded.drawing.fieldToFinish.library.FindAlias("EPP") != nullptr);
+  REQUIRE(loaded.drawing.fieldToFinish.library.FindAlias("TCB") != nullptr);
+
+  // Save library (with remembered aliases) to user default and re-import the same CSV into a brand-new drawing.
+  std::string err;
+  REQUIRE(f2fio::SaveLibraryFile(userLibFile, st.drawing.fieldToFinish.library, &err));
+
+  AppCommandState fresh;
+  fresh.drawing.fieldToFinish.library = f2fio::SeedLibraryForNewDrawing("{}", userLibFile);
+  std::snprintf(fresh.surveyImportCsvPath, sizeof(fresh.surveyImportCsvPath), "%s", csvPath.u8string().c_str());
+  fresh.surveyImportCsvLayoutIdx = 0;
+  fresh.surveyImportCsvSkipFirstRow = false;
+  REQUIRE(SurveyCsvImportFile(fresh, log, /*autoF2fOverride=*/true));
+  // Both strings build automatically on re-import while raw descriptions remain untouched!
+  CHECK(PolylineCount(fresh) == 2);
+  CHECK(fresh.drawing.surveyPoints[0].rawDescription == "EPP1 BEG");
+  CHECK(fresh.drawing.surveyPoints[3].rawDescription == "TCB1 BEG");
+  // Auto-mapped notices appear transparently in Field Review (zero UnknownCode items).
+  const auto freshReview = RunFullFieldReview(fresh);
+  CHECK(freshReview.size() == 5);
+  for (const auto& item : freshReview) {
+    CHECK(item.kind == f2f::ReviewIssueKind::AutoMappedCode);
+  }
+
+  // Deleting a remembered alias reverts its shots back to UnknownCode cleanly.
+  REQUIRE(RemoveRememberedTypoAlias(fresh, "EPP", &log));
+  CHECK(PolylineCount(fresh) == 1);
+  int unknownCount = 0;
+  for (const auto& item : RunFullFieldReview(fresh)) {
+    if (item.kind == f2f::ReviewIssueKind::UnknownCode) ++unknownCount;
+  }
+  CHECK(unknownCount == 3);
+
+  std::error_code ec;
+  std::filesystem::remove_all(tempDir, ec);
+}

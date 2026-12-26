@@ -56,6 +56,7 @@ QColor CategoryTint(f2f::ReviewIssueKind kind, bool dark) {
   case f2f::ReviewIssueKind::SurfaceSpike: return QColor(dark ? "#fb7185" : "#be123c");
   case f2f::ReviewIssueKind::OpenBegin: return QColor(dark ? "#38bdf8" : "#0369a1");
   case f2f::ReviewIssueKind::DuplicatePoint: return QColor(dark ? "#a78bfa" : "#6d28d9");
+  case f2f::ReviewIssueKind::AutoMappedCode: return QColor(dark ? "#34d399" : "#047857");
   }
   return QColor(QtNeutral(dark, 15));
 }
@@ -98,7 +99,10 @@ bool RawCodeMatchesLibrary(const std::string& raw, const f2f::FieldCodeLibrary& 
   const auto actions = f2f::ParseFieldRawDescription(raw, library);
   if (actions.empty()) return false;
   for (const auto& act : actions) {
-    if (!library.Find(act.code)) return false;
+    if (!library.Find(act.code)) {
+      const auto* alias = library.FindAlias(act.code);
+      if (!alias || !library.Find(alias->toCode)) return false;
+    }
   }
   return true;
 }
@@ -162,7 +166,7 @@ void EditorWindow::ShowFieldReviewDock() {
           background:@selection@;
           color:@onTint@;
         }
-        QListWidget#fieldReviewCandidates, QListWidget#fieldReviewResolutions {
+        QListWidget#fieldReviewCandidates, QListWidget#fieldReviewResolutions, QListWidget#fieldReviewAliasesList {
           background:@n2/1@;
           color:@n18@;
           border:1px solid @n6/4@;
@@ -171,14 +175,17 @@ void EditorWindow::ShowFieldReviewDock() {
           outline:0;
           font-size:11.5px;
         }
-        QListWidget#fieldReviewCandidates::item, QListWidget#fieldReviewResolutions::item {
+        QListWidget#fieldReviewCandidates::item, QListWidget#fieldReviewResolutions::item,
+        QListWidget#fieldReviewAliasesList::item {
           padding:4px 6px;
           border-radius:4px;
         }
-        QListWidget#fieldReviewCandidates::item:hover, QListWidget#fieldReviewResolutions::item:hover {
+        QListWidget#fieldReviewCandidates::item:hover, QListWidget#fieldReviewResolutions::item:hover,
+        QListWidget#fieldReviewAliasesList::item:hover {
           background:@n4/2@;
         }
-        QListWidget#fieldReviewCandidates::item:selected, QListWidget#fieldReviewResolutions::item:selected {
+        QListWidget#fieldReviewCandidates::item:selected, QListWidget#fieldReviewResolutions::item:selected,
+        QListWidget#fieldReviewAliasesList::item:selected {
           background:@selection@;
           color:@onTint@;
         }
@@ -215,6 +222,11 @@ void EditorWindow::ShowFieldReviewDock() {
   nextBtn->setToolTip("Next issue (auto-zooms)");
   nextBtn->setFixedWidth(28);
 
+  auto* aliasesToggle = new QPushButton("Fixes", content);
+  aliasesToggle->setObjectName("fieldReviewAliasesToggle");
+  aliasesToggle->setCheckable(true);
+  aliasesToggle->setToolTip("Review or delete remembered typo-to-code mappings");
+
   auto* threshToggle = new QPushButton("Thresholds", content);
   threshToggle->setObjectName("fieldReviewThresholdsToggle");
   threshToggle->setCheckable(true);
@@ -226,9 +238,38 @@ void EditorWindow::ShowFieldReviewDock() {
   topRow->addStretch();
   topRow->addWidget(prevBtn);
   topRow->addWidget(nextBtn);
+  topRow->addWidget(aliasesToggle);
   topRow->addWidget(threshToggle);
   topRow->addWidget(rescanBtn);
   root->addLayout(topRow);
+
+  // =========================================================================
+  // Collapsible Remembered Typo Fixes Card (issue #1862)
+  // =========================================================================
+  auto* aliasesCard = new QFrame(content);
+  aliasesCard->setObjectName("fieldReviewAliasesPanel");
+  aliasesCard->setProperty("frCard", true);
+  aliasesCard->setVisible(false);
+  auto* aliasesLay = new QVBoxLayout(aliasesCard);
+  aliasesLay->setContentsMargins(10, 8, 10, 8);
+  aliasesLay->setSpacing(6);
+  auto* aliasesHeader = new QLabel("Remembered typo fixes (applied automatically on import)", aliasesCard);
+  aliasesHeader->setProperty("frMuted", true);
+  aliasesHeader->setWordWrap(true);
+  aliasesLay->addWidget(aliasesHeader);
+  auto* aliasesList = new QListWidget(aliasesCard);
+  aliasesList->setObjectName("fieldReviewAliasesList");
+  aliasesList->setMaximumHeight(110);
+  aliasesLay->addWidget(aliasesList);
+  auto* aliasesBtnRow = new QHBoxLayout;
+  auto* removeAliasBtn = new QPushButton("Delete mapping", aliasesCard);
+  removeAliasBtn->setObjectName("fieldReviewRemoveAlias");
+  removeAliasBtn->setEnabled(false);
+  aliasesBtnRow->addStretch();
+  aliasesBtnRow->addWidget(removeAliasBtn);
+  aliasesLay->addLayout(aliasesBtnRow);
+  root->addWidget(aliasesCard);
+  connect(aliasesToggle, &QPushButton::toggled, aliasesCard, &QWidget::setVisible);
 
   // =========================================================================
   // Collapsible Thresholds Card
@@ -290,6 +331,7 @@ void EditorWindow::ShowFieldReviewDock() {
   categoryCombo->setObjectName("fieldReviewCategoryFilter");
   categoryCombo->addItem("All types", -1);
   categoryCombo->addItem("Unknown code", static_cast<int>(f2f::ReviewIssueKind::UnknownCode));
+  categoryCombo->addItem("Auto-mapped", static_cast<int>(f2f::ReviewIssueKind::AutoMappedCode));
   categoryCombo->addItem("Rod-height bust", static_cast<int>(f2f::ReviewIssueKind::RodHeightBust));
   categoryCombo->addItem("Zig-zag", static_cast<int>(f2f::ReviewIssueKind::ZigZag));
   categoryCombo->addItem("Crossing breaklines", static_cast<int>(f2f::ReviewIssueKind::CrossingBreaklines));
@@ -424,6 +466,19 @@ void EditorWindow::ShowFieldReviewDock() {
   candList->setTextElideMode(Qt::ElideRight);
   candList->setUniformItemSizes(true);
   candLay->addWidget(candList);
+
+  auto* rememberRow = new QHBoxLayout;
+  rememberRow->setContentsMargins(0, 2, 0, 0);
+  rememberRow->setSpacing(6);
+  auto* rememberCheck = new QCheckBox("Remember for future imports", candidatesBox);
+  rememberCheck->setObjectName("fieldReviewRememberAlias");
+  rememberCheck->setChecked(true);
+  auto* fixAllBtn = new QPushButton("Fix all", candidatesBox);
+  fixAllBtn->setObjectName("fieldReviewFixAll");
+  fixAllBtn->setToolTip("Apply this correction non-destructively to every shot with this typo (raw descriptions stay unchanged)");
+  rememberRow->addWidget(rememberCheck, 1);
+  rememberRow->addWidget(fixAllBtn);
+  candLay->addLayout(rememberRow);
   cardLay->addWidget(candidatesBox);
 
   // Conflict-resolution suggestions box (shown for ZigZag, RodHeightBust, CrossingBreaklines,
@@ -553,9 +608,61 @@ void EditorWindow::ShowFieldReviewDock() {
     return out;
   };
 
+  auto persistRememberedAliases = [this] {
+    std::string err;
+    (void)SaveFieldToFinishLibraryToUserDefault(m_State.drawing.fieldToFinish.library, &err);
+    const std::uint32_t activeProjUid =
+        (m_State.activeDrawingIdx >= 0 &&
+         static_cast<std::size_t>(m_State.activeDrawingIdx) < m_State.drawingTabs.size())
+            ? m_State.drawingTabs[static_cast<std::size_t>(m_State.activeDrawingIdx)].projectUid
+            : 0u;
+    if (activeProjUid != 0) {
+      (void)SaveFieldToFinishLibraryToProject(activeProjUid, m_State.drawing.fieldToFinish.library, &err);
+    }
+  };
+
+  auto syncAliasesToUi = [=] {
+    const auto& aliases = m_State.drawing.fieldToFinish.library.aliases;
+    aliasesToggle->setText(aliases.empty() ? QStringLiteral("Fixes")
+                                           : QString("Fixes (%1)").arg(aliases.size()));
+    const QSignalBlocker block(aliasesList);
+    aliasesList->clear();
+    for (const f2f::FieldCodeAlias& a : aliases) {
+      auto* row = new QListWidgetItem(
+          QString::fromUtf8("%1  \u2192  %2").arg(Utf8(a.fromCode), Utf8(a.toCode)), aliasesList);
+      row->setData(Qt::UserRole, Utf8(a.fromCode));
+    }
+    const bool writable = !ActiveDrawingReadOnly() && !m_State.blockEditActive;
+    removeAliasBtn->setEnabled(writable && aliasesList->currentItem() != nullptr);
+    if (aliases.empty()) {
+      aliasesHeader->setText("No remembered typo fixes yet. Check \"Remember for future imports\" when fixing a code.");
+    } else {
+      aliasesHeader->setText("Remembered typo fixes (applied automatically on import):");
+    }
+  };
+
+  auto effectiveCodeForPoint = [this](const SurveyPoint& pt) -> std::string {
+    const auto ov = m_State.drawing.fieldToFinish.pointCodeOverrides.find(pt.id);
+    if (ov != m_State.drawing.fieldToFinish.pointCodeOverrides.end() && !ov->second.empty()) return ov->second;
+    return pt.rawDescription;
+  };
+
+  auto countMatchingTypoPoints = [this, effectiveCodeForPoint](const std::string& fromBase) -> int {
+    if (fromBase.empty()) return 0;
+    int count = 0;
+    for (const SurveyPoint& pt : m_State.drawing.surveyPoints) {
+      const std::string eff = effectiveCodeForPoint(pt);
+      if (!f2f::ReplaceBaseCodeInRaw(eff, fromBase, "X", m_State.drawing.fieldToFinish.library).empty()) {
+        ++count;
+      }
+    }
+    return count;
+  };
+
   auto refreshCandidates = [=](const std::string& rawForSuggestions) {
     const f2f::FieldReviewItem* it = currentItemPtr();
-    const bool hasPoint = targetPtCombo->currentData().toInt() > 0;
+    const int pid = targetPtCombo->currentData().toInt();
+    const bool hasPoint = pid > 0;
     const auto& lib = m_State.drawing.fieldToFinish.library;
     const bool unmatched = !RawCodeMatchesLibrary(rawForSuggestions, lib);
     const bool isUnknownIssue = (it != nullptr && it->kind == f2f::ReviewIssueKind::UnknownCode);
@@ -566,7 +673,7 @@ void EditorWindow::ShowFieldReviewDock() {
 
     const std::size_t limit = candAllToggle->isChecked() ? lib.entries.size() : std::size_t{6};
     const std::vector<f2f::FieldCodeCandidate> cands =
-        f2f::SuggestFieldCodeCandidates(rawForSuggestions, lib, limit);
+        f2f::SuggestFieldCodeCandidates(rawForSuggestions, lib, limit, &m_State.drawing.surveyPoints, pid);
 
     const QSignalBlocker block(candList);
     candList->clear();
@@ -577,11 +684,27 @@ void EditorWindow::ShowFieldReviewDock() {
       }
       auto* row = new QListWidgetItem(MakeColorDotIcon(ResolveSwatchColor(c.color, dark)), label, candList);
       row->setData(Qt::UserRole, Utf8(c.suggestedRaw));
+      row->setData(Qt::UserRole + 1, Utf8(c.code));
       const QString kindStr = (c.kind == f2f::FeatureKind::Line) ? "Line" : "Point";
       row->setToolTip(QString("%1 (%2)\nLayer: %3  \u00B7  %4\nMatch: %5")
                           .arg(Utf8(c.code), Utf8(c.fullDescription), Utf8(c.layer), kindStr, Utf8(c.matchHint)));
     }
-    candList->setEnabled(!ActiveDrawingReadOnly() && !m_State.blockEditActive);
+    if (candList->count() > 0) candList->setCurrentRow(0);
+    const bool writable = !ActiveDrawingReadOnly() && !m_State.blockEditActive;
+    candList->setEnabled(writable);
+
+    // Update Fix All button with the number of shots sharing this exact mistyped base code.
+    const int ptIdx = SurveyPointIndexForId(m_State, pid);
+    std::string sourceRaw = rawForSuggestions;
+    if (ptIdx >= 0 && static_cast<std::size_t>(ptIdx) < m_State.drawing.surveyPoints.size()) {
+      const std::string eff = effectiveCodeForPoint(m_State.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)]);
+      if (!f2f::ExtractUnmatchedBaseCode(eff, lib).empty()) sourceRaw = eff;
+    }
+    const std::string badBase = f2f::ExtractUnmatchedBaseCode(sourceRaw, lib);
+    const int matchCount = countMatchingTypoPoints(badBase);
+    fixAllBtn->setVisible(!badBase.empty() && candList->count() > 0);
+    fixAllBtn->setEnabled(writable && !badBase.empty() && matchCount > 0 && candList->count() > 0);
+    fixAllBtn->setText(matchCount > 1 ? QString("Fix all (%1)").arg(matchCount) : QStringLiteral("Fix all"));
   };
 
   auto loadSelectedPointIntoEditors = [=] {
@@ -590,16 +713,17 @@ void EditorWindow::ShowFieldReviewDock() {
     const int ptIdx = pid > 0 ? SurveyPointIndexForId(m_State, pid) : -1;
     if (ptIdx >= 0 && static_cast<std::size_t>(ptIdx) < m_State.drawing.surveyPoints.size()) {
       const SurveyPoint& pt = m_State.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)];
+      const std::string eff = effectiveCodeForPoint(pt);
       {
         const QSignalBlocker b(fixCodeEdit);
-        fixCodeEdit->setText(Utf8(pt.rawDescription));
+        fixCodeEdit->setText(Utf8(eff));
       }
       fixElevSpin->setValue(pt.elevation);
       fixCodeEdit->setEnabled(writable);
       fixElevSpin->setEnabled(writable);
       applyFixBtn->setEnabled(writable);
       zoomPtBtn->setEnabled(true);
-      refreshCandidates(pt.rawDescription);
+      refreshCandidates(eff);
     } else {
       {
         const QSignalBlocker b(fixCodeEdit);
@@ -750,6 +874,7 @@ void EditorWindow::ShowFieldReviewDock() {
 
   auto populate = [=] {
     syncThresholdsToUi();
+    syncAliasesToUi();
     std::size_t dismissedCount = 0;
     *itemsPtr = RunFullFieldReview(m_State, &dismissedCount);
 
@@ -811,16 +936,50 @@ void EditorWindow::ShowFieldReviewDock() {
     if (ptIdx < 0 || static_cast<std::size_t>(ptIdx) >= m_State.drawing.surveyPoints.size()) return;
 
     fixElevSpin->interpretText();
-    const std::string newRaw = ToUtf8(fixCodeEdit->text().trimmed());
+    const std::string newCode = ToUtf8(fixCodeEdit->text().trimmed());
     const double newElev = fixElevSpin->value();
     const SurveyPoint& cur = m_State.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)];
-    if (newRaw == cur.rawDescription && std::fabs(newElev - cur.elevation) <= 1e-9) return;
+    const std::string curEff = effectiveCodeForPoint(cur);
+    const bool codeChanged = (newCode != curEff);
+    const bool elevChanged = (std::fabs(newElev - cur.elevation) > 1e-9);
+    if (!codeChanged && !elevChanged) return;
+
+    // Remember typo mapping when fixing an unmatched code and the checkbox is enabled (issue #1862).
+    std::string remFrom;
+    std::string remTo;
+    if (codeChanged && rememberCheck->isChecked()) {
+      const auto& lib = m_State.drawing.fieldToFinish.library;
+      const std::string badBase = f2f::ExtractUnmatchedBaseCode(curEff, lib);
+      if (!badBase.empty()) {
+        const auto parsedNew = f2f::ParseFieldRawDescription(newCode, lib);
+        for (const auto& act : parsedNew) {
+          if (const auto* entry = lib.Find(act.code)) {
+            if (!f2f::CodeEqualsIgnoreCase(badBase, entry->code)) {
+              remFrom = badBase;
+              remTo = f2f::UpperAscii(entry->code);
+              break;
+            }
+          }
+        }
+      }
+    }
 
     PushUndoSnapshot(m_State, "Fix field shot in Field Review");
     SurveyPoint& pt = m_State.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)];
-    if (pt.description.empty() || pt.description == pt.rawDescription) pt.description = newRaw;
-    pt.rawDescription = newRaw;
-    pt.elevation = newElev;
+    // Issue #1862: never rewrite SurveyPoint::rawDescription; store corrected code alongside it.
+    if (codeChanged) {
+      if (newCode.empty() || newCode == pt.rawDescription) {
+        m_State.drawing.fieldToFinish.pointCodeOverrides.erase(pt.id);
+      } else {
+        m_State.drawing.fieldToFinish.pointCodeOverrides[pt.id] = newCode;
+      }
+      if (!remFrom.empty() && !remTo.empty()) {
+        m_State.drawing.fieldToFinish.library.SetAlias(remFrom, remTo);
+      }
+    }
+    if (elevChanged) {
+      pt.elevation = newElev;
+    }
     EnsureSurveyPointLabelMtext(m_State, static_cast<std::size_t>(ptIdx), nullptr);
     RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true);
     for (CadSurface& surf : m_State.drawing.cadSurfaces) {
@@ -830,6 +989,9 @@ void EditorWindow::ShowFieldReviewDock() {
       }
     }
     BumpCadGpuCache(m_State);
+    if (!remFrom.empty() && !remTo.empty()) {
+      persistRememberedAliases();
+    }
     Refresh();
     if (m_Viewport) m_Viewport->update();
     populate();
@@ -886,13 +1048,63 @@ void EditorWindow::ShowFieldReviewDock() {
     }
     applyFix();
   });
+  connect(fixAllBtn, &QPushButton::clicked, content, [=] {
+    if (ActiveDrawingReadOnly() || m_State.blockEditActive) return;
+    const int pid = targetPtCombo->currentData().toInt();
+    const int ptIdx = pid > 0 ? SurveyPointIndexForId(m_State, pid) : -1;
+    if (ptIdx < 0 || static_cast<std::size_t>(ptIdx) >= m_State.drawing.surveyPoints.size()) return;
+
+    const auto& lib = m_State.drawing.fieldToFinish.library;
+    const std::string curEff = effectiveCodeForPoint(m_State.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)]);
+    const std::string badBase = f2f::ExtractUnmatchedBaseCode(curEff, lib);
+    if (badBase.empty()) return;
+
+    std::string targetCode;
+    if (const auto* sel = candList->currentItem()) {
+      targetCode = ToUtf8(sel->data(Qt::UserRole + 1).toString());
+    }
+    if (targetCode.empty()) {
+      const auto parsed = f2f::ParseFieldRawDescription(ToUtf8(fixCodeEdit->text().trimmed()), lib);
+      for (const auto& act : parsed) {
+        if (const auto* e = lib.Find(act.code)) { targetCode = e->code; break; }
+      }
+    }
+    if (targetCode.empty()) return;
+
+    const bool remember = rememberCheck->isChecked();
+    if (FixAllTypoCodeOccurrences(m_State, badBase, targetCode, remember, &m_Log) > 0 || remember) {
+      if (remember) persistRememberedAliases();
+      Refresh();
+      if (m_Viewport) m_Viewport->update();
+      populate();
+    }
+  });
+  connect(aliasesList, &QListWidget::currentItemChanged, content, [=] {
+    const bool writable = !ActiveDrawingReadOnly() && !m_State.blockEditActive;
+    removeAliasBtn->setEnabled(writable && aliasesList->currentItem() != nullptr);
+  });
+  connect(removeAliasBtn, &QPushButton::clicked, content, [=] {
+    const auto* item = aliasesList->currentItem();
+    if (!item) return;
+    const std::string fromCode = ToUtf8(item->data(Qt::UserRole).toString());
+    if (RemoveRememberedTypoAlias(m_State, fromCode, &m_Log)) {
+      persistRememberedAliases();
+      Refresh();
+      if (m_Viewport) m_Viewport->update();
+      populate();
+    }
+  });
   auto applySelectedResolution = [=] {
     if (ActiveDrawingReadOnly() || m_State.blockEditActive) return;
     const auto* row = resList->currentItem();
     if (!row) return;
     const int idx = row->data(Qt::UserRole).toInt();
     if (idx < 0 || static_cast<std::size_t>(idx) >= resolutionsPtr->size()) return;
-    if (ApplyFieldReviewResolution(m_State, (*resolutionsPtr)[static_cast<std::size_t>(idx)], &m_Log)) {
+    const f2f::FieldReviewResolution chosen = (*resolutionsPtr)[static_cast<std::size_t>(idx)];
+    if (ApplyFieldReviewResolution(m_State, chosen, &m_Log)) {
+      if (chosen.action == f2f::ReviewResolutionAction::ForgetAlias) {
+        persistRememberedAliases();
+      }
       Refresh();
       if (m_Viewport) m_Viewport->update();
       populate();

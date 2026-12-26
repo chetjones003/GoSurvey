@@ -2068,23 +2068,34 @@ void EditorWindow::RefreshProperties() {
         });
         addRow(rows, "Raw code", rawEdit);
 
-        // Dedicated Field-to-Finish card for the selected survey point so rule matching and unknown codes are clear.
+        // Dedicated Field-to-Finish card for the selected survey point so rule matching, overrides, and unknown codes are clear.
         namespace f2f = GoSurvey::Survey::f2f;
         auto* f2fRows = section("Field-to-Finish", "propertiesFieldToFinish");
+        const auto ovIt = st.drawing.fieldToFinish.pointCodeOverrides.find(point.id);
+        const bool hasOverride = (ovIt != st.drawing.fieldToFinish.pointCodeOverrides.end() && !ovIt->second.empty());
+        const std::string& effectiveRaw = hasOverride ? ovIt->second : point.rawDescription;
         const std::vector<f2f::ParsedCodeAction> actions =
-            f2f::ParseFieldRawDescription(point.rawDescription, st.drawing.fieldToFinish.library);
+            f2f::ParseFieldRawDescription(effectiveRaw, st.drawing.fieldToFinish.library);
         const f2f::FieldCodeEntry* primaryEntry = nullptr;
         QStringList matchedCodes;
         bool hasUnmatched = false;
+        bool mappedViaAlias = false;
         for (const auto& act : actions) {
-          if (const f2f::FieldCodeEntry* e = st.drawing.fieldToFinish.library.Find(act.code)) {
+          const f2f::FieldCodeEntry* e = st.drawing.fieldToFinish.library.Find(act.code);
+          if (!e) {
+            if (const f2f::FieldCodeAlias* al = st.drawing.fieldToFinish.library.FindAlias(act.code)) {
+              e = st.drawing.fieldToFinish.library.Find(al->toCode);
+              if (e) mappedViaAlias = true;
+            }
+          }
+          if (e) {
             if (!primaryEntry) primaryEntry = e;
             matchedCodes << Text(e->code + act.stringNumber);
           } else {
             hasUnmatched = true;
           }
         }
-        const bool isEmptyRaw = Text(point.rawDescription).trimmed().isEmpty();
+        const bool isEmptyRaw = Text(effectiveRaw).trimmed().isEmpty();
         if (!isEmptyRaw && actions.empty()) hasUnmatched = true;
 
         auto* statusRow = new QWidget(body);
@@ -2098,6 +2109,9 @@ void EditorWindow::RefreshProperties() {
         } else if (hasUnmatched || !primaryEntry) {
           pill->setText("Unknown code");
           pill->setProperty("f2fPill", "warn");
+        } else if (hasOverride || mappedViaAlias) {
+          pill->setText(hasOverride ? "Corrected" : "Auto-mapped");
+          pill->setProperty("f2fPill", "matched");
         } else {
           pill->setText("Matched");
           pill->setProperty("f2fPill", "matched");
@@ -2111,6 +2125,9 @@ void EditorWindow::RefreshProperties() {
         }
         f2fRows->addWidget(statusRow);
 
+        if (hasOverride) {
+          readOnly(f2fRows, "Corrected code", Text(ovIt->second), "propPointF2fOverride");
+        }
         if (primaryEntry && !hasUnmatched) {
           if (!primaryEntry->fullDescription.empty()) {
             readOnly(f2fRows, "Feature", Text(primaryEntry->fullDescription), "propPointF2fFeature");
@@ -2125,8 +2142,8 @@ void EditorWindow::RefreshProperties() {
             readOnly(f2fRows, "Target layer", Text(primaryEntry->layer), "propPointF2fLayer");
           }
         } else if (!isEmptyRaw) {
-          const auto suggestions = f2f::SuggestFieldCodeCandidates(point.rawDescription,
-                                                                   st.drawing.fieldToFinish.library, 1);
+          const auto suggestions = f2f::SuggestFieldCodeCandidates(
+              effectiveRaw, st.drawing.fieldToFinish.library, 1, &st.drawing.surveyPoints, point.id);
           if (!suggestions.empty() && suggestions.front().score > 0) {
             QString topHint = Text(suggestions.front().suggestedRaw);
             if (!suggestions.front().fullDescription.empty()) {
