@@ -3,6 +3,7 @@
 #include <GoSurvey/Survey/FieldToFinish.hpp>
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -18,6 +19,7 @@ enum class ReviewIssueKind : std::uint8_t {
   OpenBegin = 4,
   DuplicatePoint = 5,
   UnknownCode = 6,
+  AutoMappedCode = 7,
 };
 
 /// Human-readable category label for UI grouping and command reports.
@@ -108,17 +110,30 @@ struct FieldCodeCandidate {
 /// Returns ranked candidate codes from \p library for a raw field description that failed to match
 /// or needs correction. Preserves string numbers (for line features), control codes (BEG/END/CLO/PC/PT),
 /// trailing notes, and sibling slash-separated clauses in each candidate's \c suggestedRaw.
+/// When \p allPoints and \p currentPointId are supplied, neighbouring shots in sequence boost matching codes.
 [[nodiscard]] std::vector<FieldCodeCandidate> SuggestFieldCodeCandidates(
-    std::string_view rawDescription, const FieldCodeLibrary& library, std::size_t maxResults = 8);
+    std::string_view rawDescription, const FieldCodeLibrary& library, std::size_t maxResults = 8,
+    const std::vector<SurveyPoint>* allPoints = nullptr, int currentPointId = 0);
+
+/// Extracts the first unmatched base code token (uppercase, without string number) from \p rawDescription,
+/// or empty when all clauses match the library/aliases.
+[[nodiscard]] std::string ExtractUnmatchedBaseCode(std::string_view rawDescription, const FieldCodeLibrary& library);
+
+/// Replaces occurrences of \p fromBaseCode with \p toCode inside \p rawDescription while preserving
+/// each shot's string number (for line targets), control codes, trailing notes, and sibling '/' clauses.
+/// Returns empty when \p fromBaseCode does not appear as a clause feature code in \p rawDescription.
+[[nodiscard]] std::string ReplaceBaseCodeInRaw(std::string_view rawDescription, std::string_view fromBaseCode,
+                                               std::string_view toCode, const FieldCodeLibrary& library);
 
 /// Atomic undoable conflict-resolution action offered by Field Review.
 enum class ReviewResolutionAction : std::uint8_t {
-  SetRawCode = 0,       ///< Replace pointIdA's rawDescription with newRawCode.
+  SetRawCode = 0,       ///< Apply a non-destructive code override for pointIdA (preserving rawDescription).
   SetElevation = 1,     ///< Set pointIdA's elevation to newElevation.
   SwapPointIds = 2,     ///< Swap SurveyPoint::id between pointIdA and pointIdB (fixes out-of-order sequences).
   TrimStringEnd = 3,    ///< Move END to pointIdA (if needed) and re-code terminal shot pointIdB to newRawCode.
   DeletePoint = 4,      ///< Delete survey point pointIdA and its linked label.
   AverageAndMerge = 5,  ///< Average N/E/Z of pointIdA and pointIdB into pointIdA, then delete pointIdB.
+  ForgetAlias = 6,      ///< Remove a remembered typo alias (newRawCode holds fromCode).
 };
 
 /// One concrete, ready-to-apply conflict resolution suggestion for a Field Review finding.
@@ -137,6 +152,6 @@ struct FieldReviewResolution {
 /// (ZigZag, RodHeightBust, CrossingBreaklines, OpenBegin, DuplicatePoint, SurfaceSpike).
 [[nodiscard]] std::vector<FieldReviewResolution> SuggestFieldReviewResolutions(
     const FieldReviewItem& item, const std::vector<SurveyPoint>& points, const FieldCodeLibrary& library,
-    const FieldToFinishResult& built);
+    const FieldToFinishResult& built, const std::map<int, std::string>* pointCodeOverrides = nullptr);
 
 }  // namespace GoSurvey::Survey::f2f

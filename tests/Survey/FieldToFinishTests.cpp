@@ -533,4 +533,69 @@ TEST_CASE("Field Review checks detect rod-height bust, zig-zag, crossing breakli
     CHECK(multi[0].code == "MH");
     CHECK(multi[0].suggestedRaw == "EP1 / MH");
   }
+
+  SECTION("Issue #1862: typo-tolerant codes, neighbour context, non-destructive overrides, and remembered aliases") {
+    // Lowercase and trailing spaces match case-insensitively without triggering UnknownCode.
+    const std::vector<SurveyPoint> casePts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "ep1 BEG"),
+        MakePoint(2, 10.0, 0.0, 100.0, "EP1 "),
+        MakePoint(3, 20.0, 0.0, 100.0, "Ep1 END"),
+    };
+    const FieldToFinishResult caseBuilt = BuildFieldToFinish(casePts, lib);
+    CHECK(caseBuilt.unmatchedPointIds.empty());
+    REQUIRE(caseBuilt.strings.size() == 1);
+    CHECK(caseBuilt.strings[0].vertexCount() == 3);
+
+    // Transposition typo TCB -> TBC and neighbour sequence context boosts EP even for garbled mid-string shots.
+    const auto tcb = SuggestFieldCodeCandidates("TCB1", lib, 5);
+    REQUIRE(!tcb.empty());
+    CHECK(tcb[0].code == "TBC");
+    CHECK(tcb[0].suggestedRaw == "TBC1");
+
+    const std::vector<SurveyPoint> ctxPts = {
+        MakePoint(10, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(11, 10.0, 0.0, 100.0, "XYZ1"),
+        MakePoint(12, 20.0, 0.0, 100.0, "EP1 END"),
+    };
+    const auto ctxSug = SuggestFieldCodeCandidates("XYZ1", lib, 5, &ctxPts, 11);
+    REQUIRE(!ctxSug.empty());
+    CHECK(ctxSug[0].code == "EP");
+    CHECK(ctxSug[0].suggestedRaw == "EP1");
+
+    // Non-destructive override connects the string while preserving rawDescription verbatim.
+    std::map<int, std::string> overrides;
+    overrides[11] = "EP1";
+    const FieldToFinishResult ovBuilt = BuildFieldToFinish(ctxPts, lib, {}, overrides);
+    CHECK(ovBuilt.unmatchedPointIds.empty());
+    REQUIRE(ovBuilt.strings.size() == 1);
+    CHECK(ovBuilt.strings[0].vertexCount() == 3);
+    CHECK(ctxPts[1].rawDescription == "XYZ1");
+
+    // Remembered alias maps EPP -> EP automatically on build and emits an informative AutoMappedCode notice.
+    FieldCodeLibrary aliasLib = lib;
+    aliasLib.SetAlias("EPP", "EP");
+    const std::vector<SurveyPoint> aliasPts = {
+        MakePoint(20, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(21, 10.0, 0.0, 100.0, "EPP1"),
+        MakePoint(22, 20.0, 0.0, 100.0, "EP1 END"),
+    };
+    const FieldToFinishResult aliasBuilt = BuildFieldToFinish(aliasPts, aliasLib);
+    CHECK(aliasBuilt.unmatchedPointIds.empty());
+    REQUIRE(aliasBuilt.strings.size() == 1);
+    CHECK(aliasBuilt.strings[0].vertexCount() == 3);
+    REQUIRE(aliasBuilt.appliedMappings.size() == 1);
+    CHECK(aliasBuilt.appliedMappings[0].viaRememberedAlias);
+    CHECK(aliasBuilt.appliedMappings[0].fromCode == "EPP");
+    CHECK(aliasBuilt.appliedMappings[0].toCode == "EP");
+    CHECK(aliasPts[1].rawDescription == "EPP1");
+
+    const auto review = RunSurveyFieldReview(aliasPts, aliasLib, aliasBuilt, DefaultFieldReviewThresholds(2));
+    REQUIRE(review.size() == 1);
+    CHECK(review[0].kind == ReviewIssueKind::AutoMappedCode);
+    CHECK(review[0].primaryPointId == 21);
+    const auto forgetRes = SuggestFieldReviewResolutions(review[0], aliasPts, aliasLib, aliasBuilt);
+    REQUIRE(!forgetRes.empty());
+    CHECK(forgetRes[0].action == ReviewResolutionAction::ForgetAlias);
+    CHECK(forgetRes[0].newRawCode == "EPP");
+  }
 }

@@ -70,17 +70,27 @@ Run **`FIELDREVIEW`** (`F2FREVIEW`) to open the dockable **Field Review** QA pan
 
 | Check | What it catches |
 |---|---|
-| **Unknown code** | Shots whose raw code is not in the active Field Code Library |
-| **Unclosed string** | Line strings started with `BEG` that never received `END` or `CLO` |
-| **Long segment** | Line segments exceeding the configured max length (default 250 ft / 75 m) |
-| **Duplicate shot** | Distinct shots within the horizontal tolerance (default 0.05 ft / 0.015 m) |
-| **Elevation jump** | Consecutive line vertices jumping vertically past the threshold (default 15 ft / 5 m) |
+| **Unknown code** | Shots whose raw code is not in the active Field Code Library (suggests likely codes using edit distance and neighbouring shots on the same string) |
+| **Auto-mapped code** | Informational notice whenever a remembered typo fix automatically mapped a raw field code on build or import, with one-click **Dismiss** (keep) or **Forget remembered mapping** |
+| **Rod-height bust** | Consecutive line vertices jumping vertically past the configured threshold (default 15 ft / 5 m) |
+| **Zig-zag / sequence** | Out-of-order shots causing a sharp reversal along a line string |
+| **Crossing breaklines** | Two 3D breakline segments crossing in plan with an elevation mismatch |
+| **Open BEG** | Line strings started with `BEG` that never received `END` or `CLO` |
+| **Duplicate point** | Distinct shots within the horizontal tolerance (default 0.05 ft / 0.015 m) |
 | **TIN surface spike** | Linked F2F surface vertices deviating sharply from surrounding neighbors (default 10 ft / 3 m) |
+
+### Typo-tolerant codes & remembered fixes
+
+- **Case & trailing whitespace:** Leading/trailing spaces (such as `"EP "`) and lowercase codes (`ep1 beg`) are matched automatically.
+- **Suggested codes:** When an unmatched code is selected in **Field Review** (or **Properties**), GoSurvey ranks likely intended codes using both **edit distance** (`EPP` → `EP`, `TCB` → `TBC`, `BULD` → `BLDG`) and **shot sequence context** (neighbouring shots immediately before and after on the same string).
+- **Non-destructive overrides:** Applying a fix in Field Review stores the corrected code alongside the point so **`Raw code` (`rawDescription`) from the data collector is never overwritten**. **Properties** shows both the original `Raw code` and the active `Corrected code`.
+- **Fix all in one step:** When the same mistyped base code appears on multiple shots (for example `EPP1` and `EPP2`), click **Fix all** to correct every matching shot in a single undoable step while preserving string numbers, control codes, and trailing notes.
+- **Remembered typo fixes:** Leave **Remember for future imports** checked to save the mapping (`EPP → EP`) to your drawing, project, and user default library. Future imports into fresh drawings apply remembered mappings automatically and surface an **Auto-mapped code** notice in Field Review so nothing happens silently. Click **Fixes** in the Field Review toolbar anytime to review or delete remembered mappings.
 
 ### Fixing and dismissing findings
 
 - Click any finding to **zoom and highlight** the point or segment in the viewport.
-- Edit **Raw code** or **Elevation** directly in the **Quick Fix** bar and click **Apply Fix** to update the point, rebuild linework/surfaces, and re-run checks in one undoable step.
+- Pick a one-click option under **Suggested resolutions** / **Suggested codes**, or edit the code override / elevation directly and click **Apply Fix** to rebuild linework, surfaces, and checks in one undoable step.
 - Click **Dismiss** on intentional field conditions (persisted with the drawing); click **Restore dismissed** to bring them back.
 - Adjust tolerances anytime under **Thresholds** inside the Field Review dock.
 

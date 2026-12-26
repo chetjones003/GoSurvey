@@ -811,6 +811,11 @@ std::size_t MergeFieldCodeLibraries(f2f::FieldCodeLibrary& dst, const f2f::Field
     if (!updated) dst.entries.push_back(incoming);
     ++touched;
   }
+  for (const f2f::FieldCodeAlias& alias : src.aliases) {
+    if (!alias.fromCode.empty() && !alias.toCode.empty()) {
+      dst.SetAlias(alias.fromCode, alias.toCode);
+    }
+  }
   return touched;
 }
 
