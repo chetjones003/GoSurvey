@@ -534,7 +534,7 @@ void RegisterMiscCommands(CommandRegistry& reg) {
                  "collinear overlapping lines, remove arcs over circles, deduplicate circles and arcs — operates on entire drawing.");
            }});
 
-  reg.Add({"traverse", "trav, traverseeditor", "Open the LSA Editor",
+  reg.Add({"lsaeditor", "lsa, traverse, trav, traverseeditor", "Open the LSA Editor",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartTraverseEditorCommand(st, log);

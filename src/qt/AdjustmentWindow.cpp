@@ -10,10 +10,19 @@
 #include <GoSurvey/Core/Units.hpp>
 #include <QAction>
 #include <QColor>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QGridLayout>
+#include <QMenu>
+#include <QMimeData>
+#include <QStackedWidget>
+#include <QToolButton>
+#include <QUrl>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QSyntaxHighlighter>
@@ -31,7 +40,6 @@
 #include <QToolBar>
 #include <QTimer>
 #include <QCloseEvent>
-#include <QMenuBar>
 #include <QStatusBar>
 #include <QFormLayout>
 #include <QDoubleSpinBox>
@@ -40,9 +48,9 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSpinBox>
-#include <QColor>
 #include <QLabel>
 #include <QListWidget>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QCheckBox>
 #include <QComboBox>
@@ -53,6 +61,7 @@
 #include <QTextCursor>
 #include <QRegularExpression>
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <limits>
 
@@ -64,34 +73,9 @@ constexpr double LsaWeights::* kWeightMembers[] = {
     &LsaWeights::sigmaVertPpm, &LsaWeights::sigmaLevelFt, &LsaWeights::centeringInstrumentFt,
     &LsaWeights::centeringTargetFt, &LsaWeights::centeringVerticalFt};
 
-/// Gives \p now, read from the text, the parts of \p was the text has no words for.
-void KeepWhatTheTextOmits(TraverseData& now, const TraverseData& was) {
-  now.importedFiles = was.importedFiles;
-  now.applyCurvRefCorr = was.applyCurvRefCorr;
-  now.refractionCoeff = was.refractionCoeff;
-  now.metersPerUnit = was.metersPerUnit;
-  now.importedFromMetric = was.importedFromMetric;
-  now.useFace1Face2 = was.useFace1Face2;
-  now.gpsVectors = was.gpsVectors;
-  now.gpsOriginLatDeg = was.gpsOriginLatDeg;
-  now.gpsOriginLonDeg = was.gpsOriginLonDeg;
-  now.hasGpsOrigin = was.hasGpsOrigin;
-  // A leg keeps its raw readings while the measurements worked out from them stand as they were.
-  for (TraverseLeg& leg : now.legs) {
-    const auto old = std::find_if(was.legs.begin(), was.legs.end(), [&leg](const TraverseLeg& other) {
-      return other.stationId == leg.stationId && other.hasHorizAngle == leg.hasHorizAngle && other.horizAngleDeg == leg.horizAngleDeg &&
-             other.hasHorizDist == leg.hasHorizDist && other.horizDist == leg.horizDist && other.hasSlopeDist == leg.hasSlopeDist &&
-             other.slopeDist == leg.slopeDist && other.hasVertAngle == leg.hasVertAngle && other.vertAngleDeg == leg.vertAngleDeg;
-    });
-    if (old == was.legs.end()) continue;
-    leg.rawSets = old->rawSets;
-    leg.hasBacksightCircle = old->hasBacksightCircle, leg.backsightCircleDeg = old->backsightCircleDeg;
-    leg.hasFace1 = old->hasFace1, leg.face1HorizDeg = old->face1HorizDeg, leg.face1VertDeg = old->face1VertDeg;
-    leg.hasFace2 = old->hasFace2, leg.face2HorizDeg = old->face2HorizDeg, leg.face2VertDeg = old->face2VertDeg;
-    leg.face1HorizBuf = old->face1HorizBuf, leg.face1VertBuf = old->face1VertBuf;
-    leg.face2HorizBuf = old->face2HorizBuf, leg.face2VertBuf = old->face2VertBuf;
-  }
-}
+constexpr int kObsRoleLeg = 0;
+constexpr int kObsRoleBacksight = 1;
+constexpr int kObsRoleSideShot = 2;
 
 class ConciseDoubleSpinBox : public QDoubleSpinBox {
  public:
@@ -111,292 +95,12 @@ class ConvergenceSpinBox final : public ConciseDoubleSpinBox {
   }
 };
 
-class AdjustmentReportHighlighter final : public QSyntaxHighlighter {
- public:
-  explicit AdjustmentReportHighlighter(QTextDocument* document) : QSyntaxHighlighter(document) {}
- protected:
-  void highlightBlock(const QString& text) override {
-    const QString line = text.trimmed();
-    if (line.isEmpty()) return;
-    const bool section = line.contains("Summary of Files Used") || line == "Project Option Settings" ||
-        line == "Instrument Standard Error Settings" || line == "Adjustment Results" ||
-        line == "Measurement Residuals" || line == "Adjusted Coordinates";
-    QTextCharFormat format;
-    if (section) {
-      const bool dark = !qApp->property("cadLightTheme").toBool();
-      format.setForeground(QColor(QtAccentFor(dark).link));
-      format.setFontWeight(QFont::DemiBold);
-      format.setFontPointSize(qApp->font().pointSizeF() + 1.0);
-      setFormat(0, static_cast<int>(text.size()), format);
-      return;
-    }
-    if (line.startsWith("===") || line.startsWith("---")) {
-      format.setForeground(qApp->palette().color(QPalette::Mid));
-      setFormat(0, static_cast<int>(text.size()), format);
-      return;
-    }
-    if (line.startsWith("Kind") && line.contains("StdResid")) {
-      format.setForeground(qApp->palette().color(QPalette::Text));
-      format.setFontWeight(QFont::DemiBold);
-      setFormat(0, static_cast<int>(text.size()), format);
-    }
-  }
-};
-
-// Index of the first `#SCALE` / `SCALE` directive line in the command text, or -1.
-int FindScaleLine(const QStringList& lines) {
-  for (int i = 0; i < lines.size(); ++i) {
-    QString text = lines[i].trimmed();
-    if (text.startsWith('#')) text = text.mid(1).trimmed();
-    if (text.section(QRegularExpression("\\s+"), 0, 0).compare("SCALE", Qt::CaseInsensitive) == 0) return i;
-  }
-  return -1;
-}
-// Where a missing `#SCALE` line goes: after the last header directive, else at the top.
-int ScaleInsertLine(const QStringList& lines) {
-  int after = -1;
-  for (int i = 0; i < lines.size(); ++i) {
-    QString text = lines[i].trimmed();
-    if (text.startsWith('#')) text = text.mid(1).trimmed();
-    const QString word = text.section(QRegularExpression("\\s+"), 0, 0).toUpper();
-    if (word == "STATION" || word == "BEARING" || word == "ENDPOINT" || word == "LOOP" || word == "ERRORS") after = i;
-  }
-  return after + 1;
-}
 constexpr double kTypicalRefractionLimit = 2.0;  // 0.7.4 warns outside -2..+2.
-
-int DirectiveEditDistance(const QString& left, const QString& right) {
-  const QString a = left.toUpper();
-  const QString b = right.toUpper();
-  std::vector<int> previous(b.size() + 1), current(b.size() + 1);
-  for (int j = 0; j <= b.size(); ++j) previous[j] = j;
-  for (int i = 1; i <= a.size(); ++i) {
-    current[0] = i;
-    for (int j = 1; j <= b.size(); ++j)
-      current[j] = std::min({current[j - 1] + 1, previous[j] + 1,
-                             previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)});
-    std::swap(previous, current);
-  }
-  return previous[b.size()];
-}
 
 // The traverse is in the drawing's unit; 0 when the drawing's unit has no fixed length here.
 double MetersPerTraverseUnit(const AppCommandState& state) {
   return GoSurvey::Core::MetersPerInsUnit(state.drawing.drawingInsUnits,
       state.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey);
-}
-
-QString AddDirectiveSuggestion(const QString& error) {
-  static const QStringList commands = {"IMPORT", "STATION", "BEARING", "ENDPOINT", "LOOP", "SCALE", "ERRORS",
-      "STN", "HANG", "HDIST", "SDIST", "VANG", "DESC", "HEIGHTS", "PRISM", "POLE", "TSERR", "CTRL",
-      "ANGLE", "DIST", "AZIMUTH", "EDIF", "LEVEL", "ZENITH", "DIR"};
-  static const QRegularExpression unknown(R"(unknown directive\s+[\"']([^\"']+)[\"'])",
-                                           QRegularExpression::CaseInsensitiveOption);
-  const auto match = unknown.match(error);
-  if (!match.hasMatch()) return error;
-  const QString typed = match.captured(1).toUpper();
-  QString best;
-  int bestDistance = std::numeric_limits<int>::max();
-  for (const auto& command : commands) {
-    const int distance = DirectiveEditDistance(typed, command);
-    if (distance < bestDistance) { bestDistance = distance; best = command; }
-  }
-  const int limit = typed.size() >= 6 ? 2 : 1;
-  return bestDistance <= limit ? error + "\nDid you mean " + best + "?" : error;
-}
-
-QString AdjustmentChromeStyle(bool dark) {
-  QString style = dark ? QString::fromLatin1(R"(
-    QMainWindow { background: @n3@; color: @n19@; }
-    QMenuBar { background: @n3@; color: @n18@; border-bottom: 1px solid @n5@; padding: 2px 6px; }
-    QMenuBar::item { background: transparent; padding: 3px 10px; border-radius: 4px; }
-    QMenuBar::item:selected, QMenuBar::item:pressed { background: @n4@; color: @n20@; }
-    QWidget#adjustmentOptions { background: @n3@; border-bottom: 1px solid @n5@; }
-    QLabel#adjustmentUnits { background: @n4@; color: @n18@; border: 1px solid @n6@; border-radius: 5px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
-    QLabel#adjustmentScaleReadout { color: @n15@; font-size: 11px; font-weight: 500; }
-    QSplitter::handle { background: transparent; width: 6px; }
-    QSplitter::handle:hover { background: rgba(224, 152, 62, 55); border-radius: 2px; }
-    QTabWidget#adjustmentContextTabs, QTabWidget#adjustmentWorkspace, QTabWidget#adjustmentResults { background: transparent; border: 0; }
-    QTabWidget#adjustmentContextTabs::pane, QTabWidget#adjustmentWorkspace::pane {
-      background: @n3@; border: 1px solid @n5@; border-radius: 6px; margin-top: 4px; padding: 4px;
-    }
-    QTabWidget#adjustmentResults::pane {
-      background: transparent; border: 0; margin-top: 6px; padding: 0;
-    }
-    QTabWidget#adjustmentContextTabs QTabBar, QTabWidget#adjustmentWorkspace QTabBar, QTabWidget#adjustmentResults QTabBar {
-      background: transparent;
-    }
-    QScrollArea#adjustmentSettingsPane { background: transparent; border: 0; }
-    QScrollArea#adjustmentSettingsPane > QWidget > QWidget { background: transparent; }
-    QLabel#adjustmentFiles, QLabel#adjustmentSummary { color: @n17@; font-size: 11px; background: transparent; }
-    QLabel#adjustmentReportHeading { color: @n19@; font-size: 11.5px; font-weight: 600; background: transparent; }
-    QLabel#adjustmentResidualNote {
-      background: @n3@; color: @n14@; border: 1px solid @n5@; border-left: 2.5px solid @strong@;
-      border-radius: 5px; padding: 5px 9px; font-size: 11px; margin-bottom: 4px;
-    }
-    QListWidget#issue913ImportedFiles {
-      background: @n2@; color: @n17@; border: 1px solid @n5@; border-radius: 5px; padding: 3px; outline: 0;
-    }
-    QListWidget#issue913ImportedFiles::item { padding: 4px 7px; border-radius: 4px; }
-    QListWidget#issue913ImportedFiles::item:selected { background: @selection@; color: #fff8f0; }
-    QPlainTextEdit#adjustmentOutput {
-      background: @n2@; color: @n18@; border: 1px solid @n5@; border-radius: 6px; padding: 0;
-      selection-background-color: @fill@; selection-color: @n20@;
-    }
-    QTableWidget#adjustmentCoordinates, QTableWidget#adjustmentResiduals {
-      background: @n2@; alternate-background-color: @n3@; color: @n18@;
-      border: 1px solid @n5@; border-radius: 6px; gridline-color: transparent; outline: 0;
-      selection-background-color: @selection@; selection-color: #fff8f0;
-    }
-    QTableWidget#adjustmentCoordinates::item, QTableWidget#adjustmentResiduals::item {
-      padding: 3px 8px; border-bottom: 1px solid @n4@;
-    }
-    QHeaderView::section {
-      background: @n4@; color: @n17@; padding: 5px 10px; border: 0;
-      border-right: 1px solid @n5@; border-bottom: 1px solid @n6@; font-size: 11px; font-weight: 600;
-    }
-    QCheckBox { color: @n18@; spacing: 6px; }
-    QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid @n8@; border-radius: 3px; background: @n2@; }
-    QCheckBox::indicator:checked { background: @fill@; border-color: @strong@; image: url(@checkmark@); }
-    QPushButton {
-      background: @n4@; color: @n18@; border: 1px solid @n6@; border-radius: 5px;
-      padding: 4px 11px; font-size: 11px; font-weight: 500;
-    }
-    QPushButton:hover { background: @n5@; border-color: @n7@; color: @n19@; }
-    QPushButton:disabled { color: @n11@; background: @n3@; border-color: @n5@; }
-    QPushButton#issue915ApplySettings {
-      background: @selection@; color: @onTint@; border: 1px solid @strong@; font-weight: 600; padding: 4px 12px;
-    }
-    QPushButton#issue915ApplySettings:hover { background: @selectionHover@; color: @n20@; }
-    QPushButton#issue915ApplySettings:disabled { background: @n4@; color: @n11@; border-color: @n5@; }
-    QStatusBar { background: @n3@; border-top: 1px solid @n5@; min-height: 24px; padding: 0 8px; }
-    QStatusBar::item { border: 0; }
-    QStatusBar QLabel { color: @n14@; font-size: 11px; }
-    QScrollBar:vertical { background: transparent; width: 7px; margin: 4px 2px 4px 0; }
-    QScrollBar::handle:vertical { background: @scroll@; min-height: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:vertical:hover { background: @scrollHover@; }
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; height: 0; }
-    QScrollBar:horizontal { background: transparent; height: 7px; margin: 0 4px 2px 4px; }
-    QScrollBar::handle:horizontal { background: @scroll@; min-width: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:horizontal:hover { background: @scrollHover@; }
-    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; width: 0; }
-  )") : QString::fromLatin1(R"(
-    QMainWindow { background: @n2@; color: @n19@; }
-    QMenuBar { background: @n3@; color: @n18@; border-bottom: 1px solid @n4@; padding: 2px 6px; }
-    QMenuBar::item { background: transparent; padding: 3px 10px; border-radius: 4px; }
-    QMenuBar::item:selected, QMenuBar::item:pressed { background: @n3@; color: @n20@; }
-    QWidget#adjustmentOptions { background: @n2@; border-bottom: 1px solid @n4@; }
-    QLabel#adjustmentUnits { background: @n2@; color: @n18@; border: 1px solid @n5@; border-radius: 5px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
-    QLabel#adjustmentScaleReadout { color: @n14@; font-size: 11px; font-weight: 500; }
-    QSplitter::handle { background: transparent; width: 6px; }
-    QSplitter::handle:hover { background: rgba(180, 102, 14, 48); border-radius: 2px; }
-    QTabWidget#adjustmentContextTabs, QTabWidget#adjustmentWorkspace, QTabWidget#adjustmentResults { background: transparent; border: 0; }
-    QTabWidget#adjustmentContextTabs::pane, QTabWidget#adjustmentWorkspace::pane {
-      background: @n1@; border: 1px solid @n4@; border-radius: 6px; margin-top: 4px; padding: 4px;
-    }
-    QTabWidget#adjustmentResults::pane {
-      background: transparent; border: 0; margin-top: 6px; padding: 0;
-    }
-    QTabWidget#adjustmentContextTabs QTabBar, QTabWidget#adjustmentWorkspace QTabBar, QTabWidget#adjustmentResults QTabBar {
-      background: transparent;
-    }
-    QScrollArea#adjustmentSettingsPane { background: transparent; border: 0; }
-    QScrollArea#adjustmentSettingsPane > QWidget > QWidget { background: transparent; }
-    QLabel#adjustmentFiles, QLabel#adjustmentSummary { color: @n16@; font-size: 11px; background: transparent; }
-    QLabel#adjustmentReportHeading { color: @n19@; font-size: 11.5px; font-weight: 600; background: transparent; }
-    QLabel#adjustmentResidualNote {
-      background: @n2@; color: @n14@; border: 1px solid @n4@; border-left: 2.5px solid @strong@;
-      border-radius: 5px; padding: 5px 9px; font-size: 11px; margin-bottom: 4px;
-    }
-    QListWidget#issue913ImportedFiles {
-      background: @n1@; color: @n18@; border: 1px solid @n4@; border-radius: 5px; padding: 3px; outline: 0;
-    }
-    QListWidget#issue913ImportedFiles::item { padding: 4px 7px; border-radius: 4px; }
-    QListWidget#issue913ImportedFiles::item:selected { background: @selection@; color: @n19@; }
-    QPlainTextEdit#adjustmentOutput {
-      background: @n1@; color: @n19@; border: 1px solid @n4@; border-radius: 6px; padding: 0;
-      selection-background-color: @fill@; selection-color: @n1@;
-    }
-    QTableWidget#adjustmentCoordinates, QTableWidget#adjustmentResiduals {
-      background: @n1@; alternate-background-color: @n2@; color: @n19@;
-      border: 1px solid @n4@; border-radius: 6px; gridline-color: transparent; outline: 0;
-      selection-background-color: @selection@; selection-color: @n19@;
-    }
-    QTableWidget#adjustmentCoordinates::item, QTableWidget#adjustmentResiduals::item {
-      padding: 3px 8px; border-bottom: 1px solid @n2@;
-    }
-    QHeaderView::section {
-      background: @n2@; color: @n16@; padding: 5px 10px; border: 0;
-      border-right: 1px solid @n3@; border-bottom: 1px solid @n4@; font-size: 11px; font-weight: 600;
-    }
-    QCheckBox { color: @n18@; spacing: 6px; }
-    QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid @n8@; border-radius: 3px; background: @n1@; }
-    QCheckBox::indicator:checked { background: @fill@; border-color: @strong@; image: url(@checkmark@); }
-    QPushButton {
-      background: @n1@; color: @n18@; border: 1px solid @n5@; border-radius: 5px;
-      padding: 4px 11px; font-size: 11px; font-weight: 500;
-    }
-    QPushButton:hover { background: @n2@; border-color: @n8@; color: @n20@; }
-    QPushButton:disabled { color: @n8@; background: @n2@; border-color: @n3@; }
-    QPushButton#issue915ApplySettings {
-      background: @selection@; color: @onTint@; border: 1px solid @strong@; font-weight: 600; padding: 4px 12px;
-    }
-    QPushButton#issue915ApplySettings:hover { background: @selectionHover@; color: #5d3002; }
-    QPushButton#issue915ApplySettings:disabled { background: @n2@; color: @n8@; border-color: @n3@; }
-    QStatusBar { background: @n2@; border-top: 1px solid @n4@; min-height: 24px; padding: 0 8px; }
-    QStatusBar::item { border: 0; }
-    QStatusBar QLabel { color: @n15@; font-size: 11px; }
-    QScrollBar:vertical { background: transparent; width: 7px; margin: 4px 2px 4px 0; }
-    QScrollBar::handle:vertical { background: @scroll@; min-height: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:vertical:hover { background: @scrollHover@; }
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; height: 0; }
-    QScrollBar:horizontal { background: transparent; height: 7px; margin: 0 4px 2px 4px; }
-    QScrollBar::handle:horizontal { background: @scroll@; min-width: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:horizontal:hover { background: @scrollHover@; }
-    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; width: 0; }
-  )");
-  style.replace("@checkmark@", QCoreApplication::applicationDirPath() + "/resources/icons/checkmark_white.svg");
-  return QtApplyTheme(style + QtInputSubcontrolStyle(dark), dark);
-}
-
-QString AdjustmentToolbarStyle(bool dark) {
-  return QtApplyTheme(dark ? QString::fromLatin1(R"(
-    QToolBar#adjustmentToolbar {
-      background: @n3@; border: 0; border-bottom: 1px solid @n5@; padding: 5px 8px; spacing: 4px;
-    }
-    QToolBar#adjustmentToolbar::separator { width: 1px; background: @n5@; margin: 3px 6px; }
-    QToolButton {
-      background: transparent; color: @n18@; border: 1px solid transparent; border-radius: 5px;
-      padding: 4px 10px; font-size: 11.5px; font-weight: 500;
-    }
-    QToolButton:hover:!disabled { background: @n5@; border-color: @n6@; color: @n20@; }
-    QToolButton:pressed { background: @selection@; border-color: @strong@; color: #fff7ec; }
-    QToolButton:disabled { background: transparent; color: @n11@; border-color: transparent; }
-    QToolButton#adjustmentRunButton {
-      background: @selection@; color: @onTint@; border: 1px solid @strong@; font-weight: 600; padding: 4px 12px;
-    }
-    QToolButton#adjustmentRunButton:hover:!disabled { background: @selectionHover@; color: @n20@; }
-    QToolButton#adjustmentRunButton:pressed { background: @fill@; color: @n20@; }
-    QToolButton#adjustmentRunButton:disabled { background: @n4@; color: @n11@; border-color: @n5@; }
-  )") : QString::fromLatin1(R"(
-    QToolBar#adjustmentToolbar {
-      background: @n1@; border: 0; border-bottom: 1px solid @n4@; padding: 5px 8px; spacing: 4px;
-    }
-    QToolBar#adjustmentToolbar::separator { width: 1px; background: @n3@; margin: 3px 6px; }
-    QToolButton {
-      background: transparent; color: @n18@; border: 1px solid transparent; border-radius: 5px;
-      padding: 4px 10px; font-size: 11.5px; font-weight: 500;
-    }
-    QToolButton:hover:!disabled { background: @n2@; border-color: @n5@; color: @n20@; }
-    QToolButton:pressed { background: @selection@; border-color: @strong@; color: @n19@; }
-    QToolButton:disabled { background: transparent; color: @n8@; border-color: transparent; }
-    QToolButton#adjustmentRunButton {
-      background: @selection@; color: @onTint@; border: 1px solid @strong@; font-weight: 600; padding: 4px 12px;
-    }
-    QToolButton#adjustmentRunButton:hover:!disabled { background: @selectionHover@; color: #5d3002; }
-    QToolButton#adjustmentRunButton:pressed { background: @fill@; color: @n1@; }
-    QToolButton#adjustmentRunButton:disabled { background: @n2@; color: @n8@; border-color: @n3@; }
-  )"), dark);
 }
 
 void SetAdjustmentMessage(QPlainTextEdit* output, const QString& message) {
@@ -410,55 +114,10 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
       m_Data(state.traverseData), m_Weights(state.traverseLsaWeights) {
   m_State.measureAnnotationText = MeasureQtText;
   setAttribute(Qt::WA_DeleteOnClose);
-  setWindowTitle("GoSurvey | Least-squares adjustment[*]");
-  resize(1040, 640);
-  auto* toolbar = addToolBar("Adjustment");
-  toolbar->setObjectName("adjustmentToolbar");
-  toolbar->setMovable(false);
-  toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  toolbar->setIconSize(QSize(16, 16));
-  const bool darkToolbar = !qApp->property("cadLightTheme").toBool();
-  toolbar->setStyleSheet(AdjustmentToolbarStyle(darkToolbar));
-  auto* importAction = toolbar->addAction(CadCommandIcon("file-open.svg"), "Import observations...", this, [this] { Import(); });
-  importAction->setObjectName("adjustmentImportAction");
-  importAction->setProperty("cadIcon", "file-open.svg");
-  importAction->setToolTip("Import observation files");
-  auto* saveAction = toolbar->addAction(CadCommandIcon("file-save.svg"), "Save", this, [this] { Save(); });
-  saveAction->setObjectName("adjustmentSaveAction");
-  saveAction->setProperty("cadIcon", "file-save.svg");
-  saveAction->setToolTip("Save the traverse command file");
-  auto* editSettingsAction = toolbar->addAction("Edit settings", this, [this] { ShowSettings(); });
-  editSettingsAction->setObjectName("adjustmentEditSettingsAction");
-  editSettingsAction->setToolTip("Edit adjustment and instrument settings");
-  toolbar->addSeparator();
-  m_RunAction = toolbar->addAction(CadCommandIcon("adjust.svg"), "Run adjustment", this, [this] { Calculate(); });
-  m_RunAction->setObjectName("adjustmentRunAction");
-  m_RunAction->setProperty("cadIcon", "adjust.svg");
-  m_RunAction->setShortcut(QKeySequence(Qt::Key_F5));
-  m_RunAction->setToolTip("Run the least-squares adjustment (F5)");
-  if (auto* runBtn = toolbar->widgetForAction(m_RunAction)) {
-    runBtn->setObjectName("adjustmentRunButton");
-    runBtn->setCursor(Qt::PointingHandCursor);
-  }
-  m_StopAction = toolbar->addAction("Stop", this, [this] {
-    if (m_CancelRequested) m_CancelRequested->store(true, std::memory_order_release);
-    m_StopAction->setEnabled(false);
-    SetAdjustmentMessage(m_Output, "Stopping adjustment...");
-    statusBar()->showMessage("Stopping adjustment...");
-  });
-  m_StopAction->setObjectName("stopAdjustmentAction");
-  m_StopAction->setToolTip("Stop the running adjustment");
-  m_AcceptAction = toolbar->addAction("Accept result", this, [this] {
-    QString error; if (!AcceptResult(error)) QMessageBox::warning(this, "Accept result", error);
-  });
-  m_AcceptAction->setToolTip("Accept the solved adjustment results");
-  m_CommitAction = toolbar->addAction("Commit to drawing", this, [this] { CommitToDrawing(); });
-  m_CommitAction->setToolTip("Place the accepted adjusted stations in the drawing");
-  auto* file = menuBar()->addMenu("&File");
-  file->addAction("Open / Import...", QKeySequence::Open, this, [this] { Import(); });
-  file->addAction("Save", QKeySequence::Save, this, [this] { Save(); });
-  file->addAction("Save As...", QKeySequence::SaveAs, this, [this] { Save(true); });
-  file->addAction("Export report...", this, [this] { ExportReport(); });
+  setWindowTitle("GoSurvey | LSA Editor[*]");
+  resize(1500, 880);
+  setAcceptDrops(true);
+  BuildToolbar();
   auto* splitter = new QSplitter(this);
   // Keep the Session/Settings context beside a full-width Commands/Results workspace.
   auto* contextTabs = new QTabWidget(splitter);
@@ -467,61 +126,147 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   contextTabs->tabBar()->setDrawBase(false);
   contextTabs->tabBar()->setCursor(Qt::PointingHandCursor);
   m_ContextTabs = contextTabs;
-  contextTabs->setMinimumWidth(350);
-  auto* left = new QWidget(contextTabs);
-  left->setObjectName("adjustmentLeftPanel");
-  auto* leftLayout = new QVBoxLayout(left);
-  leftLayout->setContentsMargins(6, 6, 6, 6);
-  leftLayout->setSpacing(8);
-  auto* files = new QGroupBox("Files", left);
-  auto* filesLayout = new QVBoxLayout(files);
-  m_Files = new QLabel(files);
-  m_Files->setObjectName("adjustmentFiles");
-  m_Files->setWordWrap(true);
-  m_Files->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  filesLayout->addWidget(m_Files);
-  auto* importFilesButton = new QPushButton("Import raw files…", files);
-  importFilesButton->setObjectName("issue913ImportRawFiles");
-  connect(importFilesButton, &QPushButton::clicked, this, [this] {
-    if (IsBusy()) return;
-    const QStringList paths = QFileDialog::getOpenFileNames(this, "Import raw traverse files", {},
-        "Raw traverse files (*.fbk *.dat *.rw5 *.jxl *.xml);;All files (*)");
-    if (paths.isEmpty()) return;
-    QStringList failures;
-    const int imported = ImportFiles(paths, failures);
-    if (imported == 0 && !failures.isEmpty())
-      QMessageBox::warning(this, "Import raw files", failures.join("\n"));
-    else if (!failures.isEmpty())
-      statusBar()->showMessage(QString("Imported %1 file(s); %2 failed. See Files for details.").arg(imported).arg(failures.size()));
-  });
-  filesLayout->addWidget(importFilesButton);
-  m_ImportedFiles = new QListWidget(files);
-  m_ImportedFiles->setObjectName("issue913ImportedFiles");
-  m_ImportedFiles->setWordWrap(true);
-  m_ImportedFiles->setMaximumHeight(m_ImportedFiles->fontMetrics().height() * 5 + 16);
-  filesLayout->addWidget(m_ImportedFiles, 1);
-  RefreshImportedFiles();
-  auto* summary = new QGroupBox("Summary", left);
-  auto* summaryLayout = new QVBoxLayout(summary);
-  m_Summary = new QLabel(summary);
-  m_Summary->setObjectName("adjustmentSummary");
-  m_Summary->setWordWrap(true);
-  m_Summary->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-  summaryLayout->addWidget(m_Summary);
-  leftLayout->addWidget(files);
-  leftLayout->addWidget(summary, 1);
+  contextTabs->setMinimumWidth(220);
+  auto* left = BuildSessionPanel(contextTabs);
   auto* workspaceTabs = new QTabWidget(splitter);
   workspaceTabs->setObjectName("adjustmentWorkspace");
   workspaceTabs->setDocumentMode(true);
   workspaceTabs->tabBar()->setDrawBase(false);
   workspaceTabs->tabBar()->setCursor(Qt::PointingHandCursor);
   m_WorkspaceTabs = workspaceTabs;
-  m_Editor = new AdjustmentCodeEdit(workspaceTabs);
+  m_CommandsPage = new AdjustmentCommandsPage(m_PreviewData, workspaceTabs);
+  m_Editor = m_CommandsPage->Editor();
   m_Editor->setObjectName("adjustmentCommands");
   m_Editor->setPlainText(QString::fromUtf8(SerializeTraverseCommandText(state.traverseData, state.traverseLsaWeights).c_str()));
   m_SourceText = m_SavedText = m_Editor->toPlainText();
-  workspaceTabs->addTab(m_Editor, "Commands");
+  m_Editor->setAcceptDrops(false);  // a dropped file is opened, not typed in as its address
+  m_RawObsPage = BuildObservationsPage(workspaceTabs);
+  workspaceTabs->addTab(m_RawObsPage, "Observations");
+  m_StationsPage = new QWidget(workspaceTabs);
+  m_StationsPage->setObjectName("adjustmentStationsPage");
+  auto* stLayout = new QVBoxLayout(m_StationsPage);
+  stLayout->setContentsMargins(4, 2, 4, 4);
+  stLayout->setSpacing(6);
+  auto* stBar = new QHBoxLayout();
+  stBar->setSpacing(10);
+  stBar->setContentsMargins(2, 2, 2, 2);
+  m_LoopCheck = new QCheckBox("Closed loop", m_StationsPage);
+  m_LoopCheck->setObjectName("adjustmentLoopCheck");
+  m_LoopCheck->setToolTip("Mark traverse as closing back onto the starting station");
+  stBar->addWidget(m_LoopCheck);
+  m_EndControlCheck = new QCheckBox("Tie end point", m_StationsPage);
+  m_EndControlCheck->setObjectName("adjustmentEndControlCheck");
+  m_EndControlCheck->setToolTip("Hold known coordinates on the final station (ENDPOINT) — edit its E, N, Z directly in the table below");
+  stBar->addWidget(m_EndControlCheck);
+  stBar->addWidget(new QLabel("Ref bearing:", m_StationsPage));
+  m_StartBearingEdit = new QLineEdit(m_StationsPage);
+  m_StartBearingEdit->setObjectName("adjustmentStartBearingEdit");
+  m_StartBearingEdit->setPlaceholderText("DMS or decimal \u00B0 (blank = none)");
+  m_StartBearingEdit->setMaximumWidth(180);
+  stBar->addWidget(m_StartBearingEdit);
+  stBar->addStretch(1);
+  auto* stHint = new QLabel("Edit start / end / control coordinates inline.", m_StationsPage);
+  stHint->setStyleSheet("font-size: 11px; color: palette(mid);");
+  stBar->addWidget(stHint);
+  stLayout->addLayout(stBar);
+  m_StationsTable = new QTableWidget(m_StationsPage);
+  m_StationsTable->setObjectName("adjustmentStationsTable");
+  m_StationsTable->setColumnCount(8);
+  m_StationsTable->setAlternatingRowColors(true);
+  m_StationsTable->setShowGrid(false);
+  m_StationsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+  m_StationsTable->setSelectionMode(QAbstractItemView::SingleSelection);
+  m_StationsTable->verticalHeader()->setVisible(false);
+  m_StationsTable->verticalHeader()->setDefaultSectionSize(26);
+  m_StationsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+  m_StationsTable->horizontalHeader()->setStretchLastSection(true);
+  stLayout->addWidget(m_StationsTable, 1);
+  connect(m_LoopCheck, &QCheckBox::toggled, this, [this](bool on) {
+    if (m_SyncingStations || IsBusy()) return;
+    QString err;
+    if (!ParseEditor(err)) return;
+    m_Data.isClosedLoop = on;
+    if (on) m_Data.hasEndCoordinates = false;
+    CommitEdit(on ? QString("Closed the loop") : QString("Opened the loop"));
+  });
+  connect(m_EndControlCheck, &QCheckBox::toggled, this, [this](bool on) {
+    if (m_SyncingStations || IsBusy()) return;
+    QString err;
+    if (!ParseEditor(err)) return;
+    m_Data.hasEndCoordinates = on;
+    if (on) {
+      m_Data.isClosedLoop = false;
+      if (!m_PreviewData.legs.empty() && m_PreviewData.legs.back().computed &&
+          m_Data.endEasting == 0.0 && m_Data.endNorthing == 0.0 && m_Data.endElevation == 0.0) {
+        m_Data.endEasting = m_PreviewData.legs.back().computedEasting;
+        m_Data.endNorthing = m_PreviewData.legs.back().computedNorthing;
+        m_Data.endElevation = m_PreviewData.legs.back().computedElevation;
+      }
+    }
+    CommitEdit(on ? QString("Held the end point") : QString("Freed the end point"));
+  });
+  connect(m_StartBearingEdit, &QLineEdit::editingFinished, this, [this] {
+    if (m_SyncingStations || IsBusy()) return;
+    QString err;
+    if (!ParseEditor(err)) return;
+    const QString txt = m_StartBearingEdit->text().trimmed();
+    if (txt.isEmpty()) {
+      if (!m_Data.hasStartBearing) return;
+      m_Data.hasStartBearing = false;
+      m_Data.startBearingDeg = 0.0;
+      m_Data.startBearingBuf.clear();
+    } else {
+      double deg = 0.0;
+      if (!TraverseParseAngle(txt.toUtf8().toStdString(), &deg) || !std::isfinite(deg)) {
+        statusBar()->showMessage("Invalid reference bearing angle.");
+        RefreshStationsTable();
+        return;
+      }
+      deg = TraverseNormBearing(deg);
+      if (m_Data.hasStartBearing && std::abs(m_Data.startBearingDeg - deg) < 1e-9) return;
+      m_Data.hasStartBearing = true;
+      m_Data.startBearingDeg = deg;
+      m_Data.startBearingBuf = TraverseFormatBearing(deg);
+    }
+    CommitEdit("Changed the reference bearing");
+  });
+  connect(m_StationsTable, &QTableWidget::cellChanged, this, [this](int row, int col) { OnStationCellEdited(row, col); });
+  connect(m_StationsTable, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
+    if (m_SyncingStations || !m_ResultPlan || row < 0) return;
+    if (auto* item = m_StationsTable->item(row, 0))
+      m_ResultPlan->SetHighlightedStation(item->data(Qt::UserRole).toInt());
+  });
+  workspaceTabs->addTab(m_StationsPage, "Stations");
+  workspaceTabs->addTab(m_CommandsPage, "Commands");
+  m_RawSourcePage = new QWidget(workspaceTabs);
+  m_RawSourcePage->setObjectName("adjustmentRawSourcePage");
+  auto* srcLayout = new QVBoxLayout(m_RawSourcePage);
+  srcLayout->setContentsMargins(4, 2, 4, 4);
+  srcLayout->setSpacing(6);
+  auto* srcBar = new QHBoxLayout();
+  srcBar->setSpacing(6);
+  srcBar->setContentsMargins(2, 2, 2, 2);
+  srcBar->addWidget(new QLabel("Imported raw file:", m_RawSourcePage));
+  m_RawSourceSelector = new QComboBox(m_RawSourcePage);
+  m_RawSourceSelector->setObjectName("adjustmentRawSourceSelector");
+  srcBar->addWidget(m_RawSourceSelector, 1);
+  srcLayout->addLayout(srcBar);
+  m_RawSourceView = new AdjustmentCodeEdit(m_RawSourcePage);
+  m_RawSourceView->setObjectName("adjustmentRawSourceView");
+  m_RawSourceView->setReadOnly(true);
+  m_RawSourceView->setLineWrapMode(QPlainTextEdit::NoWrap);
+  srcLayout->addWidget(m_RawSourceView, 1);
+  connect(m_RawSourceSelector, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int idx) {
+    if (!m_RawSourceView) return;
+    if (idx < 0 || static_cast<std::size_t>(idx) >= m_Data.rawSourceFiles.size()) {
+      m_RawSourceView->setPlainText("// Import a raw file (.fbk, .rw5, .jxl, .dat) to inspect its verbatim contents here.");
+      return;
+    }
+    m_RawSourceView->setPlainText(QString::fromUtf8(m_Data.rawSourceFiles[static_cast<std::size_t>(idx)].content.c_str()));
+  });
+  workspaceTabs->addTab(m_RawSourcePage, "Raw source");
   auto* results = new QTabWidget(workspaceTabs);
+  m_ResultsTabs = results;
   results->setObjectName("adjustmentResults");
   results->setDocumentMode(true);
   results->tabBar()->setDrawBase(false);
@@ -561,22 +306,18 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
     m_Output->setFont(reportFont);
   }
   m_Output->document()->setDocumentMargin(10);
-  m_ReportHighlighter = new AdjustmentReportHighlighter(m_Output->document());
-  m_Output->setMinimumWidth(560);
+  m_ReportHighlighter = CreateAdjustmentReportHighlighter(m_Output->document());
+  m_Output->setMinimumWidth(420);
   SetAdjustmentMessage(m_Output, "Import observations or enter GoSurvey traverse commands, then run adjustment.");
-  m_ResultPlan = new AdjustmentPlanView(results);
-  m_ResultPlan->setObjectName("adjustmentResultPlan");
-  m_ResultPlan->SetUnitLabel(QString::fromUtf8(CadDrawingInsUnitsAbbrev(state.drawing.drawingInsUnits)));
   reportLayout->addWidget(m_Output, 1);
   results->addTab(reportPage, "Report");
-  results->addTab(m_ResultPlan, "Plan plot");
   connect(exportTxt, &QPushButton::clicked, this, [this] { ExportReportAs("txt"); });
   connect(exportRtf, &QPushButton::clicked, this, [this] { ExportReportAs("rtf"); });
   connect(exportPdf, &QPushButton::clicked, this, [this] { ExportReportAs("pdf"); });
   m_Coordinates = new QTableWidget(results);
   m_Coordinates->setObjectName("adjustmentCoordinates");
-  m_Coordinates->setColumnCount(4);
-  m_Coordinates->setHorizontalHeaderLabels({"Station", "Easting", "Northing", "Elevation"});
+  m_Coordinates->setColumnCount(7);
+  m_Coordinates->setHorizontalHeaderLabels({"Station", "Easting", "Northing", "Elevation", "\u0394E", "\u0394N", "1\u03C3 Ellipse"});
   m_Residuals = new QTableWidget(results);
   m_Residuals->setObjectName("adjustmentResiduals");
   m_Residuals->setColumnCount(6);
@@ -596,12 +337,28 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   auto* residualsLayout = new QVBoxLayout(residualsPage);
   residualsLayout->setContentsMargins(4, 2, 4, 4);
   residualsLayout->setSpacing(6);
+  auto* residualsBar = new QHBoxLayout();
+  residualsBar->setContentsMargins(2, 0, 2, 0);
+  residualsBar->setSpacing(10);
   m_ResidualNote = new QLabel(residualsPage);
   m_ResidualNote->setObjectName("adjustmentResidualNote");
   m_ResidualNote->setWordWrap(true);
-  residualsLayout->addWidget(m_ResidualNote);
+  residualsBar->addWidget(m_ResidualNote, 1);
+  m_SortResidualsCheck = new QCheckBox("Largest residuals first", residualsPage);
+  m_SortResidualsCheck->setObjectName("adjustmentSortResiduals");
+  m_SortResidualsCheck->setChecked(true);
+  m_SortResidualsCheck->setToolTip("Sort by largest |Std. residual| so potential blunders surface at the top");
+  m_FlaggedOnlyCheck = new QCheckBox("Flagged (> 3\u03C3) only", residualsPage);
+  m_FlaggedOnlyCheck->setObjectName("adjustmentFlaggedOnly");
+  residualsBar->addWidget(m_SortResidualsCheck);
+  residualsBar->addWidget(m_FlaggedOnlyCheck);
+  residualsLayout->addLayout(residualsBar);
   residualsLayout->addWidget(m_Residuals, 1);
+  connect(m_SortResidualsCheck, &QCheckBox::toggled, this, [this] { RefreshResidualsTable(); });
+  connect(m_FlaggedOnlyCheck, &QCheckBox::toggled, this, [this] { RefreshResidualsTable(); });
+  connect(m_Residuals, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { JumpFromResidualRow(row); });
   results->addTab(residualsPage, "Residuals");
+  m_PlanDock = BuildPlanPanel(splitter);
   contextTabs->addTab(left, "Session");
   auto* settingsScroll = new QScrollArea(contextTabs);
   settingsScroll->setObjectName("adjustmentSettingsPane");
@@ -618,6 +375,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   m_SettingsStatus->setMinimumWidth(0);
   m_SettingsStatus->setMaximumWidth(260);
   m_SettingsStatus->hide();
+  settingsLayout->addWidget(BuildReductionOptions(settingsPage));
   auto* projectOptions = new QGroupBox("Project options", settingsPage);
   auto* projectForm = new QFormLayout(projectOptions);
   constexpr int settingsLabelWidth = 190;
@@ -720,19 +478,29 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   m_Editor->setMinimumWidth(280);
   m_Editor->setLineWrapMode(QPlainTextEdit::NoWrap);
   m_Editor->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-  splitter->setSizes({320, 960});
-  splitter->setStretchFactor(1, 1);
-  connect(contextTabs, &QTabWidget::currentChanged, this, [splitter](int index) {
+  splitter->setSizes({240, 850, 400});
+  splitter->setStretchFactor(0, 0);
+  splitter->setStretchFactor(1, 4);
+  splitter->setStretchFactor(2, 2);
+  connect(contextTabs, &QTabWidget::currentChanged, this, [this, splitter](int index) {
     if (splitter->width() <= 0) return;
-    const int contextWidth = index == 1 ? 430 : 320;
-    splitter->setSizes({contextWidth, splitter->width() - contextWidth});
+    const int contextWidth = index == 1 ? 400 : 240;
+    const int planWidth = (m_PlanDock && m_PlanDock->isVisible()) ? std::max(240, splitter->sizes().value(2, 330)) : 0;
+    splitter->setSizes({contextWidth, std::max(360, splitter->width() - contextWidth - planWidth), planWidth});
   });
   auto* central = new QWidget(this);
   auto* centralLayout = new QVBoxLayout(central);
   centralLayout->setContentsMargins(0, 0, 0, 0);
   centralLayout->setSpacing(0);
-  BuildOptionsBar(central);
-  centralLayout->addWidget(m_OptionsBar);
+  m_Dashboard = new LsaDashboard(central);
+  m_Dashboard->setObjectName("adjustmentDashboard");
+  m_Dashboard->legClicked = [this](int leg) { ShowSetup(leg == m_SelectedSetup ? -1 : leg); };
+  m_Dashboard->runClicked = [this] { Calculate(); };
+  m_Dashboard->fitClicked = [this] {
+    m_WorkspaceTabs->setCurrentWidget(m_ResultsTabs);
+    m_ResultsTabs->setCurrentIndex(m_ResultsTabs->count() - 1);
+  };
+  centralLayout->addWidget(m_Dashboard);
   auto* workspaceFrame = new QWidget(central);
   auto* workspaceFrameLayout = new QVBoxLayout(workspaceFrame);
   workspaceFrameLayout->setContentsMargins(8, 6, 8, 6);
@@ -740,6 +508,8 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   workspaceFrameLayout->addWidget(splitter, 1);
   centralLayout->addWidget(workspaceFrame, 1);
   setCentralWidget(central);
+  m_Toast = new LsaToast(central);
+  m_Toast->undo = [this] { StepEdits(true); };
   setStyleSheet(AdjustmentChromeStyle(!qApp->property("cadLightTheme").toBool()));
   m_TextStatus = new QLabel(this);
   m_TextStatus->setObjectName("adjustmentTextStatus");
@@ -748,9 +518,19 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   m_ValidateTimer->setSingleShot(true);
   m_ValidateTimer->setInterval(300);
   connect(m_ValidateTimer, &QTimer::timeout, this, [this] { ValidateNow(); });
+  m_AutoAdjustTimer = new QTimer(this);
+  m_AutoAdjustTimer->setSingleShot(true);
+  m_AutoAdjustTimer->setInterval(250);
+  connect(m_AutoAdjustTimer, &QTimer::timeout, this, [this] {
+    if (IsBusy() || m_TextStatusIsError) return;
+    m_AutoTriggeredRun = true;
+    Calculate();
+  });
   const auto palette = AdjustmentPalette(!qApp->property("cadLightTheme").toBool());
   m_Editor->SetPalette(palette);
+  if (m_RawSourceView) m_RawSourceView->SetPalette(palette);
   m_ResultPlan->SetPalette(palette);
+  RefreshRawSourceView();
   m_Poll = new QTimer(this);
   // Results are derived and tied to a particular drawing/session. Reopening the
   // editor requires a fresh solve before accepting or committing them.
@@ -768,6 +548,380 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   SyncOptionsFromText();
   SetBusy(false);
   ValidateNow();
+  ResetEdits();
+}
+
+void AdjustmentWindow::BuildToolbar() {
+  auto* toolbar = addToolBar("Adjustment");
+  toolbar->setObjectName("adjustmentToolbar");
+  toolbar->setMovable(false);
+  toolbar->setContextMenuPolicy(Qt::PreventContextMenu);
+  toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  toolbar->setIconSize(QSize(16, 16));
+  toolbar->setStyleSheet(AdjustmentToolbarStyle(!qApp->property("cadLightTheme").toBool()));
+  const auto add = [&](const char* icon, const QString& text, const QString& tip, const char* name, std::function<void()> run) {
+    auto* action = toolbar->addAction(CadCommandIcon(icon), text, this, std::move(run));
+    action->setObjectName(name);
+    action->setProperty("cadIcon", icon);
+    action->setToolTip(tip);
+    return action;
+  };
+  auto* menu = new QMenu(this);
+  menu->addAction("Open or import…", QKeySequence::Open, this, [this] { Import(); });
+  menu->addAction("Save", QKeySequence::Save, this, [this] { Save(); });
+  menu->addAction("Save as…", QKeySequence::SaveAs, this, [this] { Save(true); });
+  menu->addSeparator();
+  menu->addAction("Export report…", this, [this] { ExportReport(); });
+  addActions(menu->actions());  // so their shortcuts work with the menu closed
+  auto* file = new QToolButton(toolbar);
+  file->setObjectName("adjustmentFileButton");
+  file->setText("File");
+  file->setMenu(menu);
+  file->setPopupMode(QToolButton::InstantPopup);
+  toolbar->addWidget(file);
+  add("file-import.svg", "Import", "Add raw files, or open a saved traverse. You can also drop files on this window.", "adjustmentImportAction", [this] { Import(); });
+  add("file-save.svg", "Save", "Save the traverse (Ctrl+S)", "adjustmentSaveAction", [this] { Save(); });
+  toolbar->addSeparator();
+  m_UndoAction = add("undo.svg", "Undo", {}, "adjustmentUndoAction", [this] { StepEdits(true); });
+  m_UndoAction->setShortcut(QKeySequence::Undo);
+  m_RedoAction = add("redo.svg", "Redo", {}, "adjustmentRedoAction", [this] { StepEdits(false); });
+  m_RedoAction->setShortcut(QKeySequence::Redo);
+  for (auto* action : {m_UndoAction, m_RedoAction})
+    static_cast<QToolButton*>(toolbar->widgetForAction(action))->setToolButtonStyle(Qt::ToolButtonIconOnly);
+  toolbar->addSeparator();
+  m_RunAction = add("adjust.svg", "Run adjustment", "Run the least-squares adjustment (F5)", "adjustmentRunAction", [this] { Calculate(); });
+  m_RunAction->setShortcut(QKeySequence(Qt::Key_F5));
+  auto* run = toolbar->widgetForAction(m_RunAction);
+  run->setObjectName("adjustmentRunButton");
+  run->setCursor(Qt::PointingHandCursor);
+  m_StopAction = toolbar->addAction("Stop", this, [this] {
+    if (m_CancelRequested) m_CancelRequested->store(true, std::memory_order_release);
+    m_StopAction->setEnabled(false);
+    SetAdjustmentMessage(m_Output, "Stopping adjustment...");
+    statusBar()->showMessage("Stopping adjustment...");
+  });
+  m_StopAction->setObjectName("stopAdjustmentAction");
+  m_StopAction->setToolTip("Stop the running adjustment");
+  m_DimMode = new LsaChipBar({"2D", "3D"}, toolbar);
+  m_DimMode->setObjectName("adjustmentDimMode");
+  m_DimMode->setCurrentIndex(m_Weights.adjustmentIs3D ? 1 : 0);
+  m_DimMode->Chip(0)->setToolTip("Adjust easting and northing only. Heights cannot upset it, which helps to find a bad HI or rod height.");
+  m_DimMode->Chip(1)->setToolTip("Adjust easting, northing and elevation with zeniths, HI and rod heights.");
+  m_DimMode->changed = [this](int index) {
+    const bool is3D = index == 1;
+    if (m_Weights.adjustmentIs3D == is3D) return;
+    QString error;
+    if (IsBusy() || !ParseEditor(error)) { SyncDimensionChips(); return; }
+    const LsaWeights was = m_Weights;
+    m_Weights.adjustmentIs3D = is3D;
+    m_State.traverseLsaWeights = m_Weights;
+    RefreshUneditedSettings(was);
+    CommitEdit(is3D ? "Adjusting in 3D" : "Adjusting in 2D");
+  };
+  auto* spacedDims = new QWidget(toolbar);
+  auto* dims = new QHBoxLayout(spacedDims);
+  dims->setContentsMargins(8, 0, 8, 0);
+  dims->setSpacing(12);
+  dims->addWidget(m_DimMode);
+  m_AutoAdjustCheck = new QCheckBox("Auto-adjust", spacedDims);
+  m_AutoAdjustCheck->setObjectName("adjustmentAutoAdjust");
+  m_AutoAdjustCheck->setChecked(true);
+  m_AutoAdjustCheck->setToolTip("After the first run, adjust again on every edit and stay on this tab");
+  dims->addWidget(m_AutoAdjustCheck);
+  toolbar->addWidget(spacedDims);
+  toolbar->addSeparator();
+  m_AcceptAction = toolbar->addAction("Accept", this, [this] {
+    QString error; if (!AcceptResult(error)) QMessageBox::warning(this, "Accept result", error);
+  });
+  m_AcceptAction->setToolTip("Keep the adjusted coordinates as this traverse's result");
+  m_CommitAction = toolbar->addAction("Commit to drawing", this, [this] { CommitToDrawing(); });
+  m_CommitAction->setToolTip("Place the stations in the drawing");
+  auto* stretch = new QWidget(toolbar);
+  stretch->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  toolbar->addWidget(stretch);
+  m_PlanToggleAction = toolbar->addAction("Plan");
+  m_PlanToggleAction->setObjectName("adjustmentPlanToggleAction");
+  m_PlanToggleAction->setCheckable(true);
+  m_PlanToggleAction->setChecked(true);
+  m_PlanToggleAction->setToolTip("Show or hide the plan");
+  connect(m_PlanToggleAction, &QAction::toggled, this, [this](bool visible) { if (m_PlanDock) m_PlanDock->setVisible(visible); });
+  add("settings.svg", "Settings", "Weights, reductions and limits of the adjustment", "adjustmentEditSettingsAction", [this] { ShowSettings(); });
+}
+
+QWidget* AdjustmentWindow::BuildSessionPanel(QWidget* parent) {
+  auto* panel = new QWidget(parent);
+  panel->setObjectName("adjustmentLeftPanel");
+  auto* layout = new QVBoxLayout(panel);
+  layout->setContentsMargins(4, 4, 4, 4);
+  layout->setSpacing(4);
+  const auto title = [&](const QString& text, QWidget* owner, QVBoxLayout* into) {
+    auto* label = new QLabel(text, owner);
+    label->setObjectName("adjustmentPanelTitle");
+    label->setContentsMargins(4, 4, 0, 0);
+    into->addWidget(label);
+    return label;
+  };
+  const auto list = [&](const char* name, QStyledItemDelegate* painter) {
+    auto* view = new QListWidget(panel);
+    view->setObjectName(name);
+    view->setItemDelegate(painter);
+    view->setMouseTracking(true);
+    view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    return view;
+  };
+  title("Setups", panel, layout);
+  m_SetupList = list("adjustmentSetupList", new LsaSetupDelegate(panel));
+  connect(m_SetupList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) { ShowSetup(item->data(Qt::UserRole).toInt()); });
+  layout->addWidget(m_SetupList, 3);
+  m_ReviewTitle = title("Review", panel, layout);
+  m_ReviewTitle->setToolTip("What in the observations is worth a second look, worst first. Click one to go to its shots.");
+  m_FindingList = list("adjustmentFindings", new LsaFindingDelegate(panel));
+  // Refilled by the click it handles, so the item is read first and acted on once the list is done with it.
+  connect(m_FindingList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+    const int finding = item->data(Qt::UserRole).toInt();
+    QTimer::singleShot(0, this, [this, finding] { OnFindingClicked(finding); });
+  });
+  layout->addWidget(m_FindingList, 3);
+  auto* files = new QWidget(panel);
+  auto* filesLayout = new QVBoxLayout(files);
+  filesLayout->setContentsMargins(0, 0, 0, 0);
+  filesLayout->setSpacing(2);
+  title("Files", files, filesLayout);
+  m_ImportedFiles = new QListWidget(files);
+  m_ImportedFiles->setObjectName("issue913ImportedFiles");
+  m_ImportedFiles->setMaximumHeight(m_ImportedFiles->fontMetrics().height() * 3 + 14);
+  filesLayout->addWidget(m_ImportedFiles);
+  layout->addWidget(files);
+  RefreshImportedFiles();
+  title("Summary", panel, layout);
+  m_Summary = new QLabel(panel);
+  m_Summary->setObjectName("adjustmentSummary");
+  m_Summary->setContentsMargins(4, 0, 4, 4);
+  m_Summary->setWordWrap(true);
+  m_Summary->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+  layout->addWidget(m_Summary);
+  return panel;
+}
+
+QWidget* AdjustmentWindow::BuildObservationsPage(QWidget* parent) {
+  auto* page = new QWidget(parent);
+  page->setObjectName("adjustmentRawObservationsPage");
+  auto* pageLayout = new QVBoxLayout(page);
+  pageLayout->setContentsMargins(4, 2, 4, 4);
+  m_ObservationPages = new QStackedWidget(page);
+  pageLayout->addWidget(m_ObservationPages);
+
+  auto* empty = new QWidget(m_ObservationPages);
+  empty->setObjectName("adjustmentEmpty");
+  empty->setAttribute(Qt::WA_StyledBackground, true);
+  auto* emptyLayout = new QVBoxLayout(empty);
+  emptyLayout->addStretch(2);
+  const auto line = [&](const QString& text, const char* name) {
+    auto* label = new QLabel(text, empty);
+    label->setObjectName(name);
+    label->setAlignment(Qt::AlignCenter);
+    emptyLayout->addWidget(label);
+  };
+  line("Drop raw files here", "adjustmentEmptyTitle");
+  line("Trimble JobXML (.jxl, .xml)  ·  Carlson .rw5  ·  Autodesk .fbk  ·  STAR*NET .dat", "adjustmentEmptyNote");
+  emptyLayout->addSpacing(8);
+  auto* choose = new QPushButton("Choose files…", empty);
+  connect(choose, &QPushButton::clicked, this, [this] { Import(); });
+  emptyLayout->addWidget(choose, 0, Qt::AlignCenter);
+  emptyLayout->addSpacing(8);
+  line("Or type traverse commands in the Commands tab.", "adjustmentEmptyNote");
+  emptyLayout->addStretch(3);
+  m_ObservationPages->addWidget(empty);
+
+  auto* shots = new QWidget(m_ObservationPages);
+  auto* layout = new QVBoxLayout(shots);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(6);
+  m_ObservationPages->addWidget(shots);
+  auto* bar = new QHBoxLayout();
+  bar->setSpacing(6);
+  bar->setContentsMargins(2, 2, 2, 0);
+  m_ShotBar = new QStackedWidget(shots);
+  m_ShotBar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  bar->addWidget(m_ShotBar, 1);
+  const auto button = [&](const QString& text, const char* name, const QString& tip, QWidget* owner, std::function<void()> run) {
+    auto* made = new QPushButton(text, owner);
+    made->setObjectName(name);
+    made->setToolTip(tip);
+    connect(made, &QPushButton::clicked, this, std::move(run));
+    return made;
+  };
+  auto* filterScroll = new QScrollArea(m_ShotBar);
+  filterScroll->setFrameShape(QFrame::NoFrame);
+  filterScroll->setWidgetResizable(true);
+  filterScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  filterScroll->setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }");
+  auto* filterRow = new QWidget(filterScroll);
+  auto* filterLayout = new QHBoxLayout(filterRow);
+  filterLayout->setContentsMargins(0, 0, 0, 0);
+  m_RawObsFilter = new LsaChipBar({"All", "Legs", "Backsights", "Ties", "Side / check", "Omitted", "Z ignored", "Suspect"}, filterRow);
+  m_RawObsFilter->setObjectName("adjustmentRawFilter");
+  m_RawObsFilter->Chip(7)->setToolTip("Shots the review points at");
+  m_RawObsFilter->changed = [this](int) { RefreshRawObservations(); };
+  filterLayout->addWidget(m_RawObsFilter);
+  filterLayout->addStretch(1);
+  filterScroll->setWidget(filterRow);
+  filterScroll->setFixedHeight(m_RawObsFilter->sizeHint().height() + 8);
+  m_ShotBar->addWidget(filterScroll);
+  auto* actionRow = new QWidget(m_ShotBar);
+  auto* actionLayout = new QHBoxLayout(actionRow);
+  actionLayout->setContentsMargins(0, 0, 0, 0);
+  actionLayout->setSpacing(5);
+  m_SelectedCount = new QLabel(actionRow);
+  m_SelectedCount->setObjectName("adjustmentSelectedCount");
+  actionLayout->addWidget(m_SelectedCount);
+  actionLayout->addSpacing(4);
+  m_OmitSelectedBtn = button("Omit", "adjustmentOmitSelected", "Leave these shots out without deleting them", actionRow, [this] { BatchSetObservationFlag(false, false); });
+  m_IncludeSelectedBtn = button("Include", "adjustmentIncludeSelected", "Put these shots back in use", actionRow, [this] { BatchSetObservationFlag(false, true); });
+  m_EditShotsButton = new QPushButton("Edit shots", actionRow);
+  auto* editMenu = new QMenu(m_EditShotsButton);
+  m_EditShotsButton->setMenu(editMenu);
+  editMenu->addAction("Ignore Z", this, [this] { BatchSetObservationFlag(true, false); });
+  editMenu->addAction("Use Z", this, [this] { BatchSetObservationFlag(true, true); });
+  editMenu->addSeparator();
+  editMenu->addAction("Instrument height (HI)…", this, [this] { BatchPromptObservationValue(0); });
+  editMenu->addAction("Rod height (HT)…", this, [this] { BatchPromptObservationValue(1); });
+  editMenu->addAction("Prism constant (PC)…", this, [this] { BatchPromptObservationValue(2); });
+  editMenu->addSeparator();
+  m_ViewRawSourceAction = editMenu->addAction("Jump to raw source", this, [this] {
+    if (const auto* key = m_RawObservations->item(m_RawObservations->currentRow(), 0))
+      JumpToRawSourceLine(std::max(1, key->data(Qt::UserRole + 4).toInt()));
+  });
+  m_RemoveRawObsAction = editMenu->addAction("Remove selected shots", this, [this] { RemoveSelectedRawObservation(); });
+  m_RemoveRawObsAction->setObjectName("adjustmentRemoveRawObs");
+  for (QPushButton* each : {m_OmitSelectedBtn, m_IncludeSelectedBtn, m_EditShotsButton})
+    actionLayout->addWidget(each);
+  actionLayout->addWidget(button("Clear", "adjustmentClearSelection", "Select nothing", actionRow, [this] { m_RawObservations->clearSelection(); }));
+  actionLayout->addStretch(1);
+  m_ShotBar->addWidget(actionRow);
+  m_EnableAllObsButton = button("Restore all", "adjustmentEnableAllObs", "Put every omitted shot and ignored zenith back in use", shots, [this] { EnableAllObservations(); });
+  bar->addWidget(m_EnableAllObsButton);
+  m_AngleFormat = new QComboBox(shots);
+  m_AngleFormat->setObjectName("adjustmentAngleFormat");
+  m_AngleFormat->addItems({"DMS", "Decimal °"});
+  m_AngleFormat->setToolTip("How angles are shown. You can type either.");
+  bar->addWidget(m_AngleFormat);
+  m_AddRawObsButton = button("+ Add shot", "adjustmentAddRawObs", "Add the missing face of the selected set, or a new set", shots, [this] { AddRawObservation(); });
+  bar->addWidget(m_AddRawObsButton);
+  layout->addLayout(bar);
+  auto* readingGuide = new QLabel("Dots show how far each reading is from its round mean. Repeated heights and prism values are dimmed.", shots);
+  readingGuide->setObjectName("adjustmentGuide");
+  readingGuide->setWordWrap(true);
+  layout->addWidget(readingGuide);
+
+  auto* tables = new QSplitter(Qt::Vertical, shots);
+  m_RawObservations = new QTableWidget(tables);
+  m_RawObservations->setObjectName("adjustmentRawObservations");
+  m_RawObservations->setColumnCount(14);
+  m_RawObservations->setItemDelegate(new LsaShotDelegate(m_RawObservations));
+  m_RawObservations->setShowGrid(false);
+  m_RawObservations->setSelectionBehavior(QAbstractItemView::SelectRows);
+  m_RawObservations->setSelectionMode(QAbstractItemView::ExtendedSelection);
+  m_RawObservations->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+  m_RawObservations->verticalHeader()->setVisible(false);
+  m_RawObservations->verticalHeader()->setDefaultSectionSize(29);
+  m_RawObservations->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+  for (int column : {0, 1}) m_RawObservations->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Fixed);
+  m_RawObservations->setColumnWidth(0, 34);
+  m_RawObservations->setColumnWidth(1, 48);
+  m_RawObservations->horizontalHeader()->setStretchLastSection(true);
+  m_LegReductionTable = new QTableWidget(tables);
+  m_LegReductionTable->setObjectName("adjustmentLegReductions");
+  m_LegReductionTable->setColumnCount(8);
+  m_LegReductionTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  m_LegReductionTable->setAlternatingRowColors(true);
+  m_LegReductionTable->setShowGrid(false);
+  m_LegReductionTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+  m_LegReductionTable->setSelectionMode(QAbstractItemView::SingleSelection);
+  m_LegReductionTable->verticalHeader()->setVisible(false);
+  m_LegReductionTable->verticalHeader()->setDefaultSectionSize(24);
+  m_LegReductionTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+  m_LegReductionTable->horizontalHeader()->setStretchLastSection(true);
+  tables->setSizes({460, 140});
+  tables->setStretchFactor(0, 5);
+  tables->setStretchFactor(1, 1);
+  layout->addWidget(tables, 1);
+
+  connect(m_AngleFormat, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
+    RefreshOptionsBar();
+    RefreshRawObservations();
+  });
+  connect(m_RawObservations, &QTableWidget::cellClicked, this, [this](int row, int) { OnShotClicked(row); });
+  connect(m_RawObservations, &QTableWidget::itemSelectionChanged, this, [this] { if (!m_SyncingRawTable) UpdateShotActions(); });
+  connect(m_RawObservations, &QTableWidget::cellDoubleClicked, this, [this](int row, int col) {
+    const auto* key = m_RawObservations->item(row, 0);
+    if (const int source = key && col == 13 ? key->data(Qt::UserRole + 4).toInt() : 0; source > 0) JumpToRawSourceLine(source);
+  });
+  connect(m_RawObservations, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
+    if (m_SyncingRawTable || row < 0) return;
+    if (const auto* key = m_RawObservations->item(row, 0); key && ShotAt(row).role >= 0)
+      m_ResultPlan->SetHighlightedLeg(key->data(Qt::UserRole + 5).toInt(), key->data(Qt::UserRole + 7).toInt());
+  });
+  connect(m_LegReductionTable, &QTableWidget::cellClicked, this, [this](int row, int) { ShowSetup(row); });
+  connect(m_RawObservations, &QTableWidget::cellChanged, this, [this](int row, int col) { OnRawObservationEdited(row, col); });
+  return page;
+}
+
+QWidget* AdjustmentWindow::BuildPlanPanel(QWidget* parent) {
+  auto* panel = new QWidget(parent);
+  panel->setObjectName("adjustmentPlanDock");
+  panel->setAttribute(Qt::WA_StyledBackground, true);
+  panel->setMinimumWidth(260);
+  auto* layout = new QVBoxLayout(panel);
+  layout->setContentsMargins(6, 5, 6, 6);
+  layout->setSpacing(5);
+  m_ResultPlan = new AdjustmentPlanView(panel);
+  m_ResultPlan->setObjectName("adjustmentResultPlan");
+  m_ResultPlan->SetUnitLabel(QString::fromUtf8(CadDrawingInsUnitsAbbrev(m_State.drawing.drawingInsUnits)));
+  m_ResultPlan->sightClicked = [this](int from, int to) { ShowSight(from, to); };
+  m_ResultPlan->stationClicked = [this](int station) { ShowStation(station); };
+  m_ResultPlan->sightNote = [this](int from, int to) { return SightNote(from, to); };
+  auto* layers = new QHBoxLayout();
+  layers->setSpacing(4);
+  const auto toggle = [&](const QString& text, const QString& tip, void (AdjustmentPlanView::*show)(bool)) {
+    auto* chip = new QPushButton(text, panel);
+    chip->setCheckable(true);
+    chip->setChecked(true);
+    chip->setProperty("chip", true);
+    chip->setToolTip(tip);
+    connect(chip, &QPushButton::toggled, this, [this, show](bool on) { (m_ResultPlan->*show)(on); });
+    layers->addWidget(chip);
+  };
+  toggle("Side shots", "Show the dashed side shots, check shots and tie sightings", &AdjustmentPlanView::SetShowSideShots);
+  toggle("Ellipses", "Error ellipses, after an adjustment", &AdjustmentPlanView::SetShowEllipses);
+  toggle("Shifts", "How far the adjustment moved each station, drawn larger than life", &AdjustmentPlanView::SetShowShifts);
+  toggle("Labels", "Station and leg labels", &AdjustmentPlanView::SetShowLabels);
+  layers->addStretch(1);
+  auto* bar = new QHBoxLayout();
+  bar->setSpacing(4);
+  auto* title = new QLabel("Plan", panel);
+  title->setObjectName("adjustmentPlanTitle");
+  bar->addWidget(title);
+  bar->addStretch(1);
+  auto* replay = new QPushButton("Replay", panel);
+  replay->setObjectName("adjustmentReplay");
+  replay->setToolTip("Replay station movement from the raw traverse to the adjusted result");
+  connect(replay, &QPushButton::clicked, this, [this] { m_ResultPlan->PlaySettle(1600); });
+  bar->addWidget(replay);
+  auto* fit = new QPushButton("Fit view", panel);
+  fit->setToolTip("Show the whole traverse (or double-click the plan)");
+  connect(fit, &QPushButton::clicked, this, [this] { m_ResultPlan->ZoomExtents(); });
+  bar->addWidget(fit);
+  layout->addLayout(bar);
+  layout->addLayout(layers);
+  auto* key = new QLabel("Solid: traverse legs   ·   Dashed: side / check shots\n"
+                         "Red: review finding   ·   Orange: highlighted sight", panel);
+  key->setObjectName("adjustmentGuide");
+  key->setWordWrap(true);
+  layout->addWidget(key);
+  layout->addWidget(m_ResultPlan, 1);
+  return panel;
 }
 
 // REQ-431 clause 3: read the text without touching the working traverse, the results or any file.
@@ -778,17 +932,21 @@ void AdjustmentWindow::ValidateNow() {
   std::string reason;
   if (ParseTraverseCommandText(m_Editor->toPlainText().toUtf8().toStdString(), data, weights, reason)) {
     // With the same options as the adjustment, so the summary's misclosure is the report's.
-    KeepWhatTheTextOmits(data, m_Data);
+    KeepTraverseMetadataFromPrevious(data, m_Data);
     if (const double metersPerUnit = MetersPerTraverseUnit(m_State); metersPerUnit > 0.0) data.metersPerUnit = metersPerUnit;
     if (data.applyScaleFactor) (void)ResolveTraverseScaleFactor(m_State, data.scaleFactorKind, &data.scaleFactor);
     ComputeTraverse(data);
     m_PreviewData = std::move(data);
-    m_Editor->SetError(0, {});
+    m_CommandsPage->SetValidation(0, {});
     m_TextStatus->setText("Traverse commands are valid.");
     m_TextStatus->setStyleSheet({});
     m_TextStatusIsError = false;
+    RefreshReview();
+    RefreshRawObservations();
+    RefreshStationsTable();
+    RefreshSetups();
   } else {
-    const QString message = AddDirectiveSuggestion(QString::fromUtf8(reason.c_str()));
+    const QString message = AddAdjustmentDirectiveSuggestion(QString::fromUtf8(reason.c_str()));
     int line = 0;
     QString detail = message;
     if (message.startsWith("line ")) {
@@ -796,7 +954,7 @@ void AdjustmentWindow::ValidateNow() {
       line = message.mid(5, colon - 5).toInt();
       if (colon > 0) detail = message.mid(colon + 1).trimmed();
     }
-    m_Editor->SetError(line, detail);
+    m_CommandsPage->SetValidation(line, detail);
     m_TextStatus->setText("Parse error \u2014 " + message);
     m_TextStatus->setStyleSheet("color:" + m_Editor->Palette().error.name());
     m_TextStatusIsError = true;
@@ -808,24 +966,29 @@ void AdjustmentWindow::RefreshPreview() {
   const bool current = m_State.traverseLsaComputed && m_State.traverseLsaResult.ok;
   m_ResultPlan->SetTraverse(m_PreviewData, current ? &m_State.traverseLsaResult : nullptr);
   RefreshFilesAndSummary();
+  RefreshDashboard();
 }
 
 void AdjustmentWindow::RefreshFilesAndSummary() {
-  auto path = [](const std::string& value) { return value.empty() ? QString("(unsaved)") : QString::fromUtf8(value.c_str()); };
-  m_Files->setText(".gstrav: " + path(m_State.traverseFilePath) + "\n.gsdat: " + path(m_State.traverseGsdatFilePath));
+  setWindowTitle(m_Path.isEmpty() ? QString("GoSurvey | LSA Editor[*]") : QString("GoSurvey | LSA Editor - %1[*]").arg(QFileInfo(m_Path).fileName()));
   const auto& data = m_PreviewData;
   std::set<int> ids;  // a loop's last foresight is the start monument, so it counts once
   if (!data.legs.empty() || data.networkStations.empty()) ids.insert(data.startStationId);
   for (const auto& leg : data.legs) ids.insert(leg.stationId);
   for (const auto& station : data.networkStations) ids.insert(station.id);
   const int stations = static_cast<int>(ids.size());
-  QStringList lines{QString("Stations: %1").arg(stations)};
+  const TraverseBracedInfo braced = AnalyzeBracedTraverse(data);
+  QStringList lines{braced.braceStationCount > 0
+      ? QString("%1 traverse stations \u00B7 %2 tie points").arg(stations).arg(braced.braceStationCount)
+      : QString("Stations: %1").arg(stations)};
   if (data.closureValid) {
     lines << QString("Misclosure: %1").arg(QString::fromStdString(FormatLinear(data.closureLinear, 4)));
     lines << (data.closureLinear > 1e-6 ? QString("Precision: 1:%1").arg(QString::fromStdString(FormatLinear(data.closurePrecision, 0)))
                                         : QString("Precision: perfect"));
+  } else if (braced.canAdjustAsNetwork) {
+    lines << QString("Braced traverse (%1 backsight readings along prior legs)").arg(braced.reciprocalBacksightCount);
   } else {
-    lines << "No closure (open traverse or not computed).";
+    lines << "Open traverse (no closure or brace ties).";
   }
   const auto& result = m_State.traverseLsaResult;
   if (m_State.traverseLsaComputed && result.ok) {
@@ -850,61 +1013,56 @@ QString AdjustmentWindow::UnitSuffix() const {
   return unit.isEmpty() ? QString("drawing units") : unit;
 }
 
-// Units label, curvature + refraction, and the ground-to-grid scale factor (REQ-401). The scale
-// option IS the command text's `#SCALE` line, so the bar and the text are kept in step both ways;
-// curvature/refraction is a bar setting that survives re-reading the text.
-void AdjustmentWindow::BuildOptionsBar(QWidget* parent) {
-  m_OptionsBar = new QWidget(parent);
-  m_OptionsBar->setObjectName("adjustmentOptions");
-  m_OptionsBar->setAttribute(Qt::WA_StyledBackground, true);
-  m_OptionsBar->setStyleSheet("QComboBox, QAbstractSpinBox { padding-top:1px; padding-bottom:1px; min-height:18px; }");
-  auto* row = new QHBoxLayout(m_OptionsBar);
-  row->setContentsMargins(10, 6, 10, 6);
-  m_UnitsLabel = new QLabel(m_OptionsBar);
+/// Curvature + refraction, and the ground-to-grid scale factor (REQ-401). The scale option IS the command text's
+/// `#SCALE` line, so the boxes and the text are kept in step both ways; curvature and refraction survive re-reading the text.
+QWidget* AdjustmentWindow::BuildReductionOptions(QWidget* parent) {
+  auto* box = new QGroupBox("Reductions", parent);
+  auto* form = new QGridLayout(box);
+  form->setContentsMargins(6, 7, 6, 7);
+  form->setVerticalSpacing(4);
+  form->setColumnStretch(0, 1);
+  m_UnitsLabel = new QLabel(box);
   m_UnitsLabel->setObjectName("adjustmentUnits");
-  m_UnitsLabel->setToolTip("Distances entered and shown in this editor use the active drawing's linear unit,\n"
-                           "set in Drawing Settings or the UNITS command.");
-  row->addWidget(m_UnitsLabel);
-  row->addSpacing(16);
-  m_CurvRefr = new QCheckBox("Curvature + refraction", m_OptionsBar);
+  m_UnitsLabel->setToolTip("Lengths here use the drawing's unit, set in Drawing Settings or with UNITS.");
+  form->addWidget(m_UnitsLabel, 0, 0, 1, 2);
+  m_CurvRefr = new QCheckBox("Curvature + refraction", box);
   m_CurvRefr->setObjectName("adjustmentCurvRefr");
   m_CurvRefr->setChecked(m_Data.applyCurvRefCorr);
   m_CurvRefr->setToolTip("Apply the combined earth curvature + atmospheric refraction correction\n"
                          "C = (1 - k) * D^2 / (2R) to each leg's elevation difference.\n"
                          "Off = plain trigonometry.");
-  row->addWidget(m_CurvRefr);
-  row->addWidget(new QLabel("k", m_OptionsBar));
-  m_RefractionK = new ConciseDoubleSpinBox(m_OptionsBar);
+  form->addWidget(m_CurvRefr, 1, 0);
+  m_RefractionK = new ConciseDoubleSpinBox(box);
   m_RefractionK->setObjectName("adjustmentRefractionK");
   m_RefractionK->setDecimals(12);
   m_RefractionK->setRange(-1000.0, 1000.0);
   m_RefractionK->setSingleStep(0.01);
+  m_RefractionK->setPrefix("k ");
   FillBox(*m_RefractionK, m_Data.refractionCoeff);
   m_RefractionK->setToolTip("Refraction coefficient k (typical range -2 to +2).\n0.14 = average atmospheric conditions (default).");
-  row->addWidget(m_RefractionK);
-  m_RefractionWarning = new QLabel("k outside the typical -2..+2 range", m_OptionsBar);
+  form->addWidget(m_RefractionK, 1, 1);
+  m_RefractionWarning = new QLabel("k outside the typical -2..+2 range", box);
   m_RefractionWarning->setObjectName("adjustmentRefractionWarning");
   m_RefractionWarning->setStyleSheet("color:" + QString(QtAccentFor(!qApp->property("cadLightTheme").toBool()).warn) + ";");
-  row->addWidget(m_RefractionWarning);
-  row->addSpacing(16);
-  m_ScaleCheck = new QCheckBox("Scale factor", m_OptionsBar);
+  form->addWidget(m_RefractionWarning, 2, 0, 1, 2);
+  m_ScaleCheck = new QCheckBox("Scale factor", box);
   m_ScaleCheck->setObjectName("adjustmentScaleFactor");
   m_ScaleCheck->setToolTip("Reduce each leg's horizontal distance from ground to grid using the active\n"
                            "drawing's coordinate system (Drawing Settings > Transformation tab).\n"
                            "Off by default; existing traverses are unaffected unless turned on.");
-  row->addWidget(m_ScaleCheck);
-  m_ScaleKind = new QComboBox(m_OptionsBar);
+  form->addWidget(m_ScaleCheck, 3, 0);
+  m_ScaleKind = new QComboBox(box);
   m_ScaleKind->setObjectName("adjustmentScaleKind");
   m_ScaleKind->addItems({"Combined", "Grid only"});
   m_ScaleKind->setToolTip("Combined: grid scale factor x elevation/sea-level factor, as resolved by the\n"
                           "Transformation tab's reference point.\n"
                           "Grid only: the map-projection grid scale factor alone, ignoring elevation/sea-level\n"
                           "reduction even if the Transformation tab has it enabled.");
-  row->addWidget(m_ScaleKind);
-  m_ScaleReadout = new QLabel(m_OptionsBar);
+  form->addWidget(m_ScaleKind, 3, 1);
+  m_ScaleReadout = new QLabel(box);
   m_ScaleReadout->setObjectName("adjustmentScaleReadout");
-  row->addWidget(m_ScaleReadout);
-  row->addStretch(1);
+  m_ScaleReadout->setWordWrap(true);
+  form->addWidget(m_ScaleReadout, 4, 0, 1, 2);
   auto curvChanged = [this] {
     if (m_SyncingOptions) return;
     ApplyOptionsToData();
@@ -916,12 +1074,13 @@ void AdjustmentWindow::BuildOptionsBar(QWidget* parent) {
   connect(m_RefractionK, &QDoubleSpinBox::valueChanged, this, curvChanged);
   connect(m_ScaleCheck, &QCheckBox::toggled, this, [this] { if (!m_SyncingOptions) WriteScaleDirective(); });
   connect(m_ScaleKind, &QComboBox::currentIndexChanged, this, [this] { if (!m_SyncingOptions) WriteScaleDirective(); });
+  return box;
 }
 
 // The `#SCALE` line is the source of truth for the scale option; mirror it into the bar.
 void AdjustmentWindow::SyncOptionsFromText() {
   const QStringList lines = m_Editor->toPlainText().split('\n');
-  const int at = FindScaleLine(lines);
+  const int at = FindTraverseScaleLine(lines);
   bool on = false, grid = false;
   if (at >= 0) {
     QString text = lines[at].trimmed();
@@ -942,7 +1101,7 @@ void AdjustmentWindow::WriteScaleDirective() {
   const QString directive = QString("#SCALE %1 %2").arg(m_ScaleCheck->isChecked() ? "ON" : "OFF",
                                                        m_ScaleKind->currentIndex() == 1 ? "GRID" : "COMBINED");
   const QStringList lines = m_Editor->toPlainText().split('\n');
-  const int at = FindScaleLine(lines);
+  const int at = FindTraverseScaleLine(lines);
   QTextDocument* document = m_Editor->document();
   QTextCursor cursor(document);
   cursor.beginEditBlock();
@@ -951,7 +1110,7 @@ void AdjustmentWindow::WriteScaleDirective() {
     cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
     cursor.insertText(directive);
   } else {
-    const int insert = ScaleInsertLine(lines);
+    const int insert = TraverseScaleInsertLine(lines);
     if (insert < document->blockCount()) {
       cursor.setPosition(document->findBlockByNumber(insert).position());
       cursor.insertText(directive + "\n");
@@ -977,7 +1136,48 @@ void AdjustmentWindow::RefreshOptionsBar() {
     if (kDrawingUnitCodes[i] == m_State.drawing.drawingInsUnits) unitIndex = i;
   m_UnitsLabel->setText(QString("Units: ") + kDrawingUnitNames[unitIndex]);
   const QString unit = UnitSuffix();
-  m_Coordinates->setHorizontalHeaderLabels({"Station", "Easting (" + unit + ")", "Northing (" + unit + ")", "Elevation (" + unit + ")"});
+  m_CommandsPage->SetUnitLabel(unit);
+  const bool useDms = !m_AngleFormat || m_AngleFormat->currentIndex() == 0;
+  const QString angUnit = useDms ? QString("DMS") : QString("\u00B0");
+  m_Coordinates->setHorizontalHeaderLabels({
+      "Station", "Easting (" + unit + ")", "Northing (" + unit + ")", "Elevation (" + unit + ")",
+      "\u0394E (" + unit + ")", "\u0394N (" + unit + ")", "1\u03C3 Ellipse (" + unit + ")"});
+  if (m_StationsTable) {
+    m_StationsTable->setHorizontalHeaderLabels({
+        "Station", "Role", "Easting (" + unit + ")", "Northing (" + unit + ")", "Elevation (" + unit + ")",
+        "Constraints", "Adjusted (" + unit + ")", "Shift (" + unit + ")"});
+  }
+  if (m_RawObservations) {
+    m_RawObservations->setHorizontalHeaderLabels({
+        "Use", "Use Z", "Type", "From \u2192 To", "Set", "Face", "Hz (" + angUnit + ")",
+        "Slope (" + unit + ")", "Zenith (" + angUnit + ")", "Inst. ht", "Rod ht", "Prism",
+        "BS circle", "Fit / source"});
+    const QStringList tips = {
+        "Include the shot in the calculation. An omitted shot stays in the table.",
+        "Use the vertical reading in a 3D adjustment. Clearing this keeps the direction and distance in use.",
+        "BS is backsight, Leg is foresight, Chk is check shot, Tie is a point shared by setups, and Side is a side shot.",
+        "Occupied station → sighted point.",
+        "Set number for repeated observations to this point.",
+        "F1 and F2 are telescope face 1 and face 2.",
+        "Horizontal circle reading recorded by the instrument.",
+        "Slope distance before the prism correction.",
+        "Vertical circle reading. A level sight reads 90° on face 1.",
+        "Instrument height (HI) above the occupied mark in " + unit + ".",
+        "Rod or target height (HT) above the sighted mark in " + unit + ".",
+        "Prism constant (PC) in " + unit + ". This correction is added to the slope distance.",
+        "Backsight circle used to turn the raw horizontal reading into an angle.",
+        "Largest standardized residual for the whole sight after adjustment. Before adjustment, this shows the raw file line. Double-click to open that line."
+    };
+    for (int i = 0; i < tips.size(); ++i)
+      m_RawObservations->horizontalHeaderItem(i)->setToolTip(tips[i]);
+  }
+  if (m_LegReductionTable) {
+    m_LegReductionTable->setHorizontalHeaderLabels({
+        "Leg", "Leg shots", "Backsights", "Turned angle (" + angUnit + ")",
+        "Distance (" + unit + ")", "Zenith (" + angUnit + ")", "HI / HT / PC", "Leg spreads"});
+    m_LegReductionTable->horizontalHeaderItem(7)->setToolTip(
+        "Spread among repeated foresight readings for this leg. The dashboard also checks the backsight at each setup.");
+  }
   m_ResidualNote->setText("Angle residuals are in arc-seconds; distance, vertical and GPS residuals are in " + unit +
                           ". A flag appears when the standardized residual exceeds 3.");
   m_RefractionK->setEnabled(m_CurvRefr->isChecked());
@@ -1025,6 +1225,7 @@ void AdjustmentWindow::changeEvent(QEvent* event) {
     if (styleSheet() != chromeStyle) setStyleSheet(chromeStyle);
     const auto palette = AdjustmentPalette(dark);
     if (m_Editor) m_Editor->SetPalette(palette);
+    if (m_RawSourceView) m_RawSourceView->SetPalette(palette);
     if (m_ReportHighlighter) m_ReportHighlighter->rehighlight();
     if (m_ResultPlan) m_ResultPlan->SetPalette(palette);
     if (m_TextStatus && m_TextStatusIsError)
@@ -1043,6 +1244,9 @@ void AdjustmentWindow::changeEvent(QEvent* event) {
       if (action->property("cadIcon").isValid())
         action->setIcon(CadCommandIcon(action->property("cadIcon").toString()));
     RefreshOptionsBar();
+    RefreshDashboard();
+    RefreshRawObservations();
+    m_Toast->Restyle();
     UpdateSettingsDraftActions();
   }
   // The drawing's units or coordinate system may have changed while another window was in front.
@@ -1051,20 +1255,48 @@ void AdjustmentWindow::changeEvent(QEvent* event) {
 
 void AdjustmentWindow::Import() {
   if (IsBusy()) return;
-  const QString path = QFileDialog::getOpenFileName(this, "Import observations", {},
+  const QStringList paths = QFileDialog::getOpenFileNames(this, "Import observations", {},
       "Survey observations (*.gstrav *.gsdat *.gstc *.fbk *.dat *.rw5 *.jxl *.xml);;All files (*)");
-  if (path.isEmpty()) return;
+  if (!paths.isEmpty()) OpenPaths(paths);
+}
+
+namespace {
+bool IsRawTraverseFile(const QString& path) {
   const QString suffix = QFileInfo(path).suffix().toLower();
-  const bool raw = suffix == "fbk" || suffix == "dat" || suffix == "rw5" || suffix == "jxl" || suffix == "xml";
-  if (!raw && !ConfirmDiscard()) return;
+  return suffix == "fbk" || suffix == "dat" || suffix == "rw5" || suffix == "jxl" || suffix == "xml";
+}
+}  // namespace
+
+/// Raw files add to the traverse; a saved one replaces it.
+void AdjustmentWindow::OpenPaths(const QStringList& paths) {
+  if (IsBusy()) { statusBar()->showMessage("Wait for the adjustment to finish first."); return; }
+  if (std::all_of(paths.begin(), paths.end(), IsRawTraverseFile)) {
+    QStringList failures;
+    if (ImportFiles(paths, failures) == 0 && !failures.isEmpty()) QMessageBox::warning(this, "Import observations", failures.join("\n"));
+    return;
+  }
+  if (paths.size() > 1) { QMessageBox::information(this, "Open traverse", "Open one saved traverse at a time."); return; }
+  if (!ConfirmDiscard()) return;
   QString error;
-  if (!LoadFile(path, error)) QMessageBox::warning(this, "Import observations", error);
+  if (!LoadFile(paths.front(), error)) QMessageBox::warning(this, "Open traverse", error);
+}
+
+void AdjustmentWindow::dragEnterEvent(QDragEnterEvent* event) {
+  if (event->mimeData()->hasUrls() && !IsBusy()) event->acceptProposedAction();
+}
+
+void AdjustmentWindow::dropEvent(QDropEvent* event) {
+  QStringList paths;
+  for (const QUrl& url : event->mimeData()->urls()) if (url.isLocalFile()) paths << url.toLocalFile();
+  if (paths.isEmpty()) return;
+  event->acceptProposedAction();
+  OpenPaths(paths);
 }
 
 bool AdjustmentWindow::LoadFile(const QString& path, QString& reason) {
   if (IsBusy()) { reason = "An adjustment is running."; return false; }
   const QString suffix = QFileInfo(path).suffix().toLower();
-  if (suffix == "fbk" || suffix == "dat" || suffix == "rw5" || suffix == "jxl" || suffix == "xml") {
+  if (IsRawTraverseFile(path)) {
     QStringList failures;
     if (ImportFiles({path}, failures) > 0) return true;
     reason = failures.join("\n");
@@ -1107,10 +1339,21 @@ bool AdjustmentWindow::LoadFile(const QString& path, QString& reason) {
   else if (suffix == "gsdat") m_State.traverseGsdatFilePath = path.toUtf8().toStdString();
   m_Coordinates->setRowCount(0); m_Residuals->setRowCount(0);
     SetAdjustmentMessage(m_Output, "Loaded " + path + "\nSave as .gstrav to retain raw measurement sets.");
+  ForgetView();
   RefreshImportedFiles();
+  RefreshRawSourceView();
   setWindowModified(HasUnsavedChanges());
   ValidateNow();
+  ResetEdits();
+  if (m_ResultPlan) m_ResultPlan->ZoomExtents();
   return true;
+}
+
+/// Another job is on screen, so nothing picked or folded in the last one applies.
+void AdjustmentWindow::ForgetView() {
+  m_SelectedSetup = -1;
+  m_CollapsedSetups.clear();
+  m_FitHistory.clear();
 }
 
 int AdjustmentWindow::ImportFiles(const QStringList& paths, QStringList& failures) {
@@ -1138,6 +1381,7 @@ int AdjustmentWindow::ImportFiles(const QStringList& paths, QStringList& failure
     if (!ok) {
       const QString message = QString("%1 — %2").arg(path, QString::fromUtf8(reason.c_str()));
       failures.push_back(message);
+      m_ImportedFiles->parentWidget()->show();
       auto* item = new QListWidgetItem("Failed · " + QFileInfo(path).fileName() + " — " + QString::fromUtf8(reason.c_str()), m_ImportedFiles);
       item->setForeground(QColor(176, 55, 48));
       item->setToolTip(message);
@@ -1150,12 +1394,22 @@ int AdjustmentWindow::ImportFiles(const QStringList& paths, QStringList& failure
     if (!(drawingUnit > 0.0))
       m_Log.push_back("TRAVERSE — this drawing has no unit, so the traverse's lengths are in feet. Set one with UNITS before "
                       "importing to get them in that unit.");
+    {
+      QFile rawFile(path);
+      if (rawFile.open(QIODevice::ReadOnly)) {
+        TraverseData::RawSourceFile src;
+        src.path = utf8.toStdString();
+        src.format = format;
+        src.content = rawFile.readAll().toStdString();
+        imported.rawSourceFiles.push_back(std::move(src));
+      }
+    }
     const std::size_t importedLegs = imported.legs.size();
     TraverseAppendImported(m_Data, std::move(imported));
     m_Data.importedFiles.push_back(utf8.toStdString());
     totalLegs += importedLegs;
     ++importedCount;
-    auto* item = new QListWidgetItem(QString("Imported · %1 (%2 legs)").arg(QFileInfo(path).fileName()).arg(importedLegs), m_ImportedFiles);
+    auto* item = new QListWidgetItem(QString("%1  ·  %2").arg(QFileInfo(path).fileName()).arg(importedLegs == 1 ? QString("1 setup") : QString("%1 setups").arg(importedLegs)), m_ImportedFiles);
     item->setForeground(QColor(34, 120, 78));
     item->setToolTip(path);
     m_Log.push_back("TRAVERSE — imported " + std::string(format) + " (" + std::to_string(importedLegs) + " legs): " + utf8.toStdString());
@@ -1164,13 +1418,16 @@ int AdjustmentWindow::ImportFiles(const QStringList& paths, QStringList& failure
   if (importedCount == 0) return 0;
   m_Path.clear();
   m_Imported = true;
-  m_Editor->setPlainText(QString::fromUtf8(SerializeTraverseCommandText(m_Data, m_Weights).c_str()));
-  m_SourceText = m_Editor->toPlainText();
   m_Coordinates->setRowCount(0);
   m_Residuals->setRowCount(0);
   SetAdjustmentMessage(m_Output, QString("Imported %1 file(s), %2 leg(s).\nSave as .gstrav to retain raw measurement sets.")
       .arg(importedCount).arg(totalLegs));
-  setWindowModified(HasUnsavedChanges());
+  ForgetView();
+  RefreshRawSourceView();
+  CommitEdit(importedCount == 1 ? "Imported " + QFileInfo(QString::fromUtf8(m_Data.importedFiles.back().c_str())).fileName()
+                                : QString("Imported %1 files").arg(importedCount));
+  if (HasShots(m_PreviewData)) m_WorkspaceTabs->setCurrentWidget(m_RawObsPage);
+  if (m_ResultPlan) m_ResultPlan->ZoomExtents();
   statusBar()->showMessage(QString("Imported %1 raw file(s)%2.").arg(importedCount)
       .arg(failures.isEmpty() ? QString{} : QString("; %1 failed — see Files").arg(failures.size())));
   return importedCount;
@@ -1178,10 +1435,483 @@ int AdjustmentWindow::ImportFiles(const QStringList& paths, QStringList& failure
 
 void AdjustmentWindow::RefreshImportedFiles() {
   m_ImportedFiles->clear();
+  m_ImportedFiles->parentWidget()->setVisible(!m_Data.importedFiles.empty());
   for (const std::string& path : m_Data.importedFiles) {
-    auto* item = new QListWidgetItem("Imported · " + QFileInfo(QString::fromUtf8(path.c_str())).fileName(), m_ImportedFiles);
+    auto* item = new QListWidgetItem(QFileInfo(QString::fromUtf8(path.c_str())).fileName(), m_ImportedFiles);
     item->setToolTip(QString::fromUtf8(path.c_str()));
   }
+}
+
+void AdjustmentWindow::RefreshStationsTable() {
+  if (!m_StationsTable) return;
+  m_SyncingStations = true;
+  if (m_LoopCheck) m_LoopCheck->setChecked(m_PreviewData.isClosedLoop);
+  if (m_EndControlCheck) {
+    m_EndControlCheck->setChecked(m_PreviewData.hasEndCoordinates);
+    m_EndControlCheck->setEnabled(!IsBusy() && !m_PreviewData.legs.empty());
+  }
+  if (m_StartBearingEdit && !m_StartBearingEdit->hasFocus()) {
+    const bool useDms = !m_AngleFormat || m_AngleFormat->currentIndex() == 0;
+    m_StartBearingEdit->setText(m_PreviewData.hasStartBearing ? FormatAngleDisplay(m_PreviewData.startBearingDeg, useDms) : QString());
+  }
+  m_StationsTable->setRowCount(0);
+  const bool hasLsa = m_State.traverseLsaComputed && m_State.traverseLsaResult.ok;
+  const auto& res = m_State.traverseLsaResult;
+  auto lookupAdj = [&](int sid, double* e, double* n, double* z, bool* hasZ) -> bool {
+    if (!hasLsa) return false;
+    for (std::size_t i = 0; i < res.stationIds.size(); ++i) {
+      if (res.stationIds[i] != sid) continue;
+      *e = res.adjEasting[i]; *n = res.adjNorthing[i];
+      *hasZ = TraverseAdjustmentHasElevations(res) && i < res.adjElevation.size();
+      *z = *hasZ ? res.adjElevation[i] : 0.0;
+      return true;
+    }
+    return false;
+  };
+  auto appendStationRow = [&](int sid, int kind, int netIdx, const QString& role,
+                              double e, double n, double z, bool hasZ, const QString& fixStr, bool editableCoords) {
+    const int row = m_StationsTable->rowCount();
+    m_StationsTable->insertRow(row);
+    double ae = 0, an = 0, az = 0;
+    bool hasAz = false;
+    const bool gotAdj = lookupAdj(sid, &ae, &an, &az, &hasAz);
+    const QString adjStr = gotAdj
+        ? (hasAz ? QString("%1, %2, %3").arg(FormatTableNumber(ae, 4), FormatTableNumber(an, 4), FormatTableNumber(az, 4))
+                 : QString("%1, %2").arg(FormatTableNumber(ae, 4), FormatTableNumber(an, 4)))
+        : QStringLiteral("--");
+    const QString shiftStr = gotAdj
+        ? (hasAz ? QString("%1, %2, %3").arg(FormatTableNumber(ae - e, 4), FormatTableNumber(an - n, 4), FormatTableNumber(az - z, 4))
+                 : QString("%1, %2").arg(FormatTableNumber(ae - e, 4), FormatTableNumber(an - n, 4)))
+        : QStringLiteral("--");
+    const QStringList cells = {
+        FormatStationLabel(m_PreviewData, sid), role,
+        FormatTableNumber(e, 4), FormatTableNumber(n, 4), hasZ ? FormatTableNumber(z, 4) : QStringLiteral("--"),
+        fixStr, adjStr, shiftStr};
+    for (int col = 0; col < cells.size(); ++col) {
+      auto* item = new QTableWidgetItem(cells[col]);
+      if (col == 0) {
+        item->setData(Qt::UserRole, sid);
+        item->setData(Qt::UserRole + 1, kind);
+        item->setData(Qt::UserRole + 2, netIdx);
+      }
+      const bool canEdit = editableCoords && (col >= 2 && col <= 4);
+      if (!canEdit) item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+      m_StationsTable->setItem(row, col, item);
+    }
+  };
+  std::set<int> listed;
+  if (!m_PreviewData.legs.empty() || m_PreviewData.networkStations.empty()) {
+    listed.insert(m_PreviewData.startStationId);
+    appendStationRow(m_PreviewData.startStationId, 0, -1, "Start (Control)",
+                     m_PreviewData.startEasting, m_PreviewData.startNorthing, m_PreviewData.startElevation, true, "Fixed (E, N, Z)", true);
+  }
+  // Include first-setup backsight monument when it has measured backsight observations.
+  if (!m_PreviewData.legs.empty()) {
+    const TraverseLeg& leg0 = m_PreviewData.legs.front();
+    if (leg0.backsightStationId != 0 && !listed.count(leg0.backsightStationId) && !leg0.backsightRawSets.empty() && m_PreviewData.hasStartBearing) {
+      double hdSum = 0.0, dzSum = 0.0; int cnt = 0;
+      const double sc = m_PreviewData.applyScaleFactor ? m_PreviewData.scaleFactor : 1.0;
+      for (const TraverseMeasSet& ms : leg0.backsightRawSets) {
+        auto acc = [&](bool has, bool en, double sd, double va, bool hpc, double pc, bool hht, double ht) {
+          if (!has || !en || sd <= 0.0) return;
+          const double csd = sd + (hpc ? pc : 0.0), vr = va * (3.14159265358979323846 / 180.0);
+          hdSum += csd * std::sin(vr) * sc;
+          dzSum += csd * std::cos(vr) + ((leg0.hasInstrumentHeight && hht) ? (leg0.instrumentHeight - ht) : 0.0);
+          ++cnt;
+        };
+        acc(ms.hasF1, ms.f1Enabled, ms.f1Sd, ms.f1VaDec, ms.hasF1PrismConstant, ms.f1PrismConstant, ms.hasF1TargetHeight, ms.f1TargetHeight);
+        acc(ms.hasF2, ms.f2Enabled, ms.f2Sd, 360.0 - ms.f2VaDec, ms.hasF2PrismConstant, ms.f2PrismConstant, ms.hasF2TargetHeight, ms.f2TargetHeight);
+      }
+      if (cnt > 0) {
+        listed.insert(leg0.backsightStationId);
+        const double azR = m_PreviewData.startBearingDeg * (3.14159265358979323846 / 180.0);
+        appendStationRow(leg0.backsightStationId, 5, -1, "Backsight (Az ref)",
+                         m_PreviewData.startEasting + (hdSum / cnt) * std::sin(azR),
+                         m_PreviewData.startNorthing + (hdSum / cnt) * std::cos(azR),
+                         m_PreviewData.startElevation + (dzSum / cnt), true, "Free (Az fixed)", false);
+      }
+    }
+  }
+  for (std::size_t li = 0; li < m_PreviewData.legs.size(); ++li) {
+    const TraverseLeg& leg = m_PreviewData.legs[li];
+    if (!listed.insert(leg.stationId).second) continue;
+    const bool isEnd = m_PreviewData.hasEndCoordinates && (li + 1 == m_PreviewData.legs.size());
+    const double e = isEnd ? m_PreviewData.endEasting : leg.computedEasting;
+    const double n = isEnd ? m_PreviewData.endNorthing : leg.computedNorthing;
+    const double z = isEnd ? m_PreviewData.endElevation : leg.computedElevation;
+    appendStationRow(leg.stationId, isEnd ? 4 : 1, static_cast<int>(li), isEnd ? "End control" : "Traverse",
+                     e, n, z, true, isEnd ? "Fixed (E, N, Z)" : "Free (LSA)", isEnd);
+  }
+  for (std::size_t ni = 0; ni < m_PreviewData.networkStations.size(); ++ni) {
+    const NetworkStation& ns = m_PreviewData.networkStations[ni];
+    if (!listed.insert(ns.id).second) continue;
+    auto fixTag = [](const NetworkComponent& c) {
+      return !c.present ? QString("-") : (c.fix == NetworkFix::Fixed ? QString("!") : (c.fix == NetworkFix::Free ? QString("*") : FormatTableNumber(c.stdError, 3)));
+    };
+    appendStationRow(ns.id, 2, static_cast<int>(ni), "Control",
+                     ns.easting.value, ns.northing.value, ns.elevation.value, ns.elevation.present,
+                     QString("%1 / %2 / %3").arg(fixTag(ns.easting), fixTag(ns.northing), fixTag(ns.elevation)), true);
+  }
+  // Group side shots by canonical base name so brace ties (observed from >= 2 setups) appear once as "Brace tie".
+  struct SideGroup { int canonId = 0; std::set<int> setups; double sumE = 0, sumN = 0, sumZ = 0; int cnt = 0; bool hasZ = false; bool isCheck = false; };
+  std::vector<std::string> groupOrder;
+  std::unordered_map<std::string, SideGroup> sideGroups;
+  for (const TraverseSideShot& ss : m_PreviewData.sideShots) {
+    const std::string base = CanonicalTraverseBaseName(m_PreviewData, ss.stationId, QString::fromUtf8(ss.description.c_str())).toStdString();
+    const std::string key = base.empty() ? std::to_string(ss.stationId) : base;
+    if (!sideGroups.count(key)) groupOrder.push_back(key);
+    SideGroup& g = sideGroups[key];
+    if (g.canonId == 0) g.canonId = ss.stationId;
+    g.setups.insert(ss.atStationId);
+    g.sumE += ss.computedEasting; g.sumN += ss.computedNorthing; g.sumZ += ss.computedElevation;
+    ++g.cnt;
+    g.hasZ = g.hasZ || ss.hasVertAngle;
+    g.isCheck = g.isCheck || ss.isCheckShot;
+  }
+  for (const std::string& key : groupOrder) {
+    const SideGroup& g = sideGroups[key];
+    if (!listed.insert(g.canonId).second) continue;
+    const bool isBrace = g.setups.size() >= 2;
+    const double inv = 1.0 / static_cast<double>(std::max(1, g.cnt));
+    appendStationRow(g.canonId, 3, -1,
+                     isBrace ? QString("Brace tie (%1 setups)").arg(g.setups.size())
+                             : (g.isCheck ? QStringLiteral("Check") : QStringLiteral("Side shot")),
+                     g.sumE * inv, g.sumN * inv, g.sumZ * inv, g.hasZ,
+                     isBrace ? QStringLiteral("Free (LSA)") : QStringLiteral("Radial (no redundancy)"), false);
+  }
+  m_SyncingStations = false;
+}
+
+void AdjustmentWindow::OnStationCellEdited(int row, int col) {
+  if (m_SyncingStations || IsBusy() || !m_StationsTable || col < 2 || col > 4) return;
+  QString err;
+  if (!ParseEditor(err)) { RefreshStationsTable(); return; }
+  auto* key = m_StationsTable->item(row, 0);
+  auto* cell = m_StationsTable->item(row, col);
+  if (!key || !cell) return;
+  bool ok = false;
+  const double v = cell->text().trimmed().toDouble(&ok);
+  if (!ok || !std::isfinite(v)) { statusBar()->showMessage("Coordinate must be a valid number."); RefreshStationsTable(); return; }
+  const int kind = key->data(Qt::UserRole + 1).toInt();
+  const int netIdx = key->data(Qt::UserRole + 2).toInt();
+  if (kind == 0) {
+    if (col == 2) m_Data.startEasting = v;
+    else if (col == 3) m_Data.startNorthing = v;
+    else if (col == 4) m_Data.startElevation = v;
+  } else if (kind == 4) {
+    m_Data.hasEndCoordinates = true;
+    if (col == 2) m_Data.endEasting = v;
+    else if (col == 3) m_Data.endNorthing = v;
+    else if (col == 4) m_Data.endElevation = v;
+  } else if (kind == 2 && netIdx >= 0 && static_cast<std::size_t>(netIdx) < m_Data.networkStations.size()) {
+    NetworkStation& ns = m_Data.networkStations[static_cast<std::size_t>(netIdx)];
+    if (col == 2) { ns.easting.value = v; ns.easting.present = true; }
+    else if (col == 3) { ns.northing.value = v; ns.northing.present = true; }
+    else if (col == 4) { ns.elevation.value = v; ns.elevation.present = true; }
+  } else return;
+  CommitEdit("Changed a coordinate");
+}
+
+void AdjustmentWindow::TriggerAutoAdjustIfEnabled() {
+  if (!m_HasEverSolved || !m_AutoAdjustCheck || !m_AutoAdjustCheck->isChecked() || !m_AutoAdjustTimer) return;
+  if (m_TextStatusIsError) return;
+  if (!CanAdjust()) return;
+  m_AutoAdjustTimer->start();
+}
+
+void AdjustmentWindow::JumpFromResidualRow(int row) {
+  if (!m_Residuals || !m_RawObservations || !m_WorkspaceTabs || !m_RawObsPage || row < 0) return;
+  auto* fromItem = m_Residuals->item(row, 1);
+  auto* toItem = m_Residuals->item(row, 2);
+  if (!fromItem || !toItem) return;
+  const int targetFrom = fromItem->data(Qt::UserRole).toInt();
+  const int targetTo = toItem->data(Qt::UserRole).toInt();
+  ShowSight(targetFrom, targetTo);
+}
+
+void AdjustmentWindow::OnRawObservationEdited(int row, int col) {
+  if (m_SyncingRawTable || IsBusy() || !m_RawObservations) return;
+  if (col == 2 || col == 3 || col == 13) return;
+  QString parseError;
+  if (!ParseEditor(parseError)) {
+    statusBar()->showMessage("Fix command syntax before editing raw observations: " + parseError);
+    RefreshRawObservations();
+    return;
+  }
+  auto* keyItem = m_RawObservations->item(row, 0);
+  auto* editedItem = m_RawObservations->item(row, col);
+  if (!keyItem || !editedItem || col >= 13) return;
+
+  const int roleKind = keyItem->data(Qt::UserRole).toInt();
+  const std::size_t parentIdx = static_cast<std::size_t>(keyItem->data(Qt::UserRole + 1).toULongLong());
+  const std::size_t setIdx = static_cast<std::size_t>(keyItem->data(Qt::UserRole + 2).toULongLong());
+  const bool isF2 = keyItem->data(Qt::UserRole + 3).toBool();
+
+  std::vector<TraverseMeasSet>* setsPtr = nullptr;
+  TraverseLeg* legPtr = nullptr;
+  TraverseSideShot* sidePtr = nullptr;
+  if (roleKind == kObsRoleLeg && parentIdx < m_Data.legs.size()) {
+    legPtr = &m_Data.legs[parentIdx];
+    setsPtr = &legPtr->rawSets;
+  } else if (roleKind == kObsRoleBacksight && parentIdx < m_Data.legs.size()) {
+    legPtr = &m_Data.legs[parentIdx];
+    setsPtr = &legPtr->backsightRawSets;
+  } else if (roleKind == kObsRoleSideShot && parentIdx < m_Data.sideShots.size()) {
+    sidePtr = &m_Data.sideShots[parentIdx];
+    setsPtr = &sidePtr->rawSets;
+  }
+  if (!setsPtr || setIdx >= setsPtr->size()) {
+    RefreshRawObservations();
+    return;
+  }
+
+  TraverseMeasSet& ms = (*setsPtr)[setIdx];
+  const QString text = editedItem->text().trimmed();
+  const bool nowUsed = editedItem->checkState() == Qt::Checked;
+
+  auto reject = [&](const QString& why) {
+    statusBar()->showMessage(why);
+    RefreshRawObservations();
+  };
+  auto parseFiniteDouble = [&](double* out) -> bool {
+    bool ok = false;
+    const double v = text.toDouble(&ok);
+    if (!ok || !std::isfinite(v)) return false;
+    *out = v;
+    return true;
+  };
+  auto parseAngle = [&](double* out) -> bool {
+    double deg = 0.0;
+    if (!TraverseParseAngle(text.toUtf8().toStdString(), &deg) || !std::isfinite(deg)) return false;
+    *out = deg;
+    return true;
+  };
+
+  switch (col) {
+    case 0: {  // Use (On/Off) checkbox
+      bool& cur = isF2 ? ms.f2Enabled : ms.f1Enabled;
+      if (nowUsed == cur) return;
+      cur = nowUsed;
+      break;
+    }
+    case 1: {  // Use Z (vertical) checkbox
+      bool& cur = isF2 ? ms.f2UseZ : ms.f1UseZ;
+      if (nowUsed == cur) return;
+      cur = nowUsed;
+      break;
+    }
+    case 4: {  // Set number
+      bool ok = false;
+      const int newSetNo = text.toInt(&ok);
+      if (!ok || newSetNo <= 0) { reject("Set number must be a positive integer."); return; }
+      const int oldSetNo = ms.setNo > 0 ? ms.setNo : static_cast<int>(setIdx) + 1;
+      if (newSetNo == oldSetNo) { ms.setNo = newSetNo; break; }
+      TraverseMeasSet* dest = nullptr;
+      for (TraverseMeasSet& candidate : *setsPtr) {
+        if (candidate.setNo == newSetNo) { dest = &candidate; break; }
+      }
+      if (dest && ((isF2 && dest->hasF2) || (!isF2 && dest->hasF1))) {
+        reject(QString("Set %1 already has an %2 observation.").arg(newSetNo).arg(isF2 ? "F2" : "F1"));
+        return;
+      }
+      if (!dest) {
+        TraverseMeasSet added;
+        added.setNo = newSetNo;
+        setsPtr->push_back(added);
+        dest = &setsPtr->back();
+      }
+      TraverseMeasSet& src = (*setsPtr)[setIdx];
+      if (isF2) {
+        dest->hasF2 = true; dest->f2Enabled = src.f2Enabled; dest->f2UseZ = src.f2UseZ; dest->f2SourceLine = src.f2SourceLine;
+        dest->f2HzDec = src.f2HzDec; dest->f2VaDec = src.f2VaDec; dest->f2Sd = src.f2Sd;
+        dest->hasF2TargetHeight = src.hasF2TargetHeight; dest->f2TargetHeight = src.f2TargetHeight;
+        dest->hasF2PrismConstant = src.hasF2PrismConstant; dest->f2PrismConstant = src.f2PrismConstant;
+        src.hasF2 = false;
+      } else {
+        dest->hasF1 = true; dest->f1Enabled = src.f1Enabled; dest->f1UseZ = src.f1UseZ; dest->f1SourceLine = src.f1SourceLine;
+        dest->f1HzDec = src.f1HzDec; dest->f1VaDec = src.f1VaDec; dest->f1Sd = src.f1Sd;
+        dest->hasF1TargetHeight = src.hasF1TargetHeight; dest->f1TargetHeight = src.f1TargetHeight;
+        dest->hasF1PrismConstant = src.hasF1PrismConstant; dest->f1PrismConstant = src.f1PrismConstant;
+        src.hasF1 = false;
+      }
+      if (!src.hasF1 && !src.hasF2) setsPtr->erase(setsPtr->begin() + static_cast<std::ptrdiff_t>(setIdx));
+      break;
+    }
+    case 5: {  // Face
+      const QString upper = text.toUpper();
+      if (upper != "F1" && upper != "F2") { reject("Face must be F1 or F2."); return; }
+      const bool targetF2 = (upper == "F2");
+      if (targetF2 == isF2) break;
+      if (targetF2) {
+        if (ms.hasF2) { reject(QString("Set %1 already has an F2 observation.").arg(ms.setNo)); return; }
+        ms.hasF2 = true; ms.f2Enabled = ms.f1Enabled; ms.f2UseZ = ms.f1UseZ; ms.f2SourceLine = ms.f1SourceLine;
+        ms.f2HzDec = ms.f1HzDec; ms.f2VaDec = ms.f1VaDec; ms.f2Sd = ms.f1Sd;
+        ms.hasF2TargetHeight = ms.hasF1TargetHeight; ms.f2TargetHeight = ms.f1TargetHeight;
+        ms.hasF2PrismConstant = ms.hasF1PrismConstant; ms.f2PrismConstant = ms.f1PrismConstant;
+        ms.hasF1 = false;
+      } else {
+        if (ms.hasF1) { reject(QString("Set %1 already has an F1 observation.").arg(ms.setNo)); return; }
+        ms.hasF1 = true; ms.f1Enabled = ms.f2Enabled; ms.f1UseZ = ms.f2UseZ; ms.f1SourceLine = ms.f2SourceLine;
+        ms.f1HzDec = ms.f2HzDec; ms.f1VaDec = ms.f2VaDec; ms.f1Sd = ms.f2Sd;
+        ms.hasF1TargetHeight = ms.hasF2TargetHeight; ms.f1TargetHeight = ms.f2TargetHeight;
+        ms.hasF1PrismConstant = ms.hasF2PrismConstant; ms.f1PrismConstant = ms.f2PrismConstant;
+        ms.hasF2 = false;
+      }
+      break;
+    }
+    case 6: {  // Hz circle
+      double deg = 0.0;
+      if (!parseAngle(&deg)) { reject("Invalid horizontal circle reading."); return; }
+      (isF2 ? ms.f2HzDec : ms.f1HzDec) = TraverseNormBearing(deg);
+      break;
+    }
+    case 7: {  // Slope distance
+      double sd = 0.0;
+      if (!parseFiniteDouble(&sd) || sd < 0.0) { reject("Slope distance must be a non-negative number."); return; }
+      (isF2 ? ms.f2Sd : ms.f1Sd) = sd;
+      break;
+    }
+    case 8: {  // Zenith angle
+      double va = 0.0;
+      if (!parseAngle(&va)) { reject("Invalid zenith angle."); return; }
+      (isF2 ? ms.f2VaDec : ms.f1VaDec) = va;
+      break;
+    }
+    case 9: {  // Instrument height
+      if (text.isEmpty()) {
+        if (legPtr) { legPtr->hasInstrumentHeight = false; legPtr->instrumentHeight = 0.0; }
+        else if (sidePtr) { sidePtr->hasInstrumentHeight = false; sidePtr->instrumentHeight = 0.0; }
+      } else {
+        double hi = 0.0;
+        if (!parseFiniteDouble(&hi)) { reject("Instrument height must be a number."); return; }
+        if (legPtr) { legPtr->instrumentHeight = hi; legPtr->hasInstrumentHeight = true; }
+        else if (sidePtr) { sidePtr->instrumentHeight = hi; sidePtr->hasInstrumentHeight = true; }
+      }
+      break;
+    }
+    case 10: {  // Target / rod height
+      if (text.isEmpty()) {
+        if (isF2) { ms.hasF2TargetHeight = false; ms.f2TargetHeight = 0.0; }
+        else { ms.hasF1TargetHeight = false; ms.f1TargetHeight = 0.0; }
+      } else {
+        double ht = 0.0;
+        if (!parseFiniteDouble(&ht)) { reject("Target/rod height must be a number."); return; }
+        if (isF2) { ms.hasF2TargetHeight = true; ms.f2TargetHeight = ht; }
+        else { ms.hasF1TargetHeight = true; ms.f1TargetHeight = ht; }
+      }
+      break;
+    }
+    case 11: {  // Prism constant (supports optional 'mm' suffix)
+      if (text.isEmpty()) {
+        if (isF2) { ms.hasF2PrismConstant = false; ms.f2PrismConstant = 0.0; }
+        else { ms.hasF1PrismConstant = false; ms.f1PrismConstant = 0.0; }
+      } else {
+        double pc = 0.0;
+        if (!ParseLength(text, true, &pc)) { reject("Prism constant must be a number, such as -0.1 or -17mm."); return; }
+        if (isF2) { ms.hasF2PrismConstant = true; ms.f2PrismConstant = pc; }
+        else { ms.hasF1PrismConstant = true; ms.f1PrismConstant = pc; }
+      }
+      break;
+    }
+    case 12: {  // BS circle
+      if (roleKind == kObsRoleBacksight) return;
+      if (text.isEmpty()) {
+        if (legPtr) { legPtr->hasBacksightCircle = false; legPtr->backsightCircleDeg = 0.0; }
+        else if (sidePtr) { sidePtr->hasBacksightCircle = false; sidePtr->backsightCircleDeg = 0.0; }
+      } else {
+        double deg = 0.0;
+        if (!parseAngle(&deg)) { reject("Invalid backsight circle angle."); return; }
+        if (legPtr) { legPtr->backsightCircleDeg = TraverseNormBearing(deg); legPtr->hasBacksightCircle = true; }
+        else if (sidePtr) { sidePtr->backsightCircleDeg = TraverseNormBearing(deg); sidePtr->hasBacksightCircle = true; }
+      }
+      break;
+    }
+    default:
+      return;
+  }
+
+  ReduceParent(roleKind, parentIdx);
+  const char* const names[] = {nowUsed ? "Included 1 shot" : "Omitted 1 shot", nowUsed ? "Using Z on 1 shot" : "Ignoring Z on 1 shot", "", "",
+                               "Changed a set number", "Changed a face", "Changed a direction", "Changed a distance", "Changed a zenith",
+                               "Changed the HI", "Changed a rod height", "Changed a prism constant", "Changed a backsight circle"};
+  CommitEdit(names[col]);
+}
+
+void AdjustmentWindow::AddRawObservation() {
+  if (IsBusy()) return;
+  QString parseError;
+  if (!ParseEditor(parseError)) {
+    statusBar()->showMessage("Fix command syntax before adding raw observations: " + parseError);
+    return;
+  }
+  if (m_Data.legs.empty()) {
+    statusBar()->showMessage("Declare a leg with STN in Commands before adding raw observations.");
+    return;
+  }
+  int roleKind = kObsRoleLeg;
+  std::size_t parentIdx = m_Data.legs.size() - 1;
+  bool pairF2OnSelectedSet = false;
+  std::size_t selectedSetIdx = 0;
+  std::vector<TraverseMeasSet>* setsPtr = &m_Data.legs[parentIdx].rawSets;
+
+  if (m_RawObservations && m_RawObservations->currentRow() >= 0) {
+    if (auto* keyItem = m_RawObservations->item(m_RawObservations->currentRow(), 0)) {
+      const int selRole = keyItem->data(Qt::UserRole).toInt();
+      const std::size_t selParent = static_cast<std::size_t>(keyItem->data(Qt::UserRole + 1).toULongLong());
+      const std::size_t selSet = static_cast<std::size_t>(keyItem->data(Qt::UserRole + 2).toULongLong());
+      std::vector<TraverseMeasSet>* candidate = nullptr;
+      if (selRole == kObsRoleLeg && selParent < m_Data.legs.size()) candidate = &m_Data.legs[selParent].rawSets;
+      else if (selRole == kObsRoleBacksight && selParent < m_Data.legs.size()) candidate = &m_Data.legs[selParent].backsightRawSets;
+      else if (selRole == kObsRoleSideShot && selParent < m_Data.sideShots.size()) candidate = &m_Data.sideShots[selParent].rawSets;
+      if (candidate) {
+        roleKind = selRole;
+        parentIdx = selParent;
+        setsPtr = candidate;
+        if (selSet < setsPtr->size() && (*setsPtr)[selSet].hasF1 && !(*setsPtr)[selSet].hasF2) {
+          pairF2OnSelectedSet = true;
+          selectedSetIdx = selSet;
+        }
+      }
+    }
+  }
+
+  if (pairF2OnSelectedSet) {
+    TraverseMeasSet& ms = (*setsPtr)[selectedSetIdx];
+    ms.hasF2 = true;
+    ms.f2Enabled = true;
+    ms.f2HzDec = TraverseNormBearing(ms.f1HzDec + 180.0);
+    ms.f2VaDec = 360.0 - ms.f1VaDec;
+    ms.f2Sd = ms.f1Sd;
+    ms.hasF2TargetHeight = ms.hasF1TargetHeight;
+    ms.f2TargetHeight = ms.f1TargetHeight;
+    ms.hasF2PrismConstant = ms.hasF1PrismConstant;
+    ms.f2PrismConstant = ms.f1PrismConstant;
+  } else {
+    int maxSet = 0;
+    for (const TraverseMeasSet& existing : *setsPtr) maxSet = std::max(maxSet, existing.setNo);
+    TraverseMeasSet ms;
+    ms.setNo = maxSet + 1;
+    ms.hasF1 = true;
+    ms.f1Enabled = true;
+    if (roleKind == kObsRoleLeg) {
+      const TraverseLeg& leg = m_Data.legs[parentIdx];
+      ms.f1HzDec = leg.hasHorizAngle ? TraverseNormBearing(leg.horizAngleDeg + (leg.hasBacksightCircle ? leg.backsightCircleDeg : 0.0)) : 0.0;
+      ms.f1Sd = leg.hasSlopeDist ? leg.slopeDist : 0.0;
+      ms.f1VaDec = (leg.hasVertAngle && leg.isZenithAngle) ? leg.vertAngleDeg : 90.0;
+    } else if (roleKind == kObsRoleBacksight) {
+      const TraverseLeg& leg = m_Data.legs[parentIdx];
+      ms.f1HzDec = leg.hasBacksightCircle ? leg.backsightCircleDeg : 0.0;
+      ms.f1VaDec = 90.0;
+    } else if (roleKind == kObsRoleSideShot) {
+      const TraverseSideShot& ss = m_Data.sideShots[parentIdx];
+      ms.f1HzDec = ss.hasHorizAngle ? TraverseNormBearing(ss.horizAngleDeg + (ss.hasBacksightCircle ? ss.backsightCircleDeg : 0.0)) : 0.0;
+      ms.f1Sd = ss.hasSlopeDist ? ss.slopeDist : 0.0;
+      ms.f1VaDec = (ss.hasVertAngle && ss.isZenithAngle) ? ss.vertAngleDeg : 90.0;
+    }
+    setsPtr->push_back(ms);
+  }
+  ReduceParent(roleKind, parentIdx);
+  CommitEdit(pairF2OnSelectedSet ? "Added an F2 shot" : "Added a shot");
 }
 
 void AdjustmentWindow::Calculate() {
@@ -1203,12 +1933,14 @@ void AdjustmentWindow::Calculate() {
     return std::make_pair(std::move(data), std::move(result));
   });
   SetAdjustmentMessage(m_Output, "Computing adjustment...");
+  RefreshDashboard();
   m_Poll->start();
 }
 
 void AdjustmentWindow::PollCalculation() {
   if (!m_Work.valid() || m_Work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
   m_Poll->stop();
+  bool wasAuto = false;
   try {
     auto completed = m_Work.get();
     const bool cancelled = (m_CancelRequested && m_CancelRequested->load(std::memory_order_acquire)) || completed.second.cancelled;
@@ -1227,6 +1959,8 @@ void AdjustmentWindow::PollCalculation() {
     m_State.traverseData = m_Data;
     m_State.traverseLsaWeights = m_Weights;
     m_State.traverseLsaComputed = true;
+    wasAuto = m_AutoTriggeredRun;
+    if (m_State.traverseLsaResult.ok) m_FitHistory.push_back(m_State.traverseLsaResult.refStdDev);
     PresentResult();
   } catch (const std::exception& error) {
     m_CancelRequested.reset();
@@ -1236,10 +1970,18 @@ void AdjustmentWindow::PollCalculation() {
   }
   SetBusy(false);
   ValidateNow();  // the plan and summary take the finished result
+  if (!m_State.traverseLsaComputed || !m_State.traverseLsaResult.ok) return;
+  m_ResultPlan->PlaySettle(wasAuto ? 600 : 1100);
+  if (wasAuto && m_FitBefore > 0.0)
+    m_Toast->SetText(QString("%1  \u00B7  fit %2 \u2192 %3").arg(m_ToastText, FormatTableNumber(m_FitBefore, 2),
+                                                             FormatTableNumber(m_State.traverseLsaResult.refStdDev, 2)));
 }
 
 void AdjustmentWindow::PresentResult() {
-  if (m_WorkspaceTabs) m_WorkspaceTabs->setCurrentIndex(1);
+  m_HasEverSolved = true;
+  const bool keepCurrentTab = m_AutoTriggeredRun;
+  m_AutoTriggeredRun = false;
+  if (!keepCurrentTab && m_WorkspaceTabs && m_ResultsTabs) m_WorkspaceTabs->setCurrentWidget(m_ResultsTabs);
   const auto& result = m_State.traverseLsaResult;
   m_State.traverseLsaAccepted = false;
   m_Log.push_back(result.message);
@@ -1256,25 +1998,90 @@ void AdjustmentWindow::PresentResult() {
   }
   m_Coordinates->setRowCount(static_cast<int>(result.stationIds.size()));
   for (int row = 0; row < static_cast<int>(result.stationIds.size()); ++row) {
-    const QStringList cells = {QString::number(result.stationIds[row]),
-        QString::fromStdString(FormatLinear(result.adjEasting[row], 6)), QString::fromStdString(FormatLinear(result.adjNorthing[row], 6)),
+    const int sid = result.stationIds[row];
+    double unadjE = 0.0, unadjN = 0.0;
+    bool hasUnadj = false;
+    if (sid == m_Data.startStationId) { unadjE = m_Data.startEasting; unadjN = m_Data.startNorthing; hasUnadj = true; }
+    else {
+      for (const TraverseLeg& l : m_Data.legs) {
+        if (l.stationId == sid && l.computed) { unadjE = l.computedEasting; unadjN = l.computedNorthing; hasUnadj = true; break; }
+      }
+      if (!hasUnadj) {
+        for (const NetworkStation& ns : m_Data.networkStations) {
+          if (ns.id == sid && ns.easting.present && ns.northing.present) {
+            unadjE = ns.easting.value; unadjN = ns.northing.value; hasUnadj = true; break;
+          }
+        }
+      }
+    }
+    const QString dEStr = hasUnadj ? FormatTableNumber(result.adjEasting[row] - unadjE, 4) : QStringLiteral("--");
+    const QString dNStr = hasUnadj ? FormatTableNumber(result.adjNorthing[row] - unadjN, 4) : QStringLiteral("--");
+    QString ellStr = QStringLiteral("--");
+    if (static_cast<std::size_t>(row) < result.stationSemiMajorFt.size() &&
+        static_cast<std::size_t>(row) < result.stationSemiMinorFt.size() &&
+        static_cast<std::size_t>(row) < result.stationEllipseAzimuthDeg.size()) {
+      const double a = result.stationSemiMajorFt[row];
+      const double b = result.stationSemiMinorFt[row];
+      if (a > 1e-9 || b > 1e-9)
+        ellStr = QString("%1 \u00D7 %2 @ %3\u00B0").arg(FormatTableNumber(a, 4), FormatTableNumber(b, 4), FormatTableNumber(result.stationEllipseAzimuthDeg[row], 1));
+      else
+        ellStr = QStringLiteral("Fixed");
+    }
+    const QStringList cells = {FormatStationLabel(m_Data, sid),
+        QString::fromStdString(FormatLinear(result.adjEasting[row], 4)), QString::fromStdString(FormatLinear(result.adjNorthing[row], 4)),
         TraverseAdjustmentHasElevations(result) && row < static_cast<int>(result.adjElevation.size()) ?
-          QString::fromStdString(FormatLinear(result.adjElevation[row], 6)) : "--"};
+          QString::fromStdString(FormatLinear(result.adjElevation[row], 4)) : "--",
+        dEStr, dNStr, ellStr};
     for (int col = 0; col < cells.size(); ++col) m_Coordinates->setItem(row, col, new QTableWidgetItem(cells[col]));
   }
-  m_Residuals->setRowCount(static_cast<int>(result.measResiduals.size()));
-  for (int row = 0; row < static_cast<int>(result.measResiduals.size()); ++row) {
-    const auto& residual = result.measResiduals[row];
+  RefreshResidualsTable();
+}
+
+void AdjustmentWindow::RefreshResidualsTable() {
+  if (!m_Residuals) return;
+  const auto& result = m_State.traverseLsaResult;
+  if (!m_State.traverseLsaComputed || !result.ok) {
+    m_Residuals->setRowCount(0);
+    return;
+  }
+  const bool sortLargest = m_SortResidualsCheck && m_SortResidualsCheck->isChecked();
+  const bool flaggedOnly = m_FlaggedOnlyCheck && m_FlaggedOnlyCheck->isChecked();
+  std::vector<std::size_t> order;
+  order.reserve(result.measResiduals.size());
+  int flaggedCount = 0;
+  for (std::size_t i = 0; i < result.measResiduals.size(); ++i) {
+    if (result.measResiduals[i].flagged) ++flaggedCount;
+    if (!flaggedOnly || result.measResiduals[i].flagged) order.push_back(i);
+  }
+  if (sortLargest) {
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      return std::abs(result.measResiduals[a].stdResidual) > std::abs(result.measResiduals[b].stdResidual);
+    });
+  }
+  if (m_ResidualNote) {
+    m_ResidualNote->setText(QString("%1 obs \u00B7 DoF %2 \u00B7 \u03C3\u2080 = %3 \u00B7 %4 flagged (> 3\u03C3). "
+                                    "Double-click any row to jump to its observation. Angles/zeniths in arc-sec; distances in %5.")
+                                .arg(result.observations).arg(result.redundancy)
+                                .arg(FormatTableNumber(result.refStdDev, 3))
+                                .arg(flaggedCount).arg(UnitSuffix()));
+  }
+  const bool dark = !qApp->property("cadLightTheme").toBool();
+  const QColor warning(QtAccentFor(dark).warn);
+  m_Residuals->setRowCount(static_cast<int>(order.size()));
+  for (int row = 0; row < static_cast<int>(order.size()); ++row) {
+    const auto& residual = result.measResiduals[order[static_cast<std::size_t>(row)]];
+    const int fromId = LsaSightFrom(residual);
+    const QString fromLbl = fromId > 0 ? FormatStationLabel(m_Data, fromId) : QStringLiteral("--");
     const QStringList cells = {QString::fromUtf8(LsaMeasKindName(residual.kind)),
-        QString::number(residual.fromStationId), QString::number(residual.toStationId),
-        QString::number(residual.residual, 'g', 10), QString::number(residual.stdResidual, 'f', 4),
+        fromLbl, FormatStationLabel(m_Data, residual.toStationId),
+        QString::number(residual.residual, 'g', 6), QString::number(residual.stdResidual, 'f', 3),
         residual.flagged ? "> 3 sigma" : ""};
     for (int col = 0; col < cells.size(); ++col) {
       auto* item = new QTableWidgetItem(cells[col]);
-      if (residual.flagged) {
-        const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
-        item->setForeground(QColor(QtAccentFor(dark).warn));
-      }
+      if (col == 1) item->setData(Qt::UserRole, fromId);
+      if (col == 2) item->setData(Qt::UserRole, residual.toStationId);
+      if (col == 3 || col == 4) item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+      if (residual.flagged) item->setForeground(warning);
       m_Residuals->setItem(row, col, item);
     }
   }
@@ -1300,13 +2107,14 @@ bool AdjustmentWindow::ParseEditor(QString& error) {
   LsaWeights weights = m_Weights;
   std::string reason;
   if (!ParseTraverseCommandText(m_Editor->toPlainText().toUtf8().toStdString(), data, weights, reason)) {
-    error = AddDirectiveSuggestion(QString::fromUtf8(reason.c_str())); return false;
+    error = AddAdjustmentDirectiveSuggestion(QString::fromUtf8(reason.c_str())); return false;
   }
-  KeepWhatTheTextOmits(data, m_Data);
+  KeepTraverseMetadataFromPrevious(data, m_Data);
   const LsaWeights was = m_Weights;
   m_Data = std::move(data); m_Weights = weights;
   RefreshUneditedSettings(was);
   m_SourceText = m_Editor->toPlainText();
+  RecordEdit("Typed commands");
   return true;
 }
 
@@ -1375,6 +2183,18 @@ void AdjustmentWindow::closeEvent(QCloseEvent* event) {
 
 void AdjustmentWindow::SetBusy(bool busy) {
   m_Editor->setReadOnly(busy);
+  if (m_RawObservations)
+    m_RawObservations->setEditTriggers(busy ? QAbstractItemView::NoEditTriggers
+                                            : (QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed | QAbstractItemView::AnyKeyPressed));
+  UpdateShotActions();
+  UpdateUndoActions();
+  if (m_LoopCheck) m_LoopCheck->setEnabled(!busy);
+  if (m_EndControlCheck) m_EndControlCheck->setEnabled(!busy && !m_PreviewData.legs.empty());
+  if (m_DimMode) m_DimMode->setEnabled(!busy);
+  if (m_StartBearingEdit) m_StartBearingEdit->setEnabled(!busy);
+  if (m_StationsTable)
+    m_StationsTable->setEditTriggers(busy ? QAbstractItemView::NoEditTriggers
+                                          : (QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed));
   UpdateSettingsDraftActions();
   m_RunAction->setEnabled(!busy);
   m_StopAction->setEnabled(busy && m_CancelRequested && !m_CancelRequested->load(std::memory_order_acquire));
@@ -1466,9 +2286,10 @@ void AdjustmentWindow::ExportReportAs(const QString& extension) {
   if (!ExportReportFile(path, error)) QMessageBox::warning(this, "Export report", error);
 }
 
+void AdjustmentWindow::SyncDimensionChips() { m_DimMode->setCurrentIndex(m_Weights.adjustmentIs3D ? 1 : 0); }
+
 void AdjustmentWindow::ShowSettings() {
   if (m_ContextTabs) m_ContextTabs->setCurrentIndex(1);
-  if (m_WorkspaceTabs) m_WorkspaceTabs->setCurrentIndex(0);
 }
 
 /// The text changed the settings from \p was: the boxes follow, but for those with an edit not applied yet.
@@ -1491,6 +2312,7 @@ void AdjustmentWindow::ResetSettingsDraft() {
   for (std::size_t i = 0; i < m_SettingsWeightEditors.size(); ++i)
     FillBox(*m_SettingsWeightEditors[i], m_Weights.*kWeightMembers[i]);
   if (m_SettingsAdjustmentType) m_SettingsAdjustmentType->setCurrentIndex(m_Weights.adjustmentIs3D ? 1 : 0);
+  SyncDimensionChips();
   if (m_SettingsMaxIterations) m_SettingsMaxIterations->setValue(m_Weights.maxIterations);
   if (auto* editor = findChild<QDoubleSpinBox*>("issue915ConvergenceLimit")) FillBox(*editor, m_Weights.convergenceLimit);
   if (auto* editor = findChild<QDoubleSpinBox*>("issue915RefractionCoefficient")) FillBox(*editor, m_Weights.refractionCoefficient);
@@ -1549,21 +2371,16 @@ void AdjustmentWindow::ApplySettingsDraft() {
   for (std::size_t i = 0; i < m_SettingsWeightEditors.size(); ++i)
     m_Weights.*kWeightMembers[i] = UneditedOr(m_Weights.*kWeightMembers[i], *m_SettingsWeightEditors[i]);
   m_Weights.adjustmentIs3D = m_SettingsAdjustmentType->currentIndex() == 1;
+  SyncDimensionChips();
   m_Weights.maxIterations = m_SettingsMaxIterations->value();
   m_Weights.convergenceLimit = UneditedOr(m_Weights.convergenceLimit, *findChild<QDoubleSpinBox*>("issue915ConvergenceLimit"));
   m_Weights.refractionCoefficient = UneditedOr(m_Weights.refractionCoefficient, *findChild<QDoubleSpinBox*>("issue915RefractionCoefficient"));
   m_State.traverseData = m_Data;
   m_State.traverseLsaWeights = m_Weights;
-  m_Editor->setPlainText(QString::fromUtf8(SerializeTraverseCommandText(m_Data, m_Weights).c_str()));
-  m_SourceText = m_Editor->toPlainText();
-  m_Imported = true;
-  InvalidateResult();
-  SetBusy(false);
-  setWindowModified(true);
+  CommitEdit("Changed the settings");
   m_SettingsStatus->setText("Settings applied. Save .gstrav to keep them.");
   m_SettingsStatus->show();
   SetAdjustmentMessage(m_Output, "Settings changed. Run the adjustment to update the report and plot.");
-  RefreshPreview();
   UpdateSettingsDraftActions();
 }
 

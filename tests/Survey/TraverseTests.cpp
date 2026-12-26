@@ -1297,6 +1297,32 @@ TEST_CASE("TraverseCommandLang: Parse rejects an unknown directive", "[traverse]
     CHECK_FALSE(err.empty());
 }
 
+TEST_CASE("Traverse commands diagnose invalid options and identify the missing reading field", "[traverse][issue1937]") {
+    TraverseData td;
+    LsaWeights weights;
+    std::string error;
+    const std::string prefix = "STATION 1 0 0 0\n#LOOP ON\n#SCALE ON GRID\nSTN 1 2\n";
+    REQUIRE(travcmd::Parse(prefix, td, weights, error));
+    const std::pair<const char*, const char*> invalid[] = {
+        {"#LOOP OF", "LOOP: choose ON or OFF"},
+        {"#SCALE ON GRDI", "SCALE: choose COMBINED or GRID"},
+        {"VANG 1 2 90 ZENIT", "VANG: choose ZENITH or ELEV"},
+        {"STN 1 3 CHECK 100", "expected STN <at> <to> CHECK"},
+        {"F1 1 2 1 90", "F1: enter a slope distance"},
+        {"F1 1 2 1 90 100", "F1: enter a zenith angle"},
+    };
+    for (const auto& [line, diagnostic] : invalid) {
+        CAPTURE(line);
+        CHECK_FALSE(travcmd::Parse(prefix + line + "\n", td, weights, error));
+        CAPTURE(error);
+        CHECK(error.find(std::string("line 5: ") + diagnostic) == 0);
+        CHECK(td.isClosedLoop);
+        CHECK(td.applyScaleFactor);
+        CHECK(td.scaleFactorKind == TraverseData::ScaleFactorKind::GridOnly);
+        REQUIRE(td.legs.size() == 1);
+    }
+}
+
 TEST_CASE("TraverseCommandLang: Parse rejects text with no STATION directive", "[traverse][REQ-404]") {
     const std::string text = "STN 1 2\n";
 

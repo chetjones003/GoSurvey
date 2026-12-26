@@ -4,6 +4,7 @@
 #include "GoSurvey/Survey/TraverseCalc.hpp"
 
 
+#include <cmath>
 #include <cstdio>
 #include <sstream>
 #include <type_traits>
@@ -16,10 +17,15 @@ namespace {
 
 std::string Line(char fillChar, int width) { return std::string(static_cast<size_t>(width), fillChar); }
 
-// A station id column shows "-" rather than -1 for "this measurement kind has no such
+// A station column shows "-" rather than -1 for "this measurement kind has no such
 // station" (e.g. a distance's At, or an angle's From when its backsight is the reference
-// bearing rather than a station).
-std::string IdOrDash(int id) { return id < 0 ? std::string("-") : std::to_string(id); }
+// bearing rather than a station). Prefer the surveyor's point name when present.
+std::string StationOrDash(const TraverseData& td, int id) {
+    if (id < 0) return std::string("-");
+    const std::string* named = TraverseStationName(td, id);
+    if (named && !named->empty()) return *named;
+    return std::to_string(id);
+}
 
 template <typename T>
 std::string Field(const char* label, const T& value, const char* unit = "") {
@@ -55,9 +61,18 @@ std::string BuildReportText(const TraverseData& td, const LsaWeights& w, const L
     }
     out << "\n";
 
+    const bool hasElevs = result.usedGpsVectors ||
+        (w.adjustmentIs3D && !result.adjElevation.empty() && result.adjElevation.size() == result.stationIds.size() &&
+         [&] {
+             for (const LsaMeasResidual& r : result.measResiduals)
+                 if (r.kind == LsaMeasKind::Zenith || r.kind == LsaMeasKind::Vertical ||
+                     r.kind == LsaMeasKind::CoordUp || r.kind == LsaMeasKind::GpsUp)
+                     return true;
+             return false;
+         }());
     out << "Project Option Settings\n" << Line('-', 40) << "\n";
     out << Field("Type of Adjustment", std::string(w.adjustmentIs3D ? "3D" : "2D"));
-    out << "  " << std::string(28, ' ') << "  (" << (result.usedGpsVectors ? "elevation solved" : "elevation not solved")
+    out << "  " << std::string(28, ' ') << "  (" << (hasElevs ? "elevation solved" : "elevation not solved")
         << " this run)\n";
     out << Field("Project Units", unit.empty() ? std::string("ft") : unit);
     out << Field("Convergence Limit", w.convergenceLimit);
@@ -89,18 +104,45 @@ std::string BuildReportText(const TraverseData& td, const LsaWeights& w, const L
     }
     out << "Stations (unknowns): " << result.unknowns << "   Observations: " << result.observations
         << "   Redundancy: " << result.redundancy << "   Iterations: " << result.iterations << "\n";
-    out << "Standard error of unit weight: " << result.refStdDev << "\n\n";
+    out << "Standard error of unit weight: " << result.refStdDev << "\n";
+    {
+        int flaggedCount = 0;
+        const LsaMeasResidual* worst = nullptr;
+        for (const LsaMeasResidual& r : result.measResiduals) {
+            if (r.flagged) ++flaggedCount;
+            if (!worst || std::abs(r.stdResidual) > std::abs(worst->stdResidual)) worst = &r;
+        }
+        const TraverseBracedInfo braced = AnalyzeBracedTraverse(td);
+        const char* modeDesc = td.isClosedLoop ? "Closed Loop"
+                             : td.hasEndCoordinates ? "Linked Open Traverse"
+                             : braced.canAdjustAsNetwork ? "Braced Network Traverse"
+                             : "Network Adjustment";
+        out << "Summary: " << modeDesc << " (" << (hasElevs ? "3D H+V" : "2D Horiz") << ") | ";
+        if (result.chiSquare.evaluated)
+            out << "Chi-Square " << (result.chiSquare.passed ? "PASS" : "CHECK") << " | ";
+        out << flaggedCount << " flagged (> 3 sigma)";
+        if (worst) {
+            const std::string fromNm = worst->fromStationId >= 0 ? StationOrDash(td, worst->fromStationId)
+                                                                 : StationOrDash(td, worst->atStationId);
+            char maxBuf[160];
+            PrintRounded(maxBuf, sizeof(maxBuf), " | Largest residual: %s %s->%s (%.4f, %.2f sigma)",
+                         LsaMeasKindName(worst->kind), fromNm.c_str(),
+                         StationOrDash(td, worst->toStationId).c_str(), worst->residual, worst->stdResidual);
+            out << maxBuf;
+        }
+        out << "\n\n";
+    }
 
-    out << "Measurement Residuals\n" << Line('-', 70) << "\n";
+    out << "Measurement Residuals\n" << Line('-', 78) << "\n";
     char hdr[160];
-    std::snprintf(hdr, sizeof(hdr), "  %-10s %6s %6s %6s %12s %12s %10s %10s %s\n", "Kind", "At", "From", "To",
+    std::snprintf(hdr, sizeof(hdr), "  %-10s %8s %8s %8s %12s %12s %10s %10s %s\n", "Kind", "At", "From", "To",
                  "Adjusted", "Residual", "StdError", "StdResid", "");
     out << hdr;
     for (const LsaMeasResidual& row : result.measResiduals) {
-        char line[200];
-        PrintRounded(line, sizeof(line), "  %-10s %6s %6s %6s %12.5f %12.5f %10.4f %10.2f %s\n",
-                     LsaMeasKindName(row.kind), IdOrDash(row.atStationId).c_str(),
-                     IdOrDash(row.fromStationId).c_str(), IdOrDash(row.toStationId).c_str(), row.adjusted,
+        char line[220];
+        PrintRounded(line, sizeof(line), "  %-10s %8s %8s %8s %12.5f %12.5f %10.4f %10.2f %s\n",
+                     LsaMeasKindName(row.kind), StationOrDash(td, row.atStationId).c_str(),
+                     StationOrDash(td, row.fromStationId).c_str(), StationOrDash(td, row.toStationId).c_str(), row.adjusted,
                      row.residual, row.stdError, row.stdResidual, row.flagged ? "*" : "");
         out << line;
     }
@@ -130,18 +172,19 @@ std::string BuildReportText(const TraverseData& td, const LsaWeights& w, const L
 
     if (!result.stationIds.empty()) {
         out << "\n";
-        out << "Adjusted Coordinates\n" << Line('-', 50) << "\n";
-        char hdr2[80];
+        out << "Adjusted Coordinates\n" << Line('-', 56) << "\n";
+        char hdr2[96];
         std::snprintf(hdr2, sizeof(hdr2), "  %-10s %14s %14s %14s\n", "Station", "Easting", "Northing",
-                     result.usedGpsVectors ? "Elevation" : "");
+                     hasElevs ? "Elevation" : "");
         out << hdr2;
         for (size_t i = 0; i < result.stationIds.size(); ++i) {
-            char line2[120];
-            if (result.usedGpsVectors) {
-                PrintRounded(line2, sizeof(line2), "  %-10d %14.5f %14.5f %14.5f\n", result.stationIds[i],
+            char line2[140];
+            const std::string stName = StationOrDash(td, result.stationIds[i]);
+            if (hasElevs && i < result.adjElevation.size()) {
+                PrintRounded(line2, sizeof(line2), "  %-10s %14.5f %14.5f %14.5f\n", stName.c_str(),
                              result.adjEasting[i], result.adjNorthing[i], result.adjElevation[i]);
             } else {
-                PrintRounded(line2, sizeof(line2), "  %-10d %14.5f %14.5f\n", result.stationIds[i],
+                PrintRounded(line2, sizeof(line2), "  %-10s %14.5f %14.5f\n", stName.c_str(),
                              result.adjEasting[i], result.adjNorthing[i]);
             }
             out << line2;

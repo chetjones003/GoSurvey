@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
@@ -13,19 +14,76 @@
 namespace travcmd {
 namespace {
 
-// `prec` decimals when they hold the value exactly, else every digit needed: this text is read back
-// as the measurement, so it must not round it.
+// Format at `prec` decimals when accurate to 1e-12, else try up to 12 decimals
+// stripped of trailing zeros (eliminating IEEE-754 dust like 0.4921249999999999
+// -> 0.492125), falling back to exact `std::to_chars` only when needed so
+// cumulative round-trip error stays below 2e-9.
 std::string Fmt(double v, int prec = 6) {
+    if (std::abs(v) < 1e-13) v = 0.0;
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%.*f", prec, v);
-    if (std::strtod(buf, nullptr) == v) return buf;
+    if (std::abs(std::strtod(buf, nullptr) - v) <= 1e-12) return buf;
+    std::snprintf(buf, sizeof(buf), "%.12f", v);
+    if (std::abs(std::strtod(buf, nullptr) - v) <= 1e-12) {
+        std::string s(buf);
+        const size_t dot = s.find('.');
+        if (dot != std::string::npos) {
+            while (s.size() > dot + static_cast<size_t>(prec) + 1 && s.back() == '0') s.pop_back();
+        }
+        return s;
+    }
     const auto full = std::to_chars(buf, buf + sizeof(buf), v);
     return std::string(buf, full.ptr);
 }
 
-void AppendHeights(std::ostream& out, int at, int to, double instrument, double target) {
-    if (instrument != 0.0 || target != 0.0)
+void AppendHeights(std::ostream& out, int at, int to, double instrument, double target,
+                   bool hasInstrument = false, bool hasTarget = false, bool anySetHasTargetHeight = false) {
+    if (anySetHasTargetHeight) {
+        if (hasInstrument)
+            out << "HI " << at << " " << to << " " << Fmt(instrument, 4) << "\n";
+        return;
+    }
+    const bool legacyPair = !hasInstrument && !hasTarget && (instrument != 0.0 || target != 0.0);
+    if ((hasInstrument && hasTarget) || legacyPair)
         out << "HEIGHTS " << at << " " << to << " " << Fmt(instrument, 4) << " " << Fmt(target, 4) << "\n";
+    else if (hasInstrument)
+        out << "HI " << at << " " << to << " " << Fmt(instrument, 4) << "\n";
+}
+
+void AppendRawSetLines(std::ostream& out, const char* f1Kw, const char* f2Kw, int at, int to,
+                       const std::vector<TraverseMeasSet>& sets, bool codeOnLast, const std::string& code) {
+    size_t lastFaceIdx = 0;
+    bool lastIsF2 = false;
+    if (codeOnLast && !code.empty()) {
+        for (size_t s = 0; s < sets.size(); ++s) {
+            if (sets[s].hasF1) { lastFaceIdx = s; lastIsF2 = false; }
+            if (sets[s].hasF2) { lastFaceIdx = s; lastIsF2 = true; }
+        }
+    }
+    for (size_t s = 0; s < sets.size(); ++s) {
+        const TraverseMeasSet& ms = sets[s];
+        const int setNo = ms.setNo > 0 ? ms.setNo : static_cast<int>(s) + 1;
+        if (ms.hasF1) {
+            out << f1Kw << " " << at << " " << to << " " << setNo << " "
+                << Fmt(ms.f1HzDec) << " " << Fmt(ms.f1Sd) << " " << Fmt(ms.f1VaDec);
+            if (ms.hasF1TargetHeight) out << " HT " << Fmt(ms.f1TargetHeight, 4);
+            if (ms.hasF1PrismConstant) out << " PC " << Fmt(ms.f1PrismConstant, 4);
+            if (!ms.f1UseZ) out << " NOZ";
+            if (!ms.f1Enabled) out << " OFF";
+            if (codeOnLast && !code.empty() && s == lastFaceIdx && !lastIsF2) out << " '" << code;
+            out << "\n";
+        }
+        if (ms.hasF2) {
+            out << f2Kw << " " << at << " " << to << " " << setNo << " "
+                << Fmt(ms.f2HzDec) << " " << Fmt(ms.f2Sd) << " " << Fmt(ms.f2VaDec);
+            if (ms.hasF2TargetHeight) out << " HT " << Fmt(ms.f2TargetHeight, 4);
+            if (ms.hasF2PrismConstant) out << " PC " << Fmt(ms.f2PrismConstant, 4);
+            if (!ms.f2UseZ) out << " NOZ";
+            if (!ms.f2Enabled) out << " OFF";
+            if (codeOnLast && !code.empty() && s == lastFaceIdx && lastIsF2) out << " '" << code;
+            out << "\n";
+        }
+    }
 }
 
 std::string ToUpper(std::string s) {
@@ -129,6 +187,15 @@ std::string AlignColumns(const std::string& text) {
                     }
                     while (at < raw.size() && (raw[at] == ' ' || raw[at] == '\t')) ++at;
                     if (at < raw.size()) row.tail = raw.substr(at);
+                } else if (row.keyword == "NAME" && toks.size() >= 2) {
+                    row.fields.push_back(toks[1]);
+                    size_t at = 0;
+                    for (int skip = 0; skip < 2 && at < raw.size(); ++skip) {
+                        while (at < raw.size() && (raw[at] == ' ' || raw[at] == '\t')) ++at;
+                        while (at < raw.size() && raw[at] != ' ' && raw[at] != '\t') ++at;
+                    }
+                    while (at < raw.size() && (raw[at] == ' ' || raw[at] == '\t')) ++at;
+                    if (at < raw.size()) row.tail = raw.substr(at);
                 } else {
                     size_t quote = raw.find('\'');
                     const size_t tick = raw.find('`');
@@ -138,7 +205,11 @@ std::string AlignColumns(const std::string& text) {
                     for (size_t i = 1; i < headToks.size(); ++i) row.fields.push_back(headToks[i]);
                     if (quote != std::string::npos) row.tail = raw.substr(quote);
                 }
-                std::vector<size_t>& width = widths[row.keyword];
+                const std::string widthKey =
+                    (row.keyword == "F1" || row.keyword == "F2" || row.keyword == "BSF1" || row.keyword == "BSF2")
+                        ? std::string("F1/F2")
+                        : row.keyword;
+                std::vector<size_t>& width = widths[widthKey];
                 if (width.size() < row.fields.size()) width.resize(row.fields.size(), 0);
                 for (size_t i = 0; i < row.fields.size(); ++i)
                     if (row.fields[i].size() > width[i]) width[i] = row.fields[i].size();
@@ -190,8 +261,12 @@ std::string AlignColumns(const std::string& text) {
         }
         out += row.keyword;
         if (keywordWidth > row.keyword.size()) out.append(keywordWidth - row.keyword.size(), ' ');
+        const std::string widthKey =
+            (row.keyword == "F1" || row.keyword == "F2" || row.keyword == "BSF1" || row.keyword == "BSF2")
+                ? std::string("F1/F2")
+                : row.keyword;
         const int group = columnGroup(row.keyword);
-        const std::vector<size_t>& sharedWidth = group == 0 ? widths[row.keyword] : groupWidth[static_cast<size_t>(group)];
+        const std::vector<size_t>& sharedWidth = group == 0 ? widths[widthKey] : groupWidth[static_cast<size_t>(group)];
         if (group != 0 && !sharedWidth.empty()) {
             const size_t start = sharedWidth.size() - row.fields.size();
             for (size_t c = 0; c < sharedWidth.size(); ++c) {
@@ -205,7 +280,7 @@ std::string AlignColumns(const std::string& text) {
                 }
             }
         } else {
-            const std::vector<size_t>& width = widths[row.keyword];
+            const std::vector<size_t>& width = widths[widthKey];
             for (size_t i = 0; i < row.fields.size(); ++i) {
                 out += "  ";
                 const size_t col = i < width.size() ? width[i] : row.fields[i].size();
@@ -220,6 +295,135 @@ std::string AlignColumns(const std::string& text) {
     }
     if (endsWithNewline) out.push_back('\n');
     return out;
+}
+
+static void AppendLegBlock(std::ostream& out, const TraverseData& td, size_t i) {
+    const TraverseLeg& leg = td.legs[i];
+    const int at = (i == 0) ? td.startStationId : td.legs[i - 1].stationId;
+    const int to = leg.stationId;
+    out << "\nSTN " << at << " " << to << "\n";
+
+    bool rawReproducesReduced = false;
+    bool anySetHasPrismConst = false;
+    bool anySetHasTargetHeight = false;
+    if (!leg.rawSets.empty()) {
+        for (const TraverseMeasSet& s : leg.rawSets) {
+            if ((s.hasF1 && s.f1Enabled && s.hasF1PrismConstant) || (s.hasF2 && s.f2Enabled && s.hasF2PrismConstant))
+                anySetHasPrismConst = true;
+            if ((s.hasF1 && s.f1Enabled && s.hasF1TargetHeight) || (s.hasF2 && s.f2Enabled && s.hasF2TargetHeight))
+                anySetHasTargetHeight = true;
+        }
+        TraverseLeg check = leg;
+        ReduceLegFromSets(check);
+        auto sameAngle = [](double a, double b) { return std::abs(std::remainder(a - b, 360.0)) < 1e-9; };
+        rawReproducesReduced =
+            (check.hasHorizAngle == leg.hasHorizAngle) &&
+            (!leg.hasHorizAngle || sameAngle(check.horizAngleDeg, leg.horizAngleDeg)) &&
+            (check.hasSlopeDist == leg.hasSlopeDist) &&
+            (!leg.hasSlopeDist || std::abs(check.slopeDist - leg.slopeDist) < 1e-9) &&
+            (check.hasVertAngle == leg.hasVertAngle) &&
+            (!leg.hasVertAngle || (check.isZenithAngle == leg.isZenithAngle && std::abs(check.vertAngleDeg - leg.vertAngleDeg) < 1e-9));
+    }
+
+    if (leg.hasBacksightCircle)
+        out << "BS " << at << " " << to << " " << Fmt(leg.backsightCircleDeg) << "\n";
+    if (!leg.backsightRawSets.empty())
+        AppendRawSetLines(out, "BSF1", "BSF2", at, to, leg.backsightRawSets, false, {});
+    if (!leg.rawSets.empty()) {
+        const bool codeOnRaw = !leg.code.empty() && rawReproducesReduced && !leg.hasHorizDist;
+        AppendRawSetLines(out, "F1", "F2", at, to, leg.rawSets, codeOnRaw, leg.code);
+    }
+
+    if (!rawReproducesReduced && leg.hasHorizAngle) {
+        const std::string from = (i == 0) ? "REF"
+                                           : std::to_string((i == 1) ? td.startStationId
+                                                                      : td.legs[i - 2].stationId);
+        out << "HANG " << from << " " << at << " " << to << " " << Fmt(leg.horizAngleDeg);
+        if (!leg.hasHorizDist && !leg.hasSlopeDist) AppendCode(out, leg.code);
+        out << "\n";
+    }
+    if (leg.hasHorizDist) {
+        out << "HDIST " << at << " " << to << " " << Fmt(leg.horizDist);
+        AppendCode(out, leg.code);
+        out << "\n";
+    }
+    if (!rawReproducesReduced && leg.hasSlopeDist) {
+        out << "SDIST " << at << " " << to << " " << Fmt(leg.slopeDist);
+        if (!leg.hasHorizDist) AppendCode(out, leg.code);
+        out << "\n";
+    }
+    if (!rawReproducesReduced && leg.hasVertAngle)
+        out << "VANG " << at << " " << to << " " << Fmt(leg.vertAngleDeg)
+            << " " << (leg.isZenithAngle ? "ZENITH" : "ELEV") << "\n";
+    AppendHeights(out, at, to, leg.instrumentHeight, leg.targetHeight,
+                  leg.hasInstrumentHeight, leg.hasTargetHeight, anySetHasTargetHeight);
+    if (!leg.description.empty())
+        out << "DESC " << at << " " << to << " " << leg.description << "\n";
+    if (leg.hasPrismError || (leg.hasPrismConstant && !anySetHasPrismConst))
+        out << "PRISM " << at << " " << to
+            << " " << Fmt(leg.hasPrismConstant ? leg.prismConstant : 0.0, 4)
+            << " " << Fmt(leg.hasPrismError ? leg.prismError : 0.0, 4) << "\n";
+    if (leg.hasPoleError)
+        out << "POLE " << at << " " << to << " " << Fmt(leg.poleError, 4) << "\n";
+    if (leg.hasTsWeights)
+        out << "TSERR " << at << " " << to
+            << " " << Fmt(leg.tsWeights.sigmaAngleSec, 3)
+            << " " << Fmt(leg.tsWeights.sigmaDistConstFt, 4)
+            << " " << Fmt(leg.tsWeights.sigmaDistPpm, 3) << "\n";
+}
+
+static void AppendSideShotBlock(std::ostream& out, const TraverseSideShot& ss) {
+    out << "\nSTN " << ss.atStationId << " " << ss.stationId << " "
+        << (ss.isCheckShot ? "CHECK" : "SIDE");
+    if (ss.isCheckShot && ss.hasKnownCoords)
+        out << " " << Fmt(ss.knownEasting) << " " << Fmt(ss.knownNorthing);
+    out << "\n";
+
+    bool rawReproducesReduced = false;
+    bool anySetHasTargetHeight = false;
+    if (!ss.rawSets.empty()) {
+        for (const TraverseMeasSet& s : ss.rawSets) {
+            if ((s.hasF1 && s.f1Enabled && s.hasF1TargetHeight) || (s.hasF2 && s.f2Enabled && s.hasF2TargetHeight))
+                anySetHasTargetHeight = true;
+        }
+        TraverseSideShot check = ss;
+        ReduceSideShotFromSets(check);
+        auto sameAngle = [](double a, double b) { return std::abs(std::remainder(a - b, 360.0)) < 1e-9; };
+        rawReproducesReduced =
+            (check.hasHorizAngle == ss.hasHorizAngle) &&
+            (!ss.hasHorizAngle || sameAngle(check.horizAngleDeg, ss.horizAngleDeg)) &&
+            (check.hasSlopeDist == ss.hasSlopeDist) &&
+            (!ss.hasSlopeDist || std::abs(check.slopeDist - ss.slopeDist) < 1e-9) &&
+            (check.hasVertAngle == ss.hasVertAngle) &&
+            (!ss.hasVertAngle || (check.isZenithAngle == ss.isZenithAngle && std::abs(check.vertAngleDeg - ss.vertAngleDeg) < 1e-9));
+        if (ss.hasBacksightCircle)
+            out << "BS " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.backsightCircleDeg) << "\n";
+        const bool codeOnRaw = !ss.code.empty() && rawReproducesReduced && !ss.hasHorizDist;
+        AppendRawSetLines(out, "F1", "F2", ss.atStationId, ss.stationId, ss.rawSets, codeOnRaw, ss.code);
+    }
+
+    if (!rawReproducesReduced && ss.hasHorizAngle) {
+        out << "HANG REF " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.horizAngleDeg);
+        if (!ss.hasHorizDist && !ss.hasSlopeDist) AppendCode(out, ss.code);
+        out << "\n";
+    }
+    if (ss.hasHorizDist) {
+        out << "HDIST " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.horizDist);
+        AppendCode(out, ss.code);
+        out << "\n";
+    }
+    if (!rawReproducesReduced && ss.hasSlopeDist) {
+        out << "SDIST " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.slopeDist);
+        if (!ss.hasHorizDist) AppendCode(out, ss.code);
+        out << "\n";
+    }
+    if (!rawReproducesReduced && ss.hasVertAngle)
+        out << "VANG " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.vertAngleDeg)
+            << " " << (ss.isZenithAngle ? "ZENITH" : "ELEV") << "\n";
+    AppendHeights(out, ss.atStationId, ss.stationId, ss.instrumentHeight, ss.targetHeight,
+                  ss.hasInstrumentHeight, ss.hasTargetHeight, anySetHasTargetHeight);
+    if (!ss.description.empty())
+        out << "DESC " << ss.atStationId << " " << ss.stationId << " " << ss.description << "\n";
 }
 
 static void AppendOrderedBody(std::ostringstream& out, const TraverseData& td) {
@@ -248,77 +452,14 @@ static void AppendOrderedBody(std::ostringstream& out, const TraverseData& td) {
     };
 
     for (size_t i = 0; i < td.legs.size(); ++i) {
-        const TraverseLeg& leg = td.legs[i];
-        const int at = (i == 0) ? td.startStationId : td.legs[i - 1].stationId;
-        const int to = leg.stationId;
         std::ostringstream block;
-        block << "\nSTN " << at << " " << to << "\n";
-        if (leg.hasHorizAngle) {
-            const std::string from = (i == 0) ? "REF"
-                                               : std::to_string((i == 1) ? td.startStationId
-                                                                          : td.legs[i - 2].stationId);
-            block << "HANG " << from << " " << at << " " << to << " " << Fmt(leg.horizAngleDeg);
-            if (!leg.hasHorizDist && !leg.hasSlopeDist) AppendCode(block, leg.code);
-            block << "\n";
-        }
-        if (leg.hasHorizDist) {
-            block << "HDIST " << at << " " << to << " " << Fmt(leg.horizDist);
-            AppendCode(block, leg.code);
-            block << "\n";
-        }
-        if (leg.hasSlopeDist) {
-            block << "SDIST " << at << " " << to << " " << Fmt(leg.slopeDist);
-            if (!leg.hasHorizDist) AppendCode(block, leg.code);
-            block << "\n";
-        }
-        if (leg.hasVertAngle)
-            block << "VANG " << at << " " << to << " " << Fmt(leg.vertAngleDeg)
-                  << " " << (leg.isZenithAngle ? "ZENITH" : "ELEV") << "\n";
-        AppendHeights(block, at, to, leg.instrumentHeight, leg.targetHeight);
-        if (!leg.description.empty())
-            block << "DESC " << at << " " << to << " " << leg.description << "\n";
-        if (leg.hasPrismConstant || leg.hasPrismError)
-            block << "PRISM " << at << " " << to
-                  << " " << Fmt(leg.hasPrismConstant ? leg.prismConstant : 0.0, 4)
-                  << " " << Fmt(leg.hasPrismError ? leg.prismError : 0.0, 4) << "\n";
-        if (leg.hasPoleError)
-            block << "POLE " << at << " " << to << " " << Fmt(leg.poleError, 4) << "\n";
-        if (leg.hasTsWeights)
-            block << "TSERR " << at << " " << to
-                  << " " << Fmt(leg.tsWeights.sigmaAngleSec, 3)
-                  << " " << Fmt(leg.tsWeights.sigmaDistConstFt, 4)
-                  << " " << Fmt(leg.tsWeights.sigmaDistPpm, 3) << "\n";
-        add(leg.sourceOrder, 0, block.str());
+        AppendLegBlock(block, td, i);
+        add(td.legs[i].sourceOrder, 0, block.str());
     }
 
     for (const TraverseSideShot& ss : td.sideShots) {
         std::ostringstream block;
-        block << "\nSTN " << ss.atStationId << " " << ss.stationId << " "
-              << (ss.isCheckShot ? "CHECK" : "SIDE");
-        if (ss.isCheckShot && ss.hasKnownCoords)
-            block << " " << Fmt(ss.knownEasting) << " " << Fmt(ss.knownNorthing);
-        block << "\n";
-        if (ss.hasHorizAngle) {
-            block << "HANG REF " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.horizAngleDeg);
-            if (!ss.hasHorizDist && !ss.hasSlopeDist) AppendCode(block, ss.code);
-            block << "\n";
-        }
-        if (ss.hasHorizDist) {
-            block << "HDIST " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.horizDist);
-            AppendCode(block, ss.code);
-            block << "\n";
-        }
-        if (ss.hasSlopeDist) {
-            block << "SDIST " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.slopeDist);
-            if (!ss.hasHorizDist) AppendCode(block, ss.code);
-            block << "\n";
-        }
-        if (ss.hasVertAngle)
-            block << "VANG " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.vertAngleDeg)
-                  << " " << (ss.isZenithAngle ? "ZENITH" : "ELEV") << "\n";
-        AppendHeights(block, ss.atStationId, ss.stationId, ss.instrumentHeight, ss.targetHeight);
-        if (!ss.description.empty())
-            block << "DESC " << ss.atStationId << " " << ss.stationId << " " << ss.description << "\n";
+        AppendSideShotBlock(block, ss);
         add(ss.sourceOrder, 1, block.str());
     }
 
@@ -418,85 +559,20 @@ std::string Serialize(const TraverseData& td, const LsaWeights& weights) {
         << " " << Fmt(weights.sigmaDistConstFt, 4)
         << " " << Fmt(weights.sigmaDistPpm, 3)
         << "\n";
+    for (const auto& [id, name] : td.stationNames) {
+        if (!name.empty()) out << "NAME " << id << " " << name << "\n";
+    }
 
     if (UsesSourceOrder(td)) {
         AppendOrderedBody(out, td);
         return AlignColumns(out.str());
     }
 
-    for (size_t i = 0; i < td.legs.size(); ++i) {
-        const TraverseLeg& leg = td.legs[i];
-        const int at = (i == 0) ? td.startStationId : td.legs[i - 1].stationId;
-        const int to = leg.stationId;
+    for (size_t i = 0; i < td.legs.size(); ++i)
+        AppendLegBlock(out, td, i);
 
-        out << "\nSTN " << at << " " << to << "\n";
-
-        if (leg.hasHorizAngle) {
-            const std::string from = (i == 0) ? "REF"
-                                               : std::to_string((i == 1) ? td.startStationId
-                                                                          : td.legs[i - 2].stationId);
-            out << "HANG " << from << " " << at << " " << to << " " << Fmt(leg.horizAngleDeg);
-            if (!leg.hasHorizDist && !leg.hasSlopeDist) AppendCode(out, leg.code);
-            out << "\n";
-        }
-        if (leg.hasHorizDist) {
-            out << "HDIST " << at << " " << to << " " << Fmt(leg.horizDist);
-            AppendCode(out, leg.code);
-            out << "\n";
-        }
-        if (leg.hasSlopeDist) {
-            out << "SDIST " << at << " " << to << " " << Fmt(leg.slopeDist);
-            if (!leg.hasHorizDist) AppendCode(out, leg.code);
-            out << "\n";
-        }
-        if (leg.hasVertAngle)
-            out << "VANG " << at << " " << to << " " << Fmt(leg.vertAngleDeg)
-                << " " << (leg.isZenithAngle ? "ZENITH" : "ELEV") << "\n";
-        AppendHeights(out, at, to, leg.instrumentHeight, leg.targetHeight);
-        if (!leg.description.empty())
-            out << "DESC " << at << " " << to << " " << leg.description << "\n";
-        if (leg.hasPrismConstant || leg.hasPrismError)
-            out << "PRISM " << at << " " << to
-                << " " << Fmt(leg.hasPrismConstant ? leg.prismConstant : 0.0, 4)
-                << " " << Fmt(leg.hasPrismError ? leg.prismError : 0.0, 4) << "\n";
-        if (leg.hasPoleError)
-            out << "POLE " << at << " " << to << " " << Fmt(leg.poleError, 4) << "\n";
-        if (leg.hasTsWeights)
-            out << "TSERR " << at << " " << to
-                << " " << Fmt(leg.tsWeights.sigmaAngleSec, 3)
-                << " " << Fmt(leg.tsWeights.sigmaDistConstFt, 4)
-                << " " << Fmt(leg.tsWeights.sigmaDistPpm, 3) << "\n";
-    }
-
-    for (const TraverseSideShot& ss : td.sideShots) {
-        out << "\nSTN " << ss.atStationId << " " << ss.stationId << " "
-            << (ss.isCheckShot ? "CHECK" : "SIDE");
-        if (ss.isCheckShot && ss.hasKnownCoords)
-            out << " " << Fmt(ss.knownEasting) << " " << Fmt(ss.knownNorthing);
-        out << "\n";
-
-        if (ss.hasHorizAngle) {
-            out << "HANG REF " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.horizAngleDeg);
-            if (!ss.hasHorizDist && !ss.hasSlopeDist) AppendCode(out, ss.code);
-            out << "\n";
-        }
-        if (ss.hasHorizDist) {
-            out << "HDIST " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.horizDist);
-            AppendCode(out, ss.code);
-            out << "\n";
-        }
-        if (ss.hasSlopeDist) {
-            out << "SDIST " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.slopeDist);
-            if (!ss.hasHorizDist) AppendCode(out, ss.code);
-            out << "\n";
-        }
-        if (ss.hasVertAngle)
-            out << "VANG " << ss.atStationId << " " << ss.stationId << " " << Fmt(ss.vertAngleDeg)
-                << " " << (ss.isZenithAngle ? "ZENITH" : "ELEV") << "\n";
-        AppendHeights(out, ss.atStationId, ss.stationId, ss.instrumentHeight, ss.targetHeight);
-        if (!ss.description.empty())
-            out << "DESC " << ss.atStationId << " " << ss.stationId << " " << ss.description << "\n";
-    }
+    for (const TraverseSideShot& ss : td.sideShots)
+        AppendSideShotBlock(out, ss);
 
     auto writeFix = [](const NetworkComponent& component) {
         if (component.fix == NetworkFix::Fixed) return std::string("!");
@@ -562,8 +638,15 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
     bool sawStation = false;
 
     std::vector<TraverseLeg> newLegs;
+    struct LegExplicitFlags {
+        bool hang = false, sdist = false, vang = false, prism = false;
+        double hangDeg = 0.0, sdistVal = 0.0, vangDeg = 0.0, prismConst = 0.0;
+        bool vangZenith = true, hasSdist = false, hasPrismConst = false;
+    };
+    std::vector<LegExplicitFlags> legExplicit;
     std::unordered_map<int, size_t> toIndex;  // TO station -> index in newLegs
     std::vector<TraverseSideShot> newSideShots;
+    std::vector<LegExplicitFlags> sideExplicit;
     int nextSourceOrder = 1;
     std::vector<TraverseData::SourceComment> pendingNotes;
     auto flushNotes = [&](int before) {
@@ -666,6 +749,20 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
             newTd.startNorthing = n;
             newTd.startElevation = z;
             sawStation = true;
+        } else if (directive == "NAME") {
+            int id = 0;
+            if (toks.size() < 3 || !ParseIntTok(toks[1], &id))
+                return fail("expected NAME <id> <station-name>");
+            auto isSpace = [](char c) { return std::isspace(static_cast<unsigned char>(c)); };
+            size_t pos = 0;
+            for (int skip = 0; skip < 2 && pos < line.size(); ++skip) {
+                while (pos < line.size() && isSpace(line[pos])) ++pos;
+                while (pos < line.size() && !isSpace(line[pos])) ++pos;
+            }
+            while (pos < line.size() && isSpace(line[pos])) ++pos;
+            const std::string name = (pos < line.size()) ? line.substr(pos) : std::string();
+            if (name.empty()) return fail("expected NAME <id> <station-name>");
+            TraverseSetStationName(newTd, id, name);
         } else if (directive == "BEARING") {
             double deg;
             if (toks.size() < 2 || !ParseDoubleTok(toks[1], &deg))
@@ -683,12 +780,15 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
             newTd.endElevation = z;
             newTd.hasEndCoordinates = true;
         } else if (directive == "LOOP") {
-            if (toks.size() < 2) return fail("expected LOOP ON|OFF");
-            newTd.isClosedLoop = (ToUpper(toks[1]) == "ON");
+            const std::string setting = toks.size() >= 2 ? ToUpper(toks[1]) : "";
+            if (setting != "ON" && setting != "OFF") return fail("LOOP: choose ON or OFF");
+            newTd.isClosedLoop = (setting == "ON");
         } else if (directive == "SCALE") {
-            if (toks.size() < 2) return fail("expected SCALE ON|OFF [COMBINED|GRID]");
-            newTd.applyScaleFactor = (ToUpper(toks[1]) == "ON");
+            const std::string setting = toks.size() >= 2 ? ToUpper(toks[1]) : "";
+            if (setting != "ON" && setting != "OFF") return fail("SCALE: choose ON or OFF");
             const std::string kind = (toks.size() >= 3) ? ToUpper(toks[2]) : "COMBINED";
+            if (kind != "COMBINED" && kind != "GRID") return fail("SCALE: choose COMBINED or GRID for the factor type");
+            newTd.applyScaleFactor = (setting == "ON");
             newTd.scaleFactorKind = (kind == "GRID") ? TraverseData::ScaleFactorKind::GridOnly
                                                       : TraverseData::ScaleFactorKind::Combined;
         } else if (directive == "ERRORS") {
@@ -719,9 +819,9 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 ss.stationId = to;
                 ss.isZenithAngle = true;
                 ss.isCheckShot = (kind == "CHECK");
-                if (ss.isCheckShot && toks.size() >= 6) {
+                if (ss.isCheckShot && toks.size() > 4) {
                     double ke, kn;
-                    if (!ParseDoubleTok(toks[4], &ke) || !ParseDoubleTok(toks[5], &kn))
+                    if (toks.size() < 6 || !ParseDoubleTok(toks[4], &ke) || !ParseDoubleTok(toks[5], &kn))
                         return fail("expected STN <at> <to> CHECK [known-e known-n]");
                     ss.knownEasting = ke;
                     ss.knownNorthing = kn;
@@ -729,6 +829,7 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 }
                 ss.sourceOrder = assignOrder();
                 newSideShots.push_back(std::move(ss));
+                sideExplicit.emplace_back();
                 sideIndex[to] = newSideShots.size() - 1;
             } else if (!kind.empty()) {
                 return fail("STN: unknown modifier \"" + toks[3] + "\" (expected SIDE or CHECK)");
@@ -742,11 +843,14 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 leg.isZenithAngle = true;
                 leg.sourceOrder = assignOrder();
                 newLegs.push_back(std::move(leg));
+                legExplicit.emplace_back();
                 toIndex[to] = newLegs.size() - 1;
             }
         } else if (directive == "HANG" || directive == "HDIST" || directive == "SDIST" ||
                    directive == "VANG" || directive == "DESC" || directive == "PRISM" ||
-                   directive == "POLE" || directive == "TSERR" || directive == "HEIGHTS") {
+                   directive == "POLE" || directive == "TSERR" || directive == "HEIGHTS" ||
+                   directive == "HI" || directive == "BS" || directive == "BSF1" || directive == "BSF2" ||
+                   directive == "F1" || directive == "F2") {
             // All of these share the same <at> <to> addressing, at a different token
             // offset for HANG (which carries <from> first).
             const size_t atPos = (directive == "HANG") ? 2 : 1;
@@ -760,6 +864,7 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
             TraverseLeg* legPtr = nullptr;
             TraverseSideShot* sidePtr = nullptr;
             size_t legIdx = 0;
+            size_t sideIdx = 0;
             const auto itLeg = toIndex.find(to);
             if (itLeg != toIndex.end()) {
                 legIdx = itLeg->second;
@@ -773,7 +878,8 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 if (itSide == sideIndex.end())
                     return fail("station " + std::to_string(to) + " not declared (use STN " +
                                 std::to_string(at) + " " + std::to_string(to) + " first)");
-                sidePtr = &newSideShots[itSide->second];
+                sideIdx = itSide->second;
+                sidePtr = &newSideShots[sideIdx];
                 if (at != sidePtr->atStationId)
                     return fail("AT " + std::to_string(at) + " doesn't match the station (" +
                                 std::to_string(sidePtr->atStationId) + ") this side/check shot was declared at");
@@ -783,12 +889,98 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 else sidePtr->code = lineCode;
             }
 
-            if (directive == "PRISM" || directive == "POLE" || directive == "TSERR") {
+            if (directive == "PRISM" || directive == "POLE" || directive == "TSERR" ||
+                directive == "BSF1" || directive == "BSF2") {
                 if (sidePtr)
-                    return fail(directive + " does not apply to a side/check shot (no least-squares adjustment uses it)");
+                    return fail(directive + " does not apply to a side/check shot");
             }
 
-            if (directive == "HANG") {
+            if (directive == "BS") {
+                double deg = 0.0;
+                if (toks.size() < 4 || !TraverseParseAngle(toks[3], &deg) || !std::isfinite(deg))
+                    return fail("expected BS <at> <to> <backsight-circle-deg>");
+                if (legPtr) {
+                    legPtr->backsightCircleDeg = TraverseNormBearing(deg);
+                    legPtr->hasBacksightCircle = true;
+                } else {
+                    sidePtr->backsightCircleDeg = TraverseNormBearing(deg);
+                    sidePtr->hasBacksightCircle = true;
+                }
+            } else if (directive == "F1" || directive == "F2" || directive == "BSF1" || directive == "BSF2") {
+                int setNo = 0;
+                double hz = 0.0, sd = 0.0, va = 0.0;
+                if (toks.size() < 4 || !ParseIntTok(toks[3], &setNo) || setNo <= 0)
+                    return fail(directive + ": enter a positive whole number for the set");
+                if (toks.size() < 5 || !TraverseParseAngle(toks[4], &hz) || !std::isfinite(hz))
+                    return fail(directive + ": enter a horizontal circle angle");
+                if (toks.size() < 6 || !ParseDoubleTok(toks[5], &sd) || !std::isfinite(sd) || sd < 0.0)
+                    return fail(directive + ": enter a slope distance of zero or greater");
+                if (toks.size() < 7 || !TraverseParseAngle(toks[6], &va) || !std::isfinite(va))
+                    return fail(directive + ": enter a zenith angle");
+                double ht = 0.0, pc = 0.0;
+                bool hasHt = false, hasPc = false, enabled = true, useZ = true;
+                for (size_t k = 7; k < toks.size(); ) {
+                    const std::string tag = ToUpper(toks[k]);
+                    if (tag == "HT") {
+                        if (k + 1 >= toks.size() || !ParseDoubleTok(toks[k + 1], &ht) || !std::isfinite(ht))
+                            return fail(directive + ": expected a number after HT");
+                        hasHt = true;
+                        k += 2;
+                    } else if (tag == "PC") {
+                        if (k + 1 >= toks.size() || !ParseDoubleTok(toks[k + 1], &pc) || !std::isfinite(pc))
+                            return fail(directive + ": expected a number after PC");
+                        hasPc = true;
+                        k += 2;
+                    } else if (tag == "NOZ") {
+                        useZ = false;
+                        k += 1;
+                    } else if (tag == "OFF") {
+                        enabled = false;
+                        k += 1;
+                    } else {
+                        return fail(directive + ": unknown option \"" + toks[k] + "\" (expected HT, PC, NOZ, or OFF)");
+                    }
+                }
+                const bool isBacksight = (directive == "BSF1" || directive == "BSF2");
+                const bool isF1 = (directive == "F1" || directive == "BSF1");
+                std::vector<TraverseMeasSet>& targetSets = isBacksight ? legPtr->backsightRawSets
+                                                                       : (legPtr ? legPtr->rawSets : sidePtr->rawSets);
+                TraverseMeasSet* setPtr = nullptr;
+                for (TraverseMeasSet& existing : targetSets) {
+                    if (existing.setNo == setNo) { setPtr = &existing; break; }
+                }
+                if (!setPtr) {
+                    TraverseMeasSet ms;
+                    ms.setNo = setNo;
+                    targetSets.push_back(ms);
+                    setPtr = &targetSets.back();
+                }
+                if (isF1) {
+                    if (setPtr->hasF1) return fail("duplicate " + directive + " observation for set " + std::to_string(setNo));
+                    setPtr->hasF1 = true;
+                    setPtr->f1Enabled = enabled;
+                    setPtr->f1UseZ = useZ;
+                    setPtr->f1HzDec = TraverseNormBearing(hz);
+                    setPtr->f1Sd = sd;
+                    setPtr->f1VaDec = va;
+                    setPtr->hasF1TargetHeight = hasHt;
+                    setPtr->f1TargetHeight = hasHt ? ht : 0.0;
+                    setPtr->hasF1PrismConstant = hasPc;
+                    setPtr->f1PrismConstant = hasPc ? pc : 0.0;
+                } else {
+                    if (setPtr->hasF2) return fail("duplicate " + directive + " observation for set " + std::to_string(setNo));
+                    setPtr->hasF2 = true;
+                    setPtr->f2Enabled = enabled;
+                    setPtr->f2UseZ = useZ;
+                    setPtr->f2HzDec = TraverseNormBearing(hz);
+                    setPtr->f2Sd = sd;
+                    setPtr->f2VaDec = va;
+                    setPtr->hasF2TargetHeight = hasHt;
+                    setPtr->f2TargetHeight = hasHt ? ht : 0.0;
+                    setPtr->hasF2PrismConstant = hasPc;
+                    setPtr->f2PrismConstant = hasPc ? pc : 0.0;
+                }
+            } else if (directive == "HANG") {
                 // toks[1] is FROM: unconstrained for a side/check shot (no "previous leg")
                 // and for the first leg (no modeled backsight station — the literal REF is
                 // round-tripped there); otherwise must equal the station occupied by the
@@ -808,10 +1000,14 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                     legPtr->horizAngleDeg = ang;
                     legPtr->hasHorizAngle = true;
                     legPtr->horizAngleBuf = Fmt(ang);
+                    legExplicit[legIdx].hang = true;
+                    legExplicit[legIdx].hangDeg = ang;
                 } else {
                     sidePtr->horizAngleDeg = ang;
                     sidePtr->hasHorizAngle = true;
                     sidePtr->horizAngleBuf = Fmt(ang);
+                    sideExplicit[sideIdx].hang = true;
+                    sideExplicit[sideIdx].hangDeg = ang;
                 }
             } else if (directive == "HDIST") {
                 double dist;
@@ -823,23 +1019,42 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 double dist;
                 if (toks.size() < 4 || !ParseDoubleTok(toks[3], &dist))
                     return fail("expected SDIST <at> <to> <dist>");
-                if (legPtr) { legPtr->slopeDist = dist; legPtr->hasSlopeDist = (dist > 0.0); }
-                else { sidePtr->slopeDist = dist; sidePtr->hasSlopeDist = (dist > 0.0); }
+                if (legPtr) {
+                    legPtr->slopeDist = dist;
+                    legPtr->hasSlopeDist = (dist > 0.0);
+                    legExplicit[legIdx].sdist = true;
+                    legExplicit[legIdx].sdistVal = dist;
+                    legExplicit[legIdx].hasSdist = (dist > 0.0);
+                } else {
+                    sidePtr->slopeDist = dist;
+                    sidePtr->hasSlopeDist = (dist > 0.0);
+                    sideExplicit[sideIdx].sdist = true;
+                    sideExplicit[sideIdx].sdistVal = dist;
+                    sideExplicit[sideIdx].hasSdist = (dist > 0.0);
+                }
             } else if (directive == "VANG") {
                 double ang;
                 if (toks.size() < 4 || !ParseDoubleTok(toks[3], &ang))
                     return fail("expected VANG <at> <to> <angle-deg> [ZENITH|ELEV]");
-                const bool zenith = (toks.size() < 5) || (ToUpper(toks[4]) != "ELEV");
+                const std::string kind = toks.size() >= 5 ? ToUpper(toks[4]) : "ZENITH";
+                if (kind != "ZENITH" && kind != "ELEV") return fail("VANG: choose ZENITH or ELEV for the angle type");
+                const bool zenith = kind == "ZENITH";
                 if (legPtr) {
                     legPtr->vertAngleDeg = ang;
                     legPtr->hasVertAngle = true;
                     legPtr->vertAngleBuf = Fmt(ang);
                     legPtr->isZenithAngle = zenith;
+                    legExplicit[legIdx].vang = true;
+                    legExplicit[legIdx].vangDeg = ang;
+                    legExplicit[legIdx].vangZenith = zenith;
                 } else {
                     sidePtr->vertAngleDeg = ang;
                     sidePtr->hasVertAngle = true;
                     sidePtr->vertAngleBuf = Fmt(ang);
                     sidePtr->isZenithAngle = zenith;
+                    sideExplicit[sideIdx].vang = true;
+                    sideExplicit[sideIdx].vangDeg = ang;
+                    sideExplicit[sideIdx].vangZenith = zenith;
                 }
             } else if (directive == "DESC") {  // everything after the <to> token, verbatim.
                 auto isSpace = [](char c) { return std::isspace(static_cast<unsigned char>(c)); };
@@ -855,12 +1070,32 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 const std::string desc = (pos < line.size()) ? line.substr(pos) : "";
                 if (legPtr) legPtr->description = desc;
                 else sidePtr->description = desc;
+            } else if (directive == "HI") {
+                double instrument;
+                if (toks.size() < 4 || !ParseDoubleTok(toks[3], &instrument))
+                    return fail("expected HI <at> <to> <instrument>");
+                if (legPtr) {
+                    legPtr->instrumentHeight = instrument;
+                    legPtr->hasInstrumentHeight = true;
+                } else {
+                    sidePtr->instrumentHeight = instrument;
+                    sidePtr->hasInstrumentHeight = true;
+                }
             } else if (directive == "HEIGHTS") {
                 double instrument, target;
                 if (toks.size() < 5 || !ParseDoubleTok(toks[3], &instrument) || !ParseDoubleTok(toks[4], &target))
                     return fail("expected HEIGHTS <at> <to> <instrument> <target>");
-                (legPtr ? legPtr->instrumentHeight : sidePtr->instrumentHeight) = instrument;
-                (legPtr ? legPtr->targetHeight : sidePtr->targetHeight) = target;
+                if (legPtr) {
+                    legPtr->instrumentHeight = instrument;
+                    legPtr->hasInstrumentHeight = true;
+                    legPtr->targetHeight = target;
+                    legPtr->hasTargetHeight = true;
+                } else {
+                    sidePtr->instrumentHeight = instrument;
+                    sidePtr->hasInstrumentHeight = true;
+                    sidePtr->targetHeight = target;
+                    sidePtr->hasTargetHeight = true;
+                }
             } else if (directive == "PRISM") {
                 double constant, error;
                 if (toks.size() < 5 || !ParseDoubleTok(toks[3], &constant) || !ParseDoubleTok(toks[4], &error))
@@ -869,6 +1104,9 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
                 legPtr->hasPrismConstant = (constant != 0.0);
                 legPtr->prismError = error;
                 legPtr->hasPrismError = (error != 0.0);
+                legExplicit[legIdx].prism = true;
+                legExplicit[legIdx].prismConst = constant;
+                legExplicit[legIdx].hasPrismConst = (constant != 0.0);
             } else if (directive == "POLE") {
                 double error;
                 if (toks.size() < 4 || !ParseDoubleTok(toks[3], &error))
@@ -1041,6 +1279,82 @@ bool Parse(const std::string& text, TraverseData& td, LsaWeights& weights, std::
     if (hasNetwork && newTd.networkStations.empty() && !sawStation) {
         errorMsg = "a network measurement needs CTRL or STATION coordinates";
         return false;
+    }
+
+    for (size_t i = 0; i < newLegs.size(); ++i) {
+        TraverseLeg& leg = newLegs[i];
+        if (leg.rawSets.empty()) continue;
+        const LegExplicitFlags& exp = legExplicit[i];
+        bool anySetHasTargetHeight = false;
+        bool anySetHasPrismConst = false;
+        for (const TraverseMeasSet& ms : leg.rawSets) {
+            if ((ms.hasF1 && ms.f1Enabled && ms.hasF1TargetHeight) || (ms.hasF2 && ms.f2Enabled && ms.hasF2TargetHeight))
+                anySetHasTargetHeight = true;
+            if ((ms.hasF1 && ms.f1Enabled && ms.hasF1PrismConstant) || (ms.hasF2 && ms.f2Enabled && ms.hasF2PrismConstant))
+                anySetHasPrismConst = true;
+        }
+        const double savedTargetHeight = leg.targetHeight;
+        const bool savedHasTargetHeight = leg.hasTargetHeight;
+        ReduceLegFromSets(leg);
+        if (!anySetHasTargetHeight) {
+            leg.targetHeight = savedTargetHeight;
+            leg.hasTargetHeight = savedHasTargetHeight;
+        }
+        if (exp.hang) {
+            leg.horizAngleDeg = exp.hangDeg;
+            leg.hasHorizAngle = true;
+            leg.horizAngleBuf = Fmt(exp.hangDeg);
+        }
+        if (exp.sdist) {
+            leg.slopeDist = exp.sdistVal;
+            leg.hasSlopeDist = exp.hasSdist;
+        }
+        if (exp.vang) {
+            leg.vertAngleDeg = exp.vangDeg;
+            leg.hasVertAngle = true;
+            leg.vertAngleBuf = Fmt(exp.vangDeg);
+            leg.isZenithAngle = exp.vangZenith;
+        } else if (leg.hasHorizDist && !leg.hasSlopeDist && exp.hang) {
+            // Manually entered horizontal-distance leg with rawSets carrying angle only (no vertical observation).
+            leg.hasVertAngle = false;
+        }
+        if (exp.prism && !anySetHasPrismConst) {
+            leg.prismConstant = exp.prismConst;
+            leg.hasPrismConstant = exp.hasPrismConst;
+        }
+    }
+
+    for (size_t i = 0; i < newSideShots.size(); ++i) {
+        TraverseSideShot& ss = newSideShots[i];
+        if (ss.rawSets.empty()) continue;
+        const LegExplicitFlags& exp = sideExplicit[i];
+        bool anySetHasTargetHeight = false;
+        for (const TraverseMeasSet& ms : ss.rawSets) {
+            if ((ms.hasF1 && ms.f1Enabled && ms.hasF1TargetHeight) || (ms.hasF2 && ms.f2Enabled && ms.hasF2TargetHeight))
+                anySetHasTargetHeight = true;
+        }
+        const double savedTargetHeight = ss.targetHeight;
+        const bool savedHasTargetHeight = ss.hasTargetHeight;
+        ReduceSideShotFromSets(ss);
+        if (!anySetHasTargetHeight) {
+            ss.targetHeight = savedTargetHeight;
+            ss.hasTargetHeight = savedHasTargetHeight;
+        }
+        if (exp.hang) {
+            ss.horizAngleDeg = exp.hangDeg;
+            ss.hasHorizAngle = true;
+            ss.horizAngleBuf = Fmt(exp.hangDeg);
+        }
+        if (exp.sdist) {
+            ss.slopeDist = exp.sdistVal;
+            ss.hasSlopeDist = exp.hasSdist;
+        }
+        if (exp.vang) {
+            ss.vertAngleDeg = exp.vangDeg;
+            ss.hasVertAngle = true;
+            ss.vertAngleBuf = Fmt(exp.vangDeg);
+            ss.isZenithAngle = exp.vangZenith;
+        }
     }
 
     flushNotes(nextSourceOrder);

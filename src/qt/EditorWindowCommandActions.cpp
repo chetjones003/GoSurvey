@@ -248,7 +248,9 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   else if (verb == "DRAWINGRECOVERY" || verb == "RECOVER") ShowAutosaveRecoveryDialog(true);
   else if (verb == "PDFVIEW") ShowPdf();
   else if (verb == "PDFSPLIT") ShowPdfSplit();
-  else if (verb == "LSA" || verb == "TRAVERSE") ShowAdjustment();
+  else if (verb == "LSAEDITOR" || verb == "LSA EDITOR" || verb == "LSA" ||
+           verb == "TRAVERSE" || verb == "TRAV" || verb == "TRAVERSEEDITOR")
+    ShowAdjustment();
   else if (verb == "POINTDATABASE") ShowPoints(true);
   else {
     if (m_State.activeDrawingIdx == 0) NewDrawing();

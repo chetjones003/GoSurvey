@@ -279,7 +279,7 @@ These open as separate windows.
 | **Import points** / **Export points** | `IMPORTPOINTS` / `EXPORTPOINTS` |
 | **Point Groups** | Ribbon Survey → Groups |
 | **Surfaces** | Ribbon Survey → Surfaces |
-| **Traverse Editor** | Ribbon Survey → Traverse |
+| **LSA Editor** | `LSAEDITOR` / `LSA`, or ribbon Survey → LSA Editor |
 | **Quick Select** | `QUICKSELECT` / `QS` |
 | **Selection panel** | Status bar **SEL** |
 | **Align results** | Automatically, once `ALIGN` has pairs |

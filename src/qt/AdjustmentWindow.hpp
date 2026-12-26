@@ -6,6 +6,9 @@
 #include <future>
 #include <functional>
 #include <memory>
+#include <set>
+#include <tuple>
+#include <utility>
 #include <QStringList>
 #include <vector>
 class QPlainTextEdit;
@@ -14,12 +17,17 @@ class QLabel;
 class QTimer;
 class QAction;
 class QListWidget;
+class QStackedWidget;
+class QDragEnterEvent;
+class QDropEvent;
+class QLineEdit;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QSpinBox;
 class QEvent;
 class QTabWidget;
+class QPushButton;
 class QSyntaxHighlighter;
 class AdjustmentPlanView;
 
@@ -42,8 +50,31 @@ public:
 protected:
   void closeEvent(QCloseEvent* event) override;
   void changeEvent(QEvent* event) override;
+  void dragEnterEvent(QDragEnterEvent* event) override;
+  void dropEvent(QDropEvent* event) override;
 private:
+  /// One shot of the table: which round it is in, its set and its face.
+  struct ShotKey {
+    int role = -1;
+    std::size_t parent = 0, set = 0;
+    bool isF2 = false;
+    bool operator<(const ShotKey& other) const {
+      return std::tie(role, parent, set, isF2) < std::tie(other.role, other.parent, other.set, other.isF2);
+    }
+  };
+  /// The traverse after one edit. Undo goes back to the one before.
+  struct EditStep {
+    QString label;
+    TraverseData data;  ///< without its raw files, which \ref sources shares between steps
+    std::shared_ptr<const std::vector<TraverseData::RawSourceFile>> sources;
+    LsaWeights weights;
+  };
   void Import();
+  void OpenPaths(const QStringList& paths);
+  QWidget* BuildSessionPanel(QWidget* parent);
+  void BuildToolbar();
+  QWidget* BuildObservationsPage(QWidget* parent);
+  QWidget* BuildPlanPanel(QWidget* parent);
   void Calculate();
   void SaveText();
   bool Save(bool saveAs = false);
@@ -61,9 +92,53 @@ private:
   void ShowSettings();
   void SetBusy(bool busy);
   void RefreshImportedFiles();
+  void RefreshRawObservations();
+  void RefreshLegReductions();
+  void RefreshStationsTable();
+  void RefreshSetups();
+  void RefreshReview();
+  void RefreshDashboard();
+  bool CanAdjust() const;
+  static bool HasShots(const TraverseData& data);
+  std::vector<TraverseMeasSet>* RoundOf(const ShotKey& shot);
+  ShotKey ShotAt(int row) const;
+  std::vector<ShotKey> SelectedShots() const;
+  void SelectRows(const std::vector<int>& rows);
+  void OnShotClicked(int row);
+  /// Selects a sight's shots, or only one of them when \p setIndex is given.
+  void ShowSight(int fromId, int toId, int setIndex = -1, bool isF2 = false);
+  void ShowStation(int stationId);
+  void ShowSetup(int setup);
+  void OnFindingClicked(int index);
+  std::pair<QString, QString> FindingText(const TraverseFinding& finding) const;
+  QStringList SightNote(int fromId, int toId) const;
+  void UpdateShotActions();
+  void ReduceParent(int role, std::size_t parent);
+  void EditSelectedShots(const QString& label, const std::function<void(const ShotKey&, TraverseMeasSet&)>& change);
+  bool ParseLength(QString text, bool allowMillimetres, double* value) const;
+  void CommitEdit(const QString& label);
+  void ShowData(const QString& toast, bool canUndo);
+  void RecordEdit(const QString& label);
+  void ResetEdits();
+  void StepEdits(bool back);
+  void UpdateUndoActions();
+  void SyncDimensionChips();
+  void ForgetView();
+  void RefreshRawSourceView();
+  void JumpToRawSourceLine(int line);
+  void OnRawObservationEdited(int row, int col);
+  void OnStationCellEdited(int row, int col);
+  void AddRawObservation();
+  void RemoveSelectedRawObservation();
+  void EnableAllObservations();
+  void BatchSetObservationFlag(bool isUseZ, bool value);
+  void BatchPromptObservationValue(int kind);
+  void TriggerAutoAdjustIfEnabled();
+  void JumpFromResidualRow(int row);
+  void RefreshResidualsTable();
   void RefreshPreview();
   void RefreshFilesAndSummary();
-  void BuildOptionsBar(QWidget* parent);
+  QWidget* BuildReductionOptions(QWidget* parent);
   void InvalidateResult();
   void SyncOptionsFromText();
   void WriteScaleDirective();
@@ -74,7 +149,7 @@ private:
   AppCommandState& m_State;
   std::vector<std::string>& m_Log;
   AdjustmentCodeEdit* m_Editor;
-  QLabel* m_Files;
+  AdjustmentCommandsPage* m_CommandsPage;
   QLabel* m_Summary;
   QLabel* m_TextStatus = nullptr;
   bool m_TextStatusIsError = false;
@@ -87,6 +162,56 @@ private:
   AdjustmentPlanView* m_ResultPlan = nullptr;
   QTabWidget* m_ContextTabs = nullptr;
   QTabWidget* m_WorkspaceTabs = nullptr;
+  QTabWidget* m_ResultsTabs = nullptr;
+  QWidget* m_RawObsPage = nullptr;
+  LsaChipBar* m_RawObsFilter = nullptr;
+  QComboBox* m_AngleFormat = nullptr;
+  QStackedWidget* m_ShotBar = nullptr;  ///< the filter, or the actions on the selected shots
+  QStackedWidget* m_ObservationPages = nullptr;
+  QLabel* m_SelectedCount = nullptr;
+  QTableWidget* m_RawObservations = nullptr;
+  QTableWidget* m_LegReductionTable = nullptr;
+  QPushButton* m_AddRawObsButton = nullptr;
+  QAction* m_RemoveRawObsAction = nullptr;
+  QPushButton* m_EnableAllObsButton = nullptr;
+  QAction* m_ViewRawSourceAction = nullptr;
+  QPushButton* m_OmitSelectedBtn = nullptr;
+  QPushButton* m_IncludeSelectedBtn = nullptr;
+  QPushButton* m_EditShotsButton = nullptr;
+  QCheckBox* m_AutoAdjustCheck = nullptr;
+  QTimer* m_AutoAdjustTimer = nullptr;
+  bool m_HasEverSolved = false;
+  bool m_AutoTriggeredRun = false;
+  QWidget* m_StationsPage = nullptr;
+  QCheckBox* m_LoopCheck = nullptr;
+  QCheckBox* m_EndControlCheck = nullptr;
+  QLineEdit* m_StartBearingEdit = nullptr;
+  QTableWidget* m_StationsTable = nullptr;
+  QCheckBox* m_SortResidualsCheck = nullptr;
+  QCheckBox* m_FlaggedOnlyCheck = nullptr;
+  LsaChipBar* m_DimMode = nullptr;
+  QListWidget* m_SetupList = nullptr;
+  QListWidget* m_FindingList = nullptr;
+  QLabel* m_ReviewTitle = nullptr;
+  std::vector<TraverseFinding> m_Findings;
+  std::set<int> m_CollapsedSetups;
+  QWidget* m_PlanDock = nullptr;
+  QAction* m_PlanToggleAction = nullptr;
+  LsaDashboard* m_Dashboard = nullptr;
+  LsaToast* m_Toast = nullptr;
+  QString m_ToastText;
+  double m_FitBefore = 0.0;  ///< the fit before the latest edit, 0 when there was none
+  QVector<double> m_FitHistory;
+  std::vector<EditStep> m_Edits;
+  std::size_t m_EditAt = 0;
+  QAction* m_UndoAction = nullptr;
+  QAction* m_RedoAction = nullptr;
+  int m_SelectedSetup = -1;  ///< leg index, or -1 for all
+  bool m_SyncingStations = false;
+  QWidget* m_RawSourcePage = nullptr;
+  QComboBox* m_RawSourceSelector = nullptr;
+  AdjustmentCodeEdit* m_RawSourceView = nullptr;
+  bool m_SyncingRawTable = false;
   std::vector<QDoubleSpinBox*> m_SettingsWeightEditors;
   QComboBox* m_SettingsAdjustmentType = nullptr;
   QSpinBox* m_SettingsMaxIterations = nullptr;
@@ -106,7 +231,6 @@ private:
   QAction* m_StopAction;
   QAction* m_AcceptAction;
   QAction* m_CommitAction;
-  QWidget* m_OptionsBar = nullptr;
   QLabel* m_UnitsLabel = nullptr;
   QCheckBox* m_CurvRefr = nullptr;
   QDoubleSpinBox* m_RefractionK = nullptr;

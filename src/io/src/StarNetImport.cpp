@@ -1005,12 +1005,14 @@ bool StarNetImport(const char* path, TraverseData& td, std::string& errorMsg) {
 
     // ---------- sequential integer id map (preserves encounter order) --------
     std::unordered_map<std::string, int> ptIdMap;
+    std::vector<std::pair<int, std::string>> idToName;
     int nextId = 1;
     auto GetId = [&](const std::string& name) -> int {
         auto it = ptIdMap.find(name);
         if (it != ptIdMap.end()) return it->second;
         const int id = nextId++;
         ptIdMap[name] = id;
+        idToName.emplace_back(id, name);
         return id;
     };
     if (sawAnyTraverse) GetId(firstOccupied);
@@ -1266,5 +1268,6 @@ bool StarNetImport(const char* path, TraverseData& td, std::string& errorMsg) {
     if (endStation == firstOccupied)
         td.isClosedLoop = true;
 
+    td.stationNames = std::move(idToName);
     return true;
 }

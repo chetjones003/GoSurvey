@@ -229,5 +229,15 @@ double LsaChiSquareCritical(double probability, int degreesOfFreedom);
 ///
 /// Never throws and never emits NaN; on any degenerate input it returns a
 /// well-formed failed result.
+/// Summary of internal network redundancy detected on an open traverse
+/// (common brace/tie points shot from >= 2 setups and reciprocal backsight rounds).
+struct TraverseBracedInfo {
+    bool canAdjustAsNetwork = false;
+    int  braceStationCount = 0;
+    int  reciprocalBacksightCount = 0;
+};
+
+TraverseBracedInfo AnalyzeBracedTraverse(const TraverseData& td);
+
 LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& weights,
                                       const std::atomic<bool>* cancelRequested = nullptr);

@@ -108,6 +108,7 @@ gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
     src/survey/src/TraverseCalc.cpp
     src/survey/src/TraverseLeastSquares.cpp
     src/survey/src/TraverseReport.cpp
+    src/survey/src/TraverseReview.cpp
     src/survey/src/PointGroupRule.cpp
     src/survey/src/SurveyPoints.cpp
     src/survey/src/SurveyPointStyleEdit.cpp
