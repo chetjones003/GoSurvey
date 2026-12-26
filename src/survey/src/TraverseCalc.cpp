@@ -221,9 +221,9 @@ void ReduceLegFromSets(TraverseLeg& leg) {
         if (s.hasF1 && s.f1Enabled) {
             f1Hz.push_back(s.f1HzDec);
             if (s.f1HasZenith) f1Va.push_back(s.f1VaDec);
-            f1Sd.push_back(s.f1Sd);
+            if (s.f1Sd > 0.0) f1Sd.push_back(s.f1Sd);
             if (s.hasF1TargetHeight) targetHeights.push_back(s.f1TargetHeight);
-            if (s.hasF1PrismConstant) {
+            if (s.hasF1PrismConstant && s.f1Sd > 0.0) {
                 prismConstantSum += s.f1PrismConstant;
                 anyPrismConstant = true;
             }
@@ -231,9 +231,9 @@ void ReduceLegFromSets(TraverseLeg& leg) {
         if (s.hasF2 && s.f2Enabled) {
             f2Hz.push_back(s.f2HzDec);
             if (s.f2HasZenith) f2Va.push_back(s.f2VaDec);
-            f2Sd.push_back(s.f2Sd);
+            if (s.f2Sd > 0.0) f2Sd.push_back(s.f2Sd);
             if (s.hasF2TargetHeight) targetHeights.push_back(s.f2TargetHeight);
-            if (s.hasF2PrismConstant) {
+            if (s.hasF2PrismConstant && s.f2Sd > 0.0) {
                 prismConstantSum += s.f2PrismConstant;
                 anyPrismConstant = true;
             }
@@ -248,10 +248,10 @@ void ReduceLegFromSets(TraverseLeg& leg) {
         leg.hasHorizAngle = false;
         leg.hasVertAngle  = false;
         leg.hasSlopeDist  = false;
-        leg.prismConstant = 0.0;
-        leg.hasPrismConstant = false;
-        leg.targetHeight = 0.0;
-        leg.hasTargetHeight = false;
+        leg.prismConstant = leg.fallbackPrismConstant.value_or(0.0);
+        leg.hasPrismConstant = leg.prismConstant != 0.0;
+        leg.targetHeight = leg.fallbackTargetHeight.value_or(0.0);
+        leg.hasTargetHeight = leg.fallbackTargetHeight.has_value();
         return;
     }
 
@@ -335,8 +335,8 @@ void ReduceLegFromSets(TraverseLeg& leg) {
         leg.prismConstant = prismConstantSum / static_cast<double>(allSd.size());
         leg.hasPrismConstant = (std::abs(leg.prismConstant) > 1e-12);
     } else {
-        leg.prismConstant = 0.0;
-        leg.hasPrismConstant = false;
+        leg.prismConstant = leg.fallbackPrismConstant.value_or(0.0);
+        leg.hasPrismConstant = leg.prismConstant != 0.0;
     }
 
     // --- Target height: mean of supplied per-observation target heights ---
@@ -346,8 +346,8 @@ void ReduceLegFromSets(TraverseLeg& leg) {
         leg.targetHeight = meanOf(targetHeights);
         leg.hasTargetHeight = true;
     } else {
-        leg.targetHeight = 0.0;
-        leg.hasTargetHeight = false;
+        leg.targetHeight = leg.fallbackTargetHeight.value_or(0.0);
+        leg.hasTargetHeight = leg.fallbackTargetHeight.has_value();
     }
 }
 
@@ -359,6 +359,8 @@ void ReduceSideShotFromSets(TraverseSideShot& ss) {
     tmp.hasBacksightCircle = ss.hasBacksightCircle;
     tmp.instrumentHeight = ss.instrumentHeight;
     tmp.hasInstrumentHeight = ss.hasInstrumentHeight;
+    tmp.fallbackTargetHeight = ss.fallbackTargetHeight;
+    tmp.fallbackPrismConstant = ss.fallbackPrismConstant;
     tmp.rawSets = ss.rawSets;
     ReduceLegFromSets(tmp);
     ss.horizAngleDeg = tmp.horizAngleDeg;
@@ -483,10 +485,13 @@ double TraverseConvertImportedUnits(TraverseData& td, double metersPerUnit) {
     auto scale = [f](auto&... v) { ((v *= f), ...); };
     auto scaleSets = [&](std::vector<TraverseMeasSet>& sets) {
         for (TraverseMeasSet& s : sets)
-            scale(s.f1Sd, s.f2Sd, s.f1TargetHeight, s.f2TargetHeight, s.f1PrismConstant, s.f2PrismConstant);
+            scale(s.f1Sd, s.f2Sd, s.f1InstrumentHeight, s.f2InstrumentHeight,
+                  s.f1TargetHeight, s.f2TargetHeight, s.f1PrismConstant, s.f2PrismConstant);
     };
     scale(td.startEasting, td.startNorthing, td.startElevation, td.endEasting, td.endNorthing, td.endElevation);
     for (TraverseLeg& leg : td.legs) {
+        if (leg.fallbackTargetHeight) scale(*leg.fallbackTargetHeight);
+        if (leg.fallbackPrismConstant) scale(*leg.fallbackPrismConstant);
         scale(leg.horizDist, leg.slopeDist, leg.prismConstant, leg.prismError, leg.poleError,
               leg.instrumentHeight, leg.targetHeight);
         if (leg.hasTsWeights) scale(leg.tsWeights.sigmaDistConstFt);
@@ -494,6 +499,8 @@ double TraverseConvertImportedUnits(TraverseData& td, double metersPerUnit) {
         scaleSets(leg.backsightRawSets);
     }
     for (TraverseSideShot& ss : td.sideShots) {
+        if (ss.fallbackTargetHeight) scale(*ss.fallbackTargetHeight);
+        if (ss.fallbackPrismConstant) scale(*ss.fallbackPrismConstant);
         scale(ss.horizDist, ss.slopeDist, ss.prismConstant, ss.knownEasting, ss.knownNorthing,
               ss.instrumentHeight, ss.targetHeight);
         scaleSets(ss.rawSets);
@@ -556,8 +563,19 @@ void TraverseAppendImported(TraverseData& into, TraverseData&& imported) {
         for (auto& shot : into.sideShots) stamp(shot.rawSets);
     }
 
+    int sourceOrderOffset = 0;
+    for (const auto& leg : into.legs) sourceOrderOffset = std::max(sourceOrderOffset, leg.sourceOrder);
+    for (const auto& shot : into.sideShots) sourceOrderOffset = std::max(sourceOrderOffset, shot.sourceOrder);
+    for (const auto& note : into.sourceComments) sourceOrderOffset = std::max(sourceOrderOffset, note.beforeOrder);
+    // Give unordered existing blocks a position before incoming ordered blocks.
+    for (auto& leg : into.legs) if (leg.sourceOrder <= 0) leg.sourceOrder = ++sourceOrderOffset;
+    for (auto& shot : into.sideShots) if (shot.sourceOrder <= 0) shot.sourceOrder = ++sourceOrderOffset;
+    for (auto& note : imported.sourceComments) {
+        if (note.beforeOrder > 0) note.beforeOrder += sourceOrderOffset;
+    }
     for (TraverseLeg& leg : imported.legs) {
         leg.stationId = mapId(leg.stationId);
+        if (leg.sourceOrder > 0) leg.sourceOrder += sourceOrderOffset;
         if (leg.backsightStationId > 0) leg.backsightStationId = mapId(leg.backsightStationId);
         offsetSource(leg.rawSets);
         offsetSource(leg.backsightRawSets);
@@ -565,6 +583,7 @@ void TraverseAppendImported(TraverseData& into, TraverseData&& imported) {
     for (TraverseSideShot& shot : imported.sideShots) {
         shot.atStationId = mapId(shot.atStationId);
         shot.stationId = mapId(shot.stationId);
+        if (shot.sourceOrder > 0) shot.sourceOrder += sourceOrderOffset;
         offsetSource(shot.rawSets);
     }
     for (TraverseGpsVector& vector : imported.gpsVectors) {
@@ -584,10 +603,35 @@ void TraverseAppendImported(TraverseData& into, TraverseData&& imported) {
                            std::make_move_iterator(imported.gpsVectors.end()));
     into.rawSourceFiles.insert(into.rawSourceFiles.end(), std::make_move_iterator(imported.rawSourceFiles.begin()),
                                std::make_move_iterator(imported.rawSourceFiles.end()));
+    into.sourceComments.insert(into.sourceComments.end(), std::make_move_iterator(imported.sourceComments.begin()),
+                               std::make_move_iterator(imported.sourceComments.end()));
 }
 
 
 // ------------------------------------------------------------------ computation --
+
+static double RawHeightCorrection(const std::vector<TraverseMeasSet>& sets,
+                                  bool hasHi, double hi, bool hasHt, double ht) {
+    const double setupCorrection = (hasHi && hasHt) || (!hasHi && !hasHt && (hi != 0.0 || ht != 0.0)) ? hi - ht : 0.0;
+    bool hasShotHi = false;
+    double sum = 0.0;
+    int count = 0;
+    const auto add = [&](bool active, bool hasInstrument, double instrument, bool hasRod, double rod) {
+        if (!active) return;
+        hasShotHi |= hasInstrument;
+        if ((hasInstrument || hasHi) && hasRod) {
+            sum += (hasInstrument ? instrument : hi) - rod;
+            ++count;
+        }
+    };
+    for (const auto& set : sets) {
+        add(set.hasF1 && set.f1Enabled && set.f1HasZenith, set.hasF1InstrumentHeight, set.f1InstrumentHeight,
+            set.hasF1TargetHeight, set.f1TargetHeight);
+        add(set.hasF2 && set.f2Enabled && set.f2HasZenith, set.hasF2InstrumentHeight, set.f2InstrumentHeight,
+            set.hasF2TargetHeight, set.f2TargetHeight);
+    }
+    return hasShotHi ? (count > 0 ? sum / count : 0.0) : setupCorrection;
+}
 
 void ComputeTraverse(TraverseData& td) {
     td.closureValid = false;
@@ -726,10 +770,8 @@ void ComputeTraverse(TraverseData& td) {
             dz += (1.0 - td.refractionCoeff) * hd * hd / (2.0 * earthRadius);
         }
 
-        const bool applyLegHeights =
-            (leg.hasInstrumentHeight && leg.hasTargetHeight) ||
-            (!leg.hasInstrumentHeight && !leg.hasTargetHeight && (leg.instrumentHeight != 0.0 || leg.targetHeight != 0.0));
-        if (hasVA && applyLegHeights) dz += leg.instrumentHeight - leg.targetHeight;
+        if (hasVA) dz += RawHeightCorrection(leg.rawSets, leg.hasInstrumentHeight, leg.instrumentHeight,
+                                             leg.hasTargetHeight, leg.targetHeight);
 
         // --- Coordinate increments ---
         const double bearingRad = fwdBearing * kDeg2Rad;
@@ -815,10 +857,8 @@ void ComputeTraverse(TraverseData& td) {
             dz += (1.0 - td.refractionCoeff) * hd * hd / (2.0 * earthRadius);
         }
 
-        const bool applySideHeights =
-            (ss.hasInstrumentHeight && ss.hasTargetHeight) ||
-            (!ss.hasInstrumentHeight && !ss.hasTargetHeight && (ss.instrumentHeight != 0.0 || ss.targetHeight != 0.0));
-        if (hasVA && applySideHeights) dz += ss.instrumentHeight - ss.targetHeight;
+        if (hasVA) dz += RawHeightCorrection(ss.rawSets, ss.hasInstrumentHeight, ss.instrumentHeight,
+                                             ss.hasTargetHeight, ss.targetHeight);
 
         const double fwdBearing = TraverseNormBearing(it->second.backBearingDeg + ss.horizAngleDeg);
         const double bearingRad = fwdBearing * kDeg2Rad;

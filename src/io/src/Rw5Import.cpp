@@ -107,6 +107,7 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
 
     bool haveOccupied = false;
     std::string currentOccupied;
+    int setupNumber = 0;
 
     bool haveBackForCurrent = false;
     std::string currentBackPoint;   // BK's BP for the current OC, if given.
@@ -132,6 +133,7 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
     std::vector<std::string> legOccupied;
     std::vector<TraverseMeasSet> currentSetupBsSets;
     struct PendingSideShot {
+        int setupNumber = 0;
         std::string atName;
         std::string toName;
         TraverseSideShot shot;
@@ -139,8 +141,9 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
     std::vector<PendingSideShot> pendingSides;
     std::vector<std::string> sourceNotes;
 
-    auto appendFaceToSets = [](std::vector<TraverseMeasSet>& sets, double arDeg, double zeDeg, double sdFt,
-                               bool haveTh, double thFt, int srcLine, bool forceF2 = false, bool forceF1 = false) {
+    auto appendFaceToSets = [&](std::vector<TraverseMeasSet>& sets, double arDeg, double zeDeg, double sdFt,
+                               bool haveTh, double thFt, int srcLine, bool forceF2 = false, bool forceF1 = false,
+                               bool hasZenith = true) {
         const bool isF2 = forceF2 || (!forceF1 && zeDeg > 180.0);
         TraverseMeasSet* setPtr = nullptr;
         if (!sets.empty()) {
@@ -158,16 +161,22 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
             setPtr->hasF2 = true;
             setPtr->f2HzDec = TraverseNormBearing(arDeg);
             setPtr->f2VaDec = zeDeg;
+            setPtr->f2HasZenith = hasZenith;
             setPtr->f2Sd = sdFt;
             setPtr->f2SourceLine = srcLine;
+            setPtr->hasF2InstrumentHeight = haveInstrumentHeight;
+            setPtr->f2InstrumentHeight = instrumentHeight;
             setPtr->hasF2TargetHeight = haveTh;
             setPtr->f2TargetHeight = haveTh ? thFt : 0.0;
         } else {
             setPtr->hasF1 = true;
             setPtr->f1HzDec = TraverseNormBearing(arDeg);
             setPtr->f1VaDec = zeDeg;
+            setPtr->f1HasZenith = hasZenith;
             setPtr->f1Sd = sdFt;
             setPtr->f1SourceLine = srcLine;
+            setPtr->hasF1InstrumentHeight = haveInstrumentHeight;
+            setPtr->f1InstrumentHeight = instrumentHeight;
             setPtr->hasF1TargetHeight = haveTh;
             setPtr->f1TargetHeight = haveTh ? thFt : 0.0;
         }
@@ -250,6 +259,7 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
             std::string op;
             if (!FindFieldStr(fields, "OP", &op)) return fail("expected OC with an OP field");
             currentOccupied = op;
+            ++setupNumber;
             haveOccupied = true;
             haveBackForCurrent = false;
             haveCurrentBackPoint = false;
@@ -398,10 +408,6 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
                 if (!haveAr || !haveZe || !haveSd || legs.back().rawSets.empty())
                     return fail("repeated TR observation on the same leg requires AR, ZE, and SD fields");
                 TraverseLeg& prev = legs.back();
-                if (haveInstrumentHeight) {
-                    prev.instrumentHeight = instrumentHeight;
-                    prev.hasInstrumentHeight = true;
-                }
                 if (prev.code.empty() && !noteCode.empty()) prev.code = noteCode;
                 std::vector<TraverseMeasSet> savedBs = std::move(prev.backsightRawSets);
                 appendFaceToSets(prev.rawSets, ar, ze, sd * toFeet, haveTargetHeight, targetHeight, lineNo);
@@ -449,12 +455,12 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
         }
 
         if (code == "BD" || code == "BR") {
-            double ar = 0.0, ze = 90.0, sd = 0.0;
+            double ar = 0.0, ze = 0.0, sd = 0.0;
             if (haveOccupied && FindFieldAngle(fields, "AR", &ar)) {
-                (void)FindFieldAngle(fields, "ZE", &ze);
+                const bool hasZenith = FindFieldAngle(fields, "ZE", &ze);
                 (void)FindFieldNum(fields, "SD", &sd);
                 appendFaceToSets(currentSetupBsSets, ar, ze, sd * toFeet, haveTargetHeight, targetHeight, lineNo,
-                                 code == "BR", code == "BD");
+                                 code == "BR", code == "BD", hasZenith);
                 if (!legs.empty() && legOccupied.back() == currentOccupied)
                     legs.back().backsightRawSets = currentSetupBsSets;
             }
@@ -481,10 +487,11 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
                     const std::string noteCode = FindTrailingNote(fields);
                     PendingSideShot* existing = nullptr;
                     for (auto& ps : pendingSides) {
-                        if (ps.atName == op && ps.toName == fp) { existing = &ps; break; }
+                        if (ps.setupNumber == setupNumber && ps.toName == fp) { existing = &ps; break; }
                     }
                     if (!existing) {
                         PendingSideShot ps;
+                        ps.setupNumber = setupNumber;
                         ps.atName = op;
                         ps.toName = fp;
                         ps.shot.description = fp;
@@ -573,7 +580,8 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
         const std::string disp = (count == 0) ? ps.toName : (ps.toName + "." + std::to_string(count));
         ++count;
         ps.shot.atStationId = GetId(ps.atName);
-        ps.shot.stationId = GetId(disp);
+        ps.shot.stationId = nextId++;
+        idToName.emplace_back(ps.shot.stationId, ps.toName);
         ps.shot.description = disp;
         const auto kpIt = knownPts.find(ps.toName);
         if (kpIt != knownPts.end() && kpIt->second.has) {

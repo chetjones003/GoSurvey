@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,6 +24,8 @@ struct TraverseMeasSet {
     bool f1Enabled = true;    ///< False when disabled (e.g. Leica "!Disabled by user" or turned off in UI).
     bool f1UseZ = true;       ///< False to ignore vertical/zenith in 3D LSA (keep horizontal active, like STAR*NET &&*).
     int f1SourceLine = 0;     ///< 1-based line number in the imported raw file, 0 if none.
+    double f1InstrumentHeight = 0.0;
+    bool hasF1InstrumentHeight = false;
     double f1TargetHeight = 0.0; ///< Target/pole height in force for the face-1 observation.
     bool hasF1TargetHeight = false;
     double f1PrismConstant = 0.0; ///< EDM prism constant in force for the face-1 observation.
@@ -35,6 +38,8 @@ struct TraverseMeasSet {
     bool f2Enabled = true;    ///< False when disabled (excluded from reduction, preserved in audit trail).
     bool f2UseZ = true;       ///< False to ignore vertical/zenith in 3D LSA (keep horizontal active, like STAR*NET &&*).
     int f2SourceLine = 0;     ///< 1-based line number in the imported raw file, 0 if none.
+    double f2InstrumentHeight = 0.0;
+    bool hasF2InstrumentHeight = false;
     double f2TargetHeight = 0.0; ///< Target/pole height in force for the face-2 observation.
     bool hasF2TargetHeight = false;
     double f2PrismConstant = 0.0; ///< EDM prism constant in force for the face-2 observation.
@@ -113,6 +118,8 @@ struct TraverseLeg {
     double instrumentHeight = 0.0;
     bool   hasInstrumentHeight = false;
     double targetHeight = 0.0;
+    std::optional<double> fallbackTargetHeight;
+    std::optional<double> fallbackPrismConstant;
     bool   hasTargetHeight = false;
     // The remaining three are pure a-priori uncertainty contributions for this
     // leg's least-squares distance weight — there is no deterministic correction
@@ -169,6 +176,8 @@ struct TraverseSideShot {
     double instrumentHeight = 0.0;
     bool hasInstrumentHeight = false;
     double targetHeight = 0.0;
+    std::optional<double> fallbackTargetHeight;
+    std::optional<double> fallbackPrismConstant;
     bool hasTargetHeight = false;
     double prismConstant = 0.0;
     bool hasPrismConstant = false;
@@ -604,6 +613,7 @@ struct TraverseFinding {
     int fromId = 0;
     int toId = 0;
     int legIndex = -1;       ///< Leg the shots are stored on, or -1 for a residual.
+    int sideIndex = -1;      ///< Side/check shot that owns this round.
     bool backsight = false;  ///< The round is the leg's backsight round.
     std::size_t setIndex = 0;
     bool isF2 = false;

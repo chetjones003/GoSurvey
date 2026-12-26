@@ -27,6 +27,7 @@ json SetToJson(const TraverseMeasSet& s) {
   if (!s.f1UseZ) j["f1UseZ"] = false;
   if (s.f1SourceLine > 0) j["f1SourceLine"] = s.f1SourceLine;
   if (s.hasF1TargetHeight) j["f1TargetHeight"] = s.f1TargetHeight;
+  if (s.hasF1InstrumentHeight) j["f1InstrumentHeight"] = s.f1InstrumentHeight;
   if (s.hasF1PrismConstant) j["f1PrismConstant"] = s.f1PrismConstant;
   j["f2HzDec"] = s.f2HzDec;
   j["f2VaDec"] = s.f2VaDec;
@@ -37,6 +38,7 @@ json SetToJson(const TraverseMeasSet& s) {
   if (!s.f2UseZ) j["f2UseZ"] = false;
   if (s.f2SourceLine > 0) j["f2SourceLine"] = s.f2SourceLine;
   if (s.hasF2TargetHeight) j["f2TargetHeight"] = s.f2TargetHeight;
+  if (s.hasF2InstrumentHeight) j["f2InstrumentHeight"] = s.f2InstrumentHeight;
   if (s.hasF2PrismConstant) j["f2PrismConstant"] = s.f2PrismConstant;
   return j;
 }
@@ -55,6 +57,8 @@ TraverseMeasSet SetFromJson(const json& j) {
   s.f1SourceLine = j.value("f1SourceLine", 0);
   s.hasF1TargetHeight = j.contains("f1TargetHeight") && !j["f1TargetHeight"].is_null();
   if (s.hasF1TargetHeight) s.f1TargetHeight = j["f1TargetHeight"].get<double>();
+  s.hasF1InstrumentHeight = j.contains("f1InstrumentHeight");
+  if (s.hasF1InstrumentHeight) s.f1InstrumentHeight = j.value("f1InstrumentHeight", 0.0);
   s.hasF1PrismConstant = j.contains("f1PrismConstant") && !j["f1PrismConstant"].is_null();
   if (s.hasF1PrismConstant) s.f1PrismConstant = j["f1PrismConstant"].get<double>();
   s.f2HzDec = j.value("f2HzDec", 0.0);
@@ -67,6 +71,8 @@ TraverseMeasSet SetFromJson(const json& j) {
   s.f2SourceLine = j.value("f2SourceLine", 0);
   s.hasF2TargetHeight = j.contains("f2TargetHeight") && !j["f2TargetHeight"].is_null();
   if (s.hasF2TargetHeight) s.f2TargetHeight = j["f2TargetHeight"].get<double>();
+  s.hasF2InstrumentHeight = j.contains("f2InstrumentHeight");
+  if (s.hasF2InstrumentHeight) s.f2InstrumentHeight = j.value("f2InstrumentHeight", 0.0);
   s.hasF2PrismConstant = j.contains("f2PrismConstant") && !j["f2PrismConstant"].is_null();
   if (s.hasF2PrismConstant) s.f2PrismConstant = j["f2PrismConstant"].get<double>();
   return s;
@@ -102,9 +108,11 @@ json LegToJson(const TraverseLeg& leg) {
   j["code"] = leg.code;
   j["sourceOrder"] = leg.sourceOrder;
   j["instrumentHeight"] = leg.instrumentHeight;
-  if (leg.hasInstrumentHeight) j["hasInstrumentHeight"] = true;
+  j["hasInstrumentHeight"] = leg.hasInstrumentHeight;
   j["targetHeight"] = leg.targetHeight;
-  if (leg.hasTargetHeight) j["hasTargetHeight"] = true;
+  j["hasTargetHeight"] = leg.hasTargetHeight;
+  if (leg.fallbackTargetHeight) j["fallbackTargetHeight"] = *leg.fallbackTargetHeight;
+  if (leg.fallbackPrismConstant) j["fallbackPrismConstant"] = *leg.fallbackPrismConstant;
   if (leg.hasPrismConstant) j["prismConstant"] = leg.prismConstant;
   if (leg.hasPrismError) j["prismError"] = leg.prismError;
   if (leg.hasPoleError) j["poleError"] = leg.poleError;
@@ -157,9 +165,13 @@ TraverseLeg LegFromJson(const json& j) {
   leg.code = j.value("code", std::string());
   leg.sourceOrder = j.value("sourceOrder", 0);
   leg.instrumentHeight = j.value("instrumentHeight", 0.0);
-  leg.hasInstrumentHeight = j.value("hasInstrumentHeight", leg.instrumentHeight != 0.0);
   leg.targetHeight = j.value("targetHeight", 0.0);
-  leg.hasTargetHeight = j.value("hasTargetHeight", leg.targetHeight != 0.0);
+  const bool legacyHeights = !j.contains("hasInstrumentHeight") && !j.contains("hasTargetHeight") &&
+      (leg.instrumentHeight != 0.0 || leg.targetHeight != 0.0);
+  leg.hasInstrumentHeight = j.value("hasInstrumentHeight", legacyHeights);
+  leg.hasTargetHeight = j.value("hasTargetHeight", legacyHeights);
+  if (j.contains("fallbackTargetHeight")) leg.fallbackTargetHeight = j.value("fallbackTargetHeight", 0.0);
+  if (j.contains("fallbackPrismConstant")) leg.fallbackPrismConstant = j.value("fallbackPrismConstant", 0.0);
   leg.hasPrismConstant = j.contains("prismConstant");
   leg.prismConstant = j.value("prismConstant", 0.0);
   leg.hasPrismError = j.contains("prismError");
@@ -244,8 +256,10 @@ bool Save(const std::string& path, const TraverseData& td, const LsaWeights& wei
         {"hasSlopeDist", shot.hasSlopeDist}, {"isZenithAngle", shot.isZenithAngle},
         {"hasVertAngle", shot.hasVertAngle}, {"isCheckShot", shot.isCheckShot},
         {"hasKnownCoords", shot.hasKnownCoords}};
-    if (shot.hasInstrumentHeight) sj["hasInstrumentHeight"] = true;
-    if (shot.hasTargetHeight) sj["hasTargetHeight"] = true;
+    sj["hasInstrumentHeight"] = shot.hasInstrumentHeight;
+    sj["hasTargetHeight"] = shot.hasTargetHeight;
+    if (shot.fallbackTargetHeight) sj["fallbackTargetHeight"] = *shot.fallbackTargetHeight;
+    if (shot.fallbackPrismConstant) sj["fallbackPrismConstant"] = *shot.fallbackPrismConstant;
     if (shot.hasPrismConstant) sj["prismConstant"] = shot.prismConstant;
     if (shot.hasBacksightCircle) {
       sj["backsightCircleDeg"] = shot.backsightCircleDeg;
@@ -418,9 +432,13 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       shot.knownEasting = sj.value("knownEasting", 0.0);
       shot.knownNorthing = sj.value("knownNorthing", 0.0);
       shot.instrumentHeight = sj.value("instrumentHeight", 0.0);
-      shot.hasInstrumentHeight = sj.value("hasInstrumentHeight", shot.instrumentHeight != 0.0);
       shot.targetHeight = sj.value("targetHeight", 0.0);
-      shot.hasTargetHeight = sj.value("hasTargetHeight", shot.targetHeight != 0.0);
+      const bool legacyHeights = !sj.contains("hasInstrumentHeight") && !sj.contains("hasTargetHeight") &&
+          (shot.instrumentHeight != 0.0 || shot.targetHeight != 0.0);
+      shot.hasInstrumentHeight = sj.value("hasInstrumentHeight", legacyHeights);
+      shot.hasTargetHeight = sj.value("hasTargetHeight", legacyHeights);
+      if (sj.contains("fallbackTargetHeight")) shot.fallbackTargetHeight = sj.value("fallbackTargetHeight", 0.0);
+      if (sj.contains("fallbackPrismConstant")) shot.fallbackPrismConstant = sj.value("fallbackPrismConstant", 0.0);
       shot.hasPrismConstant = sj.contains("prismConstant") && !sj["prismConstant"].is_null();
       shot.prismConstant = shot.hasPrismConstant ? sj["prismConstant"].get<double>() : 0.0;
       shot.backsightCircleDeg = sj.value("backsightCircleDeg", 0.0);

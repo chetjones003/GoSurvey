@@ -38,11 +38,10 @@ double WrapPi(double a) {
     return a;
 }
 
-// Solve the symmetric positive-definite system N x = t in place by Cholesky
-// (N is u*u row-major). Returns false if N is not positive-definite (singular).
-bool SolveCholesky(std::vector<double>& N, std::vector<double>& t, int u,
-                   const std::atomic<bool>* cancelRequested = nullptr) {
-    std::vector<double> L(static_cast<size_t>(u) * u, 0.0);
+// Factor a symmetric positive-definite normal matrix (u*u, row-major).
+bool FactorCholesky(const std::vector<double>& N, std::vector<double>& L, int u,
+                    const std::atomic<bool>* cancelRequested) {
+    L.assign(static_cast<size_t>(u) * u, 0.0);
     for (int i = 0; i < u; ++i) {
         if (IsCancelled(cancelRequested)) return false;
         for (int j = 0; j <= i; ++j) {
@@ -58,6 +57,10 @@ bool SolveCholesky(std::vector<double>& N, std::vector<double>& t, int u,
             }
         }
     }
+    return true;
+}
+
+void SolveFactoredCholesky(const std::vector<double>& L, std::vector<double>& t, int u) {
     // Forward solve L y = t.
     std::vector<double> y(u, 0.0);
     for (int i = 0; i < u; ++i) {
@@ -73,6 +76,13 @@ bool SolveCholesky(std::vector<double>& N, std::vector<double>& t, int u,
             sum -= L[static_cast<size_t>(k) * u + i] * t[k];
         t[i] = sum / L[static_cast<size_t>(i) * u + i];
     }
+}
+
+bool SolveCholesky(const std::vector<double>& N, std::vector<double>& t, int u,
+                   const std::atomic<bool>* cancelRequested) {
+    std::vector<double> L;
+    if (!FactorCholesky(N, L, u, cancelRequested)) return false;
+    SolveFactoredCholesky(L, t, u);
     return true;
 }
 
@@ -807,13 +817,16 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
     FillChiSquare(result, weightedSum);
     // Each station's ellipse from its block of the inverted normal matrix, scaled by the variance of unit weight.
     const double sigma0Sq = result.refStdDev * result.refStdDev;
+    std::vector<double> covarianceFactor;
+    const bool hasCovarianceFactor = FactorCholesky(lastNormal, covarianceFactor, unknowns, cancelRequested);
+    if (IsCancelled(cancelRequested)) return CancelledResult();
     for (const int id : result.stationIds) {
         const std::array<int, 3>& cols = colOf[id];
         const auto cofactors = [&](int col) {
             std::vector<double> column(static_cast<size_t>(unknowns), 0.0);
-            if (col < 0) return column;
+            if (col < 0 || !hasCovarianceFactor) return column;
             column[static_cast<size_t>(col)] = 1.0;
-            if (!SolveCholesky(lastNormal, column, unknowns, cancelRequested)) column.assign(column.size(), 0.0);
+            SolveFactoredCholesky(covarianceFactor, column, unknowns);
             return column;
         };
         const std::vector<double> east = cofactors(cols[0]);
@@ -870,19 +883,9 @@ double LsaChiSquareCritical(double probability, int degreesOfFreedom) {
 
 namespace {
 
-std::string StripRepeatSuffix(const std::string& name) {
-    const size_t dot = name.rfind('.');
-    if (dot == std::string::npos || dot == 0 || dot + 1 >= name.size()) return name;
-    for (size_t i = dot + 1; i < name.size(); ++i) {
-        if (name[i] < '0' || name[i] > '9') return name;
-    }
-    return name.substr(0, dot);
-}
-
 std::string CanonicalStationBaseName(const TraverseData& td, int stationId, const std::string& fallbackDesc) {
     const std::string* named = TraverseStationName(td, stationId);
-    const std::string raw = (named && !named->empty()) ? *named : fallbackDesc;
-    return raw.empty() ? std::string() : StripRepeatSuffix(raw);
+    return (named && !named->empty()) ? *named : fallbackDesc;
 }
 
 bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseData& net,
@@ -1061,7 +1064,7 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
         auto& list = setupObsByAt[atId];
         for (const TraverseMeasSet& ms : sets) {
             auto pushFace = [&](bool has, bool en, bool useZ, double hzF1, double sd, double vaF1, bool hasZenith,
-                                bool hasHt, double ht, bool hasPc, double pc) {
+                                bool hasShotHi, double shotHi, bool hasHt, double ht, bool hasPc, double pc) {
                 if (!has || !en) return;
                 SetupObs o;
                 o.targetId = targetId;
@@ -1074,17 +1077,21 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
                         o.horizDist = hdGeom * scale;
                         o.hasDist = true;
                     }
-                    if (use3D && useZ && corrSd > 0.0 && hasHi && hasHt) {
-                        const double dzMarks = corrSd * std::cos(vaRad) + (hi - ht);
-                        o.markZenithDeg = std::atan2(hdGeom, dzMarks) * (180.0 / kPi);
+                    if (use3D && useZ && o.hasDist && (hasShotHi || hasHi) && hasHt) {
+                        const double curvature = td.applyCurvRefCorr
+                            ? (1.0 - td.refractionCoeff) * hdGeom * hdGeom * td.metersPerUnit / (2.0 * kTraverseEarthRadiusM) : 0.0;
+                        const double dzMarks = corrSd * std::cos(vaRad) + (hasShotHi ? shotHi : hi) - ht + curvature;
+                        o.markZenithDeg = std::atan2(o.horizDist, dzMarks) * (180.0 / kPi);
                         o.hasZenith = true;
                     }
                 }
                 list.push_back(o);
             };
             pushFace(ms.hasF1, ms.f1Enabled, ms.f1UseZ, ms.f1HzDec, ms.f1Sd, ms.f1VaDec, ms.f1HasZenith,
+                     ms.hasF1InstrumentHeight, ms.f1InstrumentHeight,
                      ms.hasF1TargetHeight, ms.f1TargetHeight, ms.hasF1PrismConstant, ms.f1PrismConstant);
             pushFace(ms.hasF2, ms.f2Enabled, ms.f2UseZ, TraverseNormBearing(ms.f2HzDec + 180.0), ms.f2Sd, 360.0 - ms.f2VaDec, ms.f2HasZenith,
+                     ms.hasF2InstrumentHeight, ms.f2InstrumentHeight,
                      ms.hasF2TargetHeight, ms.f2TargetHeight, ms.hasF2PrismConstant, ms.f2PrismConstant);
         }
     };
@@ -1096,6 +1103,13 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
         if (bsId != 0 && addedStations.count(bsId) && !leg.backsightRawSets.empty()) {
             emitRawSets(atId, bsId, leg.backsightRawSets, leg.hasInstrumentHeight, leg.instrumentHeight,
                         0.0, false);
+        }
+        if (k > 0 && std::none_of(setupObsByAt[atId].begin(), setupObsByAt[atId].end(),
+                                 [bsId](const SetupObs& obs) { return obs.targetId == bsId; })) {
+            SetupObs orientation;
+            orientation.targetId = bsId;
+            orientation.dirDeg = leg.hasBacksightCircle ? leg.backsightCircleDeg : 0.0;
+            setupObsByAt[atId].push_back(orientation);
         }
         if (!leg.rawSets.empty()) {
             emitRawSets(atId, leg.stationId, leg.rawSets, leg.hasInstrumentHeight, leg.instrumentHeight,
@@ -1190,8 +1204,16 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
     if (!td.isClosedLoop && !td.hasEndCoordinates) {
         TraverseData bracedNet;
         TraverseBracedInfo bracedInfo;
-        if (BuildBracedNetwork(td, w, bracedNet, bracedInfo))
+        if (BuildBracedNetwork(td, w, bracedNet, bracedInfo)) {
+            if (std::any_of(td.gpsVectors.begin(), td.gpsVectors.end(), [](const TraverseGpsVector& vector) {
+                    return vector.computed && vector.hasCovariance;
+                })) {
+                LsaResult result;
+                result.message = "A braced open traverse with GPS vectors requires a closed loop or known endpoint.";
+                return result;
+            }
             return AdjustNetwork(bracedNet, w, cancelRequested);
+        }
     }
     LsaResult r;
 
@@ -1313,15 +1335,26 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
         if (hasExcludedZenith && leg.hasVertAngle) {
             double sum = 0.0;
             int count = 0;
-            const auto add = [&](bool use, double sd, double zenith, bool hasHt, double ht, bool hasPc, double pc) {
+            const bool hasShotHt = std::any_of(leg.rawSets.begin(), leg.rawSets.end(), [](const TraverseMeasSet& s) {
+                return (s.hasF1 && s.f1Enabled && s.hasF1TargetHeight) || (s.hasF2 && s.f2Enabled && s.hasF2TargetHeight);
+            });
+            const bool hasShotPc = std::any_of(leg.rawSets.begin(), leg.rawSets.end(), [](const TraverseMeasSet& s) {
+                return (s.hasF1 && s.f1Enabled && s.hasF1PrismConstant) || (s.hasF2 && s.f2Enabled && s.hasF2PrismConstant);
+            });
+            const auto add = [&](bool use, double sd, double zenith, bool hasShotHi, double shotHi,
+                                 bool hasHt, double ht, bool hasPc, double pc) {
                 if (!use) return;
                 const double angle = zenith * kDeg2Rad;
-                const double corrected = sd + (hasPc ? pc : 0.0);
+                const double corrected = sd + (hasPc ? pc : (!hasShotPc && leg.hasPrismConstant ? leg.prismConstant : 0.0));
                 const double sine = std::sin(angle);
                 if (sd <= 0.0 && std::abs(sine) < 1e-10) return;
                 const double hd = sd > 0.0 ? corrected * sine : leg.computedGroundHorizDist;
                 double dz = sd > 0.0 ? corrected * std::cos(angle) : hd * std::cos(angle) / sine;
-                if (hasHt && (leg.hasInstrumentHeight || leg.instrumentHeight != 0.0)) dz += leg.instrumentHeight - ht;
+                if (hasShotHi || leg.hasInstrumentHeight || leg.instrumentHeight != 0.0) {
+                    const double instrument = hasShotHi ? shotHi : leg.instrumentHeight;
+                    if (hasHt) dz += instrument - ht;
+                    else if (!hasShotHt && leg.hasTargetHeight) dz += instrument - leg.targetHeight;
+                }
                 if (td.applyCurvRefCorr)
                     dz += (1.0 - td.refractionCoeff) * hd * hd * td.metersPerUnit / (2.0 * kTraverseEarthRadiusM);
                 sum += dz;
@@ -1329,8 +1362,10 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
             };
             for (const auto& s : leg.rawSets) {
                 add(s.hasF1 && s.f1Enabled && s.f1UseZ && s.f1HasZenith, s.f1Sd, s.f1VaDec,
+                    s.hasF1InstrumentHeight, s.f1InstrumentHeight,
                     s.hasF1TargetHeight, s.f1TargetHeight, s.hasF1PrismConstant, s.f1PrismConstant);
                 add(s.hasF2 && s.f2Enabled && s.f2UseZ && s.f2HasZenith, s.f2Sd, 360.0 - s.f2VaDec,
+                    s.hasF2InstrumentHeight, s.f2InstrumentHeight,
                     s.hasF2TargetHeight, s.f2TargetHeight, s.hasF2PrismConstant, s.f2PrismConstant);
             }
             hasVert[k] = count > 0;
@@ -1669,21 +1704,16 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
     FillChiSquare(r, vtWv);
 
     // ---- Error ellipses (1-sigma): Qxx = N^-1, covariance = Qxx * sigma0^2 ----
-    // N^-1 is built one column at a time by re-solving N x = e_i through the same
-    // Cholesky routine used for the adjustment itself — O(u) solves of an O(u)
-    // system each, fine at traverse scale (tens to low hundreds of unknowns).
+    // Reuse one factorization to recover the inverse normal matrix column by column.
     std::vector<double> Ninv(static_cast<size_t>(u) * u, 0.0);
-    bool haveNinv = true;
+    std::vector<double> covarianceFactor;
+    const bool haveNinv = FactorCholesky(Nfinal, covarianceFactor, u, cancelRequested);
+    if (IsCancelled(cancelRequested)) return CancelledResult();
     for (int col = 0; col < u && haveNinv; ++col) {
         if (IsCancelled(cancelRequested)) return CancelledResult();
-        std::vector<double> Ncopy = Nfinal;
         std::vector<double> e(u, 0.0);
         e[col] = 1.0;
-        if (!SolveCholesky(Ncopy, e, u, cancelRequested)) {
-            if (IsCancelled(cancelRequested)) return CancelledResult();
-            haveNinv = false;
-            break;
-        }
+        SolveFactoredCholesky(covarianceFactor, e, u);
         for (int row = 0; row < u; ++row) Ninv[static_cast<size_t>(row) * u + col] = e[row];
     }
 

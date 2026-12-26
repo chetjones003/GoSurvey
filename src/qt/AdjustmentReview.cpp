@@ -262,6 +262,8 @@ void AdjustmentWindow::RefreshRawObservations() {
     const int line = isF2 ? ms.f2SourceLine : ms.f1SourceLine;
     const bool hasZenith = isF2 ? ms.f2HasZenith : ms.f1HasZenith;
     const double slope = isF2 ? ms.f2Sd : ms.f1Sd;
+    const bool hasShotHi = isF2 ? ms.hasF2InstrumentHeight : ms.hasF1InstrumentHeight;
+    const double shotHi = isF2 ? ms.f2InstrumentHeight : ms.f1InstrumentHeight;
     const bool hasHt = isF2 ? ms.hasF2TargetHeight : ms.hasF1TargetHeight;
     const double ht = isF2 ? ms.f2TargetHeight : ms.f1TargetHeight;
     const bool hasPc = isF2 ? ms.hasF2PrismConstant : ms.hasF1PrismConstant;
@@ -274,7 +276,7 @@ void AdjustmentWindow::RefreshRawObservations() {
         FormatAngleDisplay(isF2 ? ms.f2HzDec : ms.f1HzDec, useDms),
         slope > 0.0 ? FormatTableNumber(slope, 4) : QString(),
         hasZenith ? FormatAngleDisplay(isF2 ? ms.f2VaDec : ms.f1VaDec, useDms) : QString(),
-        sight.hasHi ? FormatTableNumber(sight.hi, 4) : QString(),
+        (hasShotHi || sight.hasHi) ? FormatTableNumber(hasShotHi ? shotHi : sight.hi, 4) : QString(),
         hasHt ? FormatTableNumber(ht, 4) : QString(),
         hasPc ? FormatTableNumber(pc, 4) : QString(),
         sight.hasBs ? FormatAngleDisplay(sight.bs, useDms) : QString(),
@@ -562,7 +564,7 @@ void AdjustmentWindow::ShowSetup(int setup) {
     m_LegReductionTable->selectRow(setup);
     m_SyncingRawTable = false;
   }
-  if (m_WorkspaceTabs->currentWidget() != m_Editor) {
+  if (m_WorkspaceTabs->currentWidget() != m_CommandsPage) {
     m_WorkspaceTabs->setCurrentWidget(m_RawObsPage);
     return;
   }
@@ -616,10 +618,15 @@ void AdjustmentWindow::RefreshReview() {
 std::pair<QString, QString> AdjustmentWindow::FindingText(const TraverseFinding& f) const {
   const QString sight = FormatStationLabel(m_PreviewData, f.fromId) + " → " + FormatStationLabel(m_PreviewData, f.toId);
   const auto shot = [&] {
-    if (f.legIndex < 0 || static_cast<std::size_t>(f.legIndex) >= m_PreviewData.legs.size()) return QString();
-    const TraverseLeg& leg = m_PreviewData.legs[static_cast<std::size_t>(f.legIndex)];
-    const auto& round = f.backsight ? leg.backsightRawSets : leg.rawSets;
-    const int number = f.setIndex < round.size() && round[f.setIndex].setNo > 0 ? round[f.setIndex].setNo : static_cast<int>(f.setIndex) + 1;
+    const std::vector<TraverseMeasSet>* round = nullptr;
+    if (f.sideIndex >= 0 && static_cast<std::size_t>(f.sideIndex) < m_PreviewData.sideShots.size())
+      round = &m_PreviewData.sideShots[static_cast<std::size_t>(f.sideIndex)].rawSets;
+    else if (f.legIndex >= 0 && static_cast<std::size_t>(f.legIndex) < m_PreviewData.legs.size()) {
+      const TraverseLeg& leg = m_PreviewData.legs[static_cast<std::size_t>(f.legIndex)];
+      round = f.backsight ? &leg.backsightRawSets : &leg.rawSets;
+    }
+    if (!round) return QString();
+    const int number = f.setIndex < round->size() && (*round)[f.setIndex].setNo > 0 ? (*round)[f.setIndex].setNo : static_cast<int>(f.setIndex) + 1;
     return QString("set %1 %2").arg(number).arg(f.isF2 ? "F2" : "F1");
   };
   const QString seconds = FormatTableNumber(f.value, 1) + "″", length = FormatTableNumber(f.value, 3) + " " + UnitSuffix();
@@ -880,34 +887,17 @@ void AdjustmentWindow::BatchPromptObservationValue(int kind) {
   const bool has = !text.isEmpty();
   if (has && !ParseLength(text, kind == 2, &value)) { statusBar()->showMessage("That is not a number."); return; }
   const QString label = QString("%1 %2 on %3").arg(kind == 0 ? "HI" : kind == 1 ? "HT" : "PC", has ? FormatTableNumber(value, 4) : QString("cleared"), "%1");
-  if (kind != 0) {
-    EditSelectedShots(label, [=](const ShotKey& shot, TraverseMeasSet& set) {
-      if (kind == 1) {
+  EditSelectedShots(label, [=](const ShotKey& shot, TraverseMeasSet& set) {
+      if (kind == 0) {
+        (shot.isF2 ? set.hasF2InstrumentHeight : set.hasF1InstrumentHeight) = has;
+        (shot.isF2 ? set.f2InstrumentHeight : set.f1InstrumentHeight) = value;
+      } else if (kind == 1) {
         (shot.isF2 ? set.hasF2TargetHeight : set.hasF1TargetHeight) = has;
         (shot.isF2 ? set.f2TargetHeight : set.f1TargetHeight) = value;
       } else {
         (shot.isF2 ? set.hasF2PrismConstant : set.hasF1PrismConstant) = has;
         (shot.isF2 ? set.f2PrismConstant : set.f1PrismConstant) = value;
       }
-    });
-    return;
-  }
-  // The instrument height belongs to the setup, so its side shots follow it.
-  EditSelectedShots(label, [this, has, value](const ShotKey& shot, TraverseMeasSet&) {
-    if (shot.role == kObsSide) {
-      m_Data.sideShots[shot.parent].hasInstrumentHeight = has;
-      m_Data.sideShots[shot.parent].instrumentHeight = value;
-      return;
-    }
-    m_Data.legs[shot.parent].hasInstrumentHeight = has;
-    m_Data.legs[shot.parent].instrumentHeight = value;
-    const int at = OccupiedStation(m_Data, shot.parent);
-    for (std::size_t i = 0; i < m_Data.sideShots.size(); ++i) {
-      if (m_Data.sideShots[i].atStationId != at) continue;
-      m_Data.sideShots[i].hasInstrumentHeight = has;
-      m_Data.sideShots[i].instrumentHeight = value;
-      ReduceParent(kObsSide, i);
-    }
   });
 }
 

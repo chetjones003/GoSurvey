@@ -35,6 +35,46 @@ TEST_CASE("Raw shot provenance survives appending another source", "[traverse][i
     CHECK(first.legs[1].rawSets.front().f1SourceLine == 1);
 }
 
+TEST_CASE("Appending imports preserves a serializable chain and source comments", "[traverse][issue1937]") {
+    const std::string chain = "STATION 1 0 0 0\nBEARING 0\nSTN 1 2\nHANG REF 1 2 0\nHDIST 1 2 100\n"
+                              "STN 2 3\nHANG 1 2 3 180\nHDIST 2 3 100\n";
+    TraverseData first, second, parsed;
+    LsaWeights weights;
+    std::string error;
+    REQUIRE(travcmd::Parse(chain, first, weights, error));
+    REQUIRE(travcmd::Parse(chain + "// second file note\n", second, weights, error));
+    TraverseAppendImported(first, std::move(second));
+    const std::string text = travcmd::Serialize(first, weights);
+    REQUIRE(text.find("second file note") != std::string::npos);
+    INFO(error);
+    REQUIRE(travcmd::Parse(text, parsed, weights, error));
+    REQUIRE(parsed.legs.size() == 4);
+}
+
+TEST_CASE("Raw instrument heights and fallback corrections survive a command round trip", "[traverse][issue1937]") {
+    const std::string commands = "STATION 1 0 0 0\nBEARING 0\nSTN 1 2\n"
+        "F1 1 2 1 0 100 90 HI 5 HT 4\nF2 1 2 1 180 100 270 HI 7 HT 4\n"
+        "PRISM 1 2 0.025 0\nSTN 1 3 SIDE\nHANG REF 1 3 90\nSDIST 1 3 100\n"
+        "VANG 1 3 90\nHEIGHTS 1 3 - 0\nPRISM 1 3 0.05 0\n";
+    TraverseData data;
+    LsaWeights weights;
+    std::string error;
+    REQUIRE(travcmd::Parse(commands, data, weights, error));
+    REQUIRE(travcmd::Parse(travcmd::Serialize(data, weights), data, weights, error));
+    data.applyCurvRefCorr = false;
+    auto& leg = data.legs.front();
+    ReduceLegFromSets(leg);
+    ComputeTraverse(data);
+    CHECK(leg.rawSets.front().f1InstrumentHeight == Approx(5.0));
+    CHECK(leg.rawSets.front().f2InstrumentHeight == Approx(7.0));
+    CHECK(leg.computedDeltaZ == Approx(2.0));
+    CHECK(leg.prismConstant == Approx(0.025));
+    REQUIRE(data.sideShots.size() == 1);
+    CHECK(data.sideShots.front().hasTargetHeight);
+    CHECK_FALSE(data.sideShots.front().hasInstrumentHeight);
+    CHECK(data.sideShots.front().prismConstant == Approx(0.05));
+}
+
 TEST_CASE("FbkImport retains unmatched F1/F2 observations and per-observation rod height changes without shifting",
           "[fbk][issue1937]") {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gosurvey-issue1937";
@@ -55,7 +95,10 @@ TEST_CASE("FbkImport retains unmatched F1/F2 observations and per-observation ro
           << "F2 VA \"B\" 270.00000 100.000 270.00000\n"
           // Extra unmatched F2 shot with another rod height change.
           << "PRISM 6.000\n"
-          << "F2 VA \"B\" 270.00000 100.000 270.00000\n";
+          << "F2 VA \"B\" 270.00000 100.000 270.00000\n"
+          << "STN \"B\" 5.000\nBS \"A\" 0.00000\n"
+          << "F1 VA \"A\" 0.00000 100.000 90.00000\n"
+          << "F2 VA \"A\" 180.00000 100.000 270.00000\n";
     }
 
     TraverseData td;
@@ -82,6 +125,15 @@ TEST_CASE("FbkImport retains unmatched F1/F2 observations and per-observation ro
     CHECK(leg.rawSets[1].hasF2TargetHeight);
     CHECK(leg.rawSets[1].f2TargetHeight == Approx(6.0));
     CHECK(leg.targetHeight == Approx((4.5 + 5.5 + 6.0) / 3.0));
+    REQUIRE(td.sideShots.size() == 1);
+    CHECK(td.sideShots.front().isCheckShot);
+    REQUIRE(td.sideShots.front().rawSets.size() == 1);
+    CHECK(td.sideShots.front().rawSets.front().hasF1);
+    CHECK(td.sideShots.front().rawSets.front().hasF2);
+    LsaWeights weights;
+    REQUIRE(travcmd::Parse(travcmd::Serialize(td, weights), td, weights, err));
+    REQUIRE(td.sideShots.size() == 1);
+    CHECK(td.sideShots.front().rawSets.front().hasF2);
 }
 
 TEST_CASE("JobXmlImport preserves raw F1/F2 sets and per-shot target height and prism constant changes",
@@ -148,7 +200,7 @@ TEST_CASE("Rw5Import retains multi-face TR sets and changing LS rod heights with
           << "BK,OP1,BP0,BS0.0000,BC0.0000\n"
           << "LS,HI5.000,HR4.500\n"
           << "TR,OP1,FP2,AR90.0000,ZE90.0000,SD100.000\n"
-          << "LS,HR5.500\n"
+          << "LS,HI6.000,HR5.500\n"
           << "TR,OP1,FP2,AR270.0000,ZE270.0000,SD100.000\n";
     }
 
@@ -164,6 +216,10 @@ TEST_CASE("Rw5Import retains multi-face TR sets and changing LS rod heights with
     CHECK(leg.rawSets[0].f1TargetHeight == Approx(4.5));
     CHECK(leg.rawSets[0].hasF2TargetHeight);
     CHECK(leg.rawSets[0].f2TargetHeight == Approx(5.5));
+    CHECK(leg.rawSets[0].hasF1InstrumentHeight);
+    CHECK(leg.rawSets[0].f1InstrumentHeight == Approx(5.0));
+    CHECK(leg.rawSets[0].hasF2InstrumentHeight);
+    CHECK(leg.rawSets[0].f2InstrumentHeight == Approx(6.0));
     CHECK_FALSE(leg.rawSets[0].hasF1PrismConstant);
     CHECK_FALSE(leg.rawSets[0].hasF2PrismConstant);
     CHECK(leg.targetHeight == Approx(5.0));
@@ -373,7 +429,7 @@ TEST_CASE("Rw5Import 1-to-1 preserves BD/BR backsights, SS/FD/FR side shots, cod
           << "BK,OP1,BP10,BS0.0000,BC0.0000\n"
           << "LS,HI5.250\n"
           << "BD,OP1,FP10,AR0.0000,ZE90.0000,SD100.000\n"
-          << "BR,OP1,FP10,AR180.0000,ZE270.0000,SD100.002\n"
+          << "BR,OP1,FP10,AR180.0000\n"
           << "LS,HR4.800\n"
           << "TR,OP1,FP2,AR90.0000,ZE90.0000,SD150.000,--IPF\n"
           << "SS,OP1,FP101,AR45.0000,ZE90.0000,SD50.000,--HYD\n"
@@ -389,6 +445,8 @@ TEST_CASE("Rw5Import 1-to-1 preserves BD/BR backsights, SS/FD/FR side shots, cod
     REQUIRE(td.legs[0].backsightRawSets.size() == 1);
     CHECK(td.legs[0].backsightRawSets[0].hasF1);
     CHECK(td.legs[0].backsightRawSets[0].hasF2);
+    CHECK_FALSE(td.legs[0].backsightRawSets[0].f2HasZenith);
+    CHECK(td.legs[0].backsightRawSets[0].f2Sd == 0.0);
     CHECK_FALSE(td.sourceComments.empty());
 
     REQUIRE(td.sideShots.size() == 2);
@@ -483,7 +541,7 @@ TEST_CASE("Braced open traverse with common tie points and reciprocal backsights
     TraverseSetStationName(td, 2, "102");
     TraverseSetStationName(td, 3, "104");
     TraverseSetStationName(td, 4, "201");
-    TraverseSetStationName(td, 5, "201.1");
+    TraverseSetStationName(td, 5, "201");
 
     // Leg 1: 100 -> 102 (East, 100 ft, level)
     TraverseLeg leg1;

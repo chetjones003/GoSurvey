@@ -454,15 +454,15 @@ FieldHelp HelpForField(const CursorField& field) {
     if (pos == 5) return {"Known northing", {}};
   }
   if ((verb == "F1" || verb == "F2" || verb == "BSF1" || verb == "BSF2") && pos >= 7) {
-    QVector<CommandCandidate> options{{"HT", "Rod height"}, {"PC", "Prism constant"},
+    QVector<CommandCandidate> options{{"HI", "Instrument height"}, {"HT", "Rod height"}, {"PC", "Prism constant"},
                                       {"NOZ", "Ignore the vertical reading"}, {"OFF", "Omit the shot"}};
     for (int i = 7; i < pos; ++i) {
       const QString tag = before[i].toUpper();
       options.erase(std::remove_if(options.begin(), options.end(), [&](const CommandCandidate& candidate) {
         return candidate.token == tag;
       }), options.end());
-      if (tag != "HT" && tag != "PC") continue;
-      if (++i == pos) return {tag == "HT" ? "Rod height" : "Prism constant", {}};
+      if (tag != "HI" && tag != "HT" && tag != "PC") continue;
+      if (++i == pos) return {tag == "HI" ? "Instrument height" : tag == "HT" ? "Rod height" : "Prism constant", {}};
     }
     return {"Optional shot flag", options};
   }
@@ -497,7 +497,7 @@ QString CommandTokenHover(const QString& token, const CursorField& field, const 
       }
       if (verb == "STN") syntax += " [SIDE|CHECK]";
       if (verb == "F1" || verb == "F2" || verb == "BSF1" || verb == "BSF2") {
-        syntax += " [HT height] [PC constant] [NOZ] [OFF]";
+        syntax += " [HI height] [HT height] [PC constant] [NOZ] [OFF]";
         detail = "Angles accept decimal degrees or a value like 90d30m0s.";
       }
       return HoverCard(QString::fromLatin1(entry.title), syntax, detail);
@@ -572,7 +572,8 @@ CommandReading ReadCommand(const QString& line, const TraverseData& data, const 
                        "Slope distance " + length(5), "Zenith " + angle(6)};
     for (int i = 7; i < words.size(); ++i) {
       const QString option = words[i].toUpper();
-      if (option == "HT" && i + 1 < words.size()) values << "Rod height " + length(++i);
+      if (option == "HI" && i + 1 < words.size()) values << "Instrument height " + length(++i);
+      else if (option == "HT" && i + 1 < words.size()) values << "Rod height " + length(++i);
       else if (option == "PC" && i + 1 < words.size()) values << "Prism constant " + length(++i);
       else if (option == "OFF") values << "Omitted";
       else if (option == "NOZ") values << "Vertical reading ignored";
@@ -1271,15 +1272,7 @@ void KeepTraverseMetadataFromPrevious(TraverseData& now, const TraverseData& was
 
 QString CanonicalTraverseBaseName(const TraverseData& td, int stationId, const QString& fallback) {
   const std::string* named = TraverseStationName(td, stationId);
-  QString raw = (named && !named->empty()) ? QString::fromUtf8(named->c_str()) : fallback;
-  const qsizetype dot = raw.lastIndexOf('.');
-  if (dot > 0 && dot + 1 < raw.size()) {
-    bool allDigits = true;
-    for (qsizetype i = dot + 1; i < raw.size(); ++i)
-      if (!raw[i].isDigit()) { allDigits = false; break; }
-    if (allDigits) raw = raw.left(dot);
-  }
-  return raw;
+  return (named && !named->empty()) ? QString::fromUtf8(named->c_str()) : fallback;
 }
 
 QString FormatTableNumber(double value, int prec) {

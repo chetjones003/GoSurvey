@@ -17,6 +17,8 @@ Import a STAR*NET network into an empty session. The editor reports an error if 
 
 The **Raw source** tab shows each imported file as received. Double-click a source line number in the observation table to jump to that reading. Import errors include the reason and leave the existing observations in place.
 
+For JobXML, the adjustment uses face readings when they are available, so edits to those readings affect the result. When the file supplies a mean turned angle without face readings, the editor uses the mean turned angle.
+
 ## Review and edit observations
 
 - Select a setup to narrow the table. Expand or collapse its heading to show or hide its readings.
@@ -40,7 +42,7 @@ Use the **Commands** tab to enter or edit GoSurvey traverse commands. **Go to** 
 
 Type the start of a command to see completions, or use **Suggest** or **Ctrl+Space** at the cursor. Use the arrow keys to choose and **Enter** or **Tab** to insert. The hint under the editor names the field at the cursor and lists valid options where applicable. If a mistyped command has a clear match, the error banner offers a **Use** button to replace just that command word.
 
-Hover over a command to see its syntax. Hover over a field or option to see what it controls, the field station name behind its ID, or the angle in degrees, minutes, and seconds. A dash in a raw shot's zenith field means the reading was absent.
+Hover over a command to see its syntax. Hover over a field or option to see what it controls, the field station name behind its ID, or the angle in degrees, minutes, and seconds. A dash in a raw shot's distance or zenith field means the reading was absent.
 
 Put one directive on each line and separate its values with spaces. Start comments with `//`.
 Header directives set up the job. Per-leg directives refer to the station occupied (**AT**) and
@@ -71,8 +73,8 @@ HDIST 2 3 100.0000
 | `ERRORS <angle-arcsec> <dist-const> <dist-ppm>` | Traverse-wide a-priori standard errors |
 | `STN <at> <to> [SIDE \| CHECK [e n]]` | Declares a leg, or (with `SIDE`/`CHECK`) a side/check shot |
 | `BS <at> <to> <deg>` | Backsight horizontal circle reading for a raw-observation leg or side shot |
-| `BSF1` / `BSF2 <at> <to> <set> <hz> <sd> <va> [HT <ht>] [PC <pc>] [OFF]` | Raw Face-1 / Face-2 backsight check shots on a leg (`OFF` disables the shot without deleting it) |
-| `F1` / `F2 <at> <to> <set> <hz> <sd> <va> [HT <ht>] [PC <pc>] [OFF]` | Raw Face-1 / Face-2 observation for set `<set>` on a leg or side/check shot, with optional rod/target height (`HT`), prism constant (`PC`), and disabled marker (`OFF`) |
+| `BSF1` / `BSF2 <at> <to> <set> <hz> <sd> <va> [HI <hi>] [HT <ht>] [PC <pc>] [OFF]` | Raw Face-1 / Face-2 backsight check shots on a leg (`OFF` disables the shot without deleting it) |
+| `F1` / `F2 <at> <to> <set> <hz> <sd> <va> [HI <hi>] [HT <ht>] [PC <pc>] [OFF]` | Raw Face-1 / Face-2 observation for set `<set>` on a leg or side/check shot, with optional instrument height (`HI`), rod height (`HT`), prism constant (`PC`), and disabled marker (`OFF`) |
 | `HI <at> <to> <instrument>` | Instrument height alone (combined with per-shot `HT` during reduction without inventing a `0.0` target height) |
 | `HEIGHTS <at> <to> <instrument> <target>` | Instrument and target heights above their stations |
 | `HANG <from> <at> <to> <deg>` | Horizontal angle; `<from>` is informational (see below) |

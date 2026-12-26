@@ -443,6 +443,24 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
             ReduceLegFromSets(leg);
             td.legs.push_back(leg);
         }
+        if (!attachedSetupComments && !setupBsSets.empty()) {
+            TraverseSideShot check;
+            check.atStationId = GetId(setup.stnName);
+            check.stationId = nextId++;
+            td.stationNames.emplace_back(check.stationId, setup.bsName);
+            check.description = setup.bsName;
+            check.isCheckShot = true;
+            check.sourceOrder = nextOrder++;
+            check.hasBacksightCircle = true;
+            check.backsightCircleDeg = setup.bsHzDec;
+            check.hasInstrumentHeight = setup.hasInstrumentHeight;
+            check.instrumentHeight = setup.instrumentHeight;
+            check.rawSets = std::move(setupBsSets);
+            ReduceSideShotFromSets(check);
+            for (const std::string& note : setup.leadingComments)
+                td.sourceComments.push_back({check.sourceOrder, note, false});
+            td.sideShots.push_back(std::move(check));
+        }
     }
     for (const std::string& note : pendingComments)
         td.sourceComments.push_back({nextOrder, note, false});

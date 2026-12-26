@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // ---------------------------------------------------------------------------
@@ -178,12 +179,9 @@ bool PopulateLegFromGroup(const ShotGroup& g, const std::unordered_map<std::stri
         leg.hasInstrumentHeight = true;
     }
 
-    if (g.hasMta) {
-        // An MTA ("Mean Turned Angle") reading is NOT on the same basis as a raw
-        // <Circle> face reading: Trimble computes it across rounds by reducing
-        // each round to a turned angle first, so HorizontalCircle already IS the
-        // turned angle. Keep rawSets alongside it so the editor still shows the
-        // individual Face1/Face2 rounds.
+    if (g.rawSets.empty()) {
+        // MTA already holds a turned angle. When circles are available, use
+        // their reduction so editing a face directly changes the adjustment.
         leg.horizAngleDeg = TraverseNormBearing(g.mtaHz);
         leg.hasHorizAngle = true;
         leg.horizAngleBuf = TraverseFormatDist(leg.horizAngleDeg);
@@ -208,11 +206,7 @@ bool PopulateLegFromGroup(const ShotGroup& g, const std::unordered_map<std::stri
         return true;
     }
 
-    // Reduce raw sets using the setup's BackBearingRecord circle reading (without letting
-    // backsight check shots override Trimble's BackBearingRecord orientation).
-    std::vector<TraverseMeasSet> savedBs = std::move(leg.backsightRawSets);
     ReduceLegFromSets(leg);
-    leg.backsightRawSets = std::move(savedBs);
     if (!g.rawAnyHasVa) leg.hasVertAngle = false;
     return true;
 }
@@ -540,6 +534,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
     // setup, which the old single-Circle-record grammar had no way to tell
     // apart from a real leg). ----------------------------------------------
     std::vector<TraverseLeg> legs;
+    std::unordered_set<std::string> attachedBacksights;
     std::vector<bool> consumed(groups.size(), false);
     double startBearingDeg = 0.0;
     bool hasStartBearing = false;
@@ -577,6 +572,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
         std::string err;
         const int bsId = (bbIt != backBearings.end() && !bbIt->second.backSight.empty()) ? GetId(bbIt->second.backSight) : 0;
         const auto bsSetsIt = backsightSetsByStation.find(g->stationIdAttr);
+        attachedBacksights.insert(g->stationIdAttr);
         const std::vector<TraverseMeasSet> emptyBs;
         if (!PopulateLegFromGroup(*g, backBearings, stationRecs[g->stationIdAttr], GetId(nextName), nextName,
                                   bsId, bsSetsIt != backsightSetsByStation.end() ? bsSetsIt->second : emptyBs, leg, &err)) {
@@ -617,6 +613,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
                 const std::vector<TraverseMeasSet> emptyBs;
                 if (PopulateLegFromGroup(*g, backBearings, stationRecs[g->stationIdAttr], GetId(firstOccupied), firstOccupied,
                                          bsId, bsSetsIt != backsightSetsByStation.end() ? bsSetsIt->second : emptyBs, leg, &err)) {
+                    attachedBacksights.insert(g->stationIdAttr);
                     legs.push_back(std::move(leg));
                     isClosedLoop = true;
                     consumed[static_cast<size_t>(groupIndex[lastId + "\x1f" + firstOccupied])] = true;
@@ -650,7 +647,8 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
 
         TraverseSideShot ss;
         ss.atStationId = GetId(stationNames[g.stationIdAttr]);
-        ss.stationId = GetId(displayName);
+        ss.stationId = nextId++;
+        idToName.emplace_back(ss.stationId, g.name);
         ss.description = displayName;
         ss.code = g.code;
         ss.isZenithAngle = true;
@@ -666,7 +664,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
         }
         ss.rawSets = g.rawSets;
 
-        if (!g.hasMta && !g.rawSets.empty()) {
+        if (!g.rawSets.empty()) {
             ReduceSideShotFromSets(ss);
             if (!g.rawAnyHasVa) ss.hasVertAngle = false;
         } else if (g.hasMta) {
@@ -723,6 +721,27 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
             ss.knownNorthing = kpIt->second.n;
         }
         sideShots.push_back(std::move(ss));
+    }
+
+    for (const ShotObs& shot : shots) {
+        if (!shot.isBackSight || shot.isMta || !attachedBacksights.insert(shot.stationIdAttr).second) continue;
+        TraverseSideShot check;
+        check.atStationId = GetId(stationNames.at(shot.stationIdAttr));
+        check.stationId = nextId++;
+        idToName.emplace_back(check.stationId, shot.name);
+        check.description = shot.name;
+        check.isCheckShot = true;
+        const auto bearing = backBearings.find(shot.backBearingIdAttr);
+        if (bearing != backBearings.end()) {
+            check.hasBacksightCircle = true;
+            check.backsightCircleDeg = bearing->second.face1Hz;
+        }
+        const StationRec& setup = stationRecs.at(shot.stationIdAttr);
+        check.hasInstrumentHeight = setup.hasHeight;
+        check.instrumentHeight = setup.height * kMetersToFeet;
+        check.rawSets = std::move(backsightSetsByStation.at(shot.stationIdAttr));
+        ReduceSideShotFromSets(check);
+        sideShots.push_back(std::move(check));
     }
 
     // ---------- assemble ------------------------------------------------------

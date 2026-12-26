@@ -1738,6 +1738,7 @@ void AdjustmentWindow::OnRawObservationEdited(int row, int col) {
       if (isF2) {
         dest->hasF2 = true; dest->f2Enabled = src.f2Enabled; dest->f2UseZ = src.f2UseZ; dest->f2SourceLine = src.f2SourceLine;
         dest->f2HasZenith = src.f2HasZenith;
+        dest->hasF2InstrumentHeight = src.hasF2InstrumentHeight; dest->f2InstrumentHeight = src.f2InstrumentHeight;
         dest->f2HzDec = src.f2HzDec; dest->f2VaDec = src.f2VaDec; dest->f2Sd = src.f2Sd;
         dest->hasF2TargetHeight = src.hasF2TargetHeight; dest->f2TargetHeight = src.f2TargetHeight;
         dest->hasF2PrismConstant = src.hasF2PrismConstant; dest->f2PrismConstant = src.f2PrismConstant;
@@ -1745,6 +1746,7 @@ void AdjustmentWindow::OnRawObservationEdited(int row, int col) {
       } else {
         dest->hasF1 = true; dest->f1Enabled = src.f1Enabled; dest->f1UseZ = src.f1UseZ; dest->f1SourceLine = src.f1SourceLine;
         dest->f1HasZenith = src.f1HasZenith;
+        dest->hasF1InstrumentHeight = src.hasF1InstrumentHeight; dest->f1InstrumentHeight = src.f1InstrumentHeight;
         dest->f1HzDec = src.f1HzDec; dest->f1VaDec = src.f1VaDec; dest->f1Sd = src.f1Sd;
         dest->hasF1TargetHeight = src.hasF1TargetHeight; dest->f1TargetHeight = src.f1TargetHeight;
         dest->hasF1PrismConstant = src.hasF1PrismConstant; dest->f1PrismConstant = src.f1PrismConstant;
@@ -1762,6 +1764,7 @@ void AdjustmentWindow::OnRawObservationEdited(int row, int col) {
         if (ms.hasF2) { reject(QString("Set %1 already has an F2 observation.").arg(ms.setNo)); return; }
         ms.hasF2 = true; ms.f2Enabled = ms.f1Enabled; ms.f2UseZ = ms.f1UseZ; ms.f2SourceLine = ms.f1SourceLine;
         ms.f2HasZenith = ms.f1HasZenith;
+        ms.hasF2InstrumentHeight = ms.hasF1InstrumentHeight; ms.f2InstrumentHeight = ms.f1InstrumentHeight;
         ms.f2HzDec = ms.f1HzDec; ms.f2VaDec = ms.f1VaDec; ms.f2Sd = ms.f1Sd;
         ms.hasF2TargetHeight = ms.hasF1TargetHeight; ms.f2TargetHeight = ms.f1TargetHeight;
         ms.hasF2PrismConstant = ms.hasF1PrismConstant; ms.f2PrismConstant = ms.f1PrismConstant;
@@ -1770,6 +1773,7 @@ void AdjustmentWindow::OnRawObservationEdited(int row, int col) {
         if (ms.hasF1) { reject(QString("Set %1 already has an F1 observation.").arg(ms.setNo)); return; }
         ms.hasF1 = true; ms.f1Enabled = ms.f2Enabled; ms.f1UseZ = ms.f2UseZ; ms.f1SourceLine = ms.f2SourceLine;
         ms.f1HasZenith = ms.f2HasZenith;
+        ms.hasF1InstrumentHeight = ms.hasF2InstrumentHeight; ms.f1InstrumentHeight = ms.f2InstrumentHeight;
         ms.f1HzDec = ms.f2HzDec; ms.f1VaDec = ms.f2VaDec; ms.f1Sd = ms.f2Sd;
         ms.hasF1TargetHeight = ms.hasF2TargetHeight; ms.f1TargetHeight = ms.f2TargetHeight;
         ms.hasF1PrismConstant = ms.hasF2PrismConstant; ms.f1PrismConstant = ms.f2PrismConstant;
@@ -1797,15 +1801,10 @@ void AdjustmentWindow::OnRawObservationEdited(int row, int col) {
       break;
     }
     case 9: {  // Instrument height
-      if (text.isEmpty()) {
-        if (legPtr) { legPtr->hasInstrumentHeight = false; legPtr->instrumentHeight = 0.0; }
-        else if (sidePtr) { sidePtr->hasInstrumentHeight = false; sidePtr->instrumentHeight = 0.0; }
-      } else {
-        double hi = 0.0;
-        if (!parseFiniteDouble(&hi)) { reject("Instrument height must be a number."); return; }
-        if (legPtr) { legPtr->instrumentHeight = hi; legPtr->hasInstrumentHeight = true; }
-        else if (sidePtr) { sidePtr->instrumentHeight = hi; sidePtr->hasInstrumentHeight = true; }
-      }
+      double hi = 0.0;
+      if (!text.isEmpty() && !parseFiniteDouble(&hi)) { reject("Instrument height must be a number."); return; }
+      (isF2 ? ms.hasF2InstrumentHeight : ms.hasF1InstrumentHeight) = !text.isEmpty();
+      (isF2 ? ms.f2InstrumentHeight : ms.f1InstrumentHeight) = hi;
       break;
     }
     case 10: {  // Target / rod height

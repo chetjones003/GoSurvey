@@ -23,6 +23,8 @@ struct Shot {
     double ht = 0.0;
     bool hasPc = false;
     double pc = 0.0;
+    bool hasHi = false;
+    double hi = 0.0;
 };
 
 std::vector<Shot> ShotsOf(const std::vector<TraverseMeasSet>& round) {
@@ -32,11 +34,13 @@ std::vector<Shot> ShotsOf(const std::vector<TraverseMeasSet>& round) {
         if (s.hasF1)
             shots.push_back({i, false, s.f1Enabled, s.f1HzDec, s.f1VaDec, s.f1HasZenith,
                              s.f1Sd > 0.0 ? s.f1Sd + (s.hasF1PrismConstant ? s.f1PrismConstant : 0.0) : 0.0,
-                             s.hasF1TargetHeight, s.f1TargetHeight, s.hasF1PrismConstant, s.f1PrismConstant});
+                             s.hasF1TargetHeight, s.f1TargetHeight, s.hasF1PrismConstant, s.f1PrismConstant,
+                             s.hasF1InstrumentHeight, s.f1InstrumentHeight});
         if (s.hasF2)
             shots.push_back({i, true, s.f2Enabled, TraverseNormBearing(s.f2HzDec + 180.0), 360.0 - s.f2VaDec, s.f2HasZenith,
                              s.f2Sd > 0.0 ? s.f2Sd + (s.hasF2PrismConstant ? s.f2PrismConstant : 0.0) : 0.0,
-                             s.hasF2TargetHeight, s.f2TargetHeight, s.hasF2PrismConstant, s.f2PrismConstant});
+                             s.hasF2TargetHeight, s.f2TargetHeight, s.hasF2PrismConstant, s.f2PrismConstant,
+                             s.hasF2InstrumentHeight, s.f2InstrumentHeight});
     }
     return shots;
 }
@@ -63,13 +67,13 @@ struct Line {
 Line LineOf(const std::vector<TraverseMeasSet>& round, bool hasHi, double hi) {
     Line line;
     int n = 0;
-    bool heights = hasHi;
+    bool heights = true;
     for (const Shot& s : ShotsOf(round)) {
         if (!s.enabled || s.dist <= 0.0 || !s.hasVa) continue;
         ++n;
         line.distance += s.dist * std::sin(s.va * kDegToRad);
-        line.height += s.dist * std::cos(s.va * kDegToRad) + hi - s.ht;
-        heights = heights && s.hasHt;
+        line.height += s.dist * std::cos(s.va * kDegToRad) + (s.hasHi ? s.hi : hi) - s.ht;
+        heights = heights && (s.hasHi || hasHi) && s.hasHt;
     }
     if (n == 0) return line;
     line.distance /= n;
@@ -200,7 +204,8 @@ std::vector<TraverseFinding> ReviewTraverse(const TraverseData& td, const LsaRes
         if (!there.hasHeight || !back.hasHeight) continue;
         // Curvature and refraction lower the sighted height from both ends, so they add instead of cancelling.
         const double radius = kTraverseEarthRadiusM / (td.metersPerUnit > 0.0 ? td.metersPerUnit : 0.3048);
-        const double curvature = (1.0 - td.refractionCoeff) * there.distance * there.distance / (2.0 * radius);
+        const double curvature = td.applyCurvRefCorr
+            ? (1.0 - td.refractionCoeff) * there.distance * there.distance / (2.0 * radius) : 0.0;
         const double height = std::abs(there.height + back.height + 2.0 * curvature);
         if (height > limits.height) {
             base.kind = Kind::BothEndsHeight;
@@ -208,6 +213,14 @@ std::vector<TraverseFinding> ReviewTraverse(const TraverseData& td, const LsaRes
             base.limit = limits.height;
             findings.push_back(base);
         }
+    }
+    for (std::size_t si = 0; si < td.sideShots.size(); ++si) {
+        const auto& side = td.sideShots[si];
+        TraverseFinding base;
+        base.fromId = side.atStationId;
+        base.toId = side.stationId;
+        base.sideIndex = static_cast<int>(si);
+        ReviewRound(side.rawSets, limits, base, findings);
     }
     if (adjustment && adjustment->ok) {
         std::map<std::pair<int, int>, double> worst;
