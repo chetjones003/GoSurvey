@@ -885,12 +885,30 @@ bool EditorWindow::ImportFieldToFinishLibraryFromFile(const QString& path,
   return true;
 }
 
+QString EditorWindow::BundledFieldCodeTemplatesDir() const {
+  const auto bundled = ResolveBundledAssetPath(std::filesystem::path("resources") / "field-code-templates");
+  std::error_code ec;
+  if (!bundled.empty() && std::filesystem::exists(bundled, ec)) {
+    return QString::fromStdWString(bundled.wstring());
+  }
+  return {};
+}
+
 bool EditorWindow::ExportFieldToFinishLibraryToFile(const QString& path,
                                                     const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
                                                     QString* outErr) {
   std::string err;
   const std::filesystem::path fsPath = std::filesystem::u8path(path.toUtf8().toStdString());
-  if (!f2fio::SaveLibraryFile(fsPath, lib, &err)) {
+  const QString lower = path.toLower();
+  bool ok = false;
+  if (lower.endsWith(".xlsx")) {
+    ok = f2fio::ExportLibraryToXlsxFile(fsPath, lib, &err);
+  } else if (lower.endsWith(".csv")) {
+    ok = f2fio::ExportLibraryToCsvFile(fsPath, lib, &err);
+  } else {
+    ok = f2fio::SaveLibraryFile(fsPath, lib, &err);
+  }
+  if (!ok) {
     if (outErr) *outErr = QString::fromUtf8(err.c_str());
     return false;
   }

@@ -29,7 +29,7 @@ function(_mirror_dir src_dir dst_dir)
   endif()
 endfunction()
 
-foreach(_d icons hatches linetypes blocks fonts drawing-templates wiki whats-new)
+foreach(_d icons hatches linetypes blocks fonts drawing-templates field-code-templates wiki whats-new)
   if(EXISTS "${RES_SRC}/${_d}")
     _mirror_dir("${RES_SRC}/${_d}" "${OUT}/${_d}")
   endif()

@@ -17,6 +17,7 @@ namespace f2fio {
 enum class CodeLibraryImportFormat {
   Auto = 0,
   GoSurveyJson,
+  GoSurveyXlsx,
   CarlsonFld,
   Civil3dFigurePrefixXml,
   Civil3dLineworkXml,
@@ -32,11 +33,22 @@ struct CodeLibraryImportResult {
   std::vector<std::string> warnings;
 };
 
-/// Imports a Field-to-Finish code library from Carlson `.fld`, Civil 3D `.fdb_x` / `.f2f_x` /
-/// Description Key XML or CSV, or GoSurvey `.json`.
+/// Imports a Field-to-Finish code library from Excel `.xlsx`, Carlson `.fld`, Civil 3D `.fdb_x` / `.f2f_x` /
+/// Description Key XML or CSV, GoSurvey CSV, or GoSurvey `.json`.
 [[nodiscard]] bool ImportCodeLibraryFile(const std::filesystem::path& file, CodeLibraryImportResult* out,
                                          std::string* err = nullptr,
                                          CodeLibraryImportFormat format = CodeLibraryImportFormat::Auto);
+
+/// Exports a FieldCodeLibrary to a multi-sheet Excel `.xlsx` workbook (`Field Codes` + `Instructions`)
+/// compatible with Microsoft Excel and Google Sheets.
+[[nodiscard]] bool ExportLibraryToXlsxFile(const std::filesystem::path& file,
+                                           const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                           std::string* err = nullptr);
+
+/// Exports a FieldCodeLibrary to a UTF-8 CSV template (`Code,Kind,Layer,...`) ready for Google Sheets or Excel.
+[[nodiscard]] bool ExportLibraryToCsvFile(const std::filesystem::path& file,
+                                          const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                          std::string* err = nullptr);
 
 /// Pure text variant of ImportCodeLibraryFile for unit tests and in-memory buffers.
 [[nodiscard]] bool ImportCodeLibraryText(std::string_view text, std::string_view filenameHint,

@@ -519,4 +519,101 @@ TEST_CASE("F2F Slice 5: import Carlson .fld and Civil 3D .fdb_x / .f2f_x / Descr
     CHECK_FALSE(f2fio::ImportCodeLibraryText("<UnrelatedRoot/>", "bad.xml", &res, &err));
     CHECK(!err.empty());
   }
+
+  SECTION("Excel (.xlsx) and Google Sheets (.csv) template export and import round-trip") {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / ("gosurvey_f2f_templates_" + std::to_string(stamp));
+    std::filesystem::create_directories(tempDir);
+
+    f2f::FieldCodeLibrary lib;
+    lib.name = "Firm Standard";
+    {
+      f2f::FieldCodeEntry e;
+      e.code = "EP";
+      e.fullDescription = "Edge of Pavement";
+      e.layer = "V-ROAD-EDGE";
+      e.color = "ByLayer";
+      e.linetype = "ByLayer";
+      e.kind = f2f::FeatureKind::Line;
+      e.breakline = true;
+      e.connect3d = true;
+      lib.entries.push_back(e);
+    }
+    {
+      f2f::FieldCodeEntry e;
+      e.code = "OHW";
+      e.fullDescription = "Overhead Wire, 2D";
+      e.layer = "V-POWR-OHLN";
+      e.color = "Yellow";
+      e.linetype = "DASHED";
+      e.kind = f2f::FeatureKind::Line;
+      e.breakline = false;
+      e.connect3d = false;
+      lib.entries.push_back(e);
+    }
+    {
+      f2f::FieldCodeEntry e;
+      e.code = "HYD";
+      e.fullDescription = "Fire Hydrant";
+      e.layer = "V-DOMW-HYDR";
+      e.kind = f2f::FeatureKind::Point;
+      e.pointStyleName = "Utility";
+      e.blockName = "HYD_SYM";
+      e.blockScale = 1.75;
+      lib.entries.push_back(e);
+    }
+
+    std::string err;
+    const std::filesystem::path xlsxPath = tempDir / "firm.xlsx";
+    const std::filesystem::path csvPath = tempDir / "firm.csv";
+    REQUIRE(f2fio::ExportLibraryToXlsxFile(xlsxPath, lib, &err));
+    REQUIRE(f2fio::ExportLibraryToCsvFile(csvPath, lib, &err));
+
+    f2fio::CodeLibraryImportResult xlsxRes;
+    REQUIRE(f2fio::ImportCodeLibraryFile(xlsxPath, &xlsxRes, &err));
+    CHECK(xlsxRes.importedCount == 3);
+    REQUIRE(xlsxRes.library.Find("EP") != nullptr);
+    CHECK(xlsxRes.library.Find("EP")->kind == f2f::FeatureKind::Line);
+    CHECK(xlsxRes.library.Find("EP")->breakline);
+    CHECK(xlsxRes.library.Find("EP")->connect3d);
+    REQUIRE(xlsxRes.library.Find("OHW") != nullptr);
+    CHECK_FALSE(xlsxRes.library.Find("OHW")->connect3d);
+    CHECK(xlsxRes.library.Find("OHW")->fullDescription == "Overhead Wire, 2D");
+    REQUIRE(xlsxRes.library.Find("HYD") != nullptr);
+    CHECK(xlsxRes.library.Find("HYD")->blockName == "HYD_SYM");
+    CHECK(xlsxRes.library.Find("HYD")->blockScale == Catch::Approx(1.75));
+    CHECK(xlsxRes.library.Find("HYD")->pointStyleName == "Utility");
+
+    f2fio::CodeLibraryImportResult csvRes;
+    REQUIRE(f2fio::ImportCodeLibraryFile(csvPath, &csvRes, &err));
+    CHECK(csvRes.importedCount == 3);
+    REQUIRE(csvRes.library.Find("OHW") != nullptr);
+    CHECK_FALSE(csvRes.library.Find("OHW")->connect3d);
+    CHECK(csvRes.library.Find("OHW")->fullDescription == "Overhead Wire, 2D");
+    REQUIRE(csvRes.library.Find("HYD") != nullptr);
+    CHECK(csvRes.library.Find("HYD")->blockScale == Catch::Approx(1.75));
+
+    // Verify shipped templates in resources/field-code-templates/ parse cleanly if present in source tree.
+    const std::filesystem::path shippedDir =
+        std::filesystem::path(__FILE__).parent_path().parent_path() / "resources" / "field-code-templates";
+    if (std::filesystem::exists(shippedDir / "GoSurvey-Field-Code-Template.xlsx")) {
+      f2fio::CodeLibraryImportResult s1, s2, s3;
+      REQUIRE(f2fio::ImportCodeLibraryFile(shippedDir / "GoSurvey-Field-Code-Template.xlsx", &s1, &err));
+      CHECK(s1.importedCount >= 30);
+      CHECK(s1.library.Find("EP") != nullptr);
+      CHECK(s1.library.Find("EP")->breakline);
+      CHECK(s1.library.Find("OHW") != nullptr);
+      CHECK_FALSE(s1.library.Find("OHW")->connect3d);
+
+      REQUIRE(f2fio::ImportCodeLibraryFile(shippedDir / "GoSurvey-Field-Code-Template-Google-Sheets.xlsx", &s2, &err));
+      CHECK(s2.importedCount == s1.importedCount);
+
+      REQUIRE(f2fio::ImportCodeLibraryFile(shippedDir / "GoSurvey-Field-Code-Template-Google-Sheets.csv", &s3, &err));
+      CHECK(s3.importedCount == s1.importedCount);
+    }
+
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+  }
 }

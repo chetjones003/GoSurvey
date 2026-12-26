@@ -1646,6 +1646,7 @@ void EditorWindow::ServiceUiRequests() {
     m_ModalOpen = false;
     Refresh();
   } else if (m_State.showFieldToFinishLibraryWindow) { m_State.showFieldToFinishLibraryWindow = false; ShowFieldToFinishLibrary();
+  } else if (m_State.showFieldToFinishTemplateWindow) { m_State.showFieldToFinishTemplateWindow = false; ShowFieldToFinishTemplateCreator();
   } else if (m_State.showFieldReviewDock) { m_State.showFieldReviewDock = false; ShowFieldReviewDock();
   } else if (m_State.showUnitsWindow || m_State.showDrawingSettingsWindow) {
     m_State.showUnitsWindow = false;

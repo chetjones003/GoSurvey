@@ -107,6 +107,7 @@ Type: filesandordirs; Name: "{app}\resources\icons"
 Type: filesandordirs; Name: "{app}\resources\hatches"
 Type: filesandordirs; Name: "{app}\resources\linetypes"
 Type: filesandordirs; Name: "{app}\resources\blocks"
+Type: filesandordirs; Name: "{app}\resources\field-code-templates"
 ; The licence texts are rebuilt each release (REQ-520), so a licence removed between releases must not linger.
 Type: filesandordirs; Name: "{app}\licenses"
 

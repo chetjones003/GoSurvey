@@ -21,6 +21,7 @@
 
 **Survey**
 - [[Survey Points]]
+- [[Field to Finish]]
 - [[Point Groups and Surfaces]]
 - [[Traverse Editor]]
 - [[Transparent Commands]]
