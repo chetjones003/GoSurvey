@@ -52,13 +52,13 @@ enum ListCol {
 
 enum class KindFilter { All = 0, Lines, Points, Breaklines };
 
-f2f::FieldCodeEntry MakeLine(const char* code, const char* desc, const char* layer, const char* lt, bool breakline,
-                             bool connect3d = true) {
+f2f::FieldCodeEntry MakeLine(const char* code, const char* desc, const char* layer, const char* color,
+                             const char* lt, bool breakline, bool connect3d = true) {
   f2f::FieldCodeEntry e;
   e.code = code;
   e.fullDescription = desc;
   e.layer = layer;
-  e.color = "ByLayer";
+  e.color = color;
   e.linetype = lt;
   e.kind = f2f::FeatureKind::Line;
   e.breakline = breakline;
@@ -66,12 +66,12 @@ f2f::FieldCodeEntry MakeLine(const char* code, const char* desc, const char* lay
   return e;
 }
 
-f2f::FieldCodeEntry MakePoint(const char* code, const char* desc, const char* layer) {
+f2f::FieldCodeEntry MakePoint(const char* code, const char* desc, const char* layer, const char* color) {
   f2f::FieldCodeEntry e;
   e.code = code;
   e.fullDescription = desc;
   e.layer = layer;
-  e.color = "ByLayer";
+  e.color = color;
   e.linetype = "ByLayer";
   e.kind = f2f::FeatureKind::Point;
   e.breakline = false;
@@ -83,20 +83,20 @@ f2f::FieldCodeLibrary RoadwayPreset() {
   f2f::FieldCodeLibrary lib;
   lib.name = "Roadway & Curb Template";
   lib.entries = {
-      MakeLine("EP", "Edge of Pavement", "V-ROAD-EDGE", "ByLayer", true),
-      MakeLine("TBC", "Top Back of Curb", "V-ROAD-CURB", "ByLayer", true),
-      MakeLine("TC", "Top of Curb", "V-ROAD-CURB", "ByLayer", true),
-      MakeLine("FL", "Flow Line", "V-ROAD-GUTR", "ByLayer", true),
-      MakeLine("LIP", "Lip of Gutter", "V-ROAD-CURB", "ByLayer", true),
-      MakeLine("CL", "Centerline", "V-ROAD-CNTR", "CENTER", true),
-      MakeLine("CROWN", "Road Crown", "V-ROAD-CRWN", "ByLayer", true),
-      MakeLine("SHLD", "Shoulder", "V-ROAD-SHLD", "ByLayer", true),
-      MakeLine("SW", "Sidewalk", "V-ROAD-SWLK", "ByLayer", true),
-      MakeLine("DWY", "Driveway", "V-ROAD-DRWY", "ByLayer", true),
-      MakeLine("GUARD", "Guardrail", "V-ROAD-GRDR", "ByLayer", false),
-      MakeLine("STRIPE", "Pavement Marking", "V-ROAD-MRKG", "DASHED", false, false),
-      MakePoint("SIGN", "Traffic Sign", "V-SITE-SIGN"),
-      MakePoint("LP", "Light Pole", "V-LITE-POLE"),
+      MakeLine("EP", "Edge of Pavement", "V-ROAD-EDGE", "#CBD5E1", "ByLayer", true),
+      MakeLine("TBC", "Top Back of Curb", "V-ROAD-CURB", "Yellow", "ByLayer", true),
+      MakeLine("TC", "Top of Curb", "V-ROAD-CURB", "Yellow", "ByLayer", true),
+      MakeLine("FL", "Flow Line", "V-ROAD-GUTR", "Cyan", "ByLayer", true),
+      MakeLine("LIP", "Lip of Gutter", "V-ROAD-CURB", "Yellow", "ByLayer", true),
+      MakeLine("CL", "Centerline", "V-ROAD-CNTR", "Red", "CENTER", true),
+      MakeLine("CROWN", "Road Crown", "V-ROAD-CRWN", "Red", "ByLayer", true),
+      MakeLine("SHLD", "Shoulder", "V-ROAD-SHLD", "#94A3B8", "ByLayer", true),
+      MakeLine("SW", "Sidewalk", "V-ROAD-SWLK", "#E2D9C8", "ByLayer", true),
+      MakeLine("DWY", "Driveway", "V-ROAD-DRWY", "#CBD5E1", "ByLayer", true),
+      MakeLine("GUARD", "Guardrail", "V-ROAD-GRDR", "Orange", "ByLayer", false),
+      MakeLine("STRIPE", "Pavement Marking", "V-ROAD-MRKG", "Yellow", "DASHED", false, false),
+      MakePoint("SIGN", "Traffic Sign", "V-SITE-SIGN", "Orange"),
+      MakePoint("LP", "Light Pole", "V-LITE-POLE", "#FDE047"),
   };
   return lib;
 }
@@ -105,20 +105,20 @@ f2f::FieldCodeLibrary UtilityPreset() {
   f2f::FieldCodeLibrary lib;
   lib.name = "Utilities & Drainage Template";
   lib.entries = {
-      MakePoint("SSMH", "Sanitary Sewer Manhole", "V-SSWR-STRC"),
-      MakePoint("STMH", "Storm Manhole", "V-STRM-STRC"),
-      MakePoint("CB", "Catch Basin", "V-STRM-STRC"),
-      MakePoint("HYD", "Fire Hydrant", "V-DOMW-HYDR"),
-      MakePoint("WV", "Water Valve", "V-DOMW-VALV"),
-      MakePoint("WM", "Water Meter", "V-DOMW-METR"),
-      MakePoint("PP", "Power Pole", "V-POWR-POLE"),
-      MakeLine("CULV", "Culvert Invert", "V-STRM-CULV", "ByLayer", true),
-      MakeLine("DITCH", "Ditch Flow Line", "V-TOPO-DTCH", "ByLayer", true),
-      MakeLine("SWALE", "Swale Flow Line", "V-TOPO-DTCH", "ByLayer", true),
-      MakeLine("OHW", "Overhead Wire", "V-POWR-OHLN", "DASHED", false, false),
-      MakeLine("GAS", "Gas Line Mark", "V-NGAS-PIPE", "DASHED", false, false),
-      MakeLine("ELEC", "Underground Electric", "V-POWR-UGLN", "DASHED", false, false),
-      MakeLine("TEL", "Telecom / Fiber Mark", "V-COMM-UGLN", "DASHED", false, false),
+      MakePoint("SSMH", "Sanitary Sewer Manhole", "V-SSWR-STRC", "Green"),
+      MakePoint("STMH", "Storm Manhole", "V-STRM-STRC", "Green"),
+      MakePoint("CB", "Catch Basin", "V-STRM-STRC", "Green"),
+      MakePoint("HYD", "Fire Hydrant", "V-DOMW-HYDR", "#3B82F6"),
+      MakePoint("WV", "Water Valve", "V-DOMW-VALV", "#3B82F6"),
+      MakePoint("WM", "Water Meter", "V-DOMW-METR", "#3B82F6"),
+      MakePoint("PP", "Power Pole", "V-POWR-POLE", "Red"),
+      MakeLine("CULV", "Culvert Invert", "V-STRM-CULV", "Cyan", "ByLayer", true),
+      MakeLine("DITCH", "Ditch Flow Line", "V-TOPO-DTCH", "#38BDF8", "ByLayer", true),
+      MakeLine("SWALE", "Swale Flow Line", "V-TOPO-DTCH", "#38BDF8", "ByLayer", true),
+      MakeLine("OHW", "Overhead Wire", "V-POWR-OHLN", "Red", "DASHED", false, false),
+      MakeLine("GAS", "Gas Line Mark", "V-NGAS-PIPE", "#FACC15", "DASHED", false, false),
+      MakeLine("ELEC", "Underground Electric", "V-POWR-UGLN", "Red", "DASHED", false, false),
+      MakeLine("TEL", "Telecom / Fiber Mark", "V-COMM-UGLN", "Orange", "DASHED", false, false),
   };
   return lib;
 }
@@ -127,16 +127,16 @@ f2f::FieldCodeLibrary BoundaryPreset() {
   f2f::FieldCodeLibrary lib;
   lib.name = "Boundary & Control Template";
   lib.entries = {
-      MakePoint("MON", "Monument", "V-PROP-MONU"),
-      MakePoint("IP", "Iron Pin", "V-PROP-MONU"),
-      MakePoint("IRF", "Iron Rod Found", "V-PROP-MONU"),
-      MakePoint("IRS", "Iron Rod Set", "V-PROP-MONU"),
-      MakePoint("PKN", "PK Nail", "V-PROP-MONU"),
-      MakePoint("MAG", "Mag Nail", "V-PROP-MONU"),
-      MakePoint("BM", "Benchmark", "V-CTRL-BNCH"),
-      MakeLine("FNC", "Fence", "V-SITE-FENC", "DASHED", false),
-      MakeLine("BLDG", "Building", "V-BLDG", "ByLayer", false),
-      MakeLine("WALL", "Retaining Wall", "V-SITE-WALL", "ByLayer", true),
+      MakePoint("MON", "Monument", "V-PROP-MONU", "Magenta"),
+      MakePoint("IP", "Iron Pin", "V-PROP-MONU", "Magenta"),
+      MakePoint("IRF", "Iron Rod Found", "V-PROP-MONU", "Magenta"),
+      MakePoint("IRS", "Iron Rod Set", "V-PROP-MONU", "Magenta"),
+      MakePoint("PKN", "PK Nail", "V-PROP-MONU", "Magenta"),
+      MakePoint("MAG", "Mag Nail", "V-PROP-MONU", "Magenta"),
+      MakePoint("BM", "Benchmark", "V-CTRL-BNCH", "Cyan"),
+      MakeLine("FNC", "Fence", "V-SITE-FENC", "Magenta", "DASHED", false),
+      MakeLine("BLDG", "Building", "V-BLDG", "#F59E0B", "ByLayer", false),
+      MakeLine("WALL", "Retaining Wall", "V-SITE-WALL", "Orange", "ByLayer", true),
   };
   return lib;
 }
@@ -1187,7 +1187,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   });
 
   connect(addRowBtn, &QPushButton::clicked, &dialog, [&] {
-    working.entries.push_back(MakeLine("NEW", "", "0", "ByLayer", false));
+    working.entries.push_back(MakeLine("NEW", "", "0", "ByLayer", "ByLayer", false));
     selectedIndex = static_cast<int>(working.entries.size()) - 1;
     if (activeFilter != KindFilter::All) {
       activeFilter = KindFilter::All;
@@ -1347,7 +1347,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     if (readOnly || m_State.blockEditActive) return;
     PushUndoSnapshot(m_State, "Apply Field-to-Finish template set");
     m_State.drawing.fieldToFinish.library = buildCleanLibrary();
-    RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true);
+    RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true, /*syncLayerStyles=*/true);
     dialog.accept();
   });
   connect(closeBtn, &QPushButton::clicked, &dialog, &QDialog::reject);

@@ -177,24 +177,44 @@ void ParseClause(std::string_view clause, const FieldCodeLibrary& library,
   }
 
   // Suffix mode: first token is always a feature code (even if unknown to the library).
+  // Subsequent tokens in the same space-separated clause only start another feature when we have not
+  // yet entered trailing notes AND the token is separated by a control token, carries a string number
+  // (e.g. "TBC2"), or is immediately followed by a control token (e.g. "TBC BEG"). This prevents
+  // ordinary note words like "SW" in "MON SW CORNER CONC" or "SPOT PAD SW" from hijacking line codes.
   bool haveFeatureInClause = false;
+  bool sawControlSinceFeature = false;
+  bool inNotes = false;
   for (std::size_t i = 0; i < rawTokens.size(); ++i) {
     const ControlToken ctrl = ClassifyControlToken(upperTokens[i], library);
-    if (ctrl != ControlToken::None && haveFeatureInClause) {
+    if (ctrl != ControlToken::None && haveFeatureInClause && !inNotes) {
       ControlFlags f;
       f.apply(ctrl);
       f.mergeInto(out.back());
+      sawControlSinceFeature = true;
       continue;
     }
-    if (!haveFeatureInClause || LooksLikeFeatureCodeToken(upperTokens[i], library)) {
+    bool startNextFeature = false;
+    if (!haveFeatureInClause) {
+      startNextFeature = true;
+    } else if (!inNotes && LooksLikeFeatureCodeToken(upperTokens[i], library)) {
+      const auto [candBase, candNum] = SplitCodeAndStringNumber(upperTokens[i], library);
+      const bool nextIsCtrl =
+          (i + 1 < upperTokens.size()) && ClassifyControlToken(upperTokens[i + 1], library) != ControlToken::None;
+      if (sawControlSinceFeature || !candNum.empty() || nextIsCtrl) {
+        startNextFeature = true;
+      }
+    }
+    if (startNextFeature) {
       auto [base, num] = SplitCodeAndStringNumber(upperTokens[i], library);
       ParsedCodeAction act;
       act.code = std::move(base);
       act.stringNumber = std::move(num);
       out.push_back(std::move(act));
       haveFeatureInClause = true;
+      sawControlSinceFeature = false;
     } else {
       AppendNote(out.back().notes, rawTokens[i]);
+      inNotes = true;
     }
   }
 }
@@ -432,43 +452,43 @@ FieldCodeLibrary DefaultFieldCodeLibrary() {
     lib.entries.push_back(std::move(e));
   };
 
-  // Road, paving, grading & topo breaklines
-  line("EP", "Edge of Pavement", "V-ROAD-EDGE", "ByLayer", "ByLayer", true);
-  line("TBC", "Top Back of Curb", "V-ROAD-CURB", "ByLayer", "ByLayer", true);
-  line("BC", "Back of Curb", "V-ROAD-CURB", "ByLayer", "ByLayer", true);
-  line("TC", "Top of Curb", "V-ROAD-CURB", "ByLayer", "ByLayer", true);
-  line("FL", "Flow Line", "V-ROAD-GUTR", "ByLayer", "ByLayer", true);
-  line("GUT", "Gutter", "V-ROAD-GUTR", "ByLayer", "ByLayer", true);
-  line("CL", "Centerline", "V-ROAD-CNTR", "ByLayer", "CENTER", true);
-  line("SHLD", "Shoulder", "V-ROAD-SHLD", "ByLayer", "ByLayer", true);
-  line("DWY", "Driveway", "V-ROAD-DRWY", "ByLayer", "ByLayer", true);
-  line("SW", "Sidewalk", "V-ROAD-SWLK", "ByLayer", "ByLayer", true);
-  line("TOE", "Toe of Slope", "V-TOPO-BRKL", "ByLayer", "ByLayer", true);
-  line("TOP", "Top of Bank", "V-TOPO-BRKL", "ByLayer", "ByLayer", true);
-  line("DITCH", "Ditch Flow Line", "V-TOPO-DTCH", "ByLayer", "ByLayer", true);
-  line("WALL", "Retaining Wall", "V-SITE-WALL", "ByLayer", "ByLayer", true);
+  // Road, paving, grading & topo breaklines (NCS / APWA standard survey colors)
+  line("EP", "Edge of Pavement", "V-ROAD-EDGE", "#CBD5E1", "ByLayer", true);
+  line("TBC", "Top Back of Curb", "V-ROAD-CURB", "Yellow", "ByLayer", true);
+  line("BC", "Back of Curb", "V-ROAD-CURB", "Yellow", "ByLayer", true);
+  line("TC", "Top of Curb", "V-ROAD-CURB", "Yellow", "ByLayer", true);
+  line("FL", "Flow Line", "V-ROAD-GUTR", "Cyan", "ByLayer", true);
+  line("GUT", "Gutter", "V-ROAD-GUTR", "Cyan", "ByLayer", true);
+  line("CL", "Centerline", "V-ROAD-CNTR", "Red", "CENTER", true);
+  line("SHLD", "Shoulder", "V-ROAD-SHLD", "#94A3B8", "ByLayer", true);
+  line("DWY", "Driveway", "V-ROAD-DRWY", "#CBD5E1", "ByLayer", true);
+  line("SW", "Sidewalk", "V-ROAD-SWLK", "#E2D9C8", "ByLayer", true);
+  line("TOE", "Toe of Slope", "V-TOPO-BRKL", "#C68B59", "ByLayer", true);
+  line("TOP", "Top of Bank", "V-TOPO-BRKL", "#C68B59", "ByLayer", true);
+  line("DITCH", "Ditch Flow Line", "V-TOPO-DTCH", "#38BDF8", "ByLayer", true);
+  line("WALL", "Retaining Wall", "V-SITE-WALL", "Orange", "ByLayer", true);
 
   // Planimetric / non-breakline linear features
-  line("BLDG", "Building", "V-BLDG", "ByLayer", "ByLayer", false);
-  line("FNC", "Fence", "V-SITE-FENC", "ByLayer", "DASHED", false);
-  line("OHW", "Overhead Wire", "V-POWR-OHLN", "ByLayer", "DASHED", false, false);
-  line("UG", "Underground Utility", "V-UTIL-UGLN", "ByLayer", "DASHED", false, false);
+  line("BLDG", "Building", "V-BLDG", "#F59E0B", "ByLayer", false);
+  line("FNC", "Fence", "V-SITE-FENC", "Magenta", "DASHED", false);
+  line("OHW", "Overhead Wire", "V-POWR-OHLN", "Red", "DASHED", false, false);
+  line("UG", "Underground Utility", "V-UTIL-UGLN", "#FACC15", "DASHED", false, false);
 
   // Topo ground shots & point features
-  pt("EG", "Existing Ground", "V-NODE-TOPO", "ByLayer");
-  pt("GS", "Ground Shot", "V-NODE-TOPO", "ByLayer");
-  pt("SPOT", "Spot Elevation", "V-NODE-SPOT", "ByLayer");
-  pt("MH", "Manhole", "V-STRM-STRC", "ByLayer");
-  pt("CB", "Catch Basin", "V-STRM-STRC", "ByLayer");
-  pt("HYD", "Fire Hydrant", "V-DOMW-HYDR", "ByLayer");
-  pt("WV", "Water Valve", "V-DOMW-VALV", "ByLayer");
-  pt("PP", "Power Pole", "V-POWR-POLE", "ByLayer");
-  pt("LP", "Light Pole", "V-LITE-POLE", "ByLayer");
-  pt("TREE", "Tree", "V-SITE-TREE", "ByLayer");
-  pt("SIGN", "Sign", "V-SITE-SIGN", "ByLayer");
-  pt("MON", "Monument", "V-PROP-MONU", "ByLayer");
-  pt("IP", "Iron Pin", "V-PROP-MONU", "ByLayer");
-  pt("BM", "Benchmark", "V-CTRL-BNCH", "ByLayer");
+  pt("EG", "Existing Ground", "V-NODE-TOPO", "Gray");
+  pt("GS", "Ground Shot", "V-NODE-TOPO", "Gray");
+  pt("SPOT", "Spot Elevation", "V-NODE-SPOT", "#94A3B8");
+  pt("MH", "Manhole", "V-STRM-STRC", "Green");
+  pt("CB", "Catch Basin", "V-STRM-STRC", "Green");
+  pt("HYD", "Fire Hydrant", "V-DOMW-HYDR", "#3B82F6");
+  pt("WV", "Water Valve", "V-DOMW-VALV", "#3B82F6");
+  pt("PP", "Power Pole", "V-POWR-POLE", "Red");
+  pt("LP", "Light Pole", "V-LITE-POLE", "#FDE047");
+  pt("TREE", "Tree", "V-SITE-TREE", "#22C55E");
+  pt("SIGN", "Sign", "V-SITE-SIGN", "Orange");
+  pt("MON", "Monument", "V-PROP-MONU", "Magenta");
+  pt("IP", "Iron Pin", "V-PROP-MONU", "Magenta");
+  pt("BM", "Benchmark", "V-CTRL-BNCH", "Cyan");
 
   return lib;
 }

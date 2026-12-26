@@ -400,7 +400,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     PushUndoSnapshot(m_State, "Update Field-to-Finish code library");
     m_State.drawing.fieldToFinish.library = readLibraryFromUi();
     m_State.drawing.fieldToFinish.autoRebuild = autoCheck->isChecked();
-    RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true);
+    RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true, /*syncLayerStyles=*/true);
     dialog.accept();
   });
 

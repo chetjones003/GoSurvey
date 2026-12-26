@@ -17,6 +17,7 @@ enum class ReviewIssueKind : std::uint8_t {
   SurfaceSpike = 3,
   OpenBegin = 4,
   DuplicatePoint = 5,
+  UnknownCode = 6,
 };
 
 /// Human-readable category label for UI grouping and command reports.

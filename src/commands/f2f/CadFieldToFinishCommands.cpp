@@ -2,6 +2,7 @@
 
 #include "CadCommandsInternal.hpp"
 #include "ProjectPoints.hpp"
+#include "ZoomFraming.hpp"
 #include "engine/CommandRegistry.hpp"
 
 #include <GoSurvey/Document/EntityKindOps.hpp>
@@ -10,6 +11,7 @@
 #include <GoSurvey/Terrain/surfaceanalysis.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <unordered_map>
@@ -21,13 +23,26 @@ namespace doc = GoSurvey::Document;
 namespace {
 
 void EnsureF2fLayer(AppCommandState& st, const std::string& layerName, const std::string& color,
-                    const std::string& linetype) {
+                    const std::string& linetype, bool syncExisting) {
   if (layerName.empty() || layerName == "0") return;
-  if (FindDrawingLayerRowCi(st, layerName) != nullptr) return;
+  const bool hasColor = !color.empty() && color != "ByLayer" && color != "ByBlock";
+  const bool hasLinetype = !linetype.empty() && linetype != "ByLayer" && linetype != "ByBlock";
+  for (CadLayerRow& existing : st.drawing.drawingLayerTable) {
+    if (existing.name.size() == layerName.size() &&
+        std::equal(existing.name.begin(), existing.name.end(), layerName.begin(), [](char a, char b) {
+          return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+        })) {
+      if (syncExisting) {
+        if (hasColor) existing.color = color;
+        if (hasLinetype) existing.linetype = linetype;
+      }
+      return;
+    }
+  }
   CadLayerRow row;
   row.name = layerName;
-  if (!color.empty() && color != "ByLayer" && color != "ByBlock") row.color = color;
-  if (!linetype.empty() && linetype != "ByLayer" && linetype != "ByBlock") row.linetype = linetype;
+  if (hasColor) row.color = color;
+  if (hasLinetype) row.linetype = linetype;
   st.drawing.drawingLayerTable.push_back(std::move(row));
 }
 
@@ -63,7 +78,7 @@ std::string FieldToFinishLockMessage(const char* action, std::string_view key) {
 }
 
 FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log,
-                                                 bool forceEvenIfAutoOff) {
+                                                 bool forceEvenIfAutoOff, bool syncLayerStyles) {
   FieldToFinishRebuildSummary summary;
   if (st.blockEditActive) return summary;
   if (!forceEvenIfAutoOff && !st.drawing.fieldToFinish.autoRebuild) return summary;
@@ -113,7 +128,7 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
   // Emit generated 3D polylines (with exact XY sub-arc bulges).
   for (const f2f::GeneratedString& gs : built.strings) {
     if (gs.vertexCount() < 2) continue;
-    EnsureF2fLayer(st, gs.layer, gs.color, gs.linetype);
+    EnsureF2fLayer(st, gs.layer, gs.color, gs.linetype, syncLayerStyles);
 
     if (st.drawing.userPolylineOffsets.empty()) {
       st.drawing.userPolylineOffsets.push_back(0);
@@ -137,8 +152,9 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     const auto oldIt = oldPolyIds.find(gs.stringKey);
     attrs.id = (oldIt != oldPolyIds.end()) ? oldIt->second : 0;
     attrs.layer = gs.layer.empty() ? "0" : gs.layer;
-    attrs.color = gs.color.empty() ? "ByLayer" : gs.color;
-    attrs.linetype = gs.linetype.empty() ? "ByLayer" : gs.linetype;
+    // Inherit color and linetype ByLayer on dedicated F2F layers so Layer Manager controls them cleanly.
+    attrs.color = (attrs.layer != "0") ? "ByLayer" : (gs.color.empty() ? "ByLayer" : gs.color);
+    attrs.linetype = (attrs.layer != "0") ? "ByLayer" : (gs.linetype.empty() ? "ByLayer" : gs.linetype);
     attrs.fieldToFinishKey = gs.stringKey;
     st.drawing.userPolylineAttrs.push_back(std::move(attrs));
     ++summary.stringsBuilt;
@@ -147,7 +163,7 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
   // Emit managed block INSERT symbols when the named block exists in the drawing.
   for (const f2f::GeneratedSymbol& sym : built.symbols) {
     if (CadBlockFindDef(st.drawing.blockDefs, sym.blockName) < 0) continue;
-    EnsureF2fLayer(st, sym.layer, sym.color, "ByLayer");
+    EnsureF2fLayer(st, sym.layer, sym.color, "ByLayer", syncLayerStyles);
 
     CadBlockRef ref;
     ref.defName = sym.blockName;
@@ -163,7 +179,7 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     const auto oldIt = oldBlockIds.find(sym.symbolKey);
     attrs.id = (oldIt != oldBlockIds.end()) ? oldIt->second : 0;
     attrs.layer = sym.layer.empty() ? "0" : sym.layer;
-    attrs.color = sym.color.empty() ? "ByLayer" : sym.color;
+    attrs.color = (attrs.layer != "0") ? "ByLayer" : (sym.color.empty() ? "ByLayer" : sym.color);
     attrs.fieldToFinishKey = sym.symbolKey;
     st.drawing.cadBlockRefAttrs.push_back(std::move(attrs));
     ++summary.symbolsBuilt;
@@ -177,7 +193,7 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     assignedIds.insert(pa.pointId);
     if (pa.pointIndex >= st.drawing.surveyPoints.size()) continue;
     SurveyPoint& pt = st.drawing.surveyPoints[pa.pointIndex];
-    EnsureF2fLayer(st, pa.layer, pa.color, pa.linetype);
+    EnsureF2fLayer(st, pa.layer, pa.color, pa.linetype, syncLayerStyles);
 
     bool pointChanged = false;
     if (!pa.layer.empty() && pt.layer != pa.layer) {
@@ -457,8 +473,9 @@ std::vector<f2f::FieldReviewItem> RunFullFieldReview(const AppCommandState& st, 
       item.itemKey = key;
       item.kind = f2f::ReviewIssueKind::SurfaceSpike;
       item.title = matchedPointId > 0
-                       ? ("Pt " + std::to_string(matchedPointId) + " — surface spike on \"" + surf.name + "\"")
-                       : ("Surface spike on \"" + surf.name + "\"");
+                       ? ("Pt " + std::to_string(matchedPointId) + " — " + surf.name + " (ΔZ " +
+                          fmtNum(sp.elevDeltaFromNeighbors, 2) + ")")
+                       : (surf.name + " spike (ΔZ " + fmtNum(sp.elevDeltaFromNeighbors, 2) + ")");
       item.reason = "Steep face (" + fmtNum(sp.maxGradePct, 0) + "% grade vs " +
                     fmtNum(sp.neighborMedianGradePct, 1) + "% surrounding median; ΔZ=" +
                     fmtNum(sp.elevDeltaFromNeighbors, 2) + ").";
@@ -499,21 +516,106 @@ std::size_t RestoreDismissedFieldReviewItems(AppCommandState& st, std::vector<st
   return count;
 }
 
-bool FocusFieldReviewItem(AppCommandState& st, const f2f::FieldReviewItem& item) {
-  if (!std::isfinite(item.x) || !std::isfinite(item.y)) return false;
-  st.viewportPanX = item.x;
-  st.viewportPanY = item.y;
-  st.viewportPanZ = std::isfinite(item.z) ? item.z : 0.0;
-  // Ensure a close, comfortable view around the flagged shot without zooming out if already close.
-  const float minCloseZoom = 15.0f;
-  if (st.viewportZoom < minCloseZoom) st.viewportZoom = minCloseZoom;
+bool FocusFieldReviewItem(AppCommandState& st, const f2f::FieldReviewItem& item, float viewportAspect,
+                          int focusPointId) {
+  const float aspect = (std::isfinite(viewportAspect) && viewportAspect > 0.1f) ? viewportAspect : 1.6f;
+
+  // Determine the exact point or framing box to show cleanly in the viewport.
+  double cx = item.x;
+  double cy = item.y;
+  bool haveBox = false;
+  double mnX = 0.0, mxX = 0.0, mnY = 0.0, mxY = 0.0;
+  auto expandBox = [&](double x, double y) {
+    if (!std::isfinite(x) || !std::isfinite(y)) return;
+    if (!haveBox) {
+      mnX = mxX = x;
+      mnY = mxY = y;
+      haveBox = true;
+    } else {
+      mnX = std::min(mnX, x);
+      mxX = std::max(mxX, x);
+      mnY = std::min(mnY, y);
+      mxY = std::max(mxY, y);
+    }
+  };
+
+  const int selectId = focusPointId > 0 ? focusPointId : item.primaryPointId;
+  if (focusPointId > 0) {
+    const int idx = SurveyPointIndexForId(st, focusPointId);
+    if (idx >= 0 && static_cast<std::size_t>(idx) < st.drawing.surveyPoints.size()) {
+      const SurveyPoint& pt = st.drawing.surveyPoints[static_cast<std::size_t>(idx)];
+      cx = pt.easting;
+      cy = pt.northing;
+      expandBox(cx - 22.0, cy - 22.0);
+      expandBox(cx + 22.0, cy + 22.0);
+    }
+  } else if (item.kind == f2f::ReviewIssueKind::ZigZag && !item.relatedPointIds.empty()) {
+    // Frame the full reversal span (prev -> cur -> next) with comfortable surrounding context.
+    for (int pid : item.relatedPointIds) {
+      const int idx = SurveyPointIndexForId(st, pid);
+      if (idx >= 0 && static_cast<std::size_t>(idx) < st.drawing.surveyPoints.size()) {
+        const SurveyPoint& pt = st.drawing.surveyPoints[static_cast<std::size_t>(idx)];
+        expandBox(pt.easting, pt.northing);
+      }
+    }
+    if (haveBox) {
+      const double pad = std::max(18.0, 0.35 * std::max(mxX - mnX, mxY - mnY));
+      mnX -= pad;
+      mxX += pad;
+      mnY -= pad;
+      mxY += pad;
+    }
+  } else if (item.kind == f2f::ReviewIssueKind::CrossingBreaklines) {
+    // Center on the exact crossing intersection with a 56-unit context window showing both lines.
+    if (std::isfinite(cx) && std::isfinite(cy)) {
+      expandBox(cx - 28.0, cy - 28.0);
+      expandBox(cx + 28.0, cy + 28.0);
+    }
+  } else if (selectId > 0) {
+    const int idx = SurveyPointIndexForId(st, selectId);
+    if (idx >= 0 && static_cast<std::size_t>(idx) < st.drawing.surveyPoints.size()) {
+      const SurveyPoint& pt = st.drawing.surveyPoints[static_cast<std::size_t>(idx)];
+      cx = pt.easting;
+      cy = pt.northing;
+    }
+  }
+
+  if (!haveBox) {
+    if (!std::isfinite(cx) || !std::isfinite(cy)) return false;
+    expandBox(cx - 22.0, cy - 22.0);
+    expandBox(cx + 22.0, cy + 22.0);
+  }
+
+  double nextPanX = st.viewportPanX;
+  double nextPanY = st.viewportPanY;
+  float nextZoom = st.viewportZoom;
+  if (!zoomframing::FrameWorldRect(mnX, mxX, mnY, mxY, aspect, &nextPanX, &nextPanY, &nextZoom)) {
+    return false;
+  }
+  ClearPendingViewportZoom(st);
+  PushViewHistory(st);
+  st.viewportPanX = nextPanX;
+  st.viewportPanY = nextPanY;
+  st.viewportZoom = nextZoom;
+
   st.selection.clear();
   st.selectedSurveyPointIndices.clear();
-  if (item.primaryPointId > 0) {
-    const int idx = SurveyPointIndexForId(st, item.primaryPointId);
+  if (selectId > 0) {
+    const int idx = SurveyPointIndexForId(st, selectId);
     if (idx >= 0) {
       st.selectedSurveyPointIndices.push_back(idx);
       SyncSurveyPointLinkedMtextSelection(st, idx);
+    }
+  }
+  // Also highlight the offending F2F polyline when the issue belongs to a string.
+  if (!item.stringKey.empty()) {
+    const std::size_t polyCount =
+        st.drawing.userPolylineOffsets.size() > 1 ? st.drawing.userPolylineOffsets.size() - 1 : 0;
+    for (std::size_t pi = 0; pi < polyCount && pi < st.drawing.userPolylineAttrs.size(); ++pi) {
+      if (st.drawing.userPolylineAttrs[pi].fieldToFinishKey == item.stringKey) {
+        st.selection.push_back(SelectedEntity{SelectedEntity::Type::Polyline, static_cast<int>(pi)});
+        break;
+      }
     }
   }
   BumpCadGpuCacheOnly(st);
