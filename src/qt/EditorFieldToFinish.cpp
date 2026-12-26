@@ -7,6 +7,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -199,6 +200,11 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   auto* dupBtn = new QPushButton("Duplicate", &dialog);
   auto* delBtn = new QPushButton("Remove", &dialog);
   auto* resetBtn = new QPushButton("Reset to defaults", &dialog);
+  auto* importBtn = new QPushButton("Import…", &dialog);
+  importBtn->setObjectName("f2fImportLibrary");
+  importBtn->setToolTip("Import Carlson .fld, Civil 3D .fdb_x/.f2f_x/Description Key CSV/XML, or GoSurvey JSON");
+  auto* exportBtn = new QPushButton("Export…", &dialog);
+  exportBtn->setObjectName("f2fExportLibrary");
   auto* saveUserBtn = new QPushButton("Save as user default", &dialog);
   auto* saveProjBtn = new QPushButton("Save to project", &dialog);
   auto* relinkBtn = new QPushButton("Re-link detached", &dialog);
@@ -208,6 +214,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   dupBtn->setEnabled(!readOnly);
   delBtn->setEnabled(!readOnly);
   resetBtn->setEnabled(!readOnly);
+  importBtn->setEnabled(!readOnly);
   relinkBtn->setEnabled(!readOnly && !m_State.drawing.fieldToFinish.detachedKeys.empty());
   surfaceBtn->setEnabled(!readOnly && !m_State.blockEditActive);
 
@@ -225,6 +232,8 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   rowTools->addWidget(dupBtn);
   rowTools->addWidget(delBtn);
   rowTools->addWidget(resetBtn);
+  rowTools->addWidget(importBtn);
+  rowTools->addWidget(exportBtn);
   rowTools->addStretch();
   rowTools->addWidget(relinkBtn);
   rowTools->addWidget(surfaceBtn);
@@ -266,6 +275,65 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     }
     populateTable(f2f::DefaultFieldCodeLibrary());
     applyFilter();
+  });
+
+  connect(importBtn, &QPushButton::clicked, &dialog, [&] {
+    const QString file = QFileDialog::getOpenFileName(
+        &dialog, "Import Field-to-Finish Code Library", {},
+        "All supported code libraries (*.fld *.fdb_x *.f2f_x *.xml *.csv *.json);;"
+        "Carlson Field-to-Finish (*.fld);;"
+        "Civil 3D Figure Prefix / Linework / Desc Keys (*.fdb_x *.f2f_x *.xml *.csv);;"
+        "GoSurvey JSON (*.json);;All files (*)");
+    if (file.isEmpty()) return;
+
+    f2f::FieldCodeLibrary imported;
+    QString summary, err;
+    if (!ImportFieldToFinishLibraryFromFile(file, &imported, &summary, &err)) {
+      QMessageBox::warning(&dialog, "Import failed", err);
+      return;
+    }
+
+    QMessageBox modeBox(QMessageBox::Question, "Import Code Library",
+                        summary + "\n\nMerge imported codes into the current table, or replace it?",
+                        QMessageBox::NoButton, &dialog);
+    auto* mergeBtn = modeBox.addButton("Merge", QMessageBox::AcceptRole);
+    auto* replaceBtn = modeBox.addButton("Replace", QMessageBox::DestructiveRole);
+    modeBox.addButton(QMessageBox::Cancel);
+    modeBox.setDefaultButton(mergeBtn);
+    modeBox.exec();
+
+    if (modeBox.clickedButton() == mergeBtn) {
+      f2f::FieldCodeLibrary merged = readLibraryFromUi();
+      for (const f2f::FieldCodeEntry& incoming : imported.entries) {
+        bool updated = false;
+        for (f2f::FieldCodeEntry& existing : merged.entries) {
+          if (f2f::CodeEqualsIgnoreCase(existing.code, incoming.code)) {
+            existing = incoming;
+            updated = true;
+            break;
+          }
+        }
+        if (!updated) merged.entries.push_back(incoming);
+      }
+      populateTable(merged);
+      applyFilter();
+    } else if (modeBox.clickedButton() == replaceBtn) {
+      populateTable(imported);
+      applyFilter();
+    }
+  });
+
+  connect(exportBtn, &QPushButton::clicked, &dialog, [&] {
+    const QString file = QFileDialog::getSaveFileName(
+        &dialog, "Export Field-to-Finish Code Library", "field-codes.json",
+        "GoSurvey Code Library (*.json);;All files (*)");
+    if (file.isEmpty()) return;
+    QString err;
+    if (ExportFieldToFinishLibraryToFile(file, readLibraryFromUi(), &err)) {
+      QMessageBox::information(&dialog, "Exported", "Saved Field-to-Finish code library.");
+    } else {
+      QMessageBox::warning(&dialog, "Export failed", err);
+    }
   });
 
   connect(saveUserBtn, &QPushButton::clicked, &dialog, [&] {

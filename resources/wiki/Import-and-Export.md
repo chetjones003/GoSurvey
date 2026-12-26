@@ -6,6 +6,7 @@
 | **DXF** (ASCII) | ✔ | ✔ | File → Import DXF… / Export DXF… |
 | **DWG** | ✔ | ✔ | File → Import DWG… / Export DWG… |
 | **CSV** — survey points | ✔ | ✔ | `IMPORTPOINTS` / `EXPORTPOINTS` |
+| **Carlson `.fld` / Civil 3D `.fdb_x`, `.f2f_x`, Desc Keys (CSV/XML)** — Field-to-Finish code libraries | ✔ | ✔ *(JSON)* | `F2FLIBRARY` → Import… / Export… |
 | **JSON** — survey point database | ✔ | ✔ | Viewpoints / Create points panel |
 | **FBK** — Autodesk Field Book | ✔ | — | Traverse Editor → Import .fbk… |
 | **STAR\*NET .dat** — MicroSurvey raw data | ✔ | — | Traverse Editor → Import StarNet .dat… |

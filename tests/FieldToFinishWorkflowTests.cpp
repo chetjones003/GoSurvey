@@ -394,3 +394,129 @@ TEST_CASE("F2F Slice 4: Field Review detects TIN surface spikes, clears after co
   REQUIRE(BuildSurfaceFromSources(st, st.drawing.cadSurfaces[0], log));
   CHECK(RunFullFieldReview(st).empty());
 }
+
+TEST_CASE("F2F Slice 5: import Carlson .fld and Civil 3D .fdb_x / .f2f_x / Description Key CSV & XML",
+          "[f2f][io][import]") {
+  SECTION("Carlson delimited .fld with header") {
+    const char* fld =
+        "Code|Description|Layer|Type|Symbol|Linetype|Color|Breakline\n"
+        "EP|Edge of Pavement|V-ROAD-EDGE|3D Polyline|None|Continuous|ByLayer|Yes\n"
+        "FNC|Fence Line|V-FENCE|2D Polyline||DASHED|Yellow|No\n"
+        "MH|Sanitary Manhole|V-SSWR-STRC|Points Only|MH_BLK|ByLayer|ByLayer|No\n";
+    f2fio::CodeLibraryImportResult res;
+    std::string err;
+    REQUIRE(f2fio::ImportCodeLibraryText(fld, "company.fld", &res, &err));
+    CHECK(res.importedCount == 3);
+    REQUIRE(res.library.Find("EP") != nullptr);
+    CHECK(res.library.Find("EP")->kind == f2f::FeatureKind::Line);
+    CHECK(res.library.Find("EP")->connect3d);
+    CHECK(res.library.Find("EP")->breakline);
+    CHECK(res.library.Find("EP")->layer == "V-ROAD-EDGE");
+
+    REQUIRE(res.library.Find("FNC") != nullptr);
+    CHECK(res.library.Find("FNC")->kind == f2f::FeatureKind::Line);
+    CHECK_FALSE(res.library.Find("FNC")->connect3d);
+    CHECK_FALSE(res.library.Find("FNC")->breakline);
+    CHECK(res.library.Find("FNC")->linetype == "DASHED");
+
+    REQUIRE(res.library.Find("MH") != nullptr);
+    CHECK(res.library.Find("MH")->kind == f2f::FeatureKind::Point);
+    CHECK(res.library.Find("MH")->blockName == "MH_BLK");
+  }
+
+  SECTION("Carlson key=value .fld block format") {
+    const char* fld =
+        "[TBC]\n"
+        "DESC=Top Back of Curb\n"
+        "LAYER=C-ROAD-CURB\n"
+        "ENTITY=3D Polyline\n"
+        "BREAKLINE=Yes\n"
+        "[TREE]\n"
+        "DESC=Tree\n"
+        "LAYER=V-SITE-TREE\n"
+        "ENTITY=Point\n"
+        "SYMBOL=TREE_SYM\n"
+        "SCALE=2.5\n";
+    f2fio::CodeLibraryImportResult res;
+    std::string err;
+    REQUIRE(f2fio::ImportCodeLibraryText(fld, "survey.fld", &res, &err));
+    CHECK(res.importedCount == 2);
+    REQUIRE(res.library.Find("TBC") != nullptr);
+    CHECK(res.library.Find("TBC")->breakline);
+    CHECK(res.library.Find("TBC")->kind == f2f::FeatureKind::Line);
+    REQUIRE(res.library.Find("TREE") != nullptr);
+    CHECK(res.library.Find("TREE")->blockName == "TREE_SYM");
+    CHECK(res.library.Find("TREE")->blockScale == Catch::Approx(2.5));
+  }
+
+  SECTION("Civil 3D Figure Prefix Database (.fdb_x XML)") {
+    const char* fdb =
+        R"(<?xml version="1.0" encoding="utf-8"?>)"
+        R"(<FigurePrefixDatabase Name="Standard">)"
+        R"(  <FigurePrefix Name="EP*" Breakline="True" LotLine="False" Layer="V-ROAD-EDGE" Style="Road Edge"/>)"
+        R"(  <FigurePrefix Name="BLDG" Breakline="False" LotLine="False" Layer="V-BLDG" Style="Building"/>)"
+        R"(</FigurePrefixDatabase>)";
+    f2fio::CodeLibraryImportResult res;
+    std::string err;
+    REQUIRE(f2fio::ImportCodeLibraryText(fdb, "standard.fdb_x", &res, &err));
+    CHECK(res.importedCount == 2);
+    REQUIRE(res.library.Find("EP") != nullptr);
+    CHECK(res.library.Find("EP")->kind == f2f::FeatureKind::Line);
+    CHECK(res.library.Find("EP")->breakline);
+    CHECK(res.library.Find("EP")->layer == "V-ROAD-EDGE");
+    REQUIRE(res.library.Find("BLDG") != nullptr);
+    CHECK_FALSE(res.library.Find("BLDG")->breakline);
+  }
+
+  SECTION("Civil 3D Description Key Set (CSV and XML) + Merge") {
+    const char* csv =
+        "Code,Point Style,Point Label Style,Format,Layer,Scale\n"
+        "HYD*,HydrantStyle,Standard,Fire Hydrant $*,V-DOMW-HYDR,1.5\n"
+        "CB*,StormStyle,Standard,Catch Basin,V-STRM-STRC,1.0\n";
+    f2fio::CodeLibraryImportResult csvRes;
+    std::string err;
+    REQUIRE(f2fio::ImportCodeLibraryText(csv, "desckeys.csv", &csvRes, &err));
+    CHECK(csvRes.importedCount == 2);
+    REQUIRE(csvRes.library.Find("HYD") != nullptr);
+    CHECK(csvRes.library.Find("HYD")->fullDescription == "Fire Hydrant");
+    CHECK(csvRes.library.Find("HYD")->pointStyleName == "HydrantStyle");
+    CHECK(csvRes.library.Find("HYD")->layer == "V-DOMW-HYDR");
+
+    const char* xml =
+        R"(<DescriptionKeySet Name="Client">)"
+        R"(  <DescriptionKey Code="PP*" Format="Power Pole $*" Layer="V-POWR-POLE" PointStyle="Pole" Block="POLE_BLK" Scale="1.25"/>)"
+        R"(</DescriptionKeySet>)";
+    f2fio::CodeLibraryImportResult xmlRes;
+    REQUIRE(f2fio::ImportCodeLibraryText(xml, "desckeys.xml", &xmlRes, &err));
+    CHECK(xmlRes.importedCount == 1);
+    REQUIRE(xmlRes.library.Find("PP") != nullptr);
+    CHECK(xmlRes.library.Find("PP")->blockName == "POLE_BLK");
+    CHECK(xmlRes.library.Find("PP")->blockScale == Catch::Approx(1.25));
+
+    // Merge Civil 3D Description Keys into GoSurvey default library without losing existing line codes.
+    f2f::FieldCodeLibrary merged = f2f::DefaultFieldCodeLibrary();
+    CHECK(f2fio::MergeFieldCodeLibraries(merged, csvRes.library) == 2);
+    CHECK(merged.Find("EP") != nullptr);
+    CHECK(merged.Find("HYD")->pointStyleName == "HydrantStyle");
+  }
+
+  SECTION("Civil 3D Linework Code Set (.f2f_x XML)") {
+    const char* f2fx =
+        R"(<LineworkCodeSet Name="Client LWC" Begin="B" End="E" Close="CLS" BeginCurve="PC" EndCurve="PT"/>)";
+    f2fio::CodeLibraryImportResult res;
+    std::string err;
+    REQUIRE(f2fio::ImportCodeLibraryText(f2fx, "client.f2f_x", &res, &err));
+    CHECK(res.importedCount > 0);
+    CHECK(!res.warnings.empty());
+  }
+
+  SECTION("Empty or malformed input fails cleanly with error message") {
+    f2fio::CodeLibraryImportResult res;
+    std::string err;
+    CHECK_FALSE(f2fio::ImportCodeLibraryText("   ", "empty.fld", &res, &err));
+    CHECK(!err.empty());
+    err.clear();
+    CHECK_FALSE(f2fio::ImportCodeLibraryText("<UnrelatedRoot/>", "bad.xml", &res, &err));
+    CHECK(!err.empty());
+  }
+}

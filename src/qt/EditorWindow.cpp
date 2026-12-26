@@ -861,6 +861,43 @@ bool EditorWindow::SaveFieldToFinishLibraryToProject(std::uint32_t projectUid,
   return false;
 }
 
+bool EditorWindow::ImportFieldToFinishLibraryFromFile(const QString& path,
+                                                      GoSurvey::Survey::f2f::FieldCodeLibrary* outLib,
+                                                      QString* outSummary, QString* outErr) {
+  if (!outLib) return false;
+  f2fio::CodeLibraryImportResult res;
+  std::string err;
+  const std::filesystem::path fsPath = std::filesystem::u8path(path.toUtf8().toStdString());
+  if (!f2fio::ImportCodeLibraryFile(fsPath, &res, &err)) {
+    if (outErr) *outErr = QString::fromUtf8(err.c_str());
+    return false;
+  }
+  *outLib = std::move(res.library);
+  QString summary = QString("Imported %1 code(s) from %2.")
+                        .arg(res.importedCount)
+                        .arg(QString::fromUtf8(res.detectedFormat.c_str()));
+  if (res.skippedCount > 0) summary += QString(" (%1 row(s) skipped)").arg(res.skippedCount);
+  for (const std::string& w : res.warnings) {
+    summary += QStringLiteral("\n") + QString::fromUtf8(w.c_str());
+  }
+  if (outSummary) *outSummary = summary;
+  m_Log.push_back("F2FLIBRARY — " + summary.toUtf8().toStdString());
+  return true;
+}
+
+bool EditorWindow::ExportFieldToFinishLibraryToFile(const QString& path,
+                                                    const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                                    QString* outErr) {
+  std::string err;
+  const std::filesystem::path fsPath = std::filesystem::u8path(path.toUtf8().toStdString());
+  if (!f2fio::SaveLibraryFile(fsPath, lib, &err)) {
+    if (outErr) *outErr = QString::fromUtf8(err.c_str());
+    return false;
+  }
+  m_Log.push_back("F2FLIBRARY — exported code library to \"" + path.toUtf8().toStdString() + "\".");
+  return true;
+}
+
 void EditorWindow::ShowDrawingTemplateChooser() {
   QDialog dialog(this);
   dialog.setObjectName("drawingTemplateDialog");
