@@ -1710,6 +1710,10 @@ bool DismissFieldReviewItem(AppCommandState& st, const std::string& itemKey, std
 std::size_t RestoreDismissedFieldReviewItems(AppCommandState& st, std::vector<std::string>* log = nullptr);
 bool FocusFieldReviewItem(AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewItem& item,
                           float viewportAspect = 1.6f, int focusPointId = 0);
+[[nodiscard]] std::vector<GoSurvey::Survey::f2f::FieldReviewResolution> SuggestResolutionsForFieldReviewItem(
+    const AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewItem& item);
+bool ApplyFieldReviewResolution(AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewResolution& resolution,
+                                std::vector<std::string>* log = nullptr);
 
 /// Capture / restore the whole model-geometry set as a value (same fields the undo stack uses).
 /// Public so the block editor (ADR-043) can stash the drawing while a definition is edited in place.

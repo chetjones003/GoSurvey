@@ -76,6 +76,8 @@ struct FieldReviewItem {
   double x = 0.0;                  ///< Drawing-local X target for click-to-zoom.
   double y = 0.0;                  ///< Drawing-local Y target for click-to-zoom.
   double z = 0.0;
+  bool hasExpectedZ = false;       ///< True when a reference/interpolated elevation was computed.
+  double expectedZ = 0.0;          ///< Reference/interpolated elevation for one-click fixes.
 };
 
 /// Runs the pure Survey-owned Field Review checks:
@@ -108,5 +110,33 @@ struct FieldCodeCandidate {
 /// trailing notes, and sibling slash-separated clauses in each candidate's \c suggestedRaw.
 [[nodiscard]] std::vector<FieldCodeCandidate> SuggestFieldCodeCandidates(
     std::string_view rawDescription, const FieldCodeLibrary& library, std::size_t maxResults = 8);
+
+/// Atomic undoable conflict-resolution action offered by Field Review.
+enum class ReviewResolutionAction : std::uint8_t {
+  SetRawCode = 0,       ///< Replace pointIdA's rawDescription with newRawCode.
+  SetElevation = 1,     ///< Set pointIdA's elevation to newElevation.
+  SwapPointIds = 2,     ///< Swap SurveyPoint::id between pointIdA and pointIdB (fixes out-of-order sequences).
+  TrimStringEnd = 3,    ///< Move END to pointIdA (if needed) and re-code terminal shot pointIdB to newRawCode.
+  DeletePoint = 4,      ///< Delete survey point pointIdA and its linked label.
+  AverageAndMerge = 5,  ///< Average N/E/Z of pointIdA and pointIdB into pointIdA, then delete pointIdB.
+};
+
+/// One concrete, ready-to-apply conflict resolution suggestion for a Field Review finding.
+struct FieldReviewResolution {
+  ReviewResolutionAction action = ReviewResolutionAction::SetRawCode;
+  std::string label;        ///< Concise action title (e.g. "Swap Pt 1112 ↔ Pt 1113").
+  std::string detail;       ///< Brief explanation of what changes.
+  int pointIdA = 0;         ///< Primary point acted on.
+  int pointIdB = 0;         ///< Secondary point (for SwapPointIds, TrimStringEnd, AverageAndMerge).
+  std::string newRawCode;   ///< Target raw code for SetRawCode / TrimStringEnd.
+  double newElevation = 0.0;///< Target elevation for SetElevation.
+  bool recommended = false; ///< True for the #1 best automated resolution.
+};
+
+/// Computes ranked, actionable conflict-resolution suggestions for a non-code Field Review item
+/// (ZigZag, RodHeightBust, CrossingBreaklines, OpenBegin, DuplicatePoint, SurfaceSpike).
+[[nodiscard]] std::vector<FieldReviewResolution> SuggestFieldReviewResolutions(
+    const FieldReviewItem& item, const std::vector<SurveyPoint>& points, const FieldCodeLibrary& library,
+    const FieldToFinishResult& built);
 
 }  // namespace GoSurvey::Survey::f2f

@@ -282,6 +282,8 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
           it.x = vx(k);
           it.y = vy(k);
           it.z = vz(k);
+          it.hasExpectedZ = true;
+          it.expectedZ = zInterp;
           emit(std::move(it));
         }
       }
@@ -305,6 +307,8 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
           it.x = vx(0);
           it.y = vy(0);
           it.z = vz(0);
+          it.hasExpectedZ = true;
+          it.expectedZ = vz(1);
           emit(std::move(it));
         }
 
@@ -326,6 +330,8 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
           it.x = vx(n - 1);
           it.y = vy(n - 1);
           it.z = vz(n - 1);
+          it.hasExpectedZ = true;
+          it.expectedZ = vz(n - 2);
           emit(std::move(it));
         }
       }
@@ -709,6 +715,449 @@ std::vector<FieldCodeCandidate> SuggestFieldCodeCandidates(std::string_view rawD
   if (out.size() > maxResults) {
     out.resize(maxResults);
   }
+  return out;
+}
+
+std::vector<FieldReviewResolution> SuggestFieldReviewResolutions(const FieldReviewItem& item,
+                                                                 const std::vector<SurveyPoint>& points,
+                                                                 const FieldCodeLibrary& library,
+                                                                 const FieldToFinishResult& built) {
+  std::vector<FieldReviewResolution> out;
+
+  auto findPt = [&](int id) -> const SurveyPoint* {
+    if (id <= 0) return nullptr;
+    for (const SurveyPoint& p : points) {
+      if (p.id == id) return &p;
+    }
+    return nullptr;
+  };
+
+  auto findString = [&](std::string_view key) -> const GeneratedString* {
+    if (key.empty()) return nullptr;
+    for (const GeneratedString& gs : built.allStrings) {
+      if (gs.stringKey == key) return &gs;
+    }
+    return nullptr;
+  };
+
+  auto nextUnusedStringNumber = [&](std::string_view code) -> std::string {
+    int maxNum = 0;
+    for (const GeneratedString& gs : built.allStrings) {
+      if (!CodeEqualsIgnoreCase(gs.code, code)) continue;
+      if (gs.stringNumber.empty()) {
+        maxNum = std::max(maxNum, 1);
+      } else {
+        int v = 0;
+        bool digits = true;
+        for (char c : gs.stringNumber) {
+          if (!IsDigitAscii(c)) { digits = false; break; }
+          v = v * 10 + (c - '0');
+        }
+        if (digits) maxNum = std::max(maxNum, v);
+      }
+    }
+    return std::to_string(maxNum + 1);
+  };
+
+  auto turnAngleDeg = [](const SurveyPoint* a, const SurveyPoint* b, const SurveyPoint* c) -> double {
+    if (!a || !b || !c) return 0.0;
+    const double dx1 = b->easting - a->easting;
+    const double dy1 = b->northing - a->northing;
+    const double dx2 = c->easting - b->easting;
+    const double dy2 = c->northing - b->northing;
+    const double l1 = std::hypot(dx1, dy1);
+    const double l2 = std::hypot(dx2, dy2);
+    if (l1 <= 1e-6 || l2 <= 1e-6) return 0.0;
+    const double cosT = std::clamp((dx1 * dx2 + dy1 * dy2) / (l1 * l2), -1.0, 1.0);
+    return std::acos(cosT) * kRadToDeg;
+  };
+
+  auto fallbackSpotCode = [&]() -> std::string {
+    if (library.Find("SPOT")) return "SPOT";
+    if (library.Find("EG")) return "EG";
+    if (library.Find("GS")) return "GS";
+    return {};
+  };
+
+  auto fallbackGroundCode = [&]() -> std::string {
+    if (library.Find("EG")) return "EG";
+    if (library.Find("GS")) return "GS";
+    if (library.Find("SPOT")) return "SPOT";
+    return {};
+  };
+
+  auto stripToken = [](std::string_view raw, std::string_view tokenUpper) -> std::string {
+    const std::vector<TokenSpan> toks = TokenizeSpan(raw, 0, raw.size());
+    std::string rebuilt;
+    for (const TokenSpan& t : toks) {
+      if (t.upper == tokenUpper) continue;
+      if (!rebuilt.empty()) rebuilt.push_back(' ');
+      rebuilt.append(raw.substr(t.start, t.len));
+    }
+    return rebuilt;
+  };
+
+  switch (item.kind) {
+  case ReviewIssueKind::UnknownCode:
+    // Handled by the dedicated Suggested codes fuzzy list.
+    break;
+
+  case ReviewIssueKind::ZigZag: {
+    const GeneratedString* gs = findString(item.stringKey);
+    const SurveyPoint* curPt = findPt(item.primaryPointId);
+    if (gs && curPt) {
+      std::size_t idx = gs->pointIds.size();
+      for (std::size_t i = 0; i < gs->pointIds.size(); ++i) {
+        if (gs->pointIds[i] == item.primaryPointId) { idx = i; break; }
+      }
+      if (idx < gs->pointIds.size()) {
+        // Test whether swapping an adjacent out-of-order pair (idx, idx+1) or (idx-1, idx) eliminates the zig-zag.
+        auto evalSwap = [&](std::size_t a, std::size_t b) -> double {
+          std::vector<int> ids = gs->pointIds;
+          std::swap(ids[a], ids[b]);
+          double worst = 0.0;
+          const std::size_t lo = (a > 0) ? (a - 1) : 0;
+          const std::size_t hi = std::min(ids.size() - 1, b + 1);
+          for (std::size_t k = std::max<std::size_t>(1, lo); k + 1 <= hi; ++k) {
+            worst = std::max(worst, turnAngleDeg(findPt(ids[k - 1]), findPt(ids[k]), findPt(ids[k + 1])));
+          }
+          return worst;
+        };
+
+        double curWorst = 0.0;
+        if (idx > 0 && idx + 1 < gs->pointIds.size()) {
+          curWorst = turnAngleDeg(findPt(gs->pointIds[idx - 1]), findPt(gs->pointIds[idx]),
+                                  findPt(gs->pointIds[idx + 1]));
+        }
+
+        int bestSwapA = 0, bestSwapB = 0;
+        double bestSwapAngle = curWorst;
+        if (idx + 1 < gs->pointIds.size()) {
+          const double w = evalSwap(idx, idx + 1);
+          if (w + 30.0 < bestSwapAngle) {
+            bestSwapAngle = w;
+            bestSwapA = gs->pointIds[idx];
+            bestSwapB = gs->pointIds[idx + 1];
+          }
+        }
+        if (idx > 0) {
+          const double w = evalSwap(idx - 1, idx);
+          if (w + 30.0 < bestSwapAngle) {
+            bestSwapAngle = w;
+            bestSwapA = gs->pointIds[idx - 1];
+            bestSwapB = gs->pointIds[idx];
+          }
+        }
+
+        if (bestSwapA > 0 && bestSwapB > 0) {
+          FieldReviewResolution r;
+          r.action = ReviewResolutionAction::SwapPointIds;
+          r.pointIdA = bestSwapA;
+          r.pointIdB = bestSwapB;
+          r.recommended = true;
+          r.label = "Swap Pt " + std::to_string(bestSwapA) + " \xE2\x86\x94 Pt " + std::to_string(bestSwapB);
+          r.detail = "Fixes out-of-sequence shots on " + gs->code + gs->stringNumber + " (reduces turn from " +
+                     FmtNum(curWorst, 0) + "\xC2\xB0 to " + FmtNum(bestSwapAngle, 0) + "\xC2\xB0).";
+          out.push_back(std::move(r));
+        }
+
+        // Option: split into a new string starting at this shot.
+        const std::string nextNum = nextUnusedStringNumber(gs->code);
+        {
+          FieldReviewResolution r;
+          r.action = ReviewResolutionAction::SetRawCode;
+          r.pointIdA = curPt->id;
+          r.newRawCode = gs->code + nextNum + " BEG";
+          r.label = "Start new string \"" + r.newRawCode + "\" at Pt " + std::to_string(curPt->id);
+          r.detail = "Splits Pt " + std::to_string(curPt->id) + " onto its own " + gs->code + nextNum + " string.";
+          out.push_back(std::move(r));
+        }
+
+        // Option: drop this shot from the line string into a ground/spot shot.
+        const std::string gnd = fallbackGroundCode();
+        if (!gnd.empty()) {
+          FieldReviewResolution r;
+          r.action = ReviewResolutionAction::SetRawCode;
+          r.pointIdA = curPt->id;
+          r.newRawCode = gnd;
+          r.label = "Remove Pt " + std::to_string(curPt->id) + " from string (set to \"" + gnd + "\")";
+          r.detail = "Keeps the shot elevation as a ground point without pulling " + gs->code + gs->stringNumber + ".";
+          out.push_back(std::move(r));
+        }
+      }
+    }
+    break;
+  }
+
+  case ReviewIssueKind::RodHeightBust: {
+    const SurveyPoint* curPt = findPt(item.primaryPointId);
+    if (curPt) {
+      if (item.hasExpectedZ && std::isfinite(item.expectedZ)) {
+        const double delta = curPt->elevation - item.expectedZ;
+        const std::string sign = delta >= 0.0 ? "+" : "";
+        FieldReviewResolution r;
+        r.action = ReviewResolutionAction::SetElevation;
+        r.pointIdA = curPt->id;
+        r.newElevation = item.expectedZ;
+        r.recommended = true;
+        r.label = "Interpolate Pt " + std::to_string(curPt->id) + " Z \xE2\x86\x92 " + FmtNum(item.expectedZ, 2);
+        r.detail = "Matches straight grade between neighbouring shots (removes " + sign + FmtNum(delta, 2) + " bust).";
+        out.push_back(std::move(r));
+
+        // If the jump is close to a clean 0.5-unit prism-pole step (e.g. 5.00 or -4.50) and differs slightly from zInterp.
+        const double snappedStep = std::round(delta * 2.0) * 0.5;
+        if (std::fabs(snappedStep) >= 0.5 && std::fabs(delta - snappedStep) <= 0.15 &&
+            std::fabs((curPt->elevation - snappedStep) - item.expectedZ) > 0.01) {
+          FieldReviewResolution rod;
+          rod.action = ReviewResolutionAction::SetElevation;
+          rod.pointIdA = curPt->id;
+          rod.newElevation = curPt->elevation - snappedStep;
+          const std::string stepSign = snappedStep >= 0.0 ? "-" : "+";
+          rod.label = "Adjust rod height (" + stepSign + FmtNum(std::fabs(snappedStep), 2) +
+                      ") \xE2\x86\x92 " + FmtNum(rod.newElevation, 2);
+          rod.detail = "Corrects a likely " + FmtNum(std::fabs(snappedStep), 2) + " rod-height entry mistake.";
+          out.push_back(std::move(rod));
+        }
+      }
+      const std::string spot = fallbackSpotCode();
+      if (!spot.empty()) {
+        FieldReviewResolution r;
+        r.action = ReviewResolutionAction::SetRawCode;
+        r.pointIdA = curPt->id;
+        r.newRawCode = spot;
+        r.label = "Exclude Pt " + std::to_string(curPt->id) + " from breakline (set to \"" + spot + "\")";
+        r.detail = "Keeps the shot record without spiking the 3D linework or TIN breakline.";
+        out.push_back(std::move(r));
+      }
+    }
+    break;
+  }
+
+  case ReviewIssueKind::OpenBegin: {
+    const GeneratedString* gs = findString(item.stringKey);
+    const SurveyPoint* lastPt = findPt(item.primaryPointId);
+    if (gs && lastPt) {
+      {
+        FieldReviewResolution r;
+        r.action = ReviewResolutionAction::SetRawCode;
+        r.pointIdA = lastPt->id;
+        r.newRawCode = lastPt->rawDescription + " END";
+        r.recommended = true;
+        r.label = "Append END to Pt " + std::to_string(lastPt->id) + " (\"" + r.newRawCode + "\")";
+        r.detail = "Cleanly terminates open string " + gs->code + gs->stringNumber + " at its last shot.";
+        out.push_back(std::move(r));
+      }
+      if (gs->pointIds.size() >= 3) {
+        FieldReviewResolution r;
+        r.action = ReviewResolutionAction::SetRawCode;
+        r.pointIdA = lastPt->id;
+        r.newRawCode = lastPt->rawDescription + " CLO";
+        r.label = "Close loop with CLO on Pt " + std::to_string(lastPt->id) + " (\"" + r.newRawCode + "\")";
+        r.detail = "Closes " + gs->code + gs->stringNumber + " back to its start shot Pt " +
+                   std::to_string(gs->pointIds.front()) + ".";
+        out.push_back(std::move(r));
+      }
+      if (!gs->pointIds.empty()) {
+        if (const SurveyPoint* firstPt = findPt(gs->pointIds.front())) {
+          const std::string stripped = stripToken(firstPt->rawDescription, "BEG");
+          if (!stripped.empty() && stripped != firstPt->rawDescription) {
+            FieldReviewResolution r;
+            r.action = ReviewResolutionAction::SetRawCode;
+            r.pointIdA = firstPt->id;
+            r.newRawCode = stripped;
+            r.label = "Remove BEG from start shot Pt " + std::to_string(firstPt->id);
+            r.detail = "Changes Pt " + std::to_string(firstPt->id) + " to \"" + stripped + "\".";
+            out.push_back(std::move(r));
+          }
+        }
+      }
+    }
+    break;
+  }
+
+  case ReviewIssueKind::CrossingBreaklines: {
+    // relatedPointIds carries {s1.ptA, s1.ptB, s2.ptA, s2.ptB} from the two crossing segments.
+    if (item.relatedPointIds.size() >= 4) {
+      const int p1a = item.relatedPointIds[0];
+      const int p1b = item.relatedPointIds[1];
+      const int p2a = item.relatedPointIds[2];
+      const int p2b = item.relatedPointIds[3];
+
+      auto findStringContainingEdge = [&](int a, int b) -> const GeneratedString* {
+        for (const GeneratedString& gs : built.strings) {
+          for (std::size_t k = 0; k + 1 < gs.pointIds.size(); ++k) {
+            if ((gs.pointIds[k] == a && gs.pointIds[k + 1] == b) ||
+                (gs.pointIds[k] == b && gs.pointIds[k + 1] == a)) {
+              return &gs;
+            }
+          }
+        }
+        return nullptr;
+      };
+
+      const GeneratedString* gs1 = findStringContainingEdge(p1a, p1b);
+      const GeneratedString* gs2 = findStringContainingEdge(p2a, p2b);
+      const std::string spot = fallbackSpotCode();
+
+      auto maybeAddTrim = [&](const GeneratedString* gs, int a, int b) {
+        if (!gs || gs->closed || gs->pointIds.size() < 3 || spot.empty()) return;
+        if (gs->pointIds.back() == b && gs->pointIds[gs->pointIds.size() - 2] == a) {
+          FieldReviewResolution r;
+          r.action = ReviewResolutionAction::TrimStringEnd;
+          r.pointIdA = a;
+          r.pointIdB = b;
+          r.newRawCode = spot;
+          r.recommended = out.empty();
+          r.label = "Trim " + gs->code + gs->stringNumber + " before crossing (end at Pt " + std::to_string(a) + ")";
+          r.detail = "Moves END to Pt " + std::to_string(a) + " and changes overshooting shot Pt " +
+                     std::to_string(b) + " to \"" + spot + "\".";
+          out.push_back(std::move(r));
+        }
+      };
+
+      // Check both strings for a terminal overshooting segment (prefer non-closed open string like DITCH1).
+      maybeAddTrim(gs2, p2a, p2b);
+      maybeAddTrim(gs1, p1a, p1b);
+
+      // Compute exact crossing elevations on each segment so the user can match either breakline to the other.
+      const SurveyPoint* sp1a = findPt(p1a);
+      const SurveyPoint* sp1b = findPt(p1b);
+      const SurveyPoint* sp2a = findPt(p2a);
+      const SurveyPoint* sp2b = findPt(p2b);
+      if (sp1a && sp1b && sp2a && sp2b) {
+        auto interpAtCross = [&](const SurveyPoint* a, const SurveyPoint* b) -> double {
+          const double len = std::hypot(b->easting - a->easting, b->northing - a->northing);
+          const double da = std::hypot(item.x - a->easting, item.y - a->northing);
+          const double t = len > 1e-9 ? std::clamp(da / len, 0.0, 1.0) : 0.5;
+          return a->elevation + t * (b->elevation - a->elevation);
+        };
+        const double z1 = interpAtCross(sp1a, sp1b);
+        const double z2 = interpAtCross(sp2a, sp2b);
+
+        const auto nearerToCross = [&](const SurveyPoint* a, const SurveyPoint* b) -> const SurveyPoint* {
+          const double da = std::hypot(item.x - a->easting, item.y - a->northing);
+          const double db = std::hypot(item.x - b->easting, item.y - b->northing);
+          return da <= db ? a : b;
+        };
+        const SurveyPoint* near2 = nearerToCross(sp2a, sp2b);
+        const SurveyPoint* near1 = nearerToCross(sp1a, sp1b);
+        {
+          FieldReviewResolution r;
+          r.action = ReviewResolutionAction::SetElevation;
+          r.pointIdA = near2->id;
+          r.newElevation = z1;
+          if (out.empty()) r.recommended = true;
+          r.label = "Match crossing Z on Pt " + std::to_string(near2->id) + " \xE2\x86\x92 " + FmtNum(z1, 2);
+          r.detail = "Adjusts Pt " + std::to_string(near2->id) + " to match the crossing elevation (" +
+                     FmtNum(z1, 2) + ").";
+          out.push_back(std::move(r));
+        }
+        {
+          FieldReviewResolution r;
+          r.action = ReviewResolutionAction::SetElevation;
+          r.pointIdA = near1->id;
+          r.newElevation = z2;
+          r.label = "Match crossing Z on Pt " + std::to_string(near1->id) + " \xE2\x86\x92 " + FmtNum(z2, 2);
+          r.detail = "Adjusts Pt " + std::to_string(near1->id) + " to match the crossing elevation (" +
+                     FmtNum(z2, 2) + ").";
+          out.push_back(std::move(r));
+        }
+      }
+    }
+    break;
+  }
+
+  case ReviewIssueKind::DuplicatePoint: {
+    if (item.relatedPointIds.size() >= 2) {
+      const int idLo = item.relatedPointIds[0];
+      const int idHi = item.relatedPointIds[1];
+      const SurveyPoint* pLo = findPt(idLo);
+      const SurveyPoint* pHi = findPt(idHi);
+      if (pLo && pHi) {
+        auto isGenericGround = [](const SurveyPoint& p) {
+          const std::string u = UpperAscii(p.rawDescription);
+          return u.empty() || u == "EG" || u == "GS" || u == "NG";
+        };
+        // Prefer keeping a specific feature shot over a generic ground shot, otherwise keep the earlier point ID.
+        const bool preferHi = isGenericGround(*pLo) && !isGenericGround(*pHi);
+        const SurveyPoint* keepPt = preferHi ? pHi : pLo;
+        const SurveyPoint* dropPt = preferHi ? pLo : pHi;
+
+        {
+          FieldReviewResolution r;
+          r.action = ReviewResolutionAction::DeletePoint;
+          r.pointIdA = dropPt->id;
+          r.recommended = true;
+          r.label = "Keep Pt " + std::to_string(keepPt->id) + " (" + keepPt->rawDescription +
+                    "), delete Pt " + std::to_string(dropPt->id);
+          r.detail = "Deletes duplicate shot Pt " + std::to_string(dropPt->id) + " (\"" + dropPt->rawDescription +
+                     "\") and retains Pt " + std::to_string(keepPt->id) + ".";
+          out.push_back(std::move(r));
+        }
+        {
+          FieldReviewResolution r;
+          r.action = ReviewResolutionAction::AverageAndMerge;
+          r.pointIdA = keepPt->id;
+          r.pointIdB = dropPt->id;
+          r.label = "Average N/E/Z into Pt " + std::to_string(keepPt->id) + " & delete Pt " +
+                    std::to_string(dropPt->id);
+          r.detail = "Means both check-shot coordinates (Z \xE2\x86\x92 " +
+                     FmtNum(0.5 * (keepPt->elevation + dropPt->elevation), 2) + ") into Pt " +
+                     std::to_string(keepPt->id) + ".";
+          out.push_back(std::move(r));
+        }
+        {
+          FieldReviewResolution r;
+          r.action = ReviewResolutionAction::DeletePoint;
+          r.pointIdA = keepPt->id;
+          r.label = "Keep Pt " + std::to_string(dropPt->id) + " (" + dropPt->rawDescription +
+                    "), delete Pt " + std::to_string(keepPt->id);
+          r.detail = "Deletes Pt " + std::to_string(keepPt->id) + " and retains Pt " + std::to_string(dropPt->id) + ".";
+          out.push_back(std::move(r));
+        }
+      }
+    }
+    break;
+  }
+
+  case ReviewIssueKind::SurfaceSpike: {
+    const SurveyPoint* curPt = findPt(item.primaryPointId);
+    if (curPt) {
+      if (item.hasExpectedZ && std::isfinite(item.expectedZ)) {
+        FieldReviewResolution r;
+        r.action = ReviewResolutionAction::SetElevation;
+        r.pointIdA = curPt->id;
+        r.newElevation = item.expectedZ;
+        r.recommended = true;
+        r.label = "Set Pt " + std::to_string(curPt->id) + " Z to surrounding TIN (\xE2\x86\x92 " +
+                  FmtNum(item.expectedZ, 2) + ")";
+        r.detail = "Replaces spike elevation " + FmtNum(curPt->elevation, 2) +
+                   " with the median elevation of surrounding TIN vertices (" + FmtNum(item.expectedZ, 2) + ").";
+        out.push_back(std::move(r));
+      }
+      const std::string spot = fallbackSpotCode();
+      if (!spot.empty() && !CodeEqualsIgnoreCase(curPt->rawDescription, spot)) {
+        FieldReviewResolution r;
+        r.action = ReviewResolutionAction::SetRawCode;
+        r.pointIdA = curPt->id;
+        r.newRawCode = spot;
+        r.label = "Exclude Pt " + std::to_string(curPt->id) + " from ground surface (set to \"" + spot + "\")";
+        r.detail = "Keeps the point record while removing it from live Field-to-Finish ground points.";
+        out.push_back(std::move(r));
+      }
+      {
+        FieldReviewResolution r;
+        r.action = ReviewResolutionAction::DeletePoint;
+        r.pointIdA = curPt->id;
+        r.label = "Delete spike shot Pt " + std::to_string(curPt->id);
+        r.detail = "Removes erroneous spike shot Pt " + std::to_string(curPt->id) + " from the drawing.";
+        out.push_back(std::move(r));
+      }
+    }
+    break;
+  }
+  }
+
   return out;
 }
 

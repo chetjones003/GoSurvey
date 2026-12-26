@@ -162,7 +162,7 @@ void EditorWindow::ShowFieldReviewDock() {
           background:@selection@;
           color:@onTint@;
         }
-        QListWidget#fieldReviewCandidates {
+        QListWidget#fieldReviewCandidates, QListWidget#fieldReviewResolutions {
           background:@n2/1@;
           color:@n18@;
           border:1px solid @n6/4@;
@@ -171,14 +171,14 @@ void EditorWindow::ShowFieldReviewDock() {
           outline:0;
           font-size:11.5px;
         }
-        QListWidget#fieldReviewCandidates::item {
+        QListWidget#fieldReviewCandidates::item, QListWidget#fieldReviewResolutions::item {
           padding:4px 6px;
           border-radius:4px;
         }
-        QListWidget#fieldReviewCandidates::item:hover {
+        QListWidget#fieldReviewCandidates::item:hover, QListWidget#fieldReviewResolutions::item:hover {
           background:@n4/2@;
         }
-        QListWidget#fieldReviewCandidates::item:selected {
+        QListWidget#fieldReviewCandidates::item:selected, QListWidget#fieldReviewResolutions::item:selected {
           background:@selection@;
           color:@onTint@;
         }
@@ -426,6 +426,47 @@ void EditorWindow::ShowFieldReviewDock() {
   candLay->addWidget(candList);
   cardLay->addWidget(candidatesBox);
 
+  // Conflict-resolution suggestions box (shown for ZigZag, RodHeightBust, CrossingBreaklines,
+  // OpenBegin, DuplicatePoint, and SurfaceSpike findings).
+  auto* resBox = new QWidget(fixCard);
+  resBox->setObjectName("fieldReviewResolutionsBox");
+  resBox->setVisible(false);
+  auto* resLay = new QVBoxLayout(resBox);
+  resLay->setContentsMargins(0, 2, 0, 2);
+  resLay->setSpacing(4);
+
+  auto* resHeader = new QHBoxLayout;
+  resHeader->setContentsMargins(0, 0, 0, 0);
+  resHeader->setSpacing(6);
+  auto* resTitle = new QLabel("Suggested fixes", resBox);
+  resTitle->setProperty("frTitle", true);
+  auto* resHint = new QLabel("Double-click or click Apply", resBox);
+  resHint->setProperty("frMuted", true);
+  resHeader->addWidget(resTitle);
+  resHeader->addWidget(resHint, 1);
+  resLay->addLayout(resHeader);
+
+  auto* resList = new QListWidget(resBox);
+  resList->setObjectName("fieldReviewResolutions");
+  resList->setMinimumHeight(82);
+  resList->setMaximumHeight(138);
+  resList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  resList->setTextElideMode(Qt::ElideRight);
+  resList->setUniformItemSizes(true);
+  resLay->addWidget(resList);
+
+  auto* resDetailLabel = new QLabel(resBox);
+  resDetailLabel->setObjectName("fieldReviewResolutionDetail");
+  resDetailLabel->setProperty("frMuted", true);
+  resDetailLabel->setWordWrap(true);
+  resLay->addWidget(resDetailLabel);
+
+  auto* applyResBtn = new QPushButton("Apply Suggested Fix", resBox);
+  applyResBtn->setObjectName("fieldReviewApplyResolution");
+  applyResBtn->setProperty("primaryAction", true);
+  resLay->addWidget(applyResBtn);
+  cardLay->addWidget(resBox);
+
   auto* actionRow = new QHBoxLayout;
   actionRow->setSpacing(6);
   auto* applyFixBtn = new QPushButton("Apply Fix", fixCard);
@@ -462,6 +503,7 @@ void EditorWindow::ShowFieldReviewDock() {
   // Logic & live syncing
   // =========================================================================
   auto itemsPtr = std::make_shared<std::vector<f2f::FieldReviewItem>>();
+  auto resolutionsPtr = std::make_shared<std::vector<f2f::FieldReviewResolution>>();
   auto suppressAutoZoom = std::make_shared<bool>(false);
 
   auto viewportAspect = [this]() -> float {
@@ -591,6 +633,8 @@ void EditorWindow::ShowFieldReviewDock() {
       zoomBtn->setEnabled(false);
       dismissBtn->setEnabled(false);
       candidatesBox->setVisible(false);
+      resBox->setVisible(false);
+      resolutionsPtr->clear();
       return;
     }
 
@@ -623,6 +667,30 @@ void EditorWindow::ShowFieldReviewDock() {
       targetPtCombo->setEnabled(targetPtCombo->count() > 0);
     }
     loadSelectedPointIntoEditors();
+
+    // Populate conflict-resolution suggestions for non-code issues.
+    *resolutionsPtr = SuggestResolutionsForFieldReviewItem(m_State, *it);
+    const bool showRes = !resolutionsPtr->empty();
+    resBox->setVisible(showRes);
+    if (showRes) {
+      const QSignalBlocker block(resList);
+      resList->clear();
+      for (std::size_t ri = 0; ri < resolutionsPtr->size(); ++ri) {
+        const f2f::FieldReviewResolution& r = (*resolutionsPtr)[ri];
+        const QColor dotColor = r.recommended ? QColor(dark ? "#4ade80" : "#16a34a")
+                                              : QColor(dark ? "#94a3b8" : "#64748b");
+        const QString text = r.recommended ? (Utf8(r.label) + "  (Recommended)") : Utf8(r.label);
+        auto* row = new QListWidgetItem(MakeColorDotIcon(dotColor), text, resList);
+        row->setData(Qt::UserRole, static_cast<int>(ri));
+        row->setToolTip(Utf8(r.detail));
+      }
+      resList->setCurrentRow(0);
+      resDetailLabel->setText(Utf8((*resolutionsPtr)[0].detail));
+      resList->setEnabled(writable);
+      applyResBtn->setEnabled(writable);
+    } else {
+      resDetailLabel->clear();
+    }
 
     if (autoZoomCheck->isChecked() && !*suppressAutoZoom) {
       focusItem(*it, 0);
@@ -825,6 +893,27 @@ void EditorWindow::ShowFieldReviewDock() {
     }
     applyFix();
   });
+  auto applySelectedResolution = [=] {
+    if (ActiveDrawingReadOnly() || m_State.blockEditActive) return;
+    const auto* row = resList->currentItem();
+    if (!row) return;
+    const int idx = row->data(Qt::UserRole).toInt();
+    if (idx < 0 || static_cast<std::size_t>(idx) >= resolutionsPtr->size()) return;
+    if (ApplyFieldReviewResolution(m_State, (*resolutionsPtr)[static_cast<std::size_t>(idx)], &m_Log)) {
+      Refresh();
+      if (m_Viewport) m_Viewport->update();
+      populate();
+    }
+  };
+  connect(resList, &QListWidget::currentRowChanged, content, [=](int row) {
+    if (row >= 0 && static_cast<std::size_t>(row) < resolutionsPtr->size()) {
+      resDetailLabel->setText(Utf8((*resolutionsPtr)[static_cast<std::size_t>(row)].detail));
+    } else {
+      resDetailLabel->clear();
+    }
+  });
+  connect(resList, &QListWidget::itemDoubleClicked, content, [=] { applySelectedResolution(); });
+  connect(applyResBtn, &QPushButton::clicked, content, applySelectedResolution);
   connect(dismissBtn, &QPushButton::clicked, content, [=] {
     if (const auto* it = currentItemPtr()) {
       DismissFieldReviewItem(m_State, it->itemKey, &m_Log);
