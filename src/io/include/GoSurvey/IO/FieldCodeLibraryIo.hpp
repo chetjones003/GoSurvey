@@ -9,8 +9,44 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace f2fio {
+
+enum class CodeLibraryImportFormat {
+  Auto = 0,
+  GoSurveyJson,
+  CarlsonFld,
+  Civil3dFigurePrefixXml,
+  Civil3dLineworkXml,
+  Civil3dDescKeyXml,
+  Civil3dDescKeyCsv,
+};
+
+struct CodeLibraryImportResult {
+  GoSurvey::Survey::f2f::FieldCodeLibrary library;
+  std::string detectedFormat;
+  std::size_t importedCount = 0;
+  std::size_t skippedCount = 0;
+  std::vector<std::string> warnings;
+};
+
+/// Imports a Field-to-Finish code library from Carlson `.fld`, Civil 3D `.fdb_x` / `.f2f_x` /
+/// Description Key XML or CSV, or GoSurvey `.json`.
+[[nodiscard]] bool ImportCodeLibraryFile(const std::filesystem::path& file, CodeLibraryImportResult* out,
+                                         std::string* err = nullptr,
+                                         CodeLibraryImportFormat format = CodeLibraryImportFormat::Auto);
+
+/// Pure text variant of ImportCodeLibraryFile for unit tests and in-memory buffers.
+[[nodiscard]] bool ImportCodeLibraryText(std::string_view text, std::string_view filenameHint,
+                                         CodeLibraryImportResult* out, std::string* err = nullptr,
+                                         CodeLibraryImportFormat format = CodeLibraryImportFormat::Auto);
+
+/// Merges \p src entries into \p dst (updating existing entries matched case-insensitively by code,
+/// appending new ones). Returns the total number of entries added or updated.
+std::size_t MergeFieldCodeLibraries(GoSurvey::Survey::f2f::FieldCodeLibrary& dst,
+                                    const GoSurvey::Survey::f2f::FieldCodeLibrary& src);
 
 /// Serializes a FieldCodeLibrary to compact JSON text.
 [[nodiscard]] std::string LibraryToJsonString(const GoSurvey::Survey::f2f::FieldCodeLibrary& lib);

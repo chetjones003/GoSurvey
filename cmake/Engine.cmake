@@ -255,6 +255,7 @@ set(GOSURVEY_IO_SOURCES
     src/io/src/WikiHelp.cpp
     src/io/src/SurveyCsv.cpp
     src/io/src/FieldCodeLibraryIo.cpp
+    src/io/src/FieldCodeLibraryImport.cpp
     src/io/src/LandXmlIo.cpp
     src/io/src/AcadMtextCodes.cpp
     src/io/src/DxfIo.cpp
