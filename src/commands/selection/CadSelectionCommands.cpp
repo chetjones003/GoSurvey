@@ -311,7 +311,14 @@ bool CadEntityGripEditLocked(const AppCommandState& st, const SelectedEntity& e,
     const std::vector<EntityAttributes>* attrs = kind ? GoSurvey::Document::EntityAttrsForKind(st.drawing, *kind) : nullptr;
     if (!attrs || e.index < 0 || static_cast<size_t>(e.index) >= attrs->size())
       return false;
-    layerName = (*attrs)[static_cast<size_t>(e.index)].layer;
+    const EntityAttributes& attr = (*attrs)[static_cast<size_t>(e.index)];
+    if (!attr.fieldToFinishKey.empty()) {
+      if (log)
+        log->push_back(std::string(action) + " — managed by Field-to-Finish (\"" + attr.fieldToFinishKey +
+                       "\"). Edit the survey point codes, or run F2FDETACH to detach it first.");
+      return true;
+    }
+    layerName = attr.layer;
   }
   if (layerName.empty())
     layerName = "0";  // the storage default

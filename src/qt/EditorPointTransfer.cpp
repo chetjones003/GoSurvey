@@ -565,7 +565,15 @@ void EditorWindow::ShowPointTransfer(bool importing) {
   order->setCurrentIndex(importing ? m_State.surveyImportCsvLayoutIdx : m_State.surveyExportCsvLayoutIdx);
   auto* header = new QCheckBox(importing ? "Skip first row (header)" : "Write header row", &dialog); header->setObjectName("pointFileHeader");
   header->setChecked(importing ? m_State.surveyImportCsvSkipFirstRow : m_State.surveyExportCsvWriteHeader);
-  fields->addRow("Column order", order); fields->addRow(header); layout->addLayout(fields);
+  fields->addRow("Column order", order); fields->addRow(header);
+  auto* autoF2f = new QCheckBox("Auto-run Field-to-Finish after import", &dialog);
+  autoF2f->setObjectName("pointFileAutoF2f");
+  autoF2f->setChecked(m_State.drawing.fieldToFinish.autoRebuild);
+  autoF2f->setVisible(importing);
+  if (importing) {
+    fields->addRow(autoF2f);
+  }
+  layout->addLayout(fields);
   const QFont mono = SurveyReportMonoFont();
   auto* summary = new QPlainTextEdit(&dialog); summary->setObjectName("pointFileValidation"); summary->setReadOnly(true); summary->setMaximumHeight(130);
   summary->setFont(mono); summary->document()->setDocumentMargin(8);
@@ -626,7 +634,7 @@ void EditorWindow::ShowPointTransfer(bool importing) {
       if (!apply->isEnabled()) return;
       if (m_State.surveyImportBadRowCount && QMessageBox::question(&dialog, "Import valid rows", QString("Import %1 valid row(s) and skip %2 invalid or duplicate row(s)?")
           .arg(m_State.surveyImportValidRowCount).arg(m_State.surveyImportBadRowCount), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
-      const bool imported = SurveyCsvImportFile(m_State, m_Log);
+      const bool imported = SurveyCsvImportFile(m_State, m_Log, autoF2f->isChecked());
       summary->setPlainText(QString::fromUtf8(m_State.surveyImportPreviewValidation.c_str())); apply->setEnabled(false);
       if (!imported) summary->appendPlainText("Import did not complete. Check the command history for details.");
     } else {

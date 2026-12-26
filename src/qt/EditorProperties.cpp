@@ -1288,6 +1288,18 @@ void EditorWindow::RefreshProperties() {
         readOnly(details, "Vertices", QString::number(std::max(0, last - first)), "propPolylineVertices");
         const bool closed = valid(st.drawing.userPolylineClosed.size()) && st.drawing.userPolylineClosed[static_cast<size_t>(i)];
         readOnly(details, "Closed", closed ? "Yes" : "No", "propPolylineClosed");
+        if (valid(st.drawing.userPolylineAttrs.size()) && !st.drawing.userPolylineAttrs[static_cast<size_t>(i)].fieldToFinishKey.empty()) {
+          const QString f2fKey = Text(st.drawing.userPolylineAttrs[static_cast<size_t>(i)].fieldToFinishKey);
+          readOnly(details, "Field-to-Finish", f2fKey + " (locked)", "propFieldToFinishKey");
+          auto* detachBtn = new QPushButton("Detach from Field-to-Finish", body);
+          detachBtn->setObjectName("propFieldToFinishDetach");
+          detachBtn->setEnabled(!ActiveDrawingReadOnly());
+          connect(detachBtn, &QPushButton::clicked, detachBtn, [this, finish] {
+            DetachSelectedFieldToFinishEntities(m_State, &m_Log);
+            finish({});
+          });
+          addRow(details, "Live link", detachBtn);
+        }
         if (last > first && static_cast<size_t>(last) <= st.drawing.vertexCount()) {
           double lo = st.drawing.vertex(first).z, hi = lo;
           for (int v = first; v < last; ++v) { const double z = st.drawing.vertex(v).z; lo = std::min(lo, z); hi = std::max(hi, z); }
@@ -1423,6 +1435,19 @@ void EditorWindow::RefreshProperties() {
         readOnly(details, "Scale X / Y / Z", fmt(block.xf.sx) + " / " + fmt(block.xf.sy) + " / " + fmt(block.xf.sz), "propBlockScale");
         readOnly(details, "Rotation Z", fmt(block.xf.rotZ * 180.0 / 3.14159265358979323846) + "°", "propBlockRotation");
         readOnly(details, "Attributes", QString::number(block.attributes.size()), "propBlockAttributes");
+        if (valid(st.drawing.cadBlockRefAttrs.size()) &&
+            !st.drawing.cadBlockRefAttrs[static_cast<size_t>(i)].fieldToFinishKey.empty()) {
+          const QString f2fKey = Text(st.drawing.cadBlockRefAttrs[static_cast<size_t>(i)].fieldToFinishKey);
+          readOnly(details, "Field-to-Finish", f2fKey + " (locked)", "propFieldToFinishKey");
+          auto* detachBtn = new QPushButton("Detach from Field-to-Finish", body);
+          detachBtn->setObjectName("propFieldToFinishDetach");
+          detachBtn->setEnabled(!ActiveDrawingReadOnly());
+          connect(detachBtn, &QPushButton::clicked, detachBtn, [this, finish] {
+            DetachSelectedFieldToFinishEntities(m_State, &m_Log);
+            finish({});
+          });
+          addRow(details, "Live link", detachBtn);
+        }
       } else if (e.type == SelectedEntity::Type::Table && valid(st.drawing.cadTables.size())) {
         const auto& table = st.drawing.cadTables[static_cast<size_t>(i)];
         readOnly(details, "Rows × columns", QString("%1 × %2").arg(CadTableRowCount(table)).arg(table.cols), "propTableSize");
@@ -1853,6 +1878,7 @@ void EditorWindow::RefreshProperties() {
               m_State.drawing.surveyPoints[static_cast<size_t>(index)].easting =
                   worldX - m_State.drawing.worldDocumentOriginX;
               EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);
+              RebuildFieldToFinish(m_State, nullptr);
               BumpCadGpuCache(m_State);
               return {};
             }, writable), 'X');
@@ -1865,6 +1891,7 @@ void EditorWindow::RefreshProperties() {
               m_State.drawing.surveyPoints[static_cast<size_t>(index)].northing =
                   worldY - m_State.drawing.worldDocumentOriginY;
               EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);
+              RebuildFieldToFinish(m_State, nullptr);
               BumpCadGpuCache(m_State);
               return {};
             }, writable), 'Y');
@@ -1876,6 +1903,7 @@ void EditorWindow::RefreshProperties() {
               PushUndoSnapshot(m_State, "Edit survey point elevation");
               m_State.drawing.surveyPoints[static_cast<size_t>(index)].elevation = elev;
               EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);
+              RebuildFieldToFinish(m_State, nullptr);
               BumpCadGpuCache(m_State);
               return {};
             }, writable), 'Z');
@@ -1894,7 +1922,25 @@ void EditorWindow::RefreshProperties() {
           finish({});
         });
         addRow(rows, "Description", descEdit);
-        readOnly(rows, "Raw code", Text(point.rawDescription), "propSurveyPointCode");
+        auto* rawEdit = new QLineEdit(Text(point.rawDescription), body);
+        rawEdit->setObjectName("propSurveyPointCode");
+        rawEdit->setEnabled(writable);
+        const QString origRaw = Text(point.rawDescription);
+        connect(rawEdit, &QLineEdit::editingFinished, rawEdit, [this, rawEdit, origRaw, index, finish] {
+          const QString typed = rawEdit->text();
+          if (typed == origRaw || ActiveDrawingReadOnly() || index < 0 ||
+              static_cast<size_t>(index) >= m_State.drawing.surveyPoints.size()) return;
+          PushUndoSnapshot(m_State, "Edit survey point code");
+          SurveyPoint& pt = m_State.drawing.surveyPoints[static_cast<size_t>(index)];
+          const std::string newRaw = typed.toUtf8().toStdString();
+          if (pt.description.empty() || pt.description == pt.rawDescription) pt.description = newRaw;
+          pt.rawDescription = newRaw;
+          EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);
+          RebuildFieldToFinish(m_State, &m_Log);
+          BumpCadGpuCache(m_State);
+          finish({});
+        });
+        addRow(rows, "Raw code", rawEdit);
       }
     } else {
       readOnly(rows, "Selected points", QString::number(st.selectedSurveyPointIndices.size()), "propSurveyPointCount");

@@ -601,6 +601,7 @@ void DeleteSelectedSurveyPoints(AppCommandState& st, std::vector<std::string>& l
   }
   st.selectedSurveyPointIndices.clear();
   if (n > 0) {
+    RebuildFieldToFinish(st, nullptr);
     BumpCadGpuCache(st);
     log.push_back("Deleted " + std::to_string(n) + " survey point(s).");
   }
@@ -763,6 +764,20 @@ static size_t EraseSelectedEntitiesNoUndo(AppCommandState& st) {
 void ExecuteDeleteSelection(AppCommandState& st, std::vector<std::string>& log) {
   if (st.selection.empty())
     return;
+  size_t f2fLocked = 0;
+  st.selection.erase(std::remove_if(st.selection.begin(), st.selection.end(),
+                                    [&](const SelectedEntity& e) {
+                                      if (!CadEntityFieldToFinishLocked(st, e)) return false;
+                                      ++f2fLocked;
+                                      return true;
+                                    }),
+                     st.selection.end());
+  if (f2fLocked > 0) {
+    log.push_back("ERASE — " + std::to_string(f2fLocked) +
+                  " Field-to-Finish object(s) locked: edit the survey point codes or run F2FDETACH first.");
+  }
+  if (st.selection.empty())
+    return;
   EnsureEntityIds(st);
   std::vector<std::uint64_t> erasedFeatureIds;
   for (const auto& e : st.selection)
@@ -807,7 +822,12 @@ void ExecuteDeleteSelection(AppCommandState& st, std::vector<std::string>& log) 
 /// whole mirror(+erase) operation, satisfying REQ-103's "one undo step" condition. By the time this
 /// runs, \c st.selection holds only what MIRROR copied: \c RefuseSelectionForTransform removed
 /// every kind that cannot be mirrored, with a logged reason.
-static void EraseMirroredSourceNoUndo(AppCommandState& st) { EraseSelectedEntitiesNoUndo(st); }
+static void EraseMirroredSourceNoUndo(AppCommandState& st) {
+  st.selection.erase(std::remove_if(st.selection.begin(), st.selection.end(),
+                                    [&](const SelectedEntity& e) { return CadEntityFieldToFinishLocked(st, e); }),
+                     st.selection.end());
+  EraseSelectedEntitiesNoUndo(st);
+}
 
 /// REQ-103 MIRROR erase-source step, survey-point half. Same loop \c DeleteSelectedSurveyPoints
 /// performs, minus its own \c PushUndoSnapshot (see \ref EraseMirroredSourceNoUndo).

@@ -1,0 +1,623 @@
+#include <GoSurvey/Survey/FieldToFinish.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <map>
+#include <numeric>
+#include <unordered_map>
+
+namespace GoSurvey::Survey::f2f {
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kTwoPi = 2.0 * kPi;
+
+enum class ControlToken : std::uint8_t {
+  None = 0,
+  Begin,
+  End,
+  Close,
+  BeginCurve,
+  EndCurve,
+};
+
+struct ControlFlags {
+  bool begin = false;
+  bool end = false;
+  bool close = false;
+  bool beginCurve = false;
+  bool endCurve = false;
+
+  [[nodiscard]] bool any() const { return begin || end || close || beginCurve || endCurve; }
+  void apply(ControlToken tok) {
+    switch (tok) {
+    case ControlToken::Begin: begin = true; break;
+    case ControlToken::End: end = true; break;
+    case ControlToken::Close: close = true; break;
+    case ControlToken::BeginCurve: beginCurve = true; break;
+    case ControlToken::EndCurve: endCurve = true; break;
+    case ControlToken::None: break;
+    }
+  }
+  void mergeInto(ParsedCodeAction& dst) const {
+    dst.begin |= begin;
+    dst.end |= end;
+    dst.close |= close;
+    dst.beginCurve |= beginCurve;
+    dst.endCurve |= endCurve;
+  }
+};
+
+constexpr bool IsAsciiSpace(char c) noexcept {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+}
+
+constexpr bool IsAsciiDigit(char c) noexcept {
+  return c >= '0' && c <= '9';
+}
+
+constexpr char FoldAsciiUpper(char c) noexcept {
+  return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
+}
+
+std::string_view TrimAscii(std::string_view s) {
+  while (!s.empty() && IsAsciiSpace(s.front())) s.remove_prefix(1);
+  while (!s.empty() && IsAsciiSpace(s.back())) s.remove_suffix(1);
+  return s;
+}
+
+ControlToken ClassifyControlToken(std::string_view upper, const FieldCodeLibrary& library) {
+  if (upper == "BEG") return ControlToken::Begin;
+  if (upper == "END") return ControlToken::End;
+  if (upper == "CLO" || upper == "CLS") return ControlToken::Close;
+  if (upper == "PC") return ControlToken::BeginCurve;
+  if (upper == "PT") return ControlToken::EndCurve;
+  // Single-letter control shorthands yield if the user's code library explicitly defines that letter as a code.
+  if (upper == "B" && !library.Find("B")) return ControlToken::Begin;
+  if (upper == "E" && !library.Find("E")) return ControlToken::End;
+  if (upper == "C" && !library.Find("C")) return ControlToken::Close;
+  return ControlToken::None;
+}
+
+/// Splits a feature token like "EP1", "EP01", "EP-2", "EP_3" into (baseCode, canonicalStringNumber).
+/// If the full token matches an entry in \p library verbatim, the string number stays empty.
+std::pair<std::string, std::string> SplitCodeAndStringNumber(std::string_view upperToken,
+                                                             const FieldCodeLibrary& library) {
+  if (upperToken.empty()) return {{}, {}};
+  if (library.Find(upperToken) != nullptr) return {std::string(upperToken), {}};
+
+  // Find trailing digits.
+  std::size_t digitStart = upperToken.size();
+  while (digitStart > 0 && IsAsciiDigit(upperToken[digitStart - 1])) {
+    --digitStart;
+  }
+  if (digitStart == upperToken.size() || digitStart == 0) {
+    return {std::string(upperToken), {}};
+  }
+
+  std::size_t baseEnd = digitStart;
+  if (baseEnd > 1 && (upperToken[baseEnd - 1] == '-' || upperToken[baseEnd - 1] == '_')) {
+    --baseEnd;
+  }
+  if (baseEnd == 0) return {std::string(upperToken), {}};
+
+  std::string_view base = upperToken.substr(0, baseEnd);
+  std::string_view digits = upperToken.substr(digitStart);
+  // Canonicalize leading zeros ("01" -> "1", "00" -> "0") so EP1 and EP01 join the same string.
+  std::size_t firstNonZero = 0;
+  while (firstNonZero + 1 < digits.size() && digits[firstNonZero] == '0') ++firstNonZero;
+  return {std::string(base), std::string(digits.substr(firstNonZero))};
+}
+
+bool LooksLikeFeatureCodeToken(std::string_view upperToken, const FieldCodeLibrary& library) {
+  if (upperToken.empty()) return false;
+  if (library.Find(upperToken) != nullptr) return true;
+  auto [base, num] = SplitCodeAndStringNumber(upperToken, library);
+  return !base.empty() && library.Find(base) != nullptr;
+}
+
+void AppendNote(std::string& notes, std::string_view tok) {
+  if (tok.empty()) return;
+  if (!notes.empty()) notes.push_back(' ');
+  notes.append(tok);
+}
+
+void ParseClause(std::string_view clause, const FieldCodeLibrary& library,
+                 std::vector<ParsedCodeAction>& out) {
+  std::vector<std::string_view> rawTokens;
+  std::size_t pos = 0;
+  while (pos < clause.size()) {
+    while (pos < clause.size() && IsAsciiSpace(clause[pos])) ++pos;
+    if (pos >= clause.size()) break;
+    const std::size_t start = pos;
+    while (pos < clause.size() && !IsAsciiSpace(clause[pos])) ++pos;
+    rawTokens.push_back(clause.substr(start, pos - start));
+  }
+  if (rawTokens.empty()) return;
+
+  std::vector<std::string> upperTokens;
+  upperTokens.reserve(rawTokens.size());
+  for (std::string_view t : rawTokens) upperTokens.push_back(UpperAscii(t));
+
+  // If the clause starts with a control keyword (e.g. "B EP1" or "B PC EP1 B TBC1"),
+  // control tokens attach to the FOLLOWING feature token (prefix mode).
+  // Otherwise (e.g. "EP1 BEG TBC1 BEG"), control tokens attach to the PRECEDING feature token (suffix mode).
+  const bool prefixMode = ClassifyControlToken(upperTokens.front(), library) != ControlToken::None;
+
+  if (prefixMode) {
+    ControlFlags pending;
+    bool haveAnyFeature = false;
+    for (std::size_t i = 0; i < rawTokens.size(); ++i) {
+      const ControlToken ctrl = ClassifyControlToken(upperTokens[i], library);
+      if (ctrl != ControlToken::None) {
+        pending.apply(ctrl);
+        continue;
+      }
+      const bool startFeature = !haveAnyFeature || pending.any() || LooksLikeFeatureCodeToken(upperTokens[i], library);
+      if (startFeature) {
+        auto [base, num] = SplitCodeAndStringNumber(upperTokens[i], library);
+        ParsedCodeAction act;
+        act.code = std::move(base);
+        act.stringNumber = std::move(num);
+        pending.mergeInto(act);
+        pending = {};
+        out.push_back(std::move(act));
+        haveAnyFeature = true;
+      } else if (!out.empty()) {
+        AppendNote(out.back().notes, rawTokens[i]);
+      }
+    }
+    // Trailing suffix controls after the last feature in a mixed clause (e.g. "B EP1 PC"):
+    if (pending.any() && !out.empty()) {
+      pending.mergeInto(out.back());
+    }
+    return;
+  }
+
+  // Suffix mode: first token is always a feature code (even if unknown to the library).
+  bool haveFeatureInClause = false;
+  for (std::size_t i = 0; i < rawTokens.size(); ++i) {
+    const ControlToken ctrl = ClassifyControlToken(upperTokens[i], library);
+    if (ctrl != ControlToken::None && haveFeatureInClause) {
+      ControlFlags f;
+      f.apply(ctrl);
+      f.mergeInto(out.back());
+      continue;
+    }
+    if (!haveFeatureInClause || LooksLikeFeatureCodeToken(upperTokens[i], library)) {
+      auto [base, num] = SplitCodeAndStringNumber(upperTokens[i], library);
+      ParsedCodeAction act;
+      act.code = std::move(base);
+      act.stringNumber = std::move(num);
+      out.push_back(std::move(act));
+      haveFeatureInClause = true;
+    } else {
+      AppendNote(out.back().notes, rawTokens[i]);
+    }
+  }
+}
+
+struct ShotVertex {
+  int pointId = 0;
+  double x = 0.0;
+  double y = 0.0;
+  double z = 0.0;
+  bool beginCurve = false;
+  bool endCurve = false;
+};
+
+struct WorkingString {
+  std::string stringKey;
+  std::string code;
+  std::string stringNumber;
+  std::string layer;
+  std::string color = "ByLayer";
+  std::string linetype = "ByLayer";
+  bool breakline = false;
+  bool closed = false;
+  bool explicitBegin = false;
+  bool explicitEnd = false;
+  std::vector<ShotVertex> shots;
+};
+
+/// Fits a circular arc in XY through shots[iStart..iEnd] (inclusive, >= 3 points) and assigns
+/// exact sub-arc bulges to each consecutive shot pair [k -> k+1], preserving every shot vertex
+/// and its surveyed elevation Z.
+void FitCurveSpanBulges(const std::vector<ShotVertex>& shots, std::size_t iStart, std::size_t iEnd,
+                        std::vector<double>& bulges) {
+  if (iEnd < iStart + 2 || iEnd >= shots.size()) return;
+  const std::size_t m = iEnd - iStart + 1;
+
+  // Compute total chord length for scale-aware degeneracy checks.
+  double totalChord = 0.0;
+  for (std::size_t k = iStart; k < iEnd; ++k) {
+    totalChord += std::hypot(shots[k + 1].x - shots[k].x, shots[k + 1].y - shots[k].y);
+  }
+  if (!(totalChord > 1e-9) || !std::isfinite(totalChord)) return;
+
+  // Determine overall turning orientation from signed cross products along the curve span.
+  double signedTurn = 0.0;
+  for (std::size_t k = iStart; k + 2 <= iEnd; ++k) {
+    const double dx1 = shots[k + 1].x - shots[k].x;
+    const double dy1 = shots[k + 1].y - shots[k].y;
+    const double dx2 = shots[k + 2].x - shots[k + 1].x;
+    const double dy2 = shots[k + 2].y - shots[k + 1].y;
+    signedTurn += dx1 * dy2 - dy1 * dx2;
+  }
+  if (std::fabs(signedTurn) <= 1e-12 * totalChord * totalChord) return;  // collinear
+  const bool ccw = signedTurn > 0.0;
+
+  double cx = 0.0;
+  double cy = 0.0;
+  double radius = 0.0;
+
+  if (m == 3) {
+    const double ox = shots[iStart].x;
+    const double oy = shots[iStart].y;
+    const double x1 = shots[iStart + 1].x - ox;
+    const double y1 = shots[iStart + 1].y - oy;
+    const double x2 = shots[iStart + 2].x - ox;
+    const double y2 = shots[iStart + 2].y - oy;
+    const double d = 2.0 * (x1 * y2 - y1 * x2);
+    if (std::fabs(d) <= 1e-12 * totalChord * totalChord) return;
+    const double s1 = x1 * x1 + y1 * y1;
+    const double s2 = x2 * x2 + y2 * y2;
+    const double lx = (y2 * s1 - y1 * s2) / d;
+    const double ly = (x1 * s2 - x2 * s1) / d;
+    cx = ox + lx;
+    cy = oy + ly;
+    radius = std::hypot(lx, ly);
+  } else {
+    // Mean-centered Kasa algebraic least-squares circle fit.
+    double meanX = 0.0;
+    double meanY = 0.0;
+    for (std::size_t k = iStart; k <= iEnd; ++k) {
+      meanX += shots[k].x;
+      meanY += shots[k].y;
+    }
+    meanX /= static_cast<double>(m);
+    meanY /= static_cast<double>(m);
+
+    double sxx = 0.0, syy = 0.0, sxy = 0.0, sxz = 0.0, syz = 0.0;
+    for (std::size_t k = iStart; k <= iEnd; ++k) {
+      const double xi = shots[k].x - meanX;
+      const double yi = shots[k].y - meanY;
+      const double zi = xi * xi + yi * yi;
+      sxx += xi * xi;
+      syy += yi * yi;
+      sxy += xi * yi;
+      sxz += xi * zi;
+      syz += yi * zi;
+    }
+    const double det = sxx * syy - sxy * sxy;
+    const double trace = sxx + syy;
+    if (!(det > 1e-12 * trace * trace) || !std::isfinite(det)) return;
+    const double a = 0.5 * (sxz * syy - syz * sxy) / det;
+    const double b = 0.5 * (sxx * syz - sxy * sxz) / det;
+    const double r2 = a * a + b * b + trace / static_cast<double>(m);
+    if (!(r2 > 0.0) || !std::isfinite(r2)) return;
+    cx = meanX + a;
+    cy = meanY + b;
+    radius = std::sqrt(r2);
+  }
+
+  if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(radius) ||
+      radius <= 1e-9 || radius > 1e5 * totalChord) {
+    return;
+  }
+
+  for (std::size_t k = iStart; k < iEnd; ++k) {
+    const double chord = std::hypot(shots[k + 1].x - shots[k].x, shots[k + 1].y - shots[k].y);
+    if (chord <= 1e-9) continue;
+    const double a0 = std::atan2(shots[k].y - cy, shots[k].x - cx);
+    const double a1 = std::atan2(shots[k + 1].y - cy, shots[k + 1].x - cx);
+    double dTheta = a1 - a0;
+    if (ccw) {
+      while (dTheta <= 0.0) dTheta += kTwoPi;
+      while (dTheta > kTwoPi) dTheta -= kTwoPi;
+    } else {
+      while (dTheta >= 0.0) dTheta -= kTwoPi;
+      while (dTheta < -kTwoPi) dTheta += kTwoPi;
+    }
+    // Reject noisy near-full-circle wraparound on an individual sub-segment.
+    if (std::fabs(dTheta) >= 1.95 * kPi) continue;
+    const double b = std::tan(0.25 * dTheta);
+    if (std::isfinite(b)) bulges[k] = b;
+  }
+}
+
+GeneratedString FinalizeWorkingString(const WorkingString& ws) {
+  GeneratedString out;
+  out.stringKey = ws.stringKey;
+  out.code = ws.code;
+  out.stringNumber = ws.stringNumber;
+  out.layer = ws.layer.empty() ? "0" : ws.layer;
+  out.color = ws.color.empty() ? "ByLayer" : ws.color;
+  out.linetype = ws.linetype.empty() ? "ByLayer" : ws.linetype;
+  out.breakline = ws.breakline;
+  out.closed = ws.closed && ws.shots.size() >= 3;
+  out.explicitBegin = ws.explicitBegin;
+  out.explicitEnd = ws.explicitEnd;
+
+  const std::size_t n = ws.shots.size();
+  out.pointIds.reserve(n);
+  out.vertsXyz.reserve(n * 3);
+  out.bulges.assign(n, 0.0);
+  for (const ShotVertex& sv : ws.shots) {
+    out.pointIds.push_back(sv.pointId);
+    out.vertsXyz.push_back(sv.x);
+    out.vertsXyz.push_back(sv.y);
+    out.vertsXyz.push_back(sv.z);
+  }
+
+  // Fit PC..PT circular arcs while keeping every shot vertex intact.
+  std::size_t i = 0;
+  while (i < n) {
+    if (!ws.shots[i].beginCurve) {
+      ++i;
+      continue;
+    }
+    std::size_t j = i + 1;
+    while (j < n && !ws.shots[j].endCurve && !ws.shots[j].beginCurve) ++j;
+    if (j < n && ws.shots[j].endCurve) {
+      FitCurveSpanBulges(ws.shots, i, j, out.bulges);
+      // A compound curve can have both PT and PC on the same vertex; advance accordingly.
+      i = ws.shots[j].beginCurve ? j : j + 1;
+    } else if (j < n && ws.shots[j].beginCurve) {
+      // Unclosed PC followed by another PC: fit up to the new PC if >= 3 shots.
+      if (j >= i + 2) FitCurveSpanBulges(ws.shots, i, j, out.bulges);
+      i = j;
+    } else {
+      // Unclosed PC running to the end of the string.
+      if (n >= i + 3) FitCurveSpanBulges(ws.shots, i, n - 1, out.bulges);
+      break;
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+bool CodeEqualsIgnoreCase(std::string_view a, std::string_view b) {
+  if (a.size() != b.size()) return false;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (FoldAsciiUpper(a[i]) != FoldAsciiUpper(b[i])) return false;
+  }
+  return true;
+}
+
+std::string UpperAscii(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char ch : s) out.push_back(FoldAsciiUpper(ch));
+  return out;
+}
+
+const FieldCodeEntry* FieldCodeLibrary::Find(std::string_view code) const {
+  if (code.empty()) return nullptr;
+  for (const FieldCodeEntry& e : entries) {
+    if (CodeEqualsIgnoreCase(e.code, code)) return &e;
+  }
+  return nullptr;
+}
+
+FieldCodeLibrary DefaultFieldCodeLibrary() {
+  FieldCodeLibrary lib;
+  lib.name = "GoSurvey Default";
+  auto line = [&](const char* code, const char* desc, const char* layer, const char* color,
+                  const char* linetype, bool breakline, bool connect3d = true) {
+    FieldCodeEntry e;
+    e.code = code;
+    e.fullDescription = desc;
+    e.layer = layer;
+    e.color = color;
+    e.linetype = linetype;
+    e.kind = FeatureKind::Line;
+    e.breakline = breakline;
+    e.connect3d = connect3d;
+    lib.entries.push_back(std::move(e));
+  };
+  auto pt = [&](const char* code, const char* desc, const char* layer, const char* color) {
+    FieldCodeEntry e;
+    e.code = code;
+    e.fullDescription = desc;
+    e.layer = layer;
+    e.color = color;
+    e.linetype = "ByLayer";
+    e.kind = FeatureKind::Point;
+    e.breakline = false;
+    e.connect3d = true;
+    lib.entries.push_back(std::move(e));
+  };
+
+  // Road, paving, grading & topo breaklines
+  line("EP", "Edge of Pavement", "V-ROAD-EDGE", "ByLayer", "ByLayer", true);
+  line("TBC", "Top Back of Curb", "V-ROAD-CURB", "ByLayer", "ByLayer", true);
+  line("BC", "Back of Curb", "V-ROAD-CURB", "ByLayer", "ByLayer", true);
+  line("TC", "Top of Curb", "V-ROAD-CURB", "ByLayer", "ByLayer", true);
+  line("FL", "Flow Line", "V-ROAD-GUTR", "ByLayer", "ByLayer", true);
+  line("GUT", "Gutter", "V-ROAD-GUTR", "ByLayer", "ByLayer", true);
+  line("CL", "Centerline", "V-ROAD-CNTR", "ByLayer", "CENTER", true);
+  line("SHLD", "Shoulder", "V-ROAD-SHLD", "ByLayer", "ByLayer", true);
+  line("DWY", "Driveway", "V-ROAD-DRWY", "ByLayer", "ByLayer", true);
+  line("SW", "Sidewalk", "V-ROAD-SWLK", "ByLayer", "ByLayer", true);
+  line("TOE", "Toe of Slope", "V-TOPO-BRKL", "ByLayer", "ByLayer", true);
+  line("TOP", "Top of Bank", "V-TOPO-BRKL", "ByLayer", "ByLayer", true);
+  line("DITCH", "Ditch Flow Line", "V-TOPO-DTCH", "ByLayer", "ByLayer", true);
+  line("WALL", "Retaining Wall", "V-SITE-WALL", "ByLayer", "ByLayer", true);
+
+  // Planimetric / non-breakline linear features
+  line("BLDG", "Building", "V-BLDG", "ByLayer", "ByLayer", false);
+  line("FNC", "Fence", "V-SITE-FENC", "ByLayer", "DASHED", false);
+  line("OHW", "Overhead Wire", "V-POWR-OHLN", "ByLayer", "DASHED", false, false);
+  line("UG", "Underground Utility", "V-UTIL-UGLN", "ByLayer", "DASHED", false, false);
+
+  // Topo ground shots & point features
+  pt("EG", "Existing Ground", "V-NODE-TOPO", "ByLayer");
+  pt("GS", "Ground Shot", "V-NODE-TOPO", "ByLayer");
+  pt("SPOT", "Spot Elevation", "V-NODE-SPOT", "ByLayer");
+  pt("MH", "Manhole", "V-STRM-STRC", "ByLayer");
+  pt("CB", "Catch Basin", "V-STRM-STRC", "ByLayer");
+  pt("HYD", "Fire Hydrant", "V-DOMW-HYDR", "ByLayer");
+  pt("WV", "Water Valve", "V-DOMW-VALV", "ByLayer");
+  pt("PP", "Power Pole", "V-POWR-POLE", "ByLayer");
+  pt("LP", "Light Pole", "V-LITE-POLE", "ByLayer");
+  pt("TREE", "Tree", "V-SITE-TREE", "ByLayer");
+  pt("SIGN", "Sign", "V-SITE-SIGN", "ByLayer");
+  pt("MON", "Monument", "V-PROP-MONU", "ByLayer");
+  pt("IP", "Iron Pin", "V-PROP-MONU", "ByLayer");
+  pt("BM", "Benchmark", "V-CTRL-BNCH", "ByLayer");
+
+  return lib;
+}
+
+std::vector<ParsedCodeAction> ParseFieldRawDescription(std::string_view raw,
+                                                       const FieldCodeLibrary& library) {
+  std::vector<ParsedCodeAction> result;
+  std::size_t start = 0;
+  while (start <= raw.size()) {
+    const std::size_t slash = raw.find('/', start);
+    const std::string_view clause =
+        TrimAscii(slash == std::string_view::npos ? raw.substr(start) : raw.substr(start, slash - start));
+    if (!clause.empty()) ParseClause(clause, library, result);
+    if (slash == std::string_view::npos) break;
+    start = slash + 1;
+  }
+  return result;
+}
+
+FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
+                                       const FieldCodeLibrary& library,
+                                       const std::unordered_set<std::string>& detachedKeys) {
+  FieldToFinishResult out;
+  if (points.empty()) return out;
+
+  // Connect in ascending SurveyPoint::id order (stable tie-break by original array order).
+  std::vector<std::size_t> order(points.size());
+  std::iota(order.begin(), order.end(), 0);
+  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+    return points[a].id < points[b].id;
+  });
+
+  std::vector<WorkingString> working;
+  // Base key ("CODE:STRNUM") -> index in working of currently open string.
+  std::unordered_map<std::string, std::size_t> activeByBaseKey;
+  // Anchor key ("CODE:STRNUM@<startPointId>") -> count of strings started at that exact shot.
+  std::unordered_map<std::string, int> instanceCountByAnchor;
+
+  for (const std::size_t ptIdx : order) {
+    const SurveyPoint& pt = points[ptIdx];
+    const std::string& effectiveRaw = pt.rawDescription;
+    if (TrimAscii(effectiveRaw).empty()) continue;
+
+    const std::vector<ParsedCodeAction> actions = ParseFieldRawDescription(effectiveRaw, library);
+    if (actions.empty()) continue;
+
+    bool matchedAny = false;
+    bool assignedPrimary = false;
+    std::unordered_set<std::string> emittedSymbolCodes;
+
+    for (const ParsedCodeAction& act : actions) {
+      const FieldCodeEntry* entry = library.Find(act.code);
+      if (!entry) continue;
+      matchedAny = true;
+
+      const std::string canonCode = UpperAscii(entry->code);
+      const std::string resolvedLayer = entry->layer.empty() ? "0" : entry->layer;
+
+      if (!assignedPrimary) {
+        PointCodeAssignment assign;
+        assign.pointId = pt.id;
+        assign.pointIndex = ptIdx;
+        assign.primaryCode = canonCode;
+        assign.layer = resolvedLayer;
+        assign.color = entry->color.empty() ? "ByLayer" : entry->color;
+        assign.linetype = entry->linetype.empty() ? "ByLayer" : entry->linetype;
+        assign.pointStyleName = entry->pointStyleName;
+        assign.fullDescription = entry->fullDescription;
+        if (!act.notes.empty() && !assign.fullDescription.empty()) {
+          assign.fullDescription += " " + act.notes;
+        }
+        out.pointAssignments.push_back(std::move(assign));
+        assignedPrimary = true;
+      }
+
+      if (!entry->blockName.empty() && emittedSymbolCodes.insert(canonCode).second) {
+        GeneratedSymbol sym;
+        sym.symbolKey = "SYM:" + std::to_string(pt.id) + ":" + canonCode;
+        sym.pointId = pt.id;
+        sym.code = canonCode;
+        sym.blockName = entry->blockName;
+        sym.layer = resolvedLayer;
+        sym.color = entry->color.empty() ? "ByLayer" : entry->color;
+        sym.x = pt.easting;
+        sym.y = pt.northing;
+        sym.z = entry->connect3d ? pt.elevation : 0.0;
+        sym.scale = (std::isfinite(entry->blockScale) && entry->blockScale > 0.0) ? entry->blockScale : 1.0;
+        if (detachedKeys.find(sym.symbolKey) == detachedKeys.end()) {
+          out.symbols.push_back(std::move(sym));
+        }
+      }
+
+      if (entry->kind != FeatureKind::Line) continue;
+
+      const std::string baseKey = canonCode + ":" + act.stringNumber;
+      auto activeIt = activeByBaseKey.find(baseKey);
+      if (act.begin || activeIt == activeByBaseKey.end()) {
+        const std::string anchorBase = baseKey + "@" + std::to_string(pt.id);
+        const int dup = ++instanceCountByAnchor[anchorBase];
+        WorkingString ws;
+        ws.stringKey = (dup == 1) ? anchorBase : (anchorBase + "#" + std::to_string(dup));
+        ws.code = canonCode;
+        ws.stringNumber = act.stringNumber;
+        ws.layer = resolvedLayer;
+        ws.color = entry->color.empty() ? "ByLayer" : entry->color;
+        ws.linetype = entry->linetype.empty() ? "ByLayer" : entry->linetype;
+        ws.breakline = entry->breakline;
+        ws.explicitBegin = act.begin;
+        working.push_back(std::move(ws));
+        activeByBaseKey[baseKey] = working.size() - 1;
+        activeIt = activeByBaseKey.find(baseKey);
+      }
+
+      WorkingString& cur = working[activeIt->second];
+      ShotVertex sv;
+      sv.pointId = pt.id;
+      sv.x = pt.easting;
+      sv.y = pt.northing;
+      sv.z = entry->connect3d ? pt.elevation : 0.0;
+      sv.beginCurve = act.beginCurve;
+      sv.endCurve = act.endCurve;
+      cur.shots.push_back(sv);
+
+      if (act.close) {
+        cur.closed = true;
+        cur.explicitEnd = true;
+        activeByBaseKey.erase(activeIt);
+      } else if (act.end) {
+        cur.explicitEnd = true;
+        activeByBaseKey.erase(activeIt);
+      }
+    }
+
+    if (!matchedAny) {
+      out.unmatchedPointIds.push_back(pt.id);
+    }
+  }
+
+  out.allStrings.reserve(working.size());
+  out.strings.reserve(working.size());
+  for (const WorkingString& ws : working) {
+    GeneratedString gs = FinalizeWorkingString(ws);
+    if (gs.vertexCount() >= 2 && detachedKeys.find(gs.stringKey) == detachedKeys.end()) {
+      out.strings.push_back(gs);
+    }
+    out.allStrings.push_back(std::move(gs));
+  }
+
+  return out;
+}
+
+}  // namespace GoSurvey::Survey::f2f

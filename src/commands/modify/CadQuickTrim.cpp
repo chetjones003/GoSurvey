@@ -580,7 +580,13 @@ bool CadQuickTrimPlan(const AppCommandState& st, double wx, double wy, double to
   SelectedEntity hit{};
   if (!PickClosestCadEntity(st, wx, wy, tol, &hit, nullptr, ray))
     return false;
-  const CadLayerRow* layer = FindDrawingLayerRowCi(st, AttrsOf(st, hit).layer);
+  const EntityAttributes hitAttrs = AttrsOf(st, hit);
+  if (!hitAttrs.fieldToFinishKey.empty()) {
+    *why = "that object is managed by Field-to-Finish (\"" + hitAttrs.fieldToFinishKey +
+           "\"); edit the survey point codes or run F2FDETACH first";
+    return false;
+  }
+  const CadLayerRow* layer = FindDrawingLayerRowCi(st, hitAttrs.layer);
   if (layer && layer->locked) {
     *why = "that object is on a locked layer";
     return false;

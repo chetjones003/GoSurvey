@@ -210,6 +210,11 @@ struct EntityAttributes {
   float materialDiffuseB = 0.f;
   /// AutoCAD MATERIAL name when known from DWG import (REQ-372 inc 3); empty if synthesized on export.
   std::string materialName;
+  /// Field-to-Finish provenance key (issue #1860). Empty means ordinary drafted geometry.
+  /// Non-empty means this entity is generated and managed live from survey point codes
+  /// (e.g. "EP:1#1" for a polyline or "SYM:104:MH" for a block INSERT) and is locked
+  /// against direct geometry edits until detached (F2FDETACH).
+  std::string fieldToFinishKey;
 };
 
 /// A named text style (REQ-044 / ADR-020): reusable font + size + slant + weight applied to TEXT/MTEXT.
