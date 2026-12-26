@@ -346,7 +346,7 @@ void EditorWindow::BuildRibbon() {
   viewMenu->addSeparator();
   connect(viewMenu->addAction("Settings…"), &QAction::triggered, this, [this] { ShowSettings(); });
   viewMenu->addSeparator();
-  applicationMenu->addMenu("&Survey")->addAction(CommandAction("Least-squares adjustment...", "adjust.svg", "LSA"));
+  applicationMenu->addMenu("&Survey")->addAction(CommandAction("LSA Editor...", "adjust.svg", "LSAEDITOR"));
   auto* help = applicationMenu->addMenu("&Help");
   auto* whatsNewAction = help->addAction("What's new", this, [this] { ShowWhatsNew(); });
   whatsNewAction->setObjectName("helpWhatsNewAction");

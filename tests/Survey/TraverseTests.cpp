@@ -1297,6 +1297,70 @@ TEST_CASE("TraverseCommandLang: Parse rejects an unknown directive", "[traverse]
     CHECK_FALSE(err.empty());
 }
 
+TEST_CASE("Traverse commands diagnose invalid options and identify the missing reading field", "[traverse][issue1937]") {
+    TraverseData td;
+    LsaWeights weights;
+    std::string error;
+    const std::string prefix = "STATION 1 0 0 0\n#LOOP ON\n#SCALE ON GRID\nSTN 1 2\n";
+    REQUIRE(travcmd::Parse(prefix, td, weights, error));
+    const std::pair<const char*, const char*> invalid[] = {
+        {"#LOOP OF", "LOOP: choose ON or OFF"},
+        {"#SCALE ON GRDI", "SCALE: choose COMBINED or GRID"},
+        {"VANG 1 2 90 ZENIT", "VANG: choose ZENITH or ELEV"},
+        {"STN 1 3 CHECK 100", "expected STN <at> <to> CHECK"},
+        {"F1 1 2 1 90", "F1: enter a slope distance"},
+        {"F1 1 2 1 90 100", "F1: enter a zenith angle"},
+    };
+    for (const auto& [line, diagnostic] : invalid) {
+        CAPTURE(line);
+        CHECK_FALSE(travcmd::Parse(prefix + line + "\n", td, weights, error));
+        CAPTURE(error);
+        CHECK(error.find(std::string("line 5: ") + diagnostic) == 0);
+        CHECK(td.isClosedLoop);
+        CHECK(td.applyScaleFactor);
+        CHECK(td.scaleFactorKind == TraverseData::ScaleFactorKind::GridOnly);
+        REQUIRE(td.legs.size() == 1);
+    }
+}
+
+TEST_CASE("An absent face zenith stays absent through the command editor", "[traverse][issue1937]") {
+    TraverseData data;
+    LsaWeights weights;
+    std::string why;
+    const std::string text = "STATION 1 0 0 0\nSTN 1 2\nF1 1 2 1 0 100 90\nF2 1 2 1 180 100 -\n";
+    REQUIRE(travcmd::Parse(text, data, weights, why));
+    CHECK(data.legs[0].vertAngleDeg == Approx(90.0));
+    CHECK_FALSE(data.legs[0].rawSets[0].f2HasZenith);
+    REQUIRE(travcmd::Parse(travcmd::Serialize(data, weights), data, weights, why));
+    CHECK_FALSE(data.legs[0].rawSets[0].f2HasZenith);
+}
+
+TEST_CASE("Use Z omits only the chosen vertical measurement in a closed 3D adjustment", "[traverse][issue1937]") {
+    TraverseData data = MakeSquareLoop();
+    data.applyCurvRefCorr = false;
+    for (auto& leg : data.legs) {
+        leg.hasVertAngle = true;
+        leg.vertAngleDeg = 90.0;
+    }
+    auto& first = data.legs.front();
+    first.vertAngleDeg = 89.5;
+    TraverseMeasSet good, ignored;
+    good.hasF1 = ignored.hasF1 = true;
+    good.f1Sd = ignored.f1Sd = 100.0;
+    ignored.f1VaDec = 89.0;
+    ignored.f1UseZ = false;
+    first.rawSets = {good, ignored};
+    ComputeTraverse(data);
+    LsaWeights weights;
+    weights.adjustmentIs3D = true;
+    const auto result = ComputeTraverseLeastSquares(data, weights);
+    INFO(result.message);
+    REQUIRE(result.ok);
+    REQUIRE_FALSE(result.adjElevation.empty());
+    for (const double elevation : result.adjElevation) CHECK(elevation == Approx(0.0).margin(1e-8));
+    CHECK(result.observations == 12);
+}
+
 TEST_CASE("TraverseCommandLang: Parse rejects text with no STATION directive", "[traverse][REQ-404]") {
     const std::string text = "STN 1 2\n";
 

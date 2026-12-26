@@ -17,28 +17,64 @@ constexpr int kVersion = 1;
 json SetToJson(const TraverseMeasSet& s) {
   json j;
   j["setNo"] = s.setNo;
+  if (s.sourceFileIndex >= 0) j["sourceFileIndex"] = s.sourceFileIndex;
   j["f1HzDec"] = s.f1HzDec;
   j["f1VaDec"] = s.f1VaDec;
   j["f1Sd"] = s.f1Sd;
   j["hasF1"] = s.hasF1;
+  if (!s.f1HasZenith) j["f1HasZenith"] = false;
+  if (!s.f1Enabled) j["f1Enabled"] = false;
+  if (!s.f1UseZ) j["f1UseZ"] = false;
+  if (s.f1SourceLine > 0) j["f1SourceLine"] = s.f1SourceLine;
+  if (s.hasF1TargetHeight) j["f1TargetHeight"] = s.f1TargetHeight;
+  if (s.hasF1InstrumentHeight) j["f1InstrumentHeight"] = s.f1InstrumentHeight;
+  if (s.hasF1PrismConstant) j["f1PrismConstant"] = s.f1PrismConstant;
   j["f2HzDec"] = s.f2HzDec;
   j["f2VaDec"] = s.f2VaDec;
   j["f2Sd"] = s.f2Sd;
   j["hasF2"] = s.hasF2;
+  if (!s.f2HasZenith) j["f2HasZenith"] = false;
+  if (!s.f2Enabled) j["f2Enabled"] = false;
+  if (!s.f2UseZ) j["f2UseZ"] = false;
+  if (s.f2SourceLine > 0) j["f2SourceLine"] = s.f2SourceLine;
+  if (s.hasF2TargetHeight) j["f2TargetHeight"] = s.f2TargetHeight;
+  if (s.hasF2InstrumentHeight) j["f2InstrumentHeight"] = s.f2InstrumentHeight;
+  if (s.hasF2PrismConstant) j["f2PrismConstant"] = s.f2PrismConstant;
   return j;
 }
 
 TraverseMeasSet SetFromJson(const json& j) {
   TraverseMeasSet s;
   s.setNo = j.value("setNo", 0);
+  s.sourceFileIndex = j.value("sourceFileIndex", -1);
   s.f1HzDec = j.value("f1HzDec", 0.0);
   s.f1VaDec = j.value("f1VaDec", 90.0);
   s.f1Sd = j.value("f1Sd", 0.0);
   s.hasF1 = j.value("hasF1", false);
+  s.f1HasZenith = j.value("f1HasZenith", true);
+  s.f1Enabled = j.value("f1Enabled", true);
+  s.f1UseZ = j.value("f1UseZ", true);
+  s.f1SourceLine = j.value("f1SourceLine", 0);
+  s.hasF1TargetHeight = j.contains("f1TargetHeight") && !j["f1TargetHeight"].is_null();
+  if (s.hasF1TargetHeight) s.f1TargetHeight = j["f1TargetHeight"].get<double>();
+  s.hasF1InstrumentHeight = j.contains("f1InstrumentHeight");
+  if (s.hasF1InstrumentHeight) s.f1InstrumentHeight = j.value("f1InstrumentHeight", 0.0);
+  s.hasF1PrismConstant = j.contains("f1PrismConstant") && !j["f1PrismConstant"].is_null();
+  if (s.hasF1PrismConstant) s.f1PrismConstant = j["f1PrismConstant"].get<double>();
   s.f2HzDec = j.value("f2HzDec", 0.0);
   s.f2VaDec = j.value("f2VaDec", 90.0);
   s.f2Sd = j.value("f2Sd", 0.0);
   s.hasF2 = j.value("hasF2", false);
+  s.f2HasZenith = j.value("f2HasZenith", true);
+  s.f2Enabled = j.value("f2Enabled", true);
+  s.f2UseZ = j.value("f2UseZ", true);
+  s.f2SourceLine = j.value("f2SourceLine", 0);
+  s.hasF2TargetHeight = j.contains("f2TargetHeight") && !j["f2TargetHeight"].is_null();
+  if (s.hasF2TargetHeight) s.f2TargetHeight = j["f2TargetHeight"].get<double>();
+  s.hasF2InstrumentHeight = j.contains("f2InstrumentHeight");
+  if (s.hasF2InstrumentHeight) s.f2InstrumentHeight = j.value("f2InstrumentHeight", 0.0);
+  s.hasF2PrismConstant = j.contains("f2PrismConstant") && !j["f2PrismConstant"].is_null();
+  if (s.hasF2PrismConstant) s.f2PrismConstant = j["f2PrismConstant"].get<double>();
   return s;
 }
 
@@ -72,10 +108,16 @@ json LegToJson(const TraverseLeg& leg) {
   j["code"] = leg.code;
   j["sourceOrder"] = leg.sourceOrder;
   j["instrumentHeight"] = leg.instrumentHeight;
+  j["hasInstrumentHeight"] = leg.hasInstrumentHeight;
   j["targetHeight"] = leg.targetHeight;
+  j["hasTargetHeight"] = leg.hasTargetHeight;
+  if (leg.fallbackTargetHeight) j["fallbackTargetHeight"] = *leg.fallbackTargetHeight;
+  if (leg.fallbackPrismConstant) j["fallbackPrismConstant"] = *leg.fallbackPrismConstant;
   if (leg.hasPrismConstant) j["prismConstant"] = leg.prismConstant;
   if (leg.hasPrismError) j["prismError"] = leg.prismError;
   if (leg.hasPoleError) j["poleError"] = leg.poleError;
+  if (leg.backsightStationId != 0) j["backsightStationId"] = leg.backsightStationId;
+  if (!leg.backsightName.empty()) j["backsightName"] = leg.backsightName;
   if (leg.hasTsWeights)
     j["tsWeights"] = json{{"sigmaAngleSec", leg.tsWeights.sigmaAngleSec},
                           {"sigmaDistConstFt", leg.tsWeights.sigmaDistConstFt},
@@ -84,6 +126,12 @@ json LegToJson(const TraverseLeg& leg) {
   for (const TraverseMeasSet& s : leg.rawSets)
     sets.push_back(SetToJson(s));
   j["rawSets"] = std::move(sets);
+  if (!leg.backsightRawSets.empty()) {
+    json bsSets = json::array();
+    for (const TraverseMeasSet& s : leg.backsightRawSets)
+      bsSets.push_back(SetToJson(s));
+    j["backsightRawSets"] = std::move(bsSets);
+  }
   return j;
 }
 
@@ -118,12 +166,20 @@ TraverseLeg LegFromJson(const json& j) {
   leg.sourceOrder = j.value("sourceOrder", 0);
   leg.instrumentHeight = j.value("instrumentHeight", 0.0);
   leg.targetHeight = j.value("targetHeight", 0.0);
+  const bool legacyHeights = !j.contains("hasInstrumentHeight") && !j.contains("hasTargetHeight") &&
+      (leg.instrumentHeight != 0.0 || leg.targetHeight != 0.0);
+  leg.hasInstrumentHeight = j.value("hasInstrumentHeight", legacyHeights);
+  leg.hasTargetHeight = j.value("hasTargetHeight", legacyHeights);
+  if (j.contains("fallbackTargetHeight")) leg.fallbackTargetHeight = j.value("fallbackTargetHeight", 0.0);
+  if (j.contains("fallbackPrismConstant")) leg.fallbackPrismConstant = j.value("fallbackPrismConstant", 0.0);
   leg.hasPrismConstant = j.contains("prismConstant");
   leg.prismConstant = j.value("prismConstant", 0.0);
   leg.hasPrismError = j.contains("prismError");
   leg.prismError = j.value("prismError", 0.0);
   leg.hasPoleError = j.contains("poleError");
   leg.poleError = j.value("poleError", 0.0);
+  leg.backsightStationId = j.value("backsightStationId", 0);
+  leg.backsightName = j.value("backsightName", std::string());
   if (j.contains("tsWeights") && j["tsWeights"].is_object()) {
     leg.hasTsWeights = true;
     leg.tsWeights.sigmaAngleSec = j["tsWeights"].value("sigmaAngleSec", leg.tsWeights.sigmaAngleSec);
@@ -133,6 +189,9 @@ TraverseLeg LegFromJson(const json& j) {
   if (j.contains("rawSets") && j["rawSets"].is_array())
     for (const json& sj : j["rawSets"])
       leg.rawSets.push_back(SetFromJson(sj));
+  if (j.contains("backsightRawSets") && j["backsightRawSets"].is_array())
+    for (const json& sj : j["backsightRawSets"])
+      leg.backsightRawSets.push_back(SetFromJson(sj));
   return leg;
 }
 
@@ -185,7 +244,7 @@ bool Save(const std::string& path, const TraverseData& td, const LsaWeights& wei
 
   json sideShots = json::array();
   for (const TraverseSideShot& shot : td.sideShots) {
-    sideShots.push_back(json{
+    json sj{
         {"horizAngleDeg", shot.horizAngleDeg}, {"horizDist", shot.horizDist},
         {"slopeDist", shot.slopeDist}, {"vertAngleDeg", shot.vertAngleDeg},
         {"knownEasting", shot.knownEasting}, {"knownNorthing", shot.knownNorthing},
@@ -196,7 +255,22 @@ bool Save(const std::string& path, const TraverseData& td, const LsaWeights& wei
         {"hasHorizAngle", shot.hasHorizAngle}, {"hasHorizDist", shot.hasHorizDist},
         {"hasSlopeDist", shot.hasSlopeDist}, {"isZenithAngle", shot.isZenithAngle},
         {"hasVertAngle", shot.hasVertAngle}, {"isCheckShot", shot.isCheckShot},
-        {"hasKnownCoords", shot.hasKnownCoords}});
+        {"hasKnownCoords", shot.hasKnownCoords}};
+    sj["hasInstrumentHeight"] = shot.hasInstrumentHeight;
+    sj["hasTargetHeight"] = shot.hasTargetHeight;
+    if (shot.fallbackTargetHeight) sj["fallbackTargetHeight"] = *shot.fallbackTargetHeight;
+    if (shot.fallbackPrismConstant) sj["fallbackPrismConstant"] = *shot.fallbackPrismConstant;
+    if (shot.hasPrismConstant) sj["prismConstant"] = shot.prismConstant;
+    if (shot.hasBacksightCircle) {
+      sj["backsightCircleDeg"] = shot.backsightCircleDeg;
+      sj["hasBacksightCircle"] = true;
+    }
+    if (!shot.rawSets.empty()) {
+      json sets = json::array();
+      for (const TraverseMeasSet& s : shot.rawSets) sets.push_back(SetToJson(s));
+      sj["rawSets"] = std::move(sets);
+    }
+    sideShots.push_back(std::move(sj));
   }
   j["sideShots"] = std::move(sideShots);
 
@@ -276,6 +350,18 @@ bool Save(const std::string& path, const TraverseData& td, const LsaWeights& wei
   j["weights"] = std::move(w);
 
   j["importedFiles"] = td.importedFiles;  // REQ-423.
+  if (!td.stationNames.empty()) {
+    json names = json::array();
+    for (const auto& [id, name] : td.stationNames)
+      names.push_back(json{{"id", id}, {"name", name}});
+    j["stationNames"] = std::move(names);
+  }
+  if (!td.rawSourceFiles.empty()) {
+    json sources = json::array();
+    for (const TraverseData::RawSourceFile& src : td.rawSourceFiles)
+      sources.push_back(json{{"path", src.path}, {"format", src.format}, {"content", src.content}});
+    j["rawSourceFiles"] = std::move(sources);
+  }
 
   std::ofstream f(path, std::ios::binary | std::ios::trunc);
   if (!f) {
@@ -347,6 +433,16 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       shot.knownNorthing = sj.value("knownNorthing", 0.0);
       shot.instrumentHeight = sj.value("instrumentHeight", 0.0);
       shot.targetHeight = sj.value("targetHeight", 0.0);
+      const bool legacyHeights = !sj.contains("hasInstrumentHeight") && !sj.contains("hasTargetHeight") &&
+          (shot.instrumentHeight != 0.0 || shot.targetHeight != 0.0);
+      shot.hasInstrumentHeight = sj.value("hasInstrumentHeight", legacyHeights);
+      shot.hasTargetHeight = sj.value("hasTargetHeight", legacyHeights);
+      if (sj.contains("fallbackTargetHeight")) shot.fallbackTargetHeight = sj.value("fallbackTargetHeight", 0.0);
+      if (sj.contains("fallbackPrismConstant")) shot.fallbackPrismConstant = sj.value("fallbackPrismConstant", 0.0);
+      shot.hasPrismConstant = sj.contains("prismConstant") && !sj["prismConstant"].is_null();
+      shot.prismConstant = shot.hasPrismConstant ? sj["prismConstant"].get<double>() : 0.0;
+      shot.backsightCircleDeg = sj.value("backsightCircleDeg", 0.0);
+      shot.hasBacksightCircle = sj.value("hasBacksightCircle", false);
       shot.description = sj.value("description", std::string());
       shot.code = sj.value("code", std::string());
       shot.sourceOrder = sj.value("sourceOrder", 0);
@@ -361,6 +457,9 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       shot.hasVertAngle = sj.value("hasVertAngle", false);
       shot.isCheckShot = sj.value("isCheckShot", false);
       shot.hasKnownCoords = sj.value("hasKnownCoords", false);
+      if (sj.contains("rawSets") && sj["rawSets"].is_array())
+        for (const json& rs : sj["rawSets"])
+          shot.rawSets.push_back(SetFromJson(rs));
       out.sideShots.push_back(std::move(shot));
     }
   }
@@ -484,6 +583,22 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
     out.importedFiles.clear();
     for (const auto& entry : j["importedFiles"])
       if (entry.is_string()) out.importedFiles.push_back(entry.get<std::string>());
+  }
+  if (j.contains("stationNames") && j["stationNames"].is_array()) {
+    for (const auto& entry : j["stationNames"]) {
+      if (entry.is_object() && entry.contains("id") && entry.contains("name"))
+        TraverseSetStationName(out, entry.value("id", 0), entry.value("name", std::string()));
+    }
+  }
+  if (j.contains("rawSourceFiles") && j["rawSourceFiles"].is_array()) {
+    for (const auto& entry : j["rawSourceFiles"]) {
+      if (!entry.is_object()) continue;
+      TraverseData::RawSourceFile src;
+      src.path = entry.value("path", std::string());
+      src.format = entry.value("format", std::string());
+      src.content = entry.value("content", std::string());
+      out.rawSourceFiles.push_back(std::move(src));
+    }
   }
 
   td = std::move(out);

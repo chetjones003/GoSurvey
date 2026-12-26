@@ -22,6 +22,9 @@
 // Header directives (each at most once, before any leg directives):
 //   STATION <id> <e> <n> <z>
 //       The starting station's point number and coordinates.
+//   NAME <id> <station-name>
+//       Optional original alphanumeric field name for station <id> (preserved
+//       from raw imports such as FBK/JobXML/RW5/STAR*NET).
 //   BEARING <deg>
 //       Reference orientation at the start station, decimal degrees. Omit the
 //       line if there is none yet.
@@ -62,6 +65,23 @@
 //       observation. The optional known-e/known-n are the already-known
 //       coordinates to compare the shot's computed position against; GoSurvey
 //       reports the discrepancy. Everything else is identical to SIDE.
+//   BS <at> <to> <backsight-circle-deg>
+//       Backsight horizontal circle reading for a raw-observation leg or side shot.
+//   BSF1 <at> <to> <set> <hz-deg> <sd> <va-deg> [HT <target-height>] [PC <prism-const>] [OFF]
+//   BSF2 <at> <to> <set> <hz-deg> <sd> <va-deg> [HT <target-height>] [PC <prism-const>] [OFF]
+//       Raw Face-1 / Face-2 backsight check observations on a leg. Enabled rows
+//       recompute the backsight circle when ReduceLegFromSets runs.
+//   F1 <at> <to> <set> <hz-deg> <sd> <va-deg> [HT <target-height>] [PC <prism-const>] [OFF]
+//   F2 <at> <to> <set> <hz-deg> <sd> <va-deg> [HT <target-height>] [PC <prism-const>] [OFF]
+//       Raw Face-1 / Face-2 observations for set <set> (1-based) on a leg or
+//       side/check shot. Optional HT records target/rod height, PC records EDM
+//       prism constant, and OFF marks a disabled shot (preserved 1-to-1 but
+//       excluded from reduction). When a leg or side shot has F1/F2 lines,
+//       Parse reduces them via ReduceLegFromSets / ReduceSideShotFromSets
+//       unless explicit HANG/SDIST/VANG lines override the reduced values.
+//   HI <at> <to> <instrument>
+//       Instrument height alone (without a target height). Combined with per-shot
+//       HT values during reduction; does not invent a 0.0 target height.
 //   HANG <from> <at> <to> <angle-deg>
 //       The horizontal angle turned, backsighting FROM through AT to TO.
 //       FROM is informational only (it has no effect on the computed bearing,
@@ -127,9 +147,8 @@
 //   ZENITH <from> <to> <deg> [stderr-sec]
 //       Zenith angle. 90 is level. 0 is straight up.
 //
-// This format only round-trips what TraverseData already models: a leg's raw F1/F2
-// observation sets (src/traverse/FbkImport.cpp import detail) are not represented
-// here, since they have no manual-entry counterpart in the form panel either.
+// Raw F1/F2 observation sets, backsight circle readings, and per-observation
+// target heights / prism constants round-trip via BS, F1, and F2 directives.
 
 #include <GoSurvey/Survey/TraverseCalcPublic.hpp>
 #include <GoSurvey/Survey/TraverseLeastSquaresPublic.hpp>

@@ -569,7 +569,7 @@ bool ActiveProjectPointsReadOnly(const AppCommandState& st) {
 
 void StartTraverseEditorCommand(AppCommandState& st, std::vector<std::string>& log) {
   st.showTraverseEditorWindow = true;
-  log.push_back("TRAVERSE — traverse editor opened.");
+  log.push_back("LSAEDITOR — LSA Editor opened.");
 }
 
 void StartOptionsCommand(AppCommandState& st, std::vector<std::string>& log) {

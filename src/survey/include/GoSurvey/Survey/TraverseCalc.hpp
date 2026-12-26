@@ -2,8 +2,11 @@
 
 #include "GoSurvey/Survey/TraverseLeastSquares.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 /// One raw face-1/face-2 measurement set to a foresight, as read from a raw data
@@ -12,14 +15,35 @@
 /// the reduced per-leg values live in \ref TraverseLeg.
 struct TraverseMeasSet {
     int setNo = 0;            ///< 1-based set number within the leg.
+    int sourceFileIndex = -1; ///< Index in TraverseData::rawSourceFiles, or -1 when unknown.
     double f1HzDec = 0.0;     ///< Face-1 horizontal circle reading.
     double f1VaDec = 90.0;    ///< Face-1 zenith angle.
     double f1Sd = 0.0;        ///< Face-1 slope distance.
     bool hasF1 = false;
+    bool f1HasZenith = true;
+    bool f1Enabled = true;    ///< False when disabled (e.g. Leica "!Disabled by user" or turned off in UI).
+    bool f1UseZ = true;       ///< False to ignore vertical/zenith in 3D LSA (keep horizontal active, like STAR*NET &&*).
+    int f1SourceLine = 0;     ///< 1-based line number in the imported raw file, 0 if none.
+    double f1InstrumentHeight = 0.0;
+    bool hasF1InstrumentHeight = false;
+    double f1TargetHeight = 0.0; ///< Target/pole height in force for the face-1 observation.
+    bool hasF1TargetHeight = false;
+    double f1PrismConstant = 0.0; ///< EDM prism constant in force for the face-1 observation.
+    bool hasF1PrismConstant = false;
     double f2HzDec = 0.0;     ///< Face-2 horizontal circle reading.
     double f2VaDec = 90.0;    ///< Face-2 zenith angle.
     double f2Sd = 0.0;        ///< Face-2 slope distance.
     bool hasF2 = false;
+    bool f2HasZenith = true;
+    bool f2Enabled = true;    ///< False when disabled (excluded from reduction, preserved in audit trail).
+    bool f2UseZ = true;       ///< False to ignore vertical/zenith in 3D LSA (keep horizontal active, like STAR*NET &&*).
+    int f2SourceLine = 0;     ///< 1-based line number in the imported raw file, 0 if none.
+    double f2InstrumentHeight = 0.0;
+    bool hasF2InstrumentHeight = false;
+    double f2TargetHeight = 0.0; ///< Target/pole height in force for the face-2 observation.
+    bool hasF2TargetHeight = false;
+    double f2PrismConstant = 0.0; ///< EDM prism constant in force for the face-2 observation.
+    bool hasF2PrismConstant = false;
 };
 
 /// One leg of a survey traverse.
@@ -47,6 +71,10 @@ struct TraverseLeg {
     // Filled by the importer; needed to re-reduce edited raw sets (REQ-018).
     double backsightCircleDeg = 0.0;
     bool hasBacksightCircle = false;
+    int backsightStationId = 0;       ///< Backsight station ID for this setup when known (0 if reference only).
+    std::string backsightName;        ///< Original backsight station name from raw file.
+    /// Raw per-set F1/F2 backsight check observations from this setup (FBK BS shots, RW5 BD/BR, JobXML BackSight).
+    std::vector<TraverseMeasSet> backsightRawSets;
 
     // --- Horizontal distance (measured directly) ---
     double horizDist = 0.0;
@@ -88,7 +116,11 @@ struct TraverseLeg {
     /// Instrument and target heights above their stations, in the traverse's unit. The elevation
     /// difference between the marks is the sighted one plus (instrument - target). Both 0 when unknown.
     double instrumentHeight = 0.0;
+    bool   hasInstrumentHeight = false;
     double targetHeight = 0.0;
+    std::optional<double> fallbackTargetHeight;
+    std::optional<double> fallbackPrismConstant;
+    bool   hasTargetHeight = false;
     // The remaining three are pure a-priori uncertainty contributions for this
     // leg's least-squares distance weight — there is no deterministic correction
     // for a prism's rated accuracy or a pole's centering/plumb error, matching
@@ -142,7 +174,16 @@ struct TraverseSideShot {
     /// Instrument and target heights above their stations, in the traverse's unit. The elevation
     /// difference between the marks is the sighted one plus (instrument - target). Both 0 when unknown.
     double instrumentHeight = 0.0;
+    bool hasInstrumentHeight = false;
     double targetHeight = 0.0;
+    std::optional<double> fallbackTargetHeight;
+    std::optional<double> fallbackPrismConstant;
+    bool hasTargetHeight = false;
+    double prismConstant = 0.0;
+    bool hasPrismConstant = false;
+    double backsightCircleDeg = 0.0;
+    bool hasBacksightCircle = false;
+    std::vector<TraverseMeasSet> rawSets;
     /// The known coordinates to check against, if given (e.g. the backsight's,
     /// or another control point's). Comparison is skipped when not supplied —
     /// the shot still computes and displays normally.
@@ -379,6 +420,17 @@ struct TraverseData {
     /// importer's UI call site; never read by any importer itself.
     std::vector<std::string> importedFiles;
 
+    /// Original station names from imported raw files, keyed by integer station ID (in encounter order).
+    std::vector<std::pair<int, std::string>> stationNames;
+
+    /// Verbatim raw source file text preserved 1-to-1 for auditability in the LSA Editor.
+    struct RawSourceFile {
+        std::string path;
+        std::string format;
+        std::string content;
+    };
+    std::vector<RawSourceFile> rawSourceFiles;
+
     /// A comment or a blank line from the source file or the command text,
     /// shown just before the measurement whose \c sourceOrder equals
     /// \c beforeOrder. A \c beforeOrder past every measurement is shown after
@@ -491,13 +543,96 @@ std::string TraverseFormatDist(double val);
 
 /// Re-derive a leg's reduced fields from its raw per-set F1/F2 observations
 /// (REQ-018, ADR-003). Face-averages the literal circle readings, subtracts the
-/// leg's backsight reading to get the reduced horizontal angle, and averages the
-/// zenith angles and slope distances. Updates horizAngleDeg / vertAngleDeg /
-/// slopeDist, the per-face reduced values, the presence flags, and the input
-/// buffers. No-op when the leg has no raw sets (a manually entered leg).
-/// The FBK importer and the editor both call this, so import and edit reduce
-/// identically.
+/// leg's backsight reading to get the reduced horizontal angle, averages the
+/// zenith angles and slope distances, and combines per-observation target heights
+/// and prism constants when present. Updates horizAngleDeg / vertAngleDeg /
+/// slopeDist / targetHeight / prismConstant, the per-face reduced values, the
+/// presence flags, and the input buffers. No-op when the leg has no raw sets
+/// (a manually entered leg). Importers and the LSA Editor both call this, so
+/// import and edit reduce identically.
 void ReduceLegFromSets(TraverseLeg& leg);
+
+/// Re-derive a side/check shot's reduced fields from its raw per-set F1/F2 observations.
+/// No-op when the shot has no raw sets.
+void ReduceSideShotFromSets(TraverseSideShot& ss);
+
+/// Quality diagnostics over a leg's raw F1/F2 observation sets (collimation, index, SD spread, height/prism changes).
+struct TraverseLegDiagnostics {
+    int activeF1 = 0;
+    int activeF2 = 0;
+    int disabledCount = 0;
+    int activeBsF1 = 0;
+    int activeBsF2 = 0;
+    int disabledBsCount = 0;
+    double maxHzSpreadSec = 0.0;
+    bool hasHzSpread = false;
+    double maxVaSpreadSec = 0.0;
+    bool hasVaSpread = false;
+    double maxSdSpread = 0.0;
+    bool hasSdSpread = false;
+    bool targetHeightVaries = false;
+    bool prismConstantVaries = false;
+};
+
+TraverseLegDiagnostics ComputeLegDiagnostics(const TraverseLeg& leg);
+
+/// How far repeated shots may disagree before the LSA Editor points at them, in the traverse's unit.
+struct TraverseReviewLimits {
+    double hzSec = 10.0;    ///< Range of a round's horizontal readings, arc-seconds.
+    double vaSec = 15.0;    ///< Range of a round's zenith readings, arc-seconds.
+    double dist = 0.02;     ///< Range of a round's distances, and of a line measured from both ends.
+    double height = 0.04;   ///< Height difference of a line measured from both ends.
+};
+
+/// The limits (0.02 ft and 0.04 ft for lengths) in a traverse unit of \p metersPerUnit metres.
+TraverseReviewLimits TraverseReviewLimitsFor(double metersPerUnit);
+
+/// One shot against the mean of the shots in use in its round. F2 is compared in the F1 frame.
+struct TraverseShotOffset {
+    std::size_t setIndex = 0;
+    bool isF2 = false;
+    double hzSec = 0.0;
+    double vaSec = 0.0;
+    double dist = 0.0;      ///< Slope distance with its prism constant.
+    bool hasVa = false;     ///< False when the rod height changes in the round, which moves the zenith too.
+    bool hasDist = false;
+};
+
+/// Offsets for every shot of a round, omitted shots included. Empty when fewer than two shots are in use.
+std::vector<TraverseShotOffset> TraverseRoundOffsets(const std::vector<TraverseMeasSet>& round);
+
+/// One thing in the observations worth a second look before or after an adjustment.
+struct TraverseFinding {
+    enum class Kind : std::uint8_t {
+        HzSpread, ZenithSpread, DistanceSpread,  ///< A round disagrees; setIndex/isF2 is the shot farthest out.
+        RodHeightChanged, PrismChanged,          ///< The shots in use in a round do not share one value.
+        BothEndsDistance, BothEndsHeight,        ///< A line measured from both ends disagrees.
+        Residual,                                ///< The adjustment flagged this sight.
+    };
+    Kind kind = Kind::HzSpread;
+    int fromId = 0;
+    int toId = 0;
+    int legIndex = -1;       ///< Leg the shots are stored on, or -1 for a residual.
+    int sideIndex = -1;      ///< Side/check shot that owns this round.
+    bool backsight = false;  ///< The round is the leg's backsight round.
+    std::size_t setIndex = 0;
+    bool isF2 = false;
+    double value = 0.0;      ///< Arc-seconds, traverse units, or standardized residual.
+    double limit = 0.0;
+};
+
+/// Checks every round and every line measured from both ends, then adds the sights \p adjustment
+/// flagged (null when there is no current one). Worst against its limit first.
+std::vector<TraverseFinding> ReviewTraverse(const TraverseData& td, const LsaResult* adjustment);
+
+/// The station a leg's setup backsights: the one recorded, or the station before the occupied one. 0 if unknown.
+int TraverseBacksightStation(const TraverseData& td, std::size_t legIndex);
+
+/// Look up a station's original field name by ID, or nullptr if none was recorded.
+const std::string* TraverseStationName(const TraverseData& td, int stationId);
+
+/// Record or update a station's original field name.
+void TraverseSetStationName(TraverseData& td, int stationId, const std::string& name);
 
 /// Append imported observations to an existing traverse, joining the imported
 /// start station to the current chain end and remapping imported station ids.

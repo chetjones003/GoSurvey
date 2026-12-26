@@ -77,6 +77,20 @@ bool FindFieldAngle(const std::vector<std::string>& fields, const char* header, 
     return true;
 }
 
+std::string FindTrailingNote(const std::vector<std::string>& fields) {
+    for (const auto& tok : fields) {
+        if (tok.size() > 2 && tok[0] == '-' && tok[1] == '-') {
+            std::string note = tok.substr(2);
+            size_t a = 0;
+            while (a < note.size() && (note[a] == ' ' || note[a] == '\t')) ++a;
+            size_t b = note.size();
+            while (b > a && (note[b - 1] == ' ' || note[b - 1] == '\t')) --b;
+            return note.substr(a, b - a);
+        }
+    }
+    return {};
+}
+
 struct KnownPt { double n = 0.0, e = 0.0, z = 0.0; bool has = false, hasZ = false; };
 
 }  // namespace
@@ -93,6 +107,7 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
 
     bool haveOccupied = false;
     std::string currentOccupied;
+    int setupNumber = 0;
 
     bool haveBackForCurrent = false;
     std::string currentBackPoint;   // BK's BP for the current OC, if given.
@@ -115,6 +130,57 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
     double backCircleDeg = 0.0;  // BK's BC: the circle reading on the backsight.
 
     std::vector<TraverseLeg> legs;
+    std::vector<std::string> legOccupied;
+    std::vector<TraverseMeasSet> currentSetupBsSets;
+    struct PendingSideShot {
+        int setupNumber = 0;
+        std::string atName;
+        std::string toName;
+        TraverseSideShot shot;
+    };
+    std::vector<PendingSideShot> pendingSides;
+    std::vector<std::string> sourceNotes;
+
+    auto appendFaceToSets = [&](std::vector<TraverseMeasSet>& sets, double arDeg, double zeDeg, double sdFt,
+                               bool haveTh, double thFt, int srcLine, bool forceF2 = false, bool forceF1 = false,
+                               bool hasZenith = true) {
+        const bool isF2 = forceF2 || (!forceF1 && zeDeg > 180.0);
+        TraverseMeasSet* setPtr = nullptr;
+        if (!sets.empty()) {
+            TraverseMeasSet& last = sets.back();
+            if (isF2 && last.hasF1 && !last.hasF2) setPtr = &last;
+            else if (!isF2 && !last.hasF1 && last.hasF2) setPtr = &last;
+        }
+        if (!setPtr) {
+            TraverseMeasSet ms;
+            ms.setNo = static_cast<int>(sets.size()) + 1;
+            sets.push_back(ms);
+            setPtr = &sets.back();
+        }
+        if (isF2) {
+            setPtr->hasF2 = true;
+            setPtr->f2HzDec = TraverseNormBearing(arDeg);
+            setPtr->f2VaDec = zeDeg;
+            setPtr->f2HasZenith = hasZenith;
+            setPtr->f2Sd = sdFt;
+            setPtr->f2SourceLine = srcLine;
+            setPtr->hasF2InstrumentHeight = haveInstrumentHeight;
+            setPtr->f2InstrumentHeight = instrumentHeight;
+            setPtr->hasF2TargetHeight = haveTh;
+            setPtr->f2TargetHeight = haveTh ? thFt : 0.0;
+        } else {
+            setPtr->hasF1 = true;
+            setPtr->f1HzDec = TraverseNormBearing(arDeg);
+            setPtr->f1VaDec = zeDeg;
+            setPtr->f1HasZenith = hasZenith;
+            setPtr->f1Sd = sdFt;
+            setPtr->f1SourceLine = srcLine;
+            setPtr->hasF1InstrumentHeight = haveInstrumentHeight;
+            setPtr->f1InstrumentHeight = instrumentHeight;
+            setPtr->hasF1TargetHeight = haveTh;
+            setPtr->f1TargetHeight = haveTh ? thFt : 0.0;
+        }
+    };
 
     std::string line;
     int lineNo = 0;
@@ -134,9 +200,16 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
         const std::string& code = toks[0];
         const std::vector<std::string> fields(toks.begin() + 1, toks.end());
 
-        if (code.size() >= 2 && code[0] == '-' && code[1] == '-') continue;  // a note-only line.
+        if (code.size() >= 2 && code[0] == '-' && code[1] == '-') {
+            const std::string note = line.substr(2);
+            if (!note.empty()) sourceNotes.push_back(note);
+            continue;
+        }
 
-        if (code == "JB") continue;  // job header; informational only.
+        if (code == "JB") {
+            sourceNotes.push_back(line);
+            continue;
+        }
 
         if (code == "MO") {
             std::string un;
@@ -186,9 +259,11 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
             std::string op;
             if (!FindFieldStr(fields, "OP", &op)) return fail("expected OC with an OP field");
             currentOccupied = op;
+            ++setupNumber;
             haveOccupied = true;
             haveBackForCurrent = false;
             haveCurrentBackPoint = false;
+            currentSetupBsSets.clear();
             if (!haveFirstOccupied) {
                 firstOccupied = op;
                 haveFirstOccupied = true;
@@ -260,38 +335,44 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
                 return fail(msg);
             }
 
-            // The chain: this leg's AT must be the previous leg's FP (or the start
-            // station for the first leg), and its backsight (BK's BP) must be the
-            // station occupied before THAT — exactly the FROM-validation
-            // StarNetImport does, just driven by OC/BK state instead of inline
-            // tokens. An unverifiable backsight (BS given but no BP) is a defined
-            // gap rather than a silently-trusted angle once there's a prior leg to
-            // check it against.
-            const std::string expectedAt = legs.empty() ? firstOccupied : legs.back().description;
-            if (op != expectedAt) {
-                std::string msg = "TR's OP (";
-                msg += op;
-                msg += ") doesn't continue the traverse chain (expected ";
-                msg += expectedAt;
-                msg += ")";
-                return fail(msg);
-            }
-            if (!legs.empty()) {
-                const std::string expectedBack = (legs.size() == 1) ? firstOccupied : legs[legs.size() - 2].description;
-                if (!haveCurrentBackPoint) {
-                    std::string msg = "this setup's BK has no BP to verify against the traverse chain "
-                                       "(expected backsight ";
-                    msg += expectedBack;
+            // Check if this TR is a repeat observation (e.g. Face 2 or an additional set)
+            // on the immediately preceding leg from the same occupied station to the same foresight.
+            const bool repeatSameLeg = !legs.empty() && legOccupied.back() == op && legs.back().description == fp;
+
+            if (!repeatSameLeg) {
+                // The chain: this leg's AT must be the previous leg's FP (or the start
+                // station for the first leg), and its backsight (BK's BP) must be the
+                // station occupied before THAT — exactly the FROM-validation
+                // StarNetImport does, just driven by OC/BK state instead of inline
+                // tokens. An unverifiable backsight (BS given but no BP) is a defined
+                // gap rather than a silently-trusted angle once there's a prior leg to
+                // check it against.
+                const std::string expectedAt = legs.empty() ? firstOccupied : legs.back().description;
+                if (op != expectedAt) {
+                    std::string msg = "TR's OP (";
+                    msg += op;
+                    msg += ") doesn't continue the traverse chain (expected ";
+                    msg += expectedAt;
                     msg += ")";
                     return fail(msg);
                 }
-                if (currentBackPoint != expectedBack) {
-                    std::string msg = "this setup's backsight (";
-                    msg += currentBackPoint;
-                    msg += ") doesn't match the station the traverse chain expects (";
-                    msg += expectedBack;
-                    msg += ")";
-                    return fail(msg);
+                if (!legs.empty()) {
+                    const std::string expectedBack = (legs.size() == 1) ? firstOccupied : legs[legs.size() - 2].description;
+                    if (!haveCurrentBackPoint) {
+                        std::string msg = "this setup's BK has no BP to verify against the traverse chain "
+                                           "(expected backsight ";
+                        msg += expectedBack;
+                        msg += ")";
+                        return fail(msg);
+                    }
+                    if (currentBackPoint != expectedBack) {
+                        std::string msg = "this setup's backsight (";
+                        msg += currentBackPoint;
+                        msg += ") doesn't match the station the traverse chain expects (";
+                        msg += expectedBack;
+                        msg += ")";
+                        return fail(msg);
+                    }
                 }
             }
 
@@ -321,31 +402,144 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
             const bool haveHd = (!haveSd) && FindFieldNum(fields, "HD", &hd);
             if (!haveSd && !haveHd) return fail("expected a TR distance field (SD or HD)");
 
+            const std::string noteCode = FindTrailingNote(fields);
+
+            if (repeatSameLeg) {
+                if (!haveAr || !haveZe || !haveSd || legs.back().rawSets.empty())
+                    return fail("repeated TR observation on the same leg requires AR, ZE, and SD fields");
+                TraverseLeg& prev = legs.back();
+                if (prev.code.empty() && !noteCode.empty()) prev.code = noteCode;
+                std::vector<TraverseMeasSet> savedBs = std::move(prev.backsightRawSets);
+                appendFaceToSets(prev.rawSets, ar, ze, sd * toFeet, haveTargetHeight, targetHeight, lineNo);
+                ReduceLegFromSets(prev);
+                prev.backsightRawSets = std::move(savedBs);
+                continue;
+            }
+
             TraverseLeg leg;
             leg.description = fp;
-            leg.hasHorizAngle = true;
-            // AR is the circle reading; the turned angle is measured from the backsight's reading.
-            leg.horizAngleDeg = TraverseNormBearing(haveAr ? ar - backCircleDeg : 360.0 - al);
-            leg.hasVertAngle = true;
-            leg.isZenithAngle = haveZe;
-            leg.vertAngleDeg = haveZe ? ze : va;
-            if (haveZe && ze > 180.0) {  // read on face 2: bring both circles onto the face-1 frame.
-                leg.vertAngleDeg = 360.0 - ze;
-                leg.horizAngleDeg = TraverseNormBearing(leg.horizAngleDeg + 180.0);
-            }
-            if (haveInstrumentHeight && haveTargetHeight) {
+            leg.code = noteCode;
+            leg.backsightName = haveCurrentBackPoint ? currentBackPoint : std::string();
+            if (haveInstrumentHeight) {
                 leg.instrumentHeight = instrumentHeight;
-                leg.targetHeight = targetHeight;
+                leg.hasInstrumentHeight = true;
             }
-            if (haveSd) { leg.slopeDist = sd * toFeet; leg.hasSlopeDist = (sd > 0.0); }
-            else { leg.horizDist = hd * toFeet; leg.hasHorizDist = (hd > 0.0); }
+            if (haveAr && haveZe && haveSd) {
+                leg.backsightCircleDeg = backCircleDeg;
+                leg.hasBacksightCircle = true;
+                appendFaceToSets(leg.rawSets, ar, ze, sd * toFeet, haveTargetHeight, targetHeight, lineNo);
+                ReduceLegFromSets(leg);
+            } else {
+                leg.hasHorizAngle = true;
+                // AR is the circle reading; the turned angle is measured from the backsight's reading.
+                leg.horizAngleDeg = TraverseNormBearing(haveAr ? ar - backCircleDeg : 360.0 - al);
+                leg.hasVertAngle = true;
+                leg.isZenithAngle = haveZe;
+                leg.vertAngleDeg = haveZe ? ze : va;
+                if (haveZe && ze > 180.0) {  // read on face 2: bring both circles onto the face-1 frame.
+                    leg.vertAngleDeg = 360.0 - ze;
+                    leg.horizAngleDeg = TraverseNormBearing(leg.horizAngleDeg + 180.0);
+                }
+                if (haveTargetHeight) {
+                    leg.targetHeight = targetHeight;
+                    leg.hasTargetHeight = true;
+                }
+                if (haveSd) { leg.slopeDist = sd * toFeet; leg.hasSlopeDist = (sd > 0.0); }
+                else { leg.horizDist = hd * toFeet; leg.hasHorizDist = (hd > 0.0); }
+            }
+            leg.backsightRawSets = currentSetupBsSets;
 
             legs.push_back(std::move(leg));
+            legOccupied.push_back(op);
             continue;
         }
 
-        if (code == "SS" || code == "BD" || code == "BR" || code == "FD" || code == "FR" || code == "OF")
-            continue;  // ignored by design — see Rw5Import.hpp.
+        if (code == "BD" || code == "BR") {
+            double ar = 0.0, ze = 0.0, sd = 0.0;
+            if (haveOccupied && FindFieldAngle(fields, "AR", &ar)) {
+                const bool hasZenith = FindFieldAngle(fields, "ZE", &ze);
+                (void)FindFieldNum(fields, "SD", &sd);
+                appendFaceToSets(currentSetupBsSets, ar, ze, sd * toFeet, haveTargetHeight, targetHeight, lineNo,
+                                 code == "BR", code == "BD", hasZenith);
+                if (!legs.empty() && legOccupied.back() == currentOccupied)
+                    legs.back().backsightRawSets = currentSetupBsSets;
+            }
+            continue;
+        }
+
+        if (code == "SS" || code == "FD" || code == "FR") {
+            std::string op, fp;
+            double ar = 0.0, al = 0.0, ze = 90.0, va = 0.0, sd = 0.0, hd = 0.0;
+            const bool haveOp = FindFieldStr(fields, "OP", &op);
+            const bool haveFp = FindFieldStr(fields, "FP", &fp);
+            const bool haveAr = FindFieldAngle(fields, "AR", &ar);
+            const bool haveAl = (!haveAr) && FindFieldAngle(fields, "AL", &al);
+            const bool haveZe = FindFieldAngle(fields, "ZE", &ze);
+            const bool haveVa = (!haveZe) && FindFieldAngle(fields, "VA", &va);
+            const bool haveSd = FindFieldNum(fields, "SD", &sd);
+            const bool haveHd = (!haveSd) && FindFieldNum(fields, "HD", &hd);
+            if (haveOccupied && haveOp && op == currentOccupied && haveFp && (haveAr || haveAl) && (haveSd || haveHd)) {
+                if (code == "SS" && haveCurrentBackPoint && fp == currentBackPoint && haveAr && haveZe && haveSd) {
+                    appendFaceToSets(currentSetupBsSets, ar, ze, sd * toFeet, haveTargetHeight, targetHeight, lineNo);
+                    if (!legs.empty() && legOccupied.back() == currentOccupied)
+                        legs.back().backsightRawSets = currentSetupBsSets;
+                } else {
+                    const std::string noteCode = FindTrailingNote(fields);
+                    PendingSideShot* existing = nullptr;
+                    for (auto& ps : pendingSides) {
+                        if (ps.setupNumber == setupNumber && ps.toName == fp) { existing = &ps; break; }
+                    }
+                    if (!existing) {
+                        PendingSideShot ps;
+                        ps.setupNumber = setupNumber;
+                        ps.atName = op;
+                        ps.toName = fp;
+                        ps.shot.description = fp;
+                        ps.shot.code = noteCode;
+                        ps.shot.isZenithAngle = haveZe || !haveVa;
+                        ps.shot.backsightCircleDeg = backCircleDeg;
+                        ps.shot.hasBacksightCircle = true;
+                        if (haveInstrumentHeight) {
+                            ps.shot.instrumentHeight = instrumentHeight;
+                            ps.shot.hasInstrumentHeight = true;
+                        }
+                        pendingSides.push_back(std::move(ps));
+                        existing = &pendingSides.back();
+                    }
+                    TraverseSideShot& ss = existing->shot;
+                    if (ss.code.empty() && !noteCode.empty()) ss.code = noteCode;
+                    if (haveAr && haveZe && haveSd) {
+                        appendFaceToSets(ss.rawSets, ar, ze, sd * toFeet, haveTargetHeight, targetHeight, lineNo,
+                                         code == "FR", code == "FD");
+                        ReduceSideShotFromSets(ss);
+                    } else {
+                        ss.hasHorizAngle = true;
+                        ss.horizAngleDeg = TraverseNormBearing(haveAr ? ar - backCircleDeg : 360.0 - al);
+                        if (haveZe || haveVa) {
+                            ss.hasVertAngle = true;
+                            ss.isZenithAngle = haveZe;
+                            ss.vertAngleDeg = haveZe ? ze : va;
+                            if (haveZe && ze > 180.0) {
+                                ss.vertAngleDeg = 360.0 - ze;
+                                ss.horizAngleDeg = TraverseNormBearing(ss.horizAngleDeg + 180.0);
+                            }
+                        }
+                        if (haveTargetHeight) {
+                            ss.targetHeight = targetHeight;
+                            ss.hasTargetHeight = true;
+                        }
+                        if (haveSd) { ss.slopeDist = sd * toFeet; ss.hasSlopeDist = (sd > 0.0); }
+                        else { ss.horizDist = hd * toFeet; ss.hasHorizDist = (hd > 0.0); }
+                    }
+                }
+            }
+            continue;
+        }
+
+        if (code == "OF") {
+            sourceNotes.push_back(line);
+            continue;
+        }
 
         if (code == "GPS" || code == "BP" || code == "G0" || code == "G1" || code == "G2" ||
             code == "G3" || code == "G4")
@@ -361,21 +555,51 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
 
     // ---------- sequential integer id map (preserves encounter order) --------
     std::unordered_map<std::string, int> ptIdMap;
+    std::vector<std::pair<int, std::string>> idToName;
     int nextId = 1;
     auto GetId = [&](const std::string& name) -> int {
         auto it = ptIdMap.find(name);
         if (it != ptIdMap.end()) return it->second;
         const int id = nextId++;
         ptIdMap[name] = id;
+        idToName.emplace_back(id, name);
         return id;
     };
     GetId(firstOccupied);
-    for (auto& leg : legs) leg.stationId = GetId(leg.description);
+    if (haveFirstBackPoint && !firstBackPoint.empty()) GetId(firstBackPoint);
+    for (auto& leg : legs) {
+        leg.stationId = GetId(leg.description);
+        if (!leg.backsightName.empty()) leg.backsightStationId = GetId(leg.backsightName);
+    }
+    std::vector<TraverseSideShot> sideShots;
+    std::unordered_map<std::string, int> sideNameCount;
+    sideNameCount[firstOccupied] = 1;
+    for (const auto& leg : legs) sideNameCount[leg.description] = 1;
+    for (auto& ps : pendingSides) {
+        int& count = sideNameCount[ps.toName];
+        const std::string disp = (count == 0) ? ps.toName : (ps.toName + "." + std::to_string(count));
+        ++count;
+        ps.shot.atStationId = GetId(ps.atName);
+        ps.shot.stationId = nextId++;
+        idToName.emplace_back(ps.shot.stationId, ps.toName);
+        ps.shot.description = disp;
+        const auto kpIt = knownPts.find(ps.toName);
+        if (kpIt != knownPts.end() && kpIt->second.has) {
+            ps.shot.isCheckShot = true;
+            ps.shot.hasKnownCoords = true;
+            ps.shot.knownEasting = kpIt->second.e;
+            ps.shot.knownNorthing = kpIt->second.n;
+        }
+        sideShots.push_back(std::move(ps.shot));
+    }
 
     td = TraverseData{};
     td.metersPerUnit = metric ? 0.3048 : metersPerFoot;
     td.importedFromMetric = metric;
     td.startStationId = GetId(firstOccupied);
+    td.stationNames = std::move(idToName);
+    for (const std::string& note : sourceNotes)
+        td.sourceComments.push_back({1, note, false});
     {
         const auto it = knownPts.find(firstOccupied);
         if (it != knownPts.end() && it->second.has) {
@@ -404,6 +628,7 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
     }
 
     td.legs = std::move(legs);
+    td.sideShots = std::move(sideShots);
 
     if (!td.legs.empty() && td.legs.back().description == firstOccupied)
         td.isClosedLoop = true;

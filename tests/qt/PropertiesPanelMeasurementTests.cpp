@@ -7,17 +7,22 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCompleter>
 #include <QDialog>
 #include <QDoubleSpinBox>
 #include <QEventLoop>
+#include <QFile>
 #include <QLabel>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStandardPaths>
+#include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTextBlock>
 #include <QTimer>
 
 #include <algorithm>
@@ -32,6 +37,7 @@
 #include "CadCommands.hpp"
 #include "EditorAlignmentCreate.hpp"
 #include "EditorWindow.hpp"
+#include "RibbonCatalog.hpp"
 #include "StyleEditors.hpp"
 #include "TraverseActions.hpp"
 #include <GoSurvey/Survey/CoordinateSystems.hpp>
@@ -451,6 +457,254 @@ void SummaryUsesTheScale(EditorWindow& window) {
   CHECK(misclosure("OFF") == 2500.0);
 }
 
+/// Issue #1937: LSA Editor command/buttons, raw F1/F2 table visibility and editing, and .gstrav round-trip.
+void LsaEditorRawObservationsWorkflow(EditorWindow& window) {
+  int lsaButtons = 0;
+  for (const qtribbon::Button& btn : qtribbon::kButtons) {
+    if (std::string(btn.id) == "##CgdTraverse" || std::string(btn.id) == "##SvyTraverse") {
+      ++lsaButtons;
+      CHECK(std::string(btn.command) == "LSAEDITOR");
+      CHECK(std::string(btn.label).find("LSA") != std::string::npos);
+      CHECK(std::string(btn.tooltip).find("LSAEDITOR") != std::string::npos);
+    }
+  }
+  CHECK(lsaButtons == 2);
+
+  AppCommandState& st = window.State();
+  st.drawing.drawingInsUnits = 2;
+  st.drawing.drawingSettings.footDefinition = decltype(st.drawing.drawingSettings.footDefinition)::UsSurvey;
+  st.traverseData = TraverseData{};
+
+  std::vector<std::string> log;
+  AdjustmentWindow adjustment(st, log, &window);
+  CHECK(adjustment.windowTitle().contains("LSA Editor"));
+
+  QTemporaryDir folder;
+  const QString fbkPath = folder.path() + "/issue1937.fbk";
+  {
+    QFile f(fbkPath);
+    REQUIRE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(
+        "UNITS FOOT DMS\n"
+        "NEZ \"P1\" 1000.0 1000.0 100.0\n"
+        "NEZ \"REF\" 1100.0 1000.0 100.0\n"
+        "PRISM 4.050\n"
+        "STN \"P1\" 5.000\n"
+        "BS \"REF\" 0.00000\n"
+        "F1 VA \"REF\" 0.00000 100.000 90.00000\n"
+        "F1 VA \"P2\" 90.00000 100.000 90.00000\n"
+        "F1 VA \"P2\" 90.00000 100.000 90.00000\n"
+        "STN \"P2\" 5.000\n"
+        "BS \"P1\" 270.00000\n"
+        "PRISM 4.980\n"
+        "F1 VA \"P3\" 0.00000 100.000 90.00000\n"
+        "PRISM 5.400\n"
+        "!Disabled by user F2 VA \"P3\" 180.01000 100.500 270.00000\n"
+        "F2 VA \"P3\" 180.00000 100.000 270.00000\n"
+        "STN \"P3\" 5.000\n"
+        "BS \"P2\" 180.00000\n"
+        "PRISM 4.980\n"
+        "F1 VA \"P2\" 180.00000 100.000 90.00000\n"
+        "F1 VA \"P2\" 180.00120 100.000 90.00000\n"
+        "F1 VA \"P1.1\" 315.00000 141.4214 90.00000\n"
+        "F2 VA \"P1.1\" 135.00000 141.4214 270.00000\n");
+  }
+  QStringList failures;
+  REQUIRE(adjustment.ImportFiles({fbkPath}, failures) == 1);
+  CHECK(failures.isEmpty());
+
+  auto* workspaceTabs = adjustment.findChild<QTabWidget*>("adjustmentWorkspace");
+  auto* rawObsPage = adjustment.findChild<QWidget*>("adjustmentRawObservationsPage");
+  auto* stationsTable = adjustment.findChild<QTableWidget*>("adjustmentStationsTable");
+  auto* planDock = adjustment.findChild<QWidget*>("adjustmentPlanDock");
+  auto* dashboard = adjustment.findChild<QWidget*>("adjustmentDashboard");
+  auto* commands = adjustment.findChild<QPlainTextEdit*>("adjustmentCommands");
+  auto* rawTable = adjustment.findChild<QTableWidget*>("adjustmentRawObservations");
+  auto* legSummary = adjustment.findChild<QTableWidget*>("adjustmentLegReductions");
+  auto* angleFormat = adjustment.findChild<QComboBox*>("adjustmentAngleFormat");
+  auto* rawSourceView = adjustment.findChild<QPlainTextEdit*>("adjustmentRawSourceView");
+  auto* addBtn = adjustment.findChild<QPushButton*>("adjustmentAddRawObs");
+  auto* removeAction = adjustment.findChild<QAction*>("adjustmentRemoveRawObs");
+  REQUIRE((workspaceTabs && rawObsPage && stationsTable && planDock && dashboard &&
+           commands && rawTable && legSummary && angleFormat && rawSourceView && addBtn && removeAction));
+
+  // Importing a raw file lands directly on the Observations tab with the live Plan dock visible.
+  CHECK(workspaceTabs->currentWidget() == rawObsPage);
+  CHECK(stationsTable->rowCount() >= 3);
+  CHECK(dashboard->accessibleDescription().contains("Horizontal spread: 12.0″ at P3 backsight"));
+  CHECK(rawTable->horizontalHeaderItem(1)->text() == "Use Z");
+
+  // The table also has a heading row for each setup; these read the shots alone.
+  const auto shotRow = [](const QTableWidget* table, int shot) {
+    for (int row = 0; row < table->rowCount(); ++row)
+      if (table->item(row, 0)->data(Qt::UserRole).toInt() >= 0 && shot-- == 0) return row;
+    return -1;
+  };
+  const auto shot = [&](const QTableWidget* table, int index, int column) { return table->item(shotRow(table, index), column); };
+  const auto shotCount = [&](const QTableWidget* table) {
+    int count = 0;
+    while (shotRow(table, count) >= 0) ++count;
+    return count;
+  };
+
+  // Three shots on leg one's setup, three on leg two's, and four on leg three's.
+  REQUIRE(shotCount(rawTable) == 10);
+  REQUIRE(legSummary->rowCount() == 3);
+  CHECK(legSummary->item(1, 1)->text().contains("1 off"));
+  CHECK(rawSourceView->toPlainText().contains("!Disabled by user"));
+  CHECK(commands->toPlainText().contains("NAME"));
+  CHECK(commands->toPlainText().contains("BSF1"));
+  CHECK(commands->toPlainText().contains("F1"));
+  CHECK(commands->toPlainText().contains("F2"));
+  CHECK(commands->toPlainText().contains("HT"));
+  CHECK(commands->toPlainText().contains("OFF"));
+
+  auto* commandsPage = adjustment.findChild<QWidget*>("adjustmentCommandsPage");
+  auto* sections = adjustment.findChild<QComboBox*>("adjustmentCommandSections");
+  auto* reading = adjustment.findChild<QLabel*>("adjustmentCommandLineValues");
+  auto* jumpToError = adjustment.findChild<QPushButton*>("adjustmentCommandJumpToError");
+  auto* fix = adjustment.findChild<QPushButton*>("adjustmentCommandFix");
+  auto* expected = adjustment.findChild<QLabel*>("adjustmentCommandExpected");
+  auto* completer = commands->findChild<QCompleter*>("adjustmentCommandCompleter");
+  REQUIRE((commandsPage && sections && reading && jumpToError && fix && expected && completer));
+  const QString originalText = commands->toPlainText();
+  const int legSection = sections->findText("Leg P2 → P3", Qt::MatchStartsWith);
+  REQUIRE(legSection >= 0);
+  workspaceTabs->setCurrentWidget(commandsPage);
+  sections->activated(legSection);
+  CHECK(commands->textCursor().block().text().startsWith("STN"));
+  CHECK(reading->text().contains("Sighted point P3"));
+  REQUIRE(commands->find("BSF1", QTextDocument::FindBackward));
+  CHECK(reading->text().contains("Horizontal circle"));
+  CHECK(reading->text().contains("Sight P1 → REF"));
+  CHECK(reading->text().contains("Rod height 4.0500 ft"));
+  CHECK(commands->toPlainText() == originalText);
+
+  commands->setPlainText(originalText + "\n\t#scal\n");
+  QTextCursor caret = commands->textCursor();
+  caret.movePosition(QTextCursor::End);
+  caret.movePosition(QTextCursor::PreviousBlock);
+  caret.movePosition(QTextCursor::EndOfBlock);
+  commands->setTextCursor(caret);
+  QKeyEvent suggestions(QEvent::KeyPress, Qt::Key_Space, Qt::ControlModifier, " ");
+  QApplication::sendEvent(commands, &suggestions);
+  REQUIRE(completer->completionCount() == 1);
+  CHECK(completer->currentCompletion() == "SCALE");
+  completer->activated(completer->currentIndex());
+  CHECK(commands->textCursor().block().text() == "\t#SCALE ");
+  CHECK(expected->text().contains("ON, OFF"));
+  QApplication::sendEvent(commands, &suggestions);
+  REQUIRE(completer->completionCount() == 2);
+  CHECK(completer->currentCompletion() == "ON");
+  completer->activated(completer->currentIndex());
+  CHECK(commands->textCursor().block().text() == "\t#SCALE ON ");
+  CHECK(expected->text().contains("COMBINED, GRID"));
+
+  commands->setPlainText(originalText + "\n  #SCLAE OFF COMBINED\n");
+  adjustment.ValidateNow();
+  CHECK(fix->text() == "Use SCALE");
+  REQUIRE(fix->isVisibleTo(commandsPage));
+  fix->click();
+  CHECK(commands->textCursor().block().text() == "  #SCALE OFF COMBINED");
+  adjustment.ValidateNow();
+  CHECK(jumpToError->isHidden());
+
+  commands->setPlainText(originalText + "\nBADCOMMAND\n");
+  adjustment.ValidateNow();
+  CHECK(jumpToError->isVisibleTo(commandsPage));
+  jumpToError->click();
+  CHECK(commands->textCursor().block().text() == "BADCOMMAND");
+  commands->setPlainText(originalText);
+  adjustment.ValidateNow();
+  CHECK(jumpToError->isHidden());
+  workspaceTabs->setCurrentWidget(rawObsPage);
+
+  // Row 0 is the Backsight shot on Leg 1; Row 1 is Leg 1 Set 1 F1 with HT 4.0500 and blank PC.
+  CHECK(shot(rawTable, 0, 2)->text() == "BS");
+  CHECK(shot(rawTable, 1, 2)->text() == "Leg");
+  CHECK(shot(rawTable, 1, 3)->text().contains("P1"));
+  CHECK(shot(rawTable, 1, 3)->text().contains("P2"));
+  CHECK(shot(rawTable, 1, 5)->text() == "F1");
+  CHECK(shot(rawTable, 1, 10)->text() == "4.0500");
+  CHECK(shot(rawTable, 1, 11)->text().isEmpty());
+  CHECK_FALSE(shot(rawTable, 1, 13)->text().isEmpty());  // source line number
+
+  // Leg 2 shows both rod heights (4.9800 on F1, 5.4000 on disabled F2 and active F2).
+  CHECK(shot(rawTable, 3, 10)->text() == "4.9800");
+  CHECK(shot(rawTable, 4, 0)->checkState() == Qt::Unchecked);
+  CHECK(shot(rawTable, 4, 10)->text() == "5.4000");
+  CHECK(shot(rawTable, 5, 0)->checkState() == Qt::Checked);
+
+  // Switch angle format to Decimal degrees and verify display updates.
+  angleFormat->setCurrentIndex(1);
+  CHECK(shot(rawTable, 1, 6)->text() == "90.000000");
+
+  // Re-enable the disabled F2 shot via checkbox and verify OFF disappears and leg summary updates.
+  shot(rawTable, 4, 0)->setCheckState(Qt::Checked);
+  CHECK_FALSE(legSummary->item(1, 1)->text().contains("off"));
+  // Toggle it back off so disabled state round-trips through .gstrav.
+  shot(rawTable, 4, 0)->setCheckState(Qt::Unchecked);
+  CHECK(legSummary->item(1, 1)->text().contains("1 off"));
+
+  // Ignore Z on row 1 via the Z checkbox and verify NOZ appears in GSTC.
+  CHECK(shot(rawTable, 1, 1)->checkState() == Qt::Checked);
+  shot(rawTable, 1, 1)->setCheckState(Qt::Unchecked);
+  CHECK(commands->toPlainText().contains("NOZ"));
+
+  // Edit target height and prism constant on row 1 in the Observations table and verify commands & save update.
+  shot(rawTable, 1, 10)->setText("5.25");
+  shot(rawTable, 1, 11)->setText("-0.10");
+  CHECK(commands->toPlainText().contains("HT"));
+  CHECK(commands->toPlainText().contains("5.2500"));
+  CHECK(commands->toPlainText().contains("PC"));
+  CHECK(commands->toPlainText().contains("-0.1000"));
+
+  // Save .gstrav and reload into a fresh LSA Editor to confirm every raw detail & verbatim source survives.
+  const QString savedPath = folder.path() + "/edited_raw.gstrav";
+  QString error;
+  REQUIRE(adjustment.SaveFile(savedPath, error));
+
+  AdjustmentWindow reopened(st, log, &window);
+  REQUIRE(reopened.LoadFile(savedPath, error));
+  auto* reopenedTable = reopened.findChild<QTableWidget*>("adjustmentRawObservations");
+  auto* reopenedSrc = reopened.findChild<QPlainTextEdit*>("adjustmentRawSourceView");
+  REQUIRE((reopenedTable && reopenedSrc));
+  REQUIRE(shotCount(reopenedTable) == 10);
+  CHECK(shot(reopenedTable, 1, 1)->checkState() == Qt::Unchecked);
+  CHECK(shot(reopenedTable, 1, 10)->text() == "5.2500");
+  CHECK(shot(reopenedTable, 1, 11)->text() == "-0.1000");
+  CHECK(shot(reopenedTable, 2, 10)->text() == "4.0500");
+  CHECK(shot(reopenedTable, 2, 11)->text().isEmpty());
+  CHECK(shot(reopenedTable, 4, 0)->checkState() == Qt::Unchecked);
+  CHECK(reopenedSrc->toPlainText().contains("!Disabled by user"));
+
+  // Add F2 observation to the unmatched F1 set (row 1), then remove it again.
+  rawTable->selectRow(shotRow(rawTable, 1));
+  addBtn->click();
+  CHECK(shotCount(rawTable) == 11);
+  rawTable->clearSelection();
+  rawTable->selectRow(shotRow(rawTable, 2));
+  removeAction->trigger();
+  CHECK(shotCount(rawTable) == 10);
+
+  // Undo steps back through both edits to the text as it was, and Redo repeats them.
+  auto* undo = adjustment.findChild<QAction*>("adjustmentUndoAction");
+  auto* redo = adjustment.findChild<QAction*>("adjustmentRedoAction");
+  REQUIRE((undo && redo));
+  const QString afterRemove = commands->toPlainText();
+  undo->trigger();
+  CHECK(shotCount(rawTable) == 11);
+  const QString afterAdd = commands->toPlainText();
+  undo->trigger();
+  CHECK(shotCount(rawTable) == 10);
+  CHECK(rawSourceView->toPlainText().contains("!Disabled by user"));
+  redo->trigger();
+  CHECK(commands->toPlainText() == afterAdd);
+  redo->trigger();
+  CHECK(commands->toPlainText() == afterRemove);
+  CHECK_FALSE(redo->isEnabled());
+}
+
 }  // namespace
 
 TEST_CASE("The Properties panel matches hand math", "[qt][handmath][issue1906]") {
@@ -517,4 +771,5 @@ TEST_CASE("The Properties panel matches hand math", "[qt][handmath][issue1906]")
   OkChangesNothing(window);
   TraverseFromAnotherUnit(window);
   SummaryUsesTheScale(window);
+  LsaEditorRawObservationsWorkflow(window);
 }

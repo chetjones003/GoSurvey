@@ -93,6 +93,9 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorGradingPalette.cpp
   src/qt/AdjustmentWindow.cpp
   src/qt/AdjustmentEditor.cpp
+  src/qt/AdjustmentPlan.cpp
+  src/qt/AdjustmentReview.cpp
+  src/qt/LsaWidgets.cpp
   src/qt/PdfWindow.cpp
   src/qt/PdfWindowExtract.cpp
   src/qt/PdfWindowCompare.cpp

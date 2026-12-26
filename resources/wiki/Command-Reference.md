@@ -190,7 +190,7 @@ for a compact list inside the program.
 | `INVERSE` | `INV` | Inverse between two points | [[Commands/inverse]] |
 | `LIST` | `LI` | List type, layer, space and geometry of selected objects | [[Commands/list]] |
 | `SURFELEV` | `SE` | Surface elevation at a point; grade between two | [[Commands/surfelev]] |
-| `TRAVERSE` | `TRAV`, `TRAVERSEEDITOR` | Open the Traverse Editor | [[Commands/traverse]] |
+| `LSAEDITOR` | `LSA`, `TRAVERSE`, `TRAV`, `TRAVERSEEDITOR` | Open the LSA Editor | [[Commands/traverse]] |
 | `VIEWPOINTS` | `VWPTS` | View / edit survey points | [[Commands/viewpoints]] |
 
 ### Alignments
@@ -718,7 +718,7 @@ for a compact list inside the program.
 | `TEXT` | — | [[Commands/text]] |
 | `TOOLSPACE` | `TS` | [[Commands/toolspace]] |
 | `TORUS` | `TOR` | [[Commands/torus]] |
-| `TRAVERSE` | `TRAV`, `TRAVERSEEDITOR` | [[Commands/traverse]] |
+| `LSAEDITOR` | `LSA`, `TRAVERSE`, `TRAV`, `TRAVERSEEDITOR` | [[Commands/traverse]] |
 | `TRIM` | `TR` | [[Commands/trim]] |
 | `TRIMSTATE` | — | [[Commands/trimstate]] |
 | `TURNOVER` | — | [[Commands/turnover]] |
@@ -784,7 +784,7 @@ Some things are only reachable from the interface:
 | Options | **View → Settings…** |
 | Plot and Batch Plot | **Layout ribbon** in paper space |
 | Page Setup Manager, Viewports, Move or Copy layout | Right-click a layout tab |
-| Traverse Editor | Ribbon **Survey → Traverse** |
+| LSA Editor | Ribbon **Survey → LSA Editor** (`LSAEDITOR`) |
 | Point Groups, Surfaces | Ribbon **Survey → Groups / Surfaces** |
 | Selection panel | Status bar **SEL** |
 | Select similar, Clear selection | Right-click in the viewport with a selection |
