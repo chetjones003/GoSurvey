@@ -3,8 +3,16 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <exception>
 #include <fstream>
 #include <sstream>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace f2f = GoSurvey::Survey::f2f;
 using json = nlohmann::json;
@@ -29,22 +37,53 @@ json EntryToJson(const f2f::FieldCodeEntry& e) {
   return o;
 }
 
+bool ReadStringField(const json& o, const char* key, std::string* dst, const char* defVal = "") {
+  const auto it = o.find(key);
+  if (it == o.end() || it->is_null()) {
+    *dst = defVal;
+    return true;
+  }
+  if (!it->is_string()) return false;
+  *dst = it->get<std::string>();
+  return true;
+}
+
+bool ReadBoolField(const json& o, const char* key, bool* dst, bool defVal) {
+  const auto it = o.find(key);
+  if (it == o.end() || it->is_null()) {
+    *dst = defVal;
+    return true;
+  }
+  if (!it->is_boolean()) return false;
+  *dst = it->get<bool>();
+  return true;
+}
+
+bool ReadDoubleField(const json& o, const char* key, double* dst, double defVal) {
+  const auto it = o.find(key);
+  if (it == o.end() || it->is_null()) {
+    *dst = defVal;
+    return true;
+  }
+  if (!it->is_number()) return false;
+  *dst = it->get<double>();
+  return true;
+}
+
 bool EntryFromJson(const json& o, f2f::FieldCodeEntry* out) {
   if (!o.is_object() || !out) return false;
   f2f::FieldCodeEntry e;
-  e.code = o.value("code", std::string());
-  if (e.code.empty()) return false;
-  e.fullDescription = o.value("fullDescription", std::string());
-  e.layer = o.value("layer", std::string());
-  e.color = o.value("color", std::string("ByLayer"));
-  e.linetype = o.value("linetype", std::string("ByLayer"));
-  const std::string kindStr = o.value("kind", std::string("point"));
+  if (!ReadStringField(o, "code", &e.code) || e.code.empty()) return false;
+  std::string kindStr;
+  if (!ReadStringField(o, "fullDescription", &e.fullDescription) || !ReadStringField(o, "layer", &e.layer) ||
+      !ReadStringField(o, "color", &e.color, "ByLayer") || !ReadStringField(o, "linetype", &e.linetype, "ByLayer") ||
+      !ReadStringField(o, "kind", &kindStr, "point") || !ReadBoolField(o, "breakline", &e.breakline, false) ||
+      !ReadBoolField(o, "connect3d", &e.connect3d, true) ||
+      !ReadStringField(o, "pointStyleName", &e.pointStyleName) || !ReadStringField(o, "blockName", &e.blockName) ||
+      !ReadDoubleField(o, "blockScale", &e.blockScale, 1.0)) {
+    return false;
+  }
   e.kind = (kindStr == "line" || kindStr == "Line") ? f2f::FeatureKind::Line : f2f::FeatureKind::Point;
-  e.breakline = o.value("breakline", false);
-  e.connect3d = o.value("connect3d", true);
-  e.pointStyleName = o.value("pointStyleName", std::string());
-  e.blockName = o.value("blockName", std::string());
-  e.blockScale = o.value("blockScale", 1.0);
   if (!std::isfinite(e.blockScale) || e.blockScale <= 0.0) e.blockScale = 1.0;
   *out = std::move(e);
   return true;
@@ -64,11 +103,14 @@ json LibraryToJsonObject(const f2f::FieldCodeLibrary& lib) {
 bool LibraryFromJsonObject(const json& o, f2f::FieldCodeLibrary* out) {
   if (!o.is_object() || !out) return false;
   f2f::FieldCodeLibrary lib;
-  lib.name = o.value("name", std::string("Custom"));
-  if (o.contains("entries") && o["entries"].is_array()) {
-    for (const auto& item : o["entries"]) {
+  if (!ReadStringField(o, "name", &lib.name, "Custom")) return false;
+  const auto entriesIt = o.find("entries");
+  if (entriesIt != o.end() && !entriesIt->is_null()) {
+    if (!entriesIt->is_array()) return false;
+    for (const auto& item : *entriesIt) {
       f2f::FieldCodeEntry e;
-      if (EntryFromJson(item, &e)) lib.entries.push_back(std::move(e));
+      if (!EntryFromJson(item, &e)) return false;
+      lib.entries.push_back(std::move(e));
     }
   }
   *out = std::move(lib);
@@ -82,16 +124,21 @@ std::string LibraryToJsonString(const f2f::FieldCodeLibrary& lib) {
 }
 
 bool LibraryFromJsonString(const std::string& jsonText, f2f::FieldCodeLibrary* out, std::string* err) {
-  const json parsed = json::parse(jsonText, nullptr, false);
-  if (parsed.is_discarded() || !parsed.is_object()) {
+  try {
+    const json parsed = json::parse(jsonText, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object()) {
+      if (err) *err = "Invalid Field-to-Finish library JSON.";
+      return false;
+    }
+    if (!LibraryFromJsonObject(parsed, out)) {
+      if (err) *err = "Field-to-Finish library JSON has unexpected shape or field types.";
+      return false;
+    }
+    return true;
+  } catch (const std::exception&) {
     if (err) *err = "Invalid Field-to-Finish library JSON.";
     return false;
   }
-  if (!LibraryFromJsonObject(parsed, out)) {
-    if (err) *err = "Field-to-Finish library JSON has unexpected shape.";
-    return false;
-  }
-  return true;
 }
 
 bool LoadLibraryFile(const std::filesystem::path& file, f2f::FieldCodeLibrary* out, std::string* err) {
@@ -136,30 +183,40 @@ bool SaveLibraryFile(const std::filesystem::path& file, const f2f::FieldCodeLibr
       return false;
     }
   }
+#if defined(_WIN32)
+  const bool replaced =
+      MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+  if (!replaced) {
+    std::error_code rmEc;
+    std::filesystem::remove(tmp, rmEc);
+    if (err) *err = "Could not replace code library file.";
+    return false;
+  }
+#else
   std::filesystem::rename(tmp, file, ec);
   if (ec) {
     std::error_code rmEc;
-    std::filesystem::remove(file, rmEc);
-    ec.clear();
-    std::filesystem::rename(tmp, file, ec);
-    if (ec) {
-      std::filesystem::remove(tmp, rmEc);
-      if (err) *err = "Could not replace code library file.";
-      return false;
-    }
+    std::filesystem::remove(tmp, rmEc);
+    if (err) *err = "Could not replace code library file.";
+    return false;
   }
+#endif
   return true;
 }
 
 std::optional<f2f::FieldCodeLibrary> ReadProjectLibrary(const std::string& projectSettingsJson) {
   if (projectSettingsJson.empty()) return std::nullopt;
-  const json root = json::parse(projectSettingsJson, nullptr, false);
-  if (!root.is_object()) return std::nullopt;
-  const auto it = root.find("fieldToFinishLibrary");
-  if (it == root.end() || !it->is_object()) return std::nullopt;
-  f2f::FieldCodeLibrary lib;
-  if (!LibraryFromJsonObject(*it, &lib)) return std::nullopt;
-  return lib;
+  try {
+    const json root = json::parse(projectSettingsJson, nullptr, false);
+    if (!root.is_object()) return std::nullopt;
+    const auto it = root.find("fieldToFinishLibrary");
+    if (it == root.end() || !it->is_object()) return std::nullopt;
+    f2f::FieldCodeLibrary lib;
+    if (!LibraryFromJsonObject(*it, &lib)) return std::nullopt;
+    return lib;
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
 }
 
 std::string WriteProjectLibrary(const std::string& existingProjectSettingsJson,

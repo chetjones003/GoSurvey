@@ -1,6 +1,7 @@
 #pragma once
 // Public IO seam for survey CSV point file import/export and linked point-file reading.
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,7 +17,8 @@ enum class SurveyCsvLayout {
 
 SurveyCsvLayout SurveyCsvLayoutFromUiIndex(int idx);
 void SurveyCsvRefreshImportPreview(AppCommandState& st);
-bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log);
+bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log,
+                         std::optional<bool> autoF2fOverride = std::nullopt);
 
 struct SurveyFilePoint {
   double easting = 0.0;

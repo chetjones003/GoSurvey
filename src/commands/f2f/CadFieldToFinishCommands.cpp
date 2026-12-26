@@ -167,7 +167,10 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
 
   // Apply code-driven layer, point style, and description expansion to matching survey points.
   auto& autoExpanded = st.drawing.fieldToFinish.autoExpandedDescriptions;
+  std::unordered_set<int> assignedIds;
+  assignedIds.reserve(built.pointAssignments.size());
   for (const f2f::PointCodeAssignment& pa : built.pointAssignments) {
+    assignedIds.insert(pa.pointId);
     if (pa.pointIndex >= st.drawing.surveyPoints.size()) continue;
     SurveyPoint& pt = st.drawing.surveyPoints[pa.pointIndex];
     EnsureF2fLayer(st, pa.layer, pa.color, pa.linetype);
@@ -208,19 +211,20 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     ++summary.pointsStyled;
   }
 
-  // If a point changed to an unmatched code and still holds a previous auto-expanded description,
-  // reset description to its rawDescription so stale expansions do not linger, while remembering
-  // that F2F owns the description if the user fixes the typo back to a known code.
-  if (!built.unmatchedPointIds.empty() && !autoExpanded.empty()) {
-    std::unordered_set<int> unmatchedSet(built.unmatchedPointIds.begin(), built.unmatchedPointIds.end());
+  // If a point changed to an unmatched or empty raw code and still holds a previous auto-expanded
+  // description, reset description to its rawDescription so stale expansions do not linger, while
+  // remembering that F2F owns the description if the user fixes it back to a known code.
+  if (!autoExpanded.empty()) {
     for (std::size_t idx = 0; idx < st.drawing.surveyPoints.size(); ++idx) {
       SurveyPoint& pt = st.drawing.surveyPoints[idx];
-      if (unmatchedSet.find(pt.id) == unmatchedSet.end()) continue;
+      if (assignedIds.find(pt.id) != assignedIds.end()) continue;
       const auto prevIt = autoExpanded.find(pt.id);
       if (prevIt != autoExpanded.end() && pt.description == prevIt->second) {
-        pt.description = pt.rawDescription;
+        if (pt.description != pt.rawDescription) {
+          pt.description = pt.rawDescription;
+          EnsureSurveyPointLabelMtext(st, idx, nullptr);
+        }
         prevIt->second = pt.description;
-        EnsureSurveyPointLabelMtext(st, idx, nullptr);
       }
     }
   }
@@ -298,6 +302,16 @@ std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector
     }
   }
   return detached;
+}
+
+void MigrateFieldToFinishPointId(AppCommandState& st, int oldPointId, int newPointId) {
+  if (oldPointId == newPointId) return;
+  auto& map = st.drawing.fieldToFinish.autoExpandedDescriptions;
+  auto node = map.extract(oldPointId);
+  if (node.empty()) return;
+  map.erase(newPointId);
+  node.key() = newPointId;
+  map.insert(std::move(node));
 }
 
 FieldToFinishRebuildSummary RelinkAndRebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log) {

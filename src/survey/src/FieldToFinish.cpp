@@ -50,9 +50,21 @@ struct ControlFlags {
   }
 };
 
+constexpr bool IsAsciiSpace(char c) noexcept {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+}
+
+constexpr bool IsAsciiDigit(char c) noexcept {
+  return c >= '0' && c <= '9';
+}
+
+constexpr char FoldAsciiUpper(char c) noexcept {
+  return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
+}
+
 std::string_view TrimAscii(std::string_view s) {
-  while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
-  while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+  while (!s.empty() && IsAsciiSpace(s.front())) s.remove_prefix(1);
+  while (!s.empty() && IsAsciiSpace(s.back())) s.remove_suffix(1);
   return s;
 }
 
@@ -78,7 +90,7 @@ std::pair<std::string, std::string> SplitCodeAndStringNumber(std::string_view up
 
   // Find trailing digits.
   std::size_t digitStart = upperToken.size();
-  while (digitStart > 0 && std::isdigit(static_cast<unsigned char>(upperToken[digitStart - 1]))) {
+  while (digitStart > 0 && IsAsciiDigit(upperToken[digitStart - 1])) {
     --digitStart;
   }
   if (digitStart == upperToken.size() || digitStart == 0) {
@@ -117,10 +129,10 @@ void ParseClause(std::string_view clause, const FieldCodeLibrary& library,
   std::vector<std::string_view> rawTokens;
   std::size_t pos = 0;
   while (pos < clause.size()) {
-    while (pos < clause.size() && std::isspace(static_cast<unsigned char>(clause[pos]))) ++pos;
+    while (pos < clause.size() && IsAsciiSpace(clause[pos])) ++pos;
     if (pos >= clause.size()) break;
     const std::size_t start = pos;
-    while (pos < clause.size() && !std::isspace(static_cast<unsigned char>(clause[pos]))) ++pos;
+    while (pos < clause.size() && !IsAsciiSpace(clause[pos])) ++pos;
     rawTokens.push_back(clause.substr(start, pos - start));
   }
   if (rawTokens.empty()) return;
@@ -371,8 +383,7 @@ GeneratedString FinalizeWorkingString(const WorkingString& ws) {
 bool CodeEqualsIgnoreCase(std::string_view a, std::string_view b) {
   if (a.size() != b.size()) return false;
   for (std::size_t i = 0; i < a.size(); ++i) {
-    if (std::toupper(static_cast<unsigned char>(a[i])) != std::toupper(static_cast<unsigned char>(b[i])))
-      return false;
+    if (FoldAsciiUpper(a[i]) != FoldAsciiUpper(b[i])) return false;
   }
   return true;
 }
@@ -380,7 +391,7 @@ bool CodeEqualsIgnoreCase(std::string_view a, std::string_view b) {
 std::string UpperAscii(std::string_view s) {
   std::string out;
   out.reserve(s.size());
-  for (char ch : s) out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
+  for (char ch : s) out.push_back(FoldAsciiUpper(ch));
   return out;
 }
 
@@ -493,12 +504,12 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
   std::vector<WorkingString> working;
   // Base key ("CODE:STRNUM") -> index in working of currently open string.
   std::unordered_map<std::string, std::size_t> activeByBaseKey;
-  // Base key ("CODE:STRNUM") -> how many string instances have been created (1-based suffix "#1", "#2", ...).
-  std::unordered_map<std::string, int> instanceCountByBaseKey;
+  // Anchor key ("CODE:STRNUM@<startPointId>") -> count of strings started at that exact shot.
+  std::unordered_map<std::string, int> instanceCountByAnchor;
 
   for (const std::size_t ptIdx : order) {
     const SurveyPoint& pt = points[ptIdx];
-    const std::string& effectiveRaw = !pt.rawDescription.empty() ? pt.rawDescription : pt.description;
+    const std::string& effectiveRaw = pt.rawDescription;
     if (TrimAscii(effectiveRaw).empty()) continue;
 
     const std::vector<ParsedCodeAction> actions = ParseFieldRawDescription(effectiveRaw, library);
@@ -555,9 +566,10 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
       const std::string baseKey = canonCode + ":" + act.stringNumber;
       auto activeIt = activeByBaseKey.find(baseKey);
       if (act.begin || activeIt == activeByBaseKey.end()) {
-        const int seq = ++instanceCountByBaseKey[baseKey];
+        const std::string anchorBase = baseKey + "@" + std::to_string(pt.id);
+        const int dup = ++instanceCountByAnchor[anchorBase];
         WorkingString ws;
-        ws.stringKey = baseKey + "#" + std::to_string(seq);
+        ws.stringKey = (dup == 1) ? anchorBase : (anchorBase + "#" + std::to_string(dup));
         ws.code = canonCode;
         ws.stringNumber = act.stringNumber;
         ws.layer = resolvedLayer;

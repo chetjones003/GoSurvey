@@ -7,10 +7,13 @@
 
 #include <GoSurvey/Document/EntityKindOps.hpp>
 #include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
+#include <GoSurvey/IO/SurveyCsv.hpp>
 #include <GoSurvey/Survey/FieldToFinish.hpp>
 
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
+#include <fstream>
 
 namespace f2f = GoSurvey::Survey::f2f;
 namespace doc = GoSurvey::Document;
@@ -61,7 +64,7 @@ TEST_CASE("F2F workflow: live rebuild, stable IDs, single-step undo, lock/detach
   CHECK(s1.pointsStyled == 4);
   REQUIRE(PolylineCount(st) == 1);
   REQUIRE(st.drawing.userPolylineAttrs.size() == 1);
-  CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey == "EP:1#1");
+  CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey == "EP:1@1");
   CHECK(st.drawing.userPolylineAttrs[0].layer == "V-ROAD-EDGE");
   CHECK(st.drawing.surveyPoints[0].layer == "V-ROAD-EDGE");
   CHECK(st.drawing.surveyPoints[0].description == "Edge of Pavement");
@@ -111,7 +114,7 @@ TEST_CASE("F2F workflow: live rebuild, stable IDs, single-step undo, lock/detach
   st.selection = {polySel, SelectedEntity{SelectedEntity::Type::Polyline, 1}};
   ExecuteDeleteSelection(st, log);
   REQUIRE(PolylineCount(st) == 1);
-  CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey == "EP:1#1");
+  CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey == "EP:1@1");
 
   // F2FDETACH unlocks the polyline and prevents rebuild from recreating or overwriting it.
   st.selection = {polySel};
@@ -119,9 +122,9 @@ TEST_CASE("F2F workflow: live rebuild, stable IDs, single-step undo, lock/detach
   CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey.empty());
   CHECK_FALSE(CadEntityFieldToFinishLocked(st, polySel));
   REQUIRE(st.drawing.fieldToFinish.detachedKeys.size() == 1);
-  CHECK(st.drawing.fieldToFinish.detachedKeys[0] == "EP:1#1");
+  CHECK(st.drawing.fieldToFinish.detachedKeys[0] == "EP:1@1");
 
-  // Rebuilding keeps the detached copy untouched and does not recreate "EP:1#1".
+  // Rebuilding keeps the detached copy untouched and does not recreate "EP:1@1".
   RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
   CHECK(PolylineCount(st) == 1);
   CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey.empty());
@@ -130,7 +133,7 @@ TEST_CASE("F2F workflow: live rebuild, stable IDs, single-step undo, lock/detach
   RelinkAndRebuildFieldToFinish(st, &log);
   CHECK(st.drawing.fieldToFinish.detachedKeys.empty());
   REQUIRE(PolylineCount(st) == 2);
-  CHECK(st.drawing.userPolylineAttrs[1].fieldToFinishKey == "EP:1#1");
+  CHECK(st.drawing.userPolylineAttrs[1].fieldToFinishKey == "EP:1@1");
 
   // Changing to an unmatched code resets a previously auto-expanded description back to rawDescription.
   st.drawing.surveyPoints[3].rawDescription = "UNKNOWN_CODE";
@@ -141,6 +144,27 @@ TEST_CASE("F2F workflow: live rebuild, stable IDs, single-step undo, lock/detach
   RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
   CHECK(st.drawing.surveyPoints[3].description == "Manhole");
 
+  // Clearing rawDescription removes its auto-expanded description too.
+  st.drawing.surveyPoints[3].rawDescription.clear();
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(st.drawing.surveyPoints[3].description.empty());
+  st.drawing.surveyPoints[3].rawDescription = "MH";
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(st.drawing.surveyPoints[3].description == "Manhole");
+
+  // Renumbering migrates autoExpandedDescriptions so later code edits still update the description.
+  st.drawing.surveyPoints[3].id = 40;
+  MigrateFieldToFinishPointId(st, 4, 40);
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  st.drawing.surveyPoints[3].rawDescription = "HYD";
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(st.drawing.surveyPoints[3].description == "Fire Hydrant");
+  // Restore point 40 back to 4 / MH for round-trip check.
+  st.drawing.surveyPoints[3].id = 4;
+  MigrateFieldToFinishPointId(st, 40, 4);
+  st.drawing.surveyPoints[3].rawDescription = "MH";
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+
   // JSON drawing save/load round-trip preserves fieldToFinish state and fieldToFinishKey.
   const std::string savedJson = SerializeGoSurveyJson(st);
   AppCommandState loaded;
@@ -149,7 +173,54 @@ TEST_CASE("F2F workflow: live rebuild, stable IDs, single-step undo, lock/detach
   CHECK(loaded.drawing.fieldToFinish.autoRebuild == st.drawing.fieldToFinish.autoRebuild);
   CHECK(loaded.drawing.fieldToFinish.library == st.drawing.fieldToFinish.library);
   REQUIRE(PolylineCount(loaded) == 2);
-  CHECK(loaded.drawing.userPolylineAttrs[1].fieldToFinishKey == "EP:1#1");
+  CHECK(loaded.drawing.userPolylineAttrs[1].fieldToFinishKey == "EP:1@1");
+}
+
+TEST_CASE("F2F workflow: stable entity IDs across earlier string removal and atomic CSV autoRebuild undo",
+          "[f2f][workflow]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(10, 0.0, 0.0, 100.0, "EP1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(11, 10.0, 0.0, 100.0, "EP1 END"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(20, 0.0, 20.0, 100.0, "EP1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(21, 10.0, 20.0, 100.0, "EP1 END"));
+  RebuildFieldToFinish(st, &log);
+  REQUIRE(PolylineCount(st) == 2);
+  const std::uint64_t secondId = st.drawing.userPolylineAttrs[1].id;
+  REQUIRE(secondId != 0);
+  CHECK(st.drawing.userPolylineAttrs[1].fieldToFinishKey == "EP:1@20");
+
+  // Removing the first EP1 string must preserve the second string's own entity ID (never steal string 1's ID).
+  st.drawing.surveyPoints[0].rawDescription.clear();
+  st.drawing.surveyPoints[1].rawDescription.clear();
+  RebuildFieldToFinish(st, &log);
+  REQUIRE(PolylineCount(st) == 1);
+  CHECK(st.drawing.userPolylineAttrs[0].fieldToFinishKey == "EP:1@20");
+  CHECK(st.drawing.userPolylineAttrs[0].id == secondId);
+
+  // CSV import autoF2fOverride is committed inside the import's undo transaction.
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path csvPath =
+      std::filesystem::temp_directory_path() / ("gosurvey_f2f_csv_" + std::to_string(stamp) + ".csv");
+  {
+    std::ofstream out(csvPath, std::ios::binary);
+    out << "100,0,0,50,TBC1 BEG\n101,0,10,50,TBC1 END\n";
+  }
+  AppCommandState importSt;
+  importSt.drawing.fieldToFinish.autoRebuild = true;
+  std::snprintf(importSt.surveyImportCsvPath, sizeof(importSt.surveyImportCsvPath), "%s", csvPath.u8string().c_str());
+  importSt.surveyImportCsvLayoutIdx = 0;
+  importSt.surveyImportCsvSkipFirstRow = false;
+  std::vector<std::string> importLog;
+  REQUIRE(SurveyCsvImportFile(importSt, importLog, /*autoF2fOverride=*/false));
+  CHECK_FALSE(importSt.drawing.fieldToFinish.autoRebuild);
+  CHECK(PolylineCount(importSt) == 0);  // autoRebuild was turned off for this import.
+  REQUIRE(DoUndo(importSt, importLog));
+  CHECK(importSt.drawing.fieldToFinish.autoRebuild);  // Restored by single undo!
+  CHECK(importSt.drawing.surveyPoints.empty());
+
+  std::error_code ec;
+  std::filesystem::remove(csvPath, ec);
 }
 
 TEST_CASE("FieldCodeLibraryIo seeds Project -> User -> Default and round-trips cleanly", "[f2f][io]") {
@@ -196,6 +267,25 @@ TEST_CASE("FieldCodeLibraryIo seeds Project -> User -> Default and round-trips c
   const f2f::FieldCodeLibrary projSeed = f2fio::SeedLibraryForNewDrawing(projSettings, userFile);
   CHECK(projSeed.name == "Project Standard");
   CHECK(projSeed.Find("PRJ") != nullptr);
+
+  // 4. Overwriting an existing user library file replaces atomically.
+  userLib.name = "User Updated";
+  REQUIRE(f2fio::SaveLibraryFile(userFile, userLib, &err));
+  f2f::FieldCodeLibrary reloaded;
+  REQUIRE(f2fio::LoadLibraryFile(userFile, &reloaded, &err));
+  CHECK(reloaded.name == "User Updated");
+
+  // 5. Malformed JSON field types return false / nullopt without throwing.
+  f2f::FieldCodeLibrary bad;
+  CHECK_FALSE(f2fio::LibraryFromJsonString(R"({"name":42,"entries":[]})", &bad, &err));
+  CHECK_FALSE(f2fio::LibraryFromJsonString(R"({"entries":[{"code":"EP","blockScale":"large"}]})", &bad, &err));
+  CHECK_FALSE(f2fio::ReadProjectLibrary(R"({"fieldToFinishLibrary":{"name":42,"entries":[]}})").has_value());
+  CHECK_FALSE(
+      f2fio::ReadProjectLibrary(R"({"fieldToFinishLibrary":{"entries":[{"code":"EP","blockScale":"large"}]}})")
+          .has_value());
+  const f2f::FieldCodeLibrary fallbackSeed =
+      f2fio::SeedLibraryForNewDrawing(R"({"fieldToFinishLibrary":{"name":42,"entries":[]}})", userFile);
+  CHECK(fallbackSeed.name == "User Updated");
 
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);

@@ -89,30 +89,42 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   st.drawing.fieldToFinish = {};
   if (doc.contains("fieldToFinish") && doc["fieldToFinish"].is_object()) {
     const auto& f2fObj = doc["fieldToFinish"];
-    st.drawing.fieldToFinish.autoRebuild = f2fObj.value("autoRebuild", true);
+    auto strOr = [](const nlohmann::json& o, const char* k, const char* def) -> std::string {
+      const auto it = o.find(k);
+      return (it != o.end() && it->is_string()) ? it->get<std::string>() : std::string(def);
+    };
+    auto boolOr = [](const nlohmann::json& o, const char* k, bool def) -> bool {
+      const auto it = o.find(k);
+      return (it != o.end() && it->is_boolean()) ? it->get<bool>() : def;
+    };
+    auto numOr = [](const nlohmann::json& o, const char* k, double def) -> double {
+      const auto it = o.find(k);
+      return (it != o.end() && it->is_number()) ? it->get<double>() : def;
+    };
+    st.drawing.fieldToFinish.autoRebuild = boolOr(f2fObj, "autoRebuild", true);
     if (f2fObj.contains("library") && f2fObj["library"].is_object()) {
       const auto& libObj = f2fObj["library"];
       GoSurvey::Survey::f2f::FieldCodeLibrary lib;
-      lib.name = libObj.value("name", std::string("GoSurvey Default"));
+      lib.name = strOr(libObj, "name", "GoSurvey Default");
       if (libObj.contains("entries") && libObj["entries"].is_array()) {
         for (const auto& eo : libObj["entries"]) {
           if (!eo.is_object()) continue;
           GoSurvey::Survey::f2f::FieldCodeEntry e;
-          e.code = eo.value("code", std::string());
+          e.code = strOr(eo, "code", "");
           if (e.code.empty()) continue;
-          e.fullDescription = eo.value("fullDescription", std::string());
-          e.layer = eo.value("layer", std::string());
-          e.color = eo.value("color", std::string("ByLayer"));
-          e.linetype = eo.value("linetype", std::string("ByLayer"));
-          const std::string kindStr = eo.value("kind", std::string("point"));
+          e.fullDescription = strOr(eo, "fullDescription", "");
+          e.layer = strOr(eo, "layer", "");
+          e.color = strOr(eo, "color", "ByLayer");
+          e.linetype = strOr(eo, "linetype", "ByLayer");
+          const std::string kindStr = strOr(eo, "kind", "point");
           e.kind = (kindStr == "line" || kindStr == "Line")
                        ? GoSurvey::Survey::f2f::FeatureKind::Line
                        : GoSurvey::Survey::f2f::FeatureKind::Point;
-          e.breakline = eo.value("breakline", false);
-          e.connect3d = eo.value("connect3d", true);
-          e.pointStyleName = eo.value("pointStyleName", std::string());
-          e.blockName = eo.value("blockName", std::string());
-          e.blockScale = eo.value("blockScale", 1.0);
+          e.breakline = boolOr(eo, "breakline", false);
+          e.connect3d = boolOr(eo, "connect3d", true);
+          e.pointStyleName = strOr(eo, "pointStyleName", "");
+          e.blockName = strOr(eo, "blockName", "");
+          e.blockScale = numOr(eo, "blockScale", 1.0);
           if (!std::isfinite(e.blockScale) || e.blockScale <= 0.0) e.blockScale = 1.0;
           lib.entries.push_back(std::move(e));
         }

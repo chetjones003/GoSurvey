@@ -147,8 +147,8 @@ TEST_CASE("F2F builds strings in ascending point ID order with auto-start, BEG, 
   const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
   REQUIRE(res.strings.size() == 3);
 
-  // String 0: EP:1#1 (101 -> 102 -> 103), auto-started and explicitly ended.
-  CHECK(res.strings[0].stringKey == "EP:1#1");
+  // String 0: EP:1@101 (101 -> 102 -> 103), auto-started and explicitly ended.
+  CHECK(res.strings[0].stringKey == "EP:1@101");
   CHECK(res.strings[0].pointIds == std::vector<int>{101, 102, 103});
   CHECK_FALSE(res.strings[0].closed);
   CHECK_FALSE(res.strings[0].explicitBegin);
@@ -160,15 +160,15 @@ TEST_CASE("F2F builds strings in ascending point ID order with auto-start, BEG, 
   CHECK(res.strings[0].vertsXyz[5] == Catch::Approx(101.0));
   CHECK(res.strings[0].vertsXyz[8] == Catch::Approx(102.0));
 
-  // String 1: EP:2#1 (201 -> 202 -> 203), closed.
-  CHECK(res.strings[1].stringKey == "EP:2#1");
+  // String 1: EP:2@201 (201 -> 202 -> 203), closed.
+  CHECK(res.strings[1].stringKey == "EP:2@201");
   CHECK(res.strings[1].pointIds == std::vector<int>{201, 202, 203});
   CHECK(res.strings[1].closed);
   CHECK(res.strings[1].explicitBegin);
   CHECK(res.strings[1].explicitEnd);
 
-  // String 2: EP:1#2 (301 -> 302).
-  CHECK(res.strings[2].stringKey == "EP:1#2");
+  // String 2: EP:1@301 (301 -> 302).
+  CHECK(res.strings[2].stringKey == "EP:1@301");
   CHECK(res.strings[2].pointIds == std::vector<int>{301, 302});
   CHECK_FALSE(res.strings[2].closed);
   CHECK(res.strings[2].explicitBegin);
@@ -261,7 +261,7 @@ TEST_CASE("F2F handles symbols, 2D flattening, point assignments, detached keys,
 
   // OHW is connect3d=false -> Z flattened to 0.
   REQUIRE(res.strings.size() == 1);
-  CHECK(res.strings[0].stringKey == "OHW:1#1");
+  CHECK(res.strings[0].stringKey == "OHW:1@1");
   CHECK(res.strings[0].vertsXyz[2] == Catch::Approx(0.0));
   CHECK(res.strings[0].vertsXyz[5] == Catch::Approx(0.0));
 
@@ -281,17 +281,60 @@ TEST_CASE("F2F handles symbols, 2D flattening, point assignments, detached keys,
   CHECK(res.unmatchedPointIds == std::vector<int>{5});
 
   // Detached keys exclude both strings and symbols from emitted output.
-  const std::unordered_set<std::string> detached = {"OHW:1#1", "SYM:3:MH"};
+  const std::unordered_set<std::string> detached = {"OHW:1@1", "SYM:3:MH"};
   const FieldToFinishResult detachedRes = BuildFieldToFinish(pts, lib, detached);
   CHECK(detachedRes.strings.empty());
   CHECK(detachedRes.symbols.empty());
 
   // Rebuilding after fixing a mis-coded point immediately updates linework.
-  pts[4].rawDescription = "OHW1";  // Change ZZZUNKNOWN -> OHW1 (after OHW1 END -> auto-starts #2, wait: needs 2 pts)
+  pts[4].rawDescription = "OHW1";
   pts.push_back(MakePoint(6, 35.0, 5.0, 99.0, "OHW1"));
   const FieldToFinishResult rebuilt = BuildFieldToFinish(pts, lib);
   REQUIRE(rebuilt.strings.size() == 2);
-  CHECK(rebuilt.strings[1].stringKey == "OHW:1#2");
+  CHECK(rebuilt.strings[1].stringKey == "OHW:1@5");
   CHECK(rebuilt.strings[1].pointIds == std::vector<int>{5, 6});
   CHECK(rebuilt.unmatchedPointIds.empty());
+}
+
+TEST_CASE("F2F uses persistent provenance keys, ignores office description, and folds ASCII", "[f2f][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+
+  SECTION("Removing an earlier string preserves later string's key and detached state") {
+    std::vector<SurveyPoint> pts = {
+        MakePoint(10, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(11, 10.0, 0.0, 100.0, "EP1 END"),
+        MakePoint(20, 0.0, 20.0, 100.0, "EP1 BEG"),
+        MakePoint(21, 10.0, 20.0, 100.0, "EP1 END"),
+    };
+    const FieldToFinishResult initial = BuildFieldToFinish(pts, lib);
+    REQUIRE(initial.strings.size() == 2);
+    CHECK(initial.strings[0].stringKey == "EP:1@10");
+    CHECK(initial.strings[1].stringKey == "EP:1@20");
+
+    // Detach second string, then clear the first string's raw codes.
+    const std::unordered_set<std::string> detached = {"EP:1@20"};
+    pts[0].rawDescription.clear();
+    pts[1].rawDescription.clear();
+    const FieldToFinishResult after = BuildFieldToFinish(pts, lib, detached);
+    CHECK(after.strings.empty());  // Second string stayed EP:1@20 and remained detached.
+    REQUIRE(after.allStrings.size() == 1);
+    CHECK(after.allStrings[0].stringKey == "EP:1@20");
+  }
+
+  SECTION("Empty rawDescription never falls back to office description") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "", "EP"),
+        MakePoint(2, 10.0, 0.0, 100.0, "", "EP"),
+    };
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    CHECK(res.strings.empty());
+    CHECK(res.pointAssignments.empty());
+    CHECK(res.unmatchedPointIds.empty());
+  }
+
+  SECTION("ASCII case folding handles ip/IP consistently") {
+    CHECK(CodeEqualsIgnoreCase("ip", "IP"));
+    CHECK(UpperAscii("ip1 beg") == "IP1 BEG");
+    CHECK(lib.Find("ip") != nullptr);
+  }
 }

@@ -18,6 +18,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <optional>
 
 namespace f2f = GoSurvey::Survey::f2f;
 
@@ -125,7 +126,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     makeCheck(Col3D, e.connect3d);
     makeText(ColPointStyle, e.pointStyleName);
     makeText(ColBlockName, e.blockName);
-    makeText(ColBlockScale, QString::number(e.blockScale, 'g', 6).toStdString());
+    makeText(ColBlockScale, QString::number(e.blockScale, 'g', 17).toStdString());
   };
 
   auto populateTable = [&](const f2f::FieldCodeLibrary& lib) {
@@ -136,35 +137,42 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     table->resizeColumnsToContents();
   };
 
+  auto readRowFromUi = [&](int row, bool allowBlankCode) -> std::optional<f2f::FieldCodeEntry> {
+    if (row < 0 || row >= table->rowCount()) return std::nullopt;
+    auto cellText = [&](int col) -> std::string {
+      auto* item = table->item(row, col);
+      return item ? ToUtf8(item->text().trimmed()) : std::string();
+    };
+    f2f::FieldCodeEntry e;
+    e.code = f2f::UpperAscii(cellText(ColCode));
+    if (e.code.empty() && !allowBlankCode) return std::nullopt;
+    if (auto* combo = qobject_cast<QComboBox*>(table->cellWidget(row, ColKind))) {
+      e.kind = combo->currentIndex() == 1 ? f2f::FeatureKind::Line : f2f::FeatureKind::Point;
+    }
+    e.layer = cellText(ColLayer);
+    e.color = cellText(ColColor);
+    if (e.color.empty()) e.color = "ByLayer";
+    e.linetype = cellText(ColLinetype);
+    if (e.linetype.empty()) e.linetype = "ByLayer";
+    e.fullDescription = cellText(ColFullDesc);
+    e.breakline = table->item(row, ColBreakline) && table->item(row, ColBreakline)->checkState() == Qt::Checked;
+    e.connect3d = !table->item(row, Col3D) || table->item(row, Col3D)->checkState() == Qt::Checked;
+    e.pointStyleName = cellText(ColPointStyle);
+    e.blockName = cellText(ColBlockName);
+    bool ok = false;
+    const double sc = table->item(row, ColBlockScale) ? table->item(row, ColBlockScale)->text().toDouble(&ok) : 1.0;
+    e.blockScale = (ok && std::isfinite(sc) && sc > 0.0) ? sc : 1.0;
+    return e;
+  };
+
   auto readLibraryFromUi = [&]() -> f2f::FieldCodeLibrary {
     f2f::FieldCodeLibrary lib;
     lib.name = ToUtf8(nameEdit->text().trimmed());
     if (lib.name.empty()) lib.name = "Custom";
     for (int row = 0; row < table->rowCount(); ++row) {
-      auto cellText = [&](int col) -> std::string {
-        auto* item = table->item(row, col);
-        return item ? ToUtf8(item->text().trimmed()) : std::string();
-      };
-      f2f::FieldCodeEntry e;
-      e.code = f2f::UpperAscii(cellText(ColCode));
-      if (e.code.empty()) continue;
-      if (auto* combo = qobject_cast<QComboBox*>(table->cellWidget(row, ColKind))) {
-        e.kind = combo->currentIndex() == 1 ? f2f::FeatureKind::Line : f2f::FeatureKind::Point;
+      if (auto entry = readRowFromUi(row, /*allowBlankCode=*/false)) {
+        lib.entries.push_back(std::move(*entry));
       }
-      e.layer = cellText(ColLayer);
-      e.color = cellText(ColColor);
-      if (e.color.empty()) e.color = "ByLayer";
-      e.linetype = cellText(ColLinetype);
-      if (e.linetype.empty()) e.linetype = "ByLayer";
-      e.fullDescription = cellText(ColFullDesc);
-      e.breakline = table->item(row, ColBreakline) && table->item(row, ColBreakline)->checkState() == Qt::Checked;
-      e.connect3d = !table->item(row, Col3D) || table->item(row, Col3D)->checkState() == Qt::Checked;
-      e.pointStyleName = cellText(ColPointStyle);
-      e.blockName = cellText(ColBlockName);
-      bool ok = false;
-      const double sc = table->item(row, ColBlockScale) ? table->item(row, ColBlockScale)->text().toDouble(&ok) : 1.0;
-      e.blockScale = (ok && std::isfinite(sc) && sc > 0.0) ? sc : 1.0;
-      lib.entries.push_back(std::move(e));
     }
     return lib;
   };
@@ -235,12 +243,9 @@ void EditorWindow::ShowFieldToFinishLibrary() {
 
   connect(dupBtn, &QPushButton::clicked, &dialog, [&] {
     const int r = table->currentRow();
-    if (r < 0) return;
-    const f2f::FieldCodeLibrary cur = readLibraryFromUi();
-    if (r < static_cast<int>(cur.entries.size())) {
-      f2f::FieldCodeEntry copy = cur.entries[static_cast<std::size_t>(r)];
-      copy.code += "_COPY";
-      addEntryRow(copy);
+    if (auto copy = readRowFromUi(r, /*allowBlankCode=*/true)) {
+      copy->code = copy->code.empty() ? "NEW_COPY" : (copy->code + "_COPY");
+      addEntryRow(*copy);
       table->selectRow(table->rowCount() - 1);
     }
   });

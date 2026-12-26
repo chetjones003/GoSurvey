@@ -214,6 +214,7 @@ void EditorWindow::ShowPoints(bool database) {
         if (label >= 0) m_State.drawing.cadAnnotations[label].surveyPointLabelForId = point.id;
         if (static_cast<std::size_t>(index) < m_State.surveyPointIdBuffers.size()) m_State.surveyPointIdBuffers[index] = std::to_string(point.id);
         EnsureSurveyPointLabelMtext(m_State, index, &m_Log);
+        MigrateFieldToFinishPointId(m_State, id, point.id);
         RebuildFieldToFinish(m_State, nullptr);
         BumpCadGpuCache(m_State);
       }

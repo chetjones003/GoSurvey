@@ -252,6 +252,7 @@ void SyncProjectPoints(AppCommandState& st, std::vector<std::string>& log, doubl
               a.surveyPointLabelForId = next;
           st.drawing.surveyPoints[static_cast<size_t>(j)].id = next;
           cur[static_cast<size_t>(j)].id = next;
+          MigrateFieldToFinishPointId(st, oldId, next);
           EnsureSurveyPointLabelMtext(st, static_cast<size_t>(j), nullptr);
           log.push_back("Project " + s->project.name + " - point number " + std::to_string(oldId) +
                         " already exists in the project; the new point was renumbered " + std::to_string(next) + ".");
@@ -402,11 +403,14 @@ EditDatabasePointResult EditDatabasePoint(AppCommandState& st, int pointNumber, 
     }
   }
   const std::string renamedFrom = it->point.id != newValues.id ? std::to_string(it->point.id) : std::string();
+  const int oldId = it->point.id;
   it->point.id = newValues.id;
   it->point.easting = newValues.easting;
   it->point.northing = newValues.northing;
   it->point.elevation = newValues.elevation;
   it->point.description = newValues.description;
+  it->point.rawDescription = newValues.rawDescription;
+  MigrateFieldToFinishPointId(st, oldId, newValues.id);
   ++db.revision;
   if (!db.dirty) {
     db.dirty = true;

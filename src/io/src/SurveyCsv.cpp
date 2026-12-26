@@ -682,7 +682,8 @@ bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool 
   return true;
 }
 
-bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log) {
+bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log,
+                         std::optional<bool> autoF2fOverride) {
   if (st.blockEditActive) {  // ADR-043: survey tools are unavailable in a block-edit session
     log.push_back("IMPORTPOINTS — close the block editor first (BCLOSE).");
     return false;
@@ -754,6 +755,9 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log) {
   if (f.bad()) { log.push_back("IMPORTPOINTS: read failed; drawing unchanged."); return false; }
   if (!pending.empty()) {
     PushUndoSnapshot(st, "Import survey points");
+    if (autoF2fOverride.has_value()) {
+      st.drawing.fieldToFinish.autoRebuild = *autoF2fOverride;
+    }
     for (auto& point : pending) {
       point.layer = EnsureObjectLayer(st, ObjectLayerKind::SurveyPoint, {});
       st.drawing.surveyPoints.push_back(std::move(point));

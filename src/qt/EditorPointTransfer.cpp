@@ -572,9 +572,6 @@ void EditorWindow::ShowPointTransfer(bool importing) {
   autoF2f->setVisible(importing);
   if (importing) {
     fields->addRow(autoF2f);
-    connect(autoF2f, &QCheckBox::toggled, &dialog, [this](bool on) {
-      m_State.drawing.fieldToFinish.autoRebuild = on;
-    });
   }
   layout->addLayout(fields);
   const QFont mono = SurveyReportMonoFont();
@@ -637,7 +634,7 @@ void EditorWindow::ShowPointTransfer(bool importing) {
       if (!apply->isEnabled()) return;
       if (m_State.surveyImportBadRowCount && QMessageBox::question(&dialog, "Import valid rows", QString("Import %1 valid row(s) and skip %2 invalid or duplicate row(s)?")
           .arg(m_State.surveyImportValidRowCount).arg(m_State.surveyImportBadRowCount), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
-      const bool imported = SurveyCsvImportFile(m_State, m_Log);
+      const bool imported = SurveyCsvImportFile(m_State, m_Log, autoF2f->isChecked());
       summary->setPlainText(QString::fromUtf8(m_State.surveyImportPreviewValidation.c_str())); apply->setEnabled(false);
       if (!imported) summary->appendPlainText("Import did not complete. Check the command history for details.");
     } else {
