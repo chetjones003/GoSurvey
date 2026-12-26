@@ -700,6 +700,15 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
       key->accept();
       return true;
     }
+    // Pressing Escape inside a dock/panel input field exits that field cleanly instead of hijacking it.
+    const bool isDynamicField = (widget == m_DynamicFields[0] || widget == m_DynamicFields[1] ||
+                                 widget == m_DynamicFields[2]);
+    if (editing && widget != m_Command && !suggestionPopupWidget && !isDynamicField) {
+      if (event->type() == QEvent::ShortcutOverride) { key->accept(); return false; }
+      if (QWidget* focused = QApplication::focusWidget()) focused->clearFocus();
+      key->accept();
+      return true;
+    }
     if (event->type() == QEvent::ShortcutOverride) { key->accept(); return false; }
     CancelDraftingInput(); key->accept(); return true;
   }

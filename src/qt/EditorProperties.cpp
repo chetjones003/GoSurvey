@@ -405,11 +405,15 @@ void EditorWindow::RefreshProperties() {
     }
   )"), darkTheme));
   body->setStyleSheet(PropertiesCardStyle("#propertiesBody", darkTheme) + QtApplyTheme(QString::fromLatin1(R"(
-    #propertiesBody QLineEdit, #propertiesBody QAbstractSpinBox, #propertiesBody QComboBox {
-      min-height:20px; padding:1px 7px; border:1px solid @n6/4@; border-radius:5px;
+    #propertiesBody QLineEdit, #propertiesBody QComboBox {
+      min-height:22px; padding:2px 7px; border:1px solid @n6/4@; border-radius:5px;
       background:@n2/1@; color:@n19@; font-size:11px;
     }
-    #propertiesBody QComboBox { padding-right:2px; }
+    #propertiesBody QAbstractSpinBox {
+      min-height:22px; padding:2px 22px 2px 7px; border:1px solid @n6/4@; border-radius:5px;
+      background:@n2/1@; color:@n19@; font-size:11px;
+    }
+    #propertiesBody QComboBox { padding-right:22px; }
     #propertiesBody QComboBox::drop-down { width:20px; border:0; background:transparent; }
     #propertiesBody QLineEdit[propertiesAxisField="true"] { border-top-left-radius:0; border-bottom-left-radius:0; }
     #propertiesBody QLineEdit:hover, #propertiesBody QComboBox:hover, #propertiesBody QAbstractSpinBox:hover { border-color:@n8@; }
@@ -2186,8 +2190,25 @@ void EditorWindow::PropertiesInputEvent(QObject* watched, QEvent* event) {
   }
   if (event->type() == QEvent::FocusIn && m_PropertiesScroll) {
     auto* edit = qobject_cast<QLineEdit*>(watched);
-    if (edit && !edit->isReadOnly() && m_PropertiesScroll->isAncestorOf(edit)) {
-      // Run after the click has positioned the caret. The edit owns the callback's lifetime.
+    const auto reason = static_cast<QFocusEvent*>(event)->reason();
+    if (edit && !edit->isReadOnly() && m_PropertiesScroll->isAncestorOf(edit) &&
+        (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason || reason == Qt::MouseFocusReason)) {
+      // Only select all if the user isn't mid-drag (never clobber a partial mouse drag selection).
+      QTimer::singleShot(0, edit, [edit, reason] {
+        if (!edit->hasFocus()) return;
+        if (reason == Qt::MouseFocusReason &&
+            (QApplication::mouseButtons() != Qt::NoButton || edit->hasSelectedText())) {
+          return;
+        }
+        edit->selectAll();
+      });
+    }
+  }
+  if (event->type() == QEvent::MouseButtonDblClick && m_PropertiesScroll) {
+    auto* edit = qobject_cast<QLineEdit*>(watched);
+    if (edit && !edit->isReadOnly() && m_PropertiesScroll->isAncestorOf(edit) &&
+        edit->alignment().testFlag(Qt::AlignRight)) {
+      // Double-clicking a numeric field selects the whole number across the decimal point.
       QTimer::singleShot(0, edit, [edit] { if (edit->hasFocus()) edit->selectAll(); });
     }
   }

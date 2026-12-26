@@ -742,6 +742,7 @@ void EditorWindow::ShowFieldReviewDock() {
     const int ptIdx = SurveyPointIndexForId(m_State, pid);
     if (ptIdx < 0 || static_cast<std::size_t>(ptIdx) >= m_State.drawing.surveyPoints.size()) return;
 
+    fixElevSpin->interpretText();
     const std::string newRaw = ToUtf8(fixCodeEdit->text().trimmed());
     const double newElev = fixElevSpin->value();
     const SurveyPoint& cur = m_State.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)];
@@ -795,6 +796,9 @@ void EditorWindow::ShowFieldReviewDock() {
   connect(rescanBtn, &QPushButton::clicked, content, populate);
   connect(applyFixBtn, &QPushButton::clicked, content, applyFix);
   connect(fixCodeEdit, &QLineEdit::returnPressed, content, applyFix);
+  if (auto* elevLine = fixElevSpin->findChild<QLineEdit*>()) {
+    connect(elevLine, &QLineEdit::returnPressed, content, applyFix);
+  }
   connect(fixCodeEdit, &QLineEdit::textEdited, content, [=](const QString& text) {
     refreshCandidates(ToUtf8(text));
   });

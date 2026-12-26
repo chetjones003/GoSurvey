@@ -137,16 +137,32 @@ inline void QtSetTone(QWidget* label, const char* tone) {
 inline QString QtInputSubcontrolStyle(bool dark) {
   const QString icons = QCoreApplication::applicationDirPath() + "/resources/icons/";
   const QString divider = QtNeutral(dark, 6, 4);
+  const QString hoverBg = QtNeutral(dark, 5, 3);
+  const QString pressBg = QString::fromLatin1(QtAccentFor(dark).selection);
   const QString appearance = dark ? "dark" : "light";
   return QString(R"(
-    QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:18px; height:11px; border-left:1px solid %1; border-bottom:1px solid %1; background:transparent; }
-    QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin:border; subcontrol-position:bottom right; width:18px; height:11px; border-left:1px solid %1; background:transparent; }
+    QSpinBox::up-button, QDoubleSpinBox::up-button {
+      subcontrol-origin:border; subcontrol-position:top right; width:20px;
+      border-left:1px solid %1; border-bottom:1px solid %1; border-top-right-radius:5px;
+      background:transparent;
+    }
+    QSpinBox::down-button, QDoubleSpinBox::down-button {
+      subcontrol-origin:border; subcontrol-position:bottom right; width:20px;
+      border-left:1px solid %1; border-bottom-right-radius:5px;
+      background:transparent;
+    }
+    QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+    QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover { background:%4; }
+    QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed,
+    QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed { background:%5; }
+    QSpinBox::up-button:disabled, QDoubleSpinBox::up-button:disabled,
+    QSpinBox::down-button:disabled, QDoubleSpinBox::down-button:disabled { background:transparent; }
     QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { width:9px; height:9px; image:url(%2spin_up_%3.svg); }
     QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { width:9px; height:9px; image:url(%2spin_down_%3.svg); }
-    QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:20px; border:0; background:transparent; }
+    QComboBox::drop-down { subcontrol-origin:border; subcontrol-position:top right; width:22px; border:0; background:transparent; }
     QComboBox::down-arrow { width:9px; height:9px; image:url(%2spin_down_%3.svg); }
     QMenu::right-arrow { width:10px; height:10px; right:8px; image:url(%2menu_arrow_%3.svg); }
-  )").arg(divider, icons, appearance);
+  )").arg(divider, icons, appearance, hoverBg, pressBg);
 }
 
 inline QString QtCheckBoxIndicatorStyle(bool dark) {

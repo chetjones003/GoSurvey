@@ -1,15 +1,22 @@
 #include "CompactStyle.hpp"
 #include <QAbstractItemView>
+#include <QAbstractScrollArea>
 #include <QAbstractSlider>
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QByteArray>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QEvent>
+#include <QLineEdit>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QScrollBar>
+#include <QSpinBox>
 #include <QStyledItemDelegate>
+#include <QTimer>
+#include <QWheelEvent>
 
 CompactStyle::CompactStyle() : QProxyStyle("Fusion") {}
 
@@ -41,28 +48,150 @@ public:
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override {
-    if ((event->type() != QEvent::Wheel && event->type() != QEvent::Polish) || !TakesWheel(watched))
-      return QObject::eventFilter(watched, event);
-    auto* field = static_cast<QWidget*>(watched);
-    if (!OnMarkedPage(field)) return QObject::eventFilter(watched, event);
-    if (event->type() == QEvent::Polish) {
-      field->setFocusPolicy(Qt::StrongFocus); // or the wheel itself would give it the focus
+    if (m_Forwarding) return QObject::eventFilter(watched, event);
+
+    const QEvent::Type type = event->type();
+
+    // Polish every wheel-sensitive input widget app-wide so wheel never grabs focus and typing feels smooth.
+    if (type == QEvent::Polish) {
+      if (TakesWheel(watched)) {
+        auto* field = static_cast<QWidget*>(watched);
+        if (!field->property("allowWheelEdit").toBool() && field->focusPolicy() == Qt::WheelFocus) {
+          field->setFocusPolicy(Qt::StrongFocus);
+        }
+        if (auto* spin = qobject_cast<QAbstractSpinBox*>(field)) {
+          spin->setCorrectionMode(QAbstractSpinBox::CorrectToNearestValue);
+        }
+      }
       return QObject::eventFilter(watched, event);
     }
-    if (field->hasFocus()) return QObject::eventFilter(watched, event);
-    event->ignore(); // on to the page
-    return true;
+
+    // Block mouse wheel & trackpad scrolling from mutating spinboxes, closed comboboxes, and sliders app-wide,
+    // forwarding the scroll cleanly to the nearest enclosing scroll area instead.
+    if (type == QEvent::Wheel) {
+      QWidget* guarded = GuardedWheelOwner(watched);
+      if (guarded) {
+        auto* wheel = static_cast<QWheelEvent*>(event);
+        ForwardWheelToScrollArea(guarded, wheel);
+        return true;
+      }
+      return QObject::eventFilter(watched, event);
+    }
+
+    // Double-clicking a spinbox's text selects the full numeric value (including decimal point), not just one word.
+    if (type == QEvent::MouseButtonDblClick) {
+      if (auto* edit = qobject_cast<QLineEdit*>(watched)) {
+        if (auto* spin = qobject_cast<QAbstractSpinBox*>(edit->parentWidget()); spin && !spin->isReadOnly()) {
+          QPointer<QAbstractSpinBox> safeSpin(spin);
+          QTimer::singleShot(0, spin, [safeSpin] {
+            if (safeSpin && safeSpin->hasFocus()) safeSpin->selectAll();
+          });
+        }
+      }
+      return QObject::eventFilter(watched, event);
+    }
+
+    // Clicking past the number onto a spinbox's suffix (e.g. " ft") without dragging places the caret cleanly
+    // right at the end of the numeric part rather than trapping it in the suffix.
+    if (type == QEvent::MouseButtonRelease) {
+      if (auto* edit = qobject_cast<QLineEdit*>(watched)) {
+        if (auto* spin = qobject_cast<QAbstractSpinBox*>(edit->parentWidget()); spin && !spin->isReadOnly()) {
+          if (!edit->hasSelectedText()) {
+            const QString suffix = SpinSuffix(spin);
+            if (!suffix.isEmpty()) {
+              const QString text = edit->text();
+              if (text.endsWith(suffix)) {
+                const int maxPos = static_cast<int>(text.size() - suffix.size());
+                if (edit->cursorPosition() > maxPos) {
+                  edit->setCursorPosition(maxPos);
+                }
+              }
+            }
+          }
+        }
+      }
+      return QObject::eventFilter(watched, event);
+    }
+
+    return QObject::eventFilter(watched, event);
   }
 
 private:
+  bool m_Forwarding = false;
+
   static bool TakesWheel(QObject* object) {
-    return qobject_cast<QAbstractSpinBox*>(object) || qobject_cast<QComboBox*>(object) ||
-           (qobject_cast<QAbstractSlider*>(object) && !qobject_cast<QScrollBar*>(object));
-  }
-  static bool OnMarkedPage(const QWidget* widget) {
-    for (; widget && !widget->isWindow(); widget = widget->parentWidget())
-      if (widget->property("wheelNeedsFocus").toBool()) return true;
+    if (qobject_cast<QAbstractSpinBox*>(object)) return true;
+    if (qobject_cast<QComboBox*>(object)) return true;
+    if (qobject_cast<QAbstractSlider*>(object) && !qobject_cast<QScrollBar*>(object)) return true;
     return false;
+  }
+
+  static QString SpinSuffix(const QAbstractSpinBox* spin) {
+    if (const auto* dbl = qobject_cast<const QDoubleSpinBox*>(spin)) return dbl->suffix();
+    if (const auto* integer = qobject_cast<const QSpinBox*>(spin)) return integer->suffix();
+    return {};
+  }
+
+  static QWidget* GuardedWheelOwner(QObject* watched) {
+    auto* w = qobject_cast<QWidget*>(watched);
+    if (!w) return nullptr;
+
+    QWidget* owner = nullptr;
+    if (TakesWheel(w)) {
+      owner = w;
+    } else if (qobject_cast<QLineEdit*>(w) && TakesWheel(w->parentWidget())) {
+      // Child line edit inside a QSpinBox / QDoubleSpinBox / editable QComboBox.
+      owner = w->parentWidget();
+    }
+    if (!owner || owner->property("allowWheelEdit").toBool()) return nullptr;
+
+    // Never interfere with an open QComboBox dropdown popup list.
+    if (auto* combo = qobject_cast<QComboBox*>(owner)) {
+      if (combo->view() && combo->view()->isVisible()) return nullptr;
+    }
+    return owner;
+  }
+
+  static bool ScrollAreaCanScroll(const QAbstractScrollArea* area, const QWheelEvent* wheel) {
+    if (!area || !area->viewport()) return false;
+    const QPoint px = wheel->pixelDelta();
+    const QPoint deg = wheel->angleDelta();
+    const bool wantsV = (px.y() != 0 || deg.y() != 0);
+    const bool wantsH = (px.x() != 0 || deg.x() != 0);
+    const bool hasV = area->verticalScrollBar() && area->verticalScrollBar()->maximum() > area->verticalScrollBar()->minimum();
+    const bool hasH = area->horizontalScrollBar() && area->horizontalScrollBar()->maximum() > area->horizontalScrollBar()->minimum();
+    if (wantsV && hasV) return true;
+    if (wantsH && hasH) return true;
+    return hasV || hasH;
+  }
+
+  void ForwardWheelToScrollArea(QWidget* from, QWheelEvent* wheel) {
+    QAbstractScrollArea* fallbackArea = nullptr;
+    QAbstractScrollArea* targetArea = nullptr;
+    for (QWidget* p = from->parentWidget(); p; p = p->parentWidget()) {
+      if (auto* area = qobject_cast<QAbstractScrollArea*>(p); area && area->viewport()) {
+        if (!fallbackArea) fallbackArea = area;
+        if (ScrollAreaCanScroll(area, wheel)) {
+          targetArea = area;
+          break;
+        }
+      }
+      if (p->isWindow()) break;
+    }
+    if (!targetArea) targetArea = fallbackArea;
+    if (!targetArea || !targetArea->viewport()) {
+      wheel->ignore();
+      return;
+    }
+
+    QWidget* vp = targetArea->viewport();
+    const QPointF localPos = vp->mapFromGlobal(wheel->globalPosition());
+    QWheelEvent forwarded(localPos, wheel->globalPosition(), wheel->pixelDelta(), wheel->angleDelta(),
+                          wheel->buttons(), wheel->modifiers(), wheel->phase(), wheel->inverted(), wheel->source());
+    m_Forwarding = true;
+    QCoreApplication::sendEvent(vp, &forwarded);
+    m_Forwarding = false;
+    wheel->setAccepted(forwarded.isAccepted());
   }
 };
 

@@ -19,11 +19,16 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QSlider>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTimer>
+#include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cstdio>
@@ -35,6 +40,7 @@
 #include "../HandMathShapes.hpp"
 #include "AdjustmentWindow.hpp"
 #include "CadCommands.hpp"
+#include "CompactStyle.hpp"
 #include "EditorAlignmentCreate.hpp"
 #include "EditorWindow.hpp"
 #include "RibbonCatalog.hpp"
@@ -772,4 +778,74 @@ TEST_CASE("The Properties panel matches hand math", "[qt][handmath][issue1906]")
   TraverseFromAnotherUnit(window);
   SummaryUsesTheScale(window);
   LsaEditorRawObservationsWorkflow(window);
+
+  // App-wide wheel/trackpad guard: scrolling over any spinbox, closed combobox, or slider — whether
+  // focused or unfocused, and without any opt-in page property — must never mutate values and must
+  // forward smoothly to the enclosing QScrollArea.
+  {
+    InstallWheelNeedsFocus();
+    QScrollArea scroll;
+    scroll.resize(320, 180);
+    auto* page = new QWidget;
+    auto* lay = new QVBoxLayout(page);
+    auto* elev = new QDoubleSpinBox(page);
+    elev->setRange(-1000.0, 10000.0);
+    elev->setDecimals(4);
+    elev->setSuffix(" ft");
+    elev->setValue(101.38);
+    auto* count = new QSpinBox(page);
+    count->setRange(0, 100);
+    count->setValue(42);
+    auto* combo = new QComboBox(page);
+    combo->addItems({"A", "B", "C"});
+    combo->setCurrentIndex(1);
+    auto* slider = new QSlider(Qt::Horizontal, page);
+    slider->setRange(0, 100);
+    slider->setValue(50);
+    auto* spacer = new QWidget(page);
+    spacer->setMinimumHeight(600);
+    lay->addWidget(elev);
+    lay->addWidget(count);
+    lay->addWidget(combo);
+    lay->addWidget(slider);
+    lay->addWidget(spacer);
+    scroll.setWidget(page);
+    scroll.setWidgetResizable(true);
+    scroll.show();
+    QApplication::processEvents();
+    REQUIRE(scroll.verticalScrollBar()->maximum() > 0);
+
+    auto sendWheel = [](QWidget* target, QPoint pixelDelta, QPoint angleDelta) {
+      const QPointF local(10.0, 10.0);
+      const QPointF global = target->mapToGlobal(local);
+      QWheelEvent ev(local, global, pixelDelta, angleDelta, Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+      QApplication::sendEvent(target, &ev);
+    };
+
+    // Unfocused mouse wheel + trackpad scroll on every control (including spinbox's child QLineEdit).
+    sendWheel(elev, QPoint(0, 0), QPoint(0, -120));
+    sendWheel(elev->findChild<QLineEdit*>(), QPoint(0, -30), QPoint(0, -120));
+    sendWheel(count, QPoint(0, 0), QPoint(0, 120));
+    sendWheel(combo, QPoint(0, 0), QPoint(0, -120));
+    sendWheel(slider, QPoint(0, 0), QPoint(0, -120));
+    CHECK(elev->value() == 101.38);
+    CHECK(count->value() == 42);
+    CHECK(combo->currentIndex() == 1);
+    CHECK(slider->value() == 50);
+    CHECK(scroll.verticalScrollBar()->value() > 0);
+
+    // Focused mouse wheel + trackpad scroll must ALSO never mutate values.
+    scroll.verticalScrollBar()->setValue(0);
+    elev->setFocus();
+    QApplication::processEvents();
+    sendWheel(elev, QPoint(0, 0), QPoint(0, -120));
+    sendWheel(elev->findChild<QLineEdit*>(), QPoint(0, -40), QPoint(0, -120));
+    CHECK(elev->value() == 101.38);
+    CHECK(scroll.verticalScrollBar()->value() > 0);
+
+    combo->setFocus();
+    QApplication::processEvents();
+    sendWheel(combo, QPoint(0, 0), QPoint(0, -120));
+    CHECK(combo->currentIndex() == 1);
+  }
 }
