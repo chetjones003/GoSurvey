@@ -342,3 +342,55 @@ TEST_CASE("F2F Slice 3: live breaklines and ground points drive TIN surface and 
   CHECK(loaded.drawing.cadSurfaces[0].fieldToFinishBreaklines);
   CHECK(loaded.drawing.cadSurfaces[0].fieldToFinishPoints);
 }
+
+TEST_CASE("F2F Slice 4: Field Review detects TIN surface spikes, clears after code/elev fix, and persists dismissals",
+          "[f2f][review][surface]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+
+  // Build a flat 5x5 grid of ground shots at Z=100 (spacing 10 ft), with ONE bad spike shot in the middle at Z=125!
+  int id = 1;
+  int spikeId = 0;
+  for (int gy = 0; gy < 5; ++gy) {
+    for (int gx = 0; gx < 5; ++gx) {
+      const bool isCenter = (gx == 2 && gy == 2);
+      const double z = isCenter ? 125.0 : 100.0;
+      if (isCenter) spikeId = id;
+      st.drawing.surveyPoints.push_back(MakeSurveyPt(id++, gx * 10.0, gy * 10.0, z, "EG"));
+    }
+  }
+
+  REQUIRE(CreateOrLinkFieldToFinishSurface(st, "Existing Ground", &log));
+  REQUIRE(st.drawing.cadSurfaces.size() == 1);
+
+  std::size_t dismissedCount = 0;
+  const auto items = RunFullFieldReview(st, &dismissedCount);
+  CHECK(dismissedCount == 0);
+  REQUIRE(items.size() == 1);
+  CHECK(items[0].kind == f2f::ReviewIssueKind::SurfaceSpike);
+  CHECK(items[0].primaryPointId == spikeId);
+
+  // Dismissing hides the item and persists across JSON round-trip.
+  const std::string spikeKey = items[0].itemKey;
+  REQUIRE(DismissFieldReviewItem(st, spikeKey, &log));
+  CHECK(RunFullFieldReview(st, &dismissedCount).empty());
+  CHECK(dismissedCount == 1);
+
+  const std::string savedJson = SerializeGoSurveyJson(st);
+  AppCommandState loaded;
+  std::vector<std::string> loadLog;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, savedJson, loadLog));
+  std::size_t loadedDismissed = 0;
+  CHECK(RunFullFieldReview(loaded, &loadedDismissed).empty());
+  CHECK(loadedDismissed == 1);
+
+  // Restoring brings the spike back; fixing the bad shot's elevation and rebuilding clears it cleanly.
+  CHECK(RestoreDismissedFieldReviewItems(st, &log) == 1);
+  REQUIRE(RunFullFieldReview(st).size() == 1);
+
+  const int spikeIdx = SurveyPointIndexForId(st, spikeId);
+  REQUIRE(spikeIdx >= 0);
+  st.drawing.surveyPoints[static_cast<std::size_t>(spikeIdx)].elevation = 100.0;
+  REQUIRE(BuildSurfaceFromSources(st, st.drawing.cadSurfaces[0], log));
+  CHECK(RunFullFieldReview(st).empty());
+}

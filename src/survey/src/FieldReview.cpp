@@ -1,0 +1,360 @@
+#include <GoSurvey/Survey/FieldReview.hpp>
+
+#include <GoSurvey/Core/Units.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <numeric>
+
+namespace GoSurvey::Survey::f2f {
+
+namespace {
+
+constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+
+std::string FmtNum(double v, int decimals = 2) {
+  char buf[64];
+  std::snprintf(buf, sizeof(buf), "%.*f", decimals, v);
+  return buf;
+}
+
+double RodJumpForCode(const FieldReviewThresholds& t, std::string_view code) {
+  for (const FieldReviewCodeOverride& ov : t.codeOverrides) {
+    if (CodeEqualsIgnoreCase(ov.code, code) && ov.rodHeightJump > 0.0) return ov.rodHeightJump;
+  }
+  return t.rodHeightJump;
+}
+
+double ZigZagDegForCode(const FieldReviewThresholds& t, std::string_view code) {
+  for (const FieldReviewCodeOverride& ov : t.codeOverrides) {
+    if (CodeEqualsIgnoreCase(ov.code, code) && ov.zigZagTurnDeg > 0.0) return ov.zigZagTurnDeg;
+  }
+  return t.zigZagTurnDeg;
+}
+
+struct BreaklineSeg {
+  std::string stringKey;
+  int ptA = 0;
+  int ptB = 0;
+  double ax = 0.0, ay = 0.0, az = 0.0;
+  double bx = 0.0, by = 0.0, bz = 0.0;
+  double minX = 0.0, maxX = 0.0, minY = 0.0, maxY = 0.0;
+};
+
+/// Strict interior 2D segment intersection (returns true when segments cross away from endpoints).
+bool SegmentProperCross2d(const BreaklineSeg& s1, const BreaklineSeg& s2, double* outT, double* outU,
+                          double* outX, double* outY) {
+  const double dx1 = s1.bx - s1.ax;
+  const double dy1 = s1.by - s1.ay;
+  const double dx2 = s2.bx - s2.ax;
+  const double dy2 = s2.by - s2.ay;
+  const double denom = dx1 * dy2 - dy1 * dx2;
+  const double scale = (std::fabs(dx1) + std::fabs(dy1)) * (std::fabs(dx2) + std::fabs(dy2));
+  if (scale <= 1e-12 || std::fabs(denom) <= 1e-10 * scale) return false;
+
+  const double rx = s2.ax - s1.ax;
+  const double ry = s2.ay - s1.ay;
+  const double t = (rx * dy2 - ry * dx2) / denom;
+  const double u = (rx * dy1 - ry * dx1) / denom;
+  constexpr double kEps = 1e-4;
+  if (!(t > kEps && t < 1.0 - kEps && u > kEps && u < 1.0 - kEps)) return false;
+
+  *outT = t;
+  *outU = u;
+  *outX = s1.ax + t * dx1;
+  *outY = s1.ay + t * dy1;
+  return true;
+}
+
+}  // namespace
+
+const char* ReviewIssueKindLabel(ReviewIssueKind kind) {
+  switch (kind) {
+  case ReviewIssueKind::RodHeightBust: return "Rod-height bust";
+  case ReviewIssueKind::ZigZag: return "Zig-zag / sequence";
+  case ReviewIssueKind::CrossingBreaklines: return "Crossing breaklines";
+  case ReviewIssueKind::SurfaceSpike: return "Surface spike";
+  case ReviewIssueKind::OpenBegin: return "Open BEG";
+  case ReviewIssueKind::DuplicatePoint: return "Duplicate point";
+  }
+  return "Field review";
+}
+
+FieldReviewThresholds DefaultFieldReviewThresholds(int drawingInsUnits) {
+  FieldReviewThresholds t;
+  const double metersPerUnit = GoSurvey::Core::MetersPerInsUnit(drawingInsUnits, /*usSurveyFoot=*/false);
+  // Reference unit is Feet (0.3048 m). Scale linear thresholds proportionally when in meters, mm, inches, etc.
+  const double unitsPerFoot = (metersPerUnit > 1e-9) ? (0.3048 / metersPerUnit) : 1.0;
+  t.rodHeightJump = 3.0 * unitsPerFoot;
+  t.crossingElevDelta = 0.25 * unitsPerFoot;
+  t.duplicateTolerance = 0.05 * unitsPerFoot;
+  t.zigZagTurnDeg = 135.0;
+  t.surfaceSpikeGradePct = 100.0;
+  t.surfaceSpikeNeighborRatio = 3.0;
+  return t;
+}
+
+std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>& points,
+                                                  const FieldCodeLibrary& library,
+                                                  const FieldToFinishResult& built,
+                                                  const FieldReviewThresholds& thresholds,
+                                                  const std::unordered_set<std::string>& dismissedKeys,
+                                                  std::size_t* outDismissedCount) {
+  std::vector<FieldReviewItem> items;
+  std::size_t dismissedCount = 0;
+
+  auto emit = [&](FieldReviewItem item) {
+    if (dismissedKeys.find(item.itemKey) != dismissedKeys.end()) {
+      ++dismissedCount;
+      return;
+    }
+    items.push_back(std::move(item));
+  };
+
+  // --- 1 & 2: Rod-height busts and zig-zag / out-of-sequence shots along strings ---
+  for (const GeneratedString& gs : built.strings) {
+    const std::size_t n = gs.vertexCount();
+    if (n < 2 || gs.vertsXyz.size() < n * 3) continue;
+
+    const FieldCodeEntry* entry = library.Find(gs.code);
+    const bool is3d = !entry || entry->connect3d;
+    const double maxJump = RodJumpForCode(thresholds, gs.code);
+    const double maxTurnDeg = ZigZagDegForCode(thresholds, gs.code);
+
+    auto vx = [&](std::size_t k) { return gs.vertsXyz[k * 3 + 0]; };
+    auto vy = [&](std::size_t k) { return gs.vertsXyz[k * 3 + 1]; };
+    auto vz = [&](std::size_t k) { return gs.vertsXyz[k * 3 + 2]; };
+
+    if (is3d && maxJump > 0.0) {
+      // Interior shots: compare against interpolated chord Z and both adjacent shots.
+      for (std::size_t k = 1; k + 1 < n; ++k) {
+        const double dPrev = std::hypot(vx(k) - vx(k - 1), vy(k) - vy(k - 1));
+        const double dNext = std::hypot(vx(k + 1) - vx(k), vy(k + 1) - vy(k));
+        const double total = dPrev + dNext;
+        const double frac = total > 1e-9 ? (dPrev / total) : 0.5;
+        const double zInterp = vz(k - 1) + frac * (vz(k + 1) - vz(k - 1));
+        const double deltaInterp = vz(k) - zInterp;
+        const double deltaPrev = std::fabs(vz(k) - vz(k - 1));
+        const double deltaNext = std::fabs(vz(k) - vz(k + 1));
+
+        if (std::fabs(deltaInterp) > maxJump && deltaPrev > maxJump && deltaNext > maxJump) {
+          FieldReviewItem it;
+          it.itemKey = "ROD:" + std::to_string(gs.pointIds[k]) + ":" + gs.stringKey;
+          it.kind = ReviewIssueKind::RodHeightBust;
+          it.title = "Pt " + std::to_string(gs.pointIds[k]) + " — rod-height bust on " + gs.code + gs.stringNumber;
+          it.reason = "Elevation jumps by " + FmtNum(deltaInterp) + " relative to neighbours Pt " +
+                      std::to_string(gs.pointIds[k - 1]) + " (Z=" + FmtNum(vz(k - 1)) + ") and Pt " +
+                      std::to_string(gs.pointIds[k + 1]) + " (Z=" + FmtNum(vz(k + 1)) + ").";
+          it.stringKey = gs.stringKey;
+          it.primaryPointId = gs.pointIds[k];
+          it.relatedPointIds = {gs.pointIds[k - 1], gs.pointIds[k], gs.pointIds[k + 1]};
+          it.x = vx(k);
+          it.y = vy(k);
+          it.z = vz(k);
+          emit(std::move(it));
+        }
+      }
+
+      // Open string endpoints: flag first or last shot if it jumps sharply while adjacent span is steady.
+      if (!gs.closed && n >= 3) {
+        const double jumpFirst = vz(0) - vz(1);
+        const double nextSpan = std::fabs(vz(1) - vz(2));
+        if (std::fabs(jumpFirst) > maxJump && nextSpan <= 0.5 * maxJump) {
+          FieldReviewItem it;
+          it.itemKey = "ROD:" + std::to_string(gs.pointIds[0]) + ":" + gs.stringKey;
+          it.kind = ReviewIssueKind::RodHeightBust;
+          it.title = "Pt " + std::to_string(gs.pointIds[0]) + " — rod-height bust at start of " + gs.code + gs.stringNumber;
+          it.reason = "Start shot Z=" + FmtNum(vz(0)) + " jumps by " + FmtNum(jumpFirst) + " from next shot Pt " +
+                      std::to_string(gs.pointIds[1]) + " (Z=" + FmtNum(vz(1)) + ").";
+          it.stringKey = gs.stringKey;
+          it.primaryPointId = gs.pointIds[0];
+          it.relatedPointIds = {gs.pointIds[0], gs.pointIds[1]};
+          it.x = vx(0);
+          it.y = vy(0);
+          it.z = vz(0);
+          emit(std::move(it));
+        }
+
+        const double jumpLast = vz(n - 1) - vz(n - 2);
+        const double prevSpan = std::fabs(vz(n - 2) - vz(n - 3));
+        if (std::fabs(jumpLast) > maxJump && prevSpan <= 0.5 * maxJump) {
+          FieldReviewItem it;
+          it.itemKey = "ROD:" + std::to_string(gs.pointIds[n - 1]) + ":" + gs.stringKey;
+          it.kind = ReviewIssueKind::RodHeightBust;
+          it.title = "Pt " + std::to_string(gs.pointIds[n - 1]) + " — rod-height bust at end of " + gs.code + gs.stringNumber;
+          it.reason = "End shot Z=" + FmtNum(vz(n - 1)) + " jumps by " + FmtNum(jumpLast) + " from previous shot Pt " +
+                      std::to_string(gs.pointIds[n - 2]) + " (Z=" + FmtNum(vz(n - 2)) + ").";
+          it.stringKey = gs.stringKey;
+          it.primaryPointId = gs.pointIds[n - 1];
+          it.relatedPointIds = {gs.pointIds[n - 2], gs.pointIds[n - 1]};
+          it.x = vx(n - 1);
+          it.y = vy(n - 1);
+          it.z = vz(n - 1);
+          emit(std::move(it));
+        }
+      }
+    }
+
+    // Zig-zag / out-of-sequence check on interior vertices.
+    if (maxTurnDeg > 0.0 && maxTurnDeg < 180.0 && n >= 3) {
+      for (std::size_t k = 1; k + 1 < n; ++k) {
+        const double dx1 = vx(k) - vx(k - 1);
+        const double dy1 = vy(k) - vy(k - 1);
+        const double dx2 = vx(k + 1) - vx(k);
+        const double dy2 = vy(k + 1) - vy(k);
+        const double len1 = std::hypot(dx1, dy1);
+        const double len2 = std::hypot(dx2, dy2);
+        if (len1 <= 1e-6 || len2 <= 1e-6) continue;
+        const double cosTheta = std::clamp((dx1 * dx2 + dy1 * dy2) / (len1 * len2), -1.0, 1.0);
+        const double turnDeg = std::acos(cosTheta) * kRadToDeg;
+        if (turnDeg >= maxTurnDeg) {
+          FieldReviewItem it;
+          it.itemKey = "ZIG:" + std::to_string(gs.pointIds[k]) + ":" + gs.stringKey;
+          it.kind = ReviewIssueKind::ZigZag;
+          it.title = "Pt " + std::to_string(gs.pointIds[k]) + " — zig-zag (" + FmtNum(turnDeg, 0) + "°) on " +
+                     gs.code + gs.stringNumber;
+          it.reason = "String reverses sharply by " + FmtNum(turnDeg, 1) + "° between Pt " +
+                      std::to_string(gs.pointIds[k - 1]) + " → Pt " + std::to_string(gs.pointIds[k]) +
+                      " → Pt " + std::to_string(gs.pointIds[k + 1]) + " (possible out-of-sequence shot or wrong string number).";
+          it.stringKey = gs.stringKey;
+          it.primaryPointId = gs.pointIds[k];
+          it.relatedPointIds = {gs.pointIds[k - 1], gs.pointIds[k], gs.pointIds[k + 1]};
+          it.x = vx(k);
+          it.y = vy(k);
+          it.z = vz(k);
+          emit(std::move(it));
+        }
+      }
+    }
+  }
+
+  // --- 3: Crossing breaklines with different elevations ---
+  if (thresholds.crossingElevDelta >= 0.0) {
+    std::vector<BreaklineSeg> segs;
+    for (const GeneratedString& gs : built.strings) {
+      if (!gs.breakline) continue;
+      const std::size_t n = gs.vertexCount();
+      if (n < 2 || gs.vertsXyz.size() < n * 3) continue;
+      const std::size_t segCount = gs.closed ? n : (n - 1);
+      for (std::size_t k = 0; k < segCount; ++k) {
+        const std::size_t kNext = (k + 1) % n;
+        BreaklineSeg s;
+        s.stringKey = gs.stringKey;
+        s.ptA = gs.pointIds[k];
+        s.ptB = gs.pointIds[kNext];
+        s.ax = gs.vertsXyz[k * 3 + 0];
+        s.ay = gs.vertsXyz[k * 3 + 1];
+        s.az = gs.vertsXyz[k * 3 + 2];
+        s.bx = gs.vertsXyz[kNext * 3 + 0];
+        s.by = gs.vertsXyz[kNext * 3 + 1];
+        s.bz = gs.vertsXyz[kNext * 3 + 2];
+        s.minX = std::min(s.ax, s.bx);
+        s.maxX = std::max(s.ax, s.bx);
+        s.minY = std::min(s.ay, s.by);
+        s.maxY = std::max(s.ay, s.by);
+        segs.push_back(std::move(s));
+      }
+    }
+
+    for (std::size_t i = 0; i < segs.size(); ++i) {
+      for (std::size_t j = i + 1; j < segs.size(); ++j) {
+        const BreaklineSeg& a = segs[i];
+        const BreaklineSeg& b = segs[j];
+        if (a.maxX < b.minX || b.maxX < a.minX || a.maxY < b.minY || b.maxY < a.minY) continue;
+        if (a.ptA == b.ptA || a.ptA == b.ptB || a.ptB == b.ptA || a.ptB == b.ptB) continue;
+
+        double t = 0.0, u = 0.0, ix = 0.0, iy = 0.0;
+        if (!SegmentProperCross2d(a, b, &t, &u, &ix, &iy)) continue;
+        const double zA = a.az + t * (a.bz - a.az);
+        const double zB = b.az + u * (b.bz - b.az);
+        const double dz = std::fabs(zA - zB);
+        if (dz <= thresholds.crossingElevDelta) continue;
+
+        FieldReviewItem it;
+        it.itemKey = "XING:" + a.stringKey + ":" + std::to_string(a.ptA) + "-" + std::to_string(a.ptB) +
+                     ":" + b.stringKey + ":" + std::to_string(b.ptA) + "-" + std::to_string(b.ptB);
+        it.kind = ReviewIssueKind::CrossingBreaklines;
+        it.title = "Crossing breaklines: " + a.stringKey + " × " + b.stringKey + " (ΔZ=" + FmtNum(dz) + ")";
+        it.reason = "Breakline " + a.stringKey + " (Pt " + std::to_string(a.ptA) + "–" + std::to_string(a.ptB) +
+                    ", Z=" + FmtNum(zA) + ") crosses " + b.stringKey + " (Pt " + std::to_string(b.ptA) + "–" +
+                    std::to_string(b.ptB) + ", Z=" + FmtNum(zB) + ") with elevation difference " + FmtNum(dz) + ".";
+        it.stringKey = a.stringKey;
+        it.primaryPointId = a.ptA;
+        it.relatedPointIds = {a.ptA, a.ptB, b.ptA, b.ptB};
+        it.x = ix;
+        it.y = iy;
+        it.z = 0.5 * (zA + zB);
+        emit(std::move(it));
+      }
+    }
+  }
+
+  // --- 4: Open BEG with no END or CLO ---
+  for (const GeneratedString& gs : built.allStrings) {
+    if (!gs.explicitBegin || gs.explicitEnd || gs.closed || gs.pointIds.empty()) continue;
+    FieldReviewItem it;
+    it.itemKey = "BEG:" + gs.stringKey + ":" + std::to_string(gs.pointIds.front());
+    it.kind = ReviewIssueKind::OpenBegin;
+    it.title = "Open BEG on " + gs.code + gs.stringNumber + " (Pt " + std::to_string(gs.pointIds.front()) + ")";
+    it.reason = "String " + gs.stringKey + " started with BEG at Pt " + std::to_string(gs.pointIds.front()) +
+                " and has " + std::to_string(gs.pointIds.size()) + " shot(s) with no END or CLO (last shot Pt " +
+                std::to_string(gs.pointIds.back()) + ").";
+    it.stringKey = gs.stringKey;
+    it.primaryPointId = gs.pointIds.back();
+    it.relatedPointIds = {gs.pointIds.front(), gs.pointIds.back()};
+    const std::size_t lastIdx = gs.pointIds.size() - 1;
+    if (gs.vertsXyz.size() >= (lastIdx + 1) * 3) {
+      it.x = gs.vertsXyz[lastIdx * 3 + 0];
+      it.y = gs.vertsXyz[lastIdx * 3 + 1];
+      it.z = gs.vertsXyz[lastIdx * 3 + 2];
+    }
+    emit(std::move(it));
+  }
+
+  // --- 5: Duplicate points (same ID or within plan tolerance) ---
+  if (points.size() >= 2) {
+    std::vector<std::size_t> byX(points.size());
+    std::iota(byX.begin(), byX.end(), 0);
+    std::sort(byX.begin(), byX.end(), [&](std::size_t a, std::size_t b) {
+      return points[a].easting < points[b].easting;
+    });
+
+    const double tol = std::max(0.0, thresholds.duplicateTolerance);
+    std::unordered_set<std::string> reportedPairs;
+
+    for (std::size_t i = 0; i < byX.size(); ++i) {
+      const SurveyPoint& pa = points[byX[i]];
+      for (std::size_t j = i + 1; j < byX.size(); ++j) {
+        const SurveyPoint& pb = points[byX[j]];
+        if (pb.easting - pa.easting > tol) break;
+        const double dist = std::hypot(pb.easting - pa.easting, pb.northing - pa.northing);
+        if (dist > tol) continue;
+
+        const int idLo = std::min(pa.id, pb.id);
+        const int idHi = std::max(pa.id, pb.id);
+        const std::string key = "DUP:" + std::to_string(idLo) + ":" + std::to_string(idHi);
+        if (!reportedPairs.insert(key).second) continue;
+
+        FieldReviewItem it;
+        it.itemKey = key;
+        it.kind = ReviewIssueKind::DuplicatePoint;
+        it.title = "Duplicate points: Pt " + std::to_string(idLo) + " & Pt " + std::to_string(idHi);
+        it.reason = "Pt " + std::to_string(pa.id) + " (Z=" + FmtNum(pa.elevation) + ") and Pt " +
+                    std::to_string(pb.id) + " (Z=" + FmtNum(pb.elevation) + ") are " + FmtNum(dist, 3) +
+                    " apart in plan (ΔZ=" + FmtNum(std::fabs(pa.elevation - pb.elevation)) + ").";
+        it.primaryPointId = idHi;
+        it.relatedPointIds = {idLo, idHi};
+        it.x = pb.easting;
+        it.y = pb.northing;
+        it.z = pb.elevation;
+        emit(std::move(it));
+      }
+    }
+  }
+
+  if (outDismissedCount) *outDismissedCount = dismissedCount;
+  return items;
+}
+
+}  // namespace GoSurvey::Survey::f2f

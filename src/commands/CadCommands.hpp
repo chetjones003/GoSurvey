@@ -1703,6 +1703,12 @@ FieldToFinishRebuildSummary RelinkAndRebuildFieldToFinish(AppCommandState& st, s
 void MigrateFieldToFinishPointId(AppCommandState& st, int oldPointId, int newPointId);
 bool CreateOrLinkFieldToFinishSurface(AppCommandState& st, const std::string& surfaceName = {},
                                       std::vector<std::string>* log = nullptr);
+[[nodiscard]] GoSurvey::Survey::f2f::FieldReviewThresholds EffectiveFieldReviewThresholds(const AppCommandState& st);
+[[nodiscard]] std::vector<GoSurvey::Survey::f2f::FieldReviewItem> RunFullFieldReview(
+    const AppCommandState& st, std::size_t* outDismissedCount = nullptr);
+bool DismissFieldReviewItem(AppCommandState& st, const std::string& itemKey, std::vector<std::string>* log = nullptr);
+std::size_t RestoreDismissedFieldReviewItems(AppCommandState& st, std::vector<std::string>* log = nullptr);
+bool FocusFieldReviewItem(AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewItem& item);
 
 /// Capture / restore the whole model-geometry set as a value (same fields the undo stack uses).
 /// Public so the block editor (ADR-043) can stash the drawing while a definition is edited in place.

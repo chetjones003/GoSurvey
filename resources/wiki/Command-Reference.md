@@ -183,6 +183,7 @@ for a compact list inside the program.
 | `F2FREBUILD` | `FIELDTOFINISH` | Rebuild live Field-to-Finish linework and symbols from point codes | [[Survey Points]] |
 | `F2FRELINK` | — | Clear detached Field-to-Finish overrides and rebuild all strings | [[Survey Points]] |
 | `F2FSURFACE` | `F2FGROUND` | Create or link a live TIN surface driven by Field-to-Finish ground points and breaklines | [[Survey Points]] |
+| `FIELDREVIEW` | `F2FREVIEW` | Open the Field Review panel to inspect and fix suspicious field shots | [[Survey Points]] |
 | `ID` | — | Identify point coordinates | [[Commands/id]] |
 | `IMPORTPOINTS` | `IMPPTS` | Import survey points | [[Commands/importpoints]] |
 | `INVERSE` | `INV` | Inverse between two points | [[Commands/inverse]] |
