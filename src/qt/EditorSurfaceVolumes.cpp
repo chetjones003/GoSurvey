@@ -188,17 +188,20 @@ void EditorWindow::ShowVolumes() {
     const bool anything = m_State.hasLastVolumeResult || !d.rows.empty();
     table->setEnabled(anything && !ActiveDrawingReadOnly());
     csv->setEnabled(anything);
-    if (rows->rowCount() != static_cast<int>(d.rows.size())) {
-      rows->setRowCount(static_cast<int>(d.rows.size()));
-      const auto name = [&](std::uint64_t id) {
-        const int si = FindSurfaceIndexById(m_State, id);
-        return si >= 0 ? Q(m_State.drawing.cadSurfaces[static_cast<size_t>(si)].name) : QString("(deleted)");
-      };
-      for (size_t i = 0; i < d.rows.size(); ++i) {
-        const auto& row = d.rows[i];
-        const QStringList text{Q(row.label), name(row.baseSurfaceId), name(row.comparisonSurfaceId),
-                               volume(row.result.cutFt3), volume(row.result.fillFt3), volume(row.result.netFt3)};
-        for (int c = 0; c < text.size(); ++c) rows->setItem(static_cast<int>(i), c, new QTableWidgetItem(text[c]));
+    // Every time, not only when a row is added: a surface can be renamed or deleted while this is open.
+    rows->setRowCount(static_cast<int>(d.rows.size()));
+    const auto name = [&](std::uint64_t id) {
+      const int si = FindSurfaceIndexById(m_State, id);
+      return si >= 0 ? Q(m_State.drawing.cadSurfaces[static_cast<size_t>(si)].name) : QString("(deleted)");
+    };
+    for (size_t i = 0; i < d.rows.size(); ++i) {
+      const auto& row = d.rows[i];
+      const QStringList text{Q(row.label), name(row.baseSurfaceId), name(row.comparisonSurfaceId),
+                             volume(row.result.cutFt3), volume(row.result.fillFt3), volume(row.result.netFt3)};
+      for (int c = 0; c < text.size(); ++c) {
+        auto* cell = rows->item(static_cast<int>(i), c);
+        if (!cell) rows->setItem(static_cast<int>(i), c, cell = new QTableWidgetItem);
+        if (cell->text() != text[c]) cell->setText(text[c]);
       }
     }
     remove->setEnabled(rows->currentRow() >= 0);

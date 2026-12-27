@@ -125,6 +125,28 @@ std::vector<PixRect> BoxesToPixels(const std::vector<pdfview::ObjBox>& boxes, co
   return out;
 }
 
+namespace {
+
+/// Where a run on the revision lies on the base sheet. Its box is square to its own page, so on a turned revision it is
+/// wider and taller than the words; the words' own length and height are worked back out before they are placed.
+pdfview::DimText RunOnBase(const pdfview::DimText& r, const Transform& revToBase) {
+  const Pt mid = revToBase.Apply({(r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0});
+  const double c = std::fabs(revToBase.a), s = std::fabs(revToBase.b), w = std::fabs(r.x1 - r.x0), h = std::fabs(r.y1 - r.y0);
+  const double scaleSq = c * c + s * s, turn = (c * c - s * s) / scaleSq;
+  // Near 45 degrees every run's box is a square and says nothing of its shape: keep the box round the turned corners.
+  const bool readable = std::fabs(turn) > 0.2;
+  const double halfW = std::max(0.0, readable ? (w * c - h * s) / turn : w * c + h * s) / 2.0;
+  const double halfH = std::max(0.0, readable ? (h * c - w * s) / turn : w * s + h * c) / 2.0;
+  pdfview::DimText out;
+  out.x0 = static_cast<float>(mid.x - halfW);
+  out.y0 = static_cast<float>(mid.y - halfH);
+  out.x1 = static_cast<float>(mid.x + halfW);
+  out.y1 = static_cast<float>(mid.y + halfH);
+  return out;
+}
+
+} // namespace
+
 TextChanges FindTextChanges(const std::vector<pdfview::DimText>& base, const std::vector<pdfview::DimText>& revision, const Transform& revToBase) {
   TextChanges out;
   // Runs are looked up by where they start: a run that kept its place starts within a point or two of the old one.
@@ -140,16 +162,16 @@ TextChanges FindTextChanges(const std::vector<pdfview::DimText>& base, const std
   for (const pdfview::DimText& r : revision) {
     if (!valid(r))
       continue;
-    const Pt a = revToBase.Apply({r.x0, r.y0}), b = revToBase.Apply({r.x1, r.y1});
+    const pdfview::DimText on = RunOnBase(r, revToBase);
     bool same = false;
     const pdfview::DimText* other = nullptr;
     for (int dx = -1; dx <= 1; ++dx)
       for (int dy = -1; dy <= 1; ++dy) {
-        const auto range = at.equal_range(key(a.x + dx * cell, a.y + dy * cell));
+        const auto range = at.equal_range(key(on.x0 + dx * cell, on.y0 + dy * cell));
         for (auto it = range.first; it != range.second; ++it) {
           const pdfview::DimText& t = base[it->second];
           // Same start and same height: the same run, whose length may have changed with its text.
-          if (std::hypot(t.x0 - a.x, t.y0 - a.y) > startTolPt || std::fabs((t.y1 - t.y0) - (b.y - a.y)) > startTolPt)
+          if (std::hypot(t.x0 - on.x0, t.y0 - on.y0) > startTolPt || std::fabs((t.y1 - t.y0) - (on.y1 - on.y0)) > startTolPt)
             continue;
           same = same || t.text == r.text;
           other = &t;

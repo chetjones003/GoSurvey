@@ -71,7 +71,7 @@ StepSubmitResult PdfAttachSession::onText(AppCommandState& st, const std::string
   }
   if (phase == PAP::WaitScaleRef) {
     double unitsPerInch = 0.0;
-    if (!ParseDistanceToken(trimmedLine, false, false, &unitsPerInch)) {
+    if (!ParseDistanceToken(trimmedLine, false, false, &unitsPerInch, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
       log.push_back("PDFATTACH — type how many drawing units one inch on the sheet stands for, such as 40.");
       return StepSubmitResult::Handled;
     }

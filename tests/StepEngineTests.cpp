@@ -578,6 +578,15 @@ TEST_CASE("PDFATTACH places a sheet at units per sheet inch, and asks for scale 
   REQUIRE(st.drawing.pdfAttachments.size() == 3);
   CHECK(st.drawing.pdfAttachments[2].scale * 72.0 == Catch::Approx(20.0));
   CHECK(st.drawing.pdfAttachments[2].rotationDeg == Catch::Approx(0.0));
+
+  // A unit typed with the number is converted to the drawing's own: 1 ft is 304.8 mm.
+  placing(st, log);
+  st.drawing.drawingInsUnits = 4;
+  SubmitLine(st, "0,0", log);
+  SubmitLine(st, "1'", log);
+  SubmitLine(st, "", log);
+  REQUIRE(st.drawing.pdfAttachments.size() == 4);
+  CHECK(st.drawing.pdfAttachments[3].scale * 72.0 == Catch::Approx(304.8));
 }
 
 TEST_CASE("Session ownership: OFFSET hover, HATCH pick, EXTRACTCENTERLINE, Gizmo base, and MapCapture",

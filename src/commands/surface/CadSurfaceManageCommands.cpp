@@ -1959,7 +1959,7 @@ namespace {
 /// A legend's rows for \p kind: range, upper bound and color. None when that analysis has not been run.
 void AddSurfaceLegendRows(const AppCommandState& st, const CadSurface& surface, const std::string& kind,
                           std::vector<std::string>& cells) {
-  const SurfaceStyle* style = SurfaceStyles::Find(st.drawing.surfaceStyles, surface.styleName);
+  const SurfaceStyle* style = SurfaceStyles::Resolve(st.drawing.surfaceStyles, surface.styleName);
   const int p = st.displayLinearPrecision;
   if ((kind == "elevation" && style && style->analysisMode == SurfaceAnalysisMode::Elevation) ||
       (kind == "slope" && style && style->analysisMode == SurfaceAnalysisMode::Slope) ||

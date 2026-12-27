@@ -205,6 +205,24 @@ TEST_CASE("a number whose digits changed in place is found from the text, whatev
   // Without the alignment the runs no longer share a place, so nothing is claimed.
   CHECK(FindTextChanges(base, rev, {}).base.empty());
 
+  // On a revision turned two degrees a long run's box is several points taller than its words.
+  constexpr double kTurn = 2.0 * 3.14159265358979323846 / 180.0;
+  const Transform turned{std::cos(kTurn), std::sin(kTurn), 40, -12};
+  const auto onTurnedSheet = [&](const char* text, float x0, float y0, float x1, float y1) {
+    const Transform back = turned.Inverse();
+    pdfview::DimText t{text, 1e9f, 1e9f, -1e9f, -1e9f};
+    for (const Pt corner : {Pt{x0, y0}, Pt{x1, y0}, Pt{x1, y1}, Pt{x0, y1}}) {
+      const Pt p = back.Apply(corner);
+      t.x0 = std::min(t.x0, static_cast<float>(p.x)); t.y0 = std::min(t.y0, static_cast<float>(p.y));
+      t.x1 = std::max(t.x1, static_cast<float>(p.x)); t.y1 = std::max(t.y1, static_cast<float>(p.y));
+    }
+    return t;
+  };
+  const std::vector<pdfview::DimText> longBase{{"RIM ELEVATION 101.90", 100, 100, 250, 112}, {"UP 7", 400, 100, 412, 250}};
+  const auto turnedFound = FindTextChanges(longBase, {onTurnedSheet("RIM ELEVATION 101.09", 100, 100, 250, 112), onTurnedSheet("UP 9", 400, 100, 412, 250)}, turned);
+  CHECK(turnedFound.base.size() == 2);
+  CHECK(FindTextChanges(longBase, {onTurnedSheet("RIM ELEVATION 101.90", 100, 100, 250, 112)}, turned).base.empty());
+
   // A unit marked changed is reported even when the two pictures are the same.
   pdfview::Bitmap sheet = Blank(300, 200);
   Draw(sheet, 200, {{100, 100, 110, 100}, {114, 100, 124, 100}});

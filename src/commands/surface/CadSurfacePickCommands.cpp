@@ -86,7 +86,7 @@ std::optional<ContourPiece> ContourPieceInTriangle(const CadTin& tin, size_t fir
 }
 
 std::vector<double> SurfaceDisplayedContourLevels(const AppCommandState& st, const CadSurface& surface, bool majorOnly) {
-  const SurfaceStyle* style = SurfaceStyles::Find(st.drawing.surfaceStyles, surface.styleName);
+  const SurfaceStyle* style = SurfaceStyles::Resolve(st.drawing.surfaceStyles, surface.styleName);
   if (!style || !surface.tin || surface.tin->vertsXyz.size() < 3) return {};
   if (!style->userContourFt.empty()) {
     std::vector<double> levels = style->userContourFt;

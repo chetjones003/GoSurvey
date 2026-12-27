@@ -65,6 +65,18 @@ TEST_CASE("Surface labels are placed with the mouse", "[surface][surfacepick]") 
     CHECK(std::abs(job.st.drawing.cadAnnotations[0].insX - 40.0) < 1e-6);
     CHECK(job.st.drawing.cadAnnotations[0].surfaceLabelValues == std::vector<double>{106.0});
   }
+  SECTION("a surface that names no style is labelled by the Standard contours it is drawn with") {
+    SurfaceStyle standard;
+    standard.name = SurfaceStyles::kStandardName;
+    standard.minorIntervalFt = 2.0;
+    standard.majorIntervalFt = 4.0;
+    job.st.drawing.surfaceStyles.push_back(standard);
+    job.st.drawing.cadSurfaces[0].styleName.clear();
+    job.Run("SURFLABEL Ground, CONTOUR");
+    Pick(job, 43.0, 25.0);
+    REQUIRE(job.st.drawing.cadAnnotations.size() == 1);
+    CHECK(job.st.drawing.cadAnnotations[0].surfaceLabelValues == std::vector<double>{106.0});
+  }
   SECTION("a line across the contours labels the major ones, every 4 ft, in one undo step") {
     job.Run("SURFLABEL Ground, CONTOUR, GUIDE");
     Pick(job, 5.0, 50.0);

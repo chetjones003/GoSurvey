@@ -639,7 +639,7 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
   auto legendCells = [&](const std::string& kind) {
     std::vector<std::string> cells = {"Range", "Upper bound", "Color"};
     if (!hasBuiltTin) return std::vector<std::string>{"Analysis", "Surface value unavailable", "—"};
-    const SurfaceStyle* style = SurfaceStyles::Find(st.drawing.surfaceStyles, surface.styleName);
+    const SurfaceStyle* style = SurfaceStyles::Resolve(st.drawing.surfaceStyles, surface.styleName);
     if (kind == "watershed") {
       const WatershedResult result = ComputeWatershed(surface.tin->vertsXyz, surface.tin->indices);
       for (const WatershedBasin& basin : result.basins) {

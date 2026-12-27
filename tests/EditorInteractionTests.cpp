@@ -981,3 +981,24 @@ TEST_CASE("In Shaded, a solid's face is picked over another solid's hidden edge 
   CHECK(hit.entity.type == SelectedEntity::Type::Solid);
   CHECK(hit.entity.index == 1);
 }
+
+TEST_CASE("Where a polyline crosses the cursor twice, its nearer piece decides what is in front", "[pick]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  // The far piece comes first in the polyline; the line lies between the two.
+  for (const char* line : {"3DPOLY", "-5,0,0", "5,0,0", "0,-5,10", "0,5,10", "", "LINE", "-5,-5,5", "5,5,5", ""}) {
+    char buf[256];
+    std::snprintf(buf, sizeof buf, "%s", line);
+    ProcessCommandLineSubmit(buf, sizeof buf, st, log);
+  }
+  REQUIRE(st.drawing.userPolylineOffsets.size() == 2);
+  REQUIRE(st.drawing.lineCount() == 1);
+  const ray3d::Ray ray{{0.0, 0.0, 50.0}, {0.0, 0.0, -1.0}};
+  std::vector<CadPickCandidate> candidates;
+  SelectedEntity hit;
+  double d2 = 0.0;
+  REQUIRE(PickClosestCadEntity(st, 0.0, 0.0, 0.1, &hit, &d2, &ray, &candidates));
+  REQUIRE(candidates.size() == 2);
+  REQUIRE(PickCadEntityByDepth(candidates, &hit, &ray));
+  CHECK(hit.type == SelectedEntity::Type::Polyline);
+}

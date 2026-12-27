@@ -53,14 +53,14 @@ protected:
       g.setPen(QPen(p.grid, 1));
       g.drawLine(QPointF(plot.left(), Y(z)), QPointF(plot.right(), Y(z)));
       g.setPen(p.muted);
-      g.drawText(QRectF(2, Y(z) - 8, 54, 16), Qt::AlignRight | Qt::AlignVCenter, QString::number(z, 'f', zStep < 1 ? 1 : 0));
+      g.drawText(QRectF(2, Y(z) - 8, 54, 16), Qt::AlignRight | Qt::AlignVCenter, QString::number(z, 'f', gradingopt::StepDecimals(zStep)));
     }
     const double xStep = gradingopt::NiceStep(profile.length, 8);
     for (double x = 0.0; x <= profile.length; x += xStep) {
       g.setPen(QPen(p.grid, 1));
       g.drawLine(QPointF(X(x), plot.top()), QPointF(X(x), plot.bottom()));
       g.setPen(p.muted);
-      g.drawText(QRectF(X(x) - 40, plot.bottom() + 5, 80, 16), Qt::AlignCenter, QString::number(x, 'f', xStep < 1 ? 1 : 0));
+      g.drawText(QRectF(X(x) - 40, plot.bottom() + 5, 80, 16), Qt::AlignCenter, QString::number(x, 'f', gradingopt::StepDecimals(xStep)));
     }
 
     // One run of ground at a time: a gap in the surface is a gap in the line.

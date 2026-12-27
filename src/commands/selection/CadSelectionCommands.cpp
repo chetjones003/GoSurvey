@@ -2027,13 +2027,15 @@ double CadEntityPickDepthAtPick(const AppCommandState& st, const SelectedEntity&
                                 const ray3d::Ray* pickRay) {
   const bool useRay = pickRay != nullptr && pickRay->valid();
   // The depth of the piece the cursor is ON, not of the object's nearest end to the eye: otherwise the
-  // hidden far side of a large object counts as in front of whatever covers it.
+  // hidden far side of a large object counts as in front of whatever covers it. Where the cursor is on
+  // several pieces at once, the one nearest the eye is the one seen.
+  constexpr double kSameMiss = 1e-6;
   double nearestMiss = 1e300, nearestT = 0.0;
   const auto along = [&](const ray3d::Vec3& a, const ray3d::Vec3& b) {
     double t = 0.0;
     const double miss = ray3d::RaySegmentDistance(*pickRay, a, b, &t);
-    if (miss < nearestMiss) {
-      nearestMiss = miss;
+    if (miss < nearestMiss - kSameMiss || (miss <= nearestMiss + kSameMiss && t < nearestT)) {
+      nearestMiss = std::min(miss, nearestMiss);
       nearestT = t;
     }
   };

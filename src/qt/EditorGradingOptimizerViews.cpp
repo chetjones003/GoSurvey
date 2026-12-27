@@ -73,6 +73,10 @@ double NiceStep(double span, int divisions) {
   return (f < 1.5 ? 1.0 : f < 3.5 ? 2.0 : f < 7.5 ? 5.0 : 10.0) * power;
 }
 
+int StepDecimals(double step) {
+  return step > 0.0 ? std::clamp(static_cast<int>(std::ceil(-std::log10(step) - 1e-9)), 0, 6) : 0;
+}
+
 void ContourSegments(const std::vector<double>& vertsXyz, const std::vector<std::uint32_t>& indices, double interval,
                      std::vector<double>* minor, std::vector<double>* major) {
   if (!(interval > 0.0) || vertsXyz.size() < 9 || indices.empty()) return;
@@ -507,7 +511,7 @@ protected:
       g.drawLine(QPointF(plot.left(), Y(z)), QPointF(plot.right(), Y(z)));
       g.save();
       g.setPen(p.muted);
-      g.drawText(QRectF(4, Y(z) - 8, 44, 16), Qt::AlignRight | Qt::AlignVCenter, QString::number(z, 'f', step < 1 ? 1 : 0));
+      g.drawText(QRectF(4, Y(z) - 8, 44, 16), Qt::AlignRight | Qt::AlignVCenter, QString::number(z, 'f', StepDecimals(step)));
       g.restore();
     }
 
@@ -652,7 +656,7 @@ protected:
       g.drawLine(QPointF(plot.left(), Y(v)), QPointF(plot.right(), Y(v)));
       g.setPen(p.muted);
       g.drawText(QRectF(2, Y(v) - 8, 56, 16), Qt::AlignRight | Qt::AlignVCenter,
-                 QString::number(v, 'f', tick < 1 ? 1 : 0));
+                 QString::number(v, 'f', StepDecimals(tick)));
     }
     g.setPen(p.muted);
     g.drawText(QRectF(plot.left(), plot.bottom() + 4, plot.width(), 14), Qt::AlignLeft, "first try");
