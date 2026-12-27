@@ -210,8 +210,8 @@ To use the command line, select the block references and run `MOVETOSURFACE <sur
 **Edit Surface → Add Point** and **Move Point** ask for the elevation after you click.
 
 **Add Labels** places linked spot elevations, slopes between two points, contour labels and watershed basin
-labels. Choose one and click in the drawing; keep clicking for more, and press Enter to finish. **Contour
-line** labels every contour a line you draw crosses. **Add Legend** inserts a table with a color swatch per
+labels. Choose one and click in the drawing; keep clicking for more, and press Enter to finish. **Contours
+Along a Line** labels every contour a line you draw crosses. **Add Legend** inserts a table with a color swatch per
 range for the elevation, slope, slope-arrow, contour or watershed analysis: choose one and click where it
 goes. Run the analysis in **Surface Properties** first. Typed forms are
 `SURFLABEL <surface>, SPOT, x, y`, `SURFLABEL <surface>, SLOPE, x1, y1, x2, y2`,
@@ -269,7 +269,7 @@ You can also open any ribbon **Grading** tool and type `Group Earthwork` at its 
 - `GRADINGGROUP Earthwork, Mode Fixed` keeps the selected members still during Grading
   Optimization; `Edge Hard` keeps their footprint when they move.
 - `DRAIN Inlet 1, 100, 50, Rim 101.5` places a drain the grade must meet; see [[Commands/drain]].
-- **Add rule** in the Grading Optimization window adds a rule the answer is judged by. Choose the rule and fill in
+- **New rule…** in the Grading Optimization window adds a rule the answer is judged by. Choose the rule and fill in
   its numbers; a rule about a place asks you to click it. Typed: `GRADINGRULE Earthwork, Slope, Pad Edge, 1, 2`.
   See [[Commands/gradingrule]].
 - `VOLUMES Ground, Earthwork` reports cut, fill and net against the existing-ground surface.

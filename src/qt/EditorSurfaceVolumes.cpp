@@ -1,6 +1,5 @@
 // The Volumes window (REQ-073: cut, fill and net between two surfaces, kept current while it is open) and the
 // Crossing Breaklines window (SURFCROSSBL as a list with buttons).
-#include "CadSurfaceEdit.hpp"
 #include "EditorSurfaceUi.hpp"
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
@@ -248,11 +247,8 @@ void EditorWindow::ShowVolumes() {
   connect(surface, &QPushButton::clicked, dialog, [this, base, comparison, status] {
     std::string name = "Depth";
     for (int n = 2; FindSurfaceIndex(m_State, name) >= 0; ++n) name = "Depth (" + std::to_string(n) + ")";
-    const size_t before = m_Log.size();
-    if (surfedit::CreateVolumeFromParents(m_State, name, S(base->currentText()), S(comparison->currentText()), m_Log) < 0 &&
-        m_Log.size() > before)
-      status->setText(Q(m_Log.back()));
-    Refresh();
+    Submit("VOLUMESURFACE " + Q(name) + ", " + base->currentText() + ", " + comparison->currentText());
+    if (FindSurfaceIndex(m_State, name) < 0 && !m_Log.empty()) status->setText(Q(m_Log.back()));
   });
   connect(table, &QPushButton::clicked, dialog, [this] { Submit("VOLTABLE PICK"); });
   connect(csv, &QPushButton::clicked, dialog, [this] { Submit("VOLCSV"); });

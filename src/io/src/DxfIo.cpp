@@ -376,14 +376,6 @@ bool NamedColorToRgbPacked(const std::string& c, uint32_t* rgb) {
   return false;
 }
 
-uint32_t ResolveLayerRgbPacked(const std::unordered_map<std::string, uint32_t>& layerRgb,
-                               const std::string& layer) {
-  auto it = layerRgb.find(layer);
-  if (it != layerRgb.end())
-    return it->second & 0xFFFFFFu;
-  return DxfRgbPackedFromAci(7);
-}
-
 std::string HexFromRgbPacked(uint32_t rgb) {
   char buf[16];
   std::snprintf(buf, sizeof(buf), "#%06X", static_cast<unsigned>(rgb & 0xFFFFFFu));

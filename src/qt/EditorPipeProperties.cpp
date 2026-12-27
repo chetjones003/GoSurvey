@@ -2,8 +2,6 @@
 // a user would type (PIPEPROP, PIPESYS), so the checks and undo are the command line's.
 #include "EditorWindow.hpp"
 
-#include "GoSurvey/Document/cadpiperun.hpp"
-
 #include <QComboBox>
 #include <QLineEdit>
 #include <QTimer>

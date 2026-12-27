@@ -1817,12 +1817,6 @@ void EditorViewport::leaveEvent(QEvent* event) {
   QOpenGLWidget::leaveEvent(event);
 }
 
-bool EditorViewport::WorldPoint(QPointF point, ray3d::Vec3& world) const {
-  const auto ray = CadViewCamera(m_State).ScreenRay(point.x(),
-      point.y(), width(), height());
-  return ray3d::RayPlaneIntersect(ray, CadPipeRunCompassPlane(m_State).value_or(CadActiveWorkPlane(m_State)), &world);
-}
-
 QRectF EditorViewport::ViewportScreenRect(const Viewport& viewport) const {
   const Camera camera = CadSheetCamera(m_State);
   double ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
@@ -2657,13 +2651,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     ExtendDragPath(m_Last);
     TryStartLasso(LeftHeldMs(*event));
   }
-  // A move only forgets what the last position showed. The acquired tracking points and the running rest
-  // outlive it: they are what object snap tracking measures from.
-  m_Snap = {};
-  m_Tracking = {};
-  m_TrackHint = {};
-  m_State.viewportSnapPickValid = false;
-  m_State.resolvedPointZValid = false;
+  ForgetCursorSnap();
   if (WorldPoint(m_Last, m_Cursor)) {
     const Camera camera = CadViewCamera(m_State);
     const bool paperTrimHover = m_State.active == AppCommandState::Kind::Trim &&

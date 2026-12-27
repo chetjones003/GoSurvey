@@ -15,6 +15,20 @@ namespace {
 }
 }  // namespace
 
+bool EditorViewport::WorldPoint(QPointF point, ray3d::Vec3& world) const {
+  const auto ray = CadViewCamera(m_State).ScreenRay(point.x(),
+      point.y(), width(), height());
+  return ray3d::RayPlaneIntersect(ray, CadPipeRunCompassPlane(m_State).value_or(CadActiveWorkPlane(m_State)), &world);
+}
+
+void EditorViewport::ForgetCursorSnap() {
+  m_Snap = {};
+  m_Tracking = {};
+  m_TrackHint = {};
+  m_State.viewportSnapPickValid = false;
+  m_State.resolvedPointZValid = false;
+}
+
 bool EditorViewport::OnSolidNearest() const {
   return m_Snap.valid && !m_State.objectSnapKindOverrideValid &&
          (m_Snap.kind == CadSnap::Kind::Face || m_Snap.kind == CadSnap::Kind::Edge);
