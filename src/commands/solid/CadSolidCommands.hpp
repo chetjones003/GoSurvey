@@ -248,10 +248,15 @@ void CadResolveSolidPick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane, 
 void CadResolveSolidCursor(AppCommandState& st, const ray3d::Vec3& cursor, const ray3d::Ray* ray);
 
 /// How far along \p axis from \p anchor the cursor is pointing: the height of the snapped point when
-/// there is an object snap off the base plane, otherwise the closest approach of \p ray to the axis.
+/// there is an object snap on a named point off the base plane, otherwise the closest approach of \p ray to the axis.
 /// False when neither says anything (plan view with no snap, or looking straight down the axis).
 [[nodiscard]] bool CadSolidAxisPick(const AppCommandState& st, const ray3d::Vec3& anchor, const ray3d::Vec3& axis,
                                     const ray3d::Vec3& cursor, const ray3d::Ray* ray, double* out);
+
+/// The spot a dragged distance is measured from: where the cursor's ray meets the plane through \p anchor square to
+/// \p axis, the first time it is asked, so the distance starts at zero under the cursor. Without a ray, \p anchor.
+[[nodiscard]] ray3d::Vec3 CadSolidDragFrom(std::optional<ray3d::Vec3>& from, const ray3d::Vec3& anchor,
+                                           const ray3d::Vec3& axis, const ray3d::Ray* ray);
 
 /// A typed distance goes the way the cursor points; a typed minus sign always means against the normal.
 [[nodiscard]] inline double CadTypedAlongPick(double typed, bool pickValid, double pick) {

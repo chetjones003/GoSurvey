@@ -1143,6 +1143,9 @@ struct AppCommandState {
   /// absolute plane placement through a point the user never aimed at. Starting at -1 makes the
   /// omission fail closed instead: a consumer that needs the kind checks for it.
   int viewportSnapPickKind = -1;
+  /// The snap is only the nearest spot on a solid's face or edge: wherever the cursor is over the solid, not a
+  /// point the user aimed at. A height being dragged ignores it (ef CadSolidAxisPick).
+  bool viewportSnapPickNearest = false;
   /// Command-line log cache for the selectable read-only multiline (rebuilt each frame from \ref log).
   std::vector<char> commandLogCacheBytes;
   size_t commandLogLastSizeForAutoscroll = 0;

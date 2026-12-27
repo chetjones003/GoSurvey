@@ -1639,7 +1639,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
   }
   if (!m_Ready) painter.drawText(rect(), Qt::AlignCenter, m_Error);
   painter.setPen(QColor("#7593ad"));
-  if (!paperSpace) painter.drawText(18, height() - 20, "WCS");
+  if (!paperSpace) painter.drawText(18, height() - 20, CadUcsIsWorld(m_State) ? "WCS" : "UCS");
   const viewcube::Scene cube = CubeScene();
   if (!paperSpace) PaintViewCube(painter, cube, m_PointerInside ? viewcube::HitTest(cube, m_Last.x(), m_Last.y()) : viewcube::Hit{});
   // PAN and ORBIT show their own native cursor (RefreshCommandCursor); painting the crosshair too would
@@ -2003,6 +2003,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     }
     m_State.viewportSnapPickValid = m_Snap.valid;
     if (m_Snap.valid) m_State.viewportSnapPickKind = static_cast<int>(m_Snap.kind);
+    m_State.viewportSnapPickNearest = OnSolidNearest();
     m_State.viewportSnapPickLocalX = m_Cursor.x;
     m_State.viewportSnapPickLocalY = m_Cursor.y;
     m_State.viewportSnapPickLocalZ = m_Cursor.z;
@@ -2087,6 +2088,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     if (!overlayHandled && (route == ViewportClickRoute::IdleSelection ||
                             route == ViewportClickRoute::GizmoHandlePick) &&
         (m_State.gizmoDragActive || !(event->modifiers() & Qt::ControlModifier))) {
+      m_SelectionPress = m_Last;
       overlayHandled = SubmitGizmoClick(m_State, ray,
           static_cast<double>(CadSnap::WorldToleranceFromPixels(
               height(), camera.orthoHalfH, kGizmoHandleGrabPx)), m_Log);
@@ -2798,6 +2800,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     m_State.viewportSnapPickLocalY = m_Cursor.y;
     m_State.viewportSnapPickLocalZ = m_Cursor.z;
     if (m_Snap.valid) m_State.viewportSnapPickKind = static_cast<int>(m_Snap.kind);
+    m_State.viewportSnapPickNearest = OnSolidNearest();
     m_State.uiCursorWorldX = CadCoord::WorldXFromLocal(m_State, m_Cursor.x);
     m_State.uiCursorWorldY = CadCoord::WorldYFromLocal(m_State, m_Cursor.y);
     m_State.uiCursorWorldZ = m_Cursor.z;

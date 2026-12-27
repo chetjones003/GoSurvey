@@ -408,7 +408,7 @@ bool CadSolidAxisPick(const AppCommandState& st, const ray3d::Vec3& anchor, cons
                       const ray3d::Vec3& cursor, const ray3d::Ray* ray, double* out) {
   constexpr double kMinDistance = 1e-9;
   double along = 0.0;
-  if (st.viewportSnapPickValid)
+  if (st.viewportSnapPickValid && !st.viewportSnapPickNearest)
     along = ray3d::Dot(axis, ray3d::Sub(cursor, anchor));
   if (std::fabs(along) <= kMinDistance && !(ray && ray->valid() && CadAxisDragParam(anchor, axis, *ray, &along)))
     return false;
@@ -416,6 +416,17 @@ bool CadSolidAxisPick(const AppCommandState& st, const ray3d::Vec3& anchor, cons
     return false;
   *out = along;
   return true;
+}
+
+ray3d::Vec3 CadSolidDragFrom(std::optional<ray3d::Vec3>& from, const ray3d::Vec3& anchor, const ray3d::Vec3& axis,
+                             const ray3d::Ray* ray) {
+  if (!from) {
+    ray3d::Vec3 at = anchor;
+    if (ray && ray->valid())
+      (void)ray3d::RayPlaneIntersect(*ray, {anchor, axis}, &at);
+    from = at;
+  }
+  return *from;
 }
 
 void CadResolveSolidCursor(AppCommandState& st, const ray3d::Vec3& cursor, const ray3d::Ray* ray) {

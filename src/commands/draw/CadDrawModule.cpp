@@ -503,7 +503,8 @@ void PolylineSession::onViewportPick(AppCommandState& st, const StepPickInput& p
   double wx = pick.localX;
   double wy = pick.localY;
   const bool nextPt = (phase == PolylinePhase::NeedNextPoint);
-  if (nextPt && !draftVerts.empty() && wx == firstX && wy == firstY) {
+  if (nextPt && draftVerts.size() >= 3 && wx == firstX && wy == firstY &&
+      std::fabs(CadCommitElevation(st) - draftVerts[2]) <= 1e-4) {
     if (draftSegments == 0)
       log.push_back("POLYLINE CLOSE — need at least one segment after the start point.");
     else

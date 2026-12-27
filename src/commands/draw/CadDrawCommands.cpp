@@ -1015,8 +1015,9 @@ bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<s
   }
 
   constexpr double kCloseEps = 1e-4;
+  // Elevation counts: in an upright UCS a vertex straight above the first one is a different point.
   if (pl->draftVerts.size() >= 9 && std::fabs(x - pl->firstX) <= kCloseEps &&
-      std::fabs(y - pl->firstY) <= kCloseEps) {
+      std::fabs(y - pl->firstY) <= kCloseEps && std::fabs(vz - pl->draftVerts[2]) <= kCloseEps) {
     if (!pl->draftBulge.empty())
       pl->draftBulge.back() = CadPolylineDraftBulgeForNextPoint(st, pl->firstX, pl->firstY);
     CommitPolylineDraft(st, true, log);
