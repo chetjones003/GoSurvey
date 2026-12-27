@@ -145,12 +145,25 @@ Import Carlson SurvCE/SurvPC or TDS **`.rw5`** raw data with **`IMPORTRW5`** (or
 
 ---
 
+## Client CAD standards & multi-deliverable rebuild (`F2FSTANDARD`)
+
+Run **`F2FSTANDARD`** (`F2FSWITCH`, `CLIENTSTANDARD`) — or click **Survey → Field-to-Finish → Client Standard** — to re-process the same survey points through a different code library or client CAD standard so one survey produces deliverables for multiple clients without touching point data:
+
+- **Built-in & external standards:** Pick a built-in preset (*GoSurvey Standard (NCS / APWA)*, *State DOT / Highway Standard*, *Municipal / Utility Standard*, *ALTA / NSPS Land Title Standard*) or click **Load Standard File…** to load any GoSurvey (`.json`, `.xlsx`, `.csv`), Carlson (`.fld`), or Civil 3D (`.fdb_x`, `.f2f_x`, `.xml`) library.
+- **Live impact preview:** Inspect every code's layer, linetype, block symbol, and point label style changes — plus any codes unmatched in the target standard — before applying.
+- **Points stay untouched:** Point IDs, coordinates (N/E/Z), and `Raw code` (`rawDescription`) are never modified; only generated layers, linework, symbols, and styles update.
+- **Hand-edited geometry policy:** Choose **Keep hand-edited (detached) geometry** (default) to preserve `F2FDETACH` edits, or **Reset & rebuild all** for a clean client deliverable.
+- **In-place or side-by-side copy:** Click **Rebuild Current Drawing** (one undoable step) or **Save Copy as New Drawing…** to write a standalone `.dwg`/`.dxf` deliverable without altering your open drawing.
+
+---
+
 ## Commands
 
 | Command | Aliases | What it does |
 |---|---|---|
 | `F2FLIBRARY` | — | Open the drawing's Field-to-Finish Code Library dialog |
 | `F2FTEMPLATE` | `F2FTEMPLATES`, `CODETEMPLATE` | Open the in-app Field-to-Finish Template Creator window |
+| `F2FSTANDARD` | `F2FSWITCH`, `CLIENTSTANDARD` | Rebuild the drawing through another code library / client standard or save a side-by-side copy |
 | `F2FREBUILD` | `FIELDTOFINISH` | Rebuild all live Field-to-Finish linework and symbols |
 | `F2FDETACH` | — | Detach selected managed polylines/symbols into ordinary editable geometry |
 | `F2FRELINK` | — | Clear detached keys and rebuild all managed Field-to-Finish geometry |

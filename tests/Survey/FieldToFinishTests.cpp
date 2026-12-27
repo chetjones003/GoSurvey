@@ -646,4 +646,56 @@ TEST_CASE("Field Review checks detect rod-height bust, zig-zag, crossing breakli
     CHECK(clearedBuilt.strings[0].vertexCount() == 2);
     CHECK(casePts[0].rawDescription == "ep1 BEG");
   }
+
+  SECTION("Issue #1863: same points processed through two client standards yield expected layers, symbols, linetypes, and label styles") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(2, 20.0, 0.0, 100.5, "EP1 END"),
+        MakePoint(3, 5.0, 10.0, 99.8, "MH"),
+        MakePoint(4, 15.0, 10.0, 101.2, "FL1 BEG"),
+        MakePoint(5, 25.0, 10.0, 101.0, "FL1 END"),
+    };
+    const std::vector<FieldCodeLibrary> stds = BuiltInClientStandards();
+    REQUIRE(stds.size() >= 4);
+    const FieldCodeLibrary& ncs = stds[0];
+    const FieldCodeLibrary& dot = stds[1];
+    const FieldCodeLibrary& muni = stds[2];
+
+    const FieldToFinishResult rNcs = BuildFieldToFinish(pts, ncs);
+    const FieldToFinishResult rDot = BuildFieldToFinish(pts, dot);
+    const FieldToFinishResult rMuni = BuildFieldToFinish(pts, muni);
+
+    REQUIRE(rNcs.strings.size() == 2);
+    REQUIRE(rDot.strings.size() == 2);
+    REQUIRE(rMuni.strings.size() == 2);
+    CHECK(rNcs.strings[0].layer == "V-ROAD-EDGE");
+    CHECK(rDot.strings[0].layer == "DOT-RDWY-PAVE");
+    CHECK(rMuni.strings[0].layer == "MUNI-STREET-EP");
+    CHECK(rDot.strings[1].layer == "DOT-RDWY-GUTR");
+    CHECK(rDot.strings[1].linetype == "DASHED");
+
+    REQUIRE(rDot.symbols.size() == 1);
+    CHECK(rDot.symbols[0].blockName == "DOT_MH");
+    CHECK(rDot.symbols[0].layer == "DOT-DRNG-STRC");
+    REQUIRE(rMuni.symbols.size() == 1);
+    CHECK(rMuni.symbols[0].blockName == "MUNI_MH");
+    CHECK(rMuni.symbols[0].layer == "MUNI-SEWER-MH");
+
+    // Verify label style propagation on point assignments.
+    REQUIRE(rDot.pointAssignments.size() == 5);
+    CHECK(rDot.pointAssignments[2].labelStyleName == "Elevation and Description");
+    CHECK(rMuni.pointAssignments[2].labelStyleName == "Point#-Elevation-Description");
+
+    // PreviewStandardSwitch summarizes layer, symbol, linetype, and label style changes accurately.
+    const StandardSwitchPreview pv = PreviewStandardSwitch(pts, ncs, dot);
+    CHECK(pv.stringsBefore == 2);
+    CHECK(pv.stringsAfter == 2);
+    CHECK(pv.symbolsBefore == 0);
+    CHECK(pv.symbolsAfter == 1);
+    CHECK(pv.layerChanges == 3);
+    CHECK(pv.symbolChanges == 1);
+    CHECK(pv.linetypeChanges == 3);
+    CHECK(pv.labelStyleChanges == 1);
+    CHECK(pv.newlyUnmatchedPoints == 0);
+  }
 }

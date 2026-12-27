@@ -1075,3 +1075,103 @@ TEST_CASE("F2F Issue #1861: RW5 raw observations recompute points, live linework
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
 }
+
+TEST_CASE("F2F Issue #1863: rebuild drawing through a second client standard, preserve points & detached edits, undo, and export side-by-side",
+          "[f2f][standard][workflow][issue1863]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(1, 0.0, 0.0, 100.0, "EP1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(2, 20.0, 0.0, 100.5, "EP1 END"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(3, 0.0, 10.0, 101.0, "FL1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(4, 20.0, 10.0, 101.2, "FL1 END"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(5, 10.0, 5.0, 99.5, "MH"));
+
+  const auto standards = f2f::BuiltInClientStandards();
+  REQUIRE(standards.size() >= 3);
+  const f2f::FieldCodeLibrary& dotStd = standards[1];   // State DOT / Highway Standard
+  const f2f::FieldCodeLibrary& muniStd = standards[2];  // Municipal / Utility Standard
+
+  REQUIRE(RebuildFieldToFinish(st, &log).stringsBuilt == 2);
+  REQUIRE(st.drawing.userPolylineAttrs.size() == 2);
+  CHECK(st.drawing.userPolylineAttrs[0].layer == "V-ROAD-EDGE");
+
+  // Detach FL1 (simulate a hand-edited polyline) to verify DetachedContentPolicy.
+  st.selection = {SelectedEntity{SelectedEntity::Type::Polyline, 1}};
+  REQUIRE(DetachSelectedFieldToFinishEntities(st, &log) == 1);
+  REQUIRE(st.drawing.fieldToFinish.detachedKeys.size() == 1);
+  st.drawing.userPolylineAttrs[1].layer = "HAND-EDITED-LAYER";
+
+  // Snapshot original point coordinates & raw descriptions (must stay bit-for-bit identical!).
+  struct PtSnap { int id; double e, n, z; std::string raw; };
+  std::vector<PtSnap> origPts;
+  for (const auto& p : st.drawing.surveyPoints) origPts.push_back({p.id, p.easting, p.northing, p.elevation, p.rawDescription});
+
+  // 1) Export a side-by-side deliverable copy using Municipal Standard without touching the active drawing!
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path tempDir =
+      std::filesystem::temp_directory_path() / ("gosurvey_f2f_1863_" + std::to_string(stamp));
+  std::filesystem::create_directories(tempDir);
+  const std::filesystem::path muniOut = tempDir / "site_municipal.dxf";
+
+  StandardRebuildOptions exportOpts;
+  exportOpts.detachedPolicy = f2f::DetachedContentPolicy::RelinkAll;
+  std::string expErr;
+  REQUIRE(ExportDrawingWithCodeLibrary(st, muniStd, exportOpts, muniOut.u8string(), &log, &expErr));
+  CHECK(expErr.empty());
+  CHECK(std::filesystem::exists(muniOut));
+  CHECK(std::filesystem::file_size(muniOut) > 100);
+  // Active drawing stayed completely untouched on GoSurvey Default!
+  CHECK(st.drawing.fieldToFinish.library.name == "GoSurvey Default");
+
+  // 2) Switch active drawing in-place to State DOT Standard with PreserveDetached:
+  StandardRebuildOptions preserveOpts;
+  preserveOpts.detachedPolicy = f2f::DetachedContentPolicy::PreserveDetached;
+  FieldToFinishRebuildSummary dotSum;
+  REQUIRE(RebuildDrawingWithCodeLibrary(st, dotStd, preserveOpts, &log, &dotSum));
+  CHECK(st.drawing.fieldToFinish.library.name == "State DOT / Highway Standard");
+  CHECK(dotSum.stringsBuilt == 1);  // Only live EP1 rebuilt; detached FL1 preserved!
+  CHECK(dotSum.symbolsBuilt == 1);  // DOT_MH auto-created and placed!
+  REQUIRE(st.drawing.cadBlockRefs.size() == 1);
+  CHECK(st.drawing.cadBlockRefs[0].defName == "DOT_MH");
+  CHECK(st.drawing.cadBlockRefAttrs[0].layer == "DOT-DRNG-STRC");
+  CHECK(st.drawing.surveyPoints[4].labelStyleName == "Elevation and Description");
+
+  bool foundDotEp = false;
+  bool foundHandDetached = false;
+  for (const auto& a : st.drawing.userPolylineAttrs) {
+    if (a.layer == "DOT-RDWY-PAVE") foundDotEp = true;
+    if (a.layer == "HAND-EDITED-LAYER" && a.fieldToFinishKey.empty()) foundHandDetached = true;
+  }
+  CHECK(foundDotEp);
+  CHECK(foundHandDetached);
+
+  // Verify every SurveyPoint's ID, E, N, Z, and rawDescription is bit-for-bit identical!
+  REQUIRE(st.drawing.surveyPoints.size() == origPts.size());
+  for (std::size_t i = 0; i < origPts.size(); ++i) {
+    CHECK(st.drawing.surveyPoints[i].id == origPts[i].id);
+    CHECK(st.drawing.surveyPoints[i].easting == origPts[i].e);
+    CHECK(st.drawing.surveyPoints[i].northing == origPts[i].n);
+    CHECK(st.drawing.surveyPoints[i].elevation == origPts[i].z);
+    CHECK(st.drawing.surveyPoints[i].rawDescription == origPts[i].raw);
+  }
+
+  // 3) Single-step Undo restores GoSurvey Default library, layers, and removes DOT_MH symbol cleanly!
+  REQUIRE(DoUndo(st, log));
+  CHECK(st.drawing.fieldToFinish.library.name == "GoSurvey Default");
+  CHECK(st.drawing.cadBlockRefs.empty());
+
+  // 4) Switch with RelinkAll clears detachedKeys and rebuilds both EP1 and FL1 under Municipal Standard!
+  StandardRebuildOptions relinkOpts;
+  relinkOpts.detachedPolicy = f2f::DetachedContentPolicy::RelinkAll;
+  FieldToFinishRebuildSummary muniSum;
+  REQUIRE(RebuildDrawingWithCodeLibrary(st, muniStd, relinkOpts, &log, &muniSum));
+  CHECK(st.drawing.fieldToFinish.detachedKeys.empty());
+  CHECK(muniSum.stringsBuilt == 2);
+  CHECK(muniSum.symbolsBuilt == 1);
+  CHECK(st.drawing.cadBlockRefs[0].defName == "MUNI_MH");
+  CHECK(st.drawing.cadBlockRefAttrs[0].layer == "MUNI-SEWER-MH");
+  CHECK(st.drawing.surveyPoints[4].labelStyleName == "Point#-Elevation-Description");
+
+  std::error_code ec;
+  std::filesystem::remove_all(tempDir, ec);
+}

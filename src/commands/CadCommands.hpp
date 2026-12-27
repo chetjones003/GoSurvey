@@ -1727,6 +1727,25 @@ std::size_t FixAllTypoCodeOccurrences(AppCommandState& st, const std::string& fr
 bool RemoveRememberedTypoAlias(AppCommandState& st, const std::string& fromBaseCode,
                                std::vector<std::string>* log = nullptr);
 
+/// Options controlling how a drawing is rebuilt through a different code library / client standard (#1863).
+struct StandardRebuildOptions {
+  GoSurvey::Survey::f2f::DetachedContentPolicy detachedPolicy =
+      GoSurvey::Survey::f2f::DetachedContentPolicy::PreserveDetached;
+  bool preserveRememberedAliases = true;
+  bool autoCreateMissingBlockDefs = true;
+};
+/// Rebuilds the active drawing through \p targetLibrary in one undo step without mutating point IDs,
+/// coordinates, or rawDescription (#1863).
+bool RebuildDrawingWithCodeLibrary(AppCommandState& st, const GoSurvey::Survey::f2f::FieldCodeLibrary& targetLibrary,
+                                   const StandardRebuildOptions& opts = {}, std::vector<std::string>* log = nullptr,
+                                   FieldToFinishRebuildSummary* outSummary = nullptr);
+/// Exports a copy of \p sourceState rebuilt through \p targetLibrary to \p outputPath (DWG/DXF) so two
+/// client CAD standard deliverables exist side by side without modifying the active drawing (#1863).
+bool ExportDrawingWithCodeLibrary(const AppCommandState& sourceState,
+                                  const GoSurvey::Survey::f2f::FieldCodeLibrary& targetLibrary,
+                                  const StandardRebuildOptions& opts, const std::string& outputPath,
+                                  std::vector<std::string>* log = nullptr, std::string* err = nullptr);
+
 /// Summary returned after re-reducing raw observations and syncing survey points (issue #1861).
 struct RawObsRecomputeSummary {
   std::size_t shotsUpdated = 0;

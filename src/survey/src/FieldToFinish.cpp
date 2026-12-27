@@ -702,6 +702,7 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
         assign.color = entry->color.empty() ? "ByLayer" : entry->color;
         assign.linetype = entry->linetype.empty() ? "ByLayer" : entry->linetype;
         assign.pointStyleName = entry->pointStyleName;
+        assign.labelStyleName = entry->labelStyleName;
         assign.fullDescription = entry->fullDescription;
         if (!act.notes.empty() && !assign.fullDescription.empty()) {
           assign.fullDescription += " " + act.notes;
@@ -784,6 +785,195 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
   }
 
   return out;
+}
+
+std::vector<FieldCodeLibrary> BuiltInClientStandards() {
+  std::vector<FieldCodeLibrary> standards;
+
+  // 1. GoSurvey Standard (NCS / APWA)
+  FieldCodeLibrary ncs = DefaultFieldCodeLibrary();
+  ncs.name = "GoSurvey Standard (NCS / APWA)";
+  for (FieldCodeEntry& e : ncs.entries) {
+    if (e.labelStyleName.empty()) e.labelStyleName = "Standard";
+  }
+  standards.push_back(ncs);
+
+  auto applyRule = [](FieldCodeLibrary& lib, std::string_view code, std::string_view layer,
+                      std::string_view color, std::string_view linetype, std::string_view blockName,
+                      std::string_view labelStyle) {
+    for (FieldCodeEntry& e : lib.entries) {
+      if (!CodeEqualsIgnoreCase(e.code, code)) continue;
+      if (!layer.empty()) e.layer = std::string(layer);
+      if (!color.empty()) e.color = std::string(color);
+      if (!linetype.empty()) e.linetype = std::string(linetype);
+      e.blockName = std::string(blockName);
+      if (!labelStyle.empty()) e.labelStyleName = std::string(labelStyle);
+      return;
+    }
+  };
+
+  // 2. State DOT / Highway Standard
+  FieldCodeLibrary dot = DefaultFieldCodeLibrary();
+  dot.name = "State DOT / Highway Standard";
+  for (FieldCodeEntry& e : dot.entries) {
+    if (e.layer.rfind("V-ROAD-", 0) == 0) e.layer = "DOT-RDWY-" + e.layer.substr(7);
+    else if (e.layer.rfind("V-TOPO-", 0) == 0) e.layer = "DOT-TOPO-" + e.layer.substr(7);
+    else if (e.layer.rfind("V-SITE-", 0) == 0) e.layer = "DOT-SITE-" + e.layer.substr(7);
+    else if (e.layer.rfind("V-BLDG-", 0) == 0) e.layer = "DOT-BLDG-" + e.layer.substr(7);
+    else if (e.layer.rfind("V-STRM-", 0) == 0) e.layer = "DOT-DRNG-" + e.layer.substr(7);
+    else if (e.layer.rfind("V-SSWR-", 0) == 0) e.layer = "DOT-SWR-" + e.layer.substr(7);
+    else if (e.layer.rfind("V-WATR-", 0) == 0) e.layer = "DOT-WTR-" + e.layer.substr(7);
+    else if (e.layer.rfind("V-POWR-", 0) == 0) e.layer = "DOT-UTIL-" + e.layer.substr(7);
+    else if (e.layer.rfind("V-CTRL-", 0) == 0) e.layer = "DOT-CTRL-" + e.layer.substr(7);
+    else if (e.layer.rfind("V-PROP-", 0) == 0) e.layer = "DOT-ROW-" + e.layer.substr(7);
+    else if (!e.layer.empty()) e.layer = "DOT-" + e.layer;
+    e.labelStyleName = (e.kind == FeatureKind::Point) ? "Elevation and Description" : "Standard";
+  }
+  applyRule(dot, "EP", "DOT-RDWY-PAVE", "White", "Continuous", "", "Standard");
+  applyRule(dot, "TBC", "DOT-RDWY-CURB", "Yellow", "Continuous", "", "Standard");
+  applyRule(dot, "FL", "DOT-RDWY-GUTR", "Cyan", "DASHED", "", "Standard");
+  applyRule(dot, "CL", "DOT-RDWY-CNTR", "Red", "CENTER", "", "Standard");
+  applyRule(dot, "MH", "DOT-DRNG-STRC", "Green", "Continuous", "DOT_MH", "Elevation and Description");
+  applyRule(dot, "CB", "DOT-DRNG-INLT", "Green", "Continuous", "DOT_INLET", "Elevation and Description");
+  applyRule(dot, "HYD", "DOT-WTR-HYDR", "Blue", "Continuous", "DOT_HYD", "Description Only");
+  applyRule(dot, "PP", "DOT-UTIL-POLE", "Red", "Continuous", "DOT_POLE", "Description Only");
+  applyRule(dot, "TREE", "DOT-VEG-TREE", "Green", "Continuous", "DOT_TREE", "Description Only");
+  standards.push_back(std::move(dot));
+
+  // 3. Municipal / Utility Standard
+  FieldCodeLibrary muni = DefaultFieldCodeLibrary();
+  muni.name = "Municipal / Utility Standard";
+  for (FieldCodeEntry& e : muni.entries) {
+    if (e.layer.rfind("V-", 0) == 0) e.layer = "MUNI-" + e.layer.substr(2);
+    else if (!e.layer.empty()) e.layer = "MUNI-" + e.layer;
+    e.labelStyleName = (e.kind == FeatureKind::Point) ? "Point#-Elevation-Description" : "Description Only";
+  }
+  applyRule(muni, "EP", "MUNI-STREET-EP", "Gray", "Continuous", "", "Description Only");
+  applyRule(muni, "TBC", "MUNI-STREET-CURB", "Orange", "Continuous", "", "Description Only");
+  applyRule(muni, "MH", "MUNI-SEWER-MH", "Magenta", "Continuous", "MUNI_MH", "Point#-Elevation-Description");
+  applyRule(muni, "CB", "MUNI-STORM-CB", "Cyan", "Continuous", "MUNI_CB", "Point#-Elevation-Description");
+  applyRule(muni, "WV", "MUNI-WATER-VALVE", "Blue", "Continuous", "MUNI_WV", "Point#-Elevation-Description");
+  applyRule(muni, "HYD", "MUNI-WATER-HYD", "Blue", "Continuous", "MUNI_HYD", "Description Only");
+  applyRule(muni, "PP", "MUNI-ELEC-POLE", "Red", "Continuous", "MUNI_PP", "Description Only");
+  standards.push_back(std::move(muni));
+
+  // 4. ALTA / NSPS Land Title Standard
+  FieldCodeLibrary alta = DefaultFieldCodeLibrary();
+  alta.name = "ALTA / NSPS Land Title Standard";
+  for (FieldCodeEntry& e : alta.entries) {
+    if (e.layer.rfind("V-BLDG-", 0) == 0) e.layer = "ALTA-BLDG";
+    else if (e.layer.rfind("V-PROP-", 0) == 0 || e.layer.rfind("V-CTRL-", 0) == 0) e.layer = "ALTA-BNDY";
+    else if (e.layer.rfind("V-ROAD-", 0) == 0) e.layer = "ALTA-PAVE";
+    else if (e.layer.rfind("V-SITE-", 0) == 0) e.layer = "ALTA-IMPR";
+    else if (e.layer.rfind("V-STRM-", 0) == 0 || e.layer.rfind("V-SSWR-", 0) == 0 ||
+             e.layer.rfind("V-WATR-", 0) == 0 || e.layer.rfind("V-POWR-", 0) == 0) e.layer = "ALTA-UTIL";
+    else e.layer = "ALTA-TOPO";
+    e.labelStyleName = "Description Only";
+  }
+  applyRule(alta, "BLDG", "ALTA-BLDG", "Yellow", "Continuous", "", "Description Only");
+  applyRule(alta, "FNC", "ALTA-FENCE", "Orange", "DASHED", "", "Description Only");
+  applyRule(alta, "EP", "ALTA-PAVE", "White", "Continuous", "", "Description Only");
+  applyRule(alta, "MH", "ALTA-UTIL", "Cyan", "Continuous", "ALTA_MH", "Description Only");
+  applyRule(alta, "IPF", "ALTA-MONUMENT", "Red", "Continuous", "ALTA_MON", "Point#-Elevation-Description");
+  applyRule(alta, "IPS", "ALTA-MONUMENT", "Red", "Continuous", "ALTA_MON", "Point#-Elevation-Description");
+  standards.push_back(std::move(alta));
+
+  return standards;
+}
+
+StandardSwitchPreview PreviewStandardSwitch(const std::vector<SurveyPoint>& points,
+                                            const FieldCodeLibrary& fromLibrary,
+                                            const FieldCodeLibrary& toLibrary,
+                                            const std::unordered_set<std::string>& detachedKeys,
+                                            const std::map<int, std::string>& pointCodeOverrides,
+                                            DetachedContentPolicy detachedPolicy, bool preserveAliases) {
+  FieldCodeLibrary effectiveTarget = toLibrary;
+  if (preserveAliases) {
+    for (const FieldCodeAlias& al : fromLibrary.aliases) {
+      if (!effectiveTarget.FindAlias(al.fromCode) && effectiveTarget.Find(al.toCode) != nullptr) {
+        effectiveTarget.SetAlias(al.fromCode, al.toCode);
+      }
+    }
+  }
+
+  const std::unordered_set<std::string> emptyDetached;
+  const std::unordered_set<std::string>& afterDetached =
+      (detachedPolicy == DetachedContentPolicy::RelinkAll) ? emptyDetached : detachedKeys;
+
+  const FieldToFinishResult before = BuildFieldToFinish(points, fromLibrary, detachedKeys, pointCodeOverrides);
+  const FieldToFinishResult after = BuildFieldToFinish(points, effectiveTarget, afterDetached, pointCodeOverrides);
+
+  StandardSwitchPreview preview;
+  preview.fromLibraryName = fromLibrary.name;
+  preview.toLibraryName = toLibrary.name;
+  preview.stringsBefore = before.strings.size();
+  preview.stringsAfter = after.strings.size();
+  preview.symbolsBefore = before.symbols.size();
+  preview.symbolsAfter = after.symbols.size();
+  preview.preservedDetachedCount =
+      (detachedPolicy == DetachedContentPolicy::PreserveDetached) ? detachedKeys.size() : 0;
+
+  std::unordered_set<int> beforeUnmatched(before.unmatchedPointIds.begin(), before.unmatchedPointIds.end());
+  for (int pid : after.unmatchedPointIds) {
+    if (beforeUnmatched.find(pid) == beforeUnmatched.end()) ++preview.newlyUnmatchedPoints;
+  }
+
+  // Tally used codes from before and after assignments accurately.
+  std::map<std::string, std::size_t> beforeCounts;
+  std::map<std::string, std::size_t> afterCounts;
+  for (const PointCodeAssignment& pa : before.pointAssignments) {
+    if (!pa.primaryCode.empty()) ++beforeCounts[UpperAscii(pa.primaryCode)];
+  }
+  for (const PointCodeAssignment& pa : after.pointAssignments) {
+    if (!pa.primaryCode.empty()) ++afterCounts[UpperAscii(pa.primaryCode)];
+  }
+  std::map<std::string, std::size_t> codeCounts = beforeCounts;
+  for (const auto& [code, cnt] : afterCounts) {
+    auto& dst = codeCounts[code];
+    dst = std::max(dst, cnt);
+  }
+
+  auto normLayer = [](const FieldCodeEntry* e) -> std::string {
+    if (!e) return "";
+    return e->layer.empty() ? "0" : e->layer;
+  };
+  auto normLt = [](const FieldCodeEntry* e) -> std::string {
+    if (!e) return "";
+    return e->linetype.empty() ? "ByLayer" : e->linetype;
+  };
+
+  for (const auto& [code, count] : codeCounts) {
+    const FieldCodeEntry* fe = fromLibrary.Find(code);
+    const FieldCodeEntry* te = effectiveTarget.Find(code);
+    if (!te) te = effectiveTarget.ResolveAlias(code);
+
+    StandardCodeDiff diff;
+    diff.code = code;
+    diff.shotCount = count;
+    diff.fromLayer = normLayer(fe);
+    diff.toLayer = normLayer(te);
+    diff.fromLinetype = normLt(fe);
+    diff.toLinetype = normLt(te);
+    diff.fromSymbol = fe ? fe->blockName : "";
+    diff.toSymbol = te ? te->blockName : "";
+    diff.fromLabelStyle = fe ? fe->labelStyleName : "";
+    diff.toLabelStyle = te ? te->labelStyleName : "";
+    diff.matchedInTarget = (te != nullptr);
+
+    const bool layerDiff = diff.fromLayer != diff.toLayer;
+    const bool symDiff = diff.fromSymbol != diff.toSymbol;
+    const bool ltDiff = diff.fromLinetype != diff.toLinetype;
+    const bool lblDiff = diff.fromLabelStyle != diff.toLabelStyle;
+    diff.changed = !diff.matchedInTarget || layerDiff || symDiff || ltDiff || lblDiff;
+
+    if (layerDiff) ++preview.layerChanges;
+    if (symDiff) ++preview.symbolChanges;
+    if (ltDiff) ++preview.linetypeChanges;
+    if (lblDiff) ++preview.labelStyleChanges;
+    preview.codeDiffs.push_back(std::move(diff));
+  }
+
+  return preview;
 }
 
 }  // namespace GoSurvey::Survey::f2f

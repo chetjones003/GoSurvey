@@ -209,6 +209,12 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
                                                    st.drawing.surveyPointLabelStyles);
       pointChanged = true;
     }
+    if (!pa.labelStyleName.empty() && pt.labelStyleName != pa.labelStyleName) {
+      pt.labelStyleName = pa.labelStyleName;
+      pt.labelStyle = ResolveSurveyPointLabelStyle(pt, st.drawing.surveyPointStyles,
+                                                   st.drawing.surveyPointLabelStyles);
+      pointChanged = true;
+    }
     if (!pa.fullDescription.empty()) {
       const auto prevIt = autoExpanded.find(pt.id);
       const bool uneditedByUser = pt.description.empty() || pt.description == pt.rawDescription ||
@@ -906,9 +912,138 @@ bool RemoveRememberedTypoAlias(AppCommandState& st, const std::string& fromBaseC
   return true;
 }
 
+namespace {
+
+void EnsureStandardSymbolBlockDef(AppCommandState& st, const std::string& blockName) {
+  if (blockName.empty() || CadBlockFindDef(st.drawing.blockDefs, blockName) >= 0) return;
+  CadBlockDefinition def;
+  def.name = blockName;
+  def.description = "Field-to-Finish client standard symbol";
+  EntityAttributes a;
+  a.layer = "0";
+  a.color = "ByBlock";
+  a.linetype = "ByBlock";
+  // Unit-radius circle + crosshair on layer 0 / ByBlock so it inherits the symbol's layer and color cleanly.
+  def.content.userCirclesCxCyZR.insert(def.content.userCirclesCxCyZR.end(), {0.0, 0.0, 0.0, 1.0});
+  def.content.userCircleAttrs.push_back(a);
+  def.content.userCircleNormals.insert(def.content.userCircleNormals.end(), {0.0f, 0.0f, 1.0f});
+  def.content.circleVis.emplace_back();
+  def.content.userLinesFlat.insert(def.content.userLinesFlat.end(),
+                                   {-1.25, 0.0, 0.0, 1.25, 0.0, 0.0, 0.0, -1.25, 0.0, 0.0, 1.25, 0.0});
+  def.content.userLineAttrs.push_back(a);
+  def.content.userLineAttrs.push_back(a);
+  def.content.lineVis.emplace_back();
+  def.content.lineVis.emplace_back();
+  st.drawing.blockDefs.push_back(std::move(def));
+}
+
+}  // namespace
+
+bool RebuildDrawingWithCodeLibrary(AppCommandState& st, const f2f::FieldCodeLibrary& targetLibrary,
+                                   const StandardRebuildOptions& opts, std::vector<std::string>* log,
+                                   FieldToFinishRebuildSummary* outSummary) {
+  if (ActiveProjectPointsReadOnly(st)) {
+    if (log) log->push_back("F2FSTANDARD — the project is read-only; nothing was rebuilt.");
+    return false;
+  }
+  if (st.blockEditActive) {
+    if (log) log->push_back("F2FSTANDARD — close the block editor first (BCLOSE).");
+    return false;
+  }
+  if (targetLibrary.entries.empty()) {
+    if (log) log->push_back("F2FSTANDARD — target code library has no entries.");
+    return false;
+  }
+
+  f2f::FieldCodeLibrary nextLib = targetLibrary;
+  if (opts.preserveRememberedAliases) {
+    for (const f2f::FieldCodeAlias& al : st.drawing.fieldToFinish.library.aliases) {
+      if (!nextLib.FindAlias(al.fromCode) && nextLib.Find(al.toCode) != nullptr) {
+        nextLib.SetAlias(al.fromCode, al.toCode);
+      }
+    }
+  }
+
+  const std::string stdName = nextLib.name.empty() ? std::string("Client Standard") : nextLib.name;
+  PushUndoSnapshot(st, "Switch Field-to-Finish standard: " + stdName);
+
+  st.drawing.fieldToFinish.library = std::move(nextLib);
+  if (opts.detachedPolicy == f2f::DetachedContentPolicy::RelinkAll) {
+    st.drawing.fieldToFinish.detachedKeys.clear();
+  }
+  if (opts.autoCreateMissingBlockDefs) {
+    for (const f2f::FieldCodeEntry& e : st.drawing.fieldToFinish.library.entries) {
+      if (!e.blockName.empty()) EnsureStandardSymbolBlockDef(st, e.blockName);
+    }
+  }
+
+  const FieldToFinishRebuildSummary sum =
+      RebuildFieldToFinish(st, log, /*forceEvenIfAutoOff=*/true, /*syncLayerStyles=*/true);
+
+  std::vector<std::string> surfLog;
+  for (CadSurface& surf : st.drawing.cadSurfaces) {
+    if ((surf.fieldToFinishBreaklines || surf.fieldToFinishPoints) && !surf.dataShortcutReadOnly) {
+      BuildSurfaceFromSources(st, surf, log ? *log : surfLog);
+      surf.builtAtRevision = st.cadGpuRevision;
+    }
+  }
+  BumpCadGpuCache(st);
+
+  if (outSummary) *outSummary = sum;
+  if (log) {
+    log->push_back("F2FSTANDARD — rebuilt drawing through \"" + stdName + "\" (" +
+                   std::to_string(sum.stringsBuilt) + " string(s), " + std::to_string(sum.symbolsBuilt) +
+                   " symbol(s), " + std::to_string(sum.pointsStyled) + " point(s) styled; point coordinates & raw codes untouched).");
+  }
+  return true;
+}
+
+bool ExportDrawingWithCodeLibrary(const AppCommandState& sourceState, const f2f::FieldCodeLibrary& targetLibrary,
+                                  const StandardRebuildOptions& opts, const std::string& outputPath,
+                                  std::vector<std::string>* log, std::string* err) {
+  if (outputPath.empty()) {
+    if (err) *err = "No output file path provided.";
+    return false;
+  }
+  if (targetLibrary.entries.empty()) {
+    if (err) *err = "Target code library has no entries.";
+    return false;
+  }
+
+  // Clone only drawing content into a standalone AppCommandState so the active drawing is never mutated.
+  AppCommandState copy;
+  copy.drawing = sourceState.drawing;
+  copy.activeDrawingIdx = 0;
+
+  std::vector<std::string> localLog;
+  if (!RebuildDrawingWithCodeLibrary(copy, targetLibrary, opts, &localLog)) {
+    if (err) *err = "Failed to rebuild drawing copy through the target standard.";
+    return false;
+  }
+
+  bool hasDwgLoss = false;
+  const bool saved = SaveDrawingDocument(copy, outputPath.c_str(), log ? *log : localLog, &hasDwgLoss);
+  if (!saved) {
+    if (err) *err = "Could not save rebuilt drawing to \"" + outputPath + "\".";
+    return false;
+  }
+  if (log) {
+    log->push_back("F2FSTANDARD — saved side-by-side deliverable \"" + outputPath + "\" using \"" +
+                   targetLibrary.name + "\".");
+  }
+  return true;
+}
+
 namespace stepengine {
 
 void RegisterFieldToFinishCommands(CommandRegistry& reg) {
+  reg.Add({"f2fstandard", "f2fswitch,clientstandard",
+           "Rebuild this survey through a different Field-to-Finish code library or client CAD standard, or save a side-by-side deliverable",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
+             st.showClientStandardWindow = true;
+             log.push_back("F2FSTANDARD — Client Standard / Library Switcher opened.");
+           }});
   reg.Add({"f2frebuild", "fieldtofinish",
            "Rebuild live Field-to-Finish linework and symbols from survey point codes",
            CadCommandKind::None, false, true,

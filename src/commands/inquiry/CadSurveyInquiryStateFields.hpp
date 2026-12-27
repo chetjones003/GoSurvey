@@ -80,6 +80,7 @@
   bool showFieldToFinishLibraryWindow = false;   ///< Field-to-Finish Code Library dialog (issue #1860).
   bool showFieldToFinishTemplateWindow = false;  ///< Field-to-Finish Template Creator window (issue #1860).
   bool showFieldReviewDock = false;              ///< Field Review dock panel (issue #1860 Slice 4).
+  bool showClientStandardWindow = false;         ///< Switch / export client CAD standard dialog (issue #1863).
   bool showRawObservationsWindow = false;        ///< Raw Observations Editor (issue #1861).
   bool importRw5DialogRequested = false;         ///< Trigger file picker for IMPORTRW5 (issue #1861).
   int rawObservationsFocusPointId = 0;           ///< Optional point ID to highlight when opening RAWDATA.

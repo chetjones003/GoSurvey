@@ -127,6 +127,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           e.breakline = boolOr(eo, "breakline", false);
           e.connect3d = boolOr(eo, "connect3d", true);
           e.pointStyleName = strOr(eo, "pointStyleName", "");
+          e.labelStyleName = strOr(eo, "labelStyleName", "");
           e.blockName = strOr(eo, "blockName", "");
           e.blockScale = numOr(eo, "blockScale", 1.0);
           if (!std::isfinite(e.blockScale) || e.blockScale <= 0.0) e.blockScale = 1.0;

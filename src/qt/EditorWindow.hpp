@@ -282,6 +282,7 @@ private:
   void ShowFieldToFinishLibrary();
   void ShowFieldToFinishTemplateCreator();
   void ShowFieldReviewDock();
+  void ShowClientStandardWindow();
   void ShowRawObservationsWindow(int focusPointId = 0);
   void PromptImportRw5RawObservations();
   QString BundledFieldCodeTemplatesDir() const;
