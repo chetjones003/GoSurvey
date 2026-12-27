@@ -116,6 +116,7 @@ json BuildRoot(const AppCommandState& st) {
       if (!ovObj.empty()) f2fObj["pointCodeOverrides"] = std::move(ovObj);
     }
     if (!f2fState.detachedKeys.empty()) f2fObj["detachedKeys"] = f2fState.detachedKeys;
+    if (!f2fState.detachedEntityIds.empty()) f2fObj["detachedEntityIds"] = f2fState.detachedEntityIds;
     if (!f2fState.autoExpandedDescriptions.empty()) {
       json expObj = json::object();
       for (const auto& [ptId, desc] : f2fState.autoExpandedDescriptions)

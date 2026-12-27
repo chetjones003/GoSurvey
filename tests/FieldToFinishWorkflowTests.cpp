@@ -1106,16 +1106,31 @@ TEST_CASE("F2F Issue #1863: rebuild drawing through a second client standard, pr
   std::vector<PtSnap> origPts;
   for (const auto& p : st.drawing.surveyPoints) origPts.push_back({p.id, p.easting, p.northing, p.elevation, p.rawDescription});
 
-  // 1) Export a side-by-side deliverable copy using Municipal Standard without touching the active drawing!
+  // 1) Export rejects overwriting the active drawing (both direct path and equivalent relative alias)!
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
   const std::filesystem::path tempDir =
       std::filesystem::temp_directory_path() / ("gosurvey_f2f_1863_" + std::to_string(stamp));
   std::filesystem::create_directories(tempDir);
+  const std::filesystem::path activeDwg = tempDir / "site_active.dxf";
+  st.activeDocFilePath = activeDwg.u8string();
+  {
+    bool loss = false;
+    REQUIRE(SaveDrawingDocument(st, activeDwg.u8string().c_str(), log, &loss));
+  }
   const std::filesystem::path muniOut = tempDir / "site_municipal.dxf";
 
   StandardRebuildOptions exportOpts;
   exportOpts.detachedPolicy = f2f::DetachedContentPolicy::RelinkAll;
   std::string expErr;
+  CHECK_FALSE(ExportDrawingWithCodeLibrary(st, muniStd, exportOpts, activeDwg.u8string(), &log, &expErr));
+  CHECK(!expErr.empty());
+  const std::filesystem::path relAlias = tempDir / "." / "site_active.dxf";
+  expErr.clear();
+  CHECK_FALSE(ExportDrawingWithCodeLibrary(st, muniStd, exportOpts, relAlias.u8string(), &log, &expErr));
+  CHECK(!expErr.empty());
+
+  // Export a side-by-side deliverable copy using Municipal Standard without touching the active drawing!
+  expErr.clear();
   REQUIRE(ExportDrawingWithCodeLibrary(st, muniStd, exportOpts, muniOut.u8string(), &log, &expErr));
   CHECK(expErr.empty());
   CHECK(std::filesystem::exists(muniOut));
@@ -1135,6 +1150,14 @@ TEST_CASE("F2F Issue #1863: rebuild drawing through a second client standard, pr
   CHECK(st.drawing.cadBlockRefs[0].defName == "DOT_MH");
   CHECK(st.drawing.cadBlockRefAttrs[0].layer == "DOT-DRNG-STRC");
   CHECK(st.drawing.surveyPoints[4].labelStyleName == "Elevation and Description");
+  // Label style definition must actually be installed in surveyPointLabelStyles with components!
+  auto hasLabelStyleDef = [&](const std::string& name) {
+    for (const auto& def : st.drawing.surveyPointLabelStyles) {
+      if (def.name == name && !def.components.empty()) return true;
+    }
+    return false;
+  };
+  CHECK(hasLabelStyleDef("Elevation and Description"));
 
   bool foundDotEp = false;
   bool foundHandDetached = false;
@@ -1160,17 +1183,24 @@ TEST_CASE("F2F Issue #1863: rebuild drawing through a second client standard, pr
   CHECK(st.drawing.fieldToFinish.library.name == "GoSurvey Default");
   CHECK(st.drawing.cadBlockRefs.empty());
 
-  // 4) Switch with RelinkAll clears detachedKeys and rebuilds both EP1 and FL1 under Municipal Standard!
+  // 4) Switch with RelinkAll replaces the detached hand-edited FL1 (no duplicate!) and installs Municipal label styles!
   StandardRebuildOptions relinkOpts;
   relinkOpts.detachedPolicy = f2f::DetachedContentPolicy::RelinkAll;
   FieldToFinishRebuildSummary muniSum;
   REQUIRE(RebuildDrawingWithCodeLibrary(st, muniStd, relinkOpts, &log, &muniSum));
   CHECK(st.drawing.fieldToFinish.detachedKeys.empty());
+  CHECK(st.drawing.fieldToFinish.detachedEntityIds.empty());
   CHECK(muniSum.stringsBuilt == 2);
+  CHECK(PolylineCount(st) == 2);  // Detached FL1 was replaced, NOT duplicated!
+  for (const auto& a : st.drawing.userPolylineAttrs) {
+    CHECK(a.layer != "HAND-EDITED-LAYER");
+    CHECK(!a.fieldToFinishKey.empty());
+  }
   CHECK(muniSum.symbolsBuilt == 1);
   CHECK(st.drawing.cadBlockRefs[0].defName == "MUNI_MH");
   CHECK(st.drawing.cadBlockRefAttrs[0].layer == "MUNI-SEWER-MH");
   CHECK(st.drawing.surveyPoints[4].labelStyleName == "Point#-Elevation-Description");
+  CHECK(hasLabelStyleDef("Point#-Elevation-Description"));
 
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);

@@ -176,6 +176,8 @@ struct DrawingContent : CadDrawingEntityStore {
     bool autoRebuild = true;
     GoSurvey::Survey::f2f::FieldCodeLibrary library = GoSurvey::Survey::f2f::DefaultFieldCodeLibrary();
     std::vector<std::string> detachedKeys;
+    /// Stable entity IDs of detached F2F polylines/block refs so RelinkAll can replace them without duplicates (#1863).
+    std::vector<std::uint64_t> detachedEntityIds;
     std::map<int, std::string> autoExpandedDescriptions;
     /// Non-destructive per-point code overrides (SurveyPoint::id -> effective raw code); preserves rawDescription (#1862).
     std::map<int, std::string> pointCodeOverrides;

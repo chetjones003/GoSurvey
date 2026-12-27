@@ -918,19 +918,26 @@ StandardSwitchPreview PreviewStandardSwitch(const std::vector<SurveyPoint>& poin
     if (beforeUnmatched.find(pid) == beforeUnmatched.end()) ++preview.newlyUnmatchedPoints;
   }
 
-  // Tally used codes from before and after assignments accurately.
-  std::map<std::string, std::size_t> beforeCounts;
-  std::map<std::string, std::size_t> afterCounts;
+  // Pair before/after assignments by point identity so alias remaps (OLD -> NEW) produce a single row without double counting.
+  std::unordered_map<std::size_t, const PointCodeAssignment*> beforeByIdx;
+  std::unordered_map<std::size_t, const PointCodeAssignment*> afterByIdx;
+  beforeByIdx.reserve(before.pointAssignments.size());
+  afterByIdx.reserve(after.pointAssignments.size());
   for (const PointCodeAssignment& pa : before.pointAssignments) {
-    if (!pa.primaryCode.empty()) ++beforeCounts[UpperAscii(pa.primaryCode)];
+    if (!pa.primaryCode.empty()) beforeByIdx[pa.pointIndex] = &pa;
   }
   for (const PointCodeAssignment& pa : after.pointAssignments) {
-    if (!pa.primaryCode.empty()) ++afterCounts[UpperAscii(pa.primaryCode)];
+    if (!pa.primaryCode.empty()) afterByIdx[pa.pointIndex] = &pa;
   }
-  std::map<std::string, std::size_t> codeCounts = beforeCounts;
-  for (const auto& [code, cnt] : afterCounts) {
-    auto& dst = codeCounts[code];
-    dst = std::max(dst, cnt);
+
+  std::map<std::pair<std::string, std::string>, std::size_t> pairCounts;
+  for (std::size_t ptIdx = 0; ptIdx < points.size(); ++ptIdx) {
+    const auto bit = beforeByIdx.find(ptIdx);
+    const auto ait = afterByIdx.find(ptIdx);
+    if (bit == beforeByIdx.end() && ait == afterByIdx.end()) continue;
+    const std::string bCode = (bit != beforeByIdx.end()) ? UpperAscii(bit->second->primaryCode) : std::string();
+    const std::string aCode = (ait != afterByIdx.end()) ? UpperAscii(ait->second->primaryCode) : std::string();
+    ++pairCounts[{bCode, aCode}];
   }
 
   auto normLayer = [](const FieldCodeEntry* e) -> std::string {
@@ -942,13 +949,18 @@ StandardSwitchPreview PreviewStandardSwitch(const std::vector<SurveyPoint>& poin
     return e->linetype.empty() ? "ByLayer" : e->linetype;
   };
 
-  for (const auto& [code, count] : codeCounts) {
-    const FieldCodeEntry* fe = fromLibrary.Find(code);
-    const FieldCodeEntry* te = effectiveTarget.Find(code);
-    if (!te) te = effectiveTarget.ResolveAlias(code);
+  for (const auto& [codePair, count] : pairCounts) {
+    const std::string& bCode = codePair.first;
+    const std::string& aCode = codePair.second;
+    const FieldCodeEntry* fe = bCode.empty() ? nullptr : fromLibrary.Find(bCode);
+    const FieldCodeEntry* te = aCode.empty() ? nullptr : effectiveTarget.Find(aCode);
 
     StandardCodeDiff diff;
-    diff.code = code;
+    if (!bCode.empty() && !aCode.empty() && bCode != aCode) {
+      diff.code = bCode + " -> " + aCode;
+    } else {
+      diff.code = !bCode.empty() ? bCode : aCode;
+    }
     diff.shotCount = count;
     diff.fromLayer = normLayer(fe);
     diff.toLayer = normLayer(te);
@@ -957,14 +969,22 @@ StandardSwitchPreview PreviewStandardSwitch(const std::vector<SurveyPoint>& poin
     diff.fromSymbol = fe ? fe->blockName : "";
     diff.toSymbol = te ? te->blockName : "";
     diff.fromLabelStyle = fe ? fe->labelStyleName : "";
-    diff.toLabelStyle = te ? te->labelStyleName : "";
+    // An empty target labelStyleName leaves existing point label styles intact during rebuild.
+    diff.toLabelStyle = te ? (!te->labelStyleName.empty() ? te->labelStyleName : diff.fromLabelStyle) : "";
     diff.matchedInTarget = (te != nullptr);
 
     const bool layerDiff = diff.fromLayer != diff.toLayer;
     const bool symDiff = diff.fromSymbol != diff.toSymbol;
     const bool ltDiff = diff.fromLinetype != diff.toLinetype;
     const bool lblDiff = diff.fromLabelStyle != diff.toLabelStyle;
-    diff.changed = !diff.matchedInTarget || layerDiff || symDiff || ltDiff || lblDiff;
+    const bool otherEntryDiff =
+        fe && te &&
+        (fe->kind != te->kind || fe->color != te->color || std::abs(fe->blockScale - te->blockScale) > 1e-9 ||
+         fe->breakline != te->breakline || fe->connect3d != te->connect3d ||
+         (!te->pointStyleName.empty() && fe->pointStyleName != te->pointStyleName) ||
+         fe->fullDescription != te->fullDescription);
+    const bool codeRemapped = (!bCode.empty() && !aCode.empty() && bCode != aCode) || (fe == nullptr && te != nullptr);
+    diff.changed = !diff.matchedInTarget || codeRemapped || layerDiff || symDiff || ltDiff || lblDiff || otherEntryDiff;
 
     if (layerDiff) ++preview.layerChanges;
     if (symDiff) ++preview.symbolChanges;

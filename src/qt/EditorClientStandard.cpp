@@ -10,6 +10,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGroupBox>
@@ -292,7 +293,11 @@ void EditorWindow::ShowClientStandardWindow() {
   connect(saveCopyBtn, &QPushButton::clicked, &dlg, [this, &dlg, currentTargetLib, currentOptions]() {
     const f2f::FieldCodeLibrary* target = currentTargetLib();
     if (!target) return;
-    const QString suggested = QString("%1.dwg").arg(Utf8(target->name).replace('/', '-').replace(' ', '_'));
+    const QString baseName = QString("%1.dwg").arg(Utf8(target->name).replace('/', '-').replace(' ', '_'));
+    QString suggested = baseName;
+    if (!m_State.activeDocFilePath.empty()) {
+      suggested = QFileInfo(Utf8(m_State.activeDocFilePath)).dir().filePath(baseName);
+    }
     const QString outPath = QFileDialog::getSaveFileName(
         &dlg, "Save Rebuilt Deliverable Copy", suggested,
         "AutoCAD Drawing (*.dwg);;AutoCAD DXF (*.dxf)");

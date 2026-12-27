@@ -697,5 +697,48 @@ TEST_CASE("Field Review checks detect rod-height bust, zig-zag, crossing breakli
     CHECK(pv.linetypeChanges == 3);
     CHECK(pv.labelStyleChanges == 1);
     CHECK(pv.newlyUnmatchedPoints == 0);
+
+    // Alias remap (OLD -> NEW) pairs by point identity: 1 row with exact shot count (never doubled).
+    FieldCodeLibrary srcAliasLib;
+    srcAliasLib.name = "Source";
+    FieldCodeEntry oldEntry;
+    oldEntry.code = "OLD";
+    oldEntry.kind = FeatureKind::Point;
+    oldEntry.layer = "V-OLD";
+    oldEntry.color = "Yellow";
+    oldEntry.labelStyleName = "Standard";
+    srcAliasLib.entries.push_back(oldEntry);
+
+    FieldCodeLibrary dstAliasLib;
+    dstAliasLib.name = "Target";
+    FieldCodeEntry newEntry;
+    newEntry.code = "NEW";
+    newEntry.kind = FeatureKind::Point;
+    newEntry.layer = "V-NEW";
+    newEntry.color = "Cyan";
+    newEntry.labelStyleName = "";  // empty means leave point label style alone
+    dstAliasLib.entries.push_back(newEntry);
+    dstAliasLib.SetAlias("OLD", "NEW");
+
+    const std::vector<SurveyPoint> aliasPts = {
+        MakePoint(10, 0.0, 0.0, 100.0, "OLD"),
+        MakePoint(11, 5.0, 0.0, 100.0, "OLD"),
+    };
+    const StandardSwitchPreview pvAlias = PreviewStandardSwitch(aliasPts, srcAliasLib, dstAliasLib);
+    REQUIRE(pvAlias.codeDiffs.size() == 1);
+    CHECK(pvAlias.codeDiffs[0].code == "OLD -> NEW");
+    CHECK(pvAlias.codeDiffs[0].shotCount == 2);
+    CHECK(pvAlias.codeDiffs[0].matchedInTarget);
+    CHECK(pvAlias.codeDiffs[0].fromLabelStyle == "Standard");
+    CHECK(pvAlias.codeDiffs[0].toLabelStyle == "Standard");  // empty target retains prior style
+    CHECK(pvAlias.labelStyleChanges == 0);
+
+    // Changing only color or blockScale still marks the code diff as changed (not "Unchanged").
+    FieldCodeLibrary colorOnlyLib = srcAliasLib;
+    colorOnlyLib.name = "ColorOnly";
+    colorOnlyLib.entries[0].color = "Red";
+    const StandardSwitchPreview pvColor = PreviewStandardSwitch(aliasPts, srcAliasLib, colorOnlyLib);
+    REQUIRE(pvColor.codeDiffs.size() == 1);
+    CHECK(pvColor.codeDiffs[0].changed);
   }
 }

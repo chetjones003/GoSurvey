@@ -14,6 +14,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -54,6 +55,111 @@ void RecordDetachedKey(std::vector<std::string>& keys, const std::string& key) {
   if (key.empty() || HasDetachedKey(keys, key)) return;
   keys.push_back(key);
   std::sort(keys.begin(), keys.end());
+}
+
+void RecordDetachedEntityId(std::vector<std::uint64_t>& ids, std::uint64_t id) {
+  if (id == 0 || std::find(ids.begin(), ids.end(), id) != ids.end()) return;
+  ids.push_back(id);
+  std::sort(ids.begin(), ids.end());
+}
+
+/// Ensures a named SurveyPointLabelStyleDefinition exists in st.drawing.surveyPointLabelStyles so
+/// rebuilding through an alternate client standard installs renderable label style definitions.
+std::string EnsureSurveyPointLabelStyleDef(AppCommandState& st, const std::string& styleName) {
+  if (styleName.empty() || styleName == "<none>") return styleName;
+  for (const SurveyPointLabelStyleDefinition& existing : st.drawing.surveyPointLabelStyles) {
+    if (existing.name.size() == styleName.size() &&
+        std::equal(existing.name.begin(), existing.name.end(), styleName.begin(), [](char a, char b) {
+          return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+        })) {
+      return existing.name;
+    }
+  }
+  std::string lower;
+  lower.reserve(styleName.size());
+  for (char ch : styleName) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+  bool hasNum = lower.find("point") != std::string::npos || lower.find("num") != std::string::npos ||
+                lower.find('#') != std::string::npos;
+  bool hasNE = lower.find("north") != std::string::npos || lower.find("east") != std::string::npos ||
+               lower.find("coord") != std::string::npos;
+  bool hasElev = lower.find("elev") != std::string::npos;
+  bool hasDesc = lower.find("desc") != std::string::npos;
+  if (!hasNum && !hasNE && !hasElev && !hasDesc) {
+    hasNum = true;
+    hasElev = true;
+    hasDesc = true;
+  }
+
+  SurveyPointLabelStyleDefinition def;
+  def.name = styleName;
+  if (hasNum) def.civilTextContents.push_back("<[Point Number(CP)]>");
+  if (hasNE) def.civilTextContents.push_back("N=<[Northing(P2|RN|AP|Sn|OF)]>\nE=<[Easting(P2|RN|AP|Sn|OF)]>");
+  if (hasElev) def.civilTextContents.push_back("<[Point Elevation(P2|RN|AP|Sn|OF)]>");
+  if (hasDesc) def.civilTextContents.push_back("<[Full Description(CP)]>");
+  def.components = MaterializeSurveyPointLabelComponents(def);
+  st.drawing.surveyPointLabelStyles.push_back(std::move(def));
+  return st.drawing.surveyPointLabelStyles.back().name;
+}
+
+void EraseDetachedFieldToFinishEntities(AppCommandState& st) {
+  if (!st.drawing.fieldToFinish.detachedEntityIds.empty()) {
+    std::unordered_set<std::uint64_t> doomedIds(st.drawing.fieldToFinish.detachedEntityIds.begin(),
+                                                st.drawing.fieldToFinish.detachedEntityIds.end());
+    std::vector<EntityRef> doomed;
+    const std::size_t polyCount =
+        st.drawing.userPolylineOffsets.size() > 1 ? st.drawing.userPolylineOffsets.size() - 1 : 0;
+    for (std::size_t i = 0; i < polyCount && i < st.drawing.userPolylineAttrs.size(); ++i) {
+      const EntityAttributes& a = st.drawing.userPolylineAttrs[i];
+      if (a.id != 0 && a.fieldToFinishKey.empty() && doomedIds.find(a.id) != doomedIds.end()) {
+        doomed.push_back(EntityRef{EntityKind::Polyline, static_cast<int>(i)});
+      }
+    }
+    for (std::size_t i = 0; i < st.drawing.cadBlockRefs.size() && i < st.drawing.cadBlockRefAttrs.size(); ++i) {
+      const EntityAttributes& a = st.drawing.cadBlockRefAttrs[i];
+      if (a.id != 0 && a.fieldToFinishKey.empty() && doomedIds.find(a.id) != doomedIds.end()) {
+        doomed.push_back(EntityRef{EntityKind::BlockRef, static_cast<int>(i)});
+      }
+    }
+    if (!doomed.empty()) {
+      if (!st.selection.empty()) {
+        st.selection.erase(
+            std::remove_if(st.selection.begin(), st.selection.end(), [](const SelectedEntity& sel) {
+              return sel.type == SelectedEntity::Type::Polyline || sel.type == SelectedEntity::Type::BlockRef;
+            }),
+            st.selection.end());
+      }
+      doc::EraseEntities(st.drawing, doomed);
+    }
+  }
+  st.drawing.fieldToFinish.detachedKeys.clear();
+  st.drawing.fieldToFinish.detachedEntityIds.clear();
+}
+
+bool PathsReferToSameFile(const std::string& pathA, const std::string& pathB) {
+  if (pathA.empty() || pathB.empty()) return false;
+  std::error_code ec;
+  const std::filesystem::path pa = std::filesystem::u8path(pathA);
+  const std::filesystem::path pb = std::filesystem::u8path(pathB);
+  if (std::filesystem::equivalent(pa, pb, ec) && !ec) return true;
+
+  auto normPath = [](const std::filesystem::path& p) -> std::string {
+    std::error_code e1;
+    std::filesystem::path canon = std::filesystem::weakly_canonical(p, e1);
+    if (e1) {
+      std::error_code e2;
+      canon = std::filesystem::absolute(p, e2).lexically_normal();
+      if (e2) canon = p.lexically_normal();
+    }
+    std::string s = canon.u8string();
+#ifdef _WIN32
+    for (char& ch : s) {
+      if (ch == '/') ch = '\\';
+      ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+#endif
+    return s;
+  };
+  return normPath(pa) == normPath(pb);
 }
 
 }  // namespace
@@ -209,11 +315,14 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
                                                    st.drawing.surveyPointLabelStyles);
       pointChanged = true;
     }
-    if (!pa.labelStyleName.empty() && pt.labelStyleName != pa.labelStyleName) {
-      pt.labelStyleName = pa.labelStyleName;
-      pt.labelStyle = ResolveSurveyPointLabelStyle(pt, st.drawing.surveyPointStyles,
-                                                   st.drawing.surveyPointLabelStyles);
-      pointChanged = true;
+    if (!pa.labelStyleName.empty()) {
+      const std::string resolvedLabelStyle = EnsureSurveyPointLabelStyleDef(st, pa.labelStyleName);
+      if (pt.labelStyleName != resolvedLabelStyle) {
+        pt.labelStyleName = resolvedLabelStyle;
+        pt.labelStyle = ResolveSurveyPointLabelStyle(pt, st.drawing.surveyPointStyles,
+                                                     st.drawing.surveyPointLabelStyles);
+        pointChanged = true;
+      }
     }
     if (!pa.fullDescription.empty()) {
       const auto prevIt = autoExpanded.find(pt.id);
@@ -318,14 +427,16 @@ std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector
   }
 
   PushUndoSnapshot(st, "Detach Field-to-Finish object");
+  EnsureEntityIds(st);
   std::size_t detached = 0;
   for (const EntityRef& ref : targets) {
     std::vector<EntityAttributes>* attrs = doc::EntityAttrsForKind(st.drawing, ref.kind);
     if (!attrs || ref.index < 0 || static_cast<std::size_t>(ref.index) >= attrs->size()) continue;
-    std::string& key = (*attrs)[static_cast<std::size_t>(ref.index)].fieldToFinishKey;
-    if (key.empty()) continue;
-    RecordDetachedKey(st.drawing.fieldToFinish.detachedKeys, key);
-    key.clear();
+    EntityAttributes& attr = (*attrs)[static_cast<std::size_t>(ref.index)];
+    if (attr.fieldToFinishKey.empty()) continue;
+    RecordDetachedKey(st.drawing.fieldToFinish.detachedKeys, attr.fieldToFinishKey);
+    RecordDetachedEntityId(st.drawing.fieldToFinish.detachedEntityIds, attr.id);
+    attr.fieldToFinishKey.clear();
     ++detached;
   }
   if (detached > 0) {
@@ -362,6 +473,7 @@ FieldToFinishRebuildSummary RelinkAndRebuildFieldToFinish(AppCommandState& st, s
   }
   PushUndoSnapshot(st, "Re-link and rebuild Field-to-Finish");
   st.drawing.fieldToFinish.detachedKeys.clear();
+  st.drawing.fieldToFinish.detachedEntityIds.clear();
   return RebuildFieldToFinish(st, log, /*forceEvenIfAutoOff=*/true);
 }
 
@@ -969,11 +1081,14 @@ bool RebuildDrawingWithCodeLibrary(AppCommandState& st, const f2f::FieldCodeLibr
 
   st.drawing.fieldToFinish.library = std::move(nextLib);
   if (opts.detachedPolicy == f2f::DetachedContentPolicy::RelinkAll) {
-    st.drawing.fieldToFinish.detachedKeys.clear();
+    EraseDetachedFieldToFinishEntities(st);
   }
-  if (opts.autoCreateMissingBlockDefs) {
-    for (const f2f::FieldCodeEntry& e : st.drawing.fieldToFinish.library.entries) {
-      if (!e.blockName.empty()) EnsureStandardSymbolBlockDef(st, e.blockName);
+  for (const f2f::FieldCodeEntry& e : st.drawing.fieldToFinish.library.entries) {
+    if (opts.autoCreateMissingBlockDefs && !e.blockName.empty()) {
+      EnsureStandardSymbolBlockDef(st, e.blockName);
+    }
+    if (!e.labelStyleName.empty()) {
+      EnsureSurveyPointLabelStyleDef(st, e.labelStyleName);
     }
   }
 
@@ -1007,6 +1122,22 @@ bool ExportDrawingWithCodeLibrary(const AppCommandState& sourceState, const f2f:
   }
   if (targetLibrary.entries.empty()) {
     if (err) *err = "Target code library has no entries.";
+    return false;
+  }
+  // Never overwrite the currently open source drawing when saving a side-by-side deliverable copy.
+  std::string activePath = sourceState.activeDocFilePath;
+  if (activePath.empty() && sourceState.activeDrawingIdx >= 0 &&
+      static_cast<std::size_t>(sourceState.activeDrawingIdx) < sourceState.documents.size()) {
+    activePath = sourceState.documents[static_cast<std::size_t>(sourceState.activeDrawingIdx)].filePath;
+  }
+  if (PathsReferToSameFile(outputPath, activePath) ||
+      (sourceState.activeDrawingIdx >= 0 &&
+       static_cast<std::size_t>(sourceState.activeDrawingIdx) < sourceState.documents.size() &&
+       PathsReferToSameFile(outputPath,
+                            sourceState.documents[static_cast<std::size_t>(sourceState.activeDrawingIdx)].filePath))) {
+    if (err) {
+      *err = "Output path resolves to the currently open drawing. Choose a different filename to save a separate deliverable.";
+    }
     return false;
   }
 

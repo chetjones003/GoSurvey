@@ -162,6 +162,14 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           st.drawing.fieldToFinish.detachedKeys.push_back(v.get<std::string>());
       }
     }
+    if (f2fObj.contains("detachedEntityIds") && f2fObj["detachedEntityIds"].is_array()) {
+      for (const auto& v : f2fObj["detachedEntityIds"]) {
+        if (v.is_number_unsigned()) {
+          const std::uint64_t id = v.get<std::uint64_t>();
+          if (id != 0) st.drawing.fieldToFinish.detachedEntityIds.push_back(id);
+        }
+      }
+    }
     if (f2fObj.contains("autoExpandedDescriptions") && f2fObj["autoExpandedDescriptions"].is_object()) {
       for (auto it = f2fObj["autoExpandedDescriptions"].begin();
            it != f2fObj["autoExpandedDescriptions"].end(); ++it) {
