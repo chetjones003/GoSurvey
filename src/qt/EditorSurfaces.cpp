@@ -578,7 +578,7 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
     afterStyleChange();
   });
   QObject::connect(run, &QPushButton::clicked, &dialog, [&] {
-    surfedit::RunElevationBands(m_State, si, rangeCount->value(), m_Log);
+    surfedit::RunAnalysisBands(m_State, si, rangeCount->value(), m_Log);
     afterStyleChange();
   });
   QObject::connect(editStyle, &QPushButton::clicked, &dialog, [&] {

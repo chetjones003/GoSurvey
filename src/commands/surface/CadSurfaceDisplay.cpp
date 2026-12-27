@@ -199,16 +199,7 @@ void BuildSurfaceAnalysisGeometry(const std::vector<double>& vertsXyz, const std
 
     if (wantBands) {
       double value = 0.0;
-      bool haveValue = true;
-      if (style.analysisMode == SurfaceAnalysisMode::Elevation) {
-        value = TriangleCentroidZ(t);
-      } else if (style.analysisMode == SurfaceAnalysisMode::Slope) {
-        value = TrianglePlaneSlopePct(t);
-      } else if (style.analysisMode == SurfaceAnalysisMode::SlopeAngle) {
-        value = std::atan(TrianglePlaneSlopePct(t) / 100.0) * 180.0 / 3.14159265358979323846;
-      } else {
-        haveValue = TriangleDownhillAspectDeg(t, kFlatGradePctDefault, &value);
-      }
+      const bool haveValue = TriangleAnalysisValue(t, style.analysisMode, &value);
       const int idx = haveValue ? AssignBand(value, bandBounds) : -1;
       std::vector<float>& buf = (*bandBuffers)[idx >= 0 ? static_cast<size_t>(idx) : bandBounds.size()];
       buf.push_back(static_cast<float>(t.x0)); buf.push_back(static_cast<float>(t.y0)); buf.push_back(static_cast<float>(t.z0));
@@ -698,6 +689,19 @@ std::string ImpliedSurfaceName(const AppCommandState& st) {
   if (count == 1)
     return surfaces[static_cast<size_t>(selected)].name;
   return surfaces.size() == 1 ? surfaces[0].name : std::string();
+}
+
+bool TriangleAnalysisValue(const AnalysisTriangle& t, SurfaceAnalysisMode mode, double* value) {
+  switch (mode) {
+  case SurfaceAnalysisMode::Elevation: *value = TriangleCentroidZ(t); return true;
+  case SurfaceAnalysisMode::Slope: *value = TrianglePlaneSlopePct(t); return true;
+  case SurfaceAnalysisMode::SlopeAngle:
+    *value = std::atan(TrianglePlaneSlopePct(t) / 100.0) * 180.0 / 3.14159265358979323846;
+    return true;
+  case SurfaceAnalysisMode::Direction: return TriangleDownhillAspectDeg(t, kFlatGradePctDefault, value);
+  case SurfaceAnalysisMode::None: break;
+  }
+  return false;
 }
 
 int FindSurfaceIndexById(const AppCommandState& st, std::uint64_t id) {

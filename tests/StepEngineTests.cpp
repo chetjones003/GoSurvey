@@ -6,6 +6,8 @@
 
 #include "CadCommands.hpp"
 #include "CadDynInput.hpp"
+#include "CadSurfaceEdit.hpp"
+#include "SurfaceStyle.hpp"
 #include "ViewportPickPolicy.hpp"
 #include "engine/CommandRegistry.hpp"
 #include "engine/StepEngine.hpp"
@@ -754,4 +756,37 @@ TEST_CASE("Water drop, catchment and quick profile use the selected surface when
     CHECK(log.back().find("FG") != std::string::npos);
     CancelActiveCommand(st, log);
   }
+}
+
+TEST_CASE("Running a surface analysis makes ranges for the chosen quantity", "[surface]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  // A surface that names no style draws with Standard. Its elevations are 100 to 130; no slope reaches 100%.
+  for (const char* line : {"SURFACECREATE EG", "SURFACEADDPOINT EG, 0, 0, 100", "SURFACEADDPOINT EG, 100, 0, 101",
+                           "SURFACEADDPOINT EG, 100, 100, 102", "SURFACEADDPOINT EG, 0, 100, 101", "SURFACEADDPOINT EG, 110, 50, 130",
+                           "SURFACEREBUILD EG"})
+    SubmitLine(st, line, log);
+  st.drawing.cadSurfaces[0].styleName.clear();
+  const auto style = [&]() -> const SurfaceStyle& {
+    return *SurfaceStyles::Resolve(st.drawing.surfaceStyles, st.drawing.cadSurfaces[0].styleName);
+  };
+
+  surfedit::RunAnalysisBands(st, 0, 3, log);
+  CHECK(style().analysisMode == SurfaceAnalysisMode::Elevation);
+  REQUIRE(style().bands.size() == 3);
+  CHECK(style().bands[0].upperBound == Catch::Approx(110.0));
+  CHECK(style().bands[2].upperBound == Catch::Approx(130.0));
+
+  surfedit::SetAnalysisMode(st, 0, SurfaceAnalysisMode::Slope, log);
+  surfedit::RunAnalysisBands(st, 0, 3, log);
+  CHECK(style().analysisMode == SurfaceAnalysisMode::Slope);
+  REQUIRE(style().bands.size() >= 2);
+  CHECK(style().bands.back().upperBound < 100.0);
+  for (size_t i = 1; i < style().bands.size(); ++i)
+    CHECK(style().bands[i].upperBound > style().bands[i - 1].upperBound);
+
+  surfedit::SetAnalysisMode(st, 0, SurfaceAnalysisMode::Direction, log);
+  surfedit::RunAnalysisBands(st, 0, 4, log);
+  REQUIRE(style().bands.size() == 4);
+  CHECK(style().bands[0].upperBound == Catch::Approx(90.0));
 }

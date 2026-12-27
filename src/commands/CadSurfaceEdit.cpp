@@ -2,6 +2,7 @@
 
 #include <GoSurvey/Core/StringUtil.hpp>
 #include "SurfaceStyle.hpp"
+#include <GoSurvey/Terrain/surfaceanalysis.hpp>
 #include <GoSurvey/Terrain/surfacestats.hpp>
 
 #include <algorithm>
@@ -99,6 +100,45 @@ bool ElevationRange(const CadSurface& s, double* lo, double* hi) {
   *hi = stats.maxZ;
   return stats.built;
 }
+
+namespace {
+
+/// The style of surface \p si, copied first when other surfaces share it. A surface that names no style draws with
+/// Standard, so that is the one it owns.
+SurfaceStyle& OwnStyle(AppCommandState& cmd, int si, std::vector<std::string>& log) {
+  DetachSurfaceStyleIfShared(cmd, static_cast<size_t>(si), &log);
+  auto& styles = cmd.drawing.surfaceStyles;
+  SurfaceStyle* named = SurfaceStyles::Find(styles, cmd.drawing.cadSurfaces[static_cast<size_t>(si)].styleName);
+  return named ? *named : SurfaceStyles::EnsureStandard(styles);
+}
+
+std::vector<double> SortedAnalysisValues(const CadTin& tin, SurfaceAnalysisMode mode) {
+  std::vector<double> values;
+  const auto& v = tin.vertsXyz;
+  for (size_t i = 0; i + 2 < tin.indices.size(); i += 3) {
+    const size_t a = tin.indices[i] * size_t{3}, b = tin.indices[i + 1] * size_t{3}, c = tin.indices[i + 2] * size_t{3};
+    const AnalysisTriangle t{v[a], v[a + 1], v[a + 2], v[b], v[b + 1], v[b + 2], v[c], v[c + 1], v[c + 2]};
+    double value = 0.0;
+    if (TriangleAnalysisValue(t, mode, &value))
+      values.push_back(value);
+  }
+  std::sort(values.begin(), values.end());
+  return values;
+}
+
+/// Bounds that put about the same number of values in each range. Slopes need this: a few curb and wall triangles are so
+/// steep that equal steps would leave all the rest of the ground in the first range.
+std::vector<double> EqualCountBounds(const std::vector<double>& sorted, int count) {
+  std::vector<double> bounds;
+  for (int i = 1; i <= count && !sorted.empty(); ++i) {
+    const double bound = sorted[(sorted.size() * static_cast<size_t>(i) - 1) / static_cast<size_t>(count)];
+    if (bounds.empty() || bound > bounds.back())
+      bounds.push_back(bound);
+  }
+  return bounds;
+}
+
+}  // namespace
 
 std::string CreateSurface(AppCommandState& cmd, const CreateRequest& req, std::vector<std::string>& log) {
   if (req.name.empty())
@@ -382,37 +422,40 @@ bool MoveDefinitionRow(AppCommandState& cmd, int si, const std::vector<Definitio
 void SetAnalysisMode(AppCommandState& cmd, int si, SurfaceAnalysisMode mode, std::vector<std::string>& log) {
   if (!ValidIndex(cmd, si))
     return;
-  DetachSurfaceStyleIfShared(cmd, static_cast<size_t>(si), &log);
-  SurfaceStyle* st = SurfaceStyles::Find(cmd.drawing.surfaceStyles, cmd.drawing.cadSurfaces[static_cast<size_t>(si)].styleName);
-  if (st == nullptr)
-    return;
+  SurfaceStyle& st = OwnStyle(cmd, si, log);
   PushUndoSnapshot(cmd, "Surface analysis");
-  st->analysisMode = mode;
+  st.analysisMode = mode;
   BumpCadGpuCache(cmd);
 }
 
-void RunElevationBands(AppCommandState& cmd, int si, int count, std::vector<std::string>& log) {
-  if (!ValidIndex(cmd, si))
+void RunAnalysisBands(AppCommandState& cmd, int si, int count, std::vector<std::string>& log) {
+  if (!ValidIndex(cmd, si) || count < 1)
     return;
+  const CadSurface& surface = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
   double lo = 0.0, hi = 0.0;
-  DetachSurfaceStyleIfShared(cmd, static_cast<size_t>(si), &log);
-  SurfaceStyle* st = SurfaceStyles::Find(cmd.drawing.surfaceStyles, cmd.drawing.cadSurfaces[static_cast<size_t>(si)].styleName);
-  if (st == nullptr)
+  if (!ElevationRange(surface, &lo, &hi))
     return;
-  PushUndoSnapshot(cmd, "Surface analysis ranges");
-  if (ElevationRange(cmd.drawing.cadSurfaces[static_cast<size_t>(si)], &lo, &hi) && count >= 1) {
-    if (hi <= lo)
+  const int n = std::min(count, 64);
+  SurfaceStyle& st = OwnStyle(cmd, si, log);
+  const SurfaceAnalysisMode mode = st.analysisMode == SurfaceAnalysisMode::None ? SurfaceAnalysisMode::Elevation : st.analysisMode;
+  std::vector<double> bounds;
+  if (mode == SurfaceAnalysisMode::Slope || mode == SurfaceAnalysisMode::SlopeAngle) {
+    bounds = EqualCountBounds(SortedAnalysisValues(*surface.tin, mode), n);
+  } else {
+    if (mode == SurfaceAnalysisMode::Direction) {
+      lo = 0.0;
+      hi = 360.0;
+    } else if (hi <= lo) {
       hi = lo + 1.0;
-    st->analysisMode = SurfaceAnalysisMode::Elevation;
-    st->bands.clear();
-    const int n = std::min(count, 64);
-    for (int i = 1; i <= n; ++i) {
-      SurfaceBand b;
-      b.upperBound = lo + (hi - lo) * (static_cast<double>(i) / static_cast<double>(n));
-      b.color = kBandPalette[static_cast<size_t>((i - 1) % 8)];
-      st->bands.push_back(b);
     }
+    for (int i = 1; i <= n; ++i)
+      bounds.push_back(lo + (hi - lo) * (static_cast<double>(i) / static_cast<double>(n)));
   }
+  PushUndoSnapshot(cmd, "Surface analysis ranges");
+  st.analysisMode = mode;
+  st.bands.clear();
+  for (size_t i = 0; i < bounds.size(); ++i)
+    st.bands.push_back({bounds[i], kBandPalette[i % 8]});
   BumpCadGpuCache(cmd);
 }
 
