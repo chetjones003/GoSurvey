@@ -1794,7 +1794,7 @@ void RegisterDrawCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartPolyline3dCommand(st, log);
            }});
-  reg.Add({"rect", "rectang, rectangle", "Draw a rectangle (two opposite corners, or a corner with a length and width)", CadCommandKind::Rect, true, true,
+  reg.Add({"rect", "rec, rectang, rectangle", "Draw a rectangle (two opposite corners, or a corner with a length and width)", CadCommandKind::Rect, true, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartRectCommand(st, log);
            }});

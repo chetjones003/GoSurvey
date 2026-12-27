@@ -811,6 +811,9 @@ bool EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QSt
     m_State.activeDocFilePath.clear();
     m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   }
+  // A new drawing has its layer 0 from the start: without the row, objects on it drew in the renderer's
+  // per-type fallback colours until something opened the layer list.
+  SyncDrawingLayerTableWithGeometry(m_State);
   SeedFieldToFinishLibraryForActiveDrawing(projectUid);
   m_Viewport->InvalidateGeometry();
   Refresh();

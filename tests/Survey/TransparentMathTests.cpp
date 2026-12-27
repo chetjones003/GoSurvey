@@ -203,4 +203,19 @@ TEST_CASE("SurveyCalc: expressions, trig, vectors, snap placeholders, and feet-i
   double ft = 0.0;
   REQUIRE(sc::ParseFeetInches("12'-7 1/2\"", &ft));
   CHECK(ft == Catch::Approx(12.625).margin(1e-9));
+
+  // Feet and inches inside an expression
+  const auto feet = [&](const char* text) {
+    INFO(text);
+    REQUIRE(sc::EvaluateImmediate(text, &v));
+    return v.scalar;
+  };
+  CHECK(feet("(12'-7 1/2\") + 4.25") == Catch::Approx(16.875).margin(1e-9));
+  CHECK(feet("12' 6\" * 2") == Catch::Approx(25.0).margin(1e-9));
+  CHECK(feet("2'6 + 6\"") == Catch::Approx(3.0).margin(1e-9));
+  CHECK(feet("1/2\" * 24") == Catch::Approx(1.0).margin(1e-9));
+  CHECK(feet("-3' + 1'") == Catch::Approx(-2.0).margin(1e-9));
+  CHECK(feet("12' - 7") == Catch::Approx(5.0).margin(1e-9));  // no inch mark: a subtraction
+  CHECK(feet("7 1/2\"") == Catch::Approx(0.625).margin(1e-9));
+  CHECK_FALSE(sc::EvaluateImmediate("7 1/2", &v));
 }

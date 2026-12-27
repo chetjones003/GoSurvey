@@ -37,6 +37,7 @@
 #include <QRadioButton>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -168,7 +169,7 @@ private:
     root->addWidget(split, 1);
 
     // Left: the inputs, the answers, the figures, and the rules.
-    auto* left = new QWidget(split);
+    auto* left = new QWidget(this);
     auto* leftBox = new QVBoxLayout(left);
     leftBox->setContentsMargins(0, 0, 6, 0);
     leftBox->setSpacing(6);
@@ -273,8 +274,16 @@ private:
     m_SideTabs->setDocumentMode(true);
     m_SideTabs->addTab(BuildRulesTab(), "Rules");
     m_SideTabs->addTab(BuildMembersTab(), "Members");
+    m_SideTabs->setMinimumHeight(190);
     leftBox->addWidget(m_SideTabs, 1);
-    split->addWidget(left);
+    // A window too short for the inputs scrolls them; squeezed, their rows drew over each other.
+    auto* leftScroll = new QScrollArea(split);
+    leftScroll->setFrameShape(QFrame::NoFrame);
+    leftScroll->setWidgetResizable(true);
+    leftScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    leftScroll->setMinimumWidth(left->minimumSizeHint().width());
+    leftScroll->setWidget(left);
+    split->addWidget(leftScroll);
 
     // Right: the 3D view and the plan on top; the section and the search below.
     auto* views = new QSplitter(Qt::Vertical, split);

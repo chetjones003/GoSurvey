@@ -2072,6 +2072,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       event->accept();
       return;
     }
+    if (m_State.active == AppCommandState::Kind::ExtractCenterline) UpdateExtractCenterlineHover(m_State, ray);
     bool overlayHandled = false;
     if (route == ViewportClickRoute::SubObjectFacePick &&
         m_State.active == AppCommandState::Kind::SectionPlane) {
@@ -2658,7 +2659,13 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     ExtendDragPath(m_Last);
     TryStartLasso(LeftHeldMs(*event));
   }
-  ClearTransientInput();
+  // A move only forgets what the last position showed. The acquired tracking points and the running rest
+  // outlive it: they are what object snap tracking measures from.
+  m_Snap = {};
+  m_Tracking = {};
+  m_TrackHint = {};
+  m_State.viewportSnapPickValid = false;
+  m_State.resolvedPointZValid = false;
   if (WorldPoint(m_Last, m_Cursor)) {
     const Camera camera = CadViewCamera(m_State);
     const bool paperTrimHover = m_State.active == AppCommandState::Kind::Trim &&
@@ -2675,6 +2682,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     }
     auto ray = camera.ScreenRay(m_Last.x(), m_Last.y(),
         width(), height());
+    if (m_State.active == AppCommandState::Kind::ExtractCenterline) UpdateExtractCenterlineHover(m_State, ray);
     const bool sectionGripDrag = m_State.sectionPlaneGripDrag >= 0;
     const auto overrideKind = static_cast<CadSnap::Kind>(m_State.objectSnapKindOverrideKind);
     const auto* onlyKind = m_State.objectSnapKindOverrideValid ? &overrideKind : nullptr;
