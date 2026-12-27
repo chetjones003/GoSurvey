@@ -861,6 +861,92 @@ bool EditorWindow::SaveFieldToFinishLibraryToProject(std::uint32_t projectUid,
   return false;
 }
 
+bool EditorWindow::SyncRememberedAliasDeltas(
+    const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias>& beforeAliases,
+    const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias>& afterAliases, std::string* err) {
+  namespace f2f = GoSurvey::Survey::f2f;
+  std::vector<std::string> removedFrom;
+  std::vector<f2f::FieldCodeAlias> upserted;
+
+  auto findIn = [](const std::vector<f2f::FieldCodeAlias>& list,
+                   std::string_view from) -> const f2f::FieldCodeAlias* {
+    for (const auto& a : list) {
+      if (f2f::CodeEqualsIgnoreCase(a.fromCode, from)) return &a;
+    }
+    return nullptr;
+  };
+  for (const auto& b : beforeAliases) {
+    if (!findIn(afterAliases, b.fromCode)) removedFrom.push_back(b.fromCode);
+  }
+  for (const auto& a : afterAliases) {
+    const auto* prev = findIn(beforeAliases, a.fromCode);
+    if (!prev || !f2f::CodeEqualsIgnoreCase(prev->toCode, a.toCode)) upserted.push_back(a);
+  }
+  if (removedFrom.empty() && upserted.empty()) return true;
+
+  auto applyDelta = [&](f2f::FieldCodeLibrary& target) {
+    for (const std::string& from : removedFrom) target.RemoveAlias(from);
+    for (const auto& a : upserted) target.SetAlias(a.fromCode, a.toCode);
+  };
+
+  bool allOk = true;
+  std::string combinedErr;
+  auto appendErr = [&](const std::string& label, const std::string& msg) {
+    allOk = false;
+    if (!combinedErr.empty()) combinedErr += " ";
+    combinedErr += label + ": " + (msg.empty() ? "unknown error" : msg) + ".";
+  };
+
+  // 1. Update user default library without overwriting its existing feature code entries.
+  const std::filesystem::path dir = UserDataDirectory();
+  const std::filesystem::path userFile =
+      !dir.empty() ? (dir / "gosurvey-field-codes.json") : (AppExecutableDirectory() / "gosurvey-field-codes.json");
+  f2f::FieldCodeLibrary userLib;
+  if (!f2fio::LoadLibraryFile(userFile, &userLib) || userLib.entries.empty()) {
+    userLib = f2f::DefaultFieldCodeLibrary();
+  }
+  applyDelta(userLib);
+  std::string userErr;
+  if (!f2fio::SaveLibraryFile(userFile, userLib, &userErr)) {
+    appendErr("User default library", userErr);
+    m_Log.push_back("Field-to-Finish — failed to save remembered typo fixes to user default: " + userErr);
+  }
+
+  // 2. If the active drawing belongs to a writable open project, merge the alias delta into its project library.
+  const std::uint32_t activeProjUid =
+      (m_State.activeDrawingIdx >= 0 &&
+       static_cast<std::size_t>(m_State.activeDrawingIdx) < m_State.drawingTabs.size())
+          ? m_State.drawingTabs[static_cast<std::size_t>(m_State.activeDrawingIdx)].projectUid
+          : 0u;
+  if (activeProjUid != 0) {
+    for (auto& session : m_State.openProjects) {
+      if (session.uid != activeProjUid || session.readOnly) continue;
+      f2f::FieldCodeLibrary projLib;
+      if (auto existing = f2fio::ReadProjectLibrary(session.project.settingsJson);
+          existing.has_value() && !existing->entries.empty()) {
+        projLib = std::move(*existing);
+      } else {
+        projLib = f2f::DefaultFieldCodeLibrary();
+      }
+      applyDelta(projLib);
+      std::string projErr;
+      gsproj::Project updated = session.project;
+      updated.settingsJson = f2fio::WriteProjectLibrary(updated.settingsJson, projLib);
+      if (gsproj::Save(updated, &projErr)) {
+        session.project = std::move(updated);
+      } else {
+        appendErr("Project library", projErr);
+        m_Log.push_back("Field-to-Finish — failed to save remembered typo fixes to project \"" +
+                        session.project.name + "\": " + projErr);
+      }
+      break;
+    }
+  }
+
+  if (!allOk && err) *err = combinedErr;
+  return allOk;
+}
+
 bool EditorWindow::ImportFieldToFinishLibraryFromFile(const QString& path,
                                                       GoSurvey::Survey::f2f::FieldCodeLibrary* outLib,
                                                       QString* outSummary, QString* outErr) {
@@ -1760,6 +1846,13 @@ void EditorWindow::RefreshToolspace() {
 void EditorWindow::Refresh() {
   if (m_Refreshing) return;
   m_Refreshing = true;
+  if (m_State.pendingF2fAliasSync) {
+    const auto beforeAliases = std::move(m_State.pendingF2fAliasesBefore);
+    m_State.pendingF2fAliasesBefore.clear();
+    m_State.pendingF2fAliasSync = false;
+    std::string syncErr;
+    (void)SyncRememberedAliasDeltas(beforeAliases, m_State.drawing.fieldToFinish.library.aliases, &syncErr);
+  }
   if (auto* annotationScale = findChild<QComboBox*>("statusAnnotationScale")) {
     // AutoCAD's Default Scale List, imperial or metric by the drawing's units (D-2026-11-06-a). Only a drawing
     // that has no list gets one; a list the user or a file defined is kept.

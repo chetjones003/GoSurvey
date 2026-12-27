@@ -80,6 +80,9 @@
   bool showFieldToFinishLibraryWindow = false;   ///< Field-to-Finish Code Library dialog (issue #1860).
   bool showFieldToFinishTemplateWindow = false;  ///< Field-to-Finish Template Creator window (issue #1860).
   bool showFieldReviewDock = false;              ///< Field Review dock panel (issue #1860 Slice 4).
+  /// Set by DoUndo/DoRedo when a drawing snapshot restores a different remembered-alias set (issue #1862).
+  bool pendingF2fAliasSync = false;
+  std::vector<GoSurvey::Survey::f2f::FieldCodeAlias> pendingF2fAliasesBefore;
   /// When set, the Point Group manager selects this named group on the next draw.
   std::string pointGroupManagerFocusName;
   bool showSurveyPointGridWindow = false;  ///< Survey Point Database grid (REQ-400).

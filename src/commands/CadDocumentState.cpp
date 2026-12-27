@@ -390,9 +390,17 @@ bool DoUndo(AppCommandState& st, std::vector<std::string>& log) {
     return false;
   }
   DrawingGeometrySnapshot current = CaptureGeometrySnapshot(st, "");
+  const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias> aliasesBefore =
+      st.drawing.fieldToFinish.library.aliases;
   const DrawingGeometrySnapshot& frame = doc.undoStack.back();
   const std::string desc = frame.description;
   RestoreGeometrySnapshot(st, frame);
+  if (st.drawing.fieldToFinish.library.aliases != aliasesBefore) {
+    if (!st.pendingF2fAliasSync) {
+      st.pendingF2fAliasesBefore = aliasesBefore;
+      st.pendingF2fAliasSync = true;
+    }
+  }
   for (auto it = frame.blockSessionRenames.rbegin(); it != frame.blockSessionRenames.rend(); ++it) {
     CadRenameBlockSessionFields(st, it->toName, it->fromName);
     current.blockSessionRenames.push_back({it->toName, it->fromName});
@@ -419,9 +427,17 @@ bool DoRedo(AppCommandState& st, std::vector<std::string>& log) {
     return false;
   }
   DrawingGeometrySnapshot current = CaptureGeometrySnapshot(st, "");
+  const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias> aliasesBefore =
+      st.drawing.fieldToFinish.library.aliases;
   const DrawingGeometrySnapshot& frame = doc.redoStack.back();
   const std::string desc = frame.description;
   RestoreGeometrySnapshot(st, frame);
+  if (st.drawing.fieldToFinish.library.aliases != aliasesBefore) {
+    if (!st.pendingF2fAliasSync) {
+      st.pendingF2fAliasesBefore = aliasesBefore;
+      st.pendingF2fAliasSync = true;
+    }
+  }
   for (auto it = frame.blockSessionRenames.rbegin(); it != frame.blockSessionRenames.rend(); ++it) {
     CadRenameBlockSessionFields(st, it->toName, it->fromName);
     current.blockSessionRenames.push_back({it->toName, it->fromName});

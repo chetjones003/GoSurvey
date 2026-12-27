@@ -176,6 +176,8 @@ struct DrawingContent : CadDrawingEntityStore {
     GoSurvey::Survey::f2f::FieldCodeLibrary library = GoSurvey::Survey::f2f::DefaultFieldCodeLibrary();
     std::vector<std::string> detachedKeys;
     std::map<int, std::string> autoExpandedDescriptions;
+    /// Non-destructive per-point code overrides (SurveyPoint::id -> effective raw code); preserves rawDescription (#1862).
+    std::map<int, std::string> pointCodeOverrides;
     bool customReviewThresholds = false;
     GoSurvey::Survey::f2f::FieldReviewThresholds reviewThresholds;
     std::vector<std::string> dismissedReviewKeys;

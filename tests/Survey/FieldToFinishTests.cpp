@@ -533,4 +533,117 @@ TEST_CASE("Field Review checks detect rod-height bust, zig-zag, crossing breakli
     CHECK(multi[0].code == "MH");
     CHECK(multi[0].suggestedRaw == "EP1 / MH");
   }
+
+  SECTION("Issue #1862: typo-tolerant codes, neighbour context, non-destructive overrides, and remembered aliases") {
+    // Lowercase and trailing spaces match case-insensitively without triggering UnknownCode.
+    const std::vector<SurveyPoint> casePts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "ep1 BEG"),
+        MakePoint(2, 10.0, 0.0, 100.0, "EP1 "),
+        MakePoint(3, 20.0, 0.0, 100.0, "Ep1 END"),
+    };
+    const FieldToFinishResult caseBuilt = BuildFieldToFinish(casePts, lib);
+    CHECK(caseBuilt.unmatchedPointIds.empty());
+    REQUIRE(caseBuilt.strings.size() == 1);
+    CHECK(caseBuilt.strings[0].vertexCount() == 3);
+
+    // Transposition typo TCB -> TBC and neighbour sequence context boosts EP even for garbled mid-string shots.
+    const auto tcb = SuggestFieldCodeCandidates("TCB1", lib, 5);
+    REQUIRE(!tcb.empty());
+    CHECK(tcb[0].code == "TBC");
+    CHECK(tcb[0].suggestedRaw == "TBC1");
+
+    const std::vector<SurveyPoint> ctxPts = {
+        MakePoint(10, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(11, 10.0, 0.0, 100.0, "XYZ1"),
+        MakePoint(12, 20.0, 0.0, 100.0, "EP1 END"),
+    };
+    const auto ctxSug = SuggestFieldCodeCandidates("XYZ1", lib, 5, &ctxPts, 11);
+    REQUIRE(!ctxSug.empty());
+    CHECK(ctxSug[0].code == "EP");
+    CHECK(ctxSug[0].suggestedRaw == "EP1");
+
+    // Non-destructive override connects the string while preserving rawDescription verbatim.
+    std::map<int, std::string> overrides;
+    overrides[11] = "EP1";
+    const FieldToFinishResult ovBuilt = BuildFieldToFinish(ctxPts, lib, {}, overrides);
+    CHECK(ovBuilt.unmatchedPointIds.empty());
+    REQUIRE(ovBuilt.strings.size() == 1);
+    CHECK(ovBuilt.strings[0].vertexCount() == 3);
+    CHECK(ctxPts[1].rawDescription == "XYZ1");
+
+    // Remembered alias maps EPP -> EP automatically on build and emits an informative AutoMappedCode notice.
+    FieldCodeLibrary aliasLib = lib;
+    aliasLib.SetAlias("EPP", "EP");
+    const std::vector<SurveyPoint> aliasPts = {
+        MakePoint(20, 0.0, 0.0, 100.0, "EP1 BEG"),
+        MakePoint(21, 10.0, 0.0, 100.0, "EPP1"),
+        MakePoint(22, 20.0, 0.0, 100.0, "EP1 END"),
+    };
+    const FieldToFinishResult aliasBuilt = BuildFieldToFinish(aliasPts, aliasLib);
+    CHECK(aliasBuilt.unmatchedPointIds.empty());
+    REQUIRE(aliasBuilt.strings.size() == 1);
+    CHECK(aliasBuilt.strings[0].vertexCount() == 3);
+    REQUIRE(aliasBuilt.appliedMappings.size() == 1);
+    CHECK(aliasBuilt.appliedMappings[0].viaRememberedAlias);
+    CHECK(aliasBuilt.appliedMappings[0].fromCode == "EPP");
+    CHECK(aliasBuilt.appliedMappings[0].toCode == "EP");
+    CHECK(aliasPts[1].rawDescription == "EPP1");
+
+    const auto review = RunSurveyFieldReview(aliasPts, aliasLib, aliasBuilt, DefaultFieldReviewThresholds(2));
+    REQUIRE(review.size() == 1);
+    CHECK(review[0].kind == ReviewIssueKind::AutoMappedCode);
+    CHECK(review[0].primaryPointId == 21);
+    const auto forgetRes = SuggestFieldReviewResolutions(review[0], aliasPts, aliasLib, aliasBuilt);
+    REQUIRE(!forgetRes.empty());
+    CHECK(forgetRes[0].action == ReviewResolutionAction::ForgetAlias);
+    CHECK(forgetRes[0].newRawCode == "EPP");
+
+    // Multi-clause mapping inference derives only the corrected clause (EP1 / MHH -> EP1 / MH maps MHH -> MH, never EP).
+    const auto inferredMulti = InferTypoMappingFromEdit("EP1 / MHH", "EP1 / MH", lib);
+    REQUIRE(inferredMulti.has_value());
+    CHECK(inferredMulti->first == "MHH");
+    CHECK(inferredMulti->second == "MH");
+    CHECK(!InferTypoMappingFromEdit("EP1 / MH", "EP1 / MH NOTE", lib).has_value());
+
+    // Valid digit-suffixed library code (EPP2) is never rewritten when replacing typo EPP -> EP.
+    FieldCodeLibrary digitLib = lib;
+    FieldCodeEntry epp2;
+    epp2.code = "EPP2";
+    epp2.kind = FeatureKind::Point;
+    epp2.layer = "V-MISC";
+    digitLib.entries.push_back(epp2);
+    CHECK(ReplaceBaseCodeInRaw("EPP2", "EPP", "EP", digitLib).empty());
+    CHECK(ReplaceBaseCodeInRaw("EPP1 BEG", "EPP", "EP", digitLib) == "EP1 BEG");
+
+    // Dangling alias (target deleted from library) is NOT treated as matched by helpers or parser.
+    FieldCodeLibrary danglingLib = lib;
+    danglingLib.SetAlias("MHH", "MH");
+    danglingLib.entries.erase(
+        std::remove_if(danglingLib.entries.begin(), danglingLib.entries.end(),
+                       [](const FieldCodeEntry& e) { return e.code == "MH"; }),
+        danglingLib.entries.end());
+    CHECK(danglingLib.ResolveAlias("MHH") == nullptr);
+    CHECK(ExtractUnmatchedBaseCode("MHH", danglingLib) == "MHH");
+
+    // Neighbour context honors per-point code overrides when neighbours were corrected without remembering an alias.
+    const std::vector<SurveyPoint> ovNeighborPts = {
+        MakePoint(30, 0.0, 0.0, 100.0, "BAD1 BEG"),
+        MakePoint(31, 10.0, 0.0, 100.0, "QQQ1"),
+        MakePoint(32, 20.0, 0.0, 100.0, "BAD1 END"),
+    };
+    std::map<int, std::string> nbOverrides;
+    nbOverrides[30] = "TBC1 BEG";
+    nbOverrides[32] = "TBC1 END";
+    const auto nbSug = SuggestFieldCodeCandidates("QQQ1", lib, 5, &ovNeighborPts, 31, &nbOverrides);
+    REQUIRE(!nbSug.empty());
+    CHECK(nbSug[0].code == "TBC");
+
+    // Explicit empty override suppresses unwanted linework while preserving rawDescription.
+    std::map<int, std::string> clearOverride;
+    clearOverride[1] = "";
+    const FieldToFinishResult clearedBuilt = BuildFieldToFinish(casePts, lib, {}, clearOverride);
+    REQUIRE(clearedBuilt.strings.size() == 1);
+    CHECK(clearedBuilt.strings[0].vertexCount() == 2);
+    CHECK(casePts[0].rawDescription == "ep1 BEG");
+  }
 }

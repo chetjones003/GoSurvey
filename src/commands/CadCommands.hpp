@@ -1714,6 +1714,18 @@ bool FocusFieldReviewItem(AppCommandState& st, const GoSurvey::Survey::f2f::Fiel
     const AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewItem& item);
 bool ApplyFieldReviewResolution(AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewResolution& resolution,
                                 std::vector<std::string>* log = nullptr);
+/// Stores a non-destructive code override for \p pointId without rewriting SurveyPoint::rawDescription (#1862).
+bool ApplyFieldCodeOverride(AppCommandState& st, int pointId, const std::string& correctedRaw,
+                            const std::string& rememberFromCode = {}, const std::string& rememberToCode = {},
+                            std::vector<std::string>* log = nullptr);
+/// Applies non-destructive code overrides to every point in the drawing matching \p fromBaseCode (#1862).
+/// Preserves every point's rawDescription untouched; optionally saves the alias for future imports.
+std::size_t FixAllTypoCodeOccurrences(AppCommandState& st, const std::string& fromBaseCode,
+                                      const std::string& toCode, bool rememberAlias,
+                                      std::vector<std::string>* log = nullptr);
+/// Removes a remembered typo alias from the active drawing library and rebuilds Field-to-Finish (#1862).
+bool RemoveRememberedTypoAlias(AppCommandState& st, const std::string& fromBaseCode,
+                               std::vector<std::string>* log = nullptr);
 
 /// Capture / restore the whole model-geometry set as a value (same fields the undo stack uses).
 /// Public so the block editor (ADR-043) can stash the drawing while a definition is edited in place.
