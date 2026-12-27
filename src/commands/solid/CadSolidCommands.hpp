@@ -253,6 +253,11 @@ void CadResolveSolidCursor(AppCommandState& st, const ray3d::Vec3& cursor, const
 [[nodiscard]] bool CadSolidAxisPick(const AppCommandState& st, const ray3d::Vec3& anchor, const ray3d::Vec3& axis,
                                     const ray3d::Vec3& cursor, const ray3d::Ray* ray, double* out);
 
+/// A typed distance goes the way the cursor points; a typed minus sign always means against the normal.
+[[nodiscard]] inline double CadTypedAlongPick(double typed, bool pickValid, double pick) {
+  return pickValid && typed > 0.0 && pick < 0.0 ? -typed : typed;
+}
+
 /// Index of the dimension the prompted command is currently picking — the first required one still
 /// unset whose \ref SolidParamSpec::pick is not `Typed`. -1 when nothing is left to pick.
 [[nodiscard]] int CadSolidCurrentPickParam(const AppCommandState& st);

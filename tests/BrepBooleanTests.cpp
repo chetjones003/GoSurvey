@@ -1303,6 +1303,57 @@ TEST_CASE("3D subtraction with circles as cylindrical cutters", "[brep][circle-s
   }
 }
 
+TEST_CASE("A cylinder that ends inside a stepped solid cuts a hole that deep", "[brep][circle-subtract]") {
+  brep::Problem why = brep::Problem::Ok;
+  brep::Solid slab, pedestal;
+  ucs::Ucs high;
+  high.origin = brep::Vec3{0.0, 0.0, 1.5};
+  REQUIRE(brep::MakeBox(ucs::Ucs{}, 12, 8, 1.5, &slab, &why));
+  REQUIRE(brep::MakeBox(high, 8, 4, 2, &pedestal, &why));
+  std::vector<brep::Solid> u;
+  REQUIRE(brep::BooleanUnion(slab, pedestal, &u, &why));
+  REQUIRE(u.size() == 1);
+  const double whole = 208.0;
+  const auto hole = [](double r, double depth) { return 3.141592653589793 * r * r * depth; };
+
+  // However far it stands above the top, the hole is 1.5 deep. Then a second one beside it.
+  for (const double top : {3.75, 4.0}) {
+    brep::Solid first, second;
+    REQUIRE(brep::SubtractBlindBore(u[0], {-3.5, -1.5, 2.0}, {-3.5, -1.5, top}, 0.15, &first, &why));
+    CHECK(brep::Validate(first) == brep::Problem::Ok);
+    CHECK(brep::ComputeMassProperties(first).volume == Catch::Approx(whole - hole(0.15, 1.5)).epsilon(1e-9));
+    REQUIRE(brep::SubtractBlindBore(first, {3.5, -1.5, top}, {3.5, -1.5, 2.0}, 0.15, &second, &why));
+    CHECK(brep::ComputeMassProperties(second).volume == Catch::Approx(whole - 2 * hole(0.15, 1.5)).epsilon(1e-9));
+    // Across the first hole, or out through the side, is not a blind bore.
+    brep::Solid none;
+    CHECK_FALSE(brep::SubtractBlindBore(first, {-3.4, -1.5, 2.0}, {-3.4, -1.5, top}, 0.15, &none, &why));
+    CHECK_FALSE(brep::SubtractBlindBore(u[0], {-3.95, -1.5, 2.0}, {-3.95, -1.5, top}, 0.15, &none, &why));
+  }
+  // A bolt at every corner, each cut into the result of the last, with the slab's corner on the origin.
+  brep::Solid bolted;
+  ucs::Ucs footing, pier;
+  footing.origin = brep::Vec3{6.0, 4.0, 0.0};
+  pier.origin = brep::Vec3{6.0, 4.0, 1.5};
+  REQUIRE(brep::MakeBox(footing, 12, 8, 1.5, &slab, &why));
+  REQUIRE(brep::MakeBox(pier, 8, 4, 2, &pedestal, &why));
+  std::vector<brep::Solid> pad;
+  REQUIRE(brep::BooleanUnion(slab, pedestal, &pad, &why));
+  bolted = pad.at(0);
+  for (const brep::Vec3& at : {brep::Vec3{2.5, 2.5, 0}, brep::Vec3{9.5, 2.5, 0}, brep::Vec3{2.5, 5.5, 0},
+                               brep::Vec3{9.5, 5.5, 0}}) {
+    brep::Solid next;
+    REQUIRE(brep::SubtractBlindBore(bolted, {at.x, at.y, 2.5}, {at.x, at.y, 4.0}, 0.15, &next, &why));
+    bolted = next;
+  }
+  CHECK(brep::ComputeMassProperties(bolted).volume == Catch::Approx(whole - 4 * hole(0.15, 1.0)).epsilon(1e-9));
+  // Flush, clear of the solid, buried in it, or right through it: left to the callers that handle those.
+  brep::Solid none;
+  CHECK_FALSE(brep::SubtractBlindBore(u[0], {-3.5, -1.5, 2.0}, {-3.5, -1.5, 3.5}, 0.15, &none, &why));
+  CHECK_FALSE(brep::SubtractBlindBore(u[0], {0, 0, 4.0}, {0, 0, 5.0}, 0.15, &none, &why));
+  CHECK_FALSE(brep::SubtractBlindBore(u[0], {0, 0, 1.0}, {0, 0, 2.0}, 0.15, &none, &why));
+  CHECK_FALSE(brep::SubtractBlindBore(u[0], {0, 0, -1.0}, {0, 0, 4.0}, 0.15, &none, &why));
+}
+
 TEST_CASE("SUBTRACT short PRESSPULL cylinder via through-hole fallback", "[brep][circle-subtract]") {
   brep::Problem why;
   brep::Solid box;

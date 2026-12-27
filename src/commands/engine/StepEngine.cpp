@@ -368,7 +368,10 @@ void DeliverTransparentOutput(AppCommandState& st, const TransparentStepOutput& 
     const bool prevZValid = st.resolvedPointZValid;
     const double prevZ = st.resolvedPointZ;
     const bool prevZTyped = st.resolvedPointZTyped;
+    const bool prevSnapValid = st.viewportSnapPickValid;
     if (out.hasPointZ) {
+      // The snap was picked to answer the transparent command. Its elevation must not replace the result's.
+      st.viewportSnapPickValid = false;
       st.resolvedPointZ = pt.z;
       st.resolvedPointZValid = true;
       st.resolvedPointZTyped = true;
@@ -381,6 +384,7 @@ void DeliverTransparentOutput(AppCommandState& st, const TransparentStepOutput& 
       st.resolvedPointZValid = prevZValid;
       st.resolvedPointZ = prevZ;
       st.resolvedPointZTyped = prevZTyped;
+      st.viewportSnapPickValid = prevSnapValid;
     }
     if (!st.activeSession) {
       st.transparentSession.reset();

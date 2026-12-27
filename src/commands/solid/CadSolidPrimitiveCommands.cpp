@@ -68,6 +68,26 @@ ucs::Ucs SolidPlacementFrame(const AppCommandState& st, const ray3d::Vec3& stora
   return f;
 }
 
+/// A height below zero builds down from the base, as in AutoCAD. The builders only go up, so the frame
+/// is turned over about its X axis instead; every primitive with a height is symmetric across that axis.
+void BuildDownForNegativeHeight(ucs::Ucs& frame, double& height) {
+  if (!(height < 0.0))
+    return;
+  frame.yAxis = ray3d::Scale(frame.yAxis, -1.0);
+  frame.zAxis = ray3d::Scale(frame.zAxis, -1.0);
+  height = -height;
+}
+
+/// Position of the height among a primitive's dimensions, or -1 for the two that have none.
+int HeightParamIndex(brep::PrimitiveKind kind) {
+  int count = 0;
+  const SolidParamSpec* specs = CadSolidParamSpecs(kind, &count);
+  for (int i = 0; i < count; ++i)
+    if (specs[i].pick == SolidPickKind::Height)
+      return i;
+  return -1;
+}
+
 } // namespace
 
 bool CadIsSolidPrimitiveVerb(const std::string& verb) { return FindSolidVerb(verb) != nullptr; }
@@ -149,7 +169,9 @@ void CadCreateSolidPrimitive(AppCommandState& st, const std::string& verb, const
     return;
   }
 
-  const ucs::Ucs frame = SolidPlacementFrame(st, origin);
+  ucs::Ucs frame = SolidPlacementFrame(st, origin);
+  if (const int h = HeightParamIndex(spec->kind); h >= 0)
+    BuildDownForNegativeHeight(frame, dims[h]);
   brep::Solid solid;
   brep::Problem why = brep::Problem::Ok;
   bool built = false;
@@ -502,6 +524,12 @@ bool CadBuildSolidFromCommand(const AppCommandState& st, bool applyPick, brep::S
                                            ray3d::Scale(frame.yAxis, cornerDy * 0.5)));
     frame.origin = origin;
   }
+  double baseAngleRad = ss->solidBaseAngleRad;
+  if (const int h = HeightParamIndex(ss->solidKind); h >= 0) {
+    if (v[h] < 0.0)
+      baseAngleRad = -baseAngleRad;  // measured the other way round in the turned-over frame
+    BuildDownForNegativeHeight(frame, v[h]);
+  }
 
   brep::Problem why = brep::Problem::Ok;
   bool built = false;
@@ -517,7 +545,7 @@ bool CadBuildSolidFromCommand(const AppCommandState& st, bool applyPick, brep::S
     if (sidesD != std::floor(sidesD))
     { if (outWhy) *outWhy = brep::Problem::SideCountOutOfRange; return false; }
     const int sides = static_cast<int>(sidesD);
-    ucs::Ucs baseFrame = ucs::RotatedAboutZ(frame, ss->solidBaseAngleRad * 180.0 / 3.14159265358979323846);
+    ucs::Ucs baseFrame = ucs::RotatedAboutZ(frame, baseAngleRad * 180.0 / 3.14159265358979323846);
     baseFrame.origin = frame.origin;
     const double baseR = PyramidCircumradius(v[1], sides, ss->solidInscribed);
     const double topR = PyramidCircumradius(v[2], sides, ss->solidInscribed);

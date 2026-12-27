@@ -21,7 +21,7 @@
 
 bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
-void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, double y2,
+void CommitRectangle(AppCommandState& st, double x1, double y1, double z, double x2, double y2,
                      std::vector<std::string>& log);
 void CommitMleaderLandingAt(AppCommandState& st, double landX, double landY, std::vector<std::string>& log);
 void CommitMleaderAddLeaderAt(AppCommandState& st, double tipX, double tipY, std::vector<std::string>& log);
@@ -751,7 +751,7 @@ StepDescriptor RectSession::currentStep(const AppCommandState& st) const {
   dyn.pointEntry = true;
   if (phase == RectPhase::WaitSecondCorner) {
     dyn.haveBase = true;
-    dyn.basePoint = ray3d::Vec3{x1, y1, CadWorkPlaneElevation(st)};
+    dyn.basePoint = ray3d::Vec3{x1, y1, z1};
     // The boxes promise the rectangle's own sides, so they open on Length / Width only where the typed
     // frame's axes are the ones CadRectCorners draws along.
     dyn.initialDimensions =
@@ -771,10 +771,11 @@ StepSubmitResult RectSession::onText(AppCommandState& st, const std::string& tri
   double px = 0.0, py = 0.0;
   if (ParseStoragePoint(st, trimmedLine, &px, &py, second, x1, y1)) {
     if (second) {
-      CommitRectangle(st, x1, y1, px, py, log);
+      CommitRectangle(st, x1, y1, z1, px, py, log);
     } else {
       x1 = px;
       y1 = py;
+      z1 = CadWorkPlaneElevation(st);
       st.anchorX = px;
       st.anchorY = py;
       phase = RectPhase::WaitSecondCorner;
@@ -798,12 +799,13 @@ void RectSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
   if (phase == RectPhase::WaitFirstCorner) {
     x1 = wx;
     y1 = wy;
+    z1 = CadCommitElevation(st);
     phase = RectPhase::WaitSecondCorner;
     st.anchorX = wx;
     st.anchorY = wy;
     log.push_back("RECT — pick the opposite corner (or type X,Y / @dx,dy):");
   } else {
-    CommitRectangle(st, x1, y1, wx, wy, log);
+    CommitRectangle(st, x1, y1, z1, wx, wy, log);
   }
 }
 

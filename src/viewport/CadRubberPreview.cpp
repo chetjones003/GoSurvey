@@ -379,7 +379,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     (void)stepengine::CadRectCorners(cmd, rs->x1, rs->y1, curXf, curYf, xs, ys, &length, &width);
     for (int i = 0; i < 4; ++i) {
       const int j = (i + 1) % 4;
-      PushRubberSegViewRel(rubberLines, xs[i], ys[i], xs[j], ys[j], 0., 0., zc, zc);
+      PushRubberSegViewRel(rubberLines, xs[i], ys[i], xs[j], ys[j], 0., 0., rs->z1, rs->z1);
     }
   }
 

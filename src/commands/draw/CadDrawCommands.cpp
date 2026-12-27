@@ -533,7 +533,7 @@ bool CadRectCorners(const AppCommandState& st, double x1, double y1, double x2, 
 
 }  // namespace stepengine
 
-void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, double y2,
+void CommitRectangle(AppCommandState& st, double x1, double y1, double z, double x2, double y2,
                      std::vector<std::string>& log) {
   double xs[4], ys[4];
   double length = 0.0, width = 0.0;
@@ -562,7 +562,7 @@ void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, doubl
       st.drawing.userPolylineOffsets.push_back(0);
     const int baseVert = st.drawing.userPolylineOffsets.back();
     for (int i = 0; i < 4; ++i)
-      st.drawing.pushVertex(CadPolyVertex{xs[i], ys[i], CadCommitElevation(st)});
+      st.drawing.pushVertex(CadPolyVertex{xs[i], ys[i], z});
     st.drawing.userPolylineOffsets.push_back(baseVert + 4);
     SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
     SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());

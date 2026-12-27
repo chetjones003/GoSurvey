@@ -208,7 +208,7 @@ bool HandleExtrudeTextInput(const std::string& lineIn, AppCommandState& st, std:
     log.push_back("EXTRUDE — \"" + line + "\" is not a height. Type a non-zero number, or ESC.");
     return true;
   }
-  const double signedH = es->heightPickValid ? std::copysign(h, es->heightPick) : h;
+  const double signedH = CadTypedAlongPick(h, es->heightPickValid, es->heightPick);
   CommitExtrude(st, signedH, log);
   return true;
 }
