@@ -20,7 +20,7 @@ point is taken as it is; the compass only guides a free cursor. Shift+right-clic
 snaps once to the middle of a face.
 
 The compass is a flat dial at the height of the last point. It stops at every 45° and at the
-[[Drafting Aids|POLAR]] angles. While it is on, merely being over a solid's face does not snap the next
+[[POLAR|Drafting Aids]] angles. While it is on, merely being over a solid's face does not snap the next
 point; end points, centers and connection points still do. It does not point up: type a riser as
 `@0,0,4`. A point the pipe cannot turn to is refused and the route is kept.
 
