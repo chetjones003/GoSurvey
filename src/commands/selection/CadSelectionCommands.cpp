@@ -674,7 +674,16 @@ bool SelectedEntityEqual(const SelectedEntity& a, const SelectedEntity& b) {
 
 }  // namespace
 
-namespace { EntityAttributes SelectSimilarAttrsOf(const AppCommandState&, const SelectedEntity&); }
+namespace {
+EntityAttributes SelectSimilarAttrsOf(const AppCommandState&, const SelectedEntity&);
+
+/// Whether the entity's own layer is off or frozen. No layer means "no attributes known for this type" (survey points,
+/// alignments...), so it counts as shown.
+bool EntityLayerInvisible(const AppCommandState& st, const SelectedEntity& e) {
+  const auto attrs = SelectSimilarAttrsOf(st, e);
+  return !attrs.layer.empty() && !SurveyLayerVisible(st, attrs.layer);
+}
+}  // namespace
 
 std::optional<SurveyLabelLeader> BuildSurveyLabelLeader(
     const AppCommandState& st, const SurveyPoint& point, const CadAnnotation& label,
@@ -1370,11 +1379,7 @@ void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double 
 
   // Invisible layers must not contribute hits, even when their geometry lies inside the fence.
   hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const SelectedEntity& entity) {
-    const auto attrs = SelectSimilarAttrsOf(st, entity);
-    // Empty means "no attributes known for this type" (survey points, alignments...), so keep it.
-    if (attrs.layer.empty()) return false;
-    const CadLayerRow* layer = FindDrawingLayerRowCi(st, attrs.layer);
-    return layer && (!layer->on || layer->frozen);
+    return EntityLayerInvisible(st, entity);
   }), hits.end());
   if (subtract) {
     std::vector<SelectedEntity> kept;
@@ -2252,6 +2257,10 @@ bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, doubl
     // Gated at this single funnel — every entity type this function enumerates passes through it,
     // so there is no per-type gate to forget.
     if (CadSelectedEntityHidden(st, e))
+      return;
+    // Nor does one on a layer that is off or frozen. A block is left alone: its contents
+    // can sit on other layers that are still showing.
+    if (e.type != SelectedEntity::Type::BlockRef && EntityLayerInvisible(st, e))
       return;
     if (allCandidates)
       allCandidates->push_back({e, d2, 0.0});

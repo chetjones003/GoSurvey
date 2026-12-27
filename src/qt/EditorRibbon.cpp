@@ -87,8 +87,7 @@ QString RibbonIconPath(QString icon) {
   return "ribbon:" + icon;
 }
 bool NeedsNativeDialog(const QString& command) {
-  static const QSet<QString> pending = {"@pointGroups", "@volumes",
-      "@connectionModes", "@blockPalettes", "@createBlock", "@batchPlot", "@pageSetup", "BEDIT", "INSERT"};
+  static const QSet<QString> pending = {"@volumes", "@createBlock", "@batchPlot", "BEDIT", "INSERT"};
   return pending.contains(command);
 }
 int SelectedSurface(const AppCommandState& state) {
@@ -1327,7 +1326,9 @@ void EditorWindow::BuildRibbonPages() {
             add("List Crossings", "@surfaceCrossingsList");
             add("Resolve Crossing...", "@surfaceCrossingsResolve");
           } else if (id == "##TsExtract") { add("Contours", "@extractContours"); add("Water Drop Path", "WATERDROP EXTRACT"); add("Water Drop Feature Line", "WATERDROP EXTRACT FL"); add("Catchment", "CATCHMENT EXTRACT"); }
-          action->setMenu(menu); button->setMenu(menu); button->setPopupMode(id == "##GeoEditLocation" ? QToolButton::MenuButtonPopup : QToolButton::InstantPopup);
+          // The button takes the menu from its default action. Giving it to the button as well drops that action, and the
+          // button then opens a menu holding this one: the same name twice, with the choices one level deeper.
+          action->setMenu(menu); button->setPopupMode(id == "##GeoEditLocation" ? QToolButton::MenuButtonPopup : QToolButton::InstantPopup);
         }
       }
       if (row) ++col;

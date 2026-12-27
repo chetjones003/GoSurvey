@@ -2022,7 +2022,8 @@ void AdjustmentWindow::PresentResult() {
     const int sid = result.stationIds[row];
     double unadjE = 0.0, unadjN = 0.0;
     bool hasUnadj = false;
-    if (sid == m_Data.startStationId) { unadjE = m_Data.startEasting; unadjN = m_Data.startNorthing; hasUnadj = true; }
+    // A network has no starting station of its own: every point's first position is in networkStations.
+    if (sid == m_Data.startStationId && !HasNetwork(m_Data)) { unadjE = m_Data.startEasting; unadjN = m_Data.startNorthing; hasUnadj = true; }
     else {
       for (const TraverseLeg& l : m_Data.legs) {
         if (l.stationId == sid && l.computed) { unadjE = l.computedEasting; unadjN = l.computedNorthing; hasUnadj = true; break; }

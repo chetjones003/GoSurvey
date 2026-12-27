@@ -1701,6 +1701,8 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
 std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector<std::string>* log = nullptr);
 FieldToFinishRebuildSummary RelinkAndRebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log = nullptr);
 void MigrateFieldToFinishPointId(AppCommandState& st, int oldPointId, int newPointId);
+/// Breaklines the surface is built from: the ones designated on it and, when it follows Field to Finish, the live ones.
+[[nodiscard]] int SurfaceBreaklineCount(const AppCommandState& st, const CadSurface& surface);
 bool CreateOrLinkFieldToFinishSurface(AppCommandState& st, const std::string& surfaceName = {},
                                       std::vector<std::string>* log = nullptr);
 [[nodiscard]] GoSurvey::Survey::f2f::FieldReviewThresholds EffectiveFieldReviewThresholds(const AppCommandState& st);

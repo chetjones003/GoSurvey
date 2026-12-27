@@ -70,14 +70,22 @@ public:
 class AddTinPointSession final : public CommandSession {
 public:
   std::string surfaceName;
+  bool waitingForZ = false;  ///< The plan position is known; the next input is its elevation.
+  double atX = 0.0;
+  double atY = 0.0;
+  double defaultZ = 0.0;     ///< What a blank Enter accepts.
 
   CadCommandKind kind() const override { return CadCommandKind::AddTinPoint; }
   StepDescriptor currentStep(const AppCommandState& st) const override;
   StepSubmitResult onText(AppCommandState& st, const std::string& trimmedLine,
                           std::vector<std::string>& log) override;
+  StepSubmitResult onBlankEnter(AppCommandState& st, std::vector<std::string>& log) override;
   void onViewportPick(AppCommandState& st, const StepPickInput& pick,
                       std::vector<std::string>& log) override;
   void onCancel(AppCommandState& st, std::vector<std::string>& log) override;
+
+private:
+  void commit(AppCommandState& st, double z, std::vector<std::string>& log);
 };
 
 class DelTinPointSession final : public CommandSession {
@@ -93,7 +101,7 @@ public:
   void onCancel(AppCommandState& st, std::vector<std::string>& log) override;
 };
 
-enum class MoveTinPointPhase : std::uint8_t { WaitFrom, WaitTo };
+enum class MoveTinPointPhase : std::uint8_t { WaitFrom, WaitTo, WaitZ };
 
 class MoveTinPointSession final : public CommandSession {
 public:
@@ -101,14 +109,22 @@ public:
   std::string surfaceName;
   double fromX = 0.0;
   double fromY = 0.0;
+  double toX = 0.0;
+  double toY = 0.0;
+  double defaultZ = 0.0;  ///< What a blank Enter accepts.
 
   CadCommandKind kind() const override { return CadCommandKind::MoveTinPoint; }
   StepDescriptor currentStep(const AppCommandState& st) const override;
   StepSubmitResult onText(AppCommandState& st, const std::string& trimmedLine,
                           std::vector<std::string>& log) override;
+  StepSubmitResult onBlankEnter(AppCommandState& st, std::vector<std::string>& log) override;
   void onViewportPick(AppCommandState& st, const StepPickInput& pick,
                       std::vector<std::string>& log) override;
   void onCancel(AppCommandState& st, std::vector<std::string>& log) override;
+
+private:
+  void takePoint(AppCommandState& st, double x, double y, std::vector<std::string>& log);
+  void commit(AppCommandState& st, double z, std::vector<std::string>& log);
 };
 
 class DelTinLineSession final : public CommandSession {

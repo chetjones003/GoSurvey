@@ -85,6 +85,9 @@ void BuildSurfaceHoverRows(const AppCommandState& st, double x, double y,
 /// across time (an in-flight rebuild, a cross-object link), use \ref FindSurfaceIndexById: a name
 /// can be changed, and an erased name can be taken by a different surface.
 [[nodiscard]] int FindSurfaceIndex(const AppCommandState& st, const std::string& name);
+/// The surface a command means when none is named: the one selected surface, or else the drawing's only one. Empty when
+/// that leaves a choice.
+[[nodiscard]] std::string ImpliedSurfaceName(const AppCommandState& st);
 /// REQ-497: the elevation reader for a built surface, in drawing-local coordinates; null when the surface is not built.
 [[nodiscard]] std::unique_ptr<ISurfaceQuery> MakeSurfaceQueryForCommands(const CadSurface& surf);
 /// Shows the ground along \p a as the Quick Profile. \p along is added to the line it reports.

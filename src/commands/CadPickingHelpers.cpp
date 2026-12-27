@@ -111,9 +111,14 @@ int PickCadAnnotationAt(double wxIn, double wyIn, const AppCommandState& cmd, fl
     return dx * dx + dy * dy;
   };
   for (int i = static_cast<int>(cmd.drawing.cadAnnotations.size()) - 1; i >= 0; --i) {
-    if (!cmd.hiddenEntityIds.empty() && static_cast<size_t>(i) < cmd.drawing.cadAnnotationAttrs.size() &&
-        CadEntityIdHidden(&cmd.hiddenEntityIds, cmd.drawing.cadAnnotationAttrs[static_cast<size_t>(i)].id))
-      continue;
+    if (static_cast<size_t>(i) < cmd.drawing.cadAnnotationAttrs.size()) {
+      const EntityAttributes& attrs = cmd.drawing.cadAnnotationAttrs[static_cast<size_t>(i)];
+      if (!cmd.hiddenEntityIds.empty() && CadEntityIdHidden(&cmd.hiddenEntityIds, attrs.id))
+        continue;
+      const CadLayerRow* layer = FindDrawingLayerRowCi(cmd, attrs.layer);
+      if (layer && (!layer->on || layer->frozen))
+        continue;
+    }
     const CadAnnotation& a = cmd.drawing.cadAnnotations[static_cast<size_t>(i)];
     double wx = wxIn;
     double wy = wyIn;

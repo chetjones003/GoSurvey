@@ -13251,6 +13251,17 @@
       "note": "Lines not claimed by another system's section at the audited commit. GoSurveyEditor owns this window, dialog, panel or palette workflow; domain rules and state stay with their owning systems."
     },
     {
+      "path": "src/qt/EditorQuickProfile.cpp",
+      "lines": [
+        1,
+        149
+      ],
+      "system": "GoSurveyEditor",
+      "concern": "dialogs",
+      "symbols": [],
+      "note": "The Quick Profile window. It draws the profile samples Commands left in AppCommandState."
+    },
+    {
       "path": "src/qt/EditorSurfaceStyles.cpp",
       "lines": [
         1,
@@ -14885,7 +14896,8 @@
           "to": "Terrain private implementation",
           "files": [
             "src/qt/EditorSurfaces.cpp",
-            "src/qt/EditorSurfaceManager.cpp"
+            "src/qt/EditorSurfaceManager.cpp",
+            "src/qt/EditorQuickProfile.cpp"
           ],
           "reason": "The surface UI reads and edits CadSurface/AppCommandState directly; route through Commands or a public Terrain interface when the UI boundary is carved."
         }

@@ -314,6 +314,7 @@ TEST_CASE("F2F Slice 3: live breaklines and ground points drive TIN surface and 
   CHECK(surf.fieldToFinishPoints);
   REQUIRE(surf.tin != nullptr);
   CHECK(surf.vertexCount() == 4);  // OHW points (5, 6) excluded from ground surface!
+  CHECK(SurfaceBreaklineCount(st, surf) == 1);  // EP1; the overhead wire is not a breakline
 
   // Because EP1 forces breakline edge (0,0,10)-(10,10,10), elevation at center (5,5) must be 10.0!
   double zCenter1 = 0.0;

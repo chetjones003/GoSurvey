@@ -681,3 +681,77 @@ TEST_CASE("Session ownership: OFFSET hover, HATCH pick, EXTRACTCENTERLINE, Gizmo
   CHECK(st.activeSession == nullptr);
   CHECK(st.active == CadCommandKind::None);
 }
+
+TEST_CASE("Adding or moving a surface point asks for its elevation instead of using the work plane",
+          "[stepengine][surface]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  for (const char* line : {"SURFACECREATE EG", "SURFACEADDPOINT EG, 0, 0, 100", "SURFACEADDPOINT EG, 100, 0, 100",
+                           "SURFACEADDPOINT EG, 100, 100, 100", "SURFACEADDPOINT EG, 0, 100, 100", "SURFACEREBUILD EG"})
+    SubmitLine(st, line, log);
+  REQUIRE(st.drawing.cadSurfaces.size() == 1);
+  const auto added = [&] { return st.drawing.cadSurfaces[0].addedPointXyz; };
+  REQUIRE(added().size() == 12);
+
+  SECTION("Enter keeps the ground elevation at the pick") {
+    SubmitLine(st, "SURFACEADDPOINT EG", log);
+    SubmitLine(st, "40,30", log);
+    REQUIRE(ActiveCommandPromptHint(st).find("Elevation <100") != std::string::npos);
+    SubmitLine(st, "", log);
+    REQUIRE(st.active == AppCommandState::Kind::None);
+    REQUIRE(added().size() == 15);
+    REQUIRE(added().back() == Catch::Approx(100.0));
+  }
+  SECTION("a typed elevation is used, and text is asked for again") {
+    SubmitLine(st, "SURFACEADDPOINT EG", log);
+    SubmitLine(st, "40,30", log);
+    SubmitLine(st, "abc", log);
+    REQUIRE(added().size() == 12);
+    SubmitLine(st, "101.5", log);
+    REQUIRE(added().back() == Catch::Approx(101.5));
+  }
+  SECTION("X,Y,Z on one line needs no second prompt") {
+    SubmitLine(st, "SURFACEADDPOINT EG", log);
+    SubmitLine(st, "40,30,102", log);
+    REQUIRE(st.active == AppCommandState::Kind::None);
+    REQUIRE(added().back() == Catch::Approx(102.0));
+  }
+  SECTION("Esc at the elevation adds nothing") {
+    SubmitLine(st, "SURFACEADDPOINT EG", log);
+    SubmitLine(st, "40,30", log);
+    CancelActiveCommand(st, log);
+    REQUIRE(added().size() == 12);
+  }
+  SECTION("a moved point keeps its elevation") {
+    SubmitLine(st, "SURFACEMOVEPOINT EG", log);
+    SubmitLine(st, "100,100", log);
+    SubmitLine(st, "110,105", log);
+    SubmitLine(st, "", log);
+    REQUIRE(st.drawing.cadSurfaces[0].movedPoints.size() == 1);
+    REQUIRE(st.drawing.cadSurfaces[0].movedPoints[0].toZ == Catch::Approx(100.0));
+  }
+}
+
+TEST_CASE("Water drop, catchment and quick profile use the selected surface when none is named", "[stepengine][surface]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  for (const char* name : {"EG", "FG"})
+    for (const std::string line : {std::string("SURFACECREATE ") + name, std::string("SURFACEADDPOINT ") + name + ", 0, 0, 100",
+                                   std::string("SURFACEADDPOINT ") + name + ", 100, 0, 100",
+                                   std::string("SURFACEADDPOINT ") + name + ", 0, 100, 101",
+                                   std::string("SURFACEREBUILD ") + name})
+      SubmitLine(st, line, log);
+  REQUIRE(st.drawing.cadSurfaces.size() == 2);
+  for (const char* command : {"WATERDROP", "CATCHMENT", "QUICKPROFILE"}) {
+    INFO(command);
+    st.selection.clear();
+    SubmitLine(st, command, log);
+    CHECK(st.active == AppCommandState::Kind::None);  // two surfaces, neither meant
+    st.selection.push_back({SelectedEntity::Type::Surface, 1});
+    log.clear();
+    SubmitLine(st, command, log);
+    CHECK(st.active != AppCommandState::Kind::None);
+    CHECK(log.back().find("FG") != std::string::npos);
+    CancelActiveCommand(st, log);
+  }
+}

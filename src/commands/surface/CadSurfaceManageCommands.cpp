@@ -485,8 +485,9 @@ void CommitQuickProfileLocal(AppCommandState& st, const CadSurface& s, double x0
 
 void RunQuickProfile(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::vector<std::string> f = SplitCommaFields(args);
-  if (f.size() == 1 && !f[0].empty()) {
-    StartQuickProfileCommand(st, f[0], log);
+  if (const std::string name = f.empty() || (f.size() == 1 && f[0].empty()) ? ImpliedSurfaceName(st) : f[0];
+      f.size() <= 1 && !name.empty()) {
+    StartQuickProfileCommand(st, name, log);
     return;
   }
   if (f.size() == 2 && !f[0].empty() && RunQuickProfileAlongAlignment(st, f[0], f[1], log))  // REQ-500 AC3
@@ -1393,7 +1394,7 @@ void RunSurfaceStats(AppCommandState& st, const std::string& args, std::vector<s
   const std::string name = StringUtil::trimCopy(args);
   auto reportOne = [&](const CadSurface& s) {
     const SurfaceStats stt =
-        s.tin ? ComputeSurfaceStats(s.tin->vertsXyz, s.tin->indices, static_cast<int>(s.breaklines.size()),
+        s.tin ? ComputeSurfaceStats(s.tin->vertsXyz, s.tin->indices, SurfaceBreaklineCount(st, s),
                                     s.isVolumeSurface())
               : SurfaceStats{};
     if (!stt.built) {
@@ -1405,8 +1406,8 @@ void RunSurfaceStats(AppCommandState& st, const std::string& args, std::vector<s
                        std::to_string(stt.triangles) + " triangles, 2D area " + FormatLinear(stt.area2d, p) +
                        ", 3D area " + FormatLinear(stt.area3d, p) + ", tri area " +
                        FormatLinear(stt.minTriArea2d, p) + " to " + FormatLinear(stt.maxTriArea2d, p) +
-                       ", edges " + std::to_string(stt.uniqueEdges) + " (breaklines " +
-                       std::to_string(stt.breaklineEdges) + "), elev " + FormatLinear(stt.minZ, p) + " to " +
+                       ", edges " + std::to_string(stt.uniqueEdges) + ", breaklines " +
+                       std::to_string(stt.breaklineEdges) + ", elev " + FormatLinear(stt.minZ, p) + " to " +
                        FormatLinear(stt.maxZ, p) + ", slope " + FormatLinear(stt.minSlopePct, 2) + "% to " +
                        FormatLinear(stt.maxSlopePct, 2) + "% (mean " + FormatLinear(stt.meanSlopePct, 2) +
                        "%), slope " + FormatLinear(stt.minSlopeDeg, 2) + " to " +
@@ -2176,7 +2177,7 @@ void StartSurfAddPointCommand(AppCommandState& st, const std::string& surfaceNam
   sess->surfaceName = surfaceName;
   stepengine::BeginSession(st, std::move(sess), true);
   log.push_back("SURFACEADDPOINT — pick a plan position on \"" + surfaceName +
-                "\" (elevation = current work plane). ESC cancels.");
+                "\", or type X,Y,Z. ESC cancels.");
 }
 
 void StartSurfDelPointCommand(AppCommandState& st, const std::string& surfaceName, std::vector<std::string>& log) {

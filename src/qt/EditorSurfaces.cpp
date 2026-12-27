@@ -493,7 +493,7 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
   };
   const auto loadStatistics = [&] {
     const CadSurface& s = surface();
-    const SurfaceStats stats = s.tin ? ComputeSurfaceStats(s.tin->vertsXyz, s.tin->indices, static_cast<int>(s.breaklines.size()),
+    const SurfaceStats stats = s.tin ? ComputeSurfaceStats(s.tin->vertsXyz, s.tin->indices, SurfaceBreaklineCount(m_State, s),
                                                            s.isVolumeSurface())
                                      : SurfaceStats{};
     statisticsTable->setRowCount(0);
@@ -514,7 +514,7 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
     add("Points", QString::number(stats.points));
     add("Triangles", QString::number(stats.triangles));
     add("Edges", QString::number(stats.uniqueEdges));
-    add("Breakline edges", QString::number(stats.breaklineEdges));
+    add("Breaklines", QString::number(stats.breaklineEdges));
     // Statistics are in the drawing's local frame; show world coordinates, as Civil 3D does.
     add("X range", QString("%1 to %2").arg(QString::fromStdString(FormatLinear(stats.minX + m_State.drawing.worldDocumentOriginX, 3))).arg(QString::fromStdString(FormatLinear(stats.maxX + m_State.drawing.worldDocumentOriginX, 3))));
     add("Y range", QString("%1 to %2").arg(QString::fromStdString(FormatLinear(stats.minY + m_State.drawing.worldDocumentOriginY, 3))).arg(QString::fromStdString(FormatLinear(stats.maxY + m_State.drawing.worldDocumentOriginY, 3))));

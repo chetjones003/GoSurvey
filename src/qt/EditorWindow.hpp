@@ -323,6 +323,7 @@ private:
   void ShowCreateSurface();
   void ShowSurfaceProperties(int surfaceIndex);
   void ShowSurfaceManager();
+  void ShowQuickProfile();
   void ShowSurfaceStyles(const QString& focusName, bool surfacesTitle);
   void ShowLayoutManager();
   void ShowPageSetupManager(int layoutIndex = -1);

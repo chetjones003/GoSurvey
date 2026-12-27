@@ -687,6 +687,19 @@ int FindSurfaceIndex(const AppCommandState& st, const std::string& name) {
   return -1;
 }
 
+std::string ImpliedSurfaceName(const AppCommandState& st) {
+  const auto& surfaces = st.drawing.cadSurfaces;
+  int selected = -1, count = 0;
+  for (const SelectedEntity& e : st.selection)
+    if (e.type == SelectedEntity::Type::Surface && e.index >= 0 && static_cast<size_t>(e.index) < surfaces.size()) {
+      selected = e.index;
+      ++count;
+    }
+  if (count == 1)
+    return surfaces[static_cast<size_t>(selected)].name;
+  return surfaces.size() == 1 ? surfaces[0].name : std::string();
+}
+
 int FindSurfaceIndexById(const AppCommandState& st, std::uint64_t id) {
   if (id == 0)
     return -1;  // 0 is "unassigned", never a real id — it must not match the first id-less surface

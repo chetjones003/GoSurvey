@@ -1460,6 +1460,25 @@ std::shared_ptr<CadTin> BuildGradingGroupTin(const std::vector<CadGradingGroupMe
   return tin;
 }
 
+/// A line Field to Finish keeps up to date, whose code the library marks as a breakline.
+static bool IsFieldBreakline(const EntityAttributes& attr, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib) {
+  if (attr.fieldToFinishKey.empty() || attr.id == 0) return false;
+  const std::string_view key(attr.fieldToFinishKey);
+  const GoSurvey::Survey::f2f::FieldCodeEntry* entry = lib.Find(key.substr(0, key.find(':')));
+  return entry && entry->breakline;
+}
+
+int SurfaceBreaklineCount(const AppCommandState& st, const CadSurface& surface) {
+  int count = static_cast<int>(surface.breaklines.size());
+  if (!surface.fieldToFinishBreaklines) return count;
+  for (const EntityAttributes& attr : st.drawing.userPolylineAttrs)
+    if (IsFieldBreakline(attr, st.drawing.fieldToFinish.library) &&
+        std::none_of(surface.breaklines.begin(), surface.breaklines.end(),
+                     [&](const CadSurfaceBreakline& b) { return b.entityId == attr.id; }))
+      ++count;
+  return count;
+}
+
 SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface, std::vector<std::string>& log) {
   SurfaceBuildInputs in;
   in.originX = st.drawing.worldDocumentOriginX;
@@ -1559,18 +1578,8 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
   if (surface.fieldToFinishBreaklines) {
     namespace f2f = GoSurvey::Survey::f2f;
     const f2f::FieldCodeLibrary& lib = st.drawing.fieldToFinish.library;
-    const size_t polyCount =
-        st.drawing.userPolylineOffsets.size() > 1 ? st.drawing.userPolylineOffsets.size() - 1 : 0;
-    for (size_t pi = 0; pi < polyCount && pi < st.drawing.userPolylineAttrs.size(); ++pi) {
-      const EntityAttributes& attr = st.drawing.userPolylineAttrs[pi];
-      if (attr.fieldToFinishKey.empty() || attr.id == 0) continue;
-      if (seenBreaklineIds.count(attr.id) != 0) continue;
-      const size_t colon = attr.fieldToFinishKey.find(':');
-      const std::string_view code =
-          colon == std::string::npos ? std::string_view(attr.fieldToFinishKey)
-                                     : std::string_view(attr.fieldToFinishKey).substr(0, colon);
-      const f2f::FieldCodeEntry* entry = lib.Find(code);
-      if (!entry || !entry->breakline) continue;
+    for (const EntityAttributes& attr : st.drawing.userPolylineAttrs) {
+      if (seenBreaklineIds.count(attr.id) != 0 || !IsFieldBreakline(attr, lib)) continue;
       ResolvedChain chain;
       if (!ResolveDefinitionChain(st, attr.id, /*requireClosed=*/false, chain)) continue;
       seenBreaklineIds.insert(attr.id);

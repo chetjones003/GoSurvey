@@ -1689,6 +1689,9 @@ void EditorWindow::ServiceUiRequests() {
   } else if (m_State.showSurfaceManagerWindow) {
     m_State.showSurfaceManagerWindow = false;
     ShowSurfaceManager();
+  } else if (m_State.quickProfile.open) {
+    m_State.quickProfile.open = false;
+    ShowQuickProfile();
   } else if (m_State.showSurfaceStyleWindow) {
     const QString focus = QString::fromUtf8(m_State.surfaceStyleEditorFocusName.c_str());
     const bool surfacesTitle = m_State.surfaceStyleUseSurfacesTitle;

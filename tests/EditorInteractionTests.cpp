@@ -344,6 +344,41 @@ TEST_CASE("RECT previews the typed length and width from the first corner", "[ed
   CHECK_FALSE(CadDynInputTypedCorner(st, prompt, g, live, &corner));
 }
 
+TEST_CASE("A click ignores a line or a text on a layer that is off or frozen", "[editor]") {
+  AppCommandState st;
+  CadLayerRow layer;
+  layer.name = "Notes";
+  st.drawing.drawingLayerTable.push_back(layer);
+  EntityAttributes attrs;
+  attrs.layer = "Notes";
+  st.drawing.userLinesFlat = {0.f, 0.f, 0.f, 10.f, 0.f, 0.f};
+  st.drawing.userLineAttrs.push_back(attrs);
+  CadAnnotation text;
+  text.kind = CadAnnotation::Kind::Text;
+  text.text = "NOTE";
+  text.insX = 0.0;
+  text.insY = 50.0;
+  text.plottedHeightInches = 1.0;
+  st.drawing.cadAnnotations.push_back(text);
+  st.drawing.cadAnnotationAttrs.push_back(attrs);
+
+  const auto pickLine = [&] {
+    SelectedEntity hit{};
+    double d2 = 0.0;
+    return PickClosestCadEntity(st, 5.0, 0.1, 0.5, &hit, &d2);
+  };
+  const auto pickText = [&] { return PickCadAnnotationAt(0.1, 50.1, st, 50.f, 800.0, nullptr); };
+  CHECK(pickLine());
+  CHECK(pickText() == 0);
+  st.drawing.drawingLayerTable.back().on = false;
+  CHECK_FALSE(pickLine());
+  CHECK(pickText() == -1);
+  st.drawing.drawingLayerTable.back().on = true;
+  st.drawing.drawingLayerTable.back().frozen = true;
+  CHECK_FALSE(pickLine());
+  CHECK(pickText() == -1);
+}
+
 TEST_CASE("Quick TRIM and box selection ignore hidden-layer linework inside visible blocks (issue #1624)",
           "[editor][issue1624]") {
   AppCommandState st;
