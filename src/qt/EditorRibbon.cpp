@@ -1240,7 +1240,7 @@ void EditorWindow::BuildRibbonPages() {
     if (name == "HatchCtx") panels.append("Hatch");
     if (name == "TextEditorCtx") panels = {"Style", "Formatting", "Paragraph", "Insert", "Tools", "Options", "Close"};
     if (name == "Modeling") panels = {"Primitives", "Create", "Booleans", "Edit", "3D Modify", "Piping"};
-    if (name == "PdfCtx") panels = {"Adjust", "Clipping", "Options", "Import"};
+    if (name == "PdfCtx") panels = {"Adjust", "Clipping", "Modify", "Options", "Import"};
     for (const auto& panelName : panels) {
       auto* panel = new QWidget(page); panel->setObjectName("ribbonPanel_" + name + "_" + panelName);
       auto* column = new QVBoxLayout(panel); column->setContentsMargins(6, kRibbonPanelTopMargin, 6, kRibbonCaptionBottomSpace); column->setSpacing(1);
