@@ -87,7 +87,7 @@ ControlToken ClassifyControlToken(std::string_view upper, const FieldCodeLibrary
 std::pair<std::string, std::string> SplitCodeAndStringNumber(std::string_view upperToken,
                                                              const FieldCodeLibrary& library) {
   if (upperToken.empty()) return {{}, {}};
-  if (library.Find(upperToken) != nullptr || library.FindAlias(upperToken) != nullptr) {
+  if (library.Find(upperToken) != nullptr || library.ResolveAlias(upperToken) != nullptr) {
     return {std::string(upperToken), {}};
   }
 
@@ -436,6 +436,16 @@ const FieldCodeAlias* FieldCodeLibrary::FindAlias(std::string_view fromCode) con
   return nullptr;
 }
 
+const FieldCodeEntry* FieldCodeLibrary::ResolveAlias(std::string_view fromCode,
+                                                     const FieldCodeAlias** outAlias) const {
+  const FieldCodeAlias* alias = FindAlias(fromCode);
+  if (!alias) return nullptr;
+  const FieldCodeEntry* target = Find(alias->toCode);
+  if (!target) return nullptr;
+  if (outAlias) *outAlias = alias;
+  return target;
+}
+
 void FieldCodeLibrary::SetAlias(std::string_view fromCode, std::string_view toCode) {
   const std::string from = UpperAscii(TrimAscii(fromCode));
   const std::string to = UpperAscii(TrimAscii(toCode));
@@ -632,7 +642,7 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
   for (const std::size_t ptIdx : order) {
     const SurveyPoint& pt = points[ptIdx];
     const auto ovIt = pointCodeOverrides.find(pt.id);
-    const bool hasOverride = (ovIt != pointCodeOverrides.end() && !TrimAscii(ovIt->second).empty());
+    const bool hasOverride = (ovIt != pointCodeOverrides.end());
     const std::string& effectiveRaw = hasOverride ? ovIt->second : pt.rawDescription;
     if (TrimAscii(effectiveRaw).empty()) continue;
 
@@ -651,9 +661,10 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
       const FieldCodeEntry* entry = library.Find(act.code);
       bool viaAlias = false;
       if (!entry) {
-        if (const FieldCodeAlias* alias = library.FindAlias(act.code)) {
-          entry = library.Find(alias->toCode);
-          if (entry) viaAlias = true;
+        const FieldCodeAlias* alias = nullptr;
+        entry = library.ResolveAlias(act.code, &alias);
+        if (entry && alias) {
+          viaAlias = true;
         }
       }
       if (!entry) {

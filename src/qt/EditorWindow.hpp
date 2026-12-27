@@ -287,6 +287,11 @@ private:
   bool SaveFieldToFinishLibraryToUserDefault(const GoSurvey::Survey::f2f::FieldCodeLibrary& lib, std::string* err);
   bool SaveFieldToFinishLibraryToProject(std::uint32_t projectUid, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
                                          std::string* err);
+  /// Merges ONLY the alias additions/removals between \p beforeAliases and \p afterAliases into the
+  /// user default library and active writable project library without overwriting their code entries.
+  bool SyncRememberedAliasDeltas(const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias>& beforeAliases,
+                                 const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias>& afterAliases,
+                                 std::string* err);
   bool ImportFieldToFinishLibraryFromFile(const QString& path, GoSurvey::Survey::f2f::FieldCodeLibrary* outLib,
                                           QString* outSummary, QString* outErr);
   bool ExportFieldToFinishLibraryToFile(const QString& path, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,

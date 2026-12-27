@@ -146,7 +146,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         try {
           const int id = std::stoi(it.key());
           const std::string val = it.value().get<std::string>();
-          if (!val.empty()) st.drawing.fieldToFinish.pointCodeOverrides[id] = val;
+          st.drawing.fieldToFinish.pointCodeOverrides[id] = val;
         } catch (...) {
         }
       }

@@ -597,5 +597,53 @@ TEST_CASE("Field Review checks detect rod-height bust, zig-zag, crossing breakli
     REQUIRE(!forgetRes.empty());
     CHECK(forgetRes[0].action == ReviewResolutionAction::ForgetAlias);
     CHECK(forgetRes[0].newRawCode == "EPP");
+
+    // Multi-clause mapping inference derives only the corrected clause (EP1 / MHH -> EP1 / MH maps MHH -> MH, never EP).
+    const auto inferredMulti = InferTypoMappingFromEdit("EP1 / MHH", "EP1 / MH", lib);
+    REQUIRE(inferredMulti.has_value());
+    CHECK(inferredMulti->first == "MHH");
+    CHECK(inferredMulti->second == "MH");
+    CHECK(!InferTypoMappingFromEdit("EP1 / MH", "EP1 / MH NOTE", lib).has_value());
+
+    // Valid digit-suffixed library code (EPP2) is never rewritten when replacing typo EPP -> EP.
+    FieldCodeLibrary digitLib = lib;
+    FieldCodeEntry epp2;
+    epp2.code = "EPP2";
+    epp2.kind = FeatureKind::Point;
+    epp2.layer = "V-MISC";
+    digitLib.entries.push_back(epp2);
+    CHECK(ReplaceBaseCodeInRaw("EPP2", "EPP", "EP", digitLib).empty());
+    CHECK(ReplaceBaseCodeInRaw("EPP1 BEG", "EPP", "EP", digitLib) == "EP1 BEG");
+
+    // Dangling alias (target deleted from library) is NOT treated as matched by helpers or parser.
+    FieldCodeLibrary danglingLib = lib;
+    danglingLib.SetAlias("MHH", "MH");
+    danglingLib.entries.erase(
+        std::remove_if(danglingLib.entries.begin(), danglingLib.entries.end(),
+                       [](const FieldCodeEntry& e) { return e.code == "MH"; }),
+        danglingLib.entries.end());
+    CHECK(danglingLib.ResolveAlias("MHH") == nullptr);
+    CHECK(ExtractUnmatchedBaseCode("MHH", danglingLib) == "MHH");
+
+    // Neighbour context honors per-point code overrides when neighbours were corrected without remembering an alias.
+    const std::vector<SurveyPoint> ovNeighborPts = {
+        MakePoint(30, 0.0, 0.0, 100.0, "BAD1 BEG"),
+        MakePoint(31, 10.0, 0.0, 100.0, "QQQ1"),
+        MakePoint(32, 20.0, 0.0, 100.0, "BAD1 END"),
+    };
+    std::map<int, std::string> nbOverrides;
+    nbOverrides[30] = "TBC1 BEG";
+    nbOverrides[32] = "TBC1 END";
+    const auto nbSug = SuggestFieldCodeCandidates("QQQ1", lib, 5, &ovNeighborPts, 31, &nbOverrides);
+    REQUIRE(!nbSug.empty());
+    CHECK(nbSug[0].code == "TBC");
+
+    // Explicit empty override suppresses unwanted linework while preserving rawDescription.
+    std::map<int, std::string> clearOverride;
+    clearOverride[1] = "";
+    const FieldToFinishResult clearedBuilt = BuildFieldToFinish(casePts, lib, {}, clearOverride);
+    REQUIRE(clearedBuilt.strings.size() == 1);
+    CHECK(clearedBuilt.strings[0].vertexCount() == 2);
+    CHECK(casePts[0].rawDescription == "ep1 BEG");
   }
 }

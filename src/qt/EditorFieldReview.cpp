@@ -17,6 +17,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMap>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
@@ -608,16 +609,13 @@ void EditorWindow::ShowFieldReviewDock() {
     return out;
   };
 
-  auto persistRememberedAliases = [this] {
+  auto syncRememberedAliasDelta = [this, content](const std::vector<f2f::FieldCodeAlias>& beforeAliases) {
     std::string err;
-    (void)SaveFieldToFinishLibraryToUserDefault(m_State.drawing.fieldToFinish.library, &err);
-    const std::uint32_t activeProjUid =
-        (m_State.activeDrawingIdx >= 0 &&
-         static_cast<std::size_t>(m_State.activeDrawingIdx) < m_State.drawingTabs.size())
-            ? m_State.drawingTabs[static_cast<std::size_t>(m_State.activeDrawingIdx)].projectUid
-            : 0u;
-    if (activeProjUid != 0) {
-      (void)SaveFieldToFinishLibraryToProject(activeProjUid, m_State.drawing.fieldToFinish.library, &err);
+    if (!SyncRememberedAliasDeltas(beforeAliases, m_State.drawing.fieldToFinish.library.aliases, &err)) {
+      QMessageBox::warning(
+          content, "Remembered Typo Fixes",
+          QString("The change was applied to this drawing, but could not be saved for future imports:\n\n%1")
+              .arg(Utf8(err)));
     }
   };
 
@@ -643,7 +641,7 @@ void EditorWindow::ShowFieldReviewDock() {
 
   auto effectiveCodeForPoint = [this](const SurveyPoint& pt) -> std::string {
     const auto ov = m_State.drawing.fieldToFinish.pointCodeOverrides.find(pt.id);
-    if (ov != m_State.drawing.fieldToFinish.pointCodeOverrides.end() && !ov->second.empty()) return ov->second;
+    if (ov != m_State.drawing.fieldToFinish.pointCodeOverrides.end()) return ov->second;
     return pt.rawDescription;
   };
 
@@ -672,8 +670,9 @@ void EditorWindow::ShowFieldReviewDock() {
     if (!show) return;
 
     const std::size_t limit = candAllToggle->isChecked() ? lib.entries.size() : std::size_t{6};
-    const std::vector<f2f::FieldCodeCandidate> cands =
-        f2f::SuggestFieldCodeCandidates(rawForSuggestions, lib, limit, &m_State.drawing.surveyPoints, pid);
+    const std::vector<f2f::FieldCodeCandidate> cands = f2f::SuggestFieldCodeCandidates(
+        rawForSuggestions, lib, limit, &m_State.drawing.surveyPoints, pid,
+        &m_State.drawing.fieldToFinish.pointCodeOverrides);
 
     const QSignalBlocker block(candList);
     candList->clear();
@@ -944,31 +943,24 @@ void EditorWindow::ShowFieldReviewDock() {
     const bool elevChanged = (std::fabs(newElev - cur.elevation) > 1e-9);
     if (!codeChanged && !elevChanged) return;
 
-    // Remember typo mapping when fixing an unmatched code and the checkbox is enabled (issue #1862).
+    // Remember typo mapping ONLY when an unmatched clause was replaced by a valid code (issue #1862).
     std::string remFrom;
     std::string remTo;
     if (codeChanged && rememberCheck->isChecked()) {
       const auto& lib = m_State.drawing.fieldToFinish.library;
-      const std::string badBase = f2f::ExtractUnmatchedBaseCode(curEff, lib);
-      if (!badBase.empty()) {
-        const auto parsedNew = f2f::ParseFieldRawDescription(newCode, lib);
-        for (const auto& act : parsedNew) {
-          if (const auto* entry = lib.Find(act.code)) {
-            if (!f2f::CodeEqualsIgnoreCase(badBase, entry->code)) {
-              remFrom = badBase;
-              remTo = f2f::UpperAscii(entry->code);
-              break;
-            }
-          }
-        }
+      if (const auto inferred = f2f::InferTypoMappingFromEdit(curEff, newCode, lib); inferred.has_value()) {
+        remFrom = inferred->first;
+        remTo = inferred->second;
       }
     }
 
+    const std::vector<f2f::FieldCodeAlias> beforeAliases = m_State.drawing.fieldToFinish.library.aliases;
     PushUndoSnapshot(m_State, "Fix field shot in Field Review");
     SurveyPoint& pt = m_State.drawing.surveyPoints[static_cast<std::size_t>(ptIdx)];
     // Issue #1862: never rewrite SurveyPoint::rawDescription; store corrected code alongside it.
+    // An explicit empty string is kept as an override so clearing a code removes unwanted linework.
     if (codeChanged) {
-      if (newCode.empty() || newCode == pt.rawDescription) {
+      if (newCode == pt.rawDescription) {
         m_State.drawing.fieldToFinish.pointCodeOverrides.erase(pt.id);
       } else {
         m_State.drawing.fieldToFinish.pointCodeOverrides[pt.id] = newCode;
@@ -990,7 +982,7 @@ void EditorWindow::ShowFieldReviewDock() {
     }
     BumpCadGpuCache(m_State);
     if (!remFrom.empty() && !remTo.empty()) {
-      persistRememberedAliases();
+      syncRememberedAliasDelta(beforeAliases);
     }
     Refresh();
     if (m_Viewport) m_Viewport->update();
@@ -1072,8 +1064,9 @@ void EditorWindow::ShowFieldReviewDock() {
     if (targetCode.empty()) return;
 
     const bool remember = rememberCheck->isChecked();
+    const std::vector<f2f::FieldCodeAlias> beforeAliases = m_State.drawing.fieldToFinish.library.aliases;
     if (FixAllTypoCodeOccurrences(m_State, badBase, targetCode, remember, &m_Log) > 0 || remember) {
-      if (remember) persistRememberedAliases();
+      if (remember) syncRememberedAliasDelta(beforeAliases);
       Refresh();
       if (m_Viewport) m_Viewport->update();
       populate();
@@ -1087,8 +1080,9 @@ void EditorWindow::ShowFieldReviewDock() {
     const auto* item = aliasesList->currentItem();
     if (!item) return;
     const std::string fromCode = ToUtf8(item->data(Qt::UserRole).toString());
+    const std::vector<f2f::FieldCodeAlias> beforeAliases = m_State.drawing.fieldToFinish.library.aliases;
     if (RemoveRememberedTypoAlias(m_State, fromCode, &m_Log)) {
-      persistRememberedAliases();
+      syncRememberedAliasDelta(beforeAliases);
       Refresh();
       if (m_Viewport) m_Viewport->update();
       populate();
@@ -1101,9 +1095,10 @@ void EditorWindow::ShowFieldReviewDock() {
     const int idx = row->data(Qt::UserRole).toInt();
     if (idx < 0 || static_cast<std::size_t>(idx) >= resolutionsPtr->size()) return;
     const f2f::FieldReviewResolution chosen = (*resolutionsPtr)[static_cast<std::size_t>(idx)];
+    const std::vector<f2f::FieldCodeAlias> beforeAliases = m_State.drawing.fieldToFinish.library.aliases;
     if (ApplyFieldReviewResolution(m_State, chosen, &m_Log)) {
       if (chosen.action == f2f::ReviewResolutionAction::ForgetAlias) {
-        persistRememberedAliases();
+        syncRememberedAliasDelta(beforeAliases);
       }
       Refresh();
       if (m_Viewport) m_Viewport->update();

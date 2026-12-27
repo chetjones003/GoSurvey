@@ -660,7 +660,8 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
   auto applyCodeOverrideToPoint = [&](int idx, const std::string& newCode) {
     SurveyPoint& pt = st.drawing.surveyPoints[static_cast<std::size_t>(idx)];
     // Issue #1862: preserve SurveyPoint::rawDescription untouched; store corrected code alongside it.
-    if (newCode.empty() || newCode == pt.rawDescription) {
+    // An explicit empty string is stored as an override so clearing a code suppresses unwanted linework.
+    if (newCode == pt.rawDescription) {
       st.drawing.fieldToFinish.pointCodeOverrides.erase(pt.id);
     } else {
       st.drawing.fieldToFinish.pointCodeOverrides[pt.id] = newCode;
@@ -670,7 +671,7 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
 
   auto effectiveCodeForPoint = [&](const SurveyPoint& pt) -> std::string {
     const auto ov = st.drawing.fieldToFinish.pointCodeOverrides.find(pt.id);
-    if (ov != st.drawing.fieldToFinish.pointCodeOverrides.end() && !ov->second.empty()) return ov->second;
+    if (ov != st.drawing.fieldToFinish.pointCodeOverrides.end()) return ov->second;
     return pt.rawDescription;
   };
 
@@ -815,7 +816,7 @@ bool ApplyFieldCodeOverride(AppCommandState& st, int pointId, const std::string&
 
   PushUndoSnapshot(st, "Override field code for Pt " + std::to_string(pointId));
   const SurveyPoint& pt = st.drawing.surveyPoints[static_cast<std::size_t>(idx)];
-  if (correctedRaw.empty() || correctedRaw == pt.rawDescription) {
+  if (correctedRaw == pt.rawDescription) {
     st.drawing.fieldToFinish.pointCodeOverrides.erase(pointId);
   } else {
     st.drawing.fieldToFinish.pointCodeOverrides[pointId] = correctedRaw;
@@ -850,9 +851,8 @@ std::size_t FixAllTypoCodeOccurrences(AppCommandState& st, const std::string& fr
   std::vector<std::pair<int, std::string>> updates;
   for (const SurveyPoint& pt : st.drawing.surveyPoints) {
     const auto ov = st.drawing.fieldToFinish.pointCodeOverrides.find(pt.id);
-    const std::string& curEff = (ov != st.drawing.fieldToFinish.pointCodeOverrides.end() && !ov->second.empty())
-                                    ? ov->second
-                                    : pt.rawDescription;
+    const std::string& curEff =
+        (ov != st.drawing.fieldToFinish.pointCodeOverrides.end()) ? ov->second : pt.rawDescription;
     if (curEff.empty()) continue;
     const std::string replaced = f2f::ReplaceBaseCodeInRaw(curEff, fromUpper, toUpper, st.drawing.fieldToFinish.library);
     if (!replaced.empty() && replaced != curEff) {

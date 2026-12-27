@@ -110,7 +110,7 @@ json BuildRoot(const AppCommandState& st) {
     if (!f2fState.pointCodeOverrides.empty()) {
       json ovObj = json::object();
       for (const auto& [ptId, code] : f2fState.pointCodeOverrides) {
-        if (!code.empty()) ovObj[std::to_string(ptId)] = code;
+        ovObj[std::to_string(ptId)] = code;
       }
       if (!ovObj.empty()) f2fObj["pointCodeOverrides"] = std::move(ovObj);
     }

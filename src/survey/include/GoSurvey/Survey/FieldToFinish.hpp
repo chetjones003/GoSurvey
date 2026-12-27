@@ -62,6 +62,11 @@ struct FieldCodeLibrary {
   /// Case-insensitive lookup of a remembered typo alias. Returns nullptr when not present.
   [[nodiscard]] const FieldCodeAlias* FindAlias(std::string_view fromCode) const;
 
+  /// Resolves a remembered typo alias only when its target code still exists in \c entries.
+  /// Returns nullptr for unknown codes or dangling aliases whose target was removed.
+  [[nodiscard]] const FieldCodeEntry* ResolveAlias(std::string_view fromCode,
+                                                   const FieldCodeAlias** outAlias = nullptr) const;
+
   /// Adds or updates a remembered typo mapping (case-insensitive on fromCode). Ignores empty/self mappings.
   void SetAlias(std::string_view fromCode, std::string_view toCode);
 

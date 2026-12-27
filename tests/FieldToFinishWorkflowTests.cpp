@@ -801,11 +801,29 @@ TEST_CASE("F2F Issue #1862: Fix All preserves rawDescription, persists remembere
   REQUIRE(st.drawing.fieldToFinish.library.FindAlias("EPP") != nullptr);
   CHECK(st.drawing.fieldToFinish.library.FindAlias("EPP")->toCode == "EP");
 
-  // Single undo cleanly restores the pre-Fix-All state.
+  // Single undo cleanly restores the pre-Fix-All state and flags pending alias sync for external stores.
+  st.pendingF2fAliasSync = false;
   REQUIRE(DoUndo(st, log));
   CHECK(PolylineCount(st) == 0);
   CHECK(st.drawing.fieldToFinish.pointCodeOverrides.empty());
   CHECK(st.drawing.fieldToFinish.library.FindAlias("EPP") == nullptr);
+  CHECK(st.pendingF2fAliasSync);
+
+  // Explicit empty code override clears active linework on a shot while preserving rawDescription & round-tripping JSON.
+  REQUIRE(ApplyFieldCodeOverride(st, 1, "", "", "", &log));
+  REQUIRE(st.drawing.fieldToFinish.pointCodeOverrides.count(1) == 1);
+  CHECK(st.drawing.fieldToFinish.pointCodeOverrides.at(1).empty());
+  CHECK(st.drawing.surveyPoints[0].rawDescription == "EPP1 BEG");
+  {
+    const std::string emptyOvJson = SerializeGoSurveyJson(st);
+    AppCommandState reloaded;
+    std::vector<std::string> reloadLog;
+    REQUIRE(LoadGoSurveyFromJsonUtf8(reloaded, emptyOvJson, reloadLog));
+    REQUIRE(reloaded.drawing.fieldToFinish.pointCodeOverrides.count(1) == 1);
+    CHECK(reloaded.drawing.fieldToFinish.pointCodeOverrides.at(1).empty());
+  }
+  REQUIRE(DoUndo(st, log));
+  CHECK(st.drawing.fieldToFinish.pointCodeOverrides.empty());
 
   // Re-apply Fix All for both EPP -> EP and TCB -> TBC and verify JSON drawing round-trip preserves overrides & aliases.
   CHECK(FixAllTypoCodeOccurrences(st, "EPP", "EP", /*rememberAlias=*/true, &log) == 3);

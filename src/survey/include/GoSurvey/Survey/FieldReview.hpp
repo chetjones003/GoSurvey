@@ -4,8 +4,10 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace GoSurvey::Survey::f2f {
@@ -110,14 +112,22 @@ struct FieldCodeCandidate {
 /// Returns ranked candidate codes from \p library for a raw field description that failed to match
 /// or needs correction. Preserves string numbers (for line features), control codes (BEG/END/CLO/PC/PT),
 /// trailing notes, and sibling slash-separated clauses in each candidate's \c suggestedRaw.
-/// When \p allPoints and \p currentPointId are supplied, neighbouring shots in sequence boost matching codes.
+/// When \p allPoints and \p currentPointId are supplied, neighbouring shots in sequence boost matching codes
+/// (honouring \p pointCodeOverrides when provided).
 [[nodiscard]] std::vector<FieldCodeCandidate> SuggestFieldCodeCandidates(
     std::string_view rawDescription, const FieldCodeLibrary& library, std::size_t maxResults = 8,
-    const std::vector<SurveyPoint>* allPoints = nullptr, int currentPointId = 0);
+    const std::vector<SurveyPoint>* allPoints = nullptr, int currentPointId = 0,
+    const std::map<int, std::string>* pointCodeOverrides = nullptr);
 
 /// Extracts the first unmatched base code token (uppercase, without string number) from \p rawDescription,
 /// or empty when all clauses match the library/aliases.
 [[nodiscard]] std::string ExtractUnmatchedBaseCode(std::string_view rawDescription, const FieldCodeLibrary& library);
+
+/// Infers a remembered typo mapping (fromBaseCode, toCode) by comparing slash-separated clauses of \p oldRaw
+/// against \p newRaw. Only returns a mapping when an unmatched clause in \p oldRaw was replaced by a valid
+/// library code in the corresponding clause of \p newRaw (never borrows codes from sibling clauses or note edits).
+[[nodiscard]] std::optional<std::pair<std::string, std::string>> InferTypoMappingFromEdit(
+    std::string_view oldRaw, std::string_view newRaw, const FieldCodeLibrary& library);
 
 /// Replaces occurrences of \p fromBaseCode with \p toCode inside \p rawDescription while preserving
 /// each shot's string number (for line targets), control codes, trailing notes, and sibling '/' clauses.

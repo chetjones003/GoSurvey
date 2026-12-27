@@ -244,16 +244,18 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
 
   // --- 0b: Informational notices for remembered typo mappings applied automatically (issue #1862) ---
   if (!built.appliedMappings.empty()) {
+    std::unordered_map<int, const SurveyPoint*> pointById;
+    pointById.reserve(points.size());
+    for (const SurveyPoint& p : points) pointById.emplace(p.id, &p);
+
     std::unordered_set<std::string> emittedMapKeys;
     for (const AppliedCodeMapping& mp : built.appliedMappings) {
       if (!mp.viaRememberedAlias) continue;
       const std::string key = "MAP:" + std::to_string(mp.pointId) + ":" + mp.fromCode + "->" + mp.toCode;
       if (!emittedMapKeys.insert(key).second) continue;
-      const SurveyPoint* ptPtr = nullptr;
-      for (const SurveyPoint& p : points) {
-        if (p.id == mp.pointId) { ptPtr = &p; break; }
-      }
-      if (!ptPtr) continue;
+      const auto ptIt = pointById.find(mp.pointId);
+      if (ptIt == pointById.end() || !ptIt->second) continue;
+      const SurveyPoint* ptPtr = ptIt->second;
       FieldReviewItem it;
       it.itemKey = key;
       it.kind = ReviewIssueKind::AutoMappedCode;
@@ -537,7 +539,8 @@ std::vector<FieldCodeCandidate> SuggestFieldCodeCandidates(std::string_view rawD
                                                            const FieldCodeLibrary& library,
                                                            std::size_t maxResults,
                                                            const std::vector<SurveyPoint>* allPoints,
-                                                           int currentPointId) {
+                                                           int currentPointId,
+                                                           const std::map<int, std::string>* pointCodeOverrides) {
   std::vector<FieldCodeCandidate> out;
   if (library.entries.empty() || maxResults == 0) return out;
 
@@ -555,13 +558,18 @@ std::vector<FieldCodeCandidate> SuggestFieldCodeCandidates(std::string_view rawD
       }
     }
     auto recordNeighbor = [&](const SurveyPoint* np) {
-      if (!np || np->rawDescription.empty()) return;
-      const auto acts = ParseFieldRawDescription(np->rawDescription, library);
+      if (!np) return;
+      std::string_view effRaw = np->rawDescription;
+      if (pointCodeOverrides) {
+        if (const auto ovIt = pointCodeOverrides->find(np->id); ovIt != pointCodeOverrides->end()) {
+          effRaw = ovIt->second;
+        }
+      }
+      if (effRaw.empty()) return;
+      const auto acts = ParseFieldRawDescription(effRaw, library);
       for (const ParsedCodeAction& a : acts) {
         const FieldCodeEntry* e = library.Find(a.code);
-        if (!e) {
-          if (const FieldCodeAlias* al = library.FindAlias(a.code)) e = library.Find(al->toCode);
-        }
+        if (!e) e = library.ResolveAlias(a.code);
         if (!e) continue;
         const std::string u = UpperAscii(e->code);
         neighborCodeBoost[u] += 36;
@@ -637,11 +645,11 @@ std::vector<FieldCodeCandidate> SuggestFieldCodeCandidates(std::string_view rawD
       return false;
     }
 
-    const bool exactMatch = library.Find(feat.upper) != nullptr || library.FindAlias(feat.upper) != nullptr;
+    const bool exactMatch = library.Find(feat.upper) != nullptr || library.ResolveAlias(feat.upper) != nullptr;
     const auto [base, num] = exactMatch
         ? std::pair<std::string, std::string>{feat.upper, std::string{}}
         : SplitBaseAndDigits(feat.upper);
-    const bool matched = exactMatch || (library.Find(base) != nullptr) || (library.FindAlias(base) != nullptr);
+    const bool matched = exactMatch || (library.Find(base) != nullptr) || (library.ResolveAlias(base) != nullptr);
     if (requireUnmatched && matched) return false;
 
     targetTokStart = feat.start;
@@ -850,11 +858,11 @@ std::string ExtractUnmatchedBaseCode(std::string_view rawDescription, const Fiel
       const bool onlyControl = (toks.size() == 1 || featureIdx == toks.size() - 1) &&
                                IsControlKeyword(feat.upper, library);
       if (!onlyControl) {
-        const bool exactMatch = library.Find(feat.upper) != nullptr || library.FindAlias(feat.upper) != nullptr;
+        const bool exactMatch = library.Find(feat.upper) != nullptr || library.ResolveAlias(feat.upper) != nullptr;
         const auto [base, num] = exactMatch
             ? std::pair<std::string, std::string>{feat.upper, std::string{}}
             : SplitBaseAndDigits(feat.upper);
-        const bool matched = exactMatch || (library.Find(base) != nullptr) || (library.FindAlias(base) != nullptr);
+        const bool matched = exactMatch || (library.Find(base) != nullptr) || (library.ResolveAlias(base) != nullptr);
         if (!matched && !base.empty()) return base;
       }
     }
@@ -862,6 +870,71 @@ std::string ExtractUnmatchedBaseCode(std::string_view rawDescription, const Fiel
     pos = slash + 1;
   }
   return {};
+}
+
+std::optional<std::pair<std::string, std::string>> InferTypoMappingFromEdit(
+    std::string_view oldRaw, std::string_view newRaw, const FieldCodeLibrary& library) {
+  auto extractClauseBases = [&](std::string_view raw) {
+    struct ClauseInfo {
+      std::string base;
+      const FieldCodeEntry* resolved = nullptr;
+    };
+    std::vector<ClauseInfo> clauses;
+    std::size_t pos = 0;
+    while (pos <= raw.size()) {
+      std::size_t slash = std::string_view::npos;
+      for (std::size_t k = pos; k < raw.size(); ++k) {
+        if (raw[k] == '/') {
+          const bool isFraction = (k > 0 && k + 1 < raw.size() &&
+                                   IsDigitAscii(raw[k - 1]) && IsDigitAscii(raw[k + 1]));
+          if (!isFraction) { slash = k; break; }
+        }
+      }
+      const std::size_t end = (slash == std::string_view::npos) ? raw.size() : slash;
+      const std::vector<TokenSpan> toks = TokenizeSpan(raw, pos, end);
+      ClauseInfo ci;
+      if (!toks.empty()) {
+        std::size_t featureIdx = 0;
+        while (featureIdx + 1 < toks.size() && IsControlKeyword(toks[featureIdx].upper, library)) ++featureIdx;
+        const TokenSpan& feat = toks[featureIdx];
+        const bool onlyControl = (toks.size() == 1 || featureIdx == toks.size() - 1) &&
+                                 IsControlKeyword(feat.upper, library);
+        if (!onlyControl) {
+          const FieldCodeEntry* exact = library.Find(feat.upper);
+          if (!exact) exact = library.ResolveAlias(feat.upper);
+          if (exact) {
+            ci.base = feat.upper;
+            ci.resolved = exact;
+          } else {
+            const auto [base, num] = SplitBaseAndDigits(feat.upper);
+            ci.base = base;
+            ci.resolved = library.Find(base);
+            if (!ci.resolved) ci.resolved = library.ResolveAlias(base);
+          }
+        }
+      }
+      clauses.push_back(std::move(ci));
+      if (slash == std::string_view::npos) break;
+      pos = slash + 1;
+    }
+    return clauses;
+  };
+
+  const auto oldClauses = extractClauseBases(oldRaw);
+  const auto newClauses = extractClauseBases(newRaw);
+  if (oldClauses.size() != newClauses.size()) return std::nullopt;
+
+  for (std::size_t i = 0; i < oldClauses.size(); ++i) {
+    const auto& oc = oldClauses[i];
+    const auto& nc = newClauses[i];
+    if (oc.resolved == nullptr && !oc.base.empty() && nc.resolved != nullptr) {
+      const std::string target = UpperAscii(nc.resolved->code);
+      if (!CodeEqualsIgnoreCase(oc.base, target)) {
+        return std::make_pair(oc.base, target);
+      }
+    }
+  }
+  return std::nullopt;
 }
 
 std::string ReplaceBaseCodeInRaw(std::string_view rawDescription, std::string_view fromBaseCode,
@@ -900,8 +973,10 @@ std::string ReplaceBaseCodeInRaw(std::string_view rawDescription, std::string_vi
       const bool onlyControl = (toks.size() == 1 || featureIdx == toks.size() - 1) &&
                                IsControlKeyword(feat.upper, library);
       if (!onlyControl) {
-        const bool exactFrom = (feat.upper == fromUpper);
-        const auto [base, num] = exactFrom
+        const bool exactCode = (feat.upper == fromUpper) ||
+                               (library.Find(feat.upper) != nullptr) ||
+                               (library.ResolveAlias(feat.upper) != nullptr);
+        const auto [base, num] = exactCode
             ? std::pair<std::string, std::string>{feat.upper, std::string{}}
             : SplitBaseAndDigits(feat.upper);
         if (base == fromUpper) {
@@ -939,7 +1014,7 @@ std::vector<FieldReviewResolution> SuggestFieldReviewResolutions(
   auto effectiveCode = [&](const SurveyPoint& p) -> const std::string& {
     if (pointCodeOverrides) {
       const auto it = pointCodeOverrides->find(p.id);
-      if (it != pointCodeOverrides->end() && !it->second.empty()) return it->second;
+      if (it != pointCodeOverrides->end()) return it->second;
     }
     return p.rawDescription;
   };
