@@ -302,7 +302,10 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
               if (!dObj.is_object()) continue;
               GoSurvey::Survey::rawobs::RawObsPointDelta d;
               d.pointId = intOr(dObj, "pointId", 0);
+              d.shotIndex = intOr(dObj, "shotIndex", -1);
               d.pointName = strOr(dObj, "pointName", "");
+              d.previousHeight = numOr(dObj, "previousHeight", 0.0);
+              d.hasPreviousHeight = boolOr(dObj, "hasPreviousHeight", false);
               d.dE = numOr(dObj, "dE", 0.0);
               d.dN = numOr(dObj, "dN", 0.0);
               d.dZ = numOr(dObj, "dZ", 0.0);
@@ -312,6 +315,21 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
             }
           }
           raw.auditTrail.push_back(std::move(ae));
+        }
+      }
+      if (rawObj.contains("lastAppliedByPointId") && rawObj["lastAppliedByPointId"].is_object()) {
+        for (auto it = rawObj["lastAppliedByPointId"].begin();
+             it != rawObj["lastAppliedByPointId"].end(); ++it) {
+          if (!it.value().is_object()) continue;
+          try {
+            const int pid = std::stoi(it.key());
+            GoSurvey::Survey::rawobs::RawPointBaseline b;
+            b.easting = numOr(it.value(), "e", 0.0);
+            b.northing = numOr(it.value(), "n", 0.0);
+            b.elevation = numOr(it.value(), "z", 0.0);
+            raw.lastAppliedByPointId[pid] = b;
+          } catch (...) {
+          }
         }
       }
       GoSurvey::Survey::rawobs::ReduceRawObservations(raw);

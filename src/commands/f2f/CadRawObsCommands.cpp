@@ -56,22 +56,53 @@ std::string ResolveUserName(const std::string& explicitUser) {
   return "Office";
 }
 
-bool PointMatchesLastApplied(const SurveyPoint& pt, const rawobs::RawShot& sh) {
-  if (!sh.hasLastApplied) return true;
+bool PointMatchesBaseline(const SurveyPoint& pt, const rawobs::RawObservationBook& book, const rawobs::RawShot& sh) {
   constexpr double kTol = 1e-5;
+  if (const auto it = book.lastAppliedByPointId.find(pt.id); it != book.lastAppliedByPointId.end()) {
+    const auto& b = it->second;
+    return std::fabs(pt.easting - b.easting) <= kTol &&
+           std::fabs(pt.northing - b.northing) <= kTol &&
+           std::fabs(pt.elevation - b.elevation) <= kTol;
+  }
+  if (!sh.hasLastApplied) return true;
   return std::fabs(pt.easting - sh.lastAppliedEasting) <= kTol &&
          std::fabs(pt.northing - sh.lastAppliedNorthing) <= kTol &&
          std::fabs(pt.elevation - sh.lastAppliedElevation) <= kTol;
 }
 
-/// Applies newly reduced coordinates from \p book onto drawing SurveyPoints, records per-point
-/// deltas into \p auditEntry, rebuilds live F2F linework and linked TIN surfaces, and populates \p summary.
-void RecomputeAndSyncDrawing(AppCommandState& st, bool overwriteHandEdited,
+struct PointComputedPos {
+  double e = 0.0;
+  double n = 0.0;
+  double z = 0.0;
+  std::size_t shotIndex = 0;
+  bool valid = false;
+};
+
+std::unordered_map<int, PointComputedPos> ResolveLatestShotPerPoint(const rawobs::RawObservationBook& book) {
+  std::unordered_map<int, PointComputedPos> out;
+  out.reserve(book.shots.size());
+  for (std::size_t i = 0; i < book.shots.size(); ++i) {
+    const rawobs::RawShot& sh = book.shots[i];
+    if (!sh.computed || sh.pointId <= 0) continue;
+    out[sh.pointId] = PointComputedPos{sh.computedEasting, sh.computedNorthing, sh.computedElevation, i, true};
+  }
+  return out;
+}
+
+/// Applies newly reduced coordinates ONLY for points in the edit's dependency set (points whose
+/// reduced coordinates changed OR whose observations were explicitly edited), maintains point-level
+/// last-applied baselines, records accurate per-observation audit entries, and rebuilds F2F + TINs.
+void RecomputeAndSyncDrawing(AppCommandState& st,
+                             const std::unordered_map<int, PointComputedPos>& beforeByPoint,
+                             const std::unordered_map<int, std::pair<int, double>>& editedPrevHeightByPoint,
+                             bool overwriteHandEdited,
                              rawobs::RawObsAuditEntry* auditEntry,
                              RawObsRecomputeSummary* summary,
                              std::vector<std::string>* log) {
   auto& book = st.drawing.fieldToFinish.rawObservations;
   rawobs::ReduceRawObservations(book);
+
+  const auto afterByPoint = ResolveLatestShotPerPoint(book);
 
   std::unordered_map<int, std::size_t> ptIdxById;
   ptIdxById.reserve(st.drawing.surveyPoints.size());
@@ -79,17 +110,53 @@ void RecomputeAndSyncDrawing(AppCommandState& st, bool overwriteHandEdited,
     ptIdxById[st.drawing.surveyPoints[i].id] = i;
   }
 
-  for (rawobs::RawShot& sh : book.shots) {
+  // Collect affected point IDs in deterministic shot order (only points whose resolved raw
+  // position changed OR that were explicitly targeted by this edit).
+  std::vector<int> orderedAffectedIds;
+  std::unordered_set<int> seenIds;
+  for (std::size_t i = 0; i < book.shots.size(); ++i) {
+    const rawobs::RawShot& sh = book.shots[i];
     if (!sh.computed || sh.pointId <= 0) continue;
-    const auto it = ptIdxById.find(sh.pointId);
-    if (it == ptIdxById.end()) continue;
-    SurveyPoint& pt = st.drawing.surveyPoints[it->second];
+    const auto afterIt = afterByPoint.find(sh.pointId);
+    if (afterIt == afterByPoint.end() || afterIt->second.shotIndex != i) continue;
+    if (!seenIds.insert(sh.pointId).second) continue;
 
-    const double dE = sh.computedEasting - pt.easting;
-    const double dN = sh.computedNorthing - pt.northing;
-    const double dZ = sh.computedElevation - pt.elevation;
+    bool rawChanged = false;
+    if (const auto befIt = beforeByPoint.find(sh.pointId); befIt != beforeByPoint.end() && befIt->second.valid) {
+      const double rde = afterIt->second.e - befIt->second.e;
+      const double rdn = afterIt->second.n - befIt->second.n;
+      const double rdz = afterIt->second.z - befIt->second.z;
+      rawChanged = (std::sqrt(rde * rde + rdn * rdn + rdz * rdz) > 1e-9);
+    } else {
+      rawChanged = true;
+    }
+    const bool explicitlyEdited = (editedPrevHeightByPoint.find(sh.pointId) != editedPrevHeightByPoint.end());
+    if (rawChanged || explicitlyEdited) {
+      orderedAffectedIds.push_back(sh.pointId);
+    }
+  }
+
+  for (int pid : orderedAffectedIds) {
+    const auto ptIt = ptIdxById.find(pid);
+    if (ptIt == ptIdxById.end()) continue;
+    const auto afterIt = afterByPoint.find(pid);
+    if (afterIt == afterByPoint.end()) continue;
+
+    SurveyPoint& pt = st.drawing.surveyPoints[ptIt->second];
+    rawobs::RawShot& sh = book.shots[afterIt->second.shotIndex];
+
+    const double dE = afterIt->second.e - pt.easting;
+    const double dN = afterIt->second.n - pt.northing;
+    const double dZ = afterIt->second.z - pt.elevation;
     const double dist3d = std::sqrt(dE * dE + dN * dN + dZ * dZ);
+
+    const auto prevHIt = editedPrevHeightByPoint.find(pid);
+    const bool hasPrevH = (prevHIt != editedPrevHeightByPoint.end());
+    const int auditShotIdx = hasPrevH ? prevHIt->second.first : static_cast<int>(afterIt->second.shotIndex);
+    const double auditPrevH = hasPrevH ? prevHIt->second.second : 0.0;
+
     if (dist3d <= 1e-9) {
+      book.lastAppliedByPointId[pid] = rawobs::RawPointBaseline{pt.easting, pt.northing, pt.elevation};
       sh.lastAppliedEasting = pt.easting;
       sh.lastAppliedNorthing = pt.northing;
       sh.lastAppliedElevation = pt.elevation;
@@ -97,31 +164,36 @@ void RecomputeAndSyncDrawing(AppCommandState& st, bool overwriteHandEdited,
       continue;
     }
 
-    const bool handEdited = !PointMatchesLastApplied(pt, sh);
+    const bool handEdited = !PointMatchesBaseline(pt, book, sh);
     if (handEdited && !overwriteHandEdited) {
       if (summary) ++summary->skippedHandEdited;
       if (auditEntry) {
         rawobs::RawObsPointDelta delta;
-        delta.pointId = sh.pointId;
+        delta.pointId = pid;
+        delta.shotIndex = auditShotIdx;
         delta.pointName = sh.pointName;
-        delta.dE = sh.computedEasting - sh.lastAppliedEasting;
-        delta.dN = sh.computedNorthing - sh.lastAppliedNorthing;
-        delta.dZ = sh.computedElevation - sh.lastAppliedElevation;
-        delta.dist3d = std::sqrt(delta.dE * delta.dE + delta.dN * delta.dN + delta.dZ * delta.dZ);
+        delta.previousHeight = auditPrevH;
+        delta.hasPreviousHeight = hasPrevH;
+        // Actual prospective movement from current drawing position if applied.
+        delta.dE = dE;
+        delta.dN = dN;
+        delta.dZ = dZ;
+        delta.dist3d = dist3d;
         delta.skippedHandEdited = true;
         auditEntry->affectedPoints.push_back(std::move(delta));
       }
       continue;
     }
 
-    pt.easting = sh.computedEasting;
-    pt.northing = sh.computedNorthing;
-    pt.elevation = sh.computedElevation;
+    pt.easting = afterIt->second.e;
+    pt.northing = afterIt->second.n;
+    pt.elevation = afterIt->second.z;
+    book.lastAppliedByPointId[pid] = rawobs::RawPointBaseline{pt.easting, pt.northing, pt.elevation};
     sh.lastAppliedEasting = pt.easting;
     sh.lastAppliedNorthing = pt.northing;
     sh.lastAppliedElevation = pt.elevation;
     sh.hasLastApplied = true;
-    EnsureSurveyPointLabelMtext(st, it->second, nullptr);
+    EnsureSurveyPointLabelMtext(st, ptIt->second, nullptr);
 
     if (summary) {
       ++summary->pointsMoved;
@@ -130,8 +202,11 @@ void RecomputeAndSyncDrawing(AppCommandState& st, bool overwriteHandEdited,
     }
     if (auditEntry) {
       rawobs::RawObsPointDelta delta;
-      delta.pointId = sh.pointId;
+      delta.pointId = pid;
+      delta.shotIndex = auditShotIdx;
       delta.pointName = sh.pointName;
+      delta.previousHeight = auditPrevH;
+      delta.hasPreviousHeight = hasPrevH;
       delta.dE = dE;
       delta.dN = dN;
       delta.dZ = dZ;
@@ -180,16 +255,16 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
   }
 
   const double mpu = GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits, /*usSurveyFoot=*/false);
-  rawobs::RawObservationBook book;
+  rawobs::RawObservationBook imported;
   std::string parseErr;
   const std::filesystem::path fsPath = std::filesystem::u8path(path);
-  if (!rawio::ImportRw5RawObservationsFile(fsPath, mpu, &book, &parseErr)) {
+  if (!rawio::ImportRw5RawObservationsFile(fsPath, mpu, &imported, &parseErr)) {
     if (err) *err = parseErr;
     if (log) log->push_back("IMPORTRW5 — " + parseErr);
     return false;
   }
 
-  PushUndoSnapshot(st, "Import RW5 raw observations (" + book.sourceFileName + ")");
+  PushUndoSnapshot(st, "Import RW5 raw observations (" + imported.sourceFileName + ")");
 
   std::unordered_map<int, std::size_t> ptIdxById;
   ptIdxById.reserve(st.drawing.surveyPoints.size());
@@ -228,17 +303,33 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
     return idx;
   };
 
+  // Preserve any previously imported RW5 raw observations and audit trail by appending cleanly.
+  auto& dstBook = st.drawing.fieldToFinish.rawObservations;
+  const std::size_t setupOffset = dstBook.setups.size();
+  const int setupNumOffset = static_cast<int>(dstBook.setups.size());
+  if (dstBook.empty() && dstBook.auditTrail.empty()) {
+    dstBook.sourceFileName = imported.sourceFileName;
+    dstBook.metersPerUnit = imported.metersPerUnit;
+    dstBook.scaleFactor = imported.scaleFactor;
+    dstBook.refractionCoeff = imported.refractionCoeff;
+  } else if (!imported.sourceFileName.empty()) {
+    if (dstBook.sourceFileName.empty()) dstBook.sourceFileName = imported.sourceFileName;
+    else dstBook.sourceFileName += " + " + imported.sourceFileName;
+  }
+
   std::size_t importedPoints = 0;
   std::unordered_set<int> addedControlIds;
 
   // 1. Add known control points (SP) and setups with explicit coordinates.
-  for (const rawobs::RawKnownPoint& kp : book.knownPoints) {
+  for (const rawobs::RawKnownPoint& kp : imported.knownPoints) {
+    dstBook.knownPoints.push_back(kp);
     if (kp.pointId <= 0) continue;
     upsertPoint(kp.pointId, kp.easting, kp.northing, kp.elevation, kp.rawCode);
     addedControlIds.insert(kp.pointId);
     ++importedPoints;
   }
-  for (const rawobs::RawSetup& setup : book.setups) {
+  for (rawobs::RawSetup setup : imported.setups) {
+    setup.setupNumber += setupNumOffset;
     if (setup.hasExplicitCoords && setup.occupiedPointId > 0 &&
         addedControlIds.find(setup.occupiedPointId) == addedControlIds.end()) {
       upsertPoint(setup.occupiedPointId, setup.explicitEasting, setup.explicitNorthing,
@@ -246,26 +337,48 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
       addedControlIds.insert(setup.occupiedPointId);
       ++importedPoints;
     }
+    dstBook.setups.push_back(std::move(setup));
   }
 
-  // 2. Add reduced shots and stamp lastApplied coordinates so subsequent hand-edits can be detected.
-  for (rawobs::RawShot& sh : book.shots) {
-    if (!sh.computed || sh.pointId <= 0) continue;
-    upsertPoint(sh.pointId, sh.computedEasting, sh.computedNorthing, sh.computedElevation, sh.rawCode);
-    sh.lastAppliedEasting = sh.computedEasting;
-    sh.lastAppliedNorthing = sh.computedNorthing;
-    sh.lastAppliedElevation = sh.computedElevation;
-    sh.hasLastApplied = true;
+  // 2. Append shots (offsetting setupIndex), resolve latest position per pointId, and record point-level baseline.
+  const std::size_t firstNewShot = dstBook.shots.size();
+  for (rawobs::RawShot sh : imported.shots) {
+    if (sh.setupIndex >= 0) sh.setupIndex += static_cast<int>(setupOffset);
+    dstBook.shots.push_back(std::move(sh));
+  }
+  rawobs::ReduceRawObservations(dstBook);
+
+  std::unordered_set<int> newlyImportedPointIds;
+  for (std::size_t i = firstNewShot; i < dstBook.shots.size(); ++i) {
+    const auto& sh = dstBook.shots[i];
+    if (sh.computed && sh.pointId > 0) newlyImportedPointIds.insert(sh.pointId);
+  }
+  const auto latestByPt = ResolveLatestShotPerPoint(dstBook);
+  for (int pid : newlyImportedPointIds) {
+    const auto it = latestByPt.find(pid);
+    if (it == latestByPt.end()) continue;
+    const rawobs::RawShot& sh = dstBook.shots[it->second.shotIndex];
+    upsertPoint(pid, it->second.e, it->second.n, it->second.z, sh.rawCode);
+    dstBook.lastAppliedByPointId[pid] = rawobs::RawPointBaseline{it->second.e, it->second.n, it->second.z};
     ++importedPoints;
+  }
+  for (std::size_t i = firstNewShot; i < dstBook.shots.size(); ++i) {
+    rawobs::RawShot& sh = dstBook.shots[i];
+    if (const auto bIt = dstBook.lastAppliedByPointId.find(sh.pointId);
+        bIt != dstBook.lastAppliedByPointId.end()) {
+      sh.lastAppliedEasting = bIt->second.easting;
+      sh.lastAppliedNorthing = bIt->second.northing;
+      sh.lastAppliedElevation = bIt->second.elevation;
+      sh.hasLastApplied = true;
+    }
   }
 
   int maxId = st.drawing.createPointsNextId - 1;
   for (const SurveyPoint& pt : st.drawing.surveyPoints) maxId = std::max(maxId, pt.id);
   st.drawing.createPointsNextId = maxId + 1;
 
-  const std::size_t setupCount = book.setups.size();
-  const std::size_t shotCount = book.shots.size();
-  st.drawing.fieldToFinish.rawObservations = std::move(book);
+  const std::size_t setupCount = imported.setups.size();
+  const std::size_t shotCount = imported.shots.size();
 
   if (runAutoF2f && st.drawing.fieldToFinish.autoRebuild) {
     RebuildFieldToFinish(st, log, /*forceEvenIfAutoOff=*/false);
@@ -295,11 +408,14 @@ bool EditRawShotRodHeightByIndices(AppCommandState& st, const std::vector<std::s
   auto& book = st.drawing.fieldToFinish.rawObservations;
   if (book.shots.empty() || shotIndices.empty()) return false;
 
+  // O(N) bitmap deduplication (no quadratic scan).
+  std::vector<std::uint8_t> seen(book.shots.size(), 0);
   std::vector<std::size_t> valid;
   valid.reserve(shotIndices.size());
   for (std::size_t idx : shotIndices) {
-    if (idx < book.shots.size() && book.shots[idx].kind != rawobs::RawRecordKind::ControlPoint) {
-      if (std::find(valid.begin(), valid.end(), idx) == valid.end()) valid.push_back(idx);
+    if (idx < book.shots.size() && !seen[idx] && book.shots[idx].kind != rawobs::RawRecordKind::ControlPoint) {
+      seen[idx] = 1;
+      valid.push_back(idx);
     }
   }
   if (valid.empty()) return false;
@@ -325,8 +441,36 @@ bool EditRawShotRodHeightByIndices(AppCommandState& st, const std::vector<std::s
       minPt = std::min(minPt, book.shots[idx].pointId);
       maxPt = std::max(maxPt, book.shots[idx].pointId);
     }
-    scope = "Pt " + std::to_string(minPt) + ".." + std::to_string(maxPt) + " (" +
-            std::to_string(valid.size()) + " shots)";
+    // Check whether the selection covers every non-control shot in [minPt, maxPt].
+    bool contiguousRange = true;
+    for (std::size_t i = 0; i < book.shots.size(); ++i) {
+      if (book.shots[i].kind != rawobs::RawRecordKind::ControlPoint &&
+          book.shots[i].pointId >= minPt && book.shots[i].pointId <= maxPt && !seen[i]) {
+        contiguousRange = false;
+        break;
+      }
+    }
+    if (contiguousRange) {
+      scope = "Pt " + std::to_string(minPt) + ".." + std::to_string(maxPt) + " (" +
+              std::to_string(valid.size()) + " shots)";
+    } else {
+      scope = "Pt ";
+      const std::size_t showN = std::min<std::size_t>(valid.size(), 5);
+      for (std::size_t k = 0; k < showN; ++k) {
+        if (k > 0) scope += ", ";
+        scope += std::to_string(book.shots[valid[k]].pointId);
+      }
+      if (valid.size() > showN) scope += ", ...";
+      scope += " (" + std::to_string(valid.size()) + " shots)";
+    }
+  }
+
+  const auto beforeByPoint = ResolveLatestShotPerPoint(book);
+  std::unordered_map<int, std::pair<int, double>> editedPrevHeightByPoint;
+  editedPrevHeightByPoint.reserve(valid.size());
+  for (std::size_t idx : valid) {
+    const auto& sh = book.shots[idx];
+    editedPrevHeightByPoint[sh.pointId] = {static_cast<int>(idx), sh.hasRodHeight ? sh.rodHeight : 0.0};
   }
 
   PushUndoSnapshot(st, "Edit raw rod height: " + scope);
@@ -347,7 +491,7 @@ bool EditRawShotRodHeightByIndices(AppCommandState& st, const std::vector<std::s
   entry.originalValue = prevSample;
   entry.newValue = newRodHeight;
 
-  RecomputeAndSyncDrawing(st, overwriteHandEdited, &entry, &summary, log);
+  RecomputeAndSyncDrawing(st, beforeByPoint, editedPrevHeightByPoint, overwriteHandEdited, &entry, &summary, log);
 
   if (outSummary) *outSummary = summary;
   if (log) {
@@ -389,6 +533,15 @@ bool EditRawSetupInstrumentHeight(AppCommandState& st, int setupIndex, double ne
   if (setup.hasInstrumentHeight && std::fabs(newHi - prevHi) <= 1e-9 && !overwriteHandEdited) return false;
   const std::string scope = "Setup " + std::to_string(setup.setupNumber) + " (Stn " + setup.occupiedName + ")";
 
+  const auto beforeByPoint = ResolveLatestShotPerPoint(book);
+  std::unordered_map<int, std::pair<int, double>> editedPrevHeightByPoint;
+  for (std::size_t i = 0; i < book.shots.size(); ++i) {
+    const auto& sh = book.shots[i];
+    if (sh.setupIndex == setupIndex && sh.usesSetupInstrumentHeight) {
+      editedPrevHeightByPoint[sh.pointId] = {static_cast<int>(i), prevHi};
+    }
+  }
+
   PushUndoSnapshot(st, "Edit raw instrument height: " + scope);
   setup.instrumentHeight = newHi;
   setup.hasInstrumentHeight = true;
@@ -413,7 +566,7 @@ bool EditRawSetupInstrumentHeight(AppCommandState& st, int setupIndex, double ne
   entry.originalValue = prevHi;
   entry.newValue = newHi;
 
-  RecomputeAndSyncDrawing(st, overwriteHandEdited, &entry, &summary, log);
+  RecomputeAndSyncDrawing(st, beforeByPoint, editedPrevHeightByPoint, overwriteHandEdited, &entry, &summary, log);
 
   if (outSummary) *outSummary = summary;
   if (log) {

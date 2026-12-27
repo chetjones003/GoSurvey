@@ -146,3 +146,47 @@ TEST_CASE("RawObservations: pure radial topo RW5 (no TR records) and metric MO u
   CHECK(book.shots[0].computedNorthing == Approx(100.0).margin(1e-9));
   CHECK(book.shots[0].computedElevation == Approx(49.5).margin(1e-9));
 }
+
+TEST_CASE("RawObservations: PR #1947 boundary regressions (ID reservation, OC without EL, SS/GS station dependency, height-distinct repeats, SD missing VA)",
+          "[f2f][rawobs][issue1861]") {
+  // 1) Named station "BASE" before numeric point "1" must NOT steal ID 1 from FP1.
+  const std::string idRw5 =
+      "MO,AD0,UN0,SF1.00000000,EC0,EO0.0,AU0\n"
+      "SP,PNBASE,N 1000.0,E 2000.0,EL100.0,--CTRL\n"
+      "OC,OPBASE,N 1000.0,E 2000.0\n"  // Repeats N/E WITHOUT EL -> must retain SP elevation 100.0!
+      "BK,OPBASE,BPBS,BS0.0000,BC0.0000\n"
+      "LS,HI5.000,HR5.000\n"
+      "SS,OPBASE,FP1,AR90.0000,ZE90.0000,SD100.000,--EP1 BEG\n"
+      "LS,HR2.000\n"
+      // Re-shot FP1 at different HR=2.0 -> must NOT be height-blindly averaged into HR=5.0 shot!
+      "SS,OPBASE,FP1,AR90.0000,ZE90.0000,SD100.000,--EP1 BEG\n"
+      // Later setup occupies station "1" established via SS -> must inherit live reduced coords!
+      "OC,OP1\n"
+      "BK,OP1,BPBASE,BC0.0000\n"
+      "LS,HI5.000,HR5.000\n"
+      "SS,OP1,FP2,AR180.0000,ZE90.0000,SD50.000,--EP1 END\n";
+  rawobs::RawObservationBook book;
+  std::string err;
+  REQUIRE(rawio::ImportRw5RawObservationsText(idRw5, "id_test.rw5", 0.3048, &book, &err));
+  CHECK(book.setups[0].occupiedPointId != 1);
+  REQUIRE(book.shots.size() == 3);
+  CHECK(book.shots[0].pointId == 1);
+  CHECK(book.shots[0].rodHeight == Approx(5.0));
+  CHECK(book.shots[0].computedElevation == Approx(100.0).margin(1e-9));  // SP elevation 100 retained!
+  CHECK(book.shots[1].pointId == 1);
+  CHECK(book.shots[1].rodHeight == Approx(2.0));
+  CHECK(book.shots[1].computedElevation == Approx(103.0).margin(1e-9));
+  CHECK(book.shots[2].pointId == 2);
+  CHECK(book.shots[2].computedEasting == Approx(2150.0).margin(1e-9));
+  CHECK(book.shots[2].computedElevation == Approx(103.0).margin(1e-9));
+
+  // 2) SS with SD and missing ZE/VA fails loudly instead of silently dropping shots.
+  const std::string badSdRw5 =
+      "OC,OP1,N 1000.0,E 2000.0,EL100.0\n"
+      "BK,OP1,BP2,BS0.0000,BC0.0000\n"
+      "SS,OP1,FP3,AR90.0000,SD50.000,--EP1\n";
+  rawobs::RawObservationBook badBook;
+  std::string badErr;
+  CHECK_FALSE(rawio::ImportRw5RawObservationsText(badSdRw5, "bad.rw5", 0.3048, &badBook, &badErr));
+  CHECK_FALSE(badErr.empty());
+}

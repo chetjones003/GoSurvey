@@ -198,14 +198,23 @@ json BuildRoot(const AppCommandState& st) {
         for (const auto& ae : raw.auditTrail) {
           json pts = json::array();
           for (const auto& d : ae.affectedPoints) {
-            pts.push_back({{"pointId", d.pointId}, {"pointName", d.pointName}, {"dE", d.dE}, {"dN", d.dN},
-                           {"dZ", d.dZ}, {"dist3d", d.dist3d}, {"skippedHandEdited", d.skippedHandEdited}});
+            pts.push_back({{"pointId", d.pointId}, {"shotIndex", d.shotIndex}, {"pointName", d.pointName},
+                           {"previousHeight", d.previousHeight}, {"hasPreviousHeight", d.hasPreviousHeight},
+                           {"dE", d.dE}, {"dN", d.dN}, {"dZ", d.dZ}, {"dist3d", d.dist3d},
+                           {"skippedHandEdited", d.skippedHandEdited}});
           }
           arr.push_back({{"timestampIso", ae.timestampIso}, {"userName", ae.userName}, {"field", ae.field},
                          {"scopeLabel", ae.scopeLabel}, {"originalValue", ae.originalValue},
                          {"newValue", ae.newValue}, {"affectedPoints", std::move(pts)}});
         }
         rawObj["auditTrail"] = std::move(arr);
+      }
+      if (!raw.lastAppliedByPointId.empty()) {
+        json baseObj = json::object();
+        for (const auto& [ptId, base] : raw.lastAppliedByPointId) {
+          baseObj[std::to_string(ptId)] = {{"e", base.easting}, {"n", base.northing}, {"z", base.elevation}};
+        }
+        rawObj["lastAppliedByPointId"] = std::move(baseObj);
       }
       f2fObj["rawObservations"] = std::move(rawObj);
     }

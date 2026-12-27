@@ -968,6 +968,7 @@ TEST_CASE("F2F Issue #1861: RW5 raw observations recompute points, live linework
   CHECK(maxTinZ >= 103.0 - 1e-4);
 
   // Audit trail recorded original=6.5, new=2.0, user="Alice", timestamp, and 3 affected points (1 skipped).
+  // Skipped hand-edited point (Pt 301: manual Z=105.0, corrected raw Z=103.0) reports prospective dZ = -2.0!
   REQUIRE(st.drawing.fieldToFinish.rawObservations.auditTrail.size() == 1);
   const auto& ae = st.drawing.fieldToFinish.rawObservations.auditTrail[0];
   CHECK(ae.userName == "Alice");
@@ -975,21 +976,52 @@ TEST_CASE("F2F Issue #1861: RW5 raw observations recompute points, live linework
   CHECK(ae.field == "Rod Height (HR)");
   CHECK(ae.originalValue == Catch::Approx(6.5).margin(1e-6));
   CHECK(ae.newValue == Catch::Approx(2.0).margin(1e-6));
-  CHECK(ae.affectedPoints.size() == 3);
+  REQUIRE(ae.affectedPoints.size() == 3);
+  for (const auto& d : ae.affectedPoints) {
+    CHECK(d.hasPreviousHeight);
+    CHECK(d.previousHeight == Catch::Approx(6.5).margin(1e-6));
+    if (d.pointId == 301) {
+      CHECK(d.skippedHandEdited);
+      CHECK(d.dZ == Catch::Approx(-2.0).margin(1e-6));
+    }
+  }
 
-  // One undo step cleanly reverts points, polyline Z, and audit trail atomically!
+  // Unrelated manually moved point (Pt 201) is NEVER overwritten even when overwriteHandEdited=true on Pt 300..302!
+  findPt(201)->elevation = 111.25;
   REQUIRE(DoUndo(st, log));
   CHECK(findPt(300)->elevation == Catch::Approx(98.5).margin(1e-6));
   CHECK(findPt(302)->elevation == Catch::Approx(98.5).margin(1e-6));
   CHECK(findPolyZAt("TBC:1@", 1) == Catch::Approx(98.5).margin(1e-6));
   CHECK(st.drawing.fieldToFinish.rawObservations.auditTrail.empty());
 
-  // Re-apply with overwriteHandEdited=true and verify Pt 301 also recomputes + JSON round-trips raw observations & audit!
+  // Re-apply with overwriteHandEdited=true while Pt 201 is manually moved:
+  // Pt 301 recomputes to 103.0, while unrelated Pt 201 keeps its manual 111.25!
+  findPt(201)->elevation = 111.25;
   RawObsRecomputeSummary sumForced;
   REQUIRE(EditRawShotRodHeightRange(st, 300, 302, 2.0, /*overwriteHandEdited=*/true, "Bob", &log, &sumForced));
   CHECK(sumForced.pointsMoved == 3);
   CHECK(sumForced.skippedHandEdited == 0);
   CHECK(findPt(301)->elevation == Catch::Approx(103.0).margin(1e-6));
+  CHECK(findPt(201)->elevation == Catch::Approx(111.25).margin(1e-6));
+  findPt(201)->elevation = 98.5;  // Restore Pt 201 for Setup HI test below.
+
+  // Importing a second RW5 file appends cleanly without wiping out earlier observations or audit trail!
+  const std::filesystem::path rw5Path2 = tempDir / "extra_raw.rw5";
+  {
+    std::ofstream out2(rw5Path2, std::ios::binary);
+    out2 << "MO,AD0,UN0,SF1.00000000,EC0,EO0.0,AU0\n"
+         << "OC,OP500,N 1500.000,E 2500.000,EL100.000\n"
+         << "BK,OP500,BP501,BS0.0000,BC0.0000\n"
+         << "LS,HI5.000,HR5.000\n"
+         << "SS,OP500,FP502,AR90.0000,ZE90.0000,SD30.000,--MH\n";
+  }
+  REQUIRE(ImportRw5RawObservations(st, rw5Path2.u8string(), /*runAutoF2f=*/true, &log, &err));
+  CHECK(st.drawing.fieldToFinish.rawObservations.setups.size() == 2);
+  CHECK(st.drawing.fieldToFinish.rawObservations.shots.size() == 8);
+  CHECK(st.drawing.fieldToFinish.rawObservations.auditTrail.size() == 1);
+  REQUIRE(DoUndo(st, log));  // Undo second import cleanly before Setup HI check.
+  CHECK(st.drawing.fieldToFinish.rawObservations.setups.size() == 1);
+  CHECK(st.drawing.fieldToFinish.rawObservations.shots.size() == 7);
 
   // Setup HI edit lifts every shot on Setup 1 by +0.50 ft (5.0 -> 5.5).
   RawObsRecomputeSummary hiSum;

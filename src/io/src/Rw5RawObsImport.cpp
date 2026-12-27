@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <locale>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -44,9 +45,11 @@ std::string Trim(std::string s) {
 bool ParseDoubleTok(const std::string& s, double* out) {
   const std::string t = Trim(s);
   if (t.empty()) return false;
-  char* ep = nullptr;
-  const double v = std::strtod(t.c_str(), &ep);
-  if (ep == t.c_str() || *ep != '\0' || !std::isfinite(v)) return false;
+  std::istringstream input(t);
+  input.imbue(std::locale::classic());
+  double v = 0.0;
+  input >> std::noskipws >> v;
+  if (!input || !input.eof() || !std::isfinite(v)) return false;
   *out = v;
   return true;
 }
@@ -139,9 +142,30 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
   bool currentSetupHadShots = false;
   double currentBackCircleDeg = 0.0;
 
-  // Deterministic numeric ID assignment for point names (preserves integer names like "300" directly).
+  // Deterministic numeric ID assignment for point names: reserve every explicit positive integer
+  // name across the entire file first so named stations (e.g. "BASE") never steal numeric IDs like "1".
   std::unordered_map<std::string, int> nameToId;
   std::unordered_set<int> usedIds;
+  {
+    std::istringstream preScan(rw5Text);
+    std::string preLine;
+    while (std::getline(preScan, preLine)) {
+      if (!preLine.empty() && preLine.back() == '\r') preLine.pop_back();
+      const auto toks = SplitComma(preLine);
+      if (toks.size() < 2) continue;
+      const std::string c = Trim(toks[0]);
+      if (c.size() >= 2 && c[0] == '-' && c[1] == '-') continue;
+      const std::vector<std::string> flds(toks.begin() + 1, toks.end());
+      std::string v;
+      int parsed = 0;
+      for (const char* key : {"PN", "OP", "FP", "BP"}) {
+        if (FindFieldStr(flds, key, &v) && ParsePositiveInt(v, &parsed)) {
+          usedIds.insert(parsed);
+          nameToId[v] = parsed;
+        }
+      }
+    }
+  }
   int nextFallbackId = 1;
   auto resolvePointId = [&](const std::string& name) -> int {
     if (const auto it = nameToId.find(name); it != nameToId.end()) return it->second;
@@ -157,6 +181,9 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
     usedIds.insert(assigned);
     return assigned;
   };
+
+  // Keyed O(1) lookup for merging repeated face observations (e.g. FD/FR) only within identical HI/HR context.
+  std::unordered_map<std::string, std::size_t> latestShotByKey;
 
   // For averaging multi-face observations (FD/FR or repeated SS/TR on same setup+point).
   struct FaceAccum {
@@ -416,19 +443,27 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
       const bool haveSd = FindFieldNum(fields, "SD", &sd);
       const bool haveHd = (!haveSd) && FindFieldNum(fields, "HD", &hd);
       if (!haveSd && !haveHd) return fail(code + " record requires an SD or HD distance field.");
+      if (haveSd && !haveZe && !haveVa) {
+        return fail(code + " record with slope distance (SD) requires a valid ZE or VA vertical angle.");
+      }
 
       const double turnedDeg = TraverseNormBearing(haveAr ? (ar - currentBackCircleDeg) : (360.0 - al));
       const std::string noteCode = FindTrailingNote(fields);
       const rmodel::RawRecordKind recKind =
           (code == "TR") ? rmodel::RawRecordKind::TraverseLeg : rmodel::RawRecordKind::SideShot;
 
-      // Merge repeated face observations (e.g. FD/FR or repeated TR on same setup + foresight).
+      // Keyed O(1) lookup for merging repeated face observations ONLY when HI/HR height context matches.
+      const std::string obsKey =
+          std::to_string(currentSetupIdx) + "|" + std::to_string(static_cast<int>(recKind)) + "|" + fp;
       std::size_t targetIdx = book.shots.size();
-      for (std::size_t i = book.shots.size(); i > 0; --i) {
-        const auto& prev = book.shots[i - 1];
-        if (prev.setupIndex == currentSetupIdx && prev.pointName == fp && prev.kind == recKind) {
-          targetIdx = i - 1;
-          break;
+      if (const auto keyIt = latestShotByKey.find(obsKey); keyIt != latestShotByKey.end()) {
+        const auto& prev = book.shots[keyIt->second];
+        const bool hiSame = (prev.hasInstrumentHeight == hasActiveHi) &&
+                            (!hasActiveHi || std::fabs(prev.instrumentHeight - activeHi) <= 1e-9);
+        const bool hrSame = (prev.hasRodHeight == hasActiveHr) &&
+                            (!hasActiveHr || std::fabs(prev.rodHeight - activeHr) <= 1e-9);
+        if (hiSame && hrSame) {
+          targetIdx = keyIt->second;
         }
       }
 
@@ -459,6 +494,7 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
         }
         book.shots.push_back(std::move(sh));
         shotAccums.emplace_back();
+        latestShotByKey[obsKey] = targetIdx;
       } else if (book.shots[targetIdx].rawCode.empty() && !noteCode.empty()) {
         book.shots[targetIdx].rawCode = noteCode;
       }
@@ -476,6 +512,26 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
   }
 
   rmodel::ReduceRawObservations(book);
+  for (const rmodel::RawSetup& s : book.setups) {
+    if (!s.resolved) {
+      if (outError) {
+        *outError = "RW5 line " + std::to_string(s.sourceLine) + " (Setup " + std::to_string(s.setupNumber) +
+                    ", Stn " + s.occupiedName + "): " +
+                    (s.errorMsg.empty() ? "Setup could not be resolved." : s.errorMsg);
+      }
+      return false;
+    }
+  }
+  for (const rmodel::RawShot& sh : book.shots) {
+    if (!sh.computed) {
+      if (outError) {
+        *outError = "RW5 line " + std::to_string(sh.sourceLine) + " (Pt " + sh.pointName + "): " +
+                    (sh.errorMsg.empty() ? "Shot could not be reduced." : sh.errorMsg);
+      }
+      return false;
+    }
+  }
+
   *outBook = std::move(book);
   return true;
 }

@@ -3,6 +3,7 @@
 #include "EditorWindow.hpp"
 #include "QtTheme.hpp"
 
+#include <GoSurvey/Core/Units.hpp>
 #include <GoSurvey/Survey/RawObservations.hpp>
 
 #include <QAbstractItemView>
@@ -73,9 +74,15 @@ QString UnitSuffix(int insUnits) {
   }
 }
 
-bool PointMatchesLastApplied(const SurveyPoint& pt, const rawobs::RawShot& sh) {
-  if (!sh.hasLastApplied) return true;
+bool PointMatchesLastApplied(const SurveyPoint& pt, const rawobs::RawObservationBook& book, const rawobs::RawShot& sh) {
   constexpr double kTol = 1e-5;
+  if (const auto it = book.lastAppliedByPointId.find(pt.id); it != book.lastAppliedByPointId.end()) {
+    const auto& b = it->second;
+    return std::fabs(pt.easting - b.easting) <= kTol &&
+           std::fabs(pt.northing - b.northing) <= kTol &&
+           std::fabs(pt.elevation - b.elevation) <= kTol;
+  }
+  if (!sh.hasLastApplied) return true;
   return std::fabs(pt.easting - sh.lastAppliedEasting) <= kTol &&
          std::fabs(pt.northing - sh.lastAppliedNorthing) <= kTol &&
          std::fabs(pt.elevation - sh.lastAppliedElevation) <= kTol;
@@ -167,7 +174,9 @@ void EditorWindow::ShowRawObservationsWindow(int focusPointId) {
   auto* controlsRow = new QHBoxLayout();
   controlsRow->setSpacing(10);
 
-  // 1) Setup Instrument Height (HI) card
+  // 1) Setup Instrument Height (HI) card — physical bounds scaled to drawing units (e.g. ±100 m = ±100,000 mm).
+  const double drawingMpu = GoSurvey::Core::MetersPerInsUnit(m_State.drawing.drawingInsUnits, /*usSurveyFoot=*/false);
+  const double maxHeightUnits = std::max(100.0, (drawingMpu > 1e-9) ? (100.0 / drawingMpu) : 1000.0);
   auto* hiGroup = new QGroupBox("Instrument Height (HI) by Setup", obsTab);
   auto* hiLay = new QHBoxLayout(hiGroup);
   hiLay->setSpacing(6);
@@ -178,7 +187,7 @@ void EditorWindow::ShowRawObservationsWindow(int focusPointId) {
   auto* hiSpin = new QDoubleSpinBox(hiGroup);
   hiSpin->setObjectName("rawObsHiSpin");
   hiSpin->setDecimals(3);
-  hiSpin->setRange(-100.0, 100.0);
+  hiSpin->setRange(-maxHeightUnits, maxHeightUnits);
   hiSpin->setSingleStep(0.1);
   hiSpin->setSuffix(suffix);
   auto* applyHiBtn = new QPushButton("Apply HI Fix", hiGroup);
@@ -201,7 +210,7 @@ void EditorWindow::ShowRawObservationsWindow(int focusPointId) {
   auto* hrSpin = new QDoubleSpinBox(hrGroup);
   hrSpin->setObjectName("rawObsHrSpin");
   hrSpin->setDecimals(3);
-  hrSpin->setRange(-100.0, 100.0);
+  hrSpin->setRange(-maxHeightUnits, maxHeightUnits);
   hrSpin->setSingleStep(0.1);
   hrSpin->setSuffix(suffix);
   auto* applyHrBtn = new QPushButton("Apply Rod Fix", hrGroup);
@@ -404,7 +413,7 @@ void EditorWindow::ShowRawObservationsWindow(int focusPointId) {
       double dispE = sh.computedEasting;
       double dispZ = sh.computedElevation;
       if (const auto ptIt = ptById.find(sh.pointId); ptIt != ptById.end() && ptIt->second) {
-        handEdited = !PointMatchesLastApplied(*ptIt->second, sh);
+        handEdited = !PointMatchesLastApplied(*ptIt->second, book, sh);
         dispN = ptIt->second->northing;
         dispE = ptIt->second->easting;
         dispZ = ptIt->second->elevation;
@@ -469,7 +478,7 @@ void EditorWindow::ShowRawObservationsWindow(int focusPointId) {
         shotsTable->scrollToItem(shotsTable->item(focusRow, 0), QAbstractItemView::PositionAtCenter);
         const auto& sh = book.shots[static_cast<std::size_t>(focusRow)];
         fromPtSpin->setValue(sh.pointId);
-        toPtSpin->setValue(maxId > 0 ? maxId : sh.pointId);
+        toPtSpin->setValue(sh.pointId);
         hrSpin->setValue(sh.rodHeight);
       } else if (minId > 0) {
         fromPtSpin->setValue(minId);

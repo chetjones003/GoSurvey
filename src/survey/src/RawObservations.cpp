@@ -60,7 +60,7 @@ bool IsRawShotHeightEdited(const RawObservationBook& book, const RawShot& shot) 
 
 void ReduceRawObservations(RawObservationBook& book) {
   std::unordered_map<std::string, StationPos> stationCoords;
-  std::unordered_set<std::string> traverseComputedStations;
+  std::unordered_set<std::string> liveComputedStations;
   stationCoords.reserve(book.knownPoints.size() + book.setups.size() + book.shots.size());
 
   for (const RawKnownPoint& kp : book.knownPoints) {
@@ -84,15 +84,21 @@ void ReduceRawObservations(RawObservationBook& book) {
     RawSetup& setup = book.setups[setupIdx];
     if (setup.resolved) return &setup;
 
-    // 1. Occupied station coordinates: if computed by an earlier TR leg, use the live reduced
-    //    traverse coordinates (even if the collector echoed stale N/E/EL on OC) so HI/HR edits
-    //    propagate downstream; otherwise use explicit OC coords or SP known points.
+    // 1. Occupied station coordinates: if computed by an earlier live shot (TR/SS/GS), use the live reduced
+    //    coordinates (even if the collector echoed stale N/E/EL on OC) so HI/HR edits propagate downstream;
+    //    otherwise use explicit OC coords (preserving known SP elevation when OC omits EL) or SP known points.
     StationPos occ;
-    if (traverseComputedStations.find(setup.occupiedName) != traverseComputedStations.end()) {
+    if (liveComputedStations.find(setup.occupiedName) != liveComputedStations.end()) {
       occ = stationCoords.at(setup.occupiedName);
     } else if (setup.hasExplicitCoords) {
       occ = StationPos{setup.explicitEasting, setup.explicitNorthing, setup.explicitElevation,
                        setup.hasExplicitElevation};
+      if (!occ.hasZ) {
+        if (const auto it = stationCoords.find(setup.occupiedName); it != stationCoords.end()) {
+          occ.z = it->second.z;
+          occ.hasZ = it->second.hasZ;
+        }
+      }
     } else if (const auto it = stationCoords.find(setup.occupiedName); it != stationCoords.end()) {
       occ = it->second;
     } else {
@@ -151,6 +157,7 @@ void ReduceRawObservations(RawObservationBook& book) {
       if (!shot.pointName.empty()) {
         stationCoords[shot.pointName] = StationPos{shot.computedEasting, shot.computedNorthing,
                                                    shot.computedElevation, true};
+        liveComputedStations.insert(shot.pointName);
       }
       continue;
     }
@@ -222,11 +229,12 @@ void ReduceRawObservations(RawObservationBook& book) {
     shot.computedElevation = setup->computedElevation + dz;
     shot.computed = true;
 
-    // Traverse foresight updates station coordinates for any subsequent setup occupied on it.
-    if (shot.kind == RawRecordKind::TraverseLeg && !shot.pointName.empty()) {
+    // Any computed total-station shot (TR or SS) updates station coordinates so later setups
+    // occupied on this station inherit its live reduced position when HI/HR changes.
+    if (!shot.pointName.empty()) {
       stationCoords[shot.pointName] = StationPos{shot.computedEasting, shot.computedNorthing,
                                                  shot.computedElevation, true};
-      traverseComputedStations.insert(shot.pointName);
+      liveComputedStations.insert(shot.pointName);
     }
   }
 

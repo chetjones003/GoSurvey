@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -145,10 +146,25 @@ struct RawShot {
   [[nodiscard]] bool operator!=(const RawShot& o) const { return !(*this == o); }
 };
 
+/// Point-level last-applied drawing coordinate baseline used for hand-edit detection across repeated shots.
+struct RawPointBaseline {
+  double easting = 0.0;
+  double northing = 0.0;
+  double elevation = 0.0;
+
+  [[nodiscard]] bool operator==(const RawPointBaseline& o) const {
+    return easting == o.easting && northing == o.northing && elevation == o.elevation;
+  }
+  [[nodiscard]] bool operator!=(const RawPointBaseline& o) const { return !(*this == o); }
+};
+
 /// Movement recorded for a single survey point during a raw-observation recompute.
 struct RawObsPointDelta {
   int pointId = 0;
+  int shotIndex = -1;
   std::string pointName;
+  double previousHeight = 0.0;
+  bool hasPreviousHeight = false;
   double dE = 0.0;
   double dN = 0.0;
   double dZ = 0.0;
@@ -156,8 +172,10 @@ struct RawObsPointDelta {
   bool skippedHandEdited = false;
 
   [[nodiscard]] bool operator==(const RawObsPointDelta& o) const {
-    return pointId == o.pointId && pointName == o.pointName && dE == o.dE && dN == o.dN && dZ == o.dZ &&
-           dist3d == o.dist3d && skippedHandEdited == o.skippedHandEdited;
+    return pointId == o.pointId && shotIndex == o.shotIndex && pointName == o.pointName &&
+           previousHeight == o.previousHeight && hasPreviousHeight == o.hasPreviousHeight &&
+           dE == o.dE && dN == o.dN && dZ == o.dZ && dist3d == o.dist3d &&
+           skippedHandEdited == o.skippedHandEdited;
   }
   [[nodiscard]] bool operator!=(const RawObsPointDelta& o) const { return !(*this == o); }
 };
@@ -190,6 +208,8 @@ struct RawObservationBook {
   std::vector<RawSetup> setups;
   std::vector<RawShot> shots;
   std::vector<RawObsAuditEntry> auditTrail;
+  /// Point-level last-applied coordinate baseline (SurveyPoint::id -> last raw-reduced N/E/Z written to drawing).
+  std::map<int, RawPointBaseline> lastAppliedByPointId;
 
   [[nodiscard]] bool empty() const {
     return knownPoints.empty() && setups.empty() && shots.empty();
@@ -199,7 +219,7 @@ struct RawObservationBook {
     return sourceFileName == o.sourceFileName && metersPerUnit == o.metersPerUnit &&
            scaleFactor == o.scaleFactor && refractionCoeff == o.refractionCoeff &&
            knownPoints == o.knownPoints && setups == o.setups && shots == o.shots &&
-           auditTrail == o.auditTrail;
+           auditTrail == o.auditTrail && lastAppliedByPointId == o.lastAppliedByPointId;
   }
   [[nodiscard]] bool operator!=(const RawObservationBook& o) const { return !(*this == o); }
 };
