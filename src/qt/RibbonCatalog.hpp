@@ -98,6 +98,8 @@ inline constexpr Button kButtons[] = {
   {"Survey", "Field-to-Finish", "##SvyF2fDetach", "Detach Linework", "layer-unlock", "F2FDETACH", "Detach Field-to-Finish — convert selected managed polylines or symbols into ordinary editable geometry.\nCommand bar: F2FDETACH", false, false},
   {"Survey", "Field-to-Finish", "##SvyF2fSurface", "Live\nSurface", "surface-tin", "F2FSURFACE", "Live Surface — create or link a TIN surface fed live by Field-to-Finish ground points and breaklines.\nCommand bar: F2FSURFACE", true, false},
   {"Survey", "Field-to-Finish", "##SvyF2fReview", "Field\nReview", "survey-query", "FIELDREVIEW", "Field Review — inspect suspicious shots (rod-height busts, zig-zags, crossing breaklines, surface spikes, open BEG, duplicates) and fix codes inline.\nCommand bar: FIELDREVIEW", true, false},
+  {"Survey", "Field-to-Finish", "##SvyImportRw5", "Import\nRW5", "file-import", "IMPORTRW5", "Import RW5 Raw Data — load Carlson/TDS RW5 setups and shots while preserving live HI/HR recompute.\nCommand bar: IMPORTRW5", true, false},
+  {"Survey", "Field-to-Finish", "##SvyRawData", "Raw\nData", "table", "RAWDATA", "Raw Observations Editor — fix rod heights (HR) or instrument heights (HI) once in raw data and recompute every affected shot, line, and surface.\nCommand bar: RAWDATA", true, false},
   {"Survey", "Survey", "##SvyNetProps", "Network\nProperties", "survey-pda", "", "Network Properties — not implemented yet.", true, true},
   {"Survey", "Survey", "##SvyFigProps", "Figure\nProperties", "survey-figure", "", "Figure Properties — not implemented yet.", true, true},
   {"Survey", "Modify", "##SvyQuery", "Survey\nQuery", "survey-query", "", "Survey Query — not implemented yet.", true, true},

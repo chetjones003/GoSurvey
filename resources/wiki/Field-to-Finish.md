@@ -134,6 +134,17 @@ In `F2FLIBRARY` or `F2FTEMPLATE`, click **Import…** (with **Merge** or **Repla
 
 ---
 
+## Raw observations & live HI / rod-height recompute (`IMPORTRW5`, `RAWDATA`)
+
+Import Carlson SurvCE/SurvPC or TDS **`.rw5`** raw data with **`IMPORTRW5`** (or **Survey → Field-to-Finish → Import RW5**) to preserve setups, backsights, instrument heights (**HI**), rod heights (**HR**), angles, distances, traverse legs, and GNSS shots right inside the drawing alongside the reduced survey points.
+
+- **Fix the cause, not each point:** Run **`RAWDATA`** (`RAWOBS`, `RAWEDITOR`) — or click **Raw Data…** from **Field Review** — to change a setup's **HI** or fix a **rod height (HR)** for one shot or a range of shots (for example *"rod went from 6.5 to 2.0 at shot 300..303"*).
+- **Live recompute:** Affected survey points, downstream traverse setups, live 3D Field-to-Finish linework, and linked TIN surfaces recompute together in **one undoable step**.
+- **Hand-edit protection:** Points you manually edited after import are preserved by default (flagged as **Hand-edited**) unless you check **Overwrite points hand-edited since import**.
+- **Audit trail:** Every HI/HR change records the timestamp, user, original and new values, scope, and exact ΔE / ΔN / ΔZ / 3D movement per affected point, persisted with the drawing.
+
+---
+
 ## Commands
 
 | Command | Aliases | What it does |
@@ -145,6 +156,8 @@ In `F2FLIBRARY` or `F2FTEMPLATE`, click **Import…** (with **Merge** or **Repla
 | `F2FRELINK` | — | Clear detached keys and rebuild all managed Field-to-Finish geometry |
 | `F2FSURFACE` | `F2FGROUND` | Create or link a live TIN surface driven by Field-to-Finish breaklines & ground points |
 | `FIELDREVIEW` | `F2FREVIEW` | Toggle the dockable Field Review QA panel |
+| `IMPORTRW5` | `RW5IMPORT` | Import RW5 raw observations into the drawing with live HI/HR recompute |
+| `RAWDATA` | `RAWOBS`, `RAWEDITOR`, `F2FRAW` | Open the Raw Observations Editor and HI/HR audit trail |
 
 ---
 

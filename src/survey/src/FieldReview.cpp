@@ -319,6 +319,32 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
           it.hasExpectedZ = true;
           it.expectedZ = zInterp;
           emit(std::move(it));
+        } else if (k >= 2) {
+          // Sustained rod-height step (e.g. rod changed from 6.5 to 2.0 at shot k and stayed there):
+          // sharp elevation step between k-1 and k while both preceding and following spans stay steady.
+          const double stepDelta = vz(k) - vz(k - 1);
+          const double prevSpan = std::fabs(vz(k - 1) - vz(k - 2));
+          if (std::fabs(stepDelta) > maxJump && prevSpan <= 0.5 * maxJump && deltaNext <= 0.5 * maxJump) {
+            FieldReviewItem it;
+            it.itemKey = "RODSTEP:" + std::to_string(gs.pointIds[k]) + ":" + gs.stringKey;
+            it.kind = ReviewIssueKind::RodHeightBust;
+            const std::string sign = stepDelta >= 0.0 ? "+" : "";
+            it.title = "Pt " + std::to_string(gs.pointIds[k]) + " — " + gs.code + gs.stringNumber + " step (" + sign +
+                       FmtNum(stepDelta) + ")";
+            it.reason = "Elevation steps by " + sign + FmtNum(stepDelta) + " from Pt " +
+                        std::to_string(gs.pointIds[k - 1]) + " (Z=" + FmtNum(vz(k - 1)) + ") to Pt " +
+                        std::to_string(gs.pointIds[k]) + " (Z=" + FmtNum(vz(k)) +
+                        ") while surrounding shots stay steady — likely an unlogged rod-height change starting here.";
+            it.stringKey = gs.stringKey;
+            it.primaryPointId = gs.pointIds[k];
+            it.relatedPointIds = {gs.pointIds[k - 1], gs.pointIds[k], gs.pointIds[k + 1]};
+            it.x = vx(k);
+            it.y = vy(k);
+            it.z = vz(k);
+            it.hasExpectedZ = true;
+            it.expectedZ = vz(k - 1);
+            emit(std::move(it));
+          }
         }
       }
 

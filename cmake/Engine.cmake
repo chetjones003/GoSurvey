@@ -112,6 +112,7 @@ gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
     src/survey/src/PointGroupRule.cpp
     src/survey/src/FieldToFinish.cpp
     src/survey/src/FieldReview.cpp
+    src/survey/src/RawObservations.cpp
     src/survey/src/SurveyPoints.cpp
     src/survey/src/SurveyPointStyleEdit.cpp
     src/survey/src/TransparentMath.cpp
@@ -257,6 +258,7 @@ set(GOSURVEY_IO_SOURCES
     src/io/src/SurveyCsv.cpp
     src/io/src/FieldCodeLibraryIo.cpp
     src/io/src/FieldCodeLibraryImport.cpp
+    src/io/src/Rw5RawObsImport.cpp
     src/io/src/LandXmlIo.cpp
     src/io/src/AcadMtextCodes.cpp
     src/io/src/DxfIo.cpp
@@ -406,8 +408,10 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/platform/CrashBuildInfo.cpp
   src/platform/CrashReporterWireReason.cpp
   src/update/UpdateCheck.cpp
-  src/commands/f2f/CadFieldToFinishCommands.cpp)
-set_source_files_properties(src/commands/f2f/CadFieldToFinishCommands.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+  src/commands/f2f/CadFieldToFinishCommands.cpp
+  src/commands/f2f/CadRawObsCommands.cpp)
+set_source_files_properties(src/commands/f2f/CadFieldToFinishCommands.cpp src/commands/f2f/CadRawObsCommands.cpp
+  PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 gosurvey_prebuilt_current(_io_prebuilt gosurvey_io SOURCES ${GOSURVEY_IO_SOURCES} BUILD_FILES cmake/Engine.cmake)
 gosurvey_prebuilt_current(_domain_prebuilt gosurvey_domain SOURCES ${GOSURVEY_DOMAIN_SOURCES} BUILD_FILES cmake/Engine.cmake)
 # Each library is taken prebuilt on its own fingerprint: they link like any two static libraries, and

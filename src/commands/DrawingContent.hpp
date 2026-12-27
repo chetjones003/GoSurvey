@@ -25,6 +25,7 @@
 #include "GoSurvey/Survey/AlignmentViewFrames.hpp"
 #include "GoSurvey/Survey/FieldReview.hpp"
 #include "GoSurvey/Survey/FieldToFinish.hpp"
+#include "GoSurvey/Survey/RawObservations.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include "ProjectPointRules.hpp"  // projpts::Rules (REQ-377)
 #include <GoSurvey/Math/ucs.hpp>
@@ -181,6 +182,8 @@ struct DrawingContent : CadDrawingEntityStore {
     bool customReviewThresholds = false;
     GoSurvey::Survey::f2f::FieldReviewThresholds reviewThresholds;
     std::vector<std::string> dismissedReviewKeys;
+    /// Preserved raw field observations from RW5 import + HI/HR audit trail (issue #1861).
+    GoSurvey::Survey::rawobs::RawObservationBook rawObservations;
   };
   FieldToFinishDrawingState fieldToFinish;
 

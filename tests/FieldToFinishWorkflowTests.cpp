@@ -872,3 +872,206 @@ TEST_CASE("F2F Issue #1862: Fix All preserves rawDescription, persists remembere
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
 }
+
+TEST_CASE("F2F Issue #1861: RW5 raw observations recompute points, live linework, TIN surface, audit trail, hand-edit guard, and undo",
+          "[f2f][rawobs][workflow][issue1861]") {
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path tempDir =
+      std::filesystem::temp_directory_path() / ("gosurvey_f2f_1861_" + std::to_string(stamp));
+  std::filesystem::create_directories(tempDir);
+  const std::filesystem::path rw5Path = tempDir / "site_raw.rw5";
+  {
+    std::ofstream out(rw5Path, std::ios::binary);
+    out << "JB,NMSITE_1861,DT12-26-2026,TM09:00:00\n"
+        << "MO,AD0,UN0,SF1.00000000,EC0,EO0.0,AU0\n"
+        << "SP,PN100,N 1000.000,E 2000.000,EL100.000,--CTRL\n"
+        << "SP,PN101,N 1200.000,E 2000.000,EL100.000,--CTRL\n"
+        << "OC,OP100,N 1000.000,E 2000.000,EL100.000\n"
+        << "BK,OP100,BP101,BS0.0000,BC0.0000\n"
+        << "LS,HI5.000,HR6.500\n"
+        << "SS,OP100,FP201,AR90.0000,ZE90.0000,SD50.000,--EP1 BEG\n"
+        << "SS,OP100,FP202,AR60.0000,ZE90.0000,SD80.000,--EP1\n"
+        << "SS,OP100,FP203,AR40.0000,ZE90.0000,SD110.000,--EP1 END\n"
+        << "SS,OP100,FP299,AR120.0000,ZE90.0000,SD60.000,--TBC1 BEG\n"
+        << "SS,OP100,FP300,AR130.0000,ZE90.0000,SD80.000,--TBC1\n"
+        << "SS,OP100,FP301,AR140.0000,ZE90.0000,SD100.000,--TBC1\n"
+        << "SS,OP100,FP302,AR150.0000,ZE90.0000,SD120.000,--TBC1 END\n";
+  }
+
+  AppCommandState st;
+  st.drawing.drawingInsUnits = 2;  // Feet
+  std::vector<std::string> log;
+  std::string err;
+
+  REQUIRE(ImportRw5RawObservations(st, rw5Path.u8string(), /*runAutoF2f=*/true, &log, &err));
+  CHECK(err.empty());
+  REQUIRE(st.drawing.fieldToFinish.rawObservations.setups.size() == 1);
+  REQUIRE(st.drawing.fieldToFinish.rawObservations.shots.size() == 7);
+  // Both EP1 and TBC1 polylines are built automatically from the RW5 field codes!
+  CHECK(PolylineCount(st) == 2);
+
+  // Create a live Field-to-Finish TIN surface so we verify surface Z follows raw rod-height fixes.
+  REQUIRE(CreateOrLinkFieldToFinishSurface(st, "Existing Ground", &log));
+  REQUIRE(st.drawing.cadSurfaces.size() == 1);
+  REQUIRE(st.drawing.cadSurfaces[0].tin != nullptr);
+
+  auto findPt = [&](int id) -> SurveyPoint* {
+    for (SurveyPoint& p : st.drawing.surveyPoints) {
+      if (p.id == id) return &p;
+    }
+    return nullptr;
+  };
+  auto findPolyZAt = [&](std::string_view keyPrefix, std::size_t vertIdx) -> double {
+    const std::size_t polyCount =
+        st.drawing.userPolylineOffsets.size() > 1 ? st.drawing.userPolylineOffsets.size() - 1 : 0;
+    for (std::size_t pi = 0; pi < polyCount && pi < st.drawing.userPolylineAttrs.size(); ++pi) {
+      if (st.drawing.userPolylineAttrs[pi].fieldToFinishKey.rfind(keyPrefix, 0) == 0) {
+        const int off = st.drawing.userPolylineOffsets[pi];
+        return st.drawing.userPolylineVerts[static_cast<std::size_t>(off + static_cast<int>(vertIdx)) * 3 + 2];
+      }
+    }
+    return -9999.0;
+  };
+
+  REQUIRE(findPt(201)->elevation == Catch::Approx(98.5).margin(1e-6));
+  REQUIRE(findPt(299)->elevation == Catch::Approx(98.5).margin(1e-6));
+  REQUIRE(findPt(300)->elevation == Catch::Approx(98.5).margin(1e-6));
+  REQUIRE(findPt(301)->elevation == Catch::Approx(98.5).margin(1e-6));
+  REQUIRE(findPt(302)->elevation == Catch::Approx(98.5).margin(1e-6));
+  CHECK(findPolyZAt("TBC:1@", 1) == Catch::Approx(98.5).margin(1e-6));
+
+  // Hand-edit Pt 301 before the range fix to verify hand-edit protection.
+  findPt(301)->elevation = 105.0;
+
+  // Fix rod height from 6.5 -> 2.0 on range Pt 300..302 with overwriteHandEdited=false:
+  // Pt 300 and Pt 302 move by exact +4.50 ft (98.5 -> 103.0), Pt 301 stays 105.0 (preserved),
+  // and untouched shots (201..203, 299) stay at 98.500000!
+  RawObsRecomputeSummary sum;
+  REQUIRE(EditRawShotRodHeightRange(st, 300, 302, 2.0, /*overwriteHandEdited=*/false, "Alice", &log, &sum));
+  CHECK(sum.shotsUpdated == 3);
+  CHECK(sum.pointsMoved == 2);
+  CHECK(sum.skippedHandEdited == 1);
+  CHECK(sum.maxDeltaZ == Catch::Approx(4.5).margin(1e-6));
+
+  CHECK(findPt(201)->elevation == Catch::Approx(98.5).margin(1e-9));
+  CHECK(findPt(299)->elevation == Catch::Approx(98.5).margin(1e-9));
+  CHECK(findPt(300)->elevation == Catch::Approx(103.0).margin(1e-6));
+  CHECK(findPt(301)->elevation == Catch::Approx(105.0).margin(1e-6));
+  CHECK(findPt(302)->elevation == Catch::Approx(103.0).margin(1e-6));
+  // Live F2F 3D polyline vertex Z on TBC1 followed immediately!
+  CHECK(findPolyZAt("TBC:1@", 1) == Catch::Approx(103.0).margin(1e-6));
+  CHECK(findPolyZAt("TBC:1@", 3) == Catch::Approx(103.0).margin(1e-6));
+  // Linked TIN surface rebuilt with elevated vertices!
+  double maxTinZ = -1e9;
+  const auto& tinV = st.drawing.cadSurfaces[0].tin->vertsXyz;
+  for (std::size_t i = 2; i < tinV.size(); i += 3) maxTinZ = std::max(maxTinZ, tinV[i]);
+  CHECK(maxTinZ >= 103.0 - 1e-4);
+
+  // Audit trail recorded original=6.5, new=2.0, user="Alice", timestamp, and 3 affected points (1 skipped).
+  // Skipped hand-edited point (Pt 301: manual Z=105.0, corrected raw Z=103.0) reports prospective dZ = -2.0!
+  REQUIRE(st.drawing.fieldToFinish.rawObservations.auditTrail.size() == 1);
+  const auto& ae = st.drawing.fieldToFinish.rawObservations.auditTrail[0];
+  CHECK(ae.userName == "Alice");
+  CHECK(!ae.timestampIso.empty());
+  CHECK(ae.field == "Rod Height (HR)");
+  CHECK(ae.originalValue == Catch::Approx(6.5).margin(1e-6));
+  CHECK(ae.newValue == Catch::Approx(2.0).margin(1e-6));
+  REQUIRE(ae.affectedPoints.size() == 3);
+  for (const auto& d : ae.affectedPoints) {
+    CHECK(d.hasPreviousHeight);
+    CHECK(d.previousHeight == Catch::Approx(6.5).margin(1e-6));
+    if (d.pointId == 301) {
+      CHECK(d.skippedHandEdited);
+      CHECK(d.dZ == Catch::Approx(-2.0).margin(1e-6));
+    }
+  }
+
+  // Unrelated manually moved point (Pt 201) is NEVER overwritten even when overwriteHandEdited=true on Pt 300..302!
+  findPt(201)->elevation = 111.25;
+  REQUIRE(DoUndo(st, log));
+  CHECK(findPt(300)->elevation == Catch::Approx(98.5).margin(1e-6));
+  CHECK(findPt(302)->elevation == Catch::Approx(98.5).margin(1e-6));
+  CHECK(findPolyZAt("TBC:1@", 1) == Catch::Approx(98.5).margin(1e-6));
+  CHECK(st.drawing.fieldToFinish.rawObservations.auditTrail.empty());
+
+  // Re-apply with overwriteHandEdited=true while Pt 201 is manually moved:
+  // Pt 301 recomputes to 103.0, while unrelated Pt 201 keeps its manual 111.25!
+  findPt(201)->elevation = 111.25;
+  RawObsRecomputeSummary sumForced;
+  REQUIRE(EditRawShotRodHeightRange(st, 300, 302, 2.0, /*overwriteHandEdited=*/true, "Bob", &log, &sumForced));
+  CHECK(sumForced.pointsMoved == 3);
+  CHECK(sumForced.skippedHandEdited == 0);
+  CHECK(findPt(301)->elevation == Catch::Approx(103.0).margin(1e-6));
+  CHECK(findPt(201)->elevation == Catch::Approx(111.25).margin(1e-6));
+  findPt(201)->elevation = 98.5;  // Restore Pt 201 for Setup HI test below.
+
+  // Importing a second RW5 file appends cleanly without wiping out earlier observations or audit trail!
+  const std::filesystem::path rw5Path2 = tempDir / "extra_raw.rw5";
+  {
+    std::ofstream out2(rw5Path2, std::ios::binary);
+    out2 << "MO,AD0,UN0,SF1.00000000,EC0,EO0.0,AU0\n"
+         << "OC,OP500,N 1500.000,E 2500.000,EL100.000\n"
+         << "BK,OP500,BP501,BS0.0000,BC0.0000\n"
+         << "LS,HI5.000,HR5.000\n"
+         << "SS,OP500,FP502,AR90.0000,ZE90.0000,SD30.000,--MH\n";
+  }
+  REQUIRE(ImportRw5RawObservations(st, rw5Path2.u8string(), /*runAutoF2f=*/true, &log, &err));
+  CHECK(st.drawing.fieldToFinish.rawObservations.setups.size() == 2);
+  CHECK(st.drawing.fieldToFinish.rawObservations.shots.size() == 8);
+  CHECK(st.drawing.fieldToFinish.rawObservations.auditTrail.size() == 1);
+  REQUIRE(DoUndo(st, log));  // Undo second import cleanly before Setup HI check.
+  CHECK(st.drawing.fieldToFinish.rawObservations.setups.size() == 1);
+  CHECK(st.drawing.fieldToFinish.rawObservations.shots.size() == 7);
+
+  // Setup HI edit lifts every shot on Setup 1 by +0.50 ft (5.0 -> 5.5).
+  RawObsRecomputeSummary hiSum;
+  REQUIRE(EditRawSetupInstrumentHeight(st, 0, 5.5, /*overwriteHandEdited=*/true, "Bob", &log, &hiSum));
+  CHECK(hiSum.pointsMoved == 7);
+  CHECK(findPt(201)->elevation == Catch::Approx(99.0).margin(1e-6));
+  CHECK(findPt(300)->elevation == Catch::Approx(103.5).margin(1e-6));
+  CHECK(st.drawing.fieldToFinish.rawObservations.auditTrail.size() == 2);
+
+  // GoSurvey JSON save/load preserves raw observations, edited HI/HR, and audit trail intact.
+  const std::string savedJson = SerializeGoSurveyJson(st);
+  AppCommandState loaded;
+  std::vector<std::string> loadLog;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, savedJson, loadLog));
+  CHECK(loaded.drawing.fieldToFinish.rawObservations.setups.size() == 1);
+  CHECK(loaded.drawing.fieldToFinish.rawObservations.shots.size() == 7);
+  CHECK(loaded.drawing.fieldToFinish.rawObservations.auditTrail.size() == 2);
+  CHECK(loaded.drawing.fieldToFinish.rawObservations.setups[0].instrumentHeight == Catch::Approx(5.5).margin(1e-6));
+
+  // Verify the shipped samples/topo-site-raw.rw5 file imports cleanly, catches the Pt 300 rod-height bust
+  // in Field Review, and resolves it cleanly in one EditRawShotRodHeightRange call.
+  const std::filesystem::path sampleRw5 =
+      std::filesystem::path(__FILE__).parent_path().parent_path() / "samples" / "topo-site-raw.rw5";
+  if (std::filesystem::exists(sampleRw5)) {
+    AppCommandState sampleSt;
+    sampleSt.drawing.drawingInsUnits = 2;
+    std::vector<std::string> sampleLog;
+    std::string sampleErr;
+    REQUIRE(ImportRw5RawObservations(sampleSt, sampleRw5.u8string(), /*runAutoF2f=*/true, &sampleLog, &sampleErr));
+    CHECK(sampleErr.empty());
+    CHECK(sampleSt.drawing.fieldToFinish.rawObservations.setups.size() == 2);
+    const auto beforeReview = RunFullFieldReview(sampleSt);
+    bool sawRodBustAt300 = false;
+    for (const auto& item : beforeReview) {
+      if (item.kind == f2f::ReviewIssueKind::RodHeightBust && item.primaryPointId == 300) sawRodBustAt300 = true;
+    }
+    CHECK(sawRodBustAt300);
+
+    RawObsRecomputeSummary sampleSum;
+    REQUIRE(EditRawShotRodHeightRange(sampleSt, 300, 303, 2.0, false, "Surveyor", &sampleLog, &sampleSum));
+    CHECK(sampleSum.pointsMoved == 4);
+    CHECK(sampleSum.maxDeltaZ == Catch::Approx(4.5).margin(1e-6));
+    const auto afterReview = RunFullFieldReview(sampleSt);
+    bool stillHasRodBust = false;
+    for (const auto& item : afterReview) {
+      if (item.kind == f2f::ReviewIssueKind::RodHeightBust) stillHasRodBust = true;
+    }
+    CHECK_FALSE(stillHasRodBust);
+  }
+
+  std::error_code ec;
+  std::filesystem::remove_all(tempDir, ec);
+}
