@@ -2026,6 +2026,17 @@ namespace {
 double CadEntityPickDepthAtPick(const AppCommandState& st, const SelectedEntity& e, double wx, double wy,
                                 const ray3d::Ray* pickRay) {
   const bool useRay = pickRay != nullptr && pickRay->valid();
+  // The depth of the piece the cursor is ON, not of the object's nearest end to the eye: otherwise the
+  // hidden far side of a large object counts as in front of whatever covers it.
+  double nearestMiss = 1e300, nearestT = 0.0;
+  const auto along = [&](const ray3d::Vec3& a, const ray3d::Vec3& b) {
+    double t = 0.0;
+    const double miss = ray3d::RaySegmentDistance(*pickRay, a, b, &t);
+    if (miss < nearestMiss) {
+      nearestMiss = miss;
+      nearestT = t;
+    }
+  };
   using T = SelectedEntity::Type;
   switch (e.type) {
   case T::LineSeg: {
@@ -2054,18 +2065,17 @@ double CadEntityPickDepthAtPick(const AppCommandState& st, const SelectedEntity&
       return 0.0;
     const CadCircleRecord cc = st.drawing.circle(ci);
     if (useRay) {
-      double bestT = 1e300;
       constexpr int n = 24;
       constexpr double twopi = 6.28318530717958647692;
       const double cx = cc.cx, cy = cc.cy, cz = cc.cz, r = cc.r;
-      for (int i = 0; i < n; ++i) {
+      ray3d::Vec3 prev{cx + r, cy, cz};
+      for (int i = 1; i <= n; ++i) {
         const double ang = twopi * static_cast<double>(i) / static_cast<double>(n);
-        double t = 0.0;
-        (void)ray3d::RayPointDistance(*pickRay, ray3d::Vec3{cx + r * std::cos(ang), cy + r * std::sin(ang), cz},
-                                     &t);
-        bestT = std::min(bestT, t);
+        const ray3d::Vec3 next{cx + r * std::cos(ang), cy + r * std::sin(ang), cz};
+        along(prev, next);
+        prev = next;
       }
-      return bestT;
+      return nearestT;
     }
     return cc.cz;
   }
@@ -2074,18 +2084,19 @@ double CadEntityPickDepthAtPick(const AppCommandState& st, const SelectedEntity&
       return 0.0;
     const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
     if (useRay) {
-      double bestT = 1e300;
       constexpr int n = 24;
+      ray3d::Vec3 prev{};
       for (int i = 0; i <= n; ++i) {
         const double u = static_cast<double>(i) / static_cast<double>(n);
         const double ang = static_cast<double>(a.startRad) + static_cast<double>(a.sweepRad) * u;
         const double x = static_cast<double>(a.cx) + static_cast<double>(a.r) * std::cos(ang);
         const double y = static_cast<double>(a.cy) + static_cast<double>(a.r) * std::sin(ang);
-        double t = 0.0;
-        (void)ray3d::RayPointDistance(*pickRay, ray3d::Vec3{x, y, static_cast<double>(a.z)}, &t);
-        bestT = std::min(bestT, t);
+        const ray3d::Vec3 next{x, y, static_cast<double>(a.z)};
+        if (i > 0)
+          along(prev, next);
+        prev = next;
       }
-      return bestT;
+      return nearestT;
     }
     return static_cast<double>(a.z);
   }
@@ -2111,64 +2122,56 @@ double CadEntityPickDepthAtPick(const AppCommandState& st, const SelectedEntity&
       return 0.0;
     const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(e.index)];
     const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(e.index)+ 1)];
-    double bestDepth = useRay ? 1e300 : -1e300;
+    double bestDepth = -1e300;
     for (int vi = v0; vi + 1 < v1; ++vi) {
       const size_t A = static_cast<size_t>(vi), B = (static_cast<size_t>(vi)+ 1);
       if (B >= st.drawing.vertexCount())
         break;
       if (useRay) {
-        double t = 0.0;
-        (void)ray3d::RaySegmentDistance(
-            *pickRay,
-            ray3d::Vec3{st.drawing.vertex(A).x, st.drawing.vertex(A).y, st.drawing.vertex(A).z},
-            ray3d::Vec3{st.drawing.vertex(B).x, st.drawing.vertex(B).y, st.drawing.vertex(B).z}, &t);
-        bestDepth = std::min(bestDepth, t);
+        along(ray3d::Vec3{st.drawing.vertex(A).x, st.drawing.vertex(A).y, st.drawing.vertex(A).z},
+              ray3d::Vec3{st.drawing.vertex(B).x, st.drawing.vertex(B).y, st.drawing.vertex(B).z});
       } else {
         const double az = st.drawing.vertex(A).z, bz = st.drawing.vertex(B).z;
         bestDepth = std::max(bestDepth, std::max(az, bz));
       }
     }
-    return bestDepth;
+    return useRay ? nearestT : bestDepth;
   }
   case T::FeatureLine: {
     std::vector<ray3d::Vec3> path;
     SampleFeatureLinePath(st.drawing, static_cast<size_t>(e.index), path);
     if (path.size() < 2) return 0.0;
-    double bestDepth = useRay ? 1e300 : -1e300;
+    double bestDepth = -1e300;
     for (size_t i = 1; i < path.size(); ++i) {
       const auto& a = path[i - 1];
       const auto& b = path[i];
       if (useRay) {
-        double t = 0.0;
-        (void)ray3d::RaySegmentDistance(*pickRay, a, b, &t);
-        bestDepth = std::min(bestDepth, t);
+        along(a, b);
       } else {
         bestDepth = std::max(bestDepth, std::max(a.z, b.z));
       }
     }
-    return bestDepth;
+    return useRay ? nearestT : bestDepth;
   }
   case T::Solid: {
     if (static_cast<size_t>(e.index) >= st.drawing.cadSolids.size())
       return 0.0;
     const CadSolidPtr& sp = st.drawing.cadSolids[static_cast<size_t>(e.index)];
-    double bestDepth = useRay ? 1e300 : -1e300;
+    double bestDepth = -1e300;
     for (const brep::Edge& ed : sp->edges) {
       const int steps = ed.kind == brep::CurveKind::Arc ? 12 : 1;
       ray3d::Vec3 prev = brep::EdgePointAt(*sp, ed, 0.0);
       for (int i = 1; i <= steps; ++i) {
         const ray3d::Vec3 next = brep::EdgePointAt(*sp, ed, static_cast<double>(i) / steps);
         if (useRay) {
-          double t = 0.0;
-          (void)ray3d::RaySegmentDistance(*pickRay, prev, next, &t);
-          bestDepth = std::min(bestDepth, t);
+          along(prev, next);
         } else {
           bestDepth = std::max(bestDepth, std::max(prev.z, next.z));
         }
         prev = next;
       }
     }
-    return bestDepth;
+    return useRay ? nearestT : bestDepth;
   }
   case T::Surface:
   case T::BlockRef:
@@ -2493,18 +2496,19 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
   SelectedEntity solidE{};
   double tSolid = 0.0;
   double solidMiss = 0.0;  // how far the cursor is from the solid's edge or vertex (0 on a face)
-  double solidTol = 0.0;  // computed once: it sweeps the drawing's extents
+
   if (rq.modelSpace && rq.eyeRayValid && edLen > 1e-12 && !rq.surveyPointUnderCursor &&
       (!st.drawing.cadSolids.empty() || !st.pipeRunWorldSolids.empty())) {
-    solidTol = CadOffsetEntityPickTolWorld(st);
-    haveSolid = PickClosestSolidEntity(st, rq.eyeRay, solidTol, &solidE, &tSolid, &solidMiss, rq.skipSolids);
+    // The tolerance linework gets, so the hover and a click's tight pass answer with the face under the
+    // cursor. A wider one let another solid's edge, well off the cursor but nearer the eye, take the pick.
+    haveSolid = PickClosestSolidEntity(st, rq.eyeRay, rq.lineTol, &solidE, &tSolid, &solidMiss, rq.skipSolids);
   }
   // Only a DRAWN surface hides what is behind it: in 2D Wireframe a solid is see-through (Q1).
   const bool wireframe = EffectiveVisualStyle(st) == VisualStyle::Wireframe2D;
   const bool opaque = haveSolid && !wireframe;
   // "On the surface" counts as in front: a line drawn on a face, or the face's own edge, must still
   // win over the face. The pick tolerance is that allowance, converted to ray-parameter units.
-  const double depthTolT = haveSolid ? static_cast<double>(std::max(rq.lineTol, solidTol)) / edLen : 0.0;
+  const double depthTolT = haveSolid ? rq.lineTol / edLen : 0.0;
   const auto tAtZ = [&](double z, double* t) {
     if (std::fabs(ed.z) < 1e-12)
       return false;

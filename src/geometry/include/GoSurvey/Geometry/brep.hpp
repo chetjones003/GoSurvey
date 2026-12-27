@@ -510,7 +510,6 @@ enum class Problem {
   ChamferVertexNotSimple,
   /// Only SOME of the edges meeting at a corner are in the request, so the bevel would run off onto
   /// an edge staying sharp. A setback blend, and its own increment.
-  ChamferCornerPartial,
   /// The three faces at a corner are not mutually perpendicular. **Not the fillet's reason either.**
   /// There is no patch here to parametrise - the three bevel planes meet at a POINT. What fails is
   /// the cut VERTEX: the meet of two bevels' cut lines inside a face they share is `p + d*u1 + d*u2`
@@ -1636,8 +1635,10 @@ inline constexpr int kDraftFullCircleSegments = 64;
 /// a six-vertex straight-edged loop on a plane, so `PlaneFaceArea` covers it and REQ-321's general
 /// trim loops are not needed.
 ///
+/// With only two of a corner's three edges requested, the bevels meet in a mitre that ends on the
+/// third edge, which stays sharp and is shortened by the distance.
+///
 /// Refused, in addition to everything \ref ChamferEdge refuses:
-/// - \ref Problem::ChamferCornerPartial — some but not all of the edges at a corner are requested;
 /// - \ref Problem::ChamferCornerNotOrthogonal — **not for the fillet's reason.** There is no patch
 ///   to parametrise here. What needs orthogonality is the cut VERTEX: the meet of two bevels' cut
 ///   lines inside a face they share is `p + d*u1 + d*u2` only while `u1` and `u2` are perpendicular.

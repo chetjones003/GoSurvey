@@ -925,3 +925,30 @@ TEST_CASE("A click made while the pointer moves is not a drag", "[editor][select
   CHECK(ViewportPressWasDrag(8.0, kViewportDragHoldMs));
   CHECK_FALSE(ViewportPressWasDrag(300.0, kViewportDragHoldMs - 1.0));  // clicked in passing
 }
+
+TEST_CASE("In Shaded, a solid's face is picked over another solid's hidden edge behind it", "[pick]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  for (const char* line : {"VS SHADED", "BOX 0,0,0 12 8 2", "BOX 4.5,3,2 3 2 1.5"}) {  // centred on their points
+    char buf[256];
+    std::snprintf(buf, sizeof buf, "%s", line);
+    ProcessCommandLineSubmit(buf, sizeof buf, st, log);
+  }
+  REQUIRE(st.drawing.cadSolids.size() == 2);
+  RefreshSolidDisplayGeometry(st);
+
+  // Through the small box's east face at (6, 3.2, 2), then the big box's far top edge at (5.5, 4, 1).
+  const ray3d::Vec3 dir = ray3d::Normalize({-0.5, 0.8, -1.0});
+  const ray3d::Ray ray{ray3d::Sub({6.0, 3.2, 2.0}, ray3d::Scale(dir, 50.0)), dir};
+  ViewportPickRequest rq;
+  rq.orbitRay = &ray;
+  rq.eyeRay = ray;
+  rq.eyeRayValid = true;
+  rq.lineTol = 0.1;
+  rq.orthoHalfH = 7.f;
+  rq.viewportHeightPx = 640.f;
+  rq.modelSpace = true;
+  const ViewportPickResult hit = ResolveViewportPick(st, rq);
+  CHECK(hit.entity.type == SelectedEntity::Type::Solid);
+  CHECK(hit.entity.index == 1);
+}
