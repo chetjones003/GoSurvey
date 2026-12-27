@@ -215,6 +215,35 @@ TEST_CASE("PIPERUN typed length follows a live object snap, not the compass", "[
   CHECK(pipe->draftVerts[4] == Catch::Approx(3.0).margin(1e-4));
 }
 
+TEST_CASE("PIPERUN's compass stops at 45 degrees and turns level with the last point", "[editor][piperun]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  CHECK_FALSE(CadPipeRunCompassPlane(st));
+  auto session = std::make_unique<stepengine::PipeRunSession>();
+  session->phase = stepengine::PipeRunPhase::WaitNextPoint;
+  session->draftVerts = {1.0, 2.0, 0.0, 1.0, 2.0, 4.0};
+  stepengine::BeginSession(st, std::move(session), false);
+  st.pipeRunCompassOn = true;
+  st.polarIncrementDeg = 90.0;
+  const auto plane = CadPipeRunCompassPlane(st);
+  REQUIRE(plane);
+  CHECK(plane->point.z == Catch::Approx(4.0));
+  CHECK(plane->normal.z == Catch::Approx(1.0));
+
+  st.uiCursorWorldX = 6.0;
+  st.uiCursorWorldY = 6.6;  // 42.6 degrees off the anchor
+  REQUIRE(HandlePipeRunTextInput("10", st, log));
+  const auto* pipe = st.sessionAs<stepengine::PipeRunSession>();
+  REQUIRE(pipe);
+  REQUIRE(pipe->draftVerts.size() == 9);
+  CHECK(pipe->draftVerts[6] == Catch::Approx(1.0 + 10.0 / std::sqrt(2.0)));
+  CHECK(pipe->draftVerts[7] == Catch::Approx(2.0 + 10.0 / std::sqrt(2.0)));
+  CHECK(pipe->draftVerts[8] == Catch::Approx(4.0));
+
+  st.pipeRunCompassOn = false;
+  CHECK_FALSE(CadPipeRunCompassPlane(st));
+}
+
 TEST_CASE("Dimension size overrides edit, clear, undo, and track drawn label placement (issue #1676)",
           "[editor][dimension]") {
   AppCommandState st;

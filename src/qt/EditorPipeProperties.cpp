@@ -104,7 +104,9 @@ void EditorWindow::AddPipeRunProperties(const std::vector<int>& runs, QWidget* b
   systemBox->setToolTip("The piping system these runs belong to. Pick one, or type a new name and press Enter.");
   const auto setSystem = [=](const QString& picked) {
     const QString name = picked.trimmed();
-    if (name.isEmpty() || name == system || name == kVaries) return;
+    // Enter can arrive both as a pick and as a key: name the system once.
+    if (name.isEmpty() || name == system || name == kVaries || systemBox->property("sent").toString() == name) return;
+    systemBox->setProperty("sent", name);
     if (name == kNoSystem) {
       QStringList leave;
       for (const QString& s : systems)

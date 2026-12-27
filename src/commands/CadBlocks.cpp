@@ -577,8 +577,12 @@ bool CadBlocksImportLibraryEntry(AppCommandState& st, const CadBlockLibraryEntry
     return CadBlockFindDef(st.drawing.blockDefs, entry.name) >= 0;
   const int nBefore = static_cast<int>(st.drawing.blockDefs.size());
   const bool dropLoose = !entry.isFitting;
-  if (ImportCadBlocksFromPathImpl(st, entry.path.c_str(), log, dropLoose) < 0)
+  // Placing a library part is not a file import to the user: where it was read from matters only if that failed.
+  std::vector<std::string> importLog;
+  if (ImportCadBlocksFromPathImpl(st, entry.path.c_str(), importLog, dropLoose) < 0) {
+    log.insert(log.end(), importLog.begin(), importLog.end());
     return false;
+  }
   return CadBlockFindDef(st.drawing.blockDefs, entry.name) >= 0 || static_cast<int>(st.drawing.blockDefs.size()) > nBefore;
 }
 

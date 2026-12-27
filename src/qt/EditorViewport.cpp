@@ -1820,7 +1820,7 @@ void EditorViewport::leaveEvent(QEvent* event) {
 bool EditorViewport::WorldPoint(QPointF point, ray3d::Vec3& world) const {
   const auto ray = CadViewCamera(m_State).ScreenRay(point.x(),
       point.y(), width(), height());
-  return ray3d::RayPlaneIntersect(ray, CadActiveWorkPlane(m_State), &world);
+  return ray3d::RayPlaneIntersect(ray, CadPipeRunCompassPlane(m_State).value_or(CadActiveWorkPlane(m_State)), &world);
 }
 
 QRectF EditorViewport::ViewportScreenRect(const Viewport& viewport) const {

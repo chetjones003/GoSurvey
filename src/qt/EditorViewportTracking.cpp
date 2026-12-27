@@ -35,6 +35,8 @@ std::optional<ray3d::Vec3> EditorViewport::CursorAtElevation(double z) const {
 // the command.
 void EditorViewport::ApplyObjectTracking(bool snapping, double tolWorld) {
   m_Tracking = {};
+  // Over a slab the nearest face is always under the cursor; it does not pull a pipe off its compass.
+  if (OnSolidNearest() && CadPipeRunCompassPlane(m_State)) m_Snap = {};
   if (!snapping || !m_State.objectSnapTracking || m_TrackCommand != m_State.active) {
     m_TrackPoints.clear();
     m_TrackCommand = m_State.active;

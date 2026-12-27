@@ -814,7 +814,7 @@ void EditorWindow::ShowPolarSettings() {
   auto* layout = new QVBoxLayout(&dialog);
   layout->setContentsMargins(14, 12, 14, 12);
   layout->setSpacing(10);
-  auto* summary = new QLabel("Angles follow the active UCS.\nThe pipe compass uses these same presets.", &dialog);
+  auto* summary = new QLabel("Angles follow the active UCS.\nThe pipe compass uses them too, and always stops at every 45°.", &dialog);
   summary->setObjectName("polarSettingsSummary"); layout->addWidget(summary);
   auto* form = new QFormLayout;
   form->setHorizontalSpacing(10);

@@ -1017,6 +1017,17 @@ bool HandlePipeRunTextInput(const std::string& lineIn, AppCommandState& st, std:
   return true;
 }
 
+std::optional<ray3d::Plane> CadPipeRunCompassPlane(const AppCommandState& st) {
+  const auto* run = st.sessionAs<stepengine::PipeRunSession>();
+  if (!run || !st.pipeRunCompassOn || run->phase != stepengine::PipeRunPhase::WaitNextPoint ||
+      run->draftVerts.size() < 3)
+    return std::nullopt;
+  const double* last = run->draftVerts.data() + run->draftVerts.size() - 3;
+  ray3d::Plane plane = CadActiveWorkPlane(st);
+  plane.point = {last[0], last[1], last[2]};
+  return plane;
+}
+
 void SubmitPipeRunViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ps = st.sessionAs<stepengine::PipeRunSession>();
   if (!ps)
