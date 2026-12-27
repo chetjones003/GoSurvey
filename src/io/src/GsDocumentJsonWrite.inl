@@ -90,6 +90,7 @@ json BuildRoot(const AppCommandState& st) {
       if (e.breakline) eo["breakline"] = true;
       if (!e.connect3d) eo["connect3d"] = false;
       if (!e.pointStyleName.empty()) eo["pointStyleName"] = e.pointStyleName;
+      if (!e.labelStyleName.empty()) eo["labelStyleName"] = e.labelStyleName;
       if (!e.blockName.empty()) eo["blockName"] = e.blockName;
       if (e.blockScale != 1.0) eo["blockScale"] = e.blockScale;
       entriesArr.push_back(std::move(eo));
@@ -115,6 +116,7 @@ json BuildRoot(const AppCommandState& st) {
       if (!ovObj.empty()) f2fObj["pointCodeOverrides"] = std::move(ovObj);
     }
     if (!f2fState.detachedKeys.empty()) f2fObj["detachedKeys"] = f2fState.detachedKeys;
+    if (!f2fState.detachedEntityIds.empty()) f2fObj["detachedEntityIds"] = f2fState.detachedEntityIds;
     if (!f2fState.autoExpandedDescriptions.empty()) {
       json expObj = json::object();
       for (const auto& [ptId, desc] : f2fState.autoExpandedDescriptions)

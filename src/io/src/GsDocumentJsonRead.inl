@@ -127,6 +127,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           e.breakline = boolOr(eo, "breakline", false);
           e.connect3d = boolOr(eo, "connect3d", true);
           e.pointStyleName = strOr(eo, "pointStyleName", "");
+          e.labelStyleName = strOr(eo, "labelStyleName", "");
           e.blockName = strOr(eo, "blockName", "");
           e.blockScale = numOr(eo, "blockScale", 1.0);
           if (!std::isfinite(e.blockScale) || e.blockScale <= 0.0) e.blockScale = 1.0;
@@ -159,6 +160,14 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       for (const auto& v : f2fObj["detachedKeys"]) {
         if (v.is_string() && !v.get<std::string>().empty())
           st.drawing.fieldToFinish.detachedKeys.push_back(v.get<std::string>());
+      }
+    }
+    if (f2fObj.contains("detachedEntityIds") && f2fObj["detachedEntityIds"].is_array()) {
+      for (const auto& v : f2fObj["detachedEntityIds"]) {
+        if (v.is_number_unsigned()) {
+          const std::uint64_t id = v.get<std::uint64_t>();
+          if (id != 0) st.drawing.fieldToFinish.detachedEntityIds.push_back(id);
+        }
       }
     }
     if (f2fObj.contains("autoExpandedDescriptions") && f2fObj["autoExpandedDescriptions"].is_object()) {

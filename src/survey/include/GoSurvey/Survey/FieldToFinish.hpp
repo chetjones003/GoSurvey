@@ -28,13 +28,15 @@ struct FieldCodeEntry {
   bool breakline = false;             ///< True: generated string feeds linked TIN surfaces as a breakline (Slice 3).
   bool connect3d = true;              ///< True: 3D vertices from point Z; false: flatten Z to 0.
   std::string pointStyleName;         ///< Optional SurveyPointStyleDefinition name; empty leaves point style alone.
+  std::string labelStyleName;         ///< Optional SurveyPointLabelStyleDefinition name; empty leaves label style alone.
   std::string blockName;              ///< Optional CAD block definition name for a managed INSERT symbol.
   double blockScale = 1.0;            ///< Uniform scale factor for the managed block INSERT.
 
   [[nodiscard]] bool operator==(const FieldCodeEntry& o) const {
     return code == o.code && fullDescription == o.fullDescription && layer == o.layer && color == o.color &&
            linetype == o.linetype && kind == o.kind && breakline == o.breakline && connect3d == o.connect3d &&
-           pointStyleName == o.pointStyleName && blockName == o.blockName && blockScale == o.blockScale;
+           pointStyleName == o.pointStyleName && labelStyleName == o.labelStyleName &&
+           blockName == o.blockName && blockScale == o.blockScale;
   }
   [[nodiscard]] bool operator!=(const FieldCodeEntry& o) const { return !(*this == o); }
 };
@@ -148,6 +150,7 @@ struct PointCodeAssignment {
   std::string color = "ByLayer";
   std::string linetype = "ByLayer";
   std::string pointStyleName;
+  std::string labelStyleName;
   std::string fullDescription;
 };
 
@@ -197,5 +200,54 @@ struct ParsedFieldToFinishKey {
 
 /// Decodes a Field-to-Finish provenance key into human-readable components.
 [[nodiscard]] ParsedFieldToFinishKey ParseFieldToFinishKey(std::string_view key);
+
+/// How detached (hand-edited) Field-to-Finish entities are treated when switching code standards (issue #1863).
+enum class DetachedContentPolicy : std::uint8_t {
+  PreserveDetached = 0,  ///< Keep hand-edited/detached entities untouched; rebuild only live managed entities.
+  RelinkAll = 1,         ///< Clear detachedKeys and rebuild every feature strictly to the target standard.
+};
+
+/// Per-code style difference previewed when switching to another code library / client standard (issue #1863).
+struct StandardCodeDiff {
+  std::string code;
+  std::size_t shotCount = 0;
+  std::string fromLayer;
+  std::string toLayer;
+  std::string fromLinetype;
+  std::string toLinetype;
+  std::string fromSymbol;
+  std::string toSymbol;
+  std::string fromLabelStyle;
+  std::string toLabelStyle;
+  bool matchedInTarget = true;
+  bool changed = false;
+};
+
+/// Non-destructive impact preview of rebuilding a drawing's points through a different code library (#1863).
+struct StandardSwitchPreview {
+  std::string fromLibraryName;
+  std::string toLibraryName;
+  std::size_t stringsBefore = 0;
+  std::size_t stringsAfter = 0;
+  std::size_t symbolsBefore = 0;
+  std::size_t symbolsAfter = 0;
+  std::size_t layerChanges = 0;
+  std::size_t symbolChanges = 0;
+  std::size_t linetypeChanges = 0;
+  std::size_t labelStyleChanges = 0;
+  std::size_t newlyUnmatchedPoints = 0;
+  std::size_t preservedDetachedCount = 0;
+  std::vector<StandardCodeDiff> codeDiffs;
+};
+
+/// Built-in client CAD standards (GoSurvey NCS/APWA, State DOT / Highway, Municipal / Utility, ALTA / NSPS).
+[[nodiscard]] std::vector<FieldCodeLibrary> BuiltInClientStandards();
+
+/// Computes a non-destructive preview of switching from \p fromLibrary to \p toLibrary on \p points (#1863).
+[[nodiscard]] StandardSwitchPreview PreviewStandardSwitch(
+    const std::vector<SurveyPoint>& points, const FieldCodeLibrary& fromLibrary, const FieldCodeLibrary& toLibrary,
+    const std::unordered_set<std::string>& detachedKeys = {},
+    const std::map<int, std::string>& pointCodeOverrides = {},
+    DetachedContentPolicy detachedPolicy = DetachedContentPolicy::PreserveDetached, bool preserveAliases = true);
 
 }  // namespace GoSurvey::Survey::f2f
