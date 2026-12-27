@@ -1692,6 +1692,8 @@ void EditorWindow::ServiceUiRequests() {
   } else if (m_State.quickProfile.open) {
     m_State.quickProfile.open = false;
     ShowQuickProfile();
+  } else if (m_State.volumeDashboard.open && !findChild<QDialog*>("volumesDialog")) {
+    ShowVolumes();
   } else if (m_State.showSurfaceStyleWindow) {
     const QString focus = QString::fromUtf8(m_State.surfaceStyleEditorFocusName.c_str());
     const bool surfacesTitle = m_State.surfaceStyleUseSurfacesTitle;

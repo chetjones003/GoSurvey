@@ -861,10 +861,10 @@ void RegisterSurfaceCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              RunVolReport(st, args, log);
            }});
-  reg.Add({"voltable", "", "Insert a TABLE of the last volume report: VOLTABLE",
+  reg.Add({"voltable", "", "Insert a TABLE of the last volume report: VOLTABLE [PICK]",
            CadCommandKind::None, false, true,
-           [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             RunVolReport(st, "table", log);
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             RunVolReport(st, "table " + args, log);
            }});
   reg.Add({"volcsv", "", "Write CSV of volume results: VOLCSV [<path>]",
            CadCommandKind::None, false, true,

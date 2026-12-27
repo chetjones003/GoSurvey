@@ -187,6 +187,7 @@ private:
   void PropertiesInputEvent(QObject* watched, QEvent* event);
   void BuildPropertiesPanel();
   void RefreshProperties();
+  void AddPipeRunProperties(const std::vector<int>& runs, QWidget* body, const std::function<void(const QString&, QWidget*)>& addRow);
   void Refresh();
   void NewDrawing(std::uint32_t projectUid = 0);
   bool CreateDrawingFromTemplate(std::uint32_t projectUid = 0, const QString& templatePath = {});
@@ -324,6 +325,8 @@ private:
   void ShowSurfaceProperties(int surfaceIndex);
   void ShowSurfaceManager();
   void ShowQuickProfile();
+  void ShowVolumes();
+  void ShowSurfaceCrossings(int surfaceIndex);
   void ShowSurfaceStyles(const QString& focusName, bool surfacesTitle);
   void ShowLayoutManager();
   void ShowPageSetupManager(int layoutIndex = -1);

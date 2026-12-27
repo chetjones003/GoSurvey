@@ -1,4 +1,7 @@
+#pragma once
+
 #include "CadCommandsInternal.hpp"
+#include "surface/CadSurfaceSessions.hpp"
 #include "GoSurvey/Survey/AlignmentGroundModel.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Terrain/contourgen.hpp>
@@ -325,7 +328,6 @@ bool GradingMemberContainsOutlet(const CadGradingGroupMember& member, const std:
 std::shared_ptr<CadTin> BuildGradingGroupTin(const std::vector<CadGradingGroupMember>& members,
                                              const std::vector<CadDrain>& drains, double originX, double originY,
                                              std::string* why);
-bool VolumeDashboardReady(const AppCommandState& st, std::uint64_t baseId, std::uint64_t compId, std::string* whyNot);
 SurfaceContourLevels ResolveSurfaceContourLevels(const CadTin& tin, const SurfaceStyle& style);
 void ReportSurfaces(const AppCommandState& st, std::vector<std::string>& log);
 void RunSurfaceCreate(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
@@ -348,6 +350,11 @@ void ExecuteToolspaceCommand(AppCommandState& st, const std::string& args, std::
 void RunUndesignate(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceStats(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceVisibility(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
+/// Asks in the drawing for what the typed SURFLABEL, SURFACELEGEND or SURFACEVISIBILITY form left out.
+void StartSurfacePickCommand(AppCommandState& st, const std::string& surfaceName, stepengine::SurfacePickMode mode,
+                             const std::string& legendKind, std::vector<std::string>& log);
+/// The contour elevations \p surface's style draws, lowest first: all of them, or only the major ones.
+std::vector<double> SurfaceDisplayedContourLevels(const AppCommandState& st, const CadSurface& surface, bool majorOnly);
 void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceLegend(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceCrossings(AppCommandState& st, const std::string& args, std::vector<std::string>& log);

@@ -97,15 +97,30 @@ void ContourSegments(const std::vector<double>& vertsXyz, const std::vector<std:
 
 namespace {
 
-// A label in a rounded box with a short leader to the point it names.
+// A label in a rounded box with a short leader to the point it names. It stands \p shift from that point, or on
+// another side of it where that would cover one of the \p placed labels; its own box joins them.
 void DrawCallout(QPainter& g, QPointF at, QPointF shift, const QString& title, const QString& detail,
-                 const QColor& swatch, const Palette& p) {
+                 const QColor& swatch, const Palette& p, std::vector<QRectF>& placed) {
   QFont bold = g.font();
   bold.setBold(true);
   const QFontMetricsF fb(bold), fm(g.font());
   const double w = std::max(fb.horizontalAdvance(title) + (swatch.isValid() ? 16 : 0), fm.horizontalAdvance(detail)) + 16;
   const double h = detail.isEmpty() ? fb.height() + 8 : fb.height() + fm.height() + 8;
-  const QRectF box(at.x() + shift.x() - w / 2, at.y() + shift.y() - h / 2, w, h);
+  const auto boxAt = [&](QPointF by) { return QRectF(at.x() + by.x() - w / 2, at.y() + by.y() - h / 2, w, h); };
+  QRectF box = boxAt(shift);
+  const auto covers = [&](const QRectF& b) {
+    return std::any_of(placed.begin(), placed.end(), [&](const QRectF& other) { return other.adjusted(-3, -3, 3, 3).intersects(b); });
+  };
+  if (covers(box)) {
+    const double side = w / 2 + 16, up = h / 2 + 16;
+    for (const QPointF by : {QPointF(0, up), QPointF(0, -up), QPointF(side, 0), QPointF(-side, 0), QPointF(side, up), QPointF(-side, up),
+                             QPointF(side, -up), QPointF(-side, -up), QPointF(0, 2 * up + h / 2), QPointF(0, -2 * up - h / 2)})
+      if (!covers(boxAt(by))) {
+        box = boxAt(by);
+        break;
+      }
+  }
+  placed.push_back(box);
   g.save();
   g.setRenderHint(QPainter::Antialiasing);
   g.setPen(QPen(p.text, 1));
@@ -393,21 +408,22 @@ private:
       return QPointF(image.left() + (c + 0.5) / pic.cols * image.width(), image.bottom() - (r + 0.5) / pic.rows * image.height());
     };
     const bool known = m_Scene.haveVolumes;
+    std::vector<QRectF> placed;
+    DrawCallout(g, image.topLeft() + QPointF(10, 10), QPointF(70, 14),
+                m_Scene.groundName.isEmpty() ? "Ground" : m_Scene.groundName, "existing ground", QColor(), p, placed);
     if (fn > 0)
-      DrawCallout(g, at(fx / fn, fy / fn), QPointF(0, 34), "Fill", known ? Yd3(m_Scene.fillFt3, m_Scene.precision) : QString(), p.fill, p);
+      DrawCallout(g, at(fx / fn, fy / fn), QPointF(0, 34), "Fill", known ? Yd3(m_Scene.fillFt3, m_Scene.precision) : QString(), p.fill, p, placed);
     if (cn > 0)
-      DrawCallout(g, at(cx / cn, cy / cn), QPointF(0, 34), "Cut", known ? Yd3(m_Scene.cutFt3, m_Scene.precision) : QString(), p.cut, p);
+      DrawCallout(g, at(cx / cn, cy / cn), QPointF(0, 34), "Cut", known ? Yd3(m_Scene.cutFt3, m_Scene.precision) : QString(), p.cut, p, placed);
     if (!m_Scene.ponding.ponds.empty()) {
       const auto& pond = m_Scene.ponding.ponds.front();
       DrawCallout(g, QPointF(image.left() + (pond.centroidX - pic.x0) / (pic.x1 - pic.x0) * image.width(),
                              image.bottom() - (pond.centroidY - pic.y0) / (pic.y1 - pic.y0) * image.height()),
-                  QPointF(0, -40), "Holds water", PondNote(m_Scene.ponding), p.water, p);
+                  QPointF(0, -40), "Holds water", PondNote(m_Scene.ponding), p.water, p, placed);
     }
     if (padN > 0)
       DrawCallout(g, at(padX / padN, padTop), QPointF(0, -26),
-                  m_Scene.groupName.isEmpty() ? "Grading group" : m_Scene.groupName, "", QColor(), p);
-    DrawCallout(g, image.topLeft() + QPointF(10, 10), QPointF(70, 14),
-                m_Scene.groundName.isEmpty() ? "Ground" : m_Scene.groundName, "existing ground", QColor(), p);
+                  m_Scene.groupName.isEmpty() ? "Grading group" : m_Scene.groupName, "", QColor(), p, placed);
     (void)minR;
     // North arrow.
     const QPointF n = image.topRight() + QPointF(-18, 34);

@@ -1788,7 +1788,7 @@ void RegisterDrawCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartCircleCommand(st, log);
            }});
-  reg.Add({"polyline", "pl", "Draw a connected polyline", CadCommandKind::Polyline, true, true,
+  reg.Add({"polyline", "pl, pline", "Draw a connected polyline", CadCommandKind::Polyline, true, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartPolylineCommand(st, log);
            }});

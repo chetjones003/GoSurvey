@@ -298,6 +298,8 @@ void RunSurfMovePoint(AppCommandState& st, const std::string& args, std::vector<
 void RunSurfDelLine(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfAddPoint(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfDelPoint(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
+/// The volume results as a table whose top left corner is at drawing-local \p x, \p y.
+void InsertVolumeTable(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 void RunVolReport(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunVolCsv(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunWatershed(AppCommandState& st, const std::string& args, std::vector<std::string>& log);

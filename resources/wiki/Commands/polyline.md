@@ -2,10 +2,10 @@
 
 
 ![POLYLINE command overview](wiki-img:commands/polyline.png)
-**Command:** `POLYLINE` — aliases: `PL`
+**Command:** `POLYLINE` — aliases: `PL`, `PLINE`
 **Category overview:** [[Drawing Tools]]
 
-**Ribbon:** Draw → Polyline **Command:** `POLYLINE`, `PL`
+**Ribbon:** Draw → Polyline **Command:** `POLYLINE`, `PL`, `PLINE`
 
 Like LINE, but the whole chain is **one object**.
 

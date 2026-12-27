@@ -87,7 +87,7 @@ QString RibbonIconPath(QString icon) {
   return "ribbon:" + icon;
 }
 bool NeedsNativeDialog(const QString& command) {
-  static const QSet<QString> pending = {"@volumes", "@createBlock", "@batchPlot", "BEDIT", "INSERT"};
+  static const QSet<QString> pending = {"@createBlock", "@batchPlot", "BEDIT", "INSERT"};
   return pending.contains(command);
 }
 int SelectedSurface(const AppCommandState& state) {
@@ -1272,7 +1272,7 @@ void EditorWindow::BuildRibbonPages() {
         }
         // Release flyouts share command actions with the expanded panel and collapsed menu.
         if (Text(item.command).endsWith("Menu") || Text(item.id) == "##ModPipeFit" || Text(item.id) == "##GeoEditLocation" ||
-            Text(item.id) == "##GeoMarkPosition" || Text(item.id) == "##TsVisCheck" || Text(item.id) == "##TsXBreak") {
+            Text(item.id) == "##GeoMarkPosition" || Text(item.id) == "##TsVisCheck") {
           auto* menu = new QMenu(button); menu->setToolTipsVisible(true);
           auto add = [&](const QString& label, const QString& command, const QString& icon = {}) {
             auto* option = menu->addAction(icon.isEmpty() ? action->icon() : CadCommandIcon(RibbonIconPath(icon)), label);
@@ -1307,7 +1307,9 @@ void EditorWindow::BuildRibbonPages() {
           }
           else if (id == "##GeoCaptureArea") { add("Capture Area", "@captureViewport"); add("Pick Area", "@captureArea"); menu->addSeparator(); add("Remove Captured Areas", "@removeCaptures"); }
           else if (id == "##TsAddData") {
-            add("Breaklines", "@surfaceBreaklines"); add("Contours", "@surfaceContours"); add("Boundary", "@surfaceBoundary"); add("Point Groups", "@surfaceManager");
+            add("Breaklines", "@surfaceBreaklines"); add("Contours", "@surfaceContours"); add("Outer Boundary", "@surfaceBoundary:0");
+            add("Hide Boundary", "@surfaceBoundary:1"); add("Show Boundary", "@surfaceBoundary:2"); add("Clip Boundary", "@surfaceBoundary:3");
+            add("Mask Boundary", "@surfaceBoundary:4"); add("Point Groups", "@surfaceManager");
             add("Point Files", "@surfaceManager");
           } else if (id == "##TsEditSurf") {
             add("Add Point", "@surfaceAddPoint"); add("Delete Point", "@surfaceDeletePoint"); add("Move Point", "@surfaceMovePoint");
@@ -1317,14 +1319,11 @@ void EditorWindow::BuildRibbonPages() {
             add("Zone of Visual Influence", "@surfaceVisibilityZvi");
           } else if (id == "##TsAddLabels") {
             add("Spot Elevation", "@surfaceLabelSpot"); add("Slope", "@surfaceLabelSlope");
-            add("Contour Elevation", "@surfaceLabelContour"); add("Watershed Areas", "@surfaceLabelWatershed");
+            add("Contour Elevation", "@surfaceLabelContour"); add("Contours Along a Line", "@surfaceLabelContourLine"); add("Watershed Areas", "@surfaceLabelWatershed");
           } else if (id == "##TsAddLegend") {
             add("Elevation Ranges", "@surfaceLegendElevation"); add("Slope Ranges", "@surfaceLegendSlope");
             add("Slope Arrows", "@surfaceLegendSlopeArrow"); add("Contour Values", "@surfaceLegendContour");
             add("Watershed Areas", "@surfaceLegendWatershed");
-          } else if (id == "##TsXBreak") {
-            add("List Crossings", "@surfaceCrossingsList");
-            add("Resolve Crossing...", "@surfaceCrossingsResolve");
           } else if (id == "##TsExtract") { add("Contours", "@extractContours"); add("Water Drop Path", "WATERDROP EXTRACT"); add("Water Drop Feature Line", "WATERDROP EXTRACT FL"); add("Catchment", "CATCHMENT EXTRACT"); }
           // The button takes the menu from its default action. Giving it to the button as well drops that action, and the
           // button then opens a menu holding this one: the same name twice, with the choices one level deeper.
@@ -1338,7 +1337,9 @@ void EditorWindow::BuildRibbonPages() {
       // Live selectors are native Qt controls, kept next to their release commands.
       auto combo = [&](const QString& object, const QStringList& values) {
         auto* result = new QComboBox(panel); result->setObjectName(object); result->addItems(values); result->setMinimumWidth(120); result->setMaximumWidth(150); result->setFixedHeight(18);
-        result->setAccessibleName(object.mid(6)); result->setToolTip(object.mid(6));
+        QString label = object.mid(6);  // "PipeSize" reads "Pipe Size" where a folded panel lists it
+        for (qsizetype i = label.size() - 1; i > 0; --i) if (label[i].isUpper()) label.insert(i, QLatin1Char(' '));
+        result->setAccessibleName(label); result->setToolTip(label);
         // A normal drop-down list (scrolls after a few rows) rather than a full-height popup.
         result->setMaxVisibleItems(14);
         result->setStyleSheet(PopupComboStyleSheet());
@@ -2148,7 +2149,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
   else if (command == "@createSurface") m_State.showCreateSurfaceWindow = true;
   else if (command == "@pointGroups") m_State.showPointGroupManagerWindow = true;
   else if (command == "@surfaceProperties" && surface >= 0) { m_State.surfacePropertiesIndex = surface; m_State.showSurfacePropertiesWindow = true; }
-  else if (command == "@volumes") m_State.volumeDashboard.open = true;
+  else if (command == "@volumes") ShowVolumes();
   else if (command == "@connectionModes") m_State.showConnectionModesWindow = true;
   else if (command == "@blockPalettes") m_State.blockAuthoringPaletteOpen = !m_State.blockAuthoringPaletteOpen;
   else if (command == "@createBlock") StartBlockCreateDialog(m_State, m_Log);
@@ -2160,71 +2161,16 @@ void EditorWindow::RunRibbonAction(const QString& id) {
   else if (command == "@captureViewport") StartCaptureMapArea(m_State, false, m_Log);
   else if (command == "@removeCaptures") RemoveCapturedMapAreas(m_State, m_Log);
   else if (command == "@surfaceManager") m_State.showSurfaceManagerWindow = true;
-  else if (command == "@surfaceVisibilityMenu" && surface >= 0) {
-    QMessageBox chooser(QMessageBox::Question, "Surface visibility", "Choose an analysis", QMessageBox::NoButton, this);
-    auto* los = chooser.addButton("Line of Sight", QMessageBox::AcceptRole);
-    auto* zvi = chooser.addButton("Zone of Visual Influence", QMessageBox::AcceptRole);
-    chooser.addButton(QMessageBox::Cancel);
-    chooser.exec();
-    if (chooser.clickedButton() == los) {
-      bool accepted = false;
-      const QString values = QInputDialog::getText(this, "Surface line of sight", "eyeX, eyeY, eye height, targetX, targetY, target height",
-                                                    QLineEdit::Normal, {}, &accepted);
-      if (accepted) Submit(Text(("SURFACEVISIBILITY " + surfaceName + ", LOS, " + values.toStdString()).c_str()));
-    } else if (chooser.clickedButton() == zvi) {
-      bool accepted = false;
-      const QString values = QInputDialog::getText(this, "Zone of visual influence", "observerX, observerY, eye height, target height, radius",
-                                                    QLineEdit::Normal, {}, &accepted);
-      if (accepted) Submit(Text(("SURFACEVISIBILITY " + surfaceName + ", ZVI, " + values.toStdString()).c_str()));
-    }
-  } else if (command == "@surfaceCrossingsMenu" && surface >= 0) {
-    QMessageBox chooser(QMessageBox::Question, "Breakline crossings", "Choose an action", QMessageBox::NoButton, this);
-    auto* list = chooser.addButton("List Crossings", QMessageBox::AcceptRole);
-    auto* resolve = chooser.addButton("Resolve Crossing", QMessageBox::AcceptRole);
-    chooser.addButton(QMessageBox::Cancel);
-    chooser.exec();
-    if (chooser.clickedButton() == list) Submit(Text(("SURFCROSSBL " + surfaceName + ", LIST").c_str()));
-    else if (chooser.clickedButton() == resolve) {
-      bool accepted = false;
-      const QString values = QInputDialog::getText(this, "Resolve breakline crossing",
-          "crossingX, crossingY, HIGHER, LOWER, AVERAGE, TRIM-A, TRIM-B, or elevation",
-          QLineEdit::Normal, {}, &accepted);
-      if (accepted) Submit(Text(("SURFCROSSBL " + surfaceName + ", RESOLVE, " + values.toStdString()).c_str()));
-    }
-  }
-  else if (command == "@surfaceVisibilityLos" && surface >= 0) {
-    bool accepted = false;
-    const QString values = QInputDialog::getText(this, "Surface line of sight", "eyeX, eyeY, eye height, targetX, targetY, target height",
-                                                  QLineEdit::Normal, {}, &accepted);
-    if (accepted) Submit(Text(("SURFACEVISIBILITY " + surfaceName + ", LOS, " + values.toStdString()).c_str()));
-  } else if (command == "@surfaceVisibilityZvi" && surface >= 0) {
-    bool accepted = false;
-    const QString values = QInputDialog::getText(this, "Zone of visual influence", "observerX, observerY, eye height, target height, radius",
-                                                  QLineEdit::Normal, {}, &accepted);
-    if (accepted) Submit(Text(("SURFACEVISIBILITY " + surfaceName + ", ZVI, " + values.toStdString()).c_str()));
-  } else if (command.startsWith("@surfaceLabel") && surface >= 0) {
-    const QString kind = command.mid(QString("@surfaceLabel").size()).toUpper();
-    if (kind == "WATERSHED") Submit(Text(("SURFLABEL " + surfaceName + ", WATERSHED").c_str()));
-    else {
-      const QString prompt = kind == "SPOT" ? "X, Y" : kind == "SLOPE" ? "X1, Y1, X2, Y2" : "contour elevation, X, Y";
-      bool accepted = false;
-      const QString values = QInputDialog::getText(this, "Surface label", prompt, QLineEdit::Normal, {}, &accepted);
-      if (accepted) Submit(Text(("SURFLABEL " + surfaceName + ", " + kind.toStdString() + ", " + values.toStdString()).c_str()));
-    }
-  } else if (command.startsWith("@surfaceLegend") && surface >= 0) {
-    const QString kind = command.mid(QString("@surfaceLegend").size()).toUpper();
-    bool accepted = false;
-    const QString values = QInputDialog::getText(this, "Surface legend", "table insertion X, Y", QLineEdit::Normal, "0, 0", &accepted);
-    if (accepted) Submit(Text(("SURFACELEGEND " + surfaceName + ", " + kind.toStdString() + ", " + values.toStdString()).c_str()));
-  } else if (command == "@surfaceCrossingsList" && surface >= 0) {
-    Submit(Text(("SURFCROSSBL " + surfaceName + ", LIST").c_str()));
-  } else if (command == "@surfaceCrossingsResolve" && surface >= 0) {
-    bool accepted = false;
-    const QString values = QInputDialog::getText(this, "Resolve breakline crossing",
-        "crossingX, crossingY, HIGHER, LOWER, AVERAGE, TRIM-A, TRIM-B, or elevation",
-        QLineEdit::Normal, {}, &accepted);
-    if (accepted) Submit(Text(("SURFCROSSBL " + surfaceName + ", RESOLVE, " + values.toStdString()).c_str()));
-  }
+  // These ask for their points in the drawing, so each starts clear of any command still running.
+  else if (command == "@surfaceVisibilityLos" && surface >= 0) Submit(Text(("SURFACEVISIBILITY " + surfaceName + ", LOS").c_str()));
+  else if (command == "@surfaceVisibilityZvi" && surface >= 0) Submit(Text(("SURFACEVISIBILITY " + surfaceName + ", ZVI").c_str()));
+  else if (command == "@surfaceLabelContourLine" && surface >= 0) Submit(Text(("SURFLABEL " + surfaceName + ", CONTOUR, GUIDE").c_str()));
+  else if (command.startsWith("@surfaceLabel") && surface >= 0)
+    Submit(Text(("SURFLABEL " + surfaceName + ", ").c_str()) + command.mid(QString("@surfaceLabel").size()).toUpper());
+  else if (command.startsWith("@surfaceLegend") && surface >= 0)
+    Submit(Text(("SURFACELEGEND " + surfaceName + ", ").c_str()) + command.mid(QString("@surfaceLegend").size()).toUpper());
+  else if (command == "@surfaceCrossings" && surface >= 0) ShowSurfaceCrossings(surface);
+  else if (command == "@surfaceDrapeLines" && surface >= 0) StartDrapePickCommand(m_State, surfaceName, m_Log);
   else if ((command == "@surfaceLodLow" || command == "@surfaceLodHigh") && surface >= 0) {
     const bool reduced = command == "@surfaceLodLow";
     SetSurfaceDisplayLod(m_State, static_cast<size_t>(surface), reduced);
@@ -2234,7 +2180,8 @@ void EditorWindow::RunRibbonAction(const QString& id) {
   }
   else if (command == "@surfaceBreaklines" && surface >= 0) StartDesignateBreaklineCommand(m_State, surfaceName, m_Log);
   else if (command == "@surfaceContours" && surface >= 0) StartDesignateContourCommand(m_State, surfaceName, m_Log);
-  else if (command == "@surfaceBoundary" && surface >= 0) StartDesignateBoundaryCommand(m_State, surfaceName, CadBoundaryKind::Outer, m_Log);
+  else if (command.startsWith("@surfaceBoundary:") && surface >= 0)
+    StartDesignateBoundaryCommand(m_State, surfaceName, static_cast<CadBoundaryKind>(command.section(':', 1).toInt()), m_Log);
   else if (command == "@surfaceAddPoint" && surface >= 0) StartSurfAddPointCommand(m_State, surfaceName, m_Log);
   else if (command == "@surfaceDeletePoint" && surface >= 0) StartSurfDelPointCommand(m_State, surfaceName, m_Log);
   else if (command == "@surfaceMovePoint" && surface >= 0) StartSurfMovePointCommand(m_State, surfaceName, m_Log);

@@ -983,6 +983,11 @@ struct AppCommandState {
     case Kind::MoveTinPoint:       return "SURFACEMOVEPOINT";
     case Kind::DelTinLine:         return "SURFDELLINE";
     case Kind::QuickProfile:       return "QUICKPROFILE";
+    case Kind::SurfaceLabelPick:      return "SURFLABEL";
+    case Kind::SurfaceLegendPick:     return "SURFACELEGEND";
+    case Kind::SurfaceVisibilityPick: return "SURFACEVISIBILITY";
+    case Kind::VolumeTablePick:       return "VOLTABLE";
+    case Kind::DrapePick:             return "DRAPE";
     case Kind::DesignateBreakline: return "DESIGNATEBREAKLINE";
     case Kind::DesignateBoundary:  return "DESIGNATEBOUNDARY";
     case Kind::InsertBlock:        return "INSERT";

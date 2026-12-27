@@ -162,7 +162,7 @@ bool CadPipePaletteArmPart(AppCommandState& st, const CadBlockLibraryEntry& entr
 
 bool CadPipeCatalogFind(AppCommandState& st, CadPipePartType partType, const std::string& nominalSize,
                         CadPipePressureClass pressureClass, std::string* outBlockName,
-                        std::vector<std::string>& log) {
+                        std::vector<std::string>& log, bool reportMissing) {
   if (!outBlockName)
     return false;
   outBlockName->clear();
@@ -189,8 +189,9 @@ bool CadPipeCatalogFind(AppCommandState& st, CadPipePartType partType, const std
                                     ? std::string()
                                     : (" " + std::string(CadPipePressureClassTag(pressureClass)));
   const auto refuseNoMatch = [&]() {
-    log.push_back("PIPECATALOG - no " + partTag + " found for " + nominalSize + classDesc +
-                  ". Import or LIBEXPORT a matching fitting first, or PIPECATALOG with a different size/class.");
+    if (reportMissing)
+      log.push_back("PIPECATALOG - no " + partTag + " found for " + nominalSize + classDesc +
+                    ". Import or LIBEXPORT a matching fitting first, or PIPECATALOG with a different size/class.");
     return false;
   };
   if (sizeTypeMatches.empty())

@@ -676,6 +676,7 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
       table.cells = std::move(cells);
       table.cols = 3;
       if (table.cells.size() > 3) CadTableFitToContent(&table, st.drawing.modelUnitsPerPlottedInch);
+      table.cellAlignments.assign(table.cells.size(), kCadTableMiddleCenter);
       changed = true;
     }
   }

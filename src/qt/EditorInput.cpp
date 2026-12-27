@@ -103,7 +103,7 @@ DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackC
   return view;
 }
 
-/// The strip at the cursor: faint and mostly see-through, so it never competes with the drawing under it. It lies on
+/// The strip at the cursor: quiet, but solid enough to read over linework. It lies on
 /// the drawing, not on the window, so it is dark over a dark drawing in either theme.
 QString DynamicInputStyle(bool dark) {
   return QtApplyTheme(QString::fromLatin1(R"(
@@ -121,7 +121,7 @@ QString DynamicInputStyle(bool dark) {
     #dynamicInput QLineEdit:focus { border-bottom-color:@strong@; }
     #dynamicInput[readoutOnly="true"] { background:@n19/2@; border:1px solid @n15/6@; border-radius:4px; }
     #dynamicInput[readoutOnly="true"] #dynamicAlignmentReadout { color:@n1/19@; border:none; padding:1px 4px; }
-)").arg(dark ? "rgba(24,27,32,190)" : "rgba(246,248,251,205)", QtAxisInk('X', dark), QtAxisInk('Y', dark), QtAxisInk('Z', dark)), dark);
+)").arg(dark ? "rgba(24,27,32,235)" : "rgba(246,248,251,240)", QtAxisInk('X', dark), QtAxisInk('Y', dark), QtAxisInk('Z', dark)), dark);
 }
 
 /// True for a default short enough to name in the input's placeholder (`5.000`, `World`), not a

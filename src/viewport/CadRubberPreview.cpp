@@ -417,6 +417,18 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       dists && dists->phase == stepengine::DistPhase::WaitTo)
     PushRubberSegViewRel(rubberLines, dists->fromX, dists->fromY, curXf, curYf, 0., 0., dists->fromZ, zc);
 
+  if (const auto* qp = cmd.sessionAs<stepengine::QuickProfileSession>();
+      qp && qp->phase == stepengine::QuickProfilePhase::WaitSecond)
+    PushRubberSegViewRel(rubberLines, qp->fromX, qp->fromY, curXf, curYf, 0., 0., zc, zc);
+
+  if (const auto* sp = cmd.sessionAs<stepengine::SurfacePickSession>(); sp && sp->dragFrom()) {
+    const auto [fromX, fromY] = *sp->dragFrom();
+    PushRubberSegViewRel(rubberLines, fromX, fromY, curXf, curYf, 0., 0., zc, zc);
+    if (sp->asksRadius())
+      AppendCircleSolutionRubber(rubberLines, CadSolveCircleFromRimPick(cmd, fromX, fromY, zc, curXf, curYf, zc),
+                                 orthoHalfH, fbHeightPx, cmd.displayArcCircleSmoothness);
+  }
+
   if (const auto* das = cmd.sessionAs<stepengine::DimAngularSession>()) {
     using DAP = stepengine::DimAngularPhase;
     if (das->phase == DAP::WaitRay1)
