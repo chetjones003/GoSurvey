@@ -13,6 +13,9 @@ comes first; a **Should** rule is kept when it can be without breaking a Must ru
 | `GRADINGRULE <group>, Must, <n>` / `Should, <n>` | Change a rule's strength |
 | `GRADINGRULE <group>, Remove, <n>` | Remove a rule |
 
+**Add rule** on the **Rules** tab of the Grading Optimization window does the same without typing. A rule about a
+place asks you to click it after **Add**.
+
 ## Rules
 
 A member is named by its feature line: a grading's daylight line, an infill's boundary, or a

@@ -13,7 +13,7 @@ Use the **`ALG | RPN`** segmented toggle at the top-left of the display:
 
 - **ALG (Standard Scientific Calculator)**
   - Clean 2-line display: previous expression on top, editable entry/result below, and a **`=`** key.
-  - Type full expressions such as `sin(45)*120`, `(12'-7 1/2") + 4.25`, or `(cen + cen + cen)/3` and press `Enter` or `=`.
+  - Type full expressions such as `sin(45)*120`, `100*sin(45d30'30")`, `(12'-7 1/2") + 4.25`, or `(cen + cen + cen)/3` and press `Enter` or `=`.
   - After evaluating: typing a new digit or function starts a fresh entry automatically; typing `+`, `-`, `*`, `/`, or `^` chains directly onto the displayed result.
 - **RPN (Reverse Polish Notation Stack)**
   - Expands the display to show the traditional **`LASTx`**, **`T`**, **`Z`**, **`Y`**, and **`X`** registers above the entry line, and switches the action key to **`ENTER`**.

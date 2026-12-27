@@ -7,6 +7,10 @@
 
 Volume Dashboard: live cut/fill/net panel between two surfaces (REQ-073)
 
+**Ribbon:** select a surface, then **Volumes**. Pick the ground before the work and the ground after it. The window
+shows cut, fill and net, and can limit them to a closed line, keep results to compare, make a depth surface,
+place a table and export a CSV.
+
 See [[Point Groups and Surfaces]] for related tools and workflows.
 
 ---
