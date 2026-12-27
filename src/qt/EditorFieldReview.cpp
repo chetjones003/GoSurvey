@@ -528,12 +528,17 @@ void EditorWindow::ShowFieldReviewDock() {
   auto* applyFixBtn = new QPushButton("Apply Fix", fixCard);
   applyFixBtn->setObjectName("fieldReviewApplyFix");
   applyFixBtn->setProperty("primaryAction", true);
+  auto* rawDataBtn = new QPushButton("Raw Data\u2026", fixCard);
+  rawDataBtn->setObjectName("fieldReviewRawData");
+  rawDataBtn->setToolTip("Open the Raw Observations Editor focused on this shot to fix HI or rod height at the source");
+  rawDataBtn->setVisible(false);
   auto* zoomBtn = new QPushButton("Zoom Issue", fixCard);
   zoomBtn->setObjectName("fieldReviewZoom");
   zoomBtn->setToolTip("Frame the issue location in the viewport");
   auto* dismissBtn = new QPushButton("Dismiss", fixCard);
   dismissBtn->setObjectName("fieldReviewDismiss");
   actionRow->addWidget(applyFixBtn, 1);
+  actionRow->addWidget(rawDataBtn);
   actionRow->addWidget(zoomBtn);
   actionRow->addWidget(dismissBtn);
   cardLay->addLayout(actionRow);
@@ -755,6 +760,7 @@ void EditorWindow::ShowFieldReviewDock() {
       zoomPtBtn->setEnabled(false);
       zoomBtn->setEnabled(false);
       dismissBtn->setEnabled(false);
+      rawDataBtn->setVisible(false);
       candidatesBox->setVisible(false);
       resBox->setVisible(false);
       resolutionsPtr->clear();
@@ -768,6 +774,7 @@ void EditorWindow::ShowFieldReviewDock() {
     detailReason->setText(Utf8(it->reason));
     zoomBtn->setEnabled(true);
     dismissBtn->setEnabled(writable);
+    rawDataBtn->setVisible(!m_State.drawing.fieldToFinish.rawObservations.shots.empty());
 
     // Populate target shot combo with primary point first, then any related points.
     {
@@ -1010,6 +1017,11 @@ void EditorWindow::ShowFieldReviewDock() {
       focusItem(*it, 0);
       if (m_Viewport) m_Viewport->setFocus();
     }
+  });
+  connect(rawDataBtn, &QPushButton::clicked, content, [=] {
+    const int pid = targetPtCombo->currentData().toInt();
+    ShowRawObservationsWindow(pid);
+    populate();
   });
   connect(prevBtn, &QPushButton::clicked, content, [=] { stepSelection(-1); });
   connect(nextBtn, &QPushButton::clicked, content, [=] { stepSelection(+1); });

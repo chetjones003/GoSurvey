@@ -40,6 +40,7 @@ if(GOSURVEY_BUILD_APP)
   target_sources(GoSurveyFastTests PRIVATE
     tests/CoordinatePrecisionTests.cpp
     tests/FieldToFinishWorkflowTests.cpp
+    tests/Survey/RawObservationsTests.cpp
     tests/DraftingPrecisionTests.cpp
     tests/SnapKindTests.cpp
     tests/TestSoundGuard.cpp

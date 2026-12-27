@@ -101,6 +101,10 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       const auto it = o.find(k);
       return (it != o.end() && it->is_number()) ? it->get<double>() : def;
     };
+    auto intOr = [](const nlohmann::json& o, const char* k, int def) -> int {
+      const auto it = o.find(k);
+      return (it != o.end() && it->is_number_integer()) ? it->get<int>() : def;
+    };
     st.drawing.fieldToFinish.autoRebuild = boolOr(f2fObj, "autoRebuild", true);
     if (f2fObj.contains("library") && f2fObj["library"].is_object()) {
       const auto& libObj = f2fObj["library"];
@@ -195,6 +199,122 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         if (v.is_string() && !v.get<std::string>().empty())
           st.drawing.fieldToFinish.dismissedReviewKeys.push_back(v.get<std::string>());
       }
+    }
+    if (f2fObj.contains("rawObservations") && f2fObj["rawObservations"].is_object()) {
+      const auto& rawObj = f2fObj["rawObservations"];
+      auto& raw = st.drawing.fieldToFinish.rawObservations;
+      raw = GoSurvey::Survey::rawobs::RawObservationBook{};
+      raw.sourceFileName = strOr(rawObj, "sourceFileName", "");
+      raw.metersPerUnit = numOr(rawObj, "metersPerUnit", 0.3048);
+      raw.scaleFactor = numOr(rawObj, "scaleFactor", 1.0);
+      raw.refractionCoeff = numOr(rawObj, "refractionCoeff", 0.14);
+      if (rawObj.contains("knownPoints") && rawObj["knownPoints"].is_array()) {
+        for (const auto& o : rawObj["knownPoints"]) {
+          if (!o.is_object()) continue;
+          GoSurvey::Survey::rawobs::RawKnownPoint kp;
+          kp.name = strOr(o, "name", "");
+          kp.pointId = intOr(o, "pointId", 0);
+          kp.easting = numOr(o, "e", 0.0);
+          kp.northing = numOr(o, "n", 0.0);
+          kp.elevation = numOr(o, "z", 0.0);
+          kp.hasElevation = boolOr(o, "hasZ", false);
+          kp.rawCode = strOr(o, "rawCode", "");
+          kp.sourceLine = intOr(o, "line", 0);
+          raw.knownPoints.push_back(std::move(kp));
+        }
+      }
+      if (rawObj.contains("setups") && rawObj["setups"].is_array()) {
+        for (const auto& o : rawObj["setups"]) {
+          if (!o.is_object()) continue;
+          GoSurvey::Survey::rawobs::RawSetup s;
+          s.setupNumber = intOr(o, "setupNumber", 1);
+          s.occupiedName = strOr(o, "occupiedName", "");
+          s.occupiedPointId = intOr(o, "occupiedPointId", 0);
+          s.hasExplicitCoords = boolOr(o, "hasExplicitCoords", false);
+          s.explicitEasting = numOr(o, "e", 0.0);
+          s.explicitNorthing = numOr(o, "n", 0.0);
+          s.explicitElevation = numOr(o, "z", 0.0);
+          s.hasExplicitElevation = boolOr(o, "hasZ", false);
+          s.backsightName = strOr(o, "backsightName", "");
+          s.hasBacksightAzimuth = boolOr(o, "hasBsAz", false);
+          s.backsightAzimuthDeg = numOr(o, "bsAz", 0.0);
+          s.backsightCircleDeg = numOr(o, "bsCircle", 0.0);
+          s.origInstrumentHeight = numOr(o, "origHi", 0.0);
+          s.instrumentHeight = numOr(o, "hi", 0.0);
+          s.hasInstrumentHeight = boolOr(o, "hasHi", false);
+          s.sourceLine = intOr(o, "line", 0);
+          raw.setups.push_back(std::move(s));
+        }
+      }
+      if (rawObj.contains("shots") && rawObj["shots"].is_array()) {
+        for (const auto& o : rawObj["shots"]) {
+          if (!o.is_object()) continue;
+          GoSurvey::Survey::rawobs::RawShot sh;
+          sh.pointId = intOr(o, "pointId", 0);
+          sh.pointName = strOr(o, "pointName", "");
+          sh.rawCode = strOr(o, "rawCode", "");
+          const int k = intOr(o, "kind", 0);
+          sh.kind = (k >= 0 && k <= 3) ? static_cast<GoSurvey::Survey::rawobs::RawRecordKind>(k)
+                                       : GoSurvey::Survey::rawobs::RawRecordKind::SideShot;
+          sh.setupIndex = intOr(o, "setupIndex", -1);
+          sh.sourceLine = intOr(o, "line", 0);
+          sh.horizAngleDeg = numOr(o, "hz", 0.0);
+          sh.hasHorizAngle = boolOr(o, "hasHz", false);
+          sh.vertAngleDeg = numOr(o, "va", 90.0);
+          sh.isZenithAngle = boolOr(o, "isZenith", true);
+          sh.hasVertAngle = boolOr(o, "hasVa", false);
+          sh.slopeDist = numOr(o, "sd", 0.0);
+          sh.hasSlopeDist = boolOr(o, "hasSd", false);
+          sh.horizDist = numOr(o, "hd", 0.0);
+          sh.hasHorizDist = boolOr(o, "hasHd", false);
+          sh.prismConstant = numOr(o, "pc", 0.0);
+          sh.hasPrismConstant = boolOr(o, "hasPc", false);
+          sh.curvRefEnabled = boolOr(o, "curvRef", false);
+          sh.baseEasting = numOr(o, "baseE", 0.0);
+          sh.baseNorthing = numOr(o, "baseN", 0.0);
+          sh.baseElevation = numOr(o, "baseZ", 0.0);
+          sh.usesSetupInstrumentHeight = boolOr(o, "usesSetupHi", true);
+          sh.origInstrumentHeight = numOr(o, "origHi", 0.0);
+          sh.instrumentHeight = numOr(o, "hi", 0.0);
+          sh.hasInstrumentHeight = boolOr(o, "hasHi", false);
+          sh.origRodHeight = numOr(o, "origHr", 0.0);
+          sh.rodHeight = numOr(o, "hr", 0.0);
+          sh.hasRodHeight = boolOr(o, "hasHr", false);
+          sh.lastAppliedEasting = numOr(o, "lastE", 0.0);
+          sh.lastAppliedNorthing = numOr(o, "lastN", 0.0);
+          sh.lastAppliedElevation = numOr(o, "lastZ", 0.0);
+          sh.hasLastApplied = boolOr(o, "hasLast", false);
+          raw.shots.push_back(std::move(sh));
+        }
+      }
+      if (rawObj.contains("auditTrail") && rawObj["auditTrail"].is_array()) {
+        for (const auto& o : rawObj["auditTrail"]) {
+          if (!o.is_object()) continue;
+          GoSurvey::Survey::rawobs::RawObsAuditEntry ae;
+          ae.timestampIso = strOr(o, "timestampIso", "");
+          ae.userName = strOr(o, "userName", "");
+          ae.field = strOr(o, "field", "");
+          ae.scopeLabel = strOr(o, "scopeLabel", "");
+          ae.originalValue = numOr(o, "originalValue", 0.0);
+          ae.newValue = numOr(o, "newValue", 0.0);
+          if (o.contains("affectedPoints") && o["affectedPoints"].is_array()) {
+            for (const auto& dObj : o["affectedPoints"]) {
+              if (!dObj.is_object()) continue;
+              GoSurvey::Survey::rawobs::RawObsPointDelta d;
+              d.pointId = intOr(dObj, "pointId", 0);
+              d.pointName = strOr(dObj, "pointName", "");
+              d.dE = numOr(dObj, "dE", 0.0);
+              d.dN = numOr(dObj, "dN", 0.0);
+              d.dZ = numOr(dObj, "dZ", 0.0);
+              d.dist3d = numOr(dObj, "dist3d", 0.0);
+              d.skippedHandEdited = boolOr(dObj, "skippedHandEdited", false);
+              ae.affectedPoints.push_back(std::move(d));
+            }
+          }
+          raw.auditTrail.push_back(std::move(ae));
+        }
+      }
+      GoSurvey::Survey::rawobs::ReduceRawObservations(raw);
     }
   }
   st.drawing.modelUnitsPerPlottedInch = doc.value("modelUnitsPerPlottedInch", 50.f);

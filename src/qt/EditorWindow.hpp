@@ -282,6 +282,8 @@ private:
   void ShowFieldToFinishLibrary();
   void ShowFieldToFinishTemplateCreator();
   void ShowFieldReviewDock();
+  void ShowRawObservationsWindow(int focusPointId = 0);
+  void PromptImportRw5RawObservations();
   QString BundledFieldCodeTemplatesDir() const;
   void SeedFieldToFinishLibraryForActiveDrawing(std::uint32_t projectUid);
   bool SaveFieldToFinishLibraryToUserDefault(const GoSurvey::Survey::f2f::FieldCodeLibrary& lib, std::string* err);

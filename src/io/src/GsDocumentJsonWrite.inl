@@ -146,6 +146,69 @@ json BuildRoot(const AppCommandState& st) {
     if (!f2fState.dismissedReviewKeys.empty()) {
       f2fObj["dismissedReviewKeys"] = f2fState.dismissedReviewKeys;
     }
+    if (!f2fState.rawObservations.empty() || !f2fState.rawObservations.auditTrail.empty()) {
+      const auto& raw = f2fState.rawObservations;
+      json rawObj = json::object();
+      rawObj["sourceFileName"] = raw.sourceFileName;
+      rawObj["metersPerUnit"] = raw.metersPerUnit;
+      rawObj["scaleFactor"] = raw.scaleFactor;
+      rawObj["refractionCoeff"] = raw.refractionCoeff;
+      if (!raw.knownPoints.empty()) {
+        json arr = json::array();
+        for (const auto& kp : raw.knownPoints) {
+          arr.push_back({{"name", kp.name}, {"pointId", kp.pointId}, {"e", kp.easting}, {"n", kp.northing},
+                         {"z", kp.elevation}, {"hasZ", kp.hasElevation}, {"rawCode", kp.rawCode},
+                         {"line", kp.sourceLine}});
+        }
+        rawObj["knownPoints"] = std::move(arr);
+      }
+      if (!raw.setups.empty()) {
+        json arr = json::array();
+        for (const auto& s : raw.setups) {
+          arr.push_back({{"setupNumber", s.setupNumber}, {"occupiedName", s.occupiedName},
+                         {"occupiedPointId", s.occupiedPointId}, {"hasExplicitCoords", s.hasExplicitCoords},
+                         {"e", s.explicitEasting}, {"n", s.explicitNorthing}, {"z", s.explicitElevation},
+                         {"hasZ", s.hasExplicitElevation}, {"backsightName", s.backsightName},
+                         {"hasBsAz", s.hasBacksightAzimuth}, {"bsAz", s.backsightAzimuthDeg},
+                         {"bsCircle", s.backsightCircleDeg}, {"origHi", s.origInstrumentHeight},
+                         {"hi", s.instrumentHeight}, {"hasHi", s.hasInstrumentHeight}, {"line", s.sourceLine}});
+        }
+        rawObj["setups"] = std::move(arr);
+      }
+      if (!raw.shots.empty()) {
+        json arr = json::array();
+        for (const auto& sh : raw.shots) {
+          arr.push_back({{"pointId", sh.pointId}, {"pointName", sh.pointName}, {"rawCode", sh.rawCode},
+                         {"kind", static_cast<int>(sh.kind)}, {"setupIndex", sh.setupIndex}, {"line", sh.sourceLine},
+                         {"hz", sh.horizAngleDeg}, {"hasHz", sh.hasHorizAngle}, {"va", sh.vertAngleDeg},
+                         {"isZenith", sh.isZenithAngle}, {"hasVa", sh.hasVertAngle}, {"sd", sh.slopeDist},
+                         {"hasSd", sh.hasSlopeDist}, {"hd", sh.horizDist}, {"hasHd", sh.hasHorizDist},
+                         {"pc", sh.prismConstant}, {"hasPc", sh.hasPrismConstant}, {"curvRef", sh.curvRefEnabled},
+                         {"baseE", sh.baseEasting}, {"baseN", sh.baseNorthing}, {"baseZ", sh.baseElevation},
+                         {"usesSetupHi", sh.usesSetupInstrumentHeight}, {"origHi", sh.origInstrumentHeight},
+                         {"hi", sh.instrumentHeight}, {"hasHi", sh.hasInstrumentHeight},
+                         {"origHr", sh.origRodHeight}, {"hr", sh.rodHeight}, {"hasHr", sh.hasRodHeight},
+                         {"lastE", sh.lastAppliedEasting}, {"lastN", sh.lastAppliedNorthing},
+                         {"lastZ", sh.lastAppliedElevation}, {"hasLast", sh.hasLastApplied}});
+        }
+        rawObj["shots"] = std::move(arr);
+      }
+      if (!raw.auditTrail.empty()) {
+        json arr = json::array();
+        for (const auto& ae : raw.auditTrail) {
+          json pts = json::array();
+          for (const auto& d : ae.affectedPoints) {
+            pts.push_back({{"pointId", d.pointId}, {"pointName", d.pointName}, {"dE", d.dE}, {"dN", d.dN},
+                           {"dZ", d.dZ}, {"dist3d", d.dist3d}, {"skippedHandEdited", d.skippedHandEdited}});
+          }
+          arr.push_back({{"timestampIso", ae.timestampIso}, {"userName", ae.userName}, {"field", ae.field},
+                         {"scopeLabel", ae.scopeLabel}, {"originalValue", ae.originalValue},
+                         {"newValue", ae.newValue}, {"affectedPoints", std::move(pts)}});
+        }
+        rawObj["auditTrail"] = std::move(arr);
+      }
+      f2fObj["rawObservations"] = std::move(rawObj);
+    }
     doc["fieldToFinish"] = std::move(f2fObj);
   }
   doc["modelUnitsPerPlottedInch"] = st.drawing.modelUnitsPerPlottedInch;

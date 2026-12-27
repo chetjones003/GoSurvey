@@ -1727,6 +1727,38 @@ std::size_t FixAllTypoCodeOccurrences(AppCommandState& st, const std::string& fr
 bool RemoveRememberedTypoAlias(AppCommandState& st, const std::string& fromBaseCode,
                                std::vector<std::string>* log = nullptr);
 
+/// Summary returned after re-reducing raw observations and syncing survey points (issue #1861).
+struct RawObsRecomputeSummary {
+  std::size_t shotsUpdated = 0;
+  std::size_t pointsMoved = 0;
+  std::size_t skippedHandEdited = 0;
+  double maxDeltaZ = 0.0;
+  double maxDist3d = 0.0;
+};
+/// Current OS username for raw-observation audit entries (issue #1861).
+[[nodiscard]] std::string CurrentRawObsUserName();
+/// Imports a Carlson/TDS RW5 raw observation file into the drawing, reduces shots, creates/updates
+/// SurveyPoints in one undo step, preserves raw observations, and rebuilds Field-to-Finish (#1861).
+bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool runAutoF2f = true,
+                              std::vector<std::string>* log = nullptr, std::string* err = nullptr);
+/// Changes the rod height (HR) for the selected shot indices in one undo step, recomputes affected
+/// points/linework/surfaces, and appends an audit trail entry (#1861).
+bool EditRawShotRodHeightByIndices(AppCommandState& st, const std::vector<std::size_t>& shotIndices,
+                                   double newRodHeight, bool overwriteHandEdited = false,
+                                   const std::string& userName = {}, std::vector<std::string>* log = nullptr,
+                                   RawObsRecomputeSummary* outSummary = nullptr);
+/// Changes the rod height (HR) for every raw shot with pointId in [fromPointId, toPointId] in one undo step (#1861).
+bool EditRawShotRodHeightRange(AppCommandState& st, int fromPointId, int toPointId, double newRodHeight,
+                               bool overwriteHandEdited = false, const std::string& userName = {},
+                               std::vector<std::string>* log = nullptr,
+                               RawObsRecomputeSummary* outSummary = nullptr);
+/// Changes the instrument height (HI) for a setup in one undo step, recomputes all affected shots
+/// (including downstream traverse setups), and appends an audit trail entry (#1861).
+bool EditRawSetupInstrumentHeight(AppCommandState& st, int setupIndex, double newHi,
+                                  bool overwriteHandEdited = false, const std::string& userName = {},
+                                  std::vector<std::string>* log = nullptr,
+                                  RawObsRecomputeSummary* outSummary = nullptr);
+
 /// Capture / restore the whole model-geometry set as a value (same fields the undo stack uses).
 /// Public so the block editor (ADR-043) can stash the drawing while a definition is edited in place.
 [[nodiscard]] DrawingGeometrySnapshot CadCaptureGeometrySnapshot(const AppCommandState& st,

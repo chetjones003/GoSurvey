@@ -1648,6 +1648,8 @@ void EditorWindow::ServiceUiRequests() {
   } else if (m_State.showFieldToFinishLibraryWindow) { m_State.showFieldToFinishLibraryWindow = false; ShowFieldToFinishLibrary();
   } else if (m_State.showFieldToFinishTemplateWindow) { m_State.showFieldToFinishTemplateWindow = false; ShowFieldToFinishTemplateCreator();
   } else if (m_State.showFieldReviewDock) { m_State.showFieldReviewDock = false; ShowFieldReviewDock();
+  } else if (m_State.importRw5DialogRequested) { m_State.importRw5DialogRequested = false; PromptImportRw5RawObservations();
+  } else if (m_State.showRawObservationsWindow) { const int fp = m_State.rawObservationsFocusPointId; m_State.showRawObservationsWindow = false; m_State.rawObservationsFocusPointId = 0; ShowRawObservationsWindow(fp);
   } else if (m_State.showUnitsWindow || m_State.showDrawingSettingsWindow) {
     m_State.showUnitsWindow = false;
     m_State.showDrawingSettingsWindow = false;
