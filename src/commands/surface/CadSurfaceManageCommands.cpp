@@ -1128,7 +1128,8 @@ void ExecuteVolDashCommand(AppCommandState& st, const std::string& args, std::ve
 
   const auto usage = [&]() {
     log.push_back("VOLDASH — usage: VOLDASH (opens the panel) | CLOSE | "
-                  "PICK <base surface>, <comparison surface> | CLIP <entity id>|none | MAP on|off | RECOMPUTE");
+                  "PICK <base surface>, <comparison surface> | CLIP <entity id>|none | MAP on|off | RECOMPUTE | "
+                  "ADD [<name>] | REMOVE <row>");
   };
 
   if (verb == "close") {
@@ -1189,6 +1190,19 @@ void ExecuteVolDashCommand(AppCommandState& st, const std::string& args, std::ve
     dash.rows.push_back(std::move(row));
     log.push_back("VOLDASH ADD — row \"" + dash.rows.back().label + "\" (" +
                   std::to_string(dash.rows.size()) + " total).");
+    return;
+  }
+
+  if (verb == "remove") {
+    char* end = nullptr;
+    const unsigned long row = std::strtoul(rest.c_str(), &end, 10);
+    if (end == rest.c_str() || *end != '\0' || row < 1 || row > dash.rows.size()) {
+      log.push_back("VOLDASH REMOVE — give a row, 1 to " + std::to_string(dash.rows.size()) + ".");
+      return;
+    }
+    const std::string label = dash.rows[row - 1].label;
+    dash.rows.erase(dash.rows.begin() + static_cast<std::ptrdiff_t>(row - 1));
+    log.push_back("VOLDASH REMOVE — row \"" + label + "\" removed.");
     return;
   }
 
@@ -1828,6 +1842,7 @@ void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<s
   if (si < 0) { log.push_back("SURFLABEL — no surface named \"" + f[0] + "\"."); return; }
   CadSurface& surface = st.drawing.cadSurfaces[static_cast<size_t>(si)];
   if (!surface.tin || surface.tin->indices.empty()) { log.push_back("SURFLABEL — surface \"" + surface.name + "\" has no built TIN."); return; }
+  if (RefuseReadOnlyProject(st, "SURFLABEL", log)) return;
   const std::string kind = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(f[1]));
   const bool guideWord = f.size() == 3 && StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(f[2])) == "guide";
   if ((f.size() == 2 && (kind == "spot" || kind == "slope" || kind == "contour")) || (kind == "contour" && guideWord)) {
@@ -1886,27 +1901,10 @@ void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<s
       }
       guide.push_back(local(wx, wy));
     }
-    const auto& verts = surface.tin->vertsXyz;
-    const auto& indices = surface.tin->indices;
-    auto addUnique = [](std::vector<std::pair<double,double>>& points, double x, double y) {
-      if (std::none_of(points.begin(), points.end(), [&](const auto& p) { return std::hypot(p.first-x,p.second-y) < 1.e-8; }))
-        points.emplace_back(x, y);
-    };
     for (const double level : levels) {
-      std::vector<std::pair<std::pair<double,double>,std::pair<double,double>>> contourLines;
-      for (size_t ti = 0; ti + 2 < indices.size(); ti += 3) {
-        std::vector<std::pair<double,double>> points;
-        for (int e = 0; e < 3; ++e) {
-          const size_t ia = static_cast<size_t>(indices[ti + static_cast<size_t>(e)]) * 3;
-          const size_t ib = static_cast<size_t>(indices[ti + static_cast<size_t>((e + 1) % 3)]) * 3;
-          if (ia + 2 >= verts.size() || ib + 2 >= verts.size()) continue;
-          const double za = verts[ia + 2], zb = verts[ib + 2];
-          if (level < std::min(za,zb) || level > std::max(za,zb) || za == zb) continue;
-          const double t = (level - za) / (zb - za);
-          addUnique(points, verts[ia] + (verts[ib] - verts[ia]) * t, verts[ia + 1] + (verts[ib + 1] - verts[ia + 1]) * t);
-        }
-        if (points.size() == 2) contourLines.emplace_back(points[0], points[1]);
-      }
+      std::vector<ContourPiece> contourLines;
+      for (size_t ti = 0; ti + 2 < surface.tin->indices.size(); ti += 3)
+        if (const auto piece = ContourPieceInTriangle(*surface.tin, ti, level)) contourLines.push_back(*piece);
       for (size_t gi = 1; gi < guide.size(); ++gi) {
         const double px = guide[gi-1].first, py = guide[gi-1].second;
         const double rx = guide[gi].first-px, ry = guide[gi].second-py;
@@ -1993,6 +1991,7 @@ void RunSurfaceLegend(AppCommandState& st, const std::string& args, std::vector<
   if (si < 0) { log.push_back("SURFACELEGEND — no surface named \"" + f[0] + "\"."); return; }
   CadSurface& surface = st.drawing.cadSurfaces[static_cast<size_t>(si)];
   if (!surface.tin || surface.tin->indices.empty()) { log.push_back("SURFACELEGEND — surface \"" + surface.name + "\" has no built TIN."); return; }
+  if (RefuseReadOnlyProject(st, "SURFACELEGEND", log)) return;
   const std::string kind = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(f[1]));
   if (f.size() == 2) {
     std::vector<std::string> rows;
@@ -2053,15 +2052,17 @@ void RunSurfaceCrossings(AppCommandState& st, const std::string& args, std::vect
     log.push_back("SURFCROSSBL — surface reference \"" + surface.name + "\" is read-only.");
     return;
   }
-  if (surface.kind != SurfaceKind::Tin || surface.breaklines.size() < 2) {
-    log.push_back("SURFCROSSBL — the selected surface has fewer than two breaklines to compare.");
-    return;
-  }
+  if (f.size() > 1 && StringUtil::toLowerAsciiCopy(f[1]) != "list" && RefuseReadOnlyProject(st, "SURFCROSSBL", log)) return;
   CadSurface candidate = surface;
   std::vector<std::string> ignored;
   SurfaceBuildInputs inputs = ResolveSurfaceInputs(st, candidate, ignored);
   if (inputs.inputsIncomplete) {
     log.push_back("SURFCROSSBL — cannot resolve crossings because the surface definition is incomplete.");
+    return;
+  }
+  // Counts the lines Field to Finish feeds in as well as the ones designated here.
+  if (surface.kind != SurfaceKind::Tin || inputs.constraints.size() < 2) {
+    log.push_back("SURFCROSSBL — the selected surface has fewer than two breaklines to compare.");
     return;
   }
   const auto issues = TinFindCrossingConflicts(inputs.constraints);
@@ -2351,6 +2352,7 @@ void StartDesignateBreaklineCommand(AppCommandState& st, const std::string& surf
     log.push_back("DESIGNATEBREAKLINE — finish or cancel the active command first.");
     return;
   }
+  if (RefuseReadOnlyProject(st, "DESIGNATEBREAKLINE", log)) return;
   const int surfaceIndex = FindSurfaceIndex(st, surfaceName);
   if (surfaceIndex < 0) {
     log.push_back("DESIGNATEBREAKLINE — no surface named \"" + surfaceName + "\".");
@@ -2375,6 +2377,7 @@ void StartDesignateContourCommand(AppCommandState& st, const std::string& surfac
     log.push_back("DESIGNATECONTOUR — finish or cancel the active command first.");
     return;
   }
+  if (RefuseReadOnlyProject(st, "DESIGNATECONTOUR", log)) return;
   const int surfaceIndex = FindSurfaceIndex(st, surfaceName);
   if (surfaceIndex < 0) {
     log.push_back("DESIGNATECONTOUR — no surface named \"" + surfaceName + "\".");
@@ -2399,6 +2402,7 @@ void StartDesignateBoundaryCommand(AppCommandState& st, const std::string& surfa
     log.push_back("DESIGNATEBOUNDARY — finish or cancel the active command first.");
     return;
   }
+  if (RefuseReadOnlyProject(st, "DESIGNATEBOUNDARY", log)) return;
   const int surfaceIndex = FindSurfaceIndex(st, surfaceName);
   if (surfaceIndex < 0) {
     log.push_back("DESIGNATEBOUNDARY — no surface named \"" + surfaceName + "\".");

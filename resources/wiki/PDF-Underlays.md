@@ -25,7 +25,7 @@ The **Attach PDF Underlay** dialog:
 | **Pages** | Thumbnails of every page. Click the page you want |
 | **Path type** | Relative, full or no path |
 | **Insertion point** | **Specify on-screen**, or type X and Y |
-| **Scale** | **Specify on-screen**, or type how many drawing units one unit of paper covers |
+| **Scale** | **Specify on-screen**, or type how many drawing units one inch of the sheet covers |
 | **Rotation** | **Specify on-screen**, or type the angle |
 | **Details** | **Raster DPI** (72–300) and which features to recognize for snapping: **Lines**, **Circles** |
 

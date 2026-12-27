@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "CadCommands.hpp"
+#include "CadSurfaceEdit.hpp"
 #include "HandMathJob.hpp"
 #include "engine/StepEngine.hpp"
 
@@ -131,4 +132,100 @@ TEST_CASE("A volume table goes where it is clicked", "[surface][surfacepick]") {
   REQUIRE(job.st.drawing.cadTables.size() == 1);
   CHECK(std::abs(job.st.drawing.cadTables[0].insX - 30.0) < 1e-6);
   CHECK(std::abs(job.st.drawing.cadTables[0].insY - 40.0) < 1e-6);
+}
+
+TEST_CASE("VOLTABLE refuses a word it does not know", "[surface][surfacepick]") {
+  Job job = Hillside();
+  job.Run("VOLUMES Ground, Ground");
+  CHECK(job.Run("VOLTABLE HERE").find("usage") != std::string::npos);
+  CHECK(job.st.drawing.cadTables.empty());
+  CHECK(job.st.drawing.cadAnnotations.empty());
+}
+
+TEST_CASE("Picked labels and drapes work on a surface with a comma in its name", "[surface][surfacepick]") {
+  Job job = Hillside();
+  job.st.drawing.cadSurfaces[0].name = "Pond, North";
+  job.Run("SURFLABEL \"Pond, North\", SPOT");
+  Pick(job, 20.0, 30.0);
+  CancelActiveCommand(job.st, job.log);
+  REQUIRE(job.st.drawing.cadAnnotations.size() == 1);
+  job.st.drawing.pushLine(CadLineRecord{10.0, 10.0, 0.0, 50.0, 10.0, 0.0});
+  job.st.drawing.userLineAttrs.push_back({});
+  StartDrapePickCommand(job.st, "Pond, North", job.log);
+  job.st.selection = {{SelectedEntity::Type::LineSeg, 0}};
+  job.Run("");
+  CHECK(std::abs(job.st.drawing.userLinesFlat[2] - 109.0) < 1e-6);
+}
+
+TEST_CASE("Nothing is labelled, draped or tabled in a read-only project", "[surface][surfacepick]") {
+  Job job = Hillside();
+  job.Run("VOLUMES Ground, Ground");
+  AppCommandState::ProjectSession session;
+  session.uid = 7;
+  session.readOnly = true;
+  job.st.openProjects.push_back(std::move(session));
+  job.st.activeDrawingIdx = 1;
+  job.st.drawingTabs[1].projectUid = 7;
+  StartDrapePickCommand(job.st, "Ground", job.log);
+  CHECK(job.st.active == CadCommandKind::None);
+  for (const char* line : {"SURFLABEL Ground, SPOT", "SURFLABEL Ground, SPOT, 2000010, 1000050", "SURFACELEGEND Ground, CONTOUR",
+                           "VOLTABLE", "VOLTABLE PICK", "VOLREPORT", "DRAPE Ground"}) {
+    INFO(line);
+    CHECK(job.Run(line).find("read-only") != std::string::npos);
+    CHECK(job.st.active == CadCommandKind::None);
+  }
+  CHECK(job.st.drawing.cadAnnotations.empty());
+  CHECK(job.st.drawing.cadTables.empty());
+}
+
+TEST_CASE("One undo takes back an analysis and the style copied for it", "[surface]") {
+  Job job = Hillside();
+  job.st.drawing.cadSurfaces.push_back(job.st.drawing.cadSurfaces[0]);  // shares "Ground style"
+  job.st.drawing.cadSurfaces[1].name = "Copy";
+  job.st.drawing.cadSurfaceAttrs.push_back({});
+  const size_t styles = job.st.drawing.surfaceStyles.size();
+  surfedit::RunAnalysisBands(job.st, 0, 4, job.log);
+  REQUIRE(job.st.drawing.cadSurfaces[0].styleName != "Ground style");
+  job.Run("UNDO");
+  CHECK(job.st.drawing.cadSurfaces[0].styleName == "Ground style");
+  CHECK(job.st.drawing.surfaceStyles.size() <= styles + 1);  // Standard may have been added before
+}
+
+TEST_CASE("A volume comparison waits when its limit is gone, and stays with its drawing", "[surface][volumes]") {
+  Job job = Hillside();
+  auto& st = job.st;
+  auto& d = st.drawing;
+  d.userPolylineOffsets = {0, 4};
+  for (const auto& [x, y] : {std::pair{10.0, 10.0}, {20.0, 10.0}, {20.0, 20.0}, {10.0, 20.0}}) d.pushVertex({x, y, 0.0});
+  d.userPolylineClosed = {1};
+  d.userPolylineAttrs = {{}};
+  d.userPolylineAttrs[0].id = 904;
+  job.Run("VOLDASH PICK Ground, Ground");
+  job.Run("VOLDASH CLIP 904");
+  d.cadSurfaces[0].builtAtRevision = st.cadGpuRevision;
+  CHECK(VolumeDashboardReady(st, 900, 900, nullptr));
+  job.Run("VOLDASH RECOMPUTE");
+  job.Run("VOLDASH ADD Kept");
+  job.Run("VOLDASH ADD Other");
+  job.Run("VOLDASH REMOVE 3");
+  CHECK(st.volumeDashboard.rows.size() == 2);
+  job.Run("VOLDASH REMOVE 2");
+  REQUIRE(st.volumeDashboard.rows.size() == 1);
+  CHECK(st.volumeDashboard.rows[0].label == "Kept");
+  d.userPolylineClosed = {0};
+  std::string why;
+  CHECK_FALSE(VolumeDashboardReady(st, 900, 900, &why));
+  CHECK_FALSE(why.empty());
+
+  st.documents.resize(3);
+  st.drawingTabs.push_back({"Drawing 2", 2u});
+  SaveDocumentToSnapshot(st, 1);
+  RestoreDocumentFromSnapshot(st, 2);
+  CHECK(st.volumeDashboard.baseSurfaceId == 0);
+  CHECK(st.volumeDashboard.rows.empty());
+  CHECK_FALSE(st.hasLastVolumeResult);
+  SaveDocumentToSnapshot(st, 2);
+  RestoreDocumentFromSnapshot(st, 1);
+  CHECK(st.volumeDashboard.baseSurfaceId == 900);
+  CHECK(st.volumeDashboard.rows.size() == 1);
 }

@@ -21,8 +21,6 @@
 
 bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
-void CommitRectangle(AppCommandState& st, double x1, double y1, double z, double x2, double y2,
-                     std::vector<std::string>& log);
 void CommitMleaderLandingAt(AppCommandState& st, double landX, double landY, std::vector<std::string>& log);
 void CommitMleaderAddLeaderAt(AppCommandState& st, double tipX, double tipY, std::vector<std::string>& log);
 void AbandonJustPlacedMultileader(AppCommandState& st);
@@ -774,7 +772,7 @@ StepSubmitResult RectSession::onText(AppCommandState& st, const std::string& tri
   double px = 0.0, py = 0.0;
   if (ParseStoragePoint(st, trimmedLine, &px, &py, second, x1, y1)) {
     if (second) {
-      CommitRectangle(st, x1, y1, z1, px, py, log);
+      CommitRectangle(st, x1, y1, px, py, z1, log);
     } else {
       x1 = px;
       y1 = py;
@@ -808,7 +806,7 @@ void RectSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
     st.anchorY = wy;
     log.push_back("RECT — pick the opposite corner (or type X,Y / @dx,dy):");
   } else {
-    CommitRectangle(st, x1, y1, z1, wx, wy, log);
+    CommitRectangle(st, x1, y1, wx, wy, z1, log);
   }
 }
 

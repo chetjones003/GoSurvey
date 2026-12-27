@@ -13251,6 +13251,61 @@
       "note": "Lines not claimed by another system's section at the audited commit. GoSurveyEditor owns this window, dialog, panel or palette workflow; domain rules and state stay with their owning systems."
     },
     {
+      "path": "src/qt/EditorSurfaceVolumes.cpp",
+      "lines": [
+        1,
+        257
+      ],
+      "system": "GoSurveyEditor",
+      "concern": "dialogs",
+      "symbols": [],
+      "note": "The Volumes window. It shows the volume dashboard Commands keeps in AppCommandState and submits commands."
+    },
+    {
+      "path": "src/qt/EditorSurfaceCrossings.cpp",
+      "lines": [
+        1,
+        102
+      ],
+      "system": "GoSurveyEditor",
+      "concern": "dialogs",
+      "symbols": [],
+      "note": "The Crossing Breaklines window. It lists what SURFCROSSBL finds and submits that command."
+    },
+    {
+      "path": "src/qt/EditorPipeProperties.cpp",
+      "lines": [
+        1,
+        124
+      ],
+      "system": "GoSurveyEditor",
+      "concern": "dialogs",
+      "symbols": [],
+      "note": "The pipe run rows of the Properties palette. Each field submits a pipe command."
+    },
+    {
+      "path": "src/qt/EditorGradingRuleDialog.cpp",
+      "lines": [
+        1,
+        151
+      ],
+      "system": "GoSurveyEditor",
+      "concern": "dialogs",
+      "symbols": [],
+      "note": "The New Rule dialog. It returns the parts of a GRADINGRULE command."
+    },
+    {
+      "path": "src/qt/EditorGradingRuleDialog.hpp",
+      "lines": [
+        1,
+        23
+      ],
+      "system": "GoSurveyEditor",
+      "concern": "dialogs",
+      "symbols": [],
+      "note": "The New Rule dialog. It returns the parts of a GRADINGRULE command."
+    },
+    {
       "path": "src/qt/EditorQuickProfile.cpp",
       "lines": [
         1,

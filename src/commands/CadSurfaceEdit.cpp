@@ -422,8 +422,8 @@ bool MoveDefinitionRow(AppCommandState& cmd, int si, const std::vector<Definitio
 void SetAnalysisMode(AppCommandState& cmd, int si, SurfaceAnalysisMode mode, std::vector<std::string>& log) {
   if (!ValidIndex(cmd, si))
     return;
+  PushUndoSnapshot(cmd, "Surface analysis");  // before the style is copied, so one undo takes the copy back too
   SurfaceStyle& st = OwnStyle(cmd, si, log);
-  PushUndoSnapshot(cmd, "Surface analysis");
   st.analysisMode = mode;
   BumpCadGpuCache(cmd);
 }
@@ -436,6 +436,7 @@ void RunAnalysisBands(AppCommandState& cmd, int si, int count, std::vector<std::
   if (!ElevationRange(surface, &lo, &hi))
     return;
   const int n = std::min(count, 64);
+  PushUndoSnapshot(cmd, "Surface analysis ranges");
   SurfaceStyle& st = OwnStyle(cmd, si, log);
   const SurfaceAnalysisMode mode = st.analysisMode == SurfaceAnalysisMode::None ? SurfaceAnalysisMode::Elevation : st.analysisMode;
   std::vector<double> bounds;
@@ -451,7 +452,6 @@ void RunAnalysisBands(AppCommandState& cmd, int si, int count, std::vector<std::
     for (int i = 1; i <= n; ++i)
       bounds.push_back(lo + (hi - lo) * (static_cast<double>(i) / static_cast<double>(n)));
   }
-  PushUndoSnapshot(cmd, "Surface analysis ranges");
   st.analysisMode = mode;
   st.bands.clear();
   for (size_t i = 0; i < bounds.size(); ++i)

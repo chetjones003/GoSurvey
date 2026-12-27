@@ -16,6 +16,8 @@
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include <GoSurvey/Terrain/gradingoptimize.hpp>
 
+#include <GoSurvey/Core/StringUtil.hpp>
+
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCloseEvent>
@@ -651,7 +653,7 @@ private:
     if (point == parts.end()) {
       QStringList text;
       for (const auto& part : parts) text << part.text;
-      RunCommand("GRADINGRULE " + Group() + ", " + text.join(", "));
+      RunCommand("GRADINGRULE " + QString::fromStdString(StringUtil::commaField(Group().toStdString())) + ", " + text.join(", "));
       return;
     }
     const auto at = point - parts.begin();

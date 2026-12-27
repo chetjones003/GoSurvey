@@ -87,6 +87,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -1149,7 +1150,7 @@ struct AppCommandState {
   /// omission fail closed instead: a consumer that needs the kind checks for it.
   int viewportSnapPickKind = -1;
   /// The snap is only the nearest spot on a solid's face or edge: wherever the cursor is over the solid, not a
-  /// point the user aimed at. A height being dragged ignores it (ef CadSolidAxisPick).
+  /// point the user aimed at. A height being dragged ignores it (\ref CadSolidAxisPick).
   bool viewportSnapPickNearest = false;
   /// Command-line log cache for the selectable read-only multiline (rebuilt each frame from \ref log).
   std::vector<char> commandLogCacheBytes;

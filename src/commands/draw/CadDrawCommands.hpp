@@ -3,7 +3,8 @@ void StartRectCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Store the rectangle spanned by the two corners as a 4-vertex closed polyline, ending the command.
 /// Degenerate corners (zero width or height) are rejected and the command restarts at the first corner.
 /// The rectangle lies flat at \p z, the first corner's elevation.
-void CommitRectangle(AppCommandState& st, double x1, double y1, double z, double x2, double y2, std::vector<std::string>& log);
+void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, double y2, double z,
+                     std::vector<std::string>& log);
 void StartTextCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartMtextCommand(AppCommandState& st, std::vector<std::string>& log);
 void OpenMtextRichEditorForPlacement(AppCommandState& st, std::vector<std::string>* log);

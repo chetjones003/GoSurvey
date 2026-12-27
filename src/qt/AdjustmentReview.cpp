@@ -557,7 +557,7 @@ bool AdjustmentWindow::ShowNetworkLine(int fromId, int toId, const QString& meas
   for (const bool reversed : {false, true}) {
     const int from = reversed ? toId : fromId, to = reversed ? fromId : toId;
     for (QTextBlock block = m_Editor->document()->firstBlock(); block.isValid(); block = block.next()) {
-      const QStringList words = block.text().split(' ', Qt::SkipEmptyParts);
+      const QStringList words = block.text().toUpper().split(' ', Qt::SkipEmptyParts);
       if (words.size() < 3 || !commands.contains(words[0])) continue;
       // ANGLE lists the backsight before the point it was turned to; DIR starts with its set number.
       const qsizetype fromWord = words[0] == "DIR" ? 2 : 1, toWord = words[0] == "ANGLE" || words[0] == "DIR" ? 3 : 2;

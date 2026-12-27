@@ -1354,6 +1354,25 @@ TEST_CASE("A cylinder that ends inside a stepped solid cuts a hole that deep", "
   CHECK_FALSE(brep::SubtractBlindBore(u[0], {0, 0, -1.0}, {0, 0, 4.0}, 0.15, &none, &why));
 }
 
+TEST_CASE("A blind bore that would run on into another arm of the solid is refused", "[brep][circle-subtract]") {
+  brep::Problem why = brep::Problem::Ok;
+  // A C on its side: a floor to z 2, a wall at one end, and a roof from z 5 to z 6.
+  brep::Solid floor, wall, roof;
+  ucs::Ucs atWall, atRoof;
+  atWall.origin = brep::Vec3{-5.0, 0.0, 2.0};
+  atRoof.origin = brep::Vec3{0.0, 0.0, 5.0};
+  REQUIRE(brep::MakeBox(ucs::Ucs{}, 12, 8, 2, &floor, &why));
+  REQUIRE(brep::MakeBox(atWall, 2, 8, 3, &wall, &why));
+  REQUIRE(brep::MakeBox(atRoof, 12, 8, 1, &roof, &why));
+  std::vector<brep::Solid> low, c;
+  REQUIRE(brep::BooleanUnion(floor, wall, &low, &why));
+  REQUIRE(brep::BooleanUnion(low.at(0), roof, &c, &why));
+  brep::Solid out;
+  CHECK(brep::SubtractBlindBore(c.at(0), {2, 0, 1.0}, {2, 0, 4.5}, 0.5, &out, &why));  // stops in the open
+  CHECK_FALSE(brep::SubtractBlindBore(c.at(0), {2, 0, 1.0}, {2, 0, 5.5}, 0.5, &out, &why));
+  CHECK_FALSE(brep::SubtractBlindBore(c.at(0), {2, 0, 1.0}, {2, 0, 9.0}, 0.5, &out, &why));
+}
+
 TEST_CASE("SUBTRACT short PRESSPULL cylinder via through-hole fallback", "[brep][circle-subtract]") {
   brep::Problem why;
   brep::Solid box;

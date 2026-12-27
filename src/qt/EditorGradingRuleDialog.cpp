@@ -2,6 +2,8 @@
 
 #include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 
+#include <GoSurvey/Core/StringUtil.hpp>
+
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -141,7 +143,7 @@ std::optional<std::vector<RulePart>> AskForGradingRule(QWidget* parent, const QS
   std::vector<RulePart> out{{QString(rule.word), {}}};
   for (size_t i = 0; i < rule.parts.size(); ++i) {
     if (!editors[i]) out.push_back({{}, rule.parts[i].label});
-    else if (const auto* combo = qobject_cast<QComboBox*>(editors[i])) out.push_back({combo->currentText(), {}});
+    else if (const auto* combo = qobject_cast<QComboBox*>(editors[i])) out.push_back({QString::fromStdString(StringUtil::commaField(combo->currentText().toStdString())), {}});
     else if (const auto* spin = qobject_cast<QDoubleSpinBox*>(editors[i])) out.push_back({QString::number(spin->value(), 'g', 12), {}});
   }
   if (strength->currentData().toString() == "Should") out.push_back({"Should", {}});

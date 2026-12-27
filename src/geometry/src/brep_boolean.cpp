@@ -985,6 +985,30 @@ bool SubtractBlindBore(const Solid& base, const Vec3& endA, const Vec3& endB, do
         return Fail(Problem::BooleanCurvedFace, outWhy);
     }
   }
+  // The cylinder may reach past the face, but not into another arm of the solid: that one would be cut too.
+  const auto drill = [&](std::uint32_t i) {
+    const std::size_t b = static_cast<std::size_t>(i) * 3;
+    const Vec3 d = ray3d::Sub(Vec3{mesh.vertsXyz[b], mesh.vertsXyz[b + 1], mesh.vertsXyz[b + 2]}, floorC);
+    return Vec3{ray3d::Dot(d, entry.frame.xAxis), ray3d::Dot(d, entry.frame.yAxis), ray3d::Dot(d, outward)};
+  };
+  for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+    const Vec3 t[3] = {drill(mesh.indices[i]), drill(mesh.indices[i + 1]), drill(mesh.indices[i + 2])};
+    if (std::max({t[0].z, t[1].z, t[2].z}) <= depth + eps || std::min({t[0].z, t[1].z, t[2].z}) >= length - eps)
+      continue;
+    double nearest = std::numeric_limits<double>::max();
+    int left = 0, right = 0;
+    for (int e = 0; e < 3; ++e) {
+      const Vec3& a = t[e];
+      const double dx = t[(e + 1) % 3].x - a.x, dy = t[(e + 1) % 3].y - a.y, len2 = dx * dx + dy * dy;
+      const double k = len2 > 0.0 ? std::clamp(-(a.x * dx + a.y * dy) / len2, 0.0, 1.0) : 0.0;
+      nearest = std::min(nearest, std::hypot(a.x + dx * k, a.y + dy * k));
+      const double side = dx * -a.y - dy * -a.x;
+      left += side > 0.0;
+      right += side < 0.0;
+    }
+    if (nearest < radius || left == 3 || right == 3)
+      return Fail(Problem::BooleanCurvedFace, outWhy);
+  }
   const Vec3 entryC = ray3d::Add(floorC, ray3d::Scale(outward, depth));
   Solid bored;
   if (!BuildBore(base, entryFace, entryC, outward, radius, /*through=*/false, -1, {}, depth, &bored, outWhy))

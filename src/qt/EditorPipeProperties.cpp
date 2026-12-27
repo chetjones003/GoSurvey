@@ -1,5 +1,6 @@
 // Properties palette: the size, class, wall and piping system of the selected pipe runs. Each field runs the command
 // a user would type (PIPEPROP, PIPESYS), so the checks and undo are the command line's.
+#include "EditorSurfaceUi.hpp"
 #include "EditorWindow.hpp"
 
 #include <QComboBox>
@@ -9,12 +10,12 @@
 #include <algorithm>
 #include <cmath>
 
+using surfaceui::Q;
+
 namespace {
 const QString kVaries = QStringLiteral("*VARIES*");
 const QString kNoSystem = QStringLiteral("None");
 const QString kNoClass = QStringLiteral("Unspecified");
-
-QString Q(const std::string& s) { return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size())); }
 
 /// The one value all of \p values share, or \ref kVaries.
 QString Shared(const QStringList& values) {
@@ -30,7 +31,7 @@ void EditorWindow::AddPipeRunProperties(const std::vector<int>& runs, QWidget* b
     if (i < 0 || static_cast<size_t>(i) >= drawing.cadPipeRuns.size()) return;
     const CadPipeRun& run = drawing.cadPipeRuns[static_cast<size_t>(i)];
     double wallFeet = 0.0;
-    CadPipeRunWallThicknessFeet(run, &wallFeet);
+    (void)CadPipeRunWallThicknessFeet(run, &wallFeet);  // an unknown wall shows as 0
     sizes << Q(run.nominalSize);
     classes << (run.pressureClassTag.empty() ? kNoClass : Q(run.pressureClassTag));
     walls << QString::number(wallFeet * 12.0, 'f', 3);
@@ -102,9 +103,7 @@ void EditorWindow::AddPipeRunProperties(const std::vector<int>& runs, QWidget* b
   systemBox->setToolTip("The piping system these runs belong to. Pick one, or type a new name and press Enter.");
   const auto setSystem = [=](const QString& picked) {
     const QString name = picked.trimmed();
-    // Enter can arrive both as a pick and as a key: name the system once.
-    if (name.isEmpty() || name == system || name == kVaries || systemBox->property("sent").toString() == name) return;
-    systemBox->setProperty("sent", name);
+    if (name.isEmpty() || name == system || name == kVaries) return;
     if (name == kNoSystem) {
       QStringList leave;
       for (const QString& s : systems)
@@ -117,6 +116,9 @@ void EditorWindow::AddPipeRunProperties(const std::vector<int>& runs, QWidget* b
     }
   };
   connect(systemBox, &QComboBox::textActivated, this, setSystem);
-  connect(systemBox->lineEdit(), &QLineEdit::returnPressed, this, [=] { setSystem(systemBox->currentText()); });
+  // Enter on a name in the list is a pick, which textActivated has already reported.
+  connect(systemBox->lineEdit(), &QLineEdit::returnPressed, this, [=] {
+    if (systemBox->findText(systemBox->currentText(), Qt::MatchFixedString) < 0) setSystem(systemBox->currentText());
+  });
   addRow("Piping system", systemBox);
 }

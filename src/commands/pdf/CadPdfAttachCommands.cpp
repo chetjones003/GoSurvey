@@ -69,8 +69,9 @@ void StartPdfAttachBuild(AppCommandState& cmd, std::vector<std::string>& log) {
   log.push_back("PDFATTACH — rasterizing, please wait...");
 }
 
+static constexpr double kPointsPerInch = 72.0;
+
 void PdfAttachPlaceAtCursor(const AppCommandState& st, double wx, double wy, PdfAttachment& att) {
-  constexpr double kPointsPerInch = 72.0;
   const auto* sess = st.sessionAs<stepengine::PdfAttachSession>();
   const auto phase = sess ? sess->phase : stepengine::PdfAttachPhase::WaitInsertPoint;
   const bool placed = phase == stepengine::PdfAttachPhase::WaitScaleRef ||
@@ -118,7 +119,7 @@ void SubmitPdfAttachInsertPoint(AppCommandState& st, double wx, double wy, std::
   PdfAttachPlaceAtCursor(st, wx, wy, placed);
   st.pdfAttachInsertX = placed.insertX;
   st.pdfAttachInsertY = placed.insertY;
-  st.pdfAttachScale = placed.scale * 72.0;
+  st.pdfAttachScale = placed.scale * kPointsPerInch;
   st.pdfAttachRotDeg = placed.rotationDeg;
   ContinuePdfAttach(st, log);
 }
@@ -148,7 +149,7 @@ static void CommitPdfAttach(AppCommandState& st, std::vector<std::string>& log) 
   if (ok) {
     att.insertX     = st.pdfAttachInsertX;
     att.insertY     = st.pdfAttachInsertY;
-    att.scale       = st.pdfAttachScale / 72.0;
+    att.scale       = st.pdfAttachScale / kPointsPerInch;
     att.rotationDeg = st.pdfAttachRotDeg;
     const int nSnapLines   = att.snapData ? static_cast<int>(att.snapData->snapLinesFlat.size())    / 4 : 0;
     const int nSnapCircles = att.snapData ? static_cast<int>(att.snapData->snapCirclesCxCyR.size()) / 3 : 0;

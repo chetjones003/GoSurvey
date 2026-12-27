@@ -1159,6 +1159,9 @@ bool VolumeDashboardReady(const AppCommandState& st, std::uint64_t baseId, std::
       *whyNot = "a picked surface no longer exists";
     return false;
   }
+  std::vector<std::pair<double, double>> clip;
+  if (!VolumeClipRingLocalXy(st, st.volumeDashboard.clipEntityId, &clip, whyNot))
+    return false;
   const CadSurface& baseSurf = st.drawing.cadSurfaces[static_cast<size_t>(baseIx)];
   const CadSurface& compSurf = st.drawing.cadSurfaces[static_cast<size_t>(compIx)];
   if (baseSurf.builtAtRevision != st.cadGpuRevision || compSurf.builtAtRevision != st.cadGpuRevision) {

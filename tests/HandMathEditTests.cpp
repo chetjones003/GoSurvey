@@ -517,3 +517,30 @@ TEST_CASE("ALIGN moves what was selected, whatever it is, and nothing else", "[e
   CHECK(st.drawing.cadBlockRefs[0].xf.z == 12.5);  // the fit is in plan
   CHECK(std::fabs(st.drawing.pdfAttachments[1].insertY - 200.0) < 1e-9);
 }
+
+TEST_CASE("ALIGN that changes size keeps elevations", "[edits][align]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  DrawCast(st, 0.0, 0.0);
+  brep::Problem why = brep::Problem::Ok;
+  brep::Solid box;
+  ucs::Ucs frame;
+  frame.origin = {50.0, 0.0, 300.0};
+  REQUIRE(brep::MakeBox(frame, 4.0, 2.0, 2.0, &box, &why));
+  st.drawing.cadSolids.push_back(std::make_shared<const brep::Solid>(box));
+  st.drawing.cadSolidAttrs.push_back({});
+  auto cloud = std::make_shared<CadPointCloud>();
+  cloud->pointsXyz = {10.0, 0.0, 410.0, 20.0, 0.0, 400.0};
+  st.drawing.cadPointClouds.push_back(cloud);
+  st.drawing.cadPointCloudAttrs.push_back({});
+  Cmd(st, log, "ALIGN");
+  for (const char* line : {"", "0,0", "0,0", "100,0", "200,0", ""}) Cmd(st, log, line);  // twice the size
+  REQUIRE(st.alignLastResult.valid);
+  ApplyAlignCommand(st, log, true);
+  const auto bounds = GoSurvey::Document::SolidBounds(st.drawing, 0);
+  CHECK(std::fabs(bounds.min.z - 300.0) < 1e-9);  // still standing where it stood, twice as tall
+  CHECK(std::fabs(bounds.max.z - 304.0) < 1e-9);
+  CHECK(std::fabs(bounds.min.x - 96.0) < 1e-9);
+  CHECK(std::fabs(st.drawing.cadPointClouds[0]->pointsXyz[5] - 400.0) < 1e-9);
+  CHECK(std::fabs(st.drawing.cadPointClouds[0]->pointsXyz[3] - 40.0) < 1e-9);
+}

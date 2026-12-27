@@ -28,6 +28,7 @@ CadTable VolumeTable(AppCommandState& st) {
 }
 
 void AddVolumeTable(AppCommandState& st, CadTable tbl, std::vector<std::string>& log) {
+  if (RefuseReadOnlyProject(st, "VOLTABLE", log)) return;
   PushUndoSnapshot(st, "VOLTABLE");
   st.drawing.cadTables.push_back(std::move(tbl));
   AppendNewObjectAttrs(st, st.drawing.cadTableAttrs, st.drawing.cadTables.size(), ObjectLayerKind::Table, {});  // REQ-361
@@ -46,7 +47,12 @@ void InsertVolumeTable(AppCommandState& st, double x, double y, std::vector<std:
 
 void RunVolReport(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::string verb = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(args));
-  const bool wantTable = verb == "table" || verb == "table pick";
+  const bool pick = verb == "table pick", wantTable = verb == "table" || pick;
+  if (!wantTable && !verb.empty()) {
+    log.push_back("VOLREPORT — usage: VOLREPORT [TABLE [PICK]] | VOLTABLE [PICK]. PICK asks where the table goes.");
+    return;
+  }
+  if (RefuseReadOnlyProject(st, wantTable ? "VOLTABLE" : "VOLREPORT", log)) return;
   // The newest result, whether VOLUMES or the dashboard worked it out, so the text and the table agree.
   const std::string& text = st.lastVolumeReportText;
   const SurfaceVolumeResult* numbers = st.hasLastVolumeResult ? &st.lastVolumeResult : nullptr;
@@ -55,7 +61,7 @@ void RunVolReport(AppCommandState& st, const std::string& args, std::vector<std:
                             : "VOLREPORT — no volume result to insert.");
     return;
   }
-  if (wantTable && verb == "table pick") {
+  if (pick) {
     StartSurfacePickCommand(st, {}, stepengine::SurfacePickMode::VolumeTable, {}, log);
     return;
   }
@@ -109,10 +115,7 @@ void RunVolCsv(AppCommandState& st, const std::string& args, std::vector<std::st
   f << "label,base,comparison,cut_" << cubic << ",fill_" << cubic << ",net_" << cubic << ",cut_area_" << square
     << ",fill_area_" << square << ",common_area_" << square << "\n";
   // The unit is in the heading, so a cell holds the bare number and a spreadsheet can add it up.
-  const auto number = [&](double v) {
-    const std::string text = FormatVolume(v, units, p);
-    return text.substr(0, text.find(' '));
-  };
+  const auto number = [&](double v) { return FormatLinear(VolumeInCountedUnit(v, units), p); };
   auto emit = [&](const std::string& label, const std::string& base, const std::string& comparison,
                   const SurfaceVolumeResult& r) {
     f << '"' << label << '"' << ',' << '"' << base << '"' << ',' << '"' << comparison << '"' << ','

@@ -5,6 +5,8 @@
 #include "RibbonWidgets.hpp"
 #include "EditorLayerManager.hpp"
 #include "ModelingRibbon.hpp"
+#include <GoSurvey/Core/StringUtil.hpp>
+
 #include <QMouseEvent>
 #include <QTabBar>
 #include <QTextEdit>
@@ -2104,6 +2106,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
   for (const auto& item : qtribbon::kButtons) if (Text(item.id) == id) { if (item.placeholder) return; command = Text(item.command); break; }
   const int surface = SelectedSurface(m_State);
   const std::string surfaceName = surface >= 0 ? m_State.drawing.cadSurfaces[surface].name : std::string{};
+  const std::string surfaceField = StringUtil::commaField(surfaceName);  // for commands that split on commas
   // REQ-486 / REQ-487: the Alignment tab's commands act on the selected alignment.
   const int selectedAlignment = SelectedAlignment(m_State);
   if (command.contains("{alignment}")) {
@@ -2162,13 +2165,13 @@ void EditorWindow::RunRibbonAction(const QString& id) {
   else if (command == "@removeCaptures") RemoveCapturedMapAreas(m_State, m_Log);
   else if (command == "@surfaceManager") m_State.showSurfaceManagerWindow = true;
   // These ask for their points in the drawing, so each starts clear of any command still running.
-  else if (command == "@surfaceVisibilityLos" && surface >= 0) Submit(Text(("SURFACEVISIBILITY " + surfaceName + ", LOS").c_str()));
-  else if (command == "@surfaceVisibilityZvi" && surface >= 0) Submit(Text(("SURFACEVISIBILITY " + surfaceName + ", ZVI").c_str()));
-  else if (command == "@surfaceLabelContourLine" && surface >= 0) Submit(Text(("SURFLABEL " + surfaceName + ", CONTOUR, GUIDE").c_str()));
+  else if (command == "@surfaceVisibilityLos" && surface >= 0) Submit(Text(("SURFACEVISIBILITY " + surfaceField + ", LOS").c_str()));
+  else if (command == "@surfaceVisibilityZvi" && surface >= 0) Submit(Text(("SURFACEVISIBILITY " + surfaceField + ", ZVI").c_str()));
+  else if (command == "@surfaceLabelContourLine" && surface >= 0) Submit(Text(("SURFLABEL " + surfaceField + ", CONTOUR, GUIDE").c_str()));
   else if (command.startsWith("@surfaceLabel") && surface >= 0)
-    Submit(Text(("SURFLABEL " + surfaceName + ", ").c_str()) + command.mid(QString("@surfaceLabel").size()).toUpper());
+    Submit(Text(("SURFLABEL " + surfaceField + ", ").c_str()) + command.mid(QString("@surfaceLabel").size()).toUpper());
   else if (command.startsWith("@surfaceLegend") && surface >= 0)
-    Submit(Text(("SURFACELEGEND " + surfaceName + ", ").c_str()) + command.mid(QString("@surfaceLegend").size()).toUpper());
+    Submit(Text(("SURFACELEGEND " + surfaceField + ", ").c_str()) + command.mid(QString("@surfaceLegend").size()).toUpper());
   else if (command == "@surfaceCrossings" && surface >= 0) ShowSurfaceCrossings(surface);
   else if (command == "@surfaceDrapeLines" && surface >= 0) StartDrapePickCommand(m_State, surfaceName, m_Log);
   else if ((command == "@surfaceLodLow" || command == "@surfaceLodHigh") && surface >= 0) {
@@ -2190,7 +2193,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
     const QString values = QInputDialog::getText(this, "Create surface profile",
         "alignment name, profile name, interval, view X, view Y, horizontal scale, vertical scale",
         QLineEdit::Normal, {}, &accepted);
-    if (accepted) Submit(Text(("CREATEPROFILEFROMSURFACE " + surfaceName + ", " + values.toStdString()).c_str()));
+    if (accepted) Submit(Text(("CREATEPROFILEFROMSURFACE " + surfaceField + ", " + values.toStdString()).c_str()));
   }
   else if (command == "@surfaceDataShortcut") {
     QMessageBox chooser(QMessageBox::Question, "Surface data shortcut", "Choose a project shortcut action",

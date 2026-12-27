@@ -533,7 +533,7 @@ bool CadRectCorners(const AppCommandState& st, double x1, double y1, double x2, 
 
 }  // namespace stepengine
 
-void CommitRectangle(AppCommandState& st, double x1, double y1, double z, double x2, double y2,
+void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, double y2, double z,
                      std::vector<std::string>& log) {
   double xs[4], ys[4];
   double length = 0.0, width = 0.0;

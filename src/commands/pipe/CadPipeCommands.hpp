@@ -21,11 +21,11 @@ void ChoosePipeRunNominalSize(AppCommandState& st, const std::string& size);
 /// Handle one typed line: the size/class line, a coordinate, or one of `U UNDO END`. \neturn false
 /// if not consumed.
 bool HandlePipeRunTextInput(const std::string& line, AppCommandState& st, std::vector<std::string>& log);
-/// Handle a viewport click: the run's start point, or a further vertex.
 /// The plane the compass turns in: the active work plane raised to PIPERUN's last point. Empty unless
 /// PIPERUN is waiting for its next point with the compass on. In a tilted view the cursor is read on this
 /// plane, so a pipe up in the air goes where the crosshair points.
 [[nodiscard]] std::optional<ray3d::Plane> CadPipeRunCompassPlane(const AppCommandState& st);
+/// Handle a viewport click: the run's start point, or a further vertex.
 void SubmitPipeRunViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// Reset the draft path, keeping the remembered nominal size and pressure class.
 void CancelPipeRunCommand(AppCommandState& st);

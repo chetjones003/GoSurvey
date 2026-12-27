@@ -407,7 +407,7 @@ private:
   /// Returns the GRADINGOPTIMIZE command to submit for the applied result; empty when closed without applying.
   /// Issue #1783: opens the modeless Grading Optimization window, or brings back the one already open.
   void ShowGradingOptimizationWindow();
-  void RefreshPipeFittingPalette(QDialog* dialog);
+  void RefreshPipeFittingPalette(QDialog* dialog, bool opening = false);
   void ShowBlockEditorPicker();
   void ShowConnectionModes();
   void ShowBlockEditorClosePrompt();
@@ -431,6 +431,7 @@ private:
   [[nodiscard]] std::filesystem::path AutosaveRootDirectory() const;
   QString m_DevelopmentBranchLabel;
   std::uint64_t m_DocumentGeneration = 0;
+  std::uint64_t m_SurfaceWindowsGeneration = 0;
   bool m_ModalOpen = false;
   AppCommandState m_State;
   std::vector<std::string> m_Log;

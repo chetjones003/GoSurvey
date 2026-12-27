@@ -11,6 +11,9 @@ Volume Dashboard: live cut/fill/net panel between two surfaces (REQ-073)
 shows cut, fill and net, and can limit them to a closed line, keep results to compare, make a depth surface,
 place a table and export a CSV.
 
+At the command line, `VOLDASH ADD <name>` keeps the current result and `VOLDASH REMOVE <row>` takes one off the list.
+Kept results stay with their drawing while it is open.
+
 See [[Point Groups and Surfaces]] for related tools and workflows.
 
 ---
