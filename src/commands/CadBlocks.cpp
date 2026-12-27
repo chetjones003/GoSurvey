@@ -288,6 +288,16 @@ int ImportCadBlocksFromPathImpl(AppCommandState& dest, const char* pathUtf8, std
         a.height *= toDestScale;
     }
   }
+  // The file's objects take their layers' colors, so layers this drawing lacks come along. A layer it
+  // already has keeps its own settings.
+  if (ext == ".dxf") {
+    for (const CadLayerRow& row : scratch.drawing.drawingLayerTable) {
+      const bool present = std::any_of(dest.drawing.drawingLayerTable.begin(), dest.drawing.drawingLayerTable.end(),
+                                       [&](const CadLayerRow& r) { return CadBlockEqCi(r.name, row.name); });
+      if (!present)
+        dest.drawing.drawingLayerTable.push_back(row);
+    }
+  }
   const bool skipWrapDuringBedit = ext == ".sat" && dest.blockEditActive && dropLooseSatGeometry;
   int n = 0;
   for (CadBlockDefinition& d : scratch.drawing.blockDefs)

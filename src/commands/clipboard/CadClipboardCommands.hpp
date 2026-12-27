@@ -12,4 +12,7 @@ void CommitClipboardPasteAt(AppCommandState& st, double x, double y, std::vector
 void ResolveClipboardPastePointConflict(AppCommandState& st, AppCommandState::PointEditPrompt::Answer answer,
                                         std::vector<std::string>& log);
 /// Immediately paste clipboard contents at their original (stored) coordinates without interaction.
+/// Adds the layers the clipboard's objects are on and this drawing lacks, so a ByLayer object keeps its look.
+/// A layer the drawing already has keeps its own settings.
+void AddClipboardLayers(AppCommandState& st);
 void StartPasteOrigCommand(AppCommandState& st, std::vector<std::string>& log);

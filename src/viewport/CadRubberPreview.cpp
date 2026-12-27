@@ -549,22 +549,17 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
   }
 
   if (const auto* pdfSess = cmd.sessionAs<stepengine::PdfAttachSession>();
-      pdfSess && pdfSess->phase == stepengine::PdfAttachPhase::WaitInsertPoint &&
-      cmd.pdfAttachPreviewReady && cmd.pdfAttachPreview.pageWidthPts > 0.0 &&
+      pdfSess && pdfSess->placing() && cmd.pdfAttachPreviewReady && cmd.pdfAttachPreview.pageWidthPts > 0.0 &&
       cmd.pdfAttachPreview.pageHeightPts > 0.0) {
-    const double cosR = std::cos(cmd.pdfAttachRotDeg * 3.14159265358979323846 / 180.0);
-    const double sinR = std::sin(cmd.pdfAttachRotDeg * 3.14159265358979323846 / 180.0);
-    const double W = cmd.pdfAttachPreview.pageWidthPts * cmd.pdfAttachScale;
-    const double H = cmd.pdfAttachPreview.pageHeightPts * cmd.pdfAttachScale;
+    PdfAttachment ghost;
+    const double W = ghost.pageWidthPts = cmd.pdfAttachPreview.pageWidthPts;
+    const double H = ghost.pageHeightPts = cmd.pdfAttachPreview.pageHeightPts;
+    PdfAttachPlaceAtCursor(cmd, curXf, curYf, ghost);
     const double corners[4][2] = {{0.0, 0.0}, {W, 0.0}, {W, H}, {0.0, H}};
     double xs[4]{};
     double ys[4]{};
-    for (int i = 0; i < 4; ++i) {
-      const double px = corners[i][0];
-      const double py = corners[i][1];
-      xs[i] = curXf + px * cosR - py * sinR;
-      ys[i] = curYf + px * sinR + py * cosR;
-    }
+    for (int i = 0; i < 4; ++i)
+      PdfPageToWorld(ghost, corners[i][0], corners[i][1], &xs[i], &ys[i]);
     for (int i = 0; i < 4; ++i) {
       const int j = (i + 1) % 4;
       PushRubberSegViewRel(rubberLines, xs[i], ys[i], xs[j], ys[j], 0., 0., zc, zc);

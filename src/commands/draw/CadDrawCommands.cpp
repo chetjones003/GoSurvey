@@ -445,7 +445,7 @@ void StartPolylineCommand(AppCommandState& st, std::vector<std::string>& log) {
   st.selectedSurveyPointIndices.clear();
   stepengine::BeginSession(st, std::make_unique<stepengine::PolylineSession>(false), /*recordAsLastCommand=*/true);
   log.push_back("POLYLINE — click points; click the FIRST point to close, Enter to finish open. "
-                "(CLOSE/CL, END still work.) A / 2P bearing lock; ortho; ESC cancels.");
+                "(C to close, END still work.) A / 2P bearing lock; ortho; ESC cancels.");
 }
 
 
@@ -455,7 +455,7 @@ void StartPolyline3dCommand(AppCommandState& st, std::vector<std::string>& log) 
   stepengine::BeginSession(st, std::make_unique<stepengine::PolylineSession>(true), /*recordAsLastCommand=*/false);
   log.push_back("3DPOLY — vertices carry their own elevation: type X,Y,Z (or @dx,dy,dz), or snap. "
                 "X,Y alone uses the snapped point's elevation, else ELEV. Click the FIRST point to "
-                "close, Enter to finish open. (CLOSE/CL, END still work.) ESC cancels.");
+                "close, Enter to finish open. (C to close, END still work.) ESC cancels.");
 }
 
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log) {

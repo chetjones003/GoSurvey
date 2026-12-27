@@ -532,6 +532,52 @@ TEST_CASE("Session ownership: UCS, PLAN, 3DMOVE, CHPROP, MATCHPROP, BCONNECT, PD
   CHECK_FALSE(st.pdfAttachDialogOpen);
 }
 
+TEST_CASE("PDFATTACH places a sheet at units per sheet inch, and asks for scale and rotation on screen",
+          "[stepengine][sessions][pdfattach]") {
+  const auto placing = [](AppCommandState& st, std::vector<std::string>& log) {
+    SubmitLine(st, "pdfattach", log);
+    st.pdfAttachPreview = PdfAttachment{};
+    st.pdfAttachPreview.pageWidthPts = 1728.f;   // 24 x 18 in
+    st.pdfAttachPreview.pageHeightPts = 1296.f;
+    st.pdfAttachPreviewReady = true;
+    st.sessionAs<stepengine::PdfAttachSession>()->phase = stepengine::PdfAttachPhase::WaitInsertPoint;
+  };
+  AppCommandState st;
+  std::vector<std::string> log;
+  double x = 0.0, y = 0.0;
+
+  // 1 in = 40 ft: a 24 in sheet is 960 ft wide.
+  placing(st, log);
+  st.pdfAttachScale = 40.0;
+  SubmitLine(st, "100,200", log);
+  REQUIRE(st.drawing.pdfAttachments.size() == 1);
+  CHECK(st.activeSession == nullptr);
+  PdfPageToWorld(st.drawing.pdfAttachments[0], 1728.0, 1296.0, &x, &y);
+  CHECK(x == Catch::Approx(1060.0));
+  CHECK(y == Catch::Approx(920.0));
+
+  // On screen: a width click, then a rotation click.
+  placing(st, log);
+  st.pdfAttachSpecifyScale = st.pdfAttachSpecifyRot = true;
+  SubmitPdfAttachInsertPoint(st, 0.0, 0.0, log);
+  SubmitPdfAttachInsertPoint(st, 480.0, 0.0, log);
+  SubmitPdfAttachInsertPoint(st, 0.0, 50.0, log);
+  REQUIRE(st.drawing.pdfAttachments.size() == 2);
+  PdfPageToWorld(st.drawing.pdfAttachments[1], 1728.0, 0.0, &x, &y);
+  CHECK(x == Catch::Approx(0.0).margin(1e-9));
+  CHECK(y == Catch::Approx(480.0));
+
+  // Typed instead of clicked, and Enter keeps what the dialog said.
+  placing(st, log);
+  st.pdfAttachRotDeg = 0.0;
+  SubmitLine(st, "0,0", log);
+  SubmitLine(st, "20", log);
+  SubmitLine(st, "", log);
+  REQUIRE(st.drawing.pdfAttachments.size() == 3);
+  CHECK(st.drawing.pdfAttachments[2].scale * 72.0 == Catch::Approx(20.0));
+  CHECK(st.drawing.pdfAttachments[2].rotationDeg == Catch::Approx(0.0));
+}
+
 TEST_CASE("Session ownership: OFFSET hover, HATCH pick, EXTRACTCENTERLINE, Gizmo base, and MapCapture",
           "[stepengine][sessions]") {
   AppCommandState st;

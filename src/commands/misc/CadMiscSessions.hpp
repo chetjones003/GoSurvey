@@ -18,10 +18,15 @@ class PdfAttachSession final : public CommandSession {
  public:
   PdfAttachPhase phase = PdfAttachPhase::WaitDialog;
 
+  [[nodiscard]] bool placing() const {
+    return phase == PdfAttachPhase::WaitInsertPoint || phase == PdfAttachPhase::WaitScaleRef ||
+           phase == PdfAttachPhase::WaitRotationPt;
+  }
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::PdfAttach; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
   StepSubmitResult onText(AppCommandState& st, const std::string& trimmedLine,
                           std::vector<std::string>& log) override;
+  StepSubmitResult onBlankEnter(AppCommandState& st, std::vector<std::string>& log) override;
   void onViewportPick(AppCommandState& st, const StepPickInput& pick,
                       std::vector<std::string>& log) override;
   void onCancel(AppCommandState& st, std::vector<std::string>& log) override;

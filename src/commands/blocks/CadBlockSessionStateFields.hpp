@@ -292,7 +292,7 @@
   int  pdfAttachSelectedPage = 0;
   double pdfAttachInsertX  = 0.0;
   double pdfAttachInsertY  = 0.0;
-  double pdfAttachScale    = 1.0;
+  double pdfAttachScale    = 1.0;  ///< Drawing units per inch on the sheet.
   double pdfAttachRotDeg   = 0.0;
   /// DPI used to rasterize the final attached page texture.
   float pdfAttachRasterDpi = 150.f;

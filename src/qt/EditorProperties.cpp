@@ -1481,7 +1481,7 @@ void EditorWindow::RefreshProperties() {
         readOnly(details, "Page", QString::number(pdf.pageIndex + 1), "propPdfPage");
         readOnly(details, "Insertion", fmt(pdf.insertX + ox) + ", " + fmt(pdf.insertY + oy), "propPdfInsertion");
         // AutoCAD shows a mirrored underlay as a negative X scale (issue #1700).
-        readOnly(details, "Scale", pdf.mirrored ? fmt(-pdf.scale) + " (X), " + fmt(pdf.scale) + " (Y)" : fmt(pdf.scale),
+        readOnly(details, "Scale", pdf.mirrored ? fmt(-pdf.scale * 72.0) + " (X), " + fmt(pdf.scale * 72.0) + " (Y)" : fmt(pdf.scale * 72.0),
                  "propPdfScale");
         readOnly(details, "Rotation", fmt(pdf.rotationDeg) + "°", "propPdfRotation");
         readOnly(details, "Page size", fmt(pdf.pageWidthPts * pdf.scale) + " × " + fmt(pdf.pageHeightPts * pdf.scale), "propPdfDimensions");

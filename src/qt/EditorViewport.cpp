@@ -975,9 +975,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
     std::vector<PdfAttachment> pdfForRender;
     const std::vector<PdfAttachment>* pdfAttachments = &m_State.drawing.pdfAttachments;
     const auto* pdfSess = m_State.sessionAs<stepengine::PdfAttachSession>();
-    const bool placingPdf = pdfSess &&
-        pdfSess->phase == stepengine::PdfAttachPhase::WaitInsertPoint &&
-        m_State.pdfAttachPreviewReady;
+    const bool placingPdf = pdfSess && pdfSess->placing() && m_State.pdfAttachPreviewReady;
     const bool modifyingPdf = (m_State.active == AppCommandState::Kind::Move ||
         m_State.active == AppCommandState::Kind::Copy || m_State.active == AppCommandState::Kind::Scale ||
         m_State.active == AppCommandState::Kind::Rotate || m_State.active == AppCommandState::Kind::Array ||
@@ -991,10 +989,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         pdfForRender.push_back(PdfRenderCopy(attachment));
       if (placingPdf) {
         PdfAttachment ghost = PdfRenderCopy(m_State.pdfAttachPreview);
-        ghost.insertX = m_Cursor.x;
-        ghost.insertY = m_Cursor.y;
-        ghost.scale = m_State.pdfAttachScale;
-        ghost.rotationDeg = m_State.pdfAttachRotDeg;
+        PdfAttachPlaceAtCursor(m_State, m_Cursor.x, m_Cursor.y, ghost);
         pdfForRender.push_back(std::move(ghost));
       }
       AppendModifyPdfGhostPreviews(m_State, m_Cursor.x, m_Cursor.y,

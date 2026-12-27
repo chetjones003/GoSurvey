@@ -482,3 +482,38 @@ TEST_CASE("Typed numbers and angles are read whole or refused, never cut short",
   CHECK(scaled({"2x"}) == 100.0);
   CHECK(scaled({"2"}) == 200.0);
 }
+
+TEST_CASE("ALIGN moves what was selected, whatever it is, and nothing else", "[edits][align]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  DrawCast(st, 0.0, 0.0);
+  const auto sheet = [] { PdfAttachment a; a.insertX = 100.0; a.insertY = 0.0; a.scale = 1.0; return a; };
+  st.drawing.pdfAttachments.push_back(sheet());
+  st.drawing.pdfAttachments.push_back(sheet());
+  CadBlockRef tree;
+  tree.xf.x = 100.0, tree.xf.z = 12.5;
+  st.drawing.cadBlockRefs.push_back(tree);
+  st.drawing.cadBlockRefAttrs.push_back({});
+  const auto fit = [&] {  // a quarter turn left at twice the size: x' = -2y, y' = 2x
+    for (const char* line : {"0,0", "0,0", "100,0", "0,200", ""}) Cmd(st, log, line);
+    REQUIRE(st.alignLastResult.valid);
+    ApplyAlignCommand(st, log, true);
+  };
+  st.selection = {{SelectedEntity::Type::PdfUnderlay, 0}};
+  Cmd(st, log, "ALIGN");
+  fit();
+  CHECK(std::hypot(st.drawing.pdfAttachments[0].insertX, st.drawing.pdfAttachments[0].insertY - 200.0) < 1e-9);
+  CHECK(std::fabs(st.drawing.pdfAttachments[0].scale - 2.0) < 1e-12);
+  CHECK(std::fabs(st.drawing.pdfAttachments[0].rotationDeg - 90.0) < 1e-9);
+  CHECK(st.drawing.pdfAttachments[1].insertX == 100.0);  // not selected
+  CHECK(st.drawing.cadBlockRefs[0].xf.x == 100.0);
+
+  st.selection.clear();
+  st.selectedSurveyPointIndices.clear();
+  Cmd(st, log, "ALIGN");
+  Cmd(st, log, "");  // nothing picked: the whole drawing
+  fit();
+  CHECK(std::hypot(st.drawing.cadBlockRefs[0].xf.x, st.drawing.cadBlockRefs[0].xf.y - 200.0) < 1e-9);
+  CHECK(st.drawing.cadBlockRefs[0].xf.z == 12.5);  // the fit is in plan
+  CHECK(std::fabs(st.drawing.pdfAttachments[1].insertY - 200.0) < 1e-9);
+}

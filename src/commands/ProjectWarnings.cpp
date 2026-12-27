@@ -186,6 +186,7 @@ void TagClipboardOrigin(AppCommandState& st) {
   cb.srcTransformApplied = st.drawing.drawingSettings.transform.apply;
   cb.srcOriginX = st.drawing.worldDocumentOriginX;
   cb.srcOriginY = st.drawing.worldDocumentOriginY;
+  cb.content.drawingLayerTable = st.drawing.drawingLayerTable;  // see AddClipboardLayers
 }
 
 namespace {

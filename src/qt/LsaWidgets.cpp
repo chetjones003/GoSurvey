@@ -484,7 +484,8 @@ void PaintHeading(QPainter* painter, const QStyleOptionViewItem& option, const Q
   painter->setBrush(ink.cardBottom);
   painter->drawRoundedRect(QRectF(button).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
   painter->setPen(ink.soft);
-  painter->drawText(button, Qt::AlignCenter, QString("Select %1 shots").arg(index.data(LsaShotCountRole).toInt()));
+  painter->drawText(button, Qt::AlignCenter, index.data(LsaShotCountRole).toInt() == 1 ? QString("Select shot")
+                                                                : QString("Select %1 shots").arg(index.data(LsaShotCountRole).toInt()));
 }
 }  // namespace
 

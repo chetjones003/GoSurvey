@@ -1092,7 +1092,7 @@ void EditorWindow::ShowAlignResultsDialog() {
   dialog.setObjectName("alignResultsDialog");
   dialog.setWindowTitle("ALIGN — Helmert transformation");
   dialog.setWindowModality(Qt::ApplicationModal);
-  dialog.resize(560, 400);
+  dialog.resize(680, 400);
   auto* layout = new QVBoxLayout(&dialog);
   layout->setContentsMargins(10, 6, 10, 6);
   layout->setSpacing(6);
@@ -1108,7 +1108,9 @@ void EditorWindow::ShowAlignResultsDialog() {
   table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
   table->setColumnWidth(0, 34);
   table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-  table->horizontalHeader()->setStretchLastSection(true);
+  for (int column = 2; column < table->columnCount(); ++column)  // the residuals must show without scrolling
+    table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Stretch);
+  table->verticalHeader()->hide();
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
   table->setEditTriggers(QAbstractItemView::NoEditTriggers);
   layout->addWidget(table, 1);
@@ -1157,10 +1159,11 @@ void EditorWindow::ShowAlignResultsDialog() {
       const auto& cp = m_State.alignControlPts[static_cast<std::size_t>(i)];
       const double resid =
           res.valid && i < static_cast<int>(res.pairResiduals.size()) ? res.pairResiduals[static_cast<std::size_t>(i)] : 0.0;
-      auto* remove = new QPushButton("-", table);
+      auto* remove = new QToolButton(table);
+      remove->setText(QStringLiteral("−"));
+      remove->setToolTip("Leave this pair out");
       remove->setObjectName(QString("alignResultsRemove_%1").arg(i));
-      remove->setFixedWidth(28);
-      connect(remove, &QPushButton::clicked, &dialog, [&, i] {
+      connect(remove, &QToolButton::clicked, &dialog, [&, i] {
         if (i < 0 || i >= static_cast<int>(m_State.alignControlPts.size()))
           return;
         m_State.alignControlPts.erase(m_State.alignControlPts.begin() + i);

@@ -2,6 +2,7 @@
 #include "CadCommands.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include <cmath>
+#include <string>
 #include <algorithm>
 #include <unordered_set>
 
@@ -27,6 +28,17 @@ bool TraverseAdjustmentHasElevations(const LsaResult& result) {
 bool AcceptTraverseAdjustment(TraverseData& data, const LsaResult& result, std::string& error) {
   if (!ValidResult(result)) { error = "The adjustment has no valid, complete coordinate solution."; return false; }
   for (std::size_t i = 0; i < result.stationIds.size(); ++i) {
+    // Side shots hang off the station they were taken from, so they move with it.
+    for (const auto& leg : data.legs) {
+      if (leg.stationId != result.stationIds[i] || !leg.computed) continue;
+      for (auto& shot : data.sideShots) {
+        if (shot.atStationId != leg.stationId || !shot.computed) continue;
+        shot.computedEasting += result.adjEasting[i] - leg.computedEasting;
+        shot.computedNorthing += result.adjNorthing[i] - leg.computedNorthing;
+        if (TraverseAdjustmentHasElevations(result)) shot.computedElevation += result.adjElevation[i] - leg.computedElevation;
+      }
+      break;
+    }
     for (auto& leg : data.legs) {
       if (leg.stationId != result.stationIds[i]) continue;
       leg.computedEasting = result.adjEasting[i];
@@ -47,9 +59,10 @@ int CommitTraverseToDrawing(AppCommandState& state, const TraverseData& data,
   const auto projectUid = state.drawingTabs[state.activeDrawingIdx].projectUid;
   for (const auto& project : state.openProjects)
     if (project.uid == projectUid && project.readOnly) { log.push_back("TRAVERSE: the project is read-only; no points committed."); return 0; }
-  struct Point { int id; double e, n, z; };
+  struct Point { int id; double e, n, z; std::string name; };
   std::vector<Point> points;
   std::unordered_set<int> ids;
+  std::unordered_set<std::string> names;
   auto append = [&](int id, double e, double n, double z) {
     if (!std::isfinite(e) || !std::isfinite(n) || !std::isfinite(z)) return false;
     if (accepted) for (std::size_t i = 0; i < accepted->stationIds.size(); ++i) {
@@ -58,7 +71,10 @@ int CommitTraverseToDrawing(AppCommandState& state, const TraverseData& data,
       if (TraverseAdjustmentHasElevations(*accepted)) z = accepted->adjElevation[i];
       break;
     }
-    if (ids.insert(id).second) points.push_back({id, e, n, z});
+    if (!ids.insert(id).second) return true;
+    const std::string* name = TraverseStationName(data, id);
+    if (name && !name->empty()) names.insert(*name);
+    points.push_back({id, e, n, z, name && *name != std::to_string(id) ? *name : std::string()});
     return true;
   };
   bool valid = false;
@@ -74,8 +90,16 @@ int CommitTraverseToDrawing(AppCommandState& state, const TraverseData& data,
           station.elevation.present ? station.elevation.value : 0.0);
   for (const auto& leg : data.legs) if (leg.computed)
     valid &= append(leg.stationId, leg.computedEasting, leg.computedNorthing, leg.computedElevation);
-  for (const auto& shot : data.sideShots) if (shot.computed)
+  // A tie is one mark sighted from several setups, and each sight has its own id. The adjusted position
+  // goes in first; the other sights of that mark are checks, not more points.
+  if (accepted) for (const auto& shot : data.sideShots)
+    if (shot.computed && std::find(accepted->stationIds.begin(), accepted->stationIds.end(), shot.stationId) != accepted->stationIds.end())
+      valid &= append(shot.stationId, shot.computedEasting, shot.computedNorthing, shot.computedElevation);
+  for (const auto& shot : data.sideShots) if (shot.computed) {
+    const std::string* name = TraverseStationName(data, shot.stationId);
+    if (name && names.count(*name)) continue;
     valid &= append(shot.stationId, shot.computedEasting, shot.computedNorthing, shot.computedElevation);
+  }
   for (const auto& vector : data.gpsVectors) if (vector.computed)
     valid &= append(vector.toStationId, vector.computedToEasting, vector.computedToNorthing, vector.computedToElevation);
   if (accepted) for (std::size_t i = 0; i < accepted->stationIds.size(); ++i)
@@ -90,6 +114,7 @@ int CommitTraverseToDrawing(AppCommandState& state, const TraverseData& data,
   for (const auto& point : points) {
     state.drawing.createPointsOpts.startNumber = point.id;
     state.drawing.createPointsNextId = point.id;
+    state.drawing.createPointsOpts.defaultDescription = point.name.empty() ? options.defaultDescription : point.name;
     TryPlaceSurveyPoint(state, point.e - state.drawing.worldDocumentOriginX,
         point.n - state.drawing.worldDocumentOriginY, point.z, log, false);
   }

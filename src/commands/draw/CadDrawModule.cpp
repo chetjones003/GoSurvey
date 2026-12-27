@@ -409,7 +409,7 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
     return StepSubmitResult::Handled;
   }
 
-  if (low == "close" || low == "cl") {
+  if (low == "close" || low == "cl" || low == "c") {
     CancelSegmentAnglePick(st, nullptr);
     if (phase != PolylinePhase::NeedNextPoint || draftSegments == 0) {
       log.push_back("POLYLINE CLOSE — need at least one segment after the start point.");

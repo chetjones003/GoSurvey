@@ -348,8 +348,8 @@ void EditorWindow::ShowPdfAttachDialog() {
   auto* specifyInsert = new QCheckBox("Specify on-screen", &dialog);
   specifyInsert->setObjectName("pdfAttachSpecifyInsert");
   specifyInsert->setChecked(m_State.pdfAttachSpecifyInsert);
-  auto* x = number("pdfAttachX", m_State.pdfAttachInsertX, -1.e9, 1.e9, 1.0);
-  auto* y = number("pdfAttachY", m_State.pdfAttachInsertY, -1.e9, 1.e9, 1.0);
+  auto* x = number("pdfAttachX", m_State.pdfAttachInsertX + CadCoord::WorldOriginX(m_State), -1.e9, 1.e9, 1.0);
+  auto* y = number("pdfAttachY", m_State.pdfAttachInsertY + CadCoord::WorldOriginY(m_State), -1.e9, 1.e9, 1.0);
   auto* z = number("pdfAttachZ", 0.0, -1.e9, 1.e9, 1.0);
   z->setEnabled(false);
   auto* insertGroup = new QGroupBox("Insertion point", settingsHost);
@@ -367,7 +367,8 @@ void EditorWindow::ShowPdfAttachDialog() {
   auto* scaleGroup = new QGroupBox("Scale", settingsHost);
   auto* scaleForm = new QFormLayout(scaleGroup);
   scaleForm->addRow(specifyScale);
-  scaleForm->addRow("Scale factor", scale);
+  scaleForm->addRow("1 sheet inch =", scale);
+  scale->setToolTip("How many drawing units one inch on the sheet stands for. For a plan at 1\" = 40', type 40.");
   settingsLayout->addWidget(scaleGroup);
 
   auto* specifyRot = new QCheckBox("Specify on-screen", &dialog);
@@ -662,8 +663,8 @@ void EditorWindow::ShowPdfAttachDialog() {
     }
     std::snprintf(m_State.pdfAttachFilePath, sizeof(m_State.pdfAttachFilePath), "%s", utf8.constData());
     m_State.pdfAttachSelectedPage = page->value() - 1;
-    m_State.pdfAttachInsertX = x->value();
-    m_State.pdfAttachInsertY = y->value();
+    m_State.pdfAttachInsertX = x->value() - CadCoord::WorldOriginX(m_State);
+    m_State.pdfAttachInsertY = y->value() - CadCoord::WorldOriginY(m_State);
     m_State.pdfAttachScale = scale->value();
     m_State.pdfAttachRotDeg = rotation->value();
     m_State.pdfAttachRasterDpi = static_cast<float>(dpi->value());

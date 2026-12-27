@@ -632,7 +632,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
                               const std::unordered_map<std::string, std::string>& styles) const {
       EntityAttributes at{};
       at.layer = layer;
-      at.color = EntityColorStorage(c62, has420, rgb420, layer, lrgb);
+      at.color = EntityColorStorage(c62, has420, rgb420);
       if (!ltype.empty())
         at.linetype = CadCanonicalLinetypeNameForDxf(ltype);
       if (!plotStyleHandle.empty()) {
@@ -830,7 +830,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       }
       EntityAttributes at{};
       at.layer = lw.layer;
-      at.color = EntityColorStorage(lw.c62, lw.has420, lw.rgb420, lw.layer, layerRgb);
+      at.color = EntityColorStorage(lw.c62, lw.has420, lw.rgb420);
       if (!lw.ltype.empty())
         at.linetype = CadCanonicalLinetypeNameForDxf(lw.ltype);
       const int nv = static_cast<int>(lw.vx.size());

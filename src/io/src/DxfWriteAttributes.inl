@@ -15,6 +15,14 @@ uint32_t AttrResolvedRgbPacked(const EntityAttributes& e,
   return DxfRgbPackedFromAci(7);
 }
 
+/// DXF group 62 for an entity: 256 when it takes its layer's color, so the link survives the file;
+/// otherwise the closest palette color.
+int DxfEntityAci(const EntityAttributes& e, uint32_t resolvedRgb) {
+  if (e.color.empty() || e.color == "ByLayer")
+    return 256;
+  return DxfNearestAciFromRgbPacked(resolvedRgb);
+}
+
 void BuildExportLayerRgbHint(const AppCommandState& st, std::unordered_map<std::string, uint32_t>* hint) {
   hint->clear();
   std::unordered_set<std::string> layers;
