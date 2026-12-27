@@ -189,6 +189,29 @@ TEST_CASE("a revision shifted by 5 pt reports no changes after automatic alignme
   CHECK(pdfdiff::FindChanges(baseBmp, aligned, kPpp, kH, {}).regions.empty());
 }
 
+TEST_CASE("a number whose digits changed in place is found from the text, whatever the ink says", "[pdf][req393]") {
+  const std::vector<pdfview::DimText> base{{"101.90", 100, 100, 140, 112}, {"101.65", 100, 130, 140, 142}, {"GONE", 300, 300, 340, 312}};
+  // The revision sits 5 pt to the right; one value changed, one did not, one run is new.
+  const std::vector<pdfview::DimText> rev{{"101.09", 105, 100, 145, 112}, {"101.65", 105, 130, 145, 142}, {"NEW", 205, 200, 235, 212}};
+  const Transform shift{1, 0, -5, 0};
+  const TextChanges found = FindTextChanges(base, rev, shift);
+  REQUIRE(found.base.size() == 1);
+  REQUIRE(found.revision.size() == 1);
+  CHECK(found.base[0].y0 == Approx(100));
+  CHECK(found.revision[0].x0 == Approx(105));
+  // Without the alignment the runs no longer share a place, so nothing is claimed.
+  CHECK(FindTextChanges(base, rev, {}).base.empty());
+
+  // A unit marked changed is reported even when the two pictures are the same.
+  pdfview::Bitmap sheet = Blank(300, 200);
+  Draw(sheet, 200, {{100, 100, 110, 100}, {114, 100, 124, 100}});
+  PixRect unit{98, 95, 128, 105};
+  CHECK(pdfdiff::FindChanges(sheet, sheet, kPpp, 200, {}, {unit}, {unit}).regions.empty());
+  unit.changed = true;
+  const auto marked = pdfdiff::FindChanges(sheet, sheet, kPpp, 200, {}, {unit}, {unit}).regions;
+  REQUIRE(marked.size() == 1);
+}
+
 TEST_CASE("Write changes as markups: one annotation per region, right kind and box, sources untouched", "[issue732][req393]") {
   const auto src = TempPath("gosurvey_diff_src.pdf");
   {

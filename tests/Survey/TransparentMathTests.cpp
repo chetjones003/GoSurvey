@@ -165,6 +165,20 @@ TEST_CASE("TransparentMath: point ranges, stations, grades, and formatting", "[S
   CHECK(st::FormatBearingDms(150.0) == "S 30°00′00″ E");
 }
 
+TEST_CASE("TransparentMath: latitude and longitude with hemisphere letters", "[Survey][Transparent]") {
+  namespace st = survey::transparent;
+  double deg = 0.0;
+  REQUIRE(st::ParseLatLonDeg("32d31'45\"N", true, &deg));
+  CHECK(deg == Catch::Approx(32.0 + 31.0 / 60.0 + 45.0 / 3600.0).margin(1e-9));
+  REQUIRE(st::ParseLatLonDeg(" 93-45-10 W", false, &deg));
+  CHECK(deg == Catch::Approx(-(93.0 + 45.0 / 60.0 + 10.0 / 3600.0)).margin(1e-9));
+  REQUIRE(st::ParseLatLonDeg("-93.7502", false, &deg));
+  CHECK(deg == Catch::Approx(-93.7502).margin(1e-9));
+  CHECK_FALSE(st::ParseLatLonDeg("32.5W", true, &deg));
+  CHECK_FALSE(st::ParseLatLonDeg("-93.75W", false, &deg));
+  CHECK_FALSE(st::ParseLatLonDeg("W", false, &deg));
+}
+
 TEST_CASE("SurveyCalc: expressions, trig, vectors, snap placeholders, and feet-inches", "[Survey][Transparent][Calc]") {
   namespace sc = survey::calc;
 
@@ -203,6 +217,13 @@ TEST_CASE("SurveyCalc: expressions, trig, vectors, snap placeholders, and feet-i
   double ft = 0.0;
   REQUIRE(sc::ParseFeetInches("12'-7 1/2\"", &ft));
   CHECK(ft == Catch::Approx(12.625).margin(1e-9));
+
+  // Degrees, minutes and seconds inside an expression: a turned angle added to an azimuth
+  REQUIRE(sc::EvaluateImmediate("45d30'30\" + 12d15'45\"", &v));
+  CHECK(v.scalar == Catch::Approx(57.0 + 46.0 / 60.0 + 15.0 / 3600.0).margin(1e-9));
+  REQUIRE(sc::EvaluateImmediate("180d - 90d15'", &v));
+  CHECK(v.scalar == Catch::Approx(89.75).margin(1e-9));
+  CHECK_FALSE(sc::EvaluateImmediate("45dist", &v));
 
   // Feet and inches inside an expression
   const auto feet = [&](const char* text) {

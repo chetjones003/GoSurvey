@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <unordered_map>
 
 namespace pdfalign {
 
@@ -120,6 +121,44 @@ std::vector<PixRect> BoxesToPixels(const std::vector<pdfview::ObjBox>& boxes, co
     r.y1 = std::min(h, static_cast<int>(std::ceil((baseHPt - lo[1]) * pxPerPt)) + 1);
     if (r.x1 > r.x0 && r.y1 > r.y0)
       out.push_back(r);
+  }
+  return out;
+}
+
+TextChanges FindTextChanges(const std::vector<pdfview::DimText>& base, const std::vector<pdfview::DimText>& revision, const Transform& revToBase) {
+  TextChanges out;
+  // Runs are looked up by where they start: a run that kept its place starts within a point or two of the old one.
+  constexpr double cell = 8.0, startTolPt = 3.0;
+  const auto key = [](double x, double y) {
+    return (static_cast<int64_t>(std::floor(x / cell)) << 32) ^ (static_cast<int64_t>(std::floor(y / cell)) & 0xffffffffLL);
+  };
+  const auto valid = [](const pdfview::DimText& t) { return std::isfinite(t.x0) && std::isfinite(t.y0) && std::isfinite(t.x1) && std::isfinite(t.y1); };
+  std::unordered_multimap<int64_t, size_t> at;
+  for (size_t i = 0; i < base.size(); ++i)
+    if (valid(base[i]))
+      at.emplace(key(base[i].x0, base[i].y0), i);
+  for (const pdfview::DimText& r : revision) {
+    if (!valid(r))
+      continue;
+    const Pt a = revToBase.Apply({r.x0, r.y0}), b = revToBase.Apply({r.x1, r.y1});
+    bool same = false;
+    const pdfview::DimText* other = nullptr;
+    for (int dx = -1; dx <= 1; ++dx)
+      for (int dy = -1; dy <= 1; ++dy) {
+        const auto range = at.equal_range(key(a.x + dx * cell, a.y + dy * cell));
+        for (auto it = range.first; it != range.second; ++it) {
+          const pdfview::DimText& t = base[it->second];
+          // Same start and same height: the same run, whose length may have changed with its text.
+          if (std::hypot(t.x0 - a.x, t.y0 - a.y) > startTolPt || std::fabs((t.y1 - t.y0) - (b.y - a.y)) > startTolPt)
+            continue;
+          same = same || t.text == r.text;
+          other = &t;
+        }
+      }
+    if (same || other == nullptr)
+      continue; // unchanged, or new here: new text is ink of its own and the picture finds it
+    out.base.push_back({other->x0, other->y0, other->x1, other->y1});
+    out.revision.push_back({r.x0, r.y0, r.x1, r.y1});
   }
   return out;
 }
@@ -335,7 +374,7 @@ void MarkOnlyIn(const pdfview::Bitmap& sheet, const pdfview::Bitmap& other, cons
         inkN += ink[p];
         onlyN += only[p];
       }
-    const bool changed = (onlyN >= 3 && onlyN * 1000 >= inkN * 25) || strictlyChangedIn(u.x0, u.y0, u.x1, u.y1);
+    const bool changed = u.changed || (onlyN >= 3 && onlyN * 1000 >= inkN * 25) || strictlyChangedIn(u.x0, u.y0, u.x1, u.y1);
     for (int y = u.y0; y < u.y1; ++y)
       for (int x = u.x0; x < u.x1; ++x) {
         const size_t p = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);

@@ -111,6 +111,25 @@ std::size_t FeetInchLiteralLength(const std::string& src, std::size_t i) {
   return dash ? i - start : in - start;
 }
 
+/// Length of the angle literal at \p i (`45d30'30"`, `45d30'`, `45d`), or 0 when the text there is not one.
+std::size_t AngleLiteralLength(const std::string& src, std::size_t i) {
+  const std::size_t start = i;
+  const auto digit = [&](std::size_t k) { return k < src.size() && std::isdigit(static_cast<unsigned char>(src[k])); };
+  const auto part = [&](std::size_t k, char mark) {  // digits[.digits] closed by the mark; returns k when there is none
+    std::size_t e = k;
+    while (digit(e)) ++e;
+    if (e > k && e < src.size() && src[e] == '.') { ++e; while (digit(e)) ++e; }
+    return e > k && e < src.size() && src[e] == mark ? e + 1 : k;
+  };
+  while (digit(i)) ++i;
+  if (i == start || i >= src.size() || (src[i] != 'd' && src[i] != 'D')) return 0;
+  ++i;
+  i = part(i, '\'');
+  i = part(i, '"');
+  // `45dist` is a typing slip, not 45 degrees.
+  return i < src.size() && std::isalnum(static_cast<unsigned char>(src[i])) ? 0 : i - start;
+}
+
 bool Tokenize(const std::string& src, std::vector<Token>* out, std::string* err) {
   out->clear();
   std::size_t i = 0;
@@ -121,6 +140,17 @@ bool Tokenize(const std::string& src, std::vector<Token>* out, std::string* err)
       continue;
     }
     if (std::isdigit(c) || (c == '.' && i + 1 < src.size() && std::isdigit(static_cast<unsigned char>(src[i + 1])))) {
+      if (const std::size_t len = AngleLiteralLength(src, i); len > 0) {
+        const std::string text = src.substr(i, len);
+        double deg = 0.0;
+        if (!survey::transparent::ParseAngleDeg(text, false, &deg)) {
+          if (err) *err = "Invalid degrees, minutes and seconds in expression.";
+          return false;
+        }
+        out->push_back({TokKind::Number, text, deg});
+        i += len;
+        continue;
+      }
       if (const std::size_t len = FeetInchLiteralLength(src, i); len > 0) {
         const std::string text = src.substr(i, len);
         double feet = 0.0;

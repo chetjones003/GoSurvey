@@ -59,7 +59,7 @@ void PdfWindow::BeginCompare() {
   m_Compare = std::make_unique<CompareSession>();
   m_Compare->source = path;
   m_Compare->basePage = CurrentPage();
-  m_Compare->revisionPage = 0;
+  m_Compare->revisionPage = m_Compare->basePage; // same sheet first; the worker clamps it to a shorter revision
   {
     const QSignalBlocker baseBlock(m_CompareBasePage);
     const QSignalBlocker revisionBlock(m_CompareRevisionPage);
@@ -86,11 +86,11 @@ void PdfWindow::StartCompare(bool findChanges) {
   auto* existingRevision = m_Compare->revision.get();
   const auto path = std::filesystem::path(m_Compare->source.toStdWString());
   const auto cancel = &m_Compare->cancel;
-  const int bp = m_Compare->basePage, rp = m_Compare->revisionPage;
+  const int bp = m_Compare->basePage, requestedRevisionPage = m_Compare->revisionPage;
   const auto requestedTransform = m_Compare->transform;
   const auto diffSettings = m_Compare->settings;
   const bool hadAlignment = m_Compare->aligned;
-  m_CompareWork = std::async(std::launch::async, [base, existingRevision, path, cancel, bp, rp, requestedTransform, diffSettings, hadAlignment, findChanges]() noexcept { // NOLINT(bugprone-exception-escape): catches worker failures; clang-tidy attributes potential std::async/STL allocation exceptions to the call operator.
+  m_CompareWork = std::async(std::launch::async, [base, existingRevision, path, cancel, bp, requestedRevisionPage, requestedTransform, diffSettings, hadAlignment, findChanges]() noexcept { // NOLINT(bugprone-exception-escape): catches worker failures; clang-tidy attributes potential std::async/STL allocation exceptions to the call operator.
     CompareOutcome out;
     try {
     std::unique_ptr<pdfview::PdfDocument> opened;
@@ -100,6 +100,8 @@ void PdfWindow::StartCompare(bool findChanges) {
       if (!result.doc) { out.error = result.error; return out; }
       opened = std::move(result.doc); revision = opened.get();
     }
+    const int rp = std::min(requestedRevisionPage, revision->PageCount() - 1);
+    out.revisionPage = rp;
     if (bp < 0 || bp >= base->PageCount() || rp < 0 || rp >= revision->PageCount()) return out;
     const auto bs = base->Sizes()[bp]; const auto rs = revision->Sizes()[rp];
     if (!(bs.wPt > 0 && bs.hPt > 0 && rs.wPt > 0 && rs.hPt > 0) ||
@@ -126,8 +128,23 @@ void PdfWindow::StartCompare(bool findChanges) {
     std::vector<pdfview::ObjBox> baseBoxes, revisionBoxes;
     const bool hasBaseBoxes = base->TextBoxes(bp, baseBoxes, [cancel] { return cancel->load(); });
     const bool hasRevisionBoxes = revision->TextBoxes(rp, revisionBoxes, [cancel] { return cancel->load(); });
-    const auto baseUnits = hasBaseBoxes ? pdfalign::BoxesToPixels(baseBoxes, {}, bs.hPt, pxPerPt, bw, bh) : std::vector<pdfalign::PixRect>{};
-    const auto revisionUnits = hasRevisionBoxes ? pdfalign::BoxesToPixels(revisionBoxes, out.alignment.xf, bs.hPt, pxPerPt, bw, bh) : std::vector<pdfalign::PixRect>{};
+    auto baseUnits = hasBaseBoxes ? pdfalign::BoxesToPixels(baseBoxes, {}, bs.hPt, pxPerPt, bw, bh) : std::vector<pdfalign::PixRect>{};
+    auto revisionUnits = hasRevisionBoxes ? pdfalign::BoxesToPixels(revisionBoxes, out.alignment.xf, bs.hPt, pxPerPt, bw, bh) : std::vector<pdfalign::PixRect>{};
+    // A changed digit can lie within the ink tolerance of the old one, so text that reads differently is marked outright.
+    std::vector<pdfview::DimText> baseTexts, revisionTexts;
+    std::vector<pdfview::DimSeg> unusedSegments;
+    if (base->AuditPageData(bp, baseTexts, unusedSegments, [cancel] { return cancel->load(); }) &&
+        revision->AuditPageData(rp, revisionTexts, unusedSegments, [cancel] { return cancel->load(); })) {
+      const auto changedText = pdfalign::FindTextChanges(baseTexts, revisionTexts, out.alignment.xf);
+      const auto addChanged = [&](const std::vector<pdfview::ObjBox>& boxes, const pdfalign::Transform& toBase, std::vector<pdfalign::PixRect>& units) {
+        for (auto rect : pdfalign::BoxesToPixels(boxes, toBase, bs.hPt, pxPerPt, bw, bh)) {
+          rect.changed = true;
+          units.push_back(rect);
+        }
+      };
+      addChanged(changedText.base, {}, baseUnits);
+      addChanged(changedText.revision, out.alignment.xf, revisionUnits);
+    }
     const uint8_t blue[3] = {255, 55, 30}, red[3] = {30, 55, 255};
     pdfview::Bitmap baseOnly, revisionOnly;
     pdfalign::MarkOnlyIn(out.base, out.aligned, blue, baseOnly, pxPerPt, baseUnits);
@@ -143,7 +160,7 @@ void PdfWindow::StartCompare(bool findChanges) {
       if (revisionOnly.bgra[i * 4 + 3]) std::copy_n(revisionOnly.bgra.data() + i * 4, 3, out.revisionView.bgra.data() + i * 4);
     }
     if (findChanges && !cancel->load()) {
-      auto found = pdfdiff::FindChanges(out.base, out.aligned, pxPerPt, bs.hPt, diffSettings, {}, {}, [cancel] { return cancel->load(); });
+      auto found = pdfdiff::FindChanges(out.base, out.aligned, pxPerPt, bs.hPt, diffSettings, baseUnits, revisionUnits, [cancel] { return cancel->load(); });
       if (!found.cancelled) out.changes = std::move(found);
       else return out;
     }
@@ -182,9 +199,10 @@ void PdfWindow::PollCompare() {
   if (out.openedRevision) {
     StopCompareDetail(); // a worker reads the revision through a raw pointer
     m_Compare->revision = std::move(out.openedRevision);
+    m_Compare->revisionPage = out.revisionPage;
     const QSignalBlocker block(m_CompareRevisionPage);
     m_CompareRevisionPage->setRange(1, m_Compare->revision->PageCount());
-    m_CompareRevisionPage->setValue(std::clamp(m_Compare->revisionPage + 1, 1, m_Compare->revision->PageCount()));
+    m_CompareRevisionPage->setValue(m_Compare->revisionPage + 1);
   }
   m_Compare->automatic = out.automaticTransform;
   if (!m_Compare->aligned) m_Compare->transform = out.alignment.xf;

@@ -4,7 +4,8 @@
 // PDFium or OpenGL dependencies, so every rule is unit-testable. Points are PDF points from a page's
 // bottom-left corner, as the viewer reports them.
 
-#include "GoSurvey/Pdf/PdfDocument.hpp" // Bitmap only
+#include "GoSurvey/Pdf/PdfDimAudit.hpp" // DimText only
+#include "GoSurvey/Pdf/PdfDocument.hpp" // Bitmap and ObjBox only
 
 #include <functional>
 #include <string>
@@ -54,7 +55,16 @@ void ResampleAligned(const pdfview::Bitmap& rev, float revHPt, float revPxPerPt,
 /// A pixel rectangle, x0 / y0 inclusive, x1 / y1 exclusive.
 struct PixRect {
   int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  bool changed = false; ///< known to differ already (its text reads differently), whatever its ink says
 };
+
+/// Text runs of the two sheets that sit in the same place but read differently (101.90 against 101.09): their
+/// boxes, each in its own page's points. Drawn digits can sit within the ink tolerance of one another, so the
+/// picture alone misses these. \p revToBase carries a revision box onto the base page.
+struct TextChanges {
+  std::vector<pdfview::ObjBox> base, revision;
+};
+TextChanges FindTextChanges(const std::vector<pdfview::DimText>& base, const std::vector<pdfview::DimText>& revision, const Transform& revToBase);
 
 /// \p boxes (a sheet's text-run boxes, in its own page points) as pixel rectangles on the base's grid: carried through \p toBase,
 /// then to pixels at \p pxPerPt for a base page \p baseHPt tall, padded a pixel, clipped to w x h.

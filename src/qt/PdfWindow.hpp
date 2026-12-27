@@ -404,6 +404,7 @@ private:
   pdfview::DimMatchSet m_AuditMatches;
   int m_AuditPage = -1;
   bool m_AuditReady = false;
+  pdfview::PageScale m_AuditScale; ///< the scale the shown verdicts were judged against
   std::vector<int> m_AuditRows;
   void StartScaleAudit();
   void PollScaleAudit();
@@ -419,6 +420,7 @@ private:
     pdfalign::AutoResult alignment;
     pdfalign::Transform automaticTransform;
     bool hasAlignment = false;
+    int revisionPage = 0;
     pdfdiff::Result changes;
   };
   struct CompareSession {
