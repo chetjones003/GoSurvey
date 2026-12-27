@@ -97,4 +97,8 @@ struct AutoResult {
 AutoResult AutoAlign(const pdfview::Bitmap& base, double baseHPt, const pdfview::Bitmap& rev, double revHPt, double pxPerPt,
                      const std::function<bool()>& cancel = {});
 
+/// AutoResult::confidence for an alignment that was chosen by hand: \p revToBase is scored as it is, not refined.
+double AlignmentConfidence(const pdfview::Bitmap& base, double baseHPt, const pdfview::Bitmap& rev, double revHPt, double pxPerPt,
+                           const Transform& revToBase);
+
 } // namespace pdfalign

@@ -115,6 +115,9 @@ TEST_CASE("automatic alignment finds a known shift, scale and 2 degree rotation"
   const AutoResult r = AutoAlign(Sheet(base), kH, Sheet(rev), kH, kPpp);
   REQUIRE(r.matched);
   CHECK(r.confidence > 0.9);
+  // An alignment picked by hand is scored as picked: the right one high, none at all low.
+  CHECK(AlignmentConfidence(Sheet(base), kH, Sheet(rev), kH, kPpp, truth) > 0.9);
+  CHECK(AlignmentConfidence(Sheet(base), kH, Sheet(rev), kH, kPpp, {}) < kLowConfidence);
   for (const Pt q : {Pt{0, 0}, Pt{kW, 0}, Pt{kW, kH}, Pt{0, kH}, Pt{400, 300}}) {
     CHECK(r.xf.Apply(q).x == Approx(truth.Apply(q).x).margin(0.5));
     CHECK(r.xf.Apply(q).y == Approx(truth.Apply(q).y).margin(0.5));

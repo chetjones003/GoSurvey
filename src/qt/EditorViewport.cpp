@@ -2011,6 +2011,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     m_State.uiCursorWorldX = CadCoord::WorldXFromLocal(m_State, m_Cursor.x);
     m_State.uiCursorWorldY = CadCoord::WorldYFromLocal(m_State, m_Cursor.y);
     m_State.uiCursorWorldZ = m_Cursor.z;
+    CadResolveSolidCursor(m_State, m_Cursor, CadViewIsPlan(m_State) ? nullptr : &ray);
     m_State.alignmentCursorReadout = AlignmentCursorReadout(m_State, m_Cursor.x, m_Cursor.y, camera.orthoHalfH * 0.1);
     if (cursorChanged) cursorChanged(m_Cursor.x, m_Cursor.y, m_Cursor.z);
     if (midCmdUsesSnap) {  // a pick spends the tracking points; the next point starts clean
@@ -2800,6 +2801,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     m_State.uiCursorWorldX = CadCoord::WorldXFromLocal(m_State, m_Cursor.x);
     m_State.uiCursorWorldY = CadCoord::WorldYFromLocal(m_State, m_Cursor.y);
     m_State.uiCursorWorldZ = m_Cursor.z;
+    CadResolveSolidCursor(m_State, m_Cursor, CadViewIsPlan(m_State) ? nullptr : &ray);
     SyncSelectionBoxAnchor();
     RefreshSelectionBoxPreview();
     const auto route = ViewportClickRouteFor(m_State);

@@ -904,10 +904,6 @@ void CadResolvePressPullPick(AppCommandState& st, const ray3d::Vec3& cursorOnPla
   if (pp->phase != stepengine::PressPullPhase::WaitDistance)
     return;
 
-  (void)cursorOnPlane;
-  if (!ray || !ray->valid())
-    return;
-
   ray3d::Vec3 anchor{};
   ray3d::Vec3 axis{};
   if (pp->onFace) {
@@ -917,13 +913,7 @@ void CadResolvePressPullPick(AppCommandState& st, const ray3d::Vec3& cursorOnPla
     anchor = pp->profile.plane.origin;
     axis = pp->profile.plane.zAxis;
   }
-  double d = 0.0;
-  if (!CadAxisDragParam(anchor, axis, *ray, &d))
-    return;
-  if (!std::isfinite(d) || std::fabs(d) <= 1e-9)
-    return;
-  pp->distPick = d;
-  pp->distPickValid = true;
+  pp->distPickValid = CadSolidAxisPick(st, anchor, axis, cursorOnPlane, ray, &pp->distPick);
 }
 
 bool CadApplyPushPull(AppCommandState& st, const SelectedSubObject& ref, double distance,

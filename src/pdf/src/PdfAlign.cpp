@@ -560,7 +560,7 @@ struct Fit {
 /// Iterative closest point from start: pair each revision ink point with the nearest base ink point inside a gate
 /// that narrows each round, fit shift + scale + rotation to the pairs, repeat.
 Fit Refine(const Ink2& pts, const std::vector<int32_t>& nn, const pdfview::Bitmap& base, double baseHPt, double ppp, Transform start,
-           const std::function<bool()>& cancel) {
+           const std::function<bool()>& cancel, int rounds = 60) {
   const double kMaxRot = 5.5 * kPi / 180.0;
   const auto nearestFor = [&](const Transform& t, size_t i, double& nx, double& ny, double& dist) {
     const Pt q = t.Apply({pts.x[i], pts.y[i]});
@@ -578,7 +578,7 @@ Fit Refine(const Ink2& pts, const std::vector<int32_t>& nn, const pdfview::Bitma
   Transform t = start;
   double gate = std::max(30.0, 0.02 * std::max(base.w, base.h) / ppp);
   const double finalGate = std::max(2.0, 2.0 / ppp);
-  for (int it = 0; it < 60; ++it) {
+  for (int it = 0; it < rounds; ++it) {
     if (cancel && cancel())
       break;
     gate = std::max(finalGate, gate * 0.85);
@@ -669,6 +669,13 @@ AutoResult AutoAlign(const pdfview::Bitmap& base, double baseHPt, const pdfview:
   if (res.matched)
     res.xf = best.xf; // otherwise the identity: no match is claimed
   return res;
+}
+
+double AlignmentConfidence(const pdfview::Bitmap& base, double baseHPt, const pdfview::Bitmap& rev, double revHPt, double pxPerPt,
+                           const Transform& revToBase) {
+  if (base.w <= 0 || rev.w <= 0 || pxPerPt <= 0.0)
+    return 0.0;
+  return Refine(InkPoints(rev, revHPt, pxPerPt, 60000), NearestInk(base), base, baseHPt, pxPerPt, revToBase, {}, 0).confidence;
 }
 
 } // namespace pdfalign

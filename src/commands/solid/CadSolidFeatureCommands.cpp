@@ -156,23 +156,8 @@ void CadResolveExtrudePick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane
   if (es->phase != stepengine::ExtrudePhase::WaitHeight || es->profiles.empty())
     return;
 
-  (void)cursorOnPlane;
-  if (!ray || !ray->valid())
-    return;
   const ucs::Ucs& plane = es->profiles.front().plane;
-  const ray3d::Vec3 axisDir = plane.zAxis;
-  const ray3d::Vec3 w0 = ray3d::Sub(plane.origin, ray->origin);
-  const double b = ray3d::Dot(axisDir, ray->dir);
-  const double den = 1.0 - b * b;
-  if (!(den > 1e-9))
-    return;
-  const double dv = ray3d::Dot(axisDir, w0);
-  const double ev = ray3d::Dot(ray->dir, w0);
-  const double h = (b * ev - dv) / den;
-  if (!std::isfinite(h) || std::fabs(h) <= 1e-9)
-    return;
-  es->heightPick = h;
-  es->heightPickValid = true;
+  es->heightPickValid = CadSolidAxisPick(st, plane.origin, plane.zAxis, cursorOnPlane, ray, &es->heightPick);
 }
 
 static void CommitExtrude(AppCommandState& st, double height, std::vector<std::string>& log) {

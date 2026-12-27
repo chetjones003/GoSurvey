@@ -122,7 +122,11 @@ void PdfWindow::StartCompare(bool findChanges) {
     out.alignment = pdfalign::AutoAlign(out.base, bs.hPt, out.revision, rs.hPt, pxPerPt, [cancel] { return cancel->load(); });
     out.hasAlignment = true;
     out.automaticTransform = out.alignment.xf;
-    if (hadAlignment) out.alignment.xf = requestedTransform;
+    if (hadAlignment) {
+      out.alignment.xf = requestedTransform;
+      out.alignment.confidence = pdfalign::AlignmentConfidence(out.base, bs.hPt, out.revision, rs.hPt, pxPerPt, requestedTransform);
+      out.alignment.matched = out.alignment.confidence >= pdfalign::kLowConfidence;
+    }
     pdfalign::ResampleAligned(out.revision, rs.hPt, static_cast<float>(pxPerPt), out.alignment.xf,
         bw, bh, static_cast<float>(pxPerPt), bs.hPt, out.aligned);
     std::vector<pdfview::ObjBox> baseBoxes, revisionBoxes;
@@ -243,6 +247,8 @@ void PdfWindow::PollCompare() {
           ? "No changes found at this tolerance."
           : QString("%1 changes found · scroll the list to review all results").arg(m_Compare->changes.size()));
     }
+  } else if (auto* count = findChild<QLabel*>("pdfCompareResultCount")) {
+    count->setText("Press Find changes to list what differs.");
   }
   ClearCompareDetail();
   RequestCompareDetail();

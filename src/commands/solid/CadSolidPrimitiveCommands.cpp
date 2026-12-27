@@ -382,6 +382,26 @@ int CadSolidCurrentPickParam(const AppCommandState& st) {
   return -1;
 }
 
+bool CadSolidAxisPick(const AppCommandState& st, const ray3d::Vec3& anchor, const ray3d::Vec3& axis,
+                      const ray3d::Vec3& cursor, const ray3d::Ray* ray, double* out) {
+  constexpr double kMinDistance = 1e-9;
+  double along = 0.0;
+  if (st.viewportSnapPickValid)
+    along = ray3d::Dot(axis, ray3d::Sub(cursor, anchor));
+  if (std::fabs(along) <= kMinDistance && !(ray && ray->valid() && CadAxisDragParam(anchor, axis, *ray, &along)))
+    return false;
+  if (!std::isfinite(along) || std::fabs(along) <= kMinDistance)
+    return false;
+  *out = along;
+  return true;
+}
+
+void CadResolveSolidCursor(AppCommandState& st, const ray3d::Vec3& cursor, const ray3d::Ray* ray) {
+  CadResolveSolidPick(st, cursor, ray);
+  CadResolveExtrudePick(st, cursor, ray);
+  CadResolvePressPullPick(st, cursor, ray);
+}
+
 void CadResolveSolidPick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane, const ray3d::Ray* ray) {
   auto* ss = st.sessionAs<stepengine::SolidPrimitiveSession>();
   if (!ss)
@@ -397,7 +417,11 @@ void CadResolveSolidPick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane, 
   const SolidParamSpec* specs = CadSolidParamSpecs(ss->solidKind, &specCount);
 
   const ucs::Ucs f = CadSolidPlacementFrameFor(st);
-  const ray3d::Vec3 d = ray3d::Sub(cursorOnPlane, ss->solidBase);
+  // A base above the work plane is measured on its own plane: the ray meets the two at different places.
+  ray3d::Vec3 onBase = cursorOnPlane;
+  if (ray && !st.viewportSnapPickValid)
+    (void)ray3d::RayPlaneIntersect(*ray, {ss->solidBase, f.zAxis}, &onBase);
+  const ray3d::Vec3 d = ray3d::Sub(onBase, ss->solidBase);
   const double inPlaneX = ray3d::Dot(d, f.xAxis);
   const double inPlaneY = ray3d::Dot(d, f.yAxis);
 
@@ -412,21 +436,9 @@ void CadResolveSolidPick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane, 
     ss->solidPickB = inPlaneY;
     ss->solidPickValid = std::fabs(inPlaneX) > 1e-9 && std::fabs(inPlaneY) > 1e-9;
     break;
-  case SolidPickKind::Height: {
-    if (!ray || !ray->valid())
-      break;
-    const ray3d::Vec3 axisDir = f.zAxis;
-    const ray3d::Vec3 w0 = ray3d::Sub(ss->solidBase, ray->origin);
-    const double b = ray3d::Dot(axisDir, ray->dir);
-    const double den = 1.0 - b * b;
-    if (!(den > 1e-9))
-      break;
-    const double dv = ray3d::Dot(axisDir, w0);
-    const double ev = ray3d::Dot(ray->dir, w0);
-    ss->solidPickA = (b * ev - dv) / den;
-    ss->solidPickValid = std::fabs(ss->solidPickA) > 1e-9;
+  case SolidPickKind::Height:
+    ss->solidPickValid = CadSolidAxisPick(st, ss->solidBase, f.zAxis, cursorOnPlane, ray, &ss->solidPickA);
     break;
-  }
   case SolidPickKind::Typed:
     break;
   }
