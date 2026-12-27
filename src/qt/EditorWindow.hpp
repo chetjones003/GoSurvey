@@ -12,6 +12,7 @@
 #include <optional>
 #include "CadCommands.hpp"
 #include "CadDynInput.hpp"
+#include "ObjectSnapModes.hpp"
 #include "WikiContent.hpp"
 #include "GoSurvey/Pdf/PdfCoordExtract.hpp"
 
@@ -144,6 +145,7 @@ private:
   bool DraftingInputEvent(QObject* watched, QEvent* event);
   void CancelDraftingInput();
   void ShowPolarSettings();
+  void ShowSnapModes(QToolButton* button, const std::vector<ObjectSnapMode>& modes);
   void ShowSnapOverride(const QPoint& position);
   /// The user manual, open at `topicCommand`'s page, else the page for the hovered control's
   /// `uiTooltip`, else (both empty) the running or last command's.

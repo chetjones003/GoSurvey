@@ -242,7 +242,7 @@ void VpThawSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
 }
 
 StepDescriptor ExtractCenterlineSession::currentStep(const AppCommandState&) const {
-  return StepDescriptor::Custom("", StepClickRoute::ExtractCenterlinePick, BlankEnterPolicy::Custom);
+  return StepDescriptor::Custom("Hover a scanned pipe and click", StepClickRoute::ExtractCenterlinePick, BlankEnterPolicy::Custom);
 }
 
 StepSubmitResult ExtractCenterlineSession::onText(AppCommandState&, const std::string&,

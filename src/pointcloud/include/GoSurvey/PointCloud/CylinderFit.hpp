@@ -19,9 +19,9 @@ struct FitResult {
 
   /// Unit vector along the fitted axis. Sign is arbitrary (fit from an unordered point set).
   double axisX = 0, axisY = 0, axisZ = 0;
-  /// A point on the axis: the neighborhood centroid, projected axially to the fit's center of mass.
+  /// A point on the axis: the centre of the circle fitted to the points across the axis.
   double centerX = 0, centerY = 0, centerZ = 0;
-  /// Least-squares radius: the mean radial distance of inlier points from the axis.
+  /// Least-squares radius of the fitted cylinder.
   double radius = 0;
   /// RMS of (radial distance - radius) across inlier points — the fit-quality gate REQ-347 requires.
   double rmsResidual = 0;
@@ -49,10 +49,10 @@ struct FitParams {
 /// Fits a cylinder axis to `pointsXyz` (interleaved x,y,z, stride 3) by:
 ///  1. PCA of the centered neighborhood (3x3 covariance, Jacobi eigen-decomposition) — the
 ///     dominant eigenvector is the least-squares best-fit LINE through the points (minimizes the
-///     sum of squared perpendicular distances), which is the axis estimate for a neighborhood
-///     elongated along a pipe segment (see TASK-271 ASSUMPTION-1).
-///  2. Projecting every point onto the plane perpendicular to that axis and computing its radial
-///     distance from the axis; the least-squares radius is the mean of those distances.
+///     sum of squared perpendicular distances), a first estimate of the axis.
+///  2. Fitting a circle to the points across that axis, then settling direction, centre and radius
+///     together by least squares on each point's distance to the cylinder. A pipe scanned from one
+///     side still gets its true centre (at least about 135 degrees of it must be seen).
 ///  3. The RMS of (radial distance - radius) gauges how cylindrical the neighborhood actually is;
 ///     `params.maxResidualToRadiusRatio` gates acceptance.
 /// Returns `FitResult{ok=false}` if there are fewer than `params.minPoints` points, the points are

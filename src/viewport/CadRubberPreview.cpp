@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 
@@ -946,5 +947,27 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
   if (const auto* ec = cmd.sessionAs<stepengine::ExtractCenterlineSession>(); ec && ec->hoverValid) {
     PushRubberSegViewRel(rubberLines, ec->p0X, ec->p0Y, ec->p1X, ec->p1Y, 0., 0.,
                          static_cast<double>(ec->p0Z), ec->p1Z);
+    // The fitted pipe's rim at both ends, so the size it found shows too.
+    const double dx = ec->p1X - ec->p0X, dy = ec->p1Y - ec->p0Y, dz = ec->p1Z - ec->p0Z;
+    const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (length > 1e-9 && ec->radius > 0.0) {
+      const double ax = dx / length, ay = dy / length, az = dz / length;
+      double ux = std::abs(ax) < 0.9 ? 1.0 : 0.0, uy = 1.0 - ux, uz = 0.0;
+      const double along = ux * ax + uy * ay;
+      ux -= along * ax; uy -= along * ay; uz -= along * az;
+      const double uLength = std::sqrt(ux * ux + uy * uy + uz * uz);
+      ux /= uLength; uy /= uLength; uz /= uLength;
+      const double vx = ay * uz - az * uy, vy = az * ux - ax * uz, vz = ax * uy - ay * ux;
+      constexpr int kSides = 32;
+      const auto rim = [&](double t, int side) {
+        const double angle = 6.283185307179586 * side / kSides, c = ec->radius * std::cos(angle), s = ec->radius * std::sin(angle);
+        return std::array<double, 3>{ec->p0X + t * dx + c * ux + s * vx, ec->p0Y + t * dy + c * uy + s * vy, ec->p0Z + t * dz + c * uz + s * vz};
+      };
+      for (int side = 0; side < kSides; ++side)
+        for (const double t : {0.0, 1.0}) {
+          const auto a = rim(t, side), b = rim(t, side + 1);
+          PushRubberSegViewRel(rubberLines, a[0], a[1], b[0], b[1], 0., 0., a[2], b[2]);
+        }
+    }
   }
 }

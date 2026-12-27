@@ -856,11 +856,12 @@ void EditorWindow::ShowSettings() {
   checkField(snapForm, "settingsObjectSnapTracking", "Enable object snap tracking", &m_State.objectSnapTracking);
   floatField(snapForm, "settingsSnapAperture", "Snap aperture", &m_State.objectSnapAperturePx, 4, 64, 1, 0, " px");
   floatField(snapForm, "settingsSnapMarkerSize", "Marker half-size", &m_State.objectSnapGlyphHalfPx, 3, 48, 1, 0, " px");
-  const auto addSnapModes = [&](const char* title, std::initializer_list<std::pair<const char*, bool*>> modes) {
+  const auto addSnapModes = [&](const char* title, const std::vector<ObjectSnapMode>& modes) {
     auto* group = new QGroupBox(title, dialog);
     auto* grid = new QGridLayout(group);
     int index = 0;
-    for (const auto& [label, value] : modes) {
+    for (const auto& [label, on] : modes) {
+      bool* value = &(m_State.*on);
       auto* box = new QCheckBox(label, group);
       box->setChecked(*value);
       grid->addWidget(box, index / 2, index % 2);
@@ -869,21 +870,11 @@ void EditorWindow::ShowSettings() {
     }
     layout->addWidget(group);
   };
-  addSnapModes("Running object snaps", {
-      {"Endpoint", &m_State.objectSnapEndpoint}, {"Midpoint", &m_State.objectSnapMidpoint},
-      {"Center", &m_State.objectSnapCenter}, {"Geometric center", &m_State.objectSnapGeometricCenter},
-      {"Quadrant", &m_State.objectSnapQuadrant}, {"Intersection", &m_State.objectSnapIntersection},
-      {"Apparent intersection", &m_State.objectSnapApparentIntersection}, {"Perpendicular", &m_State.objectSnapPerpendicular},
-      {"Station", &m_State.objectSnapStation}, {"Node", &m_State.objectSnapNode},
-      {"Survey point", &m_State.objectSnapSurveyPoint}, {"Surface", &m_State.objectSnapSurface},
-      {"Point cloud", &m_State.objectSnapPointCloud}});
+  addSnapModes("Running object snaps", kObjectSnapModes);
   auto* snap3d = new QFormLayout;
   layout->addLayout(snap3d);
   checkField(snap3d, "settingsObjectSnap3d", "Enable 3D object snap", &m_State.objectSnap3dEnabled);
-  addSnapModes("Running 3D object snaps", {
-      {"Vertex", &m_State.objectSnap3dVertex}, {"Edge midpoint", &m_State.objectSnap3dMidpointEdge},
-      {"Nearest point on face", &m_State.objectSnap3dNearestFace}, {"Face center", &m_State.objectSnap3dCenterFace},
-      {"Knot", &m_State.objectSnap3dKnot}, {"Perpendicular to face", &m_State.objectSnap3dPerpendicular}});
+  addSnapModes("Running 3D object snaps", kObjectSnap3dModes);
   layout->addStretch();
 
   layout = newPage("MTEXT Editor", "settingsPageTextEditor");

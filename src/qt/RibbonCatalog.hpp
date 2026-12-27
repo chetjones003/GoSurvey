@@ -111,6 +111,9 @@ inline constexpr Button kButtons[] = {
   {"Survey", "Modify", "##SvyEditGeom", "Edit Geometry", "draw-rect", "", "Edit Geometry — not implemented yet.", false, true},
   {"Survey", "Modify", "##SvyEditElev", "Edit Elevations", "surface-edit", "@editElevations", "Edit Elevations — station, elevation, and grade for feature-line points.\nFeature Line Elevations window.", false, false},
   {"Survey", "Modify", "##SvyUpdateFig", "Update Figure", "refresh", "", "Update Figure — not implemented yet.", false, true},
+  {"Survey", "Analyze", "##SvyDistance", "Distance", "measure-distance", "DIST", "Distance — measure between two points, with the slope distance and the change in height.\nCommand bar: DIST or DI", false, false},
+  {"Survey", "Analyze", "##SvyArea", "Area", "measure-area", "AREA", "Area — area and perimeter of picked points or an object.\nCommand bar: AREA", false, false},
+  {"Survey", "Analyze", "##SvyIdPoint", "Point Coordinates", "survey-point-single", "ID", "Point Coordinates — show the northing, easting and elevation of a point.\nCommand bar: ID", false, false},
   {"Survey", "Analyze", "##SvyMapcheck", "Mapcheck", "survey-mapcheck", "", "Mapcheck — not implemented yet.", false, true},
   {"Survey", "Analyze", "##SvyGeodetic", "Geodetic Calculator", "survey-geodetic", "", "Geodetic Calculator — not implemented yet.", false, true},
   {"Survey", "Analyze", "##SvyAstro", "Astronomic Direction", "survey-astro", "", "Astronomic Direction — not implemented yet.", false, true},
@@ -163,6 +166,8 @@ inline constexpr Button kButtons[] = {
   {"SurveyPointCtx", "Launch Pad", "##SpImport2", "Import Points", "file-import", "IMPORTPOINTS", "Import Points — load a point file.\nCommand bar: IMPORTPOINTS", false, false},
   {"SurveyPointCtx", "Launch Pad", "##SpCreateSurf", "Create Surface", "surface-tin", "@createSurface", "Create Surface — TIN, grid, corridor, or volume type.", false, false},
   {"PointCloudCtx", "Centerline", "##PcExtractCenterline", "Extract\nCenterline", "extract-centerline", "EXTRACTCENTERLINE", "Extract Centerline — hover a scanned pipe, pole, or column to preview\nits least-squares-fit axis, click to place it as a LINE.\nCommand bar: EXTRACTCENTERLINE", true, false},
+  {"PointCloudCtx", "General Tools", "##PcDistance", "Distance", "measure-distance", "DIST", "Distance — measure between two points, with the slope distance and the change in height.\nTurn on the Point cloud snap to pick scan points.\nCommand bar: DIST or DI", false, false},
+  {"PointCloudCtx", "General Tools", "##PcIsolate", "Isolate Objects", "isolate", "@isolateMenu", "Isolate Objects — isolate, hide, or end isolation (REQ-084).", false, false},
   {"FeatureLineCtx", "Modify", "##FlEditElevations", "Edit Elevations", "surface-edit", "@editElevations", "Edit the selected feature line's elevations and grades.", true, false},
   {"FeatureLineCtx", "General Tools", "##FlProperties", "Properties", "properties", "@properties", "Show properties of the selected feature line.", false, false},
 

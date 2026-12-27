@@ -76,6 +76,7 @@ class ExtractCenterlineSession final : public CommandSession {
   std::string hoverDiag = "not hovering yet";
   double p0X = 0.0, p0Y = 0.0, p0Z = 0.0;
   double p1X = 0.0, p1Y = 0.0, p1Z = 0.0;
+  double radius = 0.0;
   /// Neighborhood-query hysteresis cache (lives only for the active command session).
   bool lastQueryValid = false;
   int lastQueryCloudIndex = -1;

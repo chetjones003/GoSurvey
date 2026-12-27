@@ -161,8 +161,13 @@ void EditorWindow::BuildDraftingInput() {
   };
   mode("draftOrtho", "Ortho", "draft-ortho.svg", Qt::Key_F8, &AppCommandState::orthoMode);
   auto* polar = mode("draftPolar", "Polar", "draft-polar.svg", Qt::Key_F10, &AppCommandState::polarMode);
-  mode("draftOsnap", "Snap", "snap.svg", Qt::Key_F3, &AppCommandState::objectSnapEnabled);
-  mode("draft3dSnap", "3D Snap", "solid-box.svg", Qt::Key_F4, &AppCommandState::objectSnap3dEnabled);
+  const auto snapMenu = [this](QToolButton* button, const char* key, const std::vector<ObjectSnapMode>& modes) {
+    button->setContextMenuPolicy(Qt::CustomContextMenu);
+    button->setToolTip(QString("%1 (%2). Right-click to choose which snaps are on.").arg(button->text(), key));
+    connect(button, &QWidget::customContextMenuRequested, this, [this, button, &modes] { ShowSnapModes(button, modes); });
+  };
+  snapMenu(mode("draftOsnap", "Snap", "snap.svg", Qt::Key_F3, &AppCommandState::objectSnapEnabled), "F3", kObjectSnapModes);
+  snapMenu(mode("draft3dSnap", "3D Snap", "solid-box.svg", Qt::Key_F4, &AppCommandState::objectSnap3dEnabled), "F4", kObjectSnap3dModes);
   mode("draftOtrack", "Track", "draft-track.svg", Qt::Key_F11, &AppCommandState::objectSnapTracking);
   polar->setContextMenuPolicy(Qt::CustomContextMenu);
   polar->setToolTip("Polar tracking (F10). Right-click for increment and additional angles.");
@@ -806,6 +811,22 @@ void EditorWindow::ShowSnapOverride(const QPoint& position) {
     });
   }
   menu.exec(position); Refresh();
+}
+
+void EditorWindow::ShowSnapModes(QToolButton* button, const std::vector<ObjectSnapMode>& modes) {
+  QMenu menu(this); menu.setObjectName("snapModesMenu");
+  menu.addSection("Snaps that stay on");
+  for (const auto& mode : modes) {
+    auto* action = menu.addAction(mode.label);
+    action->setCheckable(true); action->setChecked(m_State.*mode.on);
+    connect(action, &QAction::toggled, this, [this, on = mode.on](bool checked) {
+      m_State.*on = checked;
+      if (!SaveUserStartupPrefs(m_State)) m_Log.push_back("SNAP — the choice could not be saved for next time.");
+    });
+  }
+  menu.addSeparator();
+  connect(menu.addAction("Settings..."), &QAction::triggered, this, [this] { ShowSettings(); });
+  menu.exec(button->mapToGlobal(QPoint(0, -menu.sizeHint().height()))); Refresh();
 }
 
 void EditorWindow::ShowPolarSettings() {

@@ -508,7 +508,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   workspaceFrameLayout->addWidget(splitter, 1);
   centralLayout->addWidget(workspaceFrame, 1);
   setCentralWidget(central);
-  m_Toast = new LsaToast(central);
+  m_Toast = new LsaToast(this);
   m_Toast->undo = [this] { StepEdits(true); };
   setStyleSheet(AdjustmentChromeStyle(!qApp->property("cadLightTheme").toBool()));
   m_TextStatus = new QLabel(this);
