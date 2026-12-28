@@ -11,7 +11,6 @@ struct DxfLayoutRec {
 };
 
 int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
-                        const std::unordered_map<std::string, uint32_t>& layerRgb,
                         const std::unordered_map<std::string, std::pair<size_t, size_t>>& blockDefs,
                         const std::unordered_map<std::string, DxfTextStyle>& textStyles, bool hasEntitiesSec,
                         size_t eb, size_t ee, std::vector<std::string>& log) {
@@ -237,6 +236,9 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     if (!handle.empty() && closed && points.size() >= 2)
       clipBoundaryByHandle.emplace(std::move(handle), std::move(points));
   }
+  std::unordered_map<std::string, dxf_dimension::Definition> dimensions;  // by label handle
+  for (const Rec& r : found)
+    dimensions.merge(dxf_dimension::ReadDefinitions(t, r.lo, r.hi, [](const auto&, size_t, size_t) { return false; }));
   for (const Rec& r : found) {
     PaperLayout& L = layouts[static_cast<size_t>(r.layout)];
     const std::string recordType = Trim(t[r.lo].value);
@@ -325,6 +327,8 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     }
     // Everything else: read it with the model-space reader, with the paper-space tags removed so the
     // reader does not skip it, into a scratch state at origin 0 and one unit per plotted inch.
+    if (EqCiNorm(recordType, "LINE") && dimensions.count(dxf_dimension::ReadData(t, r.lo + 1, r.hi)) != 0)
+      continue;  // a stroke of a dimension, which its label restores
     if (EqCiNorm(recordType, "ATTRIB") || EqCiNorm(recordType, "SEQEND"))
       continue;  // read with its INSERT
     size_t hi = r.hi;
@@ -349,15 +353,16 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     double mag = 0;
     int skPaper = 0, skVp = 0, skUnknown = 0, degenerate = 0;
     std::unordered_map<std::string, int> skipCounts;
-    ParseEntityRegion(sub, 0, sub.size(), scratch, layerRgb, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &mag, &skPaper, &skVp,
-                      &skUnknown, &skipCounts, nullptr, &textStyles, &degenerate, /*preserveInsertRefs=*/true);
+    ParseEntityRegion(sub, 0, sub.size(), scratch, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &mag, &skPaper, &skVp,
+                      &skUnknown, &skipCounts, nullptr, &textStyles, &degenerate, /*preserveInsertRefs=*/true, nullptr, /*restoreExportedDimensions=*/true);
     for (const auto& skipped : skipCounts)
       unsupportedPaperCounts[skipped.first] += skipped.second;
     malformedPaperCurves += degenerate;
     for (CadAnnotation& an : scratch.drawing.cadAnnotations) {
       CadAnnotationFlattenToPlan(an);  // a sheet is flat (issue #1700)
       // A sheet TEXT keeps its top-left; the file has its baseline (paper inches: 1 unit per inch).
-      CadPaperTextBaselineShift(an, CadAnnotationHeightWorld(an, 1.0), true);
+      if (!CadAnnotationIsDimension(an))
+        CadPaperTextBaselineShift(an, CadAnnotationHeightWorld(an, 1.0), true);
     }
     AppendScratchToPaperLayout(L, scratch);
     for (size_t refIndex = 0; refIndex < scratch.drawing.cadBlockRefs.size(); ++refIndex) {

@@ -3,6 +3,7 @@
 
 #include "LibreDwgCad.hpp"
 
+#include "CadColor.hpp"
 #include "CadCommands.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "PolylineTiltedArc.hpp"
@@ -12,6 +13,7 @@
 #include "DxfColors.hpp"
 #include "DxfDimensionXdata.hpp"
 #include "DxfEntityEmit.hpp"
+#include "GoSurvey/Document/HatchGeom.hpp"
 #include "GoSurvey/Document/MtextRichFormat.hpp"
 #include "TextStyle.hpp"
 #include "GoSurvey/Document/cadtable.hpp"
@@ -29,6 +31,7 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -268,40 +271,6 @@ std::unordered_map<std::string, std::string> BuildPlotStyleNamesByHandle(const s
   return result;
 }
 
-/// Each layer's plot style and Plot flag.
-void ApplyDxfLayerPlotSettings(const std::vector<DxfPair>& pairs,
-                            const std::unordered_map<std::string, std::string>& namesByHandle,
-                            AppCommandState& st) {
-  size_t begin = 0, end = 0;
-  if (!FindSectionBounds(pairs, "TABLES", &begin, &end)) return;
-  for (size_t i = begin; i < end; ++i) {
-    if (pairs[i].code != 0 || !EqCiStr(pairs[i].value, "LAYER")) continue;
-    size_t j = i + 1;
-    while (j < end && pairs[j].code != 0) ++j;
-    std::string name, styleHandle;
-    bool plottable = true;
-    for (size_t k = i + 1; k < j; ++k) {
-      if (pairs[k].code == 2) name = Trim(pairs[k].value);
-      else if (pairs[k].code == 390) styleHandle = Trim(pairs[k].value);
-      else if (pairs[k].code == 290) plottable = Trim(pairs[k].value) != "0";
-    }
-    const auto style = namesByHandle.find(NormalizeDxfHandle(std::move(styleHandle)));
-    if (!name.empty() && (style != namesByHandle.end() || !plottable)) {
-      auto row = std::find_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
-                              [&](const CadLayerRow& r) { return EqCiStr(r.name, name); });
-      if (row == st.drawing.drawingLayerTable.end()) {
-        CadLayerRow added{};
-        added.name = name;
-        row = st.drawing.drawingLayerTable.insert(st.drawing.drawingLayerTable.end(), std::move(added));
-      }
-      row->plottable = plottable;
-      if (style != namesByHandle.end())
-        row->plotStyleName = style->second;
-    }
-    i = j - 1;
-  }
-}
-
 bool LoadDxfPairs(const std::filesystem::path& path, std::vector<DxfPair>* out, std::string* err) {
   out->clear();
   std::ifstream in(path, std::ios::binary);
@@ -366,76 +335,14 @@ int NormalizeAci(int raw) {
   return std::clamp(v, 1, 255);
 }
 
-static int HexNibble(char c) {
-  if (c >= '0' && c <= '9')
-    return c - '0';
-  if (c >= 'a' && c <= 'f')
-    return 10 + (c - 'a');
-  if (c >= 'A' && c <= 'F')
-    return 10 + (c - 'A');
-  return -1;
-}
-
-bool Hex7ToRgbPacked(const std::string& h, uint32_t* rgb) {
-  if (h.size() != 7 || h[0] != '#')
-    return false;
-  const int h10 = HexNibble(h[1]);
-  const int h11 = HexNibble(h[2]);
-  const int h20 = HexNibble(h[3]);
-  const int h21 = HexNibble(h[4]);
-  const int h30 = HexNibble(h[5]);
-  const int h31 = HexNibble(h[6]);
-  if (h10 < 0 || h11 < 0 || h20 < 0 || h21 < 0 || h30 < 0 || h31 < 0)
-    return false;
-  const int rh = (h10 << 4) | h11;
-  const int gh = (h20 << 4) | h21;
-  const int bh = (h30 << 4) | h31;
-  *rgb = (static_cast<uint32_t>(rh) << 16) | (static_cast<uint32_t>(gh) << 8) | static_cast<uint32_t>(bh);
-  return true;
-}
-
-bool NamedColorToRgbPacked(const std::string& c, uint32_t* rgb) {
-  static const struct {
-    const char* name;
-    uint32_t rgb;
-  } k[] = {{"Red", 0xFF0000},       {"Yellow", 0xFFFF00}, {"Green", 0x00FF00}, {"Cyan", 0x00FFFF},
-           {"Blue", 0x0000FF},      {"Magenta", 0xFF00FF}, {"White", 0xFFFFFF}, {"Gray", 0x808080},
-           {"Black", 0x000000},     {"Orange", 0xFF8000}};
-  for (const auto& e : k) {
-    if (c == e.name) {
-      *rgb = e.rgb;
-      return true;
-    }
-  }
-  return false;
-}
-
-uint32_t ResolveLayerRgbPacked(const std::unordered_map<std::string, uint32_t>& layerRgb,
-                               const std::string& layer) {
-  auto it = layerRgb.find(layer);
-  if (it != layerRgb.end())
-    return it->second & 0xFFFFFFu;
-  return DxfRgbPackedFromAci(7);
-}
-
-std::string HexFromRgbPacked(uint32_t rgb) {
-  char buf[16];
-  std::snprintf(buf, sizeof(buf), "#%06X", static_cast<unsigned>(rgb & 0xFFFFFFu));
-  return std::string(buf);
-}
-
-std::string EntityColorStorage(int color62, bool has420, int rgb420, const std::string& layer,
-                               const std::unordered_map<std::string, uint32_t>& layerRgb) {
-  uint32_t rgb = 0;
-  if (has420) {
-    rgb = static_cast<uint32_t>(rgb420) & 0xFFFFFFu;
-    return HexFromRgbPacked(rgb);
-  }
+/// The color groups 62 and 420 state. Group 420 wins; 256 is by layer and 0 by block.
+std::string DxfColorStorage(int color62, bool has420, int rgb420) {
+  if (has420)
+    return CadColorStorageFromRgbPacked(static_cast<uint32_t>(rgb420) & 0xFFFFFFu);
+  if (color62 == 0)
+    return "ByBlock";
   const int aci = NormalizeAci(color62);
-  if (aci == 256)
-    return HexFromRgbPacked(ResolveLayerRgbPacked(layerRgb, layer));
-  rgb = DxfRgbPackedFromAci(aci);
-  return HexFromRgbPacked(rgb);
+  return aci == 256 ? std::string("ByLayer") : CadColorStorageFromAci(aci);
 }
 
 /// Finds DXF section body `[contentBegin, contentEnd)` — indices of pairs inside section before ENDSEC.
@@ -637,6 +544,10 @@ struct NativeDxfDimensions {
 #include "DxfReadLayersStylesAndBlocks.inl"
 
 #include "DxfWriteAttributes.inl"
+
+#include "DxfWriteHatch.inl"
+
+#include "DxfWriteDimension.inl"
 
 #include "DxfReadLayouts.inl"
 

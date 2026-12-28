@@ -1,72 +1,19 @@
-uint32_t AttrResolvedRgbPacked(const EntityAttributes& e,
-                               const std::unordered_map<std::string, uint32_t>& layerRgbHint) {
-  const std::string& c = e.color;
+/// A color as DXF states it: group 62, and group 420 where it is not one of the 255 index colors.
+struct DxfColorGroups {
+  std::string aci62;
+  std::string rgb420;  ///< empty when the color has none
+};
+
+DxfColorGroups DxfColorToWrite(const std::string& storage) {
+  if (storage.empty() || CadColorIsByLayer(storage))
+    return {"256", {}};
+  if (CadColorIsByBlock(storage))
+    return {"0", {}};
+  int aci = 7;
+  (void)CadColorTryGetAci(storage, &aci);
   uint32_t rgb = 0;
-  if (c.empty() || c == "ByLayer") {
-    auto it = layerRgbHint.find(e.layer);
-    if (it != layerRgbHint.end())
-      return it->second & 0xFFFFFFu;
-    return DxfRgbPackedFromAci(7);
-  }
-  if (!c.empty() && c[0] == '#' && Hex7ToRgbPacked(c, &rgb))
-    return rgb & 0xFFFFFFu;
-  if (NamedColorToRgbPacked(c, &rgb))
-    return rgb & 0xFFFFFFu;
-  return DxfRgbPackedFromAci(7);
-}
-
-void BuildExportLayerRgbHint(const AppCommandState& st, std::unordered_map<std::string, uint32_t>* hint) {
-  hint->clear();
-  std::unordered_set<std::string> layers;
-  const size_t nSeg = st.drawing.lineCount();
-  for (size_t i = 0; i < nSeg && i < st.drawing.userLineAttrs.size(); ++i)
-    layers.insert(st.drawing.userLineAttrs[i].layer.empty() ? std::string("0") : st.drawing.userLineAttrs[i].layer);
-  const size_t nCirc = st.drawing.circleCount();
-  for (size_t i = 0; i < nCirc && i < st.drawing.userCircleAttrs.size(); ++i)
-    layers.insert(st.drawing.userCircleAttrs[i].layer.empty() ? std::string("0") : st.drawing.userCircleAttrs[i].layer);
-  for (size_t i = 0; i < st.drawing.cadAnnotationAttrs.size(); ++i) {
-    const EntityAttributes& at = st.drawing.cadAnnotationAttrs[i];
-    layers.insert(at.layer.empty() ? std::string("0") : at.layer);
-  }
-  for (const CadBlockDefinition& def : st.drawing.blockDefs)
-    for (const CadBlockNested& nested : def.content.nested)
-      layers.insert(nested.attrs.layer.empty() ? std::string("0") : nested.attrs.layer);
-  for (const SurveyPoint& p : st.drawing.surveyPoints)
-    layers.insert(p.layer.empty() ? std::string("0") : p.layer);
-  layers.insert("0");
-  const uint32_t defw = DxfRgbPackedFromAci(7);
-  for (const auto& lyr : layers)
-    (*hint)[lyr] = defw;
-
-  auto seedFromAttrs = [&](const EntityAttributes& at) {
-    if (at.color.empty() || at.color == "ByLayer")
-      return;
-    uint32_t rgb = 0;
-    if (!at.color.empty() && at.color[0] == '#' && Hex7ToRgbPacked(at.color, &rgb))
-      (*hint)[at.layer.empty() ? std::string("0") : at.layer] = rgb & 0xFFFFFFu;
-    else if (NamedColorToRgbPacked(at.color, &rgb))
-      (*hint)[at.layer.empty() ? std::string("0") : at.layer] = rgb & 0xFFFFFFu;
-  };
-
-  for (size_t i = 0; i < nSeg && i < st.drawing.userLineAttrs.size(); ++i)
-    seedFromAttrs(st.drawing.userLineAttrs[i]);
-  for (size_t i = 0; i < nCirc && i < st.drawing.userCircleAttrs.size(); ++i)
-    seedFromAttrs(st.drawing.userCircleAttrs[i]);
-  for (size_t i = 0; i < st.drawing.cadAnnotationAttrs.size(); ++i)
-    seedFromAttrs(st.drawing.cadAnnotationAttrs[i]);
-  for (const CadBlockDefinition& def : st.drawing.blockDefs)
-    for (const CadBlockNested& nested : def.content.nested)
-      seedFromAttrs(nested.attrs);
-
-  for (const CadLayerRow& row : st.drawing.drawingLayerTable) {
-    if (row.name.empty())
-      continue;
-    uint32_t rgb = 0;
-    if (!row.color.empty() && row.color[0] == '#' && Hex7ToRgbPacked(row.color, &rgb))
-      (*hint)[row.name] = rgb & 0xFFFFFFu;
-    else if (NamedColorToRgbPacked(row.color, &rgb))
-      (*hint)[row.name] = rgb & 0xFFFFFFu;
-  }
+  const bool trueColor = storage[0] == '#' && DxfColorStringToRgbPacked(storage, &rgb);
+  return {std::to_string(aci), trueColor ? std::to_string(rgb) : std::string()};
 }
 
 const CadLayerRow* FindLayerRowDxfExport(const AppCommandState& st, const std::string& name) {

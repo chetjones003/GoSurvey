@@ -1,63 +1,49 @@
-bool BuildLayerRgbTable(const std::vector<DxfPair>& t, std::unordered_map<std::string, uint32_t>* layerRgb,
-                        std::vector<std::string>& log) {
-  layerRgb->clear();
-  size_t i = 0;
-  while (i < t.size()) {
-    if (t[i].code != 0 || t[i].value != "LAYER") {
-      ++i;
+/// The LAYER table: each layer's color, linetype, lineweight, plot style and Plot flag.
+void ApplyDxfLayerTable(const std::vector<DxfPair>& pairs, const std::unordered_map<std::string, std::string>& plotStyleNamesByHandle,
+                        AppCommandState& st, std::vector<std::string>& log) {
+  size_t begin = 0, end = 0;
+  if (!FindSectionBounds(pairs, "TABLES", &begin, &end))
+    return;
+  int count = 0;
+  for (size_t i = begin; i < end; ++i) {
+    if (pairs[i].code != 0 || !EqCiStr(pairs[i].value, "LAYER"))
       continue;
-    }
-    size_t j = i + 1;
-    while (j < t.size() && t[j].code != 0)
-      ++j;
-
-    bool foundSubclass = false;
-    for (size_t k = i + 1; k < j; ++k) {
-      if (t[k].code == 100 && t[k].value == "AcDbLayerTableRecord") {
-        foundSubclass = true;
-        break;
+    std::string name, linetype, styleHandle;
+    int c62 = 7, rgb420 = 0, lineweight = -3;
+    bool has420 = false, plottable = true;
+    for (size_t k = i + 1; k < end && pairs[k].code != 0; ++k) {
+      const std::string& v = pairs[k].value;
+      switch (pairs[k].code) {
+      case 2: name = Trim(v); break;
+      case 6: linetype = Trim(v); break;
+      case 62: ParseIntFlexible(v, &c62); break;
+      case 420: has420 = ParseIntFlexible(v, &rgb420); break;
+      case 370: ParseIntFlexible(v, &lineweight); break;
+      case 390: styleHandle = Trim(v); break;
+      case 290: plottable = Trim(v) != "0"; break;
+      default: break;
       }
     }
-    if (!foundSubclass) {
-      i = j;
+    if (name.empty())
       continue;
+    ++count;
+    std::vector<CadLayerRow>& rows = st.drawing.drawingLayerTable;
+    auto row = std::find_if(rows.begin(), rows.end(), [&](const CadLayerRow& r) { return EqCiStr(r.name, name); });
+    if (row == rows.end()) {
+      row = rows.insert(rows.end(), CadLayerRow{});
+      row->name = name;
     }
-
-    std::string name = "0";
-    int c62 = 7;
-    bool has420 = false;
-    int rgb420 = 0;
-    bool pastSubclass = false;
-    for (size_t k = i + 1; k < j; ++k) {
-      if (!pastSubclass) {
-        if (t[k].code == 100 && t[k].value == "AcDbLayerTableRecord")
-          pastSubclass = true;
-        continue;
-      }
-      if (t[k].code == 2)
-        name = t[k].value;
-      else if (t[k].code == 62)
-        ParseIntFlexible(t[k].value, &c62);
-      else if (t[k].code == 420) {
-        has420 = ParseIntFlexible(t[k].value, &rgb420);
-      }
-    }
-
-    uint32_t packed = DxfRgbPackedFromAci(7);
-    if (has420)
-      packed = static_cast<uint32_t>(rgb420) & 0xFFFFFFu;
-    else {
-      const int aci = NormalizeAci(c62);
-      if (aci != 256)
-        packed = DxfRgbPackedFromAci(aci);
-      else
-        packed = DxfRgbPackedFromAci(7);
-    }
-    (*layerRgb)[name] = packed;
-    i = j;
+    const std::string color = DxfColorStorage(c62, has420, rgb420);
+    row->color = CadColorIsByLayer(color) || CadColorIsByBlock(color) ? CadColorStorageFromAci(7) : color;
+    if (!linetype.empty())
+      row->linetype = CadCanonicalLinetypeNameForDxf(linetype);
+    row->lineweightMm = CadDxfLineweightMmFromEnum370(lineweight);
+    row->plottable = plottable;
+    const auto style = plotStyleNamesByHandle.find(NormalizeDxfHandle(std::move(styleHandle)));
+    if (style != plotStyleNamesByHandle.end())
+      row->plotStyleName = style->second;
   }
-  log.push_back("DXF layer table — " + std::to_string(layerRgb->size()) + " layer color(s).");
-  return true;
+  log.push_back("DXF import — " + std::to_string(count) + " layer(s).");
 }
 
 // Build a map of STYLE-table records: style name → {font file, italic}. TEXT/MTEXT group 7 references
@@ -120,7 +106,7 @@ void RegisterDxfTextStylesIntoDrawing(AppCommandState& st,
 
 void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
                                const std::unordered_map<std::string, std::pair<size_t, size_t>>& blockRanges,
-                               AppCommandState& st, const std::unordered_map<std::string, uint32_t>& layerRgb,
+                               AppCommandState& st,
                                const std::unordered_map<std::string, std::string>& plotStyleNamesByHandle,
                                const std::unordered_map<std::string, DxfTextStyle>& textStyles,
                                std::vector<std::string>& log) {
@@ -158,38 +144,15 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
     double mag = 0.0;
     int skPaper = 0, skVp = 0, skUnknown = 0, degenerate = 0;
     std::unordered_map<std::string, int> skipCounts;
-    ParseEntityRegion(t, begin, end, scratch, layerRgb, plotStyleNamesByHandle, &blockRanges, identity, 0, &mag,
+    ParseEntityRegion(t, begin, end, scratch, plotStyleNamesByHandle, &blockRanges, identity, 0, &mag,
                       &skPaper, &skVp, &skUnknown, &skipCounts, nullptr, &textStyles, &degenerate,
-                      /*preserveInsertRefs=*/true);
-    // Count the solid HATCH records in the block's entity range, so a fill the general entity parser
-    // could not build from a malformed or partial boundary is reported.
-    int solidHatches = 0;
-    for (size_t entity = begin; entity < end;) {
-      if (t[entity].code != 0) {
-        ++entity;
-        continue;
-      }
-      const std::string type = Trim(t[entity].value);
-      size_t next = entity + 1;
-      while (next < end && t[next].code != 0)
-        ++next;
-      if (EqCiNorm(type, "HATCH")) {
-        bool solid = false;
-        for (size_t field = entity + 1; field < next; ++field) {
-          if (t[field].code == 2 && EqCiStr(Trim(t[field].value), "SOLID"))
-            solid = true;
-          else if (t[field].code == 70) {
-            int flags = 0;
-            if (ParseIntFlexible(t[field].value, &flags) && flags != 0)
-              solid = true;
-          }
-        }
-        if (solid)
-          ++solidHatches;
-      }
-      entity = next;
-    }
-    if (const int lost = solidHatches - static_cast<int>(scratch.drawing.cadFilledRegions.size()); lost > 0) {
+                      /*preserveInsertRefs=*/true, nullptr, /*restoreExportedDimensions=*/true);
+    // A HATCH whose boundary is malformed or partial gives no fill: report it.
+    int hatches = 0;
+    for (size_t entity = begin; entity < end; ++entity)
+      if (t[entity].code == 0 && EqCiNorm(Trim(t[entity].value), "HATCH"))
+        ++hatches;
+    if (const int lost = hatches - static_cast<int>(scratch.drawing.cadFilledRegions.size()); lost > 0) {
       skUnknown += lost;
       skipCounts["HATCH"] += lost;
     }

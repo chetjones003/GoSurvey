@@ -172,7 +172,7 @@ TEST_CASE("group 440 is emitted only when the entity is actually transparent", "
   }
 }
 
-TEST_CASE("DxfTransparency440 packs alpha into AutoCAD's 0x02000000 form", "[dxf][emit]") {
+TEST_CASE("DxfTransparency440 packs opacity into AutoCAD's 0x02000000 form", "[dxf][emit]") {
   int packed = -1;
 
   SECTION("opaque returns false and writes nothing") {
@@ -186,14 +186,25 @@ TEST_CASE("DxfTransparency440 packs alpha into AutoCAD's 0x02000000 form", "[dxf
     REQUIRE(packed == static_cast<int>(0x02000000u | 128u));
   }
 
-  SECTION("full transparency packs to 0x02000000 | 255") {
+  SECTION("AutoCAD itself writes 25% as 0x02000000 | 191") {
+    REQUIRE(DxfTransparency440(0.25f, &packed));
+    REQUIRE(packed == 33554623);
+    REQUIRE(DxfTransparency01From440(packed) == 0.25f);
+  }
+
+  SECTION("full transparency packs to 0x02000000 | 0") {
     REQUIRE(DxfTransparency440(1.f, &packed));
-    REQUIRE(packed == static_cast<int>(0x02000000u | 255u));
+    REQUIRE(packed == static_cast<int>(0x02000000u));
   }
 
   SECTION("out-of-range input is clamped, not wrapped") {
     REQUIRE(DxfTransparency440(5.f, &packed));
-    REQUIRE(packed == static_cast<int>(0x02000000u | 255u));
+    REQUIRE(packed == static_cast<int>(0x02000000u));
+  }
+
+  SECTION("ByLayer and ByBlock read as no transparency of its own") {
+    REQUIRE(DxfTransparency01From440(0) == -1.f);
+    REQUIRE(DxfTransparency01From440(0x01000000) == -1.f);
   }
 
   SECTION("a null out-pointer is tolerated") {
