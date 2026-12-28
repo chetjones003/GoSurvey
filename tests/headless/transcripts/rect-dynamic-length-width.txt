@@ -180,3 +180,13 @@ CMD RECT
 CMD 0,0
 EXPECT DYNLABELS X Y Z
 ESC
+
+# --- the elevation typed with the first corner holds for a second corner typed without one ---
+CMD UCS
+CMD W
+CMD RECT
+CMD 2,2,1.5
+CMD @8,4
+EXPECT POLYLINES 4
+EXPECT POLYVERT 3 0 2 2 1.5
+EXPECT POLYVERT 3 2 10 6 1.5

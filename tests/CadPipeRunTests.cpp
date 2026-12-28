@@ -1,3 +1,4 @@
+#include "CadCommands.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"
 #include <GoSurvey/Geometry/brep.hpp>
 
@@ -281,4 +282,53 @@ TEST_CASE("End ports refuse for the same reasons the swept solid itself would", 
   run.nominalSize = "9in";  // not in the NPS table
   CadPipeRunEndPort start, end;
   CHECK_FALSE(CadPipeRunEndPorts(run, &start, &end));
+}
+
+TEST_CASE("Changing a pipe run's size keeps schedule 40 and the size's colour", "[piperun]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  const auto type = [&](const char* line) {
+    char buf[256];
+    std::snprintf(buf, sizeof buf, "%s", line);
+    ProcessCommandLineSubmit(buf, sizeof buf, st, log);
+  };
+  CadPipeRun run;
+  run.nominalSize = "4in";
+  run.pressureClassTag = "CS150";
+  run.vertsXyz = {0, 0, 0, 10, 0, 0};
+  run.wallThicknessIn = 0.237;  // what the PIPERUN window fills in for 4in
+  EntityAttributes attrs;
+  CadPipeNominalSizeColor("4in", &attrs.color);
+  st.drawing.cadPipeRuns.assign(2, run);
+  st.drawing.cadPipeRunAttrs.assign(2, attrs);
+  st.drawing.cadPipeRuns[1].wallThicknessIn = 0.3;  // a wall the user chose
+  st.drawing.cadPipeRunAttrs[1].color = "Red";
+  st.selection = {{SelectedEntity::Type::PipeRun, 0}, {SelectedEntity::Type::PipeRun, 1}};
+  type("PIPEPROP 6in CS150");
+
+  double wallFeet = 0.0;
+  REQUIRE(CadPipeRunWallThicknessFeet(st.drawing.cadPipeRuns[0], &wallFeet));
+  CHECK(st.drawing.cadPipeRuns[0].nominalSize == "6in");
+  CHECK(wallFeet * 12.0 == Catch::Approx(0.280));
+  std::string sixInch;
+  CadPipeNominalSizeColor("6in", &sixInch);
+  CHECK(st.drawing.cadPipeRunAttrs[0].color == sixInch);
+  CHECK(st.drawing.cadPipeRuns[1].wallThicknessIn == Catch::Approx(0.3));
+  CHECK(st.drawing.cadPipeRunAttrs[1].color == "Red");
+}
+
+TEST_CASE("PIPERUN refuses a point the pipe cannot turn to and keeps the route", "[piperun]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  st.pipeRunNominalSize = "4in";
+  StartPipeRunAtCurrentSize(st, log);
+  for (const char* line : {"0,0,0", "10,0,0", "2,0,0", "10,5,0", ""}) {  // 2,0,0 doubles back
+    char buf[256];
+    std::snprintf(buf, sizeof buf, "%s", line);
+    ProcessCommandLineSubmit(buf, sizeof buf, st, log);
+  }
+  REQUIRE(st.drawing.cadPipeRuns.size() == 1);
+  CHECK(st.drawing.cadPipeRuns[0].vertsXyz == std::vector<double>{0, 0, 0, 10, 0, 0, 10, 5, 0});
+  for (const std::string& line : log)
+    CHECK(line.find("PIPECATALOG") == std::string::npos);  // a smooth bend is not a problem to report
 }

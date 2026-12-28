@@ -5,6 +5,7 @@
 // Boolean (Union/Subtract/Intersect), and Polysolid.
 
 #include "engine/CommandSession.hpp"
+#include <optional>
 #include <GoSurvey/Geometry/brep.hpp>
 #include <GoSurvey/Math/ray3d.hpp>
 
@@ -68,6 +69,7 @@ struct ExtrudeSession final : CommandSession {
   std::vector<brep::Profile> profiles;
   bool heightPickValid = false;
   double heightPick = 0.0;
+  std::optional<ray3d::Vec3> heightFrom;  ///< where the cursor met the profile when the height was first read
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Extrude; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -93,6 +95,7 @@ struct PressPullSession final : CommandSession {
   brep::Profile profile;
   bool distPickValid = false;
   double distPick = 0.0;
+  std::optional<ray3d::Vec3> distFrom;  ///< where the cursor met the face or profile when first read
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::PressPull; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;

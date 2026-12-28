@@ -13,6 +13,9 @@ Places linked labels on a surface.
 | `SURFLABEL <surface>, CONTOUR, elevation, GUIDE, x1, y1, …` | Repeated labels where a guide crosses the contour |
 | `SURFLABEL <surface>, WATERSHED` | Watershed basins |
 
+`SURFLABEL <surface>, SPOT` with no coordinates, or **Add Labels** on the surface's ribbon tab, asks you to click
+each place. Enter finishes.
+
 The surface needs a built TIN; points must lie on it.
 
 ---

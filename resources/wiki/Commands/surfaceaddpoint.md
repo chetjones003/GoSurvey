@@ -7,6 +7,8 @@
 
 Add a TIN definition point: SURFACEADDPOINT <surface>[, <x>, <y>, <z>]
 
+Or choose **Edit Surface → Add Point**, click, and type the elevation.
+
 See [[Point Groups and Surfaces]] for related tools and workflows.
 
 ---

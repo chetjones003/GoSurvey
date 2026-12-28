@@ -4,6 +4,7 @@
 #include "ProjectWarnings.hpp"
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Document/EntityKindOps.hpp>
 #include <GoSurvey/Document/HatchGeom.hpp>
 #include <algorithm>
 #include <array>
@@ -319,6 +320,23 @@ static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, double dx, 
 // Paste clipboard geometry into the ACTIVE space (model or the active paper layout) with (dx, dy) applied.
 // Routes by ActivePaperGeometryTarget (ADR-009/013). Caller pushes the undo snapshot.
 
+void AddClipboardLayers(AppCommandState& st) {
+  DrawingContent& content = st.clipboard.content;
+  std::set<std::string> used;
+  const auto addKind = [&](EntityKind, const std::vector<EntityAttributes>& attrs) {
+    for (const EntityAttributes& a : attrs)
+      used.insert(StringUtil::toLowerAsciiCopy(a.layer));
+  };
+  GoSurvey::Document::ForEachEntityAttrs(content, addKind);
+  for (CadBlockDefinition& block : content.blockDefs)
+    GoSurvey::Document::ForEachEntityAttrs(block.content, addKind);
+  for (const SurveyPoint& point : content.surveyPoints)
+    used.insert(StringUtil::toLowerAsciiCopy(point.layer));
+  for (const CadLayerRow& row : content.drawingLayerTable)
+    if (used.count(StringUtil::toLowerAsciiCopy(row.name)) != 0 && FindDrawingLayerRowCi(st, row.name) == nullptr)
+      st.drawing.drawingLayerTable.push_back(row);
+}
+
 static void CommitPasteFromClipboard(AppCommandState& st, double dx, double dy, std::vector<std::string>& log) {
   // A pasted entity is a *different* entity and must not inherit its source's identity (REQ-076).
   // Cleared on the clipboard rather than on the destination arrays because this is the one place
@@ -334,6 +352,7 @@ static void CommitPasteFromClipboard(AppCommandState& st, double dx, double dy, 
   ClearEntityIdsFrom(st.clipboard.content.cadSplineAttrs, 0);  // REQ-443: pasted spline receives fresh identity.
   ClearEntityIdsFrom(st.clipboard.content.cadPointAttrs, 0);
   ClearEntityIdsFrom(st.clipboard.content.cadBlockRefAttrs, 0);
+  AddClipboardLayers(st);
   if (PaperLayout* L = ActivePaperGeometryTarget(st)) {
     st.selection.clear();  // crossing into paper: model selection no longer applies
     const int skipped = CommitPasteIntoPaper(st, *L, dx, dy);
@@ -1009,5 +1028,10 @@ void StartPasteOrigCommand(AppCommandState& st, std::vector<std::string>& log) {
   if (PasteWaitsForUser(st, true, log))
     return;
   st.clipboardPasteOriginal = true;
-  CommitClipboardPasteAt(st, st.clipboard.basePtX, st.clipboard.basePtY, log);
+  // Two drawings can keep the same world position at different local ones, so "original" means the world position.
+  // A sheet has no world position: paper inches go where they were.
+  const bool world = !st.clipboard.fromPaper && !ActivePaperGeometryTarget(st);
+  const double dx = world ? st.clipboard.srcOriginX - CadCoord::WorldOriginX(st) : 0.0;
+  const double dy = world ? st.clipboard.srcOriginY - CadCoord::WorldOriginY(st) : 0.0;
+  CommitClipboardPasteAt(st, st.clipboard.basePtX + dx, st.clipboard.basePtY + dy, log);
 }

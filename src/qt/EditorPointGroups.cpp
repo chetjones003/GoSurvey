@@ -113,12 +113,12 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
     return edit;
   };
   auto* ranges = makeEdit("pointGroupRanges", "1-500, 1200, 1400-1450");
-  auto* descriptions = makeEdit("pointGroupDescription", "EG*");
-  auto* rawDescriptions = makeEdit("pointGroupRawDescription", "EG*");
+  auto* descriptions = makeEdit("pointGroupDescription", "EG*, GS*");
+  auto* rawDescriptions = makeEdit("pointGroupRawDescription", "EG*, GS*");
   form->addRow("Point numbers", ranges);
   form->addRow("Description wildcard", descriptions);
   form->addRow("Raw description wildcard", rawDescriptions);
-  auto* wildcardHelp = new QLabel("Ranges include both endpoints. Wildcards use * for any run and ? for one character; matching ignores case.", &dialog);
+  auto* wildcardHelp = new QLabel("Separate several ranges or descriptions with commas. Use * for any run of characters and ? for one; matching ignores case.", &dialog);
   wildcardHelp->setWordWrap(true);
   QtSetTone(wildcardHelp, "secondary");
   rulesLayout->addLayout(form);

@@ -163,3 +163,60 @@ TEST_CASE("PASTEBLOCK leaves the drawing alone when a copied dependency is missi
   REQUIRE_FALSE(log.empty());
   CHECK(log.back().find("missing clipboard definition \"Missing\"") != std::string::npos);
 }
+
+TEST_CASE("Paste original keeps the world position between drawings with different origins", "[clipboard]") {
+  AppCommandState state;
+  std::vector<std::string> log;
+  // Drawing A: a line at world (20290, 10050), stored near its own origin.
+  state.drawing.worldDocumentOriginX = 20200.0;
+  state.drawing.worldDocumentOriginY = 10000.0;
+  state.drawing.userLinesFlat = {90, 50, 0, 190, 50, 0};
+  state.drawing.userLineAttrs = {EntityAttributes{}};
+  state.selection = {{SelectedEntity::Type::LineSeg, 0}};
+  CopySelectionToClipboard(state, log);
+
+  // Drawing B keeps its coordinates as they are.
+  state.drawing = {};
+  StartPasteOrigCommand(state, log);
+  REQUIRE(state.drawing.userLinesFlat.size() == 6);
+  CHECK(state.drawing.userLinesFlat[0] == Catch::Approx(20290.0));
+  CHECK(state.drawing.userLinesFlat[1] == Catch::Approx(10050.0));
+}
+
+TEST_CASE("Paste into another drawing brings the layers it needs", "[clipboard]") {
+  AppCommandState state;
+  std::vector<std::string> log;
+  CadLayerRow red;
+  red.name = "C-BLDG";
+  red.color = "Red";
+  CadLayerRow shared;
+  shared.name = "C-ROAD";
+  shared.color = "Green";
+  CadLayerRow unused;
+  unused.name = "C-UNUSED";
+  state.drawing.drawingLayerTable = {CadLayerRow{}, red, shared, unused};
+  state.drawing.drawingLayerTable[0].name = "0";
+  state.drawing.userLinesFlat = {0, 0, 0, 10, 0, 0, 0, 5, 0, 10, 5, 0};
+  EntityAttributes building, road;
+  building.layer = "C-BLDG";
+  road.layer = "C-ROAD";
+  state.drawing.userLineAttrs = {building, road};
+  state.selection = {{SelectedEntity::Type::LineSeg, 0}, {SelectedEntity::Type::LineSeg, 1}};
+  CopySelectionToClipboard(state, log);
+
+  // The other drawing has its own idea of C-ROAD, and keeps it.
+  state.drawing = {};
+  shared.name = "c-road";
+  shared.color = "Blue";
+  state.drawing.drawingLayerTable = {shared};
+  StartPasteOrigCommand(state, log);
+  const auto colorOf = [&](const std::string& name) {
+    for (const CadLayerRow& row : state.drawing.drawingLayerTable)
+      if (row.name == name) return row.color;
+    return std::string("missing");
+  };
+  CHECK(colorOf("C-BLDG") == "Red");
+  CHECK(colorOf("c-road") == "Blue");
+  CHECK(colorOf("C-ROAD") == "missing");
+  CHECK(colorOf("C-UNUSED") == "missing");
+}

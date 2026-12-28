@@ -102,6 +102,10 @@ TEST_CASE("Snap: a line offers its endpoints, midpoint, perpendicular foot and n
   CHECK_FALSE(Snap(st, 15.0, 12.0, SnapKind::Center).valid);
   StartLineFrom(st, 14.0, 20.0);
   CheckHit(Snap(st, 14.1, 12.1, SnapKind::Perpendicular), SnapKind::Perpendicular, 14.0, 12.0, 3.4);
+  // Asked for by name, it is offered from anywhere on the line; as one running snap among others, only near the foot.
+  CheckHit(Snap(st, 18.5, 12.2, SnapKind::Perpendicular), SnapKind::Perpendicular, 14.0, 12.0, 3.4);
+  st.objectSnapPerpendicular = true;
+  CHECK(CadSnap::FindBest(18.5, 12.2, st, true, kTol).kind != SnapKind::Perpendicular);
 }
 
 TEST_CASE("Snap: a circle offers its centre near the centre or rim, and its quadrants", "[snap][issue1700][snap-release]") {

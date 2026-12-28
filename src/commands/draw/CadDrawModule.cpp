@@ -21,8 +21,6 @@
 
 bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
-void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, double y2,
-                     std::vector<std::string>& log);
 void CommitMleaderLandingAt(AppCommandState& st, double landX, double landY, std::vector<std::string>& log);
 void CommitMleaderAddLeaderAt(AppCommandState& st, double tipX, double tipY, std::vector<std::string>& log);
 void AbandonJustPlacedMultileader(AppCommandState& st);
@@ -409,7 +407,7 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
     return StepSubmitResult::Handled;
   }
 
-  if (low == "close" || low == "cl") {
+  if (low == "close" || low == "cl" || low == "c") {
     CancelSegmentAnglePick(st, nullptr);
     if (phase != PolylinePhase::NeedNextPoint || draftSegments == 0) {
       log.push_back("POLYLINE CLOSE — need at least one segment after the start point.");
@@ -503,7 +501,10 @@ void PolylineSession::onViewportPick(AppCommandState& st, const StepPickInput& p
   double wx = pick.localX;
   double wy = pick.localY;
   const bool nextPt = (phase == PolylinePhase::NeedNextPoint);
-  if (nextPt && !draftVerts.empty() && wx == firstX && wy == firstY) {
+  // Seen from above, a click on the first point is the first point, whatever its elevation. From an angle, a point
+  // straight above it is a different one.
+  if (nextPt && draftVerts.size() >= 3 && wx == firstX && wy == firstY &&
+      (CadViewIsPlan(st) || std::fabs(CadCommitElevation(st) - draftVerts[2]) <= 1e-4)) {
     if (draftSegments == 0)
       log.push_back("POLYLINE CLOSE — need at least one segment after the start point.");
     else
@@ -751,7 +752,7 @@ StepDescriptor RectSession::currentStep(const AppCommandState& st) const {
   dyn.pointEntry = true;
   if (phase == RectPhase::WaitSecondCorner) {
     dyn.haveBase = true;
-    dyn.basePoint = ray3d::Vec3{x1, y1, CadWorkPlaneElevation(st)};
+    dyn.basePoint = ray3d::Vec3{x1, y1, z1};
     // The boxes promise the rectangle's own sides, so they open on Length / Width only where the typed
     // frame's axes are the ones CadRectCorners draws along.
     dyn.initialDimensions =
@@ -771,10 +772,11 @@ StepSubmitResult RectSession::onText(AppCommandState& st, const std::string& tri
   double px = 0.0, py = 0.0;
   if (ParseStoragePoint(st, trimmedLine, &px, &py, second, x1, y1)) {
     if (second) {
-      CommitRectangle(st, x1, y1, px, py, log);
+      CommitRectangle(st, x1, y1, px, py, z1, log);
     } else {
       x1 = px;
       y1 = py;
+      z1 = CadWorkPlaneElevation(st);
       st.anchorX = px;
       st.anchorY = py;
       phase = RectPhase::WaitSecondCorner;
@@ -798,12 +800,13 @@ void RectSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
   if (phase == RectPhase::WaitFirstCorner) {
     x1 = wx;
     y1 = wy;
+    z1 = CadCommitElevation(st);
     phase = RectPhase::WaitSecondCorner;
     st.anchorX = wx;
     st.anchorY = wy;
     log.push_back("RECT — pick the opposite corner (or type X,Y / @dx,dy):");
   } else {
-    CommitRectangle(st, x1, y1, wx, wy, log);
+    CommitRectangle(st, x1, y1, wx, wy, z1, log);
   }
 }
 
@@ -1785,7 +1788,7 @@ void RegisterDrawCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartCircleCommand(st, log);
            }});
-  reg.Add({"polyline", "pl", "Draw a connected polyline", CadCommandKind::Polyline, true, true,
+  reg.Add({"polyline", "pl, pline", "Draw a connected polyline", CadCommandKind::Polyline, true, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartPolylineCommand(st, log);
            }});
@@ -1794,7 +1797,7 @@ void RegisterDrawCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartPolyline3dCommand(st, log);
            }});
-  reg.Add({"rect", "rectang, rectangle", "Draw a rectangle (two opposite corners, or a corner with a length and width)", CadCommandKind::Rect, true, true,
+  reg.Add({"rect", "rec, rectang, rectangle", "Draw a rectangle (two opposite corners, or a corner with a length and width)", CadCommandKind::Rect, true, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartRectCommand(st, log);
            }});

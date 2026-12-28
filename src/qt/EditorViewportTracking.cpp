@@ -15,15 +15,49 @@ namespace {
 }
 }  // namespace
 
+bool EditorViewport::WorldPoint(QPointF point, ray3d::Vec3& world) const {
+  const auto ray = CadViewCamera(m_State).ScreenRay(point.x(),
+      point.y(), width(), height());
+  return ray3d::RayPlaneIntersect(ray, CadPipeRunCompassPlane(m_State).value_or(CadActiveWorkPlane(m_State)), &world);
+}
+
+void EditorViewport::ForgetCursorSnap() {
+  m_Snap = {};
+  m_Tracking = {};
+  m_TrackHint = {};
+  m_State.viewportSnapPickValid = false;
+  m_State.resolvedPointZValid = false;
+}
+
+bool EditorViewport::OnSolidNearest() const {
+  return m_Snap.valid && !m_State.objectSnapKindOverrideValid &&
+         (m_Snap.kind == CadSnap::Kind::Face || m_Snap.kind == CadSnap::Kind::Edge);
+}
+
+std::optional<ray3d::Vec3> EditorViewport::CursorAtElevation(double z) const {
+  ray3d::Vec3 at;
+  if (CadViewIsPlan(m_State) ||
+      !ray3d::RayPlaneIntersect(CadViewCamera(m_State).ScreenRay(m_Last.x(), m_Last.y(), width(), height()),
+                                {{0.0, 0.0, z}, {0.0, 0.0, 1.0}}, &at))
+    return std::nullopt;
+  return at;
+}
+
 // Object snap tracking (OTRACK). Runs after the object snap: a real snap in the aperture wins, and the
-// tracking paths only steer a cursor that nothing snapped. The points last until the next pick or the
-// end of the command.
+// tracking paths only steer a cursor that nothing snapped. A solid's nearest face or edge is under the cursor
+// everywhere on that solid, so it does not hold off a path. The points last until the next pick or the end of
+// the command.
 void EditorViewport::ApplyObjectTracking(bool snapping, double tolWorld) {
   m_Tracking = {};
+  // Over a slab the nearest face is always under the cursor; it does not pull a pipe off its compass.
+  if (OnSolidNearest() && CadPipeRunCompassPlane(m_State)) m_Snap = {};
   if (!snapping || !m_State.objectSnapTracking || m_TrackCommand != m_State.active) {
     m_TrackPoints.clear();
     m_TrackCommand = m_State.active;
   }
+  // OFFSET asks which side of an object: in a tilted view that is read at the object's own height.
+  if (const auto z = m_Snap.valid ? std::nullopt : CadOffsetObjectElevation(m_State))
+    if (const auto at = CursorAtElevation(*z)) m_Cursor = *at;
   if (!snapping || !m_State.objectSnapTracking) {
     m_TrackHint = {};
     m_TrackDwellArmed = false;
@@ -31,9 +65,19 @@ void EditorViewport::ApplyObjectTracking(bool snapping, double tolWorld) {
     return;
   }
   if (m_TrackPoints.empty()) return;
-  if (!m_Snap.valid) {
-    m_Tracking = CadSnap::FindTrackingAlignment(m_Cursor.x, m_Cursor.y, m_TrackPoints, tolWorld, &m_State);
-    if (m_Tracking.valid) m_Cursor = {m_Tracking.x, m_Tracking.y, m_Tracking.z};
+  if (!m_Snap.valid || OnSolidNearest()) {
+    // Paths run level through the points, so a tilted view reads the cursor at the newest point's height.
+    const double level = m_TrackPoints.back().z;
+    const std::optional<ray3d::Vec3> at = CursorAtElevation(level);
+    const ray3d::Vec3 from = at.value_or(m_Cursor);
+    m_Tracking = CadSnap::FindTrackingAlignment(from.x, from.y, m_TrackPoints, tolWorld, &m_State);
+    // Seen from an angle, something that crosses the path only in plan is not at the cursor.
+    if (at && m_Tracking.onFeature && std::abs(m_Tracking.z - level) > 1e-6)
+      m_Tracking = CadSnap::FindTrackingAlignment(from.x, from.y, m_TrackPoints, tolWorld);
+    if (m_Tracking.valid) {
+      m_Cursor = {m_Tracking.x, m_Tracking.y, m_Tracking.z};
+      m_Snap = {};
+    }
   }
   if (!m_Tracking.valid && CursorLeftTrackPoints()) m_TrackPoints.clear();
 }

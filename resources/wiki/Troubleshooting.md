@@ -113,8 +113,7 @@ Press `F2` for the full command log and scroll back — most of the answers belo
 | CSV import brings in nothing | The column order does not match | Check the **File preview** and change **Column order** |
 | Civil 3D points did not import | They are custom objects, absent from the DXF | Export a PNEZD CSV from Civil 3D |
 | Point IDs collided | Two sources numbered from 1 | Choose **Renumber** in the duplicate policy, or **offset** at the DXF merge prompt |
-| DWG menu items are greyed out | No converter installed | Install the free ODA File Converter, or set `GOSURVEY_DWG_CONVERTER` |
-| DWG conversion timed out | A large file, or the converter could not start | Check the path; try converting to DXF outside GoSurvey |
+| `IMPORTMODEL` on a DWG timed out | A large file, or the converter could not start | Check the path, or export the solids as STL or glTF |
 | `IMPORTMODEL` refuses the scale | Zero or non-finite | Give a non-zero finite number |
 | Part of an imported model is missing | Only geometry is imported | The log names what was skipped — *"Not imported (geometry only): …"* |
 

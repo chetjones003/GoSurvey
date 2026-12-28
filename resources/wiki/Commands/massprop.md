@@ -3,6 +3,8 @@
 **Command:** `MASSPROP` — aliases: `MASSPROPERTIES`, `SOLIDMASSPROP`, `MASSP`
 **Category overview:** [[Inquiry Commands]]
 
+**Ribbon:** Modeling → Edit → Mass Properties
+
 Reports mass properties for every solid in the drawing, at unit density (mass = volume).
 
 For each solid the command log lists:

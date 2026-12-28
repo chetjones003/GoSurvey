@@ -74,7 +74,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     Common c;
     c.layer = at.layer.empty() ? std::string("0") : at.layer;
     c.ltype = DxfExportEntityLtype6(at);
-    c.aci = std::to_string(DxfNearestAciFromRgbPacked(AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu));
+    c.aci = std::to_string(DxfEntityAci(at, AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu));
     uint32_t explicitRgb = 0;
     if (!at.color.empty() && at.color[0] == '#' && Hex7ToRgbPacked(at.color, &explicitRgb))
       c.trueColor = std::to_string(explicitRgb & 0xFFFFFFu);

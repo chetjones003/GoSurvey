@@ -74,6 +74,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorGradingOptimizer.cpp
   src/qt/EditorGradingOptimizer3D.cpp
   src/qt/EditorGradingOptimizerViews.cpp
+  src/qt/EditorGradingRuleDialog.cpp
   src/qt/EditorSectionSheetsDialog.cpp
   src/qt/EditorAlignmentStyle.cpp
   src/qt/EditorPointTableDialog.cpp
@@ -85,12 +86,16 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorProperties.cpp
   src/qt/EditorSurfaces.cpp
   src/qt/EditorSurfaceManager.cpp
+  src/qt/EditorQuickProfile.cpp
+  src/qt/EditorSurfaceVolumes.cpp
+  src/qt/EditorSurfaceCrossings.cpp
   src/qt/EditorSurfaceStyles.cpp
   src/qt/EditorContextMenu.cpp
   src/qt/EditorOutlierInspector.cpp
   src/qt/EditorPointTransfer.cpp
   src/qt/EditorBlockAuthoring.cpp
   src/qt/EditorPipePalette.cpp
+  src/qt/EditorPipeProperties.cpp
   src/qt/EditorAddLabelsDialog.cpp
   src/qt/EditorGradingPalette.cpp
   src/qt/AdjustmentWindow.cpp

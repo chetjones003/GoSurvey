@@ -68,6 +68,26 @@ ucs::Ucs SolidPlacementFrame(const AppCommandState& st, const ray3d::Vec3& stora
   return f;
 }
 
+/// A height below zero builds down from the base, as in AutoCAD. The builders only go up, so the frame
+/// is turned over about its X axis instead; every primitive with a height is symmetric across that axis.
+void BuildDownForNegativeHeight(ucs::Ucs& frame, double& height) {
+  if (!(height < 0.0))
+    return;
+  frame.yAxis = ray3d::Scale(frame.yAxis, -1.0);
+  frame.zAxis = ray3d::Scale(frame.zAxis, -1.0);
+  height = -height;
+}
+
+/// Position of the height among a primitive's dimensions, or -1 for the two that have none.
+int HeightParamIndex(brep::PrimitiveKind kind) {
+  int count = 0;
+  const SolidParamSpec* specs = CadSolidParamSpecs(kind, &count);
+  for (int i = 0; i < count; ++i)
+    if (specs[i].pick == SolidPickKind::Height)
+      return i;
+  return -1;
+}
+
 } // namespace
 
 bool CadIsSolidPrimitiveVerb(const std::string& verb) { return FindSolidVerb(verb) != nullptr; }
@@ -149,7 +169,9 @@ void CadCreateSolidPrimitive(AppCommandState& st, const std::string& verb, const
     return;
   }
 
-  const ucs::Ucs frame = SolidPlacementFrame(st, origin);
+  ucs::Ucs frame = SolidPlacementFrame(st, origin);
+  if (const int h = HeightParamIndex(spec->kind); h >= 0)
+    BuildDownForNegativeHeight(frame, dims[h]);
   brep::Solid solid;
   brep::Problem why = brep::Problem::Ok;
   bool built = false;
@@ -382,6 +404,37 @@ int CadSolidCurrentPickParam(const AppCommandState& st) {
   return -1;
 }
 
+bool CadSolidAxisPick(const AppCommandState& st, const ray3d::Vec3& anchor, const ray3d::Vec3& axis,
+                      const ray3d::Vec3& cursor, const ray3d::Ray* ray, double* out) {
+  constexpr double kMinDistance = 1e-9;
+  double along = 0.0;
+  if (st.viewportSnapPickValid && !st.viewportSnapPickNearest)
+    along = ray3d::Dot(axis, ray3d::Sub(cursor, anchor));
+  if (std::fabs(along) <= kMinDistance && !(ray && ray->valid() && CadAxisDragParam(anchor, axis, *ray, &along)))
+    return false;
+  if (!std::isfinite(along) || std::fabs(along) <= kMinDistance)
+    return false;
+  *out = along;
+  return true;
+}
+
+ray3d::Vec3 CadSolidDragFrom(std::optional<ray3d::Vec3>& from, const ray3d::Vec3& anchor, const ray3d::Vec3& axis,
+                             const ray3d::Ray* ray) {
+  if (!from) {
+    ray3d::Vec3 at = anchor;
+    if (ray && ray->valid())
+      (void)ray3d::RayPlaneIntersect(*ray, {anchor, axis}, &at);
+    from = at;
+  }
+  return *from;
+}
+
+void CadResolveSolidCursor(AppCommandState& st, const ray3d::Vec3& cursor, const ray3d::Ray* ray) {
+  CadResolveSolidPick(st, cursor, ray);
+  CadResolveExtrudePick(st, cursor, ray);
+  CadResolvePressPullPick(st, cursor, ray);
+}
+
 void CadResolveSolidPick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane, const ray3d::Ray* ray) {
   auto* ss = st.sessionAs<stepengine::SolidPrimitiveSession>();
   if (!ss)
@@ -397,7 +450,11 @@ void CadResolveSolidPick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane, 
   const SolidParamSpec* specs = CadSolidParamSpecs(ss->solidKind, &specCount);
 
   const ucs::Ucs f = CadSolidPlacementFrameFor(st);
-  const ray3d::Vec3 d = ray3d::Sub(cursorOnPlane, ss->solidBase);
+  // A base above the work plane is measured on its own plane: the ray meets the two at different places.
+  ray3d::Vec3 onBase = cursorOnPlane;
+  if (ray && !st.viewportSnapPickValid)
+    (void)ray3d::RayPlaneIntersect(*ray, {ss->solidBase, f.zAxis}, &onBase);
+  const ray3d::Vec3 d = ray3d::Sub(onBase, ss->solidBase);
   const double inPlaneX = ray3d::Dot(d, f.xAxis);
   const double inPlaneY = ray3d::Dot(d, f.yAxis);
 
@@ -412,21 +469,9 @@ void CadResolveSolidPick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane, 
     ss->solidPickB = inPlaneY;
     ss->solidPickValid = std::fabs(inPlaneX) > 1e-9 && std::fabs(inPlaneY) > 1e-9;
     break;
-  case SolidPickKind::Height: {
-    if (!ray || !ray->valid())
-      break;
-    const ray3d::Vec3 axisDir = f.zAxis;
-    const ray3d::Vec3 w0 = ray3d::Sub(ss->solidBase, ray->origin);
-    const double b = ray3d::Dot(axisDir, ray->dir);
-    const double den = 1.0 - b * b;
-    if (!(den > 1e-9))
-      break;
-    const double dv = ray3d::Dot(axisDir, w0);
-    const double ev = ray3d::Dot(ray->dir, w0);
-    ss->solidPickA = (b * ev - dv) / den;
-    ss->solidPickValid = std::fabs(ss->solidPickA) > 1e-9;
+  case SolidPickKind::Height:
+    ss->solidPickValid = CadSolidAxisPick(st, ss->solidBase, f.zAxis, cursorOnPlane, ray, &ss->solidPickA);
     break;
-  }
   case SolidPickKind::Typed:
     break;
   }
@@ -490,6 +535,12 @@ bool CadBuildSolidFromCommand(const AppCommandState& st, bool applyPick, brep::S
                                            ray3d::Scale(frame.yAxis, cornerDy * 0.5)));
     frame.origin = origin;
   }
+  double baseAngleRad = ss->solidBaseAngleRad;
+  if (const int h = HeightParamIndex(ss->solidKind); h >= 0) {
+    if (v[h] < 0.0)
+      baseAngleRad = -baseAngleRad;  // measured the other way round in the turned-over frame
+    BuildDownForNegativeHeight(frame, v[h]);
+  }
 
   brep::Problem why = brep::Problem::Ok;
   bool built = false;
@@ -505,7 +556,7 @@ bool CadBuildSolidFromCommand(const AppCommandState& st, bool applyPick, brep::S
     if (sidesD != std::floor(sidesD))
     { if (outWhy) *outWhy = brep::Problem::SideCountOutOfRange; return false; }
     const int sides = static_cast<int>(sidesD);
-    ucs::Ucs baseFrame = ucs::RotatedAboutZ(frame, ss->solidBaseAngleRad * 180.0 / 3.14159265358979323846);
+    ucs::Ucs baseFrame = ucs::RotatedAboutZ(frame, baseAngleRad * 180.0 / 3.14159265358979323846);
     baseFrame.origin = frame.origin;
     const double baseR = PyramidCircumradius(v[1], sides, ss->solidInscribed);
     const double topR = PyramidCircumradius(v[2], sides, ss->solidInscribed);

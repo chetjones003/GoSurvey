@@ -85,6 +85,12 @@ void BuildSurfaceHoverRows(const AppCommandState& st, double x, double y,
 /// across time (an in-flight rebuild, a cross-object link), use \ref FindSurfaceIndexById: a name
 /// can be changed, and an erased name can be taken by a different surface.
 [[nodiscard]] int FindSurfaceIndex(const AppCommandState& st, const std::string& name);
+/// The surface a command means when none is named: the one selected surface, or else the drawing's only one. Empty when
+/// that leaves a choice.
+[[nodiscard]] std::string ImpliedSurfaceName(const AppCommandState& st);
+/// What the analysis colours \p t by: feet, percent grade, or degrees. False when the triangle has no value (a flat one
+/// faces no direction).
+[[nodiscard]] bool TriangleAnalysisValue(const struct AnalysisTriangle& t, SurfaceAnalysisMode mode, double* value);
 /// REQ-497: the elevation reader for a built surface, in drawing-local coordinates; null when the surface is not built.
 [[nodiscard]] std::unique_ptr<ISurfaceQuery> MakeSurfaceQueryForCommands(const CadSurface& surf);
 /// Shows the ground along \p a as the Quick Profile. \p along is added to the line it reports.
@@ -182,6 +188,18 @@ void StartSurfAddPointCommand(AppCommandState& st, const std::string& surfaceNam
 void StartSurfDelPointCommand(AppCommandState& st, const std::string& surfaceName, std::vector<std::string>& log);
 void StartSurfMovePointCommand(AppCommandState& st, const std::string& surfaceName, std::vector<std::string>& log);
 void StartSurfDelLineCommand(AppCommandState& st, const std::string& surfaceName, std::vector<std::string>& log);
+/// Asks for the lines to drape on \p surfaceName, then links them to it, so they follow its rebuilds.
+void StartDrapePickCommand(AppCommandState& st, const std::string& surfaceName, std::vector<std::string>& log);
+/// True when both surfaces can be compared now; else \p whyNot says what is missing (REQ-073).
+bool VolumeDashboardReady(const AppCommandState& st, std::uint64_t baseId, std::uint64_t compId, std::string* whyNot);
+
+/// Two breaklines that cross at different elevations, in world coordinates (SURFCROSSBL).
+struct SurfaceCrossingRow {
+  double x = 0.0, y = 0.0;
+  double zA = 0.0, zB = 0.0;
+};
+/// The crossings on surface \p si nobody has settled yet.
+[[nodiscard]] std::vector<SurfaceCrossingRow> SurfaceCrossingRows(AppCommandState& st, size_t si);
 void StartQuickProfileCommand(AppCommandState& st, const std::string& surfaceName, std::vector<std::string>& log);
 
 /// REQ-069: designate one picked Line/Polyline as a breakline on the named surface, appended to its

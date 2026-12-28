@@ -19,6 +19,7 @@
 #include <QListWidget>
 #include <QPainter>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -261,6 +262,9 @@ double DecimalToDdmmss(double deg) {
 }
 
 bool IsInsideStructuredEntry(const QString& text) {
+  // 2'6" or 45d30'30" is finished at its closing inch/second mark, so the next operator key acts on the stack.
+  static const QRegularExpression finished(R"(^[0-9dD°'.\s/-]*"$)");
+  if (finished.match(text).hasMatch()) return false;
   for (QChar ch : text) {
     if (ch == '\'' || ch == '"' || ch == '[' || ch == '(' || ch.isLetter()) return true;
   }
@@ -493,7 +497,7 @@ EditorCalcDialog::EditorCalcDialog(QuickCalcHost host, QWidget* parent)
   m_Input->setObjectName("calcInput");
   m_Input->setAlignment(Qt::AlignRight);
   m_Input->setPlaceholderText("");
-  m_Input->setToolTip("Type a number, feet-inches (12'-7 1/2\"), DMS (45-30-30), or expression and press Enter.");
+  m_Input->setToolTip("Type a number, feet-inches (12'-7 1/2\"), DMS (45d30'30\"), or expression and press Enter.");
   m_Input->installEventFilter(this);
   dispLay->addWidget(m_Input);
   lay->addWidget(disp);

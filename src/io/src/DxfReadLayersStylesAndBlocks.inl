@@ -1,65 +1,3 @@
-bool BuildLayerRgbTable(const std::vector<DxfPair>& t, std::unordered_map<std::string, uint32_t>* layerRgb,
-                        std::vector<std::string>& log) {
-  layerRgb->clear();
-  size_t i = 0;
-  while (i < t.size()) {
-    if (t[i].code != 0 || t[i].value != "LAYER") {
-      ++i;
-      continue;
-    }
-    size_t j = i + 1;
-    while (j < t.size() && t[j].code != 0)
-      ++j;
-
-    bool foundSubclass = false;
-    for (size_t k = i + 1; k < j; ++k) {
-      if (t[k].code == 100 && t[k].value == "AcDbLayerTableRecord") {
-        foundSubclass = true;
-        break;
-      }
-    }
-    if (!foundSubclass) {
-      i = j;
-      continue;
-    }
-
-    std::string name = "0";
-    int c62 = 7;
-    bool has420 = false;
-    int rgb420 = 0;
-    bool pastSubclass = false;
-    for (size_t k = i + 1; k < j; ++k) {
-      if (!pastSubclass) {
-        if (t[k].code == 100 && t[k].value == "AcDbLayerTableRecord")
-          pastSubclass = true;
-        continue;
-      }
-      if (t[k].code == 2)
-        name = t[k].value;
-      else if (t[k].code == 62)
-        ParseIntFlexible(t[k].value, &c62);
-      else if (t[k].code == 420) {
-        has420 = ParseIntFlexible(t[k].value, &rgb420);
-      }
-    }
-
-    uint32_t packed = DxfRgbPackedFromAci(7);
-    if (has420)
-      packed = static_cast<uint32_t>(rgb420) & 0xFFFFFFu;
-    else {
-      const int aci = NormalizeAci(c62);
-      if (aci != 256)
-        packed = DxfRgbPackedFromAci(aci);
-      else
-        packed = DxfRgbPackedFromAci(7);
-    }
-    (*layerRgb)[name] = packed;
-    i = j;
-  }
-  log.push_back("DXF layer table — " + std::to_string(layerRgb->size()) + " layer color(s).");
-  return true;
-}
-
 // Build a map of STYLE-table records: style name → {font file, italic}. TEXT/MTEXT group 7 references
 // these; the default style is "Standard". Font names are passed to the font registry, which substitutes
 // SHX fonts (romans.shx, txt, …) with the closest TrueType.
@@ -120,7 +58,7 @@ void RegisterDxfTextStylesIntoDrawing(AppCommandState& st,
 
 void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
                                const std::unordered_map<std::string, std::pair<size_t, size_t>>& blockRanges,
-                               AppCommandState& st, const std::unordered_map<std::string, uint32_t>& layerRgb,
+                               AppCommandState& st,
                                const std::unordered_map<std::string, std::string>& plotStyleNamesByHandle,
                                const std::unordered_map<std::string, DxfTextStyle>& textStyles,
                                std::vector<std::string>& log) {
@@ -158,7 +96,7 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
     double mag = 0.0;
     int skPaper = 0, skVp = 0, skUnknown = 0, degenerate = 0;
     std::unordered_map<std::string, int> skipCounts;
-    ParseEntityRegion(t, begin, end, scratch, layerRgb, plotStyleNamesByHandle, &blockRanges, identity, 0, &mag,
+    ParseEntityRegion(t, begin, end, scratch, plotStyleNamesByHandle, &blockRanges, identity, 0, &mag,
                       &skPaper, &skVp, &skUnknown, &skipCounts, nullptr, &textStyles, &degenerate,
                       /*preserveInsertRefs=*/true);
     // Count the solid HATCH records in the block's entity range, so a fill the general entity parser

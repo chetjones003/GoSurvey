@@ -5,7 +5,9 @@
 **Command:** `3DPOLY` — aliases: `3DP`, `3DPOLYLINE`
 **Category overview:** [[Drawing Tools]]
 
-Draw a polyline whose vertices each carry their own elevation
+**Ribbon:** Modeling → Create → 3D Polyline
+
+Draw a polyline whose vertices each carry their own elevation. `C` closes it.
 
 See [[Drawing Tools]] for related tools and workflows.
 

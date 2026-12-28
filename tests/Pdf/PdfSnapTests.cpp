@@ -364,3 +364,20 @@ TEST_CASE("snap reading can be cancelled and bounded", "[pdfsnap][req391][issue7
   r.doc.reset();
   std::filesystem::remove(p);
 }
+
+TEST_CASE("a closed circle on the corner of two lines snaps as a center and as the corner", "[pdfsnap]") {
+  // As a plat draws its monuments: two lines meet at (100, 100) inside a circle that is closed with `h`.
+  const std::string content =
+      "100 200 m 100 100 l 200 100 l S\n"
+      "105 100 m 105 102.76 102.76 105 100 105 c 97.24 105 95 102.76 95 100 c 95 97.24 97.24 95 100 95 c 102.76 95 105 97.24 105 100 c h S\n";
+  const auto p = WriteBytes("gs_snap_monument.pdf", BuildPdf("/MediaBox[0 0 400 400]", content));
+  SnapIndex idx;
+  idx.Build(Snap(p));
+  SnapIndex::Pt out;
+  for (const auto& [linework, centers] : {std::pair{true, true}, {true, false}, {false, true}}) {
+    INFO("linework " << linework << " centers " << centers);
+    REQUIRE(idx.Nearest(101.f, 100.5f, 3.f, out, 0.f, nullptr, linework, centers));
+    CHECK(std::hypot(out.first - 100.f, out.second - 100.f) < 0.05f);
+  }
+  std::filesystem::remove(p);
+}

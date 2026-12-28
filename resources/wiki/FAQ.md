@@ -110,14 +110,13 @@ Layout ribbon → **Batch**, tick the layouts, **Plot to PDF…**. Pages come ou
 
 ### How do I export my drawing?
 
-**File → Export DXF…** for ASCII DXF (AC1032). **File → Export DWG…** goes through an external
-converter and is lossy — the dialog lists exactly what it drops. `EXPORTPOINTS` writes the points as
+**File → Export DXF…** for ASCII DXF (AC1032). **File → Export DWG…** writes a DWG and
+lists anything the format cannot hold. `EXPORTPOINTS` writes the points as
 CSV. See [[Import and Export]].
 
-### Why are the DWG menu items greyed out?
+### Do I need AutoCAD or a converter for DWG files?
 
-DWG needs an external converter. Install the free **ODA File Converter**, or set
-`GOSURVEY_DWG_CONVERTER` to `ODAFileConverter.exe` or `accoreconsole.exe`.
+No. GoSurvey reads and writes DWG itself. Only `IMPORTMODEL` on a `.dwg` with 3D solids needs a converter.
 
 ### How do I trace a PDF?
 
@@ -151,10 +150,10 @@ Yes: `BLOCK`, `INSERT`, `BEDIT`, `WBLOCK` and attributes. See [[Commands/insert]
 
 The ribbon button exists but is **disabled** — it is not implemented. See [[Known Limitations]].
 
-### What does the POLAR button do?
+### What does the Polar button do?
 
-Nothing yet. It toggles and lights up, but polar tracking is not implemented — its own tooltip says
-*"Polar tracking (UI only for now)"*.
+It pulls the cursor onto fixed angles from the last point (`F10`). Right-click it to choose the increment
+and to add your own angles. See [[Drafting Aids]].
 
 ### Can I customise keyboard shortcuts?
 
