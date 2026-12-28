@@ -2,6 +2,7 @@
 
 #include "CadCommandsInternal.hpp"
 #include "ProjectPoints.hpp"
+#include "f2f/CadFieldToFinishCurveLabels.hpp"
 #include "ZoomFraming.hpp"
 #include "engine/CommandRegistry.hpp"
 
@@ -12,6 +13,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <functional>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -120,6 +123,10 @@ void EraseDetachedFieldToFinishEntities(AppCommandState& st) {
         doomed.push_back(EntityRef{EntityKind::BlockRef, static_cast<int>(i)});
       }
     }
+    for (std::size_t i = std::min(st.drawing.cadAnnotations.size(), st.drawing.cadAnnotationAttrs.size()); i-- > 0;) {
+      const EntityAttributes& a = st.drawing.cadAnnotationAttrs[i];
+      if (a.id != 0 && a.fieldToFinishKey.empty() && doomedIds.count(a.id) != 0) EraseCadAnnotationAtIndex(st, i);
+    }
     if (!doomed.empty()) {
       if (!st.selection.empty()) {
         st.selection.erase(
@@ -160,6 +167,40 @@ bool PathsReferToSameFile(const std::string& pathA, const std::string& pathB) {
     return s;
   };
   return normPath(pa) == normPath(pb);
+}
+
+/// Takes deleted shots out of the spans kept straight. A span keeps its other shots, and stays off the review list
+/// when it was.
+void PruneStraightSpans(AppCommandState& st, const std::unordered_set<int>& liveIds) {
+  auto& f = st.drawing.fieldToFinish;
+  const auto keyOf = [](const f2f::StraightSpan& s) {
+    return f2f::FittedArcItemKey(s.code, s.stringNumber, s.pointIds.front(), s.pointIds.back(), /*keptStraight=*/true);
+  };
+  for (f2f::StraightSpan& s : f.straightSpans) {
+    if (s.pointIds.empty()) continue;
+    const std::string oldKey = keyOf(s);
+    s.pointIds.erase(std::remove_if(s.pointIds.begin(), s.pointIds.end(),
+                                    [&](int id) { return liveIds.count(id) == 0; }),
+                     s.pointIds.end());
+    if (!s.pointIds.empty())
+      std::replace(f.dismissedReviewKeys.begin(), f.dismissedReviewKeys.end(), oldKey, keyOf(s));
+  }
+  f.straightSpans.erase(std::remove_if(f.straightSpans.begin(), f.straightSpans.end(),
+                                       [](const f2f::StraightSpan& s) { return s.pointIds.size() < 2; }),
+                        f.straightSpans.end());
+}
+
+/// The live strings, symbols and arcs of the drawing's points, by its own library and settings.
+f2f::FieldToFinishResult BuildDrawingFieldToFinish(const AppCommandState& st) {
+  const auto& f = st.drawing.fieldToFinish;
+  const f2f::FieldReviewThresholds t = EffectiveFieldReviewThresholds(st);
+  f2f::ArcFitOptions arcs;
+  arcs.tolerance = t.arcTolerance;
+  arcs.minRadius = t.arcMinRadius;
+  arcs.maxRadius = t.arcMaxRadius;
+  arcs.straightSpans = f.straightSpans;
+  const std::unordered_set<std::string> detached(f.detachedKeys.begin(), f.detachedKeys.end());
+  return f2f::BuildFieldToFinish(st.drawing.surveyPoints, f.library, detached, f.pointCodeOverrides, arcs);
 }
 
 }  // namespace
@@ -226,11 +267,7 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     doc::EraseEntities(st.drawing, doomed);
   }
 
-  std::unordered_set<std::string> detachedSet(st.drawing.fieldToFinish.detachedKeys.begin(),
-                                              st.drawing.fieldToFinish.detachedKeys.end());
-  const f2f::FieldToFinishResult built = f2f::BuildFieldToFinish(
-      st.drawing.surveyPoints, st.drawing.fieldToFinish.library, detachedSet,
-      st.drawing.fieldToFinish.pointCodeOverrides);
+  const f2f::FieldToFinishResult built = BuildDrawingFieldToFinish(st);
 
   // Emit generated 3D polylines (with exact XY sub-arc bulges).
   for (const f2f::GeneratedString& gs : built.strings) {
@@ -265,6 +302,7 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     attrs.fieldToFinishKey = gs.stringKey;
     st.drawing.userPolylineAttrs.push_back(std::move(attrs));
     ++summary.stringsBuilt;
+    for (const f2f::FittedCurve& curve : gs.curves) summary.curvesFitted += curve.keptStraight ? 0 : 1;
   }
 
   // Emit managed block INSERT symbols when the named block exists in the drawing.
@@ -291,6 +329,8 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     st.drawing.cadBlockRefAttrs.push_back(std::move(attrs));
     ++summary.symbolsBuilt;
   }
+
+  SyncFieldToFinishCurveLabels(st, built);
 
   // Apply code-driven layer, point style, and description expansion to matching survey points.
   auto& autoExpanded = st.drawing.fieldToFinish.autoExpandedDescriptions;
@@ -366,9 +406,9 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     }
   }
 
-  // Prune auto-expanded description and code-override records for deleted points.
+  // Prune auto-expanded description, code-override and kept-straight records for deleted points.
   auto& codeOverrides = st.drawing.fieldToFinish.pointCodeOverrides;
-  if (!autoExpanded.empty() || !codeOverrides.empty()) {
+  if (!autoExpanded.empty() || !codeOverrides.empty() || !st.drawing.fieldToFinish.straightSpans.empty()) {
     std::unordered_set<int> liveIds;
     liveIds.reserve(st.drawing.surveyPoints.size());
     for (const SurveyPoint& pt : st.drawing.surveyPoints) liveIds.insert(pt.id);
@@ -384,6 +424,7 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
       else
         ++it;
     }
+    PruneStraightSpans(st, liveIds);
   }
 
   summary.unmatchedPoints = built.unmatchedPointIds.size();
@@ -397,6 +438,9 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
                       std::to_string(summary.pointsStyled) + " point(s)";
     if (summary.unmatchedPoints > 0) {
       msg += " (" + std::to_string(summary.unmatchedPoints) + " unmatched code(s))";
+    }
+    if (summary.curvesFitted > 0) {
+      msg += ", fitted " + std::to_string(summary.curvesFitted) + " arc(s) without PC/PT (listed in FIELDREVIEW)";
     }
     msg += ".";
     log->push_back(std::move(msg));
@@ -423,8 +467,18 @@ std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector
     targets.push_back(EntityRef{*kind, sel.index});
   }
   if (targets.empty()) {
-    if (log) log->push_back("F2FDETACH — select one or more Field-to-Finish polylines or symbols first.");
+    if (log) log->push_back("F2FDETACH — select one or more Field-to-Finish polylines, symbols or arc labels first.");
     return 0;
+  }
+  // A detached line keeps the labels on its curves, so they are detached with it.
+  const std::size_t selectedCount = targets.size();
+  for (std::size_t t = 0; t < selectedCount; ++t) {
+    if (targets[t].kind != EntityKind::Polyline) continue;
+    const std::string stringKey =
+        st.drawing.userPolylineAttrs[static_cast<std::size_t>(targets[t].index)].fieldToFinishKey;
+    for (std::size_t i = 0; i < st.drawing.cadAnnotationAttrs.size(); ++i)
+      if (f2f::IsCurveLabelKeyOf(st.drawing.cadAnnotationAttrs[i].fieldToFinishKey, stringKey))
+        targets.push_back(EntityRef{EntityKind::Annotation, static_cast<int>(i)});
   }
 
   PushUndoSnapshot(st, "Detach Field-to-Finish object");
@@ -450,6 +504,31 @@ std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector
   return detached;
 }
 
+namespace {
+
+/// Carries the choices made about automatic arcs over to new point numbers: shots kept straight, arcs settled in
+/// Field Review, and detached arc labels. The keys of the last two end in "<first shot>-<last shot>".
+void RenumberArcShots(AppCommandState& st, const std::function<int(int)>& renumbered) {
+  auto& f = st.drawing.fieldToFinish;
+  for (f2f::StraightSpan& s : f.straightSpans)
+    for (int& id : s.pointIds) id = renumbered(id);
+  const auto renumberKey = [&](std::string& key) {
+    const std::size_t shots = key.find_last_of(": ");
+    const std::size_t dash = key.rfind('-');
+    if (shots == std::string::npos || dash == std::string::npos || dash < shots) return;
+    const auto id = [&](std::size_t from, std::size_t to) {
+      return std::to_string(renumbered(std::atoi(key.substr(from, to - from).c_str())));
+    };
+    key = key.substr(0, shots + 1) + id(shots + 1, dash) + "-" + id(dash + 1, key.size());
+  };
+  for (std::string& key : f.dismissedReviewKeys)
+    if (key.rfind("ARC:", 0) == 0 || key.rfind("STRAIGHT:", 0) == 0) renumberKey(key);
+  for (std::string& key : f.detachedKeys)
+    if (f2f::ParseFieldToFinishKey(key).isCurveLabel) renumberKey(key);
+}
+
+}  // namespace
+
 void MigrateFieldToFinishPointId(AppCommandState& st, int oldPointId, int newPointId) {
   if (oldPointId == newPointId) return;
   auto migrateMap = [&](std::map<int, std::string>& m) {
@@ -461,6 +540,7 @@ void MigrateFieldToFinishPointId(AppCommandState& st, int oldPointId, int newPoi
   };
   migrateMap(st.drawing.fieldToFinish.autoExpandedDescriptions);
   migrateMap(st.drawing.fieldToFinish.pointCodeOverrides);
+  RenumberArcShots(st, [&](int id) { return id == oldPointId ? newPointId : id; });
 }
 
 FieldToFinishRebuildSummary RelinkAndRebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log) {
@@ -558,13 +638,9 @@ f2f::FieldReviewThresholds EffectiveFieldReviewThresholds(const AppCommandState&
 
 std::vector<f2f::FieldReviewItem> RunFullFieldReview(const AppCommandState& st, std::size_t* outDismissedCount) {
   const f2f::FieldReviewThresholds thresholds = EffectiveFieldReviewThresholds(st);
-  const std::unordered_set<std::string> detached(st.drawing.fieldToFinish.detachedKeys.begin(),
-                                                 st.drawing.fieldToFinish.detachedKeys.end());
   const std::unordered_set<std::string> dismissed(st.drawing.fieldToFinish.dismissedReviewKeys.begin(),
                                                   st.drawing.fieldToFinish.dismissedReviewKeys.end());
-  const f2f::FieldToFinishResult built = f2f::BuildFieldToFinish(
-      st.drawing.surveyPoints, st.drawing.fieldToFinish.library, detached,
-      st.drawing.fieldToFinish.pointCodeOverrides);
+  const f2f::FieldToFinishResult built = BuildDrawingFieldToFinish(st);
 
   std::size_t dismissedCount = 0;
   std::vector<f2f::FieldReviewItem> items =
@@ -682,8 +758,9 @@ bool FocusFieldReviewItem(AppCommandState& st, const f2f::FieldReviewItem& item,
       expandBox(cx - 22.0, cy - 22.0);
       expandBox(cx + 22.0, cy + 22.0);
     }
-  } else if (item.kind == f2f::ReviewIssueKind::ZigZag && !item.relatedPointIds.empty()) {
-    // Frame the full reversal span (prev -> cur -> next) with comfortable surrounding context.
+  } else if ((item.kind == f2f::ReviewIssueKind::ZigZag || item.kind == f2f::ReviewIssueKind::FittedArc) &&
+             !item.relatedPointIds.empty()) {
+    // Frame the full reversal span (prev -> cur -> next), or every shot of the arc, with comfortable surrounding context.
     for (int pid : item.relatedPointIds) {
       const int idx = SurveyPointIndexForId(st, pid);
       if (idx >= 0 && static_cast<std::size_t>(idx) < st.drawing.surveyPoints.size()) {
@@ -757,11 +834,7 @@ bool FocusFieldReviewItem(AppCommandState& st, const f2f::FieldReviewItem& item,
 
 std::vector<f2f::FieldReviewResolution> SuggestResolutionsForFieldReviewItem(
     const AppCommandState& st, const f2f::FieldReviewItem& item) {
-  const std::unordered_set<std::string> detached(st.drawing.fieldToFinish.detachedKeys.begin(),
-                                                 st.drawing.fieldToFinish.detachedKeys.end());
-  const f2f::FieldToFinishResult built = f2f::BuildFieldToFinish(
-      st.drawing.surveyPoints, st.drawing.fieldToFinish.library, detached,
-      st.drawing.fieldToFinish.pointCodeOverrides);
+  const f2f::FieldToFinishResult built = BuildDrawingFieldToFinish(st);
   return f2f::SuggestFieldReviewResolutions(item, st.drawing.surveyPoints, st.drawing.fieldToFinish.library, built,
                                             &st.drawing.fieldToFinish.pointCodeOverrides);
 }
@@ -846,6 +919,7 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
     };
     swapMapEntries(st.drawing.fieldToFinish.autoExpandedDescriptions);
     swapMapEntries(st.drawing.fieldToFinish.pointCodeOverrides);
+    RenumberArcShots(st, [&](int id) { return id == idA ? idB : id == idB ? idA : id; });
 
     EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(idxA), nullptr);
     EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(idxB), nullptr);
@@ -900,6 +974,40 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
     const int newKeepIdx = findIdx(keepId);
     if (newKeepIdx >= 0) {
       EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(newKeepIdx), nullptr);
+    }
+    break;
+  }
+
+  case f2f::ReviewResolutionAction::AcceptArc:
+    return DismissFieldReviewItem(st, res.itemKey, log);
+
+  case f2f::ReviewResolutionAction::KeepStraight:
+  case f2f::ReviewResolutionAction::RestoreArc: {
+    const f2f::ParsedFieldToFinishKey string = f2f::ParseFieldToFinishKey(res.stringKey);
+    const f2f::StraightSpan span{string.code, string.stringNumber, res.pointIds};
+    auto& spans = st.drawing.fieldToFinish.straightSpans;
+    const auto holds = [](const f2f::StraightSpan& s, int id) {
+      return std::find(s.pointIds.begin(), s.pointIds.end(), id) != s.pointIds.end();
+    };
+    const auto at = std::find_if(spans.begin(), spans.end(), [&](const f2f::StraightSpan& s) {
+      return s.code == span.code && s.stringNumber == span.stringNumber && holds(s, res.pointIdA) &&
+             holds(s, res.pointIdB);
+    });
+    const bool keep = res.action == f2f::ReviewResolutionAction::KeepStraight;
+    if (span.code.empty() || span.pointIds.size() < 2 || keep != (at == spans.end())) return false;
+    PushUndoSnapshot(st, "Field Review: " + res.label);
+    auto& dismissed = st.drawing.fieldToFinish.dismissedReviewKeys;
+    if (!keep) {
+      spans.erase(at);
+      break;
+    }
+    spans.push_back(span);
+    // Decided, so off the list; "Restore dismissed" brings it back with the option to draw the arc again.
+    const std::string key =
+        f2f::FittedArcItemKey(span.code, span.stringNumber, res.pointIdA, res.pointIdB, /*keptStraight=*/true);
+    if (std::find(dismissed.begin(), dismissed.end(), key) == dismissed.end()) {
+      dismissed.push_back(key);
+      std::sort(dismissed.begin(), dismissed.end());
     }
     break;
   }
@@ -1146,6 +1254,10 @@ bool ExportDrawingWithCodeLibrary(const AppCommandState& sourceState, const f2f:
   AppCommandState copy;
   copy.drawing = sourceState.drawing;
   copy.activeDrawingIdx = 0;
+  // Labels are written the way the user reads them here.
+  copy.displayLinearPrecision = sourceState.displayLinearPrecision;
+  copy.angleDisplayType = sourceState.angleDisplayType;
+  copy.angleDisplayPrecision = sourceState.angleDisplayPrecision;
 
   std::vector<std::string> localLog;
   if (!RebuildDrawingWithCodeLibrary(copy, targetLibrary, opts, &localLog)) {

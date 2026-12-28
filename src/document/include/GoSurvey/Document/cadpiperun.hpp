@@ -126,6 +126,14 @@ inline constexpr CadPipeNpsEntry kCadPipeNpsTable[] = {
   return false;
 }
 
+/// Whether a part marked \p partSize goes on pipe of \p pipeSize. An unmarked part goes on any.
+[[nodiscard]] inline bool CadPipeSizeSuits(std::string_view partSize, std::string_view pipeSize) {
+  double part = 0.0;
+  double pipe = 0.0;
+  return partSize.empty() || (CadParsePipeNominalSizeInches(partSize, &part) &&
+                              CadParsePipeNominalSizeInches(pipeSize, &pipe) && std::fabs(part - pipe) < 1e-9);
+}
+
 /// The table row for \p nominalSize (a label like `"4in"`), or nullptr for an unparsable label or a
 /// size the table does not carry.
 [[nodiscard]] inline const CadPipeNpsEntry* CadPipeNpsFind(std::string_view nominalSize) {

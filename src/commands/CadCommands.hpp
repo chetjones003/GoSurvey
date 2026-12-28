@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <atomic>
 #include <functional>
 #include <limits>
@@ -45,6 +46,7 @@
 // ADR-060 .gscloud out-of-core cache: EXTRACTCENTERLINE (REQ-347) keeps one open cache handle
 // across hover frames rather than re-opening it every frame.
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
+#include "GoSurvey/PointCloud/GroundFinder.hpp"
 #include "DwgIo.hpp"
 #include "GoSurvey/Pdf/PdfAttach.hpp"
 #include "ProjectPointRules.hpp"  // projpts::Db + projpts::Rules (REQ-376, REQ-377)
@@ -825,7 +827,7 @@ constexpr int kRibbonTabGeolocationCtx = 12;
 
 /// REQ-171 point-cloud vertex colour source, chosen by the user (session-global — see
 /// `AppCommandState::pointCloudDisplay`).
-enum class PointCloudColorScheme : std::uint8_t { Rgb = 0, Solid = 1, Elevation = 2, Intensity = 3 };
+enum class PointCloudColorScheme : std::uint8_t { Rgb = 0, Solid = 1, Elevation = 2, Intensity = 3, Classification = 4 };
 
 /// REQ-171 point-cloud display settings (session-global, not per-cloud — `CadPointCloud`'s payload
 /// is immutable, architecture §11.5, so mutable display prefs live here instead, same reasoning as
@@ -1011,6 +1013,9 @@ struct AppCommandState {
     case Kind::PipeFit:            return "PIPEFIT";
     case Kind::PipeSplit:          return "PIPESPLIT";
     case Kind::ExtractCenterline:  return "EXTRACTCENTERLINE";
+    case Kind::PointCloudClip:     return "POINTCLOUDCLIP";
+    case Kind::PointCloudClass:    return "POINTCLOUDCLASS";
+    case Kind::PointCloudPoint:    return "POINTCLOUDPOINT";
     case Kind::Move3d:             return "3DMOVE";
     case Kind::Rotate3d:           return "3DROTATE";
     case Kind::Scale3d:            return "3DSCALE";
@@ -1399,6 +1404,7 @@ struct AppCommandState {
 #include "connect/CadBlockConnectStateFields.hpp"
 
 #include "surface/CadSurfaceStateFields.hpp"
+#include "pointcloud/CadPointCloudStateFields.hpp"
 
   // --- Selection (idle box pick + move/copy/rotate) ---
   std::vector<SelectedEntity> selection;
@@ -1701,6 +1707,7 @@ struct FieldToFinishRebuildSummary {
   std::size_t symbolsBuilt = 0;
   std::size_t pointsStyled = 0;
   std::size_t unmatchedPoints = 0;
+  std::size_t curvesFitted = 0;  ///< Arcs fitted without PC/PT codes (issue #1864).
 };
 FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log = nullptr,
                                                  bool forceEvenIfAutoOff = false, bool syncLayerStyles = false);

@@ -68,6 +68,7 @@ target_sources(gosurvey_geometry PRIVATE
     src/geometry/src/brep_chamfer.cpp
     src/geometry/src/brep_query.cpp
     src/geometry/src/brep_primitives.cpp
+    src/geometry/src/brep_pipe_fittings.cpp
     src/geometry/src/brep_sweep.cpp
     src/geometry/src/brep_slice.cpp
     src/geometry/src/brep_section.cpp
@@ -105,11 +106,13 @@ gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
     src/survey/src/DrawingConversion.cpp
     src/survey/src/LocalGridTransform.cpp
     src/survey/src/EcefTransform.cpp
+    src/survey/src/NetworkApproximation.cpp
     src/survey/src/TraverseCalc.cpp
     src/survey/src/TraverseLeastSquares.cpp
     src/survey/src/TraverseReport.cpp
     src/survey/src/TraverseReview.cpp
     src/survey/src/PointGroupRule.cpp
+    src/survey/src/FieldArcFit.cpp
     src/survey/src/FieldToFinish.cpp
     src/survey/src/FieldReview.cpp
     src/survey/src/RawObservations.cpp
@@ -130,7 +133,7 @@ set_source_files_properties(
   src/survey/src/AlignmentTables.cpp src/survey/src/AlignmentDesign.cpp
   src/survey/src/AlignmentLabels.cpp src/survey/src/AlignmentReport.cpp
   src/survey/src/AlignmentEdit.cpp src/survey/src/AlignmentLayout.cpp
-  src/survey/src/TraverseLeastSquares.cpp
+  src/survey/src/TraverseLeastSquares.cpp src/survey/src/NetworkApproximation.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 gosurvey_enable_unity(gosurvey_survey BATCH_SIZE 16)
 
@@ -153,6 +156,7 @@ gosurvey_library(gosurvey_terrain GoSurvey::Terrain INCLUDE src/terrain/include
     src/terrain/src/surfacestats.cpp
     src/terrain/src/surfacevolume.cpp
     src/terrain/src/tinbuild.cpp
+    src/terrain/src/tinthin.cpp
     src/terrain/src/tinvolume.cpp
     src/terrain/src/waterflow.cpp
     src/terrain/src/watershed.cpp
@@ -207,6 +211,9 @@ endif()
 
 gosurvey_library(gosurvey_pointcloud GoSurvey::PointCloud INCLUDE src/pointcloud/include
   SOURCES src/pointcloud/src/Octree.cpp src/pointcloud/src/Cache.cpp src/pointcloud/src/CylinderFit.cpp
+    src/pointcloud/src/GroundFinder.cpp
+    src/pointcloud/src/ScanView.cpp
+    src/pointcloud/src/StrayPoints.cpp
   PRIVATE_INCLUDES src
   DEPS GoSurvey::Math GoSurvey::Core)
 
@@ -332,6 +339,11 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/grading/CadGradingSearch.cpp
   src/commands/solid/CadSolidDisplay.cpp
   src/commands/pointcloud/CadPointCloudCommands.cpp
+  src/commands/pointcloud/CadPointCloudPoints.cpp
+  src/commands/pointcloud/CadPointCloudRefresh.cpp
+  src/commands/pointcloud/CadPointCloudSurface.cpp
+  src/commands/pointcloud/CadPointCloudClassify.cpp
+  src/commands/pointcloud/CadPointCloudView.cpp
   src/commands/pdf/CadPdfAttachCommands.cpp
   src/commands/layers/CadLayerStyleCommands.cpp
   src/commands/view/CadViewCommands.cpp
@@ -366,6 +378,8 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/CadCommands_Ucs.cpp
   src/commands/CadBlocks.cpp
   src/commands/blocks/CadBlockEditorCommands.cpp
+  # Document code, built here until block definitions stop needing CadEntities.hpp.
+  src/document/src/StandardPipeParts.cpp
   src/commands/pipe/CadPipeCatalogCommands.cpp
   src/commands/CadColor.cpp
   src/commands/CadCoordinateFrame.cpp
@@ -410,9 +424,11 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/platform/CrashReporterWireReason.cpp
   src/update/UpdateCheck.cpp
   src/commands/f2f/CadFieldToFinishCommands.cpp
+  src/commands/f2f/CadFieldToFinishCurveLabels.cpp
   src/commands/f2f/CadRawObsCommands.cpp)
 set_source_files_properties(src/commands/f2f/CadFieldToFinishCommands.cpp src/commands/f2f/CadRawObsCommands.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+set_source_files_properties(src/document/src/StandardPipeParts.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 gosurvey_prebuilt_current(_io_prebuilt gosurvey_io SOURCES ${GOSURVEY_IO_SOURCES} BUILD_FILES cmake/Engine.cmake)
 gosurvey_prebuilt_current(_domain_prebuilt gosurvey_domain SOURCES ${GOSURVEY_DOMAIN_SOURCES} BUILD_FILES cmake/Engine.cmake)
 # Each library is taken prebuilt on its own fingerprint: they link like any two static libraries, and

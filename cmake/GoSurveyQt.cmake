@@ -85,6 +85,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/TextEditorIcons.cpp
   src/qt/EditorProperties.cpp
   src/qt/EditorSurfaces.cpp
+  src/qt/EditorPointCloudTools.cpp
   src/qt/EditorSurfaceManager.cpp
   src/qt/EditorQuickProfile.cpp
   src/qt/EditorSurfaceVolumes.cpp

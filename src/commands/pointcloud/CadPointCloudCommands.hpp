@@ -36,11 +36,78 @@ struct PointCloudExportPlan {
   int cloudCount = 0;
   /// True when at least one cloud is selected, false when the export covers every cloud.
   bool fromSelection = false;
-  /// Sum of the clouds' full point counts (not their bounded preview samples).
+  /// Sum of the clouds' full point counts (not their bounded preview samples), without hidden points.
   std::int64_t pointCount = 0;
   /// Suggested file name: the cloud's own stem for one cloud, `pointclouds.<ext>` for several.
   std::string defaultFileName;
 };
+/// About how many points of the scan the cloud shows: all of them, or a share worked out from the preview when it has a
+/// view (issue #1953).
+[[nodiscard]] std::int64_t PointCloudShownCount(const CadPointCloud& pc);
+/// The clouds the Point Cloud tab's commands work on: the selected ones, or every visible one when none is selected.
+[[nodiscard]] std::vector<std::shared_ptr<const CadPointCloud>> PointCloudsWorkedOn(const AppCommandState& st);
+
+/// The Point Cloud tab's Classes window: how much of \ref PointCloudsWorkedOn each class makes up, and which are hidden.
+struct PointCloudClassUse {
+  std::array<double, 256> share{};  ///< of the points no clip hides, 0 to 1, worked out from the preview
+  std::bitset<256> hidden;          ///< hidden in every one of them
+  bool anyHidden = false;           ///< a class is hidden in one of them
+  bool unread = false;              ///< one is a LAS or LAZ scan indexed before GoSurvey read classes
+  int cloudCount = 0;
+};
+[[nodiscard]] PointCloudClassUse PointCloudClassesInUse(const AppCommandState& st);
+[[nodiscard]] PointCloudClassUse PointCloudClassesIn(const std::vector<std::shared_ptr<const CadPointCloud>>& clouds);
+
+/// Which of \ref PointCloudsWorkedOn have ground points, class 2.
+struct PointCloudGroundUse {
+  double share = 0.0;  ///< of all their points no clip hides, 0 to 1
+  std::vector<std::shared_ptr<const CadPointCloud>> without;  ///< the ones with none
+};
+[[nodiscard]] PointCloudGroundUse PointCloudGroundInUse(const AppCommandState& st);
+
+/// Feet in one drawing unit. Lengths a command remembers for the session are in feet: the next drawing may have other units.
+[[nodiscard]] double FeetPerUnit(const AppCommandState& st);
+/// \p feet in drawing units, to two figures: 60 feet is 18 in a drawing in meters. For the defaults of lengths.
+[[nodiscard]] double RoundLengthFromFeet(const AppCommandState& st, double feet);
+/// What POINTCLOUDGROUND uses when it is given nothing: what it used last, or the defaults for the drawing's units.
+[[nodiscard]] pointcloud::GroundSettings PointCloudGroundSettings(const AppCommandState& st);
+
+/// The spacing POINTCLOUDGRID used last, or the default.
+[[nodiscard]] double PointCloudGridSpacing(const AppCommandState& st);
+
+/// Reaps a finished POINTCLOUDSTRAY or POINTCLOUDGROUND run: one undo step, or a logged reason. True when it found ground,
+/// which the user is then to check. Call every service tick.
+bool TickPointCloudClassify(AppCommandState& st, std::vector<std::string>& log);
+
+/// What POINTCLOUDSURFACE uses when it is given only a name. No clouds or points.
+[[nodiscard]] CadSurfaceScan PointCloudSurfaceSettings(const AppCommandState& st);
+/// Tells what the clouds of \p scan show the surface from anything else they could show. 0 when one is gone.
+[[nodiscard]] std::uint64_t SurfaceScanFingerprint(const AppCommandState& st, const CadSurfaceScan& scan);
+/// The clouds \p surface was made from show something else than when it read them, or one is gone.
+[[nodiscard]] bool SurfaceScanChanged(const AppCommandState& st, const CadSurface& surface);
+/// The scan is being read again for the surface with entity id \p surfaceId.
+[[nodiscard]] bool SurfaceScanBeingRead(const AppCommandState& st, std::uint64_t surfaceId);
+/// Starts reading the scans again of the ones of \p surfaces whose scan has changed: \ref SurfaceScanBeingRead then tells
+/// which. They are rebuilt when it is done. A surface whose clouds are gone keeps its points. False when nothing was
+/// started.
+bool RereadChangedSurfaceScans(AppCommandState& st, const std::vector<std::size_t>& surfaces, std::vector<std::string>& log);
+/// Reports surfaces whose scan has changed, and makes or rebuilds the surfaces whose scans have been read. Call every
+/// service tick.
+void TickPointCloudSurfaces(AppCommandState& st, std::vector<std::string>& log);
+/// Stops the scans being read for a command. For when another drawing comes to the front: entity ids are only unique
+/// within one, so what was found could land on the wrong object.
+void CancelScanJobs(AppCommandState& st);
+/// Adds the survey points of a finished POINTCLOUDGRID run. Call every service tick.
+void TickPointCloudGrid(AppCommandState& st, std::vector<std::string>& log);
+
+/// Reads the preview of every cloud marked `sampleStale` again in the background, and swaps it in when done. The user did
+/// not ask for it and what the drawing shows of the scan stays the same, so it is no undo step. Call every service tick.
+void TickPointCloudRefresh(AppCommandState& st, std::vector<std::string>& log);
+
+/// What POINTCLOUDCLIP and POINTCLOUDCLASS rubber-band with the cursor as the next pick, two points a segment. Empty
+/// while neither is active.
+[[nodiscard]] std::vector<ray3d::Vec3> PointCloudRegionPreview(const AppCommandState& st, const ray3d::Vec3& cursor);
+
 PointCloudExportPlan PlanPointCloudExport(const AppCommandState& st, PointCloudExportFormat format);
 
 /// Writes the planned point clouds to \p pathUtf8 in \p format, logging the outcome in the same

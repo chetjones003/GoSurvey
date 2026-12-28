@@ -98,6 +98,10 @@ f2f::FieldCodeLibrary RoadwayPreset() {
       MakePoint("SIGN", "Traffic Sign", "V-SITE-SIGN", "Orange"),
       MakePoint("LP", "Light Pole", "V-LITE-POLE", "#FDE047"),
   };
+  for (f2f::FieldCodeEntry& e : lib.entries) {
+    if (e.kind != f2f::FeatureKind::Line || e.code == "GUARD" || e.code == "STRIPE") continue;
+    e.arcFit = e.code == "SHLD" ? f2f::ArcFit::SoftEdge : f2f::ArcFit::HardEdge;
+  }
   return lib;
 }
 
@@ -144,6 +148,7 @@ f2f::FieldCodeLibrary BoundaryPreset() {
 QString FlagsSummary(const f2f::FieldCodeEntry& e) {
   QStringList parts;
   if (e.kind == f2f::FeatureKind::Line && e.breakline) parts << "Breakline";
+  if (e.kind == f2f::FeatureKind::Line && e.arcFit != f2f::ArcFit::Off) parts << "Arcs";
   parts << (e.connect3d ? "3D" : "2D");
   if (!e.blockName.empty()) parts << "Block";
   return parts.join(" · ");
@@ -322,6 +327,11 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
 
   // Working in-memory model owned by the dialog (zero mutation of drawing state until Apply!).
   f2f::FieldCodeLibrary working = m_State.drawing.fieldToFinish.library;
+  // Loading a preset or a file replaces the codes, not the typo fixes this drawing remembers.
+  const auto keepRememberedFixes = [&](const std::vector<f2f::FieldCodeAlias>& remembered) {
+    for (const f2f::FieldCodeAlias& a : remembered)
+      if (!working.FindAlias(a.fromCode)) working.SetAlias(a.fromCode, a.toCode);
+  };
   int selectedIndex = working.entries.empty() ? -1 : 0;
   KindFilter activeFilter = KindFilter::All;
 
@@ -568,6 +578,16 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   auto* chkBreakline = new QCheckBox("Feed linked TIN surfaces as a live 3D breakline (F2FSURFACE)", inspectorBody);
   inspLayout->addWidget(chk3d);
   inspLayout->addWidget(chkBreakline);
+  auto* arcForm = new QFormLayout;
+  arcForm->setHorizontalSpacing(12);
+  auto* edArcFit = new QComboBox(inspectorBody);
+  edArcFit->setObjectName("f2fTemplateArcFit");
+  edArcFit->addItem("Off", static_cast<int>(f2f::ArcFit::Off));
+  edArcFit->addItem("Hard edge (curb, pavement)", static_cast<int>(f2f::ArcFit::HardEdge));
+  edArcFit->addItem("Soft edge (shoulder, gravel)", static_cast<int>(f2f::ArcFit::SoftEdge));
+  edArcFit->setToolTip("Draw shots that lie on a circle as arcs, without PC/PT codes");
+  arcForm->addRow("Automatic arcs", edArcFit);
+  inspLayout->addLayout(arcForm);
 
   // Point & Symbol section
   inspLayout->addWidget(MakeSectionLabel("POINT STYLE & BLOCK SYMBOL", inspectorBody));
@@ -961,6 +981,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
       edLinetype->setCurrentText("ByLayer");
       chk3d->setChecked(true);
       chkBreakline->setChecked(false);
+      edArcFit->setCurrentIndex(0);
       edPointStyle->setCurrentText("");
       edBlock->setCurrentText("");
       edScale->setValue(1.0);
@@ -982,6 +1003,9 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     chk3d->setChecked(e.connect3d);
     chkBreakline->setEnabled(e.kind == f2f::FeatureKind::Line);
     chkBreakline->setChecked(e.kind == f2f::FeatureKind::Line && e.breakline);
+    edArcFit->setEnabled(e.kind == f2f::FeatureKind::Line);
+    edArcFit->setCurrentIndex(
+        edArcFit->findData(static_cast<int>(e.kind == f2f::FeatureKind::Line ? e.arcFit : f2f::ArcFit::Off)));
     edPointStyle->setCurrentText(Utf8(e.pointStyleName));
     edBlock->setCurrentText(Utf8(e.blockName));
     edScale->setValue((std::isfinite(e.blockScale) && e.blockScale > 0.0) ? e.blockScale : 1.0);
@@ -1087,6 +1111,12 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     } else {
       e.breakline = chkBreakline->isChecked();
     }
+    edArcFit->setEnabled(e.kind == f2f::FeatureKind::Line);
+    if (e.kind != f2f::FeatureKind::Line) {
+      const QSignalBlocker b(edArcFit);
+      edArcFit->setCurrentIndex(0);
+    }
+    e.arcFit = static_cast<f2f::ArcFit>(edArcFit->currentData().toInt());
     e.pointStyleName = ToUtf8(edPointStyle->currentText().trimmed());
     e.blockName = ToUtf8(edBlock->currentText().trimmed());
     e.blockScale = edScale->value();
@@ -1103,6 +1133,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     f2f::FieldCodeLibrary out;
     out.name = ToUtf8(nameEdit->text().trimmed());
     if (out.name.empty()) out.name = "Custom Template";
+    out.aliases = working.aliases;
     for (f2f::FieldCodeEntry e : working.entries) {
       e.code = f2f::UpperAscii(e.code);
       if (e.code.empty()) continue;
@@ -1132,6 +1163,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
 
   connect(edCode, &QLineEdit::textChanged, &dialog, commitInspectorToModel);
   connect(edDesc, &QLineEdit::textChanged, &dialog, commitInspectorToModel);
+  connect(edArcFit, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, commitInspectorToModel);
   connect(kindSegGroup, &QButtonGroup::idClicked, &dialog, [&](int) { commitInspectorToModel(); });
   connect(edLayer, &QComboBox::currentTextChanged, &dialog, commitInspectorToModel);
   connect(edColor, &QComboBox::currentTextChanged, &dialog, commitInspectorToModel);
@@ -1170,6 +1202,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   };
 
   connect(loadPresetBtn, &QPushButton::clicked, &dialog, [&] {
+    const std::vector<f2f::FieldCodeAlias> remembered = working.aliases;
     switch (presetCombo->currentIndex()) {
       case 0: working = m_State.drawing.fieldToFinish.library; break;
       case 1: working = f2f::DefaultFieldCodeLibrary(); break;
@@ -1181,6 +1214,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
         working.name = "Custom Template";
         break;
     }
+    keepRememberedFixes(remembered);
     nameEdit->setText(Utf8(working.name));
     selectedIndex = working.entries.empty() ? -1 : 0;
     rebuildTable();
@@ -1289,9 +1323,12 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
         }
         if (!updated) working.entries.push_back(incoming);
       }
+      for (const f2f::FieldCodeAlias& a : imported.aliases) working.SetAlias(a.fromCode, a.toCode);
       rebuildTable();
     } else if (modeBox.clickedButton() == replaceBtn) {
+      const std::vector<f2f::FieldCodeAlias> remembered = working.aliases;
       working = std::move(imported);
+      keepRememberedFixes(remembered);
       nameEdit->setText(Utf8(working.name));
       selectedIndex = working.entries.empty() ? -1 : 0;
       rebuildTable();

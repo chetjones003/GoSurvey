@@ -742,3 +742,232 @@ TEST_CASE("Field Review checks detect rod-height bust, zig-zag, crossing breakli
     CHECK(pvColor.codeDiffs[0].changed);
   }
 }
+
+namespace {
+
+constexpr double kArcPi = 3.14159265358979323846;
+
+struct PlanShot {
+  double x, y;
+};
+
+PlanShot OnCircle(double cx, double cy, double r, double deg) {
+  return {cx + r * std::cos(deg * kArcPi / 180.0), cy + r * std::sin(deg * kArcPi / 180.0)};
+}
+
+/// One string of \p code over \p shots, with no curve codes.
+GeneratedString BuildUncoded(const std::vector<PlanShot>& shots, const std::string& code, bool close = false,
+                             const ArcFitOptions& options = {}, const FieldCodeLibrary& lib = DefaultFieldCodeLibrary()) {
+  std::vector<SurveyPoint> pts;
+  for (std::size_t i = 0; i < shots.size(); ++i) {
+    std::string raw = code + "1";
+    if (i == 0) raw += " BEG";
+    if (i + 1 == shots.size()) raw += close ? " CLO" : " END";
+    pts.push_back(MakePoint(static_cast<int>(i) + 1, shots[i].x, shots[i].y, 100.0 + static_cast<double>(i), raw.c_str()));
+  }
+  const FieldToFinishResult res = BuildFieldToFinish(pts, lib, {}, {}, options);
+  REQUIRE(res.strings.size() == 1);
+  return res.strings[0];
+}
+
+bool AllStraight(const GeneratedString& s) {
+  for (const double b : s.bulges)
+    if (b != 0.0) return false;
+  return s.curves.empty();
+}
+
+/// A fixed "noise" within +-0.05, so a failure repeats.
+double Noise(std::size_t i) {
+  constexpr double kPattern[] = {0.031, -0.044, 0.012, 0.05, -0.023, -0.05, 0.038, -0.009};
+  return kPattern[i % 8];
+}
+
+}  // namespace
+
+TEST_CASE("F2F fits arcs to shots on a circle without PC and PT codes", "[f2f][survey]") {
+  SECTION("noisy shots at state plane coordinates give the radius and centre back") {
+    constexpr double kCx = 2345678.0, kCy = 654321.0, kR = 50.0;
+    std::vector<PlanShot> shots;
+    for (std::size_t i = 0; i < 9; ++i) shots.push_back(OnCircle(kCx, kCy, kR + Noise(i), 11.25 * static_cast<double>(i)));
+    const GeneratedString s = BuildUncoded(shots, "EP");
+    REQUIRE(s.curves.size() == 1);
+    CHECK(s.curves[0].fromVertex == 0);
+    CHECK(s.curves[0].toVertex == 8);
+    CHECK(s.curves[0].shotCount == 9);
+    CHECK(s.curves[0].radius == Catch::Approx(kR).margin(0.10));
+    CHECK(s.curves[0].centerX == Catch::Approx(kCx).epsilon(0).margin(0.10));
+    CHECK(s.curves[0].centerY == Catch::Approx(kCy).epsilon(0).margin(0.10));
+    CHECK(s.curves[0].maxResidual > 0.0);
+    CHECK(s.curves[0].maxResidual <= 0.10);
+    // The shots stay the vertices, with their own elevations.
+    REQUIRE(s.vertexCount() == 9);
+    CHECK(s.vertsXyz[0] == shots[0].x);
+    CHECK(s.vertsXyz[8 * 3 + 2] == Catch::Approx(108.0));
+  }
+
+  SECTION("a noisy straight run and a building stay straight") {
+    std::vector<PlanShot> line;
+    for (std::size_t i = 0; i < 12; ++i) line.push_back({25.0 * static_cast<double>(i), Noise(i)});
+    CHECK(AllStraight(BuildUncoded(line, "EP")));
+    // The four corners of a rectangle lie exactly on a circle.
+    CHECK(AllStraight(BuildUncoded({{0, 0}, {40, 0}, {40, 25}, {0, 25}}, "EP", true)));
+    CHECK(AllStraight(BuildUncoded({{0, 0}, {30, 0}, {30, 30}}, "EP")));
+  }
+
+  SECTION("tangent straights are not pulled into the curve") {
+    std::vector<PlanShot> shots = {{-60, 0}, {-30, 0}};
+    for (const double deg : {-90.0, -67.5, -45.0, -22.5, 0.0}) shots.push_back(OnCircle(0, 50, 50, deg));
+    shots.push_back({50, 80});
+    shots.push_back({50, 110});
+    const GeneratedString s = BuildUncoded(shots, "TBC");
+    REQUIRE(s.curves.size() == 1);
+    CHECK(s.curves[0].fromVertex == 2);
+    CHECK(s.curves[0].toVertex == 6);
+    CHECK(s.curves[0].radius == Catch::Approx(50.0).margin(1e-6));
+    CHECK(s.bulges[0] == 0.0);
+    CHECK(s.bulges[1] == 0.0);
+    CHECK(s.bulges[2] == Catch::Approx(std::tan(22.5 * kArcPi / 180.0 / 4.0)).margin(1e-6));
+    CHECK(s.bulges[6] == 0.0);
+    CHECK(s.bulges[7] == 0.0);
+  }
+
+  SECTION("three shots need tangent neighbours") {
+    const PlanShot a = OnCircle(0, 25, 25, -90), b = OnCircle(0, 25, 25, -45), c = OnCircle(0, 25, 25, 0);
+    const GeneratedString tangent = BuildUncoded({{-40, 0}, a, b, c, {25, 60}}, "TBC");
+    REQUIRE(tangent.curves.size() == 1);
+    CHECK(tangent.curves[0].radius == Catch::Approx(25.0).margin(1e-6));
+    CHECK(AllStraight(BuildUncoded({{-40, 30}, a, b, c, {60, 40}}, "TBC")));
+    CHECK(AllStraight(BuildUncoded({a, b, c}, "TBC")));  // nothing to be tangent to
+  }
+
+  SECTION("reverse curves are two arcs that turn opposite ways") {
+    std::vector<PlanShot> shots;
+    for (const double deg : {-90.0, -75.0, -60.0, -45.0, -30.0}) shots.push_back(OnCircle(0, 0, 60, deg));
+    const PlanShot joint = shots.back();
+    const PlanShot c2 = {joint.x + 40 * std::cos(-30 * kArcPi / 180), joint.y + 40 * std::sin(-30 * kArcPi / 180)};
+    for (const double deg : {130.0, 110.0, 90.0, 70.0}) shots.push_back(OnCircle(c2.x, c2.y, 40, deg));
+    const GeneratedString s = BuildUncoded(shots, "EP");
+    REQUIRE(s.curves.size() == 2);
+    CHECK(s.curves[0].radius == Catch::Approx(60.0).margin(0.2));
+    CHECK(s.curves[0].sweepRad > 0.0);
+    CHECK(s.curves[1].radius == Catch::Approx(40.0).margin(0.2));
+    CHECK(s.curves[1].sweepRad < 0.0);
+  }
+
+  SECTION("a closed string is fitted across its seam") {
+    std::vector<PlanShot> shots;
+    for (int i = 0; i < 12; ++i) shots.push_back(OnCircle(100, 100, 40, 30.0 * i));
+    const GeneratedString s = BuildUncoded(shots, "EP", true);
+    REQUIRE(s.closed);
+    REQUIRE(s.curves.size() == 1);
+    CHECK(s.curves[0].radius == Catch::Approx(40.0).margin(1e-6));
+    for (const double b : s.bulges) CHECK(b == Catch::Approx(std::tan(30.0 * kArcPi / 180.0 / 4.0)).margin(1e-6));
+  }
+
+  SECTION("the code decides: Off never fits and Soft edge allows three times the tolerance") {
+    std::vector<PlanShot> shots;
+    for (std::size_t i = 0; i < 9; ++i)
+      shots.push_back(OnCircle(0, 0, 50.0 + (i % 2 == 0 ? 0.2 : -0.2), 15.0 * static_cast<double>(i)));
+    CHECK(BuildUncoded(shots, "SHLD").curves.size() == 1);
+    for (const FittedCurve& c : BuildUncoded(shots, "EP").curves) CHECK(c.shotCount == 3);  // chance triples only
+    for (std::size_t i = 0; i < 9; ++i) shots[i] = OnCircle(0, 0, 50, 15.0 * static_cast<double>(i));
+    CHECK(AllStraight(BuildUncoded(shots, "FNC")));
+    CHECK(BuildUncoded(shots, "EP").curves.size() == 1);
+    ArcFitOptions narrow;
+    narrow.maxRadius = 40.0;
+    CHECK(AllStraight(BuildUncoded(shots, "EP", false, narrow)));
+  }
+
+  SECTION("shots kept straight stay straight and are still described") {
+    std::vector<PlanShot> shots;
+    for (int i = 0; i < 7; ++i) shots.push_back(OnCircle(0, 0, 50, 15.0 * i));
+    ArcFitOptions options;
+    options.straightSpans.push_back({"EP", "1", {1, 2, 3, 4, 5, 6, 7}});
+    const GeneratedString s = BuildUncoded(shots, "EP", false, options);
+    for (const double b : s.bulges) CHECK(b == 0.0);
+    REQUIRE(s.curves.size() == 1);
+    CHECK(s.curves[0].keptStraight);
+    CHECK(s.curves[0].radius == Catch::Approx(50.0).margin(1e-6));
+
+    // Moved off the circle, they are still listed, so the choice can be taken back.
+    shots[3].x += 5.0;
+    const GeneratedString moved = BuildUncoded(shots, "EP", false, options);
+    REQUIRE(moved.curves.size() == 1);
+    CHECK(moved.curves[0].keptStraight);
+    CHECK(moved.curves[0].radius == 0.0);
+    CHECK(moved.curves[0].shotCount == 7);
+  }
+
+  SECTION("an evenly cut corner stays a corner") {
+    const double h = 10.0 * std::sqrt(0.5);
+    CHECK(AllStraight(BuildUncoded({{-40, 0}, {0, 0}, {10, 0}, {10 + h, h}, {10 + h, 10 + h}, {10 + h, 60}}, "SW")));
+  }
+
+  SECTION("a short reverse curve of 4 shots each is two arcs") {
+    std::vector<PlanShot> shots = {{-40, 0}};
+    for (const double deg : {-90.0, -75.0, -60.0, -45.0}) shots.push_back(OnCircle(0, 50, 50, deg));
+    const double d = 100.0 * std::sqrt(0.5);  // the second centre lies past the joint, on the other side
+    for (const double deg : {120.0, 105.0, 90.0}) shots.push_back(OnCircle(d, 50 - d, 50, deg));
+    shots.push_back({d + 40, 100 - d});
+    const GeneratedString s = BuildUncoded(shots, "EP");
+    REQUIRE(s.curves.size() == 2);
+    CHECK(s.curves[0].radius == Catch::Approx(50.0).margin(1e-6));
+    CHECK(s.curves[1].radius == Catch::Approx(50.0).margin(1e-6));
+    CHECK(s.curves[0].toVertex == s.curves[1].fromVertex);
+  }
+
+  SECTION("a curve that runs over the start of a closed string is whole") {
+    // A stadium: one curved end, started at each of its shots in turn.
+    std::vector<PlanShot> outline;
+    for (int i = 0; i < 7; ++i) outline.push_back(OnCircle(0, 0, 30, -90.0 + 30.0 * i));
+    outline.push_back({-80, 30});
+    outline.push_back({-80, -30});
+    for (std::size_t start = 0; start < outline.size(); ++start) {
+      std::vector<PlanShot> shots(outline.begin() + static_cast<std::ptrdiff_t>(start), outline.end());
+      shots.insert(shots.end(), outline.begin(), outline.begin() + static_cast<std::ptrdiff_t>(start));
+      const GeneratedString s = BuildUncoded(shots, "EP", true);
+      CAPTURE(start);
+      REQUIRE(s.curves.size() == 1);
+      CHECK(s.curves[0].shotCount == 7);
+      CHECK(std::fabs(s.curves[0].sweepRad) == Catch::Approx(kArcPi));
+    }
+  }
+
+  SECTION("a shot taken twice does not split the curve") {
+    std::vector<PlanShot> shots;
+    for (int i = 0; i < 7; ++i) shots.push_back(OnCircle(0, 0, 50, 15.0 * i));
+    shots.insert(shots.begin() + 3, shots[3]);
+    PlanShot back = OnCircle(0, 0, 50, 45.0 - 0.05);
+    shots.insert(shots.begin() + 5, back);
+    const GeneratedString s = BuildUncoded(shots, "EP");
+    REQUIRE(s.curves.size() == 1);
+    CHECK(s.curves[0].shotCount == 9);
+    CHECK(s.curves[0].radius == Catch::Approx(50.0).margin(0.01));
+  }
+}
+
+TEST_CASE("F2F explicit PC and PT win over the automatic arc", "[f2f][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+  std::vector<SurveyPoint> pts;
+  for (int i = 0; i < 9; ++i) {
+    const PlanShot p = OnCircle(0, 0, 50, 15.0 * i);
+    pts.push_back(MakePoint(i + 1, p.x, p.y, 0.0, i == 0 ? "EP1 BEG" : i == 2 ? "EP1 PC" : i == 5 ? "EP1 PT" : "EP1"));
+  }
+  pts[3].easting += 2.0;  // off the circle, but the crew says it is on the curve
+  FieldCodeLibrary off = lib;
+  for (FieldCodeEntry& e : off.entries) e.arcFit = ArcFit::Off;
+  const FieldToFinishResult automatic = BuildFieldToFinish(pts, lib);
+  const FieldToFinishResult coded = BuildFieldToFinish(pts, off);
+  REQUIRE(automatic.strings.size() == 1);
+  for (std::size_t k = 2; k < 5; ++k) {
+    CHECK(coded.strings[0].bulges[k] != 0.0);
+    CHECK(automatic.strings[0].bulges[k] == coded.strings[0].bulges[k]);
+  }
+  for (const FittedCurve& c : automatic.strings[0].curves) CHECK((c.toVertex <= 2 || c.fromVertex >= 5));
+}
+
+TEST_CASE("Arc fit limits follow the drawing units", "[f2f][survey]") {
+  CHECK(DefaultFieldReviewThresholds(2).arcTolerance == Catch::Approx(0.10));
+  CHECK(DefaultFieldReviewThresholds(6).arcTolerance == Catch::Approx(0.03048));
+  CHECK(DefaultFieldReviewThresholds(6).arcMaxRadius == Catch::Approx(1524.0));
+}

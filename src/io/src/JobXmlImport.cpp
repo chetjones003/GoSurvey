@@ -656,6 +656,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
         if (bbIt != backBearings.end()) {
             ss.backsightCircleDeg = bbIt->second.face1Hz;
             ss.hasBacksightCircle = true;
+            if (!bbIt->second.backSight.empty()) ss.backsightStationId = GetId(bbIt->second.backSight);
         }
         const StationRec& st = stationRecs[g.stationIdAttr];
         if (st.hasHeight) {
@@ -735,6 +736,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
         if (bearing != backBearings.end()) {
             check.hasBacksightCircle = true;
             check.backsightCircleDeg = bearing->second.face1Hz;
+            if (!bearing->second.backSight.empty()) check.backsightStationId = GetId(bearing->second.backSight);
         }
         const StationRec& setup = stationRecs.at(shot.stationIdAttr);
         check.hasInstrumentHeight = setup.hasHeight;

@@ -3,8 +3,13 @@
 #include "CadCommands.hpp"
 
 #include <cmath>
+#include <memory>
 #include <vector>
 #include <string>
+
+/// \p xyz moved by (\p dx, \p dy) in a copy, for a shared payload. Null stays null.
+[[nodiscard]] std::shared_ptr<const std::vector<double>> ShiftedInPlan(const std::shared_ptr<const std::vector<double>>& xyz,
+                                                                       double dx, double dy);
 
 /// Internal storage is local (near origin). World = local + worldDocumentOrigin.
 namespace CadCoord {

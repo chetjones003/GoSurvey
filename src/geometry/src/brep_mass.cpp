@@ -571,7 +571,14 @@ namespace {
       // otherwise-full band (a bored branch mouth), so the term is the full band minus that bite.
       const bool inOuter = LoopHasIntersectionEdge(s, f.loops.front());
       if (inOuter) {
-        out = IntegrateCylinderFaceNumeric(s, f, q);
+        // Its holes, if any, are curved cuts too (a branch outlet's base): the patch less each of them.
+        for (std::size_t li = 0; li < f.loops.size(); ++li) {
+          Face patch = f;
+          patch.loops = {f.loops[li]};
+          const FaceIntegrals part = IntegrateCylinderFaceNumeric(s, patch, q);
+          out.area += li == 0 ? part.area : -part.area;
+          out.volTerm += li == 0 ? part.volTerm : -part.volTerm;
+        }
       } else {
         double zLo = 1e300;
         double zHi = -1e300;

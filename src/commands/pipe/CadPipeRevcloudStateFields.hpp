@@ -27,5 +27,8 @@
   std::vector<std::vector<CadSolidPtr>> pipeRunSolidCache;
   /// Wall thickness in INCHES for the run being drafted (D-2026-09-23-a).
   double pipeRunWallThicknessIn = 0.0;
+  /// Whether PIPERUN puts in elbows at its bends and tees or olets where it meets another run. Saved with the
+  /// application settings.
+  bool pipeRunAutoFittings = true;
   /// Ortho/polar compass (REQ-346).
   bool pipeRunCompassOn = true;

@@ -126,6 +126,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
                        : GoSurvey::Survey::f2f::FeatureKind::Point;
           e.breakline = boolOr(eo, "breakline", false);
           e.connect3d = boolOr(eo, "connect3d", true);
+          e.arcFit = f2fio::ArcFitFromName(strOr(eo, "arcFit", ""));
           e.pointStyleName = strOr(eo, "pointStyleName", "");
           e.labelStyleName = strOr(eo, "labelStyleName", "");
           e.blockName = strOr(eo, "blockName", "");
@@ -185,12 +186,17 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       const auto& rtObj = f2fObj["reviewThresholds"];
       auto& rt = st.drawing.fieldToFinish.reviewThresholds;
       st.drawing.fieldToFinish.customReviewThresholds = true;
+      // Settings the file predates take the defaults of its own units (read here, ahead of the drawing's).
+      rt = GoSurvey::Survey::f2f::DefaultFieldReviewThresholds(intOr(doc, "drawingInsUnits", 2));
       rt.rodHeightJump = numOr(rtObj, "rodHeightJump", rt.rodHeightJump);
       rt.zigZagTurnDeg = numOr(rtObj, "zigZagTurnDeg", rt.zigZagTurnDeg);
       rt.crossingElevDelta = numOr(rtObj, "crossingElevDelta", rt.crossingElevDelta);
       rt.duplicateTolerance = numOr(rtObj, "duplicateTolerance", rt.duplicateTolerance);
       rt.surfaceSpikeGradePct = numOr(rtObj, "surfaceSpikeGradePct", rt.surfaceSpikeGradePct);
       rt.surfaceSpikeNeighborRatio = numOr(rtObj, "surfaceSpikeNeighborRatio", rt.surfaceSpikeNeighborRatio);
+      rt.arcTolerance = numOr(rtObj, "arcTolerance", rt.arcTolerance);
+      rt.arcMinRadius = numOr(rtObj, "arcMinRadius", rt.arcMinRadius);
+      rt.arcMaxRadius = numOr(rtObj, "arcMaxRadius", rt.arcMaxRadius);
       if (rtObj.contains("codeOverrides") && rtObj["codeOverrides"].is_array()) {
         for (const auto& ovo : rtObj["codeOverrides"]) {
           if (!ovo.is_object()) continue;
@@ -201,6 +207,21 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           ov.zigZagTurnDeg = numOr(ovo, "zigZagTurnDeg", -1.0);
           rt.codeOverrides.push_back(std::move(ov));
         }
+      }
+    }
+    {
+      using LabelContent = DrawingContent::CurveLabelContent;
+      const int labels = intOr(f2fObj, "curveLabels", static_cast<int>(LabelContent::Radius));
+      if (labels >= static_cast<int>(LabelContent::Off) && labels <= static_cast<int>(LabelContent::RadiusLengthDelta))
+        st.drawing.fieldToFinish.curveLabels = static_cast<LabelContent>(labels);
+    }
+    if (f2fObj.contains("straightSpans") && f2fObj["straightSpans"].is_array()) {
+      for (const auto& s : f2fObj["straightSpans"]) {
+        if (!s.is_object() || !s.contains("points") || !s["points"].is_array()) continue;
+        GoSurvey::Survey::f2f::StraightSpan span{strOr(s, "code", ""), strOr(s, "string", ""), {}};
+        for (const auto& id : s["points"])
+          if (id.is_number_integer()) span.pointIds.push_back(id.get<int>());
+        st.drawing.fieldToFinish.straightSpans.push_back(std::move(span));
       }
     }
     if (f2fObj.contains("dismissedReviewKeys") && f2fObj["dismissedReviewKeys"].is_array()) {
@@ -1545,17 +1566,49 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         pc->colorsRgb = el["colors"].get<std::vector<float>>();
       if (el.contains("intensity"))
         pc->intensity = el["intensity"].get<std::vector<float>>();
+      if (el.contains("sourceClasses"))
+        pc->sourceClasses = el["sourceClasses"].get<std::vector<std::uint8_t>>();
+      pc->classes = el.contains("classes") ? el["classes"].get<std::vector<std::uint8_t>>() : pc->sourceClasses;
+      if (const auto it = el.find("hidden"); it != el.end()) {
+        it->at("points").get_to(pc->hiddenPreview.xyz);
+        it->at("colors").get_to(pc->hiddenPreview.colorsRgb);
+        it->at("intensity").get_to(pc->hiddenPreview.intensity);
+        it->at("classes").get_to(pc->hiddenPreview.classes);
+      }
+      if (const auto it = el.find("view"); it != el.end()) {
+        auto view = std::make_shared<pointcloud::ScanView>();
+        if (!gsio::ScanViewFromJson(*it, view.get())) {
+          log.push_back("Point cloud " + std::to_string(cloudIdx) + " skipped - malformed clips or classes.");
+          continue;
+        }
+        pc->view = std::move(view);
+        pc->shownPointCount = el.value("shownPointCount", std::int64_t{0});
+        pc->previewFromLeaves = el.value("previewFromLeaves", false);
+      }
+      pc->prioritySample = el.value("prioritySample", false);
+      pc->sampleStale = el.value("sampleStale", false);
       if (el.contains("source"))
         pc->sourcePath = el["source"].get<std::string>();
+      pc->scanVersion = el.value("scanVersion", std::uint64_t{0});
       if (el.contains("cloudCache")) {
         pc->cloudCachePath = el["cloudCache"].get<std::string>();
         // Reopen the .gscloud cache to repopulate the octree the LOD renderer needs. A missing or
         // stale cache is a logged degrade to preview-only display, not a load failure (ADR-060 (d))
         // — the drawing still opens, with this one cloud showing only its bounded preview sample
         // until it is re-imported.
-        const pointcloudcache::OpenResult reopened = pointcloudcache::Open(pc->cloudCachePath);
+        const pointcloudcache::OpenResult reopened = pointcloudcache::Open(pc->cloudCachePath, pc->view);
         if (reopened.ok) {
           pc->octree = reopened.cache.octree;
+          // The scan was replaced since the drawing was saved: what was kept of it no longer fits.
+          const std::uint64_t version = pointcloudcache::ScanVersion(reopened.cache);
+          if (pc->scanVersion != 0 && pc->scanVersion != version)
+            pc->sampleStale = true;
+          pc->scanVersion = version;
+          if (const std::string lost = pointcloudcache::MissingClassLayer(reopened.cache); !lost.empty()) {
+            log.push_back("Point cloud " + std::to_string(cloudIdx) + " - " + lost);
+            pc->view = reopened.cache.view;
+            pc->sampleStale = true;  // its classes came from that file
+          }
         } else {
           log.push_back("Point cloud " + std::to_string(cloudIdx) + " — .gscloud cache unavailable (" +
                         reopened.errorMessage + "); showing preview sample only until re-imported.");
@@ -1598,9 +1651,13 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       const bool colorsOk = pc->colorsRgb.empty() || pc->colorsRgb.size() == pc->pointsXyz.size();
       const bool intensityOk =
           pc->intensity.empty() || pc->intensity.size() == pc->pointsXyz.size() / 3;
-      if (pc->pointsXyz.size() % 3 != 0 || !colorsOk || !intensityOk) {
+      const auto classesOk = [&](const std::vector<std::uint8_t>& c) {
+        return c.empty() || c.size() == pc->pointsXyz.size() / 3;
+      };
+      if (pc->pointsXyz.size() % 3 != 0 || !colorsOk || !intensityOk || !classesOk(pc->classes) ||
+          !classesOk(pc->sourceClasses) || !pc->hiddenPreview.consistent()) {
         log.push_back("Point cloud " + std::to_string(cloudIdx) +
-                      " skipped — malformed point/colour/intensity array length.");
+                      " skipped — malformed point/colour/intensity/class array length.");
         continue;
       }
       st.drawing.cadPointClouds.push_back(std::move(pc));
@@ -2254,6 +2311,10 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           pf.skipFirstRow = pfo.value("skipFirstRow", false);
           s.sourcePointFiles.push_back(std::move(pf));
         }
+      if (const auto scanIt = el.find("scan"); scanIt != el.end() && !gsio::SurfaceScanFromJson(*scanIt, &s.scan)) {
+        s.scan = {};
+        log.push_back("Surface \"" + s.name + "\" - its link to a point cloud is malformed and was dropped.");
+      }
       //
       // Breaklines are read in BOTH forms. `breaklines` is the current one, objects carrying the
       // REQ-075 description; `breaklineIds` is what REQ-069 originally wrote, a bare id array. A

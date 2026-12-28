@@ -14,6 +14,11 @@
 
 namespace f2fio {
 
+/// "Off", "Hard" or "Soft": how an \ref GoSurvey::Survey::f2f::ArcFit is written to files.
+[[nodiscard]] const char* ArcFitName(GoSurvey::Survey::f2f::ArcFit fit);
+/// Reads \ref ArcFitName back, case and spaces ignored; anything else is Off.
+[[nodiscard]] GoSurvey::Survey::f2f::ArcFit ArcFitFromName(std::string_view name);
+
 enum class CodeLibraryImportFormat {
   Auto = 0,
   GoSurveyJson,

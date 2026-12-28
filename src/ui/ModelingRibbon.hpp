@@ -87,7 +87,7 @@ inline constexpr Button kPiping[] = {
 };
 
 // PIPEFIT's part types, in the order its own usage message lists them.
-inline constexpr const char* kPipeFitPartTypes[] = {"elbow-90", "elbow-45", "tee", "cross", "reducer",
+inline constexpr const char* kPipeFitPartTypes[] = {"elbow-90", "elbow-45", "tee", "olet", "cross", "reducer",
                                                     "flange", "valve", "coupling", "cap"};
 
 template <int N>

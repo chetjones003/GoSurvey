@@ -1495,6 +1495,7 @@ void EditorWindow::RefreshProperties() {
         const auto& cloud = *st.drawing.cadPointClouds[static_cast<size_t>(i)];
         readOnly(details, "Source", Text(cloud.sourcePath), "propCloudSource");
         readOnly(details, "Points", QString::number(cloud.totalPointCount), "propCloudPoints");
+        if (cloud.view) readOnly(details, "Points shown", "about " + QString::number(PointCloudShownCount(cloud)), "propCloudPointsShown");
         readOnly(details, "Preview points", QString::number(cloud.pointCount()), "propCloudPreviewPoints");
       } else if (e.type == SelectedEntity::Type::PositionMarker && valid(st.drawing.cadPositionMarkers.size())) {
         const auto& marker = st.drawing.cadPositionMarkers[static_cast<size_t>(i)];
@@ -1518,6 +1519,10 @@ void EditorWindow::RefreshProperties() {
       } else if (e.type == SelectedEntity::Type::BlockRef &&
                  static_cast<size_t>(e.index) < st.drawing.cadBlockRefAttrs.size()) {
         const std::string& k = st.drawing.cadBlockRefAttrs[static_cast<size_t>(e.index)].fieldToFinishKey;
+        if (!k.empty()) f2fKeys.push_back(k);
+      } else if (e.type == SelectedEntity::Type::Annotation &&
+                 static_cast<size_t>(e.index) < st.drawing.cadAnnotationAttrs.size()) {
+        const std::string& k = st.drawing.cadAnnotationAttrs[static_cast<size_t>(e.index)].fieldToFinishKey;
         if (!k.empty()) f2fKeys.push_back(k);
       }
     }
@@ -1560,7 +1565,9 @@ void EditorWindow::RefreshProperties() {
         addRow(f2fRows, parsed.isSymbol ? "Symbol" : "Feature", keyLabel);
 
         QString ruleText;
-        if (parsed.isSymbol) {
+        if (parsed.isCurveLabel) {
+          ruleText = "Arc label";
+        } else if (parsed.isSymbol) {
           ruleText = "Point symbol";
         } else if (entry) {
           ruleText = entry->breakline ? (entry->connect3d ? "3D breakline" : "2D breakline")
@@ -1699,7 +1706,8 @@ void EditorWindow::RefreshProperties() {
     }
     readOnly(rows, "Definition", QString("%1 group(s), %2 file(s), %3 breakline(s), %4 boundary(ies)")
                                      .arg(surface.sourcePointGroups.size()).arg(surface.sourcePointFiles.size())
-                                     .arg(surface.breaklines.size()).arg(surface.boundaries.size()), "propSurfaceDefinition");
+                                     .arg(surface.breaklines.size()).arg(surface.boundaries.size()) +
+                                     (surface.scan.linked() ? QString(", point cloud") : QString()), "propSurfaceDefinition");
     if (surface.fieldToFinishBreaklines || surface.fieldToFinishPoints) {
       QString f2fFeed = (surface.fieldToFinishBreaklines && surface.fieldToFinishPoints)
                             ? "Breaklines & ground points (live)"

@@ -29,7 +29,17 @@ HEADERS = [
     "Point Style",
     "Block Symbol",
     "Block Scale",
+    "Auto Arc",
 ]
+
+# Road edges are drawn as arcs where their shots lie on a circle; every other code stays Off.
+AUTO_ARC = {code: "Hard" for code in ("EP", "TBC", "BC", "TC", "FL", "GUT", "CL", "DWY", "SW", "CROWN", "LIP")}
+AUTO_ARC["SHLD"] = "Soft"
+
+
+def with_auto_arc(row: tuple, code_column: int = 0) -> list:
+    return [*row, AUTO_ARC.get(row[code_column], "Off")]
+
 
 # Matches GoSurvey::Survey::f2f::DefaultFieldCodeLibrary() with APWA / NCS survey colors
 STARTER_CODES = [
@@ -140,7 +150,7 @@ def build_workbook(out_path: Path, google_sheets_mode: bool) -> None:
     ws_codes.row_dimensions[1].height = 24
 
     for row_idx, row in enumerate(STARTER_CODES, start=2):
-        ws_codes.append(list(row))
+        ws_codes.append(with_auto_arc(row))
         fill = stripe_fill if row_idx % 2 == 0 else None
         for col_idx in range(1, len(HEADERS) + 1):
             cell = ws_codes.cell(row=row_idx, column=col_idx)
@@ -148,7 +158,7 @@ def build_workbook(out_path: Path, google_sheets_mode: bool) -> None:
             cell.border = grid_border
             if fill is not None:
                 cell.fill = fill
-            if col_idx in (2, 7, 8):
+            if col_idx in (2, 7, 8, 12):
                 cell.alignment = Alignment(horizontal="center", vertical="center")
             elif col_idx == 11:
                 cell.alignment = Alignment(horizontal="right", vertical="center")
@@ -163,11 +173,14 @@ def build_workbook(out_path: Path, google_sheets_mode: bool) -> None:
     ws_codes.add_data_validation(dv_yesno)
     dv_kind.add("B2:B250")
     dv_yesno.add("G2:H250")
+    dv_arc = DataValidation(type="list", formula1='"Off,Hard,Soft"', allow_blank=True)
+    ws_codes.add_data_validation(dv_arc)
+    dv_arc.add("L2:L250")
 
     ws_codes.freeze_panes = "A2"
-    ws_codes.auto_filter.ref = f"A1:K{len(STARTER_CODES) + 1}"
+    ws_codes.auto_filter.ref = f"A1:L{len(STARTER_CODES) + 1}"
 
-    col_widths = [12, 10, 18, 12, 14, 26, 12, 8, 16, 18, 13]
+    col_widths = [12, 10, 18, 12, 14, 26, 12, 8, 16, 18, 13, 11]
     for idx, width in enumerate(col_widths, start=1):
         ws_codes.column_dimensions[get_column_letter(idx)].width = width
 
@@ -241,6 +254,7 @@ def build_workbook(out_path: Path, google_sheets_mode: bool) -> None:
         ("Point Style", "Optional GoSurvey point style name (leave blank to keep current style)."),
         ("Block Symbol", "Optional CAD block definition name to insert automatically on each matching shot."),
         ("Block Scale", "Uniform scale factor for the inserted block symbol (positive number; default 1.0)."),
+        ("Auto Arc", "Draw shots that lie on a circle as arcs without PC/PT: 'Hard' (curb, pavement), 'Soft' (shoulder, gravel) or 'Off'."),
     ]
     for name, explanation in col_docs:
         ws_info.cell(row=r, column=1, value=name).font = bold_body
@@ -281,7 +295,7 @@ def build_workbook(out_path: Path, google_sheets_mode: bool) -> None:
         cell.border = grid_border
     ws_ideas.row_dimensions[1].height = 24
     for row_idx, row in enumerate(EXTRA_DISCIPLINE_IDEAS, start=2):
-        ws_ideas.append(list(row))
+        ws_ideas.append(with_auto_arc(row, code_column=1))
         for col_idx in range(1, len(idea_headers) + 1):
             cell = ws_ideas.cell(row=row_idx, column=col_idx)
             cell.font = bold_body if col_idx == 2 else (muted_font if col_idx == 1 else body_font)
@@ -298,7 +312,7 @@ def build_csv(out_path: Path) -> None:
         writer = csv.writer(f)
         writer.writerow(HEADERS)
         for row in STARTER_CODES:
-            writer.writerow(row)
+            writer.writerow(with_auto_arc(row))
 
 
 def main() -> None:

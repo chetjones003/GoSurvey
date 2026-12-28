@@ -255,12 +255,14 @@ std::shared_ptr<const CadPointCloud> TransformedPointCloud(const CadPointCloud& 
   p.origin[0] = o2.x;
   p.origin[1] = o2.y;
   p.origin[2] = o2.z;
-  for (size_t i = 0; i + 2 < out->pointsXyz.size(); i += 3) {
-    const ray3d::Vec3 q = xf.applyPoint({out->pointsXyz[i], out->pointsXyz[i + 1], out->pointsXyz[i + 2]});
-    out->pointsXyz[i] = q.x;
-    out->pointsXyz[i + 1] = q.y;
-    out->pointsXyz[i + 2] = q.z;
-  }
+  for (std::vector<double>* pts : {&out->pointsXyz, &out->hiddenPreview.xyz})
+    for (size_t i = 0; i + 2 < pts->size(); i += 3) {
+      double* at = pts->data() + i;
+      const ray3d::Vec3 q = xf.applyPoint({at[0], at[1], at[2]});
+      at[0] = q.x;
+      at[1] = q.y;
+      at[2] = q.z;
+    }
   return out;
 }
 

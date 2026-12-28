@@ -49,10 +49,31 @@ codes to CAD layers, linetypes, point styles, block symbols, description expansi
 flags. Seeded on new drawings from Project → User default → built-in defaults. See
 [ADR-0024](docs/adr/0024-field-to-finish-live-polylines-and-lock.md).
 
-**Managed linework**: Ordinary 3D polylines (`CadPolyline`) and block INSERTs (`CadBlockRef`)
-tagged with a non-empty `EntityAttributes::fieldToFinishKey` generated live from survey point raw
+**Managed linework**: Ordinary 3D polylines (`CadPolyline`), block INSERTs (`CadBlockRef`) and the
+MTEXT labels of fitted arcs, tagged with a non-empty `EntityAttributes::fieldToFinishKey` generated live from survey point raw
 codes. Locked against direct geometry edits until detached (`F2FDETACH`), and rebuilt atomically
 with point code edits. See [ADR-0024](docs/adr/0024-field-to-finish-live-polylines-and-lock.md).
+
+**Fitted arc** (setting: "Auto arc"): A true arc through 3 or more shots of a line code that lie on a
+circle, found without `PC`/`PT` codes. How close the shots must be is set by the code: a **hard edge**
+within the drawing's arc tolerance, a **soft edge** within 3 times it.
+_Avoid_: calling a `PC`..`PT` curve a fitted arc; the crew stated that one.
+
+**Kept straight**: Shots that lie on a circle but that the user chose to draw as straight segments. The
+choice belongs to the string's code, number and points, and survives rebuilds.
+
+## Piping
+
+**Standard part**: A pipe fitting, olet or nozzle GoSurvey makes itself from a table of published
+dimensions. Placing one adds an ordinary block. See
+[ADR-0025](docs/adr/0025-standard-pipe-parts-are-made-from-tables.md).
+
+**Automatic part**: The one standard part of each type and size that PIPERUN places without being asked.
+
+**Takeout**: How far along a leg a fitting takes up, from where the pipes' centrelines cross.
+
+**Olet**: A branch outlet welded onto the side of a run, which stays whole: a weldolet, sockolet or
+threadolet.
 
 ## Commands
 
@@ -147,6 +168,31 @@ _Avoid_: transmittal.
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.
 
+## Point clouds
+
+**Scan**: The file a point cloud was attached from, and the `.gscloud` cache built from it. Never changed by a drawing.
+
+**Scan view**: What of a scan exists for the drawing: its clips, classes and thinning, applied to every point read from
+the cache. A point the view hides is not drawn, snapped to, extracted from or exported. See ADR 0026.
+
+**Clip**: A shape that hides the scan points outside it, or inside it. Clips stack. Not a Boolean or an erase.
+
+**Class**: The LAS number, 0 to 255, for what a point was measured on (2 ground, 7 noise). It comes with the scan, is
+painted by hand, or is worked out by a command.
+
+**Class layer**: A `.gsclass` file beside the cache holding the classes a command worked out, one for each point. Never
+rewritten, so undo and other drawings can still use an older one. Not a drawing layer.
+
+**Stray point**: A scan point with next to no others near it. It gets class 7, Noise.
+_Avoid_: outlier (used for far-off drawing objects).
+
+**Ground**: The points of class 2, whether the scan came with them, a command found them or they were painted.
+
+**Linked surface**: A surface made from the points some point clouds show. It keeps the points it took, is marked out of
+date when the clouds show something else, and reads them again only when a rebuild is asked for. See ADR 0027.
+
+**Tolerance** (of a linked surface): The most the scan points sampled for it may be above or below the surface.
+
 ## Qt appearance
 
 **Neutral scale**: The 20 graphite steps per appearance in `QtTheme.hpp` that every Qt chrome grey
@@ -155,3 +201,13 @@ See ADR 0017.
 
 **Theme token**: A `@name@` placeholder in a Qt stylesheet, such as `@n5@`, `@n5/3@` (dark step /
 light step) or `@selection@`, resolved by `QtApplyTheme`.
+
+## Traverse adjustment
+
+**Check** (of a traverse): A measurement beyond the bare chain of legs, which the least-squares
+adjustment can test the rest against. The kinds are: a _return shot_ (a backsight distance back along
+the leg before), a _tie point_ (a point off the traverse shot from two or more setups), a _cross tie_
+(a side shot onto another station of the traverse) and a _closing backsight_ (a first backsight that is
+itself a station of the traverse). A traverse with checks is adjusted as a network of its raw readings;
+one without is adjusted from each leg's average.
+_Avoid_: check shot (that is a side shot compared with known coordinates).

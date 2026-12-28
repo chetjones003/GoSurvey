@@ -201,9 +201,7 @@ static bool SurfaceRefusesPointEdits(const CadSurface& s, const char* cmd, std::
 // points, breaklines, contours, boundaries or corridor). Point edits would be rebuilt from the edits alone and
 // replace the imported triangulation, so they are refused rather than silently losing it.
 static bool SurfaceIsImportedFixedTin(const CadSurface& s) {
-  return s.importedFixedTin && s.tin && !s.isVolumeSurface() && s.sourcePointGroups.empty() && s.sourcePointFiles.empty() &&
-         s.addedPointXyz.empty() && s.breaklines.empty() && s.contourSources.empty() && s.boundaries.empty() &&
-         s.movedPoints.empty() && s.corridorFeatureLines.empty();
+  return s.importedFixedTin && s.tin && !s.isVolumeSurface() && !s.hasDefinition();
 }
 
 static bool RefusesImportedTinPointEdit(const CadSurface& s, const char* command, std::vector<std::string>& log) {
@@ -242,8 +240,7 @@ static inline void CommitSurfDelPointLocal(AppCommandState& st, CadSurface& s, d
     log.push_back("SURFACEDELPOINT — x and y must be finite numbers.");
     return;
   }
-  const bool hasInputs = !s.sourcePointGroups.empty() || !s.sourcePointFiles.empty() || !s.addedPointXyz.empty();
-  if (!hasInputs) {
+  if (!s.hasDefinitionPoints()) {
     log.push_back("SURFACEDELPOINT — \"" + s.name + "\" has no definition points to delete.");
     return;
   }
@@ -582,7 +579,6 @@ bool ParseFiniteNumber(const std::string& text, double* out);
 bool ParseFiniteNumbers(const std::string& text, size_t count, double* out);
 void HandleGradingPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job);
-void CollectSelectedPointCloudsForExport(AppCommandState& st, std::set<int>& resolved, std::vector<double>& xyz, std::vector<float>& colors, std::vector<float>& intensity, std::int64_t& totalCount);
 const char* PointCloudExportCommandName(PointCloudExportFormat format);
 bool ApplyCrosshair3dValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log);
 const char* ProjectionName(Camera::Projection p);

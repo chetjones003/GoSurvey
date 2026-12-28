@@ -89,6 +89,7 @@ json BuildRoot(const AppCommandState& st) {
       eo["kind"] = (e.kind == GoSurvey::Survey::f2f::FeatureKind::Line) ? "line" : "point";
       if (e.breakline) eo["breakline"] = true;
       if (!e.connect3d) eo["connect3d"] = false;
+      if (e.arcFit != GoSurvey::Survey::f2f::ArcFit::Off) eo["arcFit"] = f2fio::ArcFitName(e.arcFit);
       if (!e.pointStyleName.empty()) eo["pointStyleName"] = e.pointStyleName;
       if (!e.labelStyleName.empty()) eo["labelStyleName"] = e.labelStyleName;
       if (!e.blockName.empty()) eo["blockName"] = e.blockName;
@@ -132,6 +133,9 @@ json BuildRoot(const AppCommandState& st) {
       rtObj["duplicateTolerance"] = rt.duplicateTolerance;
       rtObj["surfaceSpikeGradePct"] = rt.surfaceSpikeGradePct;
       rtObj["surfaceSpikeNeighborRatio"] = rt.surfaceSpikeNeighborRatio;
+      rtObj["arcTolerance"] = rt.arcTolerance;
+      rtObj["arcMinRadius"] = rt.arcMinRadius;
+      rtObj["arcMaxRadius"] = rt.arcMaxRadius;
       if (!rt.codeOverrides.empty()) {
         json ovArr = json::array();
         for (const auto& ov : rt.codeOverrides) {
@@ -144,6 +148,13 @@ json BuildRoot(const AppCommandState& st) {
         rtObj["codeOverrides"] = std::move(ovArr);
       }
       f2fObj["reviewThresholds"] = std::move(rtObj);
+    }
+    f2fObj["curveLabels"] = static_cast<int>(f2fState.curveLabels);
+    if (!f2fState.straightSpans.empty()) {
+      json spans = json::array();
+      for (const auto& s : f2fState.straightSpans)
+        spans.push_back({{"code", s.code}, {"string", s.stringNumber}, {"points", s.pointIds}});
+      f2fObj["straightSpans"] = std::move(spans);
     }
     if (!f2fState.dismissedReviewKeys.empty()) {
       f2fObj["dismissedReviewKeys"] = f2fState.dismissedReviewKeys;
@@ -1248,11 +1259,32 @@ json BuildRoot(const AppCommandState& st) {
         c["colors"] = pc->colorsRgb;
       if (!pc->intensity.empty())
         c["intensity"] = pc->intensity;
+      if (!pc->sourceClasses.empty())
+        c["sourceClasses"] = pc->sourceClasses;
+      if (pc->classes != pc->sourceClasses)
+        c["classes"] = pc->classes;
+      if (pc->view)
+        c["view"] = gsio::ScanViewToJson(*pc->view);
+      if (pc->shownPointCount > 0)
+        c["shownPointCount"] = pc->shownPointCount;
+      if (pc->previewFromLeaves)
+        c["previewFromLeaves"] = true;
+      if (pc->prioritySample)
+        c["prioritySample"] = true;
+      if (pc->sampleStale)
+        c["sampleStale"] = true;
+      if (const pointcloud::PointSet& hidden = pc->hiddenPreview; !hidden.xyz.empty())
+        c["hidden"] = {{"points", hidden.xyz},
+                       {"colors", hidden.colorsRgb},
+                       {"intensity", hidden.intensity},
+                       {"classes", hidden.classes}};
       if (!pc->sourcePath.empty())
         c["source"] = pc->sourcePath;
       if (!pc->cloudCachePath.empty())
         c["cloudCache"] = pc->cloudCachePath;
       c["totalPointCount"] = pc->totalPointCount;
+      if (pc->scanVersion != 0)
+        c["scanVersion"] = pc->scanVersion;
       if (!pc->placement.isIdentity()) {  // omitted for an unplaced cloud, so its file is unchanged (issue #1700)
         const pointcloud::Placement& pl = pc->placement;
         c["placement"] = {{"origin", {pl.origin[0], pl.origin[1], pl.origin[2]}},
@@ -1636,6 +1668,8 @@ json BuildRoot(const AppCommandState& st) {
         pointFiles.push_back(std::move(pfo));
       }
       o["sourcePointFiles"] = std::move(pointFiles);
+      if (s.scan.linked())
+        o["scan"] = gsio::SurfaceScanToJson(s.scan);
       // REQ-069: breaklines/boundaries are stored by stable entity id (REQ-076), never index —
       // the same rule every other cross-object reference in this file follows.
       //

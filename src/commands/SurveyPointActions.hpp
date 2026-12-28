@@ -46,6 +46,11 @@ std::string CreatePointsLayer(AppCommandState& st);
 bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, double elevation,
                          std::vector<std::string>& log, bool pushUndo = true);
 
+/// Adds a survey point at each of \p xyz (drawing coordinates), described \p description, on the Create Points layer.
+/// Numbers go on from Create Points' next number and skip the ones in use. The caller makes the undo step. Returns which
+/// numbers they got, as in "numbers 101 to 140".
+std::string PlaceNewSurveyPoints(AppCommandState& st, const std::vector<double>& xyz, const std::string& description);
+
 /// Copies viewport-selected survey rows by (\p dx, \p dy, \p dz), applying \p policy when IDs collide
 /// with other points. \p dz is the elevation delta (REQ-329 increment 1 — a COPY under a rotated or
 /// tilted UCS carries a Z component); it is zero for every plan-view / World-UCS copy.

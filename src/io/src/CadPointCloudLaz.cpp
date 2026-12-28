@@ -107,6 +107,7 @@ bool StreamLazFile(const std::string &pathUtf8, std::int64_t chunkPointBudget,
   chunk.pointsXyz.reserve(static_cast<std::size_t>(reserveN) * 3);
   if (hasColor) chunk.colorsRgb.reserve(static_cast<std::size_t>(reserveN) * 3);
   chunk.intensity.reserve(static_cast<std::size_t>(reserveN));
+  chunk.classes.reserve(static_cast<std::size_t>(reserveN));
 
   for (std::int64_t i = 0; i < pointCount; ++i) {
     if (laszip_read_point(reader) != 0) {
@@ -121,6 +122,8 @@ bool StreamLazFile(const std::string &pathUtf8, std::int64_t chunkPointBudget,
     chunk.pointsXyz.push_back(static_cast<double>(point->Y) * scaleY + offsetY);
     chunk.pointsXyz.push_back(static_cast<double>(point->Z) * scaleZ + offsetZ);
     chunk.intensity.push_back(static_cast<float>(point->intensity) / 65535.0f);
+    chunk.classes.push_back(format >= 6 ? point->extended_classification
+                                        : static_cast<std::uint8_t>(point->classification));
     if (hasColor) {
       chunk.colorsRgb.push_back(static_cast<float>(point->rgb[0]) / 65535.0f);
       chunk.colorsRgb.push_back(static_cast<float>(point->rgb[1]) / 65535.0f);
@@ -137,6 +140,7 @@ bool StreamLazFile(const std::string &pathUtf8, std::int64_t chunkPointBudget,
       chunk.pointsXyz.clear();
       chunk.colorsRgb.clear();
       chunk.intensity.clear();
+      chunk.classes.clear();
     }
   }
 
@@ -177,6 +181,7 @@ ReadResult ReadLazFile(const std::string &pathUtf8) {
         out.pointsXyz.insert(out.pointsXyz.end(), chunk.pointsXyz.begin(), chunk.pointsXyz.end());
         out.colorsRgb.insert(out.colorsRgb.end(), chunk.colorsRgb.begin(), chunk.colorsRgb.end());
         out.intensity.insert(out.intensity.end(), chunk.intensity.begin(), chunk.intensity.end());
+        out.classes.insert(out.classes.end(), chunk.classes.begin(), chunk.classes.end());
         return true;
       },
       &err);
@@ -196,7 +201,8 @@ ReadResult ReadLazFile(const std::string &pathUtf8) {
 
 WriteResult WriteLazFile(const std::string &pathUtf8, const std::vector<double> &pointsXyz,
                           const std::vector<float> &colorsRgb,
-                          const std::vector<float> &intensity) {
+                          const std::vector<float> &intensity,
+                          const std::vector<std::uint8_t> &classes) {
   WriteResult res;
   const std::int64_t n = static_cast<std::int64_t>(pointsXyz.size() / 3);
   if (n <= 0) {
@@ -211,6 +217,10 @@ WriteResult WriteLazFile(const std::string &pathUtf8, const std::vector<double> 
   }
   if (hasIntensity && intensity.size() != static_cast<std::size_t>(n)) {
     res.errorMessage = "LAZ export: intensity array size does not match the point count";
+    return res;
+  }
+  if (!classes.empty() && classes.size() != static_cast<std::size_t>(n)) {
+    res.errorMessage = "LAZ export: class array size does not match the point count";
     return res;
   }
   if (static_cast<std::uint64_t>(n) >
@@ -321,6 +331,9 @@ WriteResult WriteLazFile(const std::string &pathUtf8, const std::vector<double> 
     const float intenF = hasIntensity ? intensity[static_cast<std::size_t>(i)] : 0.0f;
     point->intensity = static_cast<laszip_U16>(
         std::clamp(std::lround(static_cast<double>(intenF) * 65535.0), 0L, 65535L));
+    if (!classes.empty()) {  // five bits here; a class they cannot hold is written as unclassified
+      point->classification = pointcloud::LasClass(classes[static_cast<std::size_t>(i)]);
+    }
     if (hasColor) {
       const auto toU16 = [](float v) -> laszip_U16 {
         return static_cast<laszip_U16>(

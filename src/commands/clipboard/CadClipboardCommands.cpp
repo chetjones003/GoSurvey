@@ -352,6 +352,10 @@ static void CommitPasteFromClipboard(AppCommandState& st, double dx, double dy, 
   ClearEntityIdsFrom(st.clipboard.content.cadSplineAttrs, 0);  // REQ-443: pasted spline receives fresh identity.
   ClearEntityIdsFrom(st.clipboard.content.cadPointAttrs, 0);
   ClearEntityIdsFrom(st.clipboard.content.cadBlockRefAttrs, 0);
+  // Nor its Field-to-Finish ownership: a copy is ordinary geometry (ADR-0024).
+  for (auto* attrs : {&st.clipboard.content.userPolylineAttrs, &st.clipboard.content.cadAnnotationAttrs,
+                      &st.clipboard.content.cadBlockRefAttrs})
+    for (EntityAttributes& a : *attrs) a.fieldToFinishKey.clear();
   AddClipboardLayers(st);
   if (PaperLayout* L = ActivePaperGeometryTarget(st)) {
     st.selection.clear();  // crossing into paper: model selection no longer applies

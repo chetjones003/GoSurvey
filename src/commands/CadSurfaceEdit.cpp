@@ -2,6 +2,7 @@
 
 #include <GoSurvey/Core/StringUtil.hpp>
 #include "SurfaceStyle.hpp"
+#include "alignment/CadAlignmentCommands.hpp"  // ActiveProjectPointsReadOnly
 #include <GoSurvey/Terrain/surfaceanalysis.hpp>
 #include <GoSurvey/Terrain/surfacestats.hpp>
 
@@ -18,6 +19,17 @@ const char* kBandPalette[] = {"#3148F5", "#31A2F5", "#31F5C8", "#7CF531", "#F5E6
 
 bool ValidIndex(const AppCommandState& cmd, int si) {
   return si >= 0 && si < static_cast<int>(cmd.drawing.cadSurfaces.size());
+}
+
+/// Whether the definition of surface \p si may be changed. Says why not in \p log, if there is one.
+bool DefinitionEditable(const AppCommandState& cmd, int si, std::vector<std::string>* log) {
+  if (!ValidIndex(cmd, si))
+    return false;
+  const CadSurface& s = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
+  const bool project = ActiveProjectPointsReadOnly(cmd);
+  if (log && (project || s.dataShortcutReadOnly))
+    log->push_back(project ? "The project is read-only; nothing was changed." : "Surface reference \"" + s.name + "\" is read-only.");
+  return !project && !s.dataShortcutReadOnly;
 }
 
 void SubmitLine(AppCommandState& cmd, std::vector<std::string>& log, const std::string& line) {
@@ -241,9 +253,7 @@ void AssignSurfaceStyle(AppCommandState& cmd, int si, const std::string& styleNa
 void RebuildSurface(AppCommandState& cmd, int si, std::vector<std::string>& log) {
   if (!ValidIndex(cmd, si))
     return;
-  PushUndoSnapshot(cmd, "Rebuild surface");
-  BuildSurfaceFromSources(cmd, cmd.drawing.cadSurfaces[static_cast<size_t>(si)], log);
-  BumpCadGpuCache(cmd);
+  RunSurfaceRebuild(cmd, cmd.drawing.cadSurfaces[static_cast<size_t>(si)].name, log);
 }
 
 void DeleteSurface(AppCommandState& cmd, int si, std::vector<std::string>& log) {
@@ -268,7 +278,7 @@ int CreateVolumeFromParents(AppCommandState& cmd, const std::string& name, const
 
 bool RemoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, size_t index,
                           std::vector<std::string>& log) {
-  if (!ValidIndex(cmd, si))
+  if (!DefinitionEditable(cmd, si, &log))
     return false;
   CadSurface& s = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
   const char* what = "point group";
@@ -300,6 +310,13 @@ bool RemoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, siz
     PushUndoSnapshot(cmd, "Unlink surface point file");
     s.sourcePointFiles.erase(s.sourcePointFiles.begin() + static_cast<std::ptrdiff_t>(index));
     break;
+  case DefinitionKind::Scan:
+    if (!s.scan.linked())
+      return false;
+    what = "point cloud link";
+    PushUndoSnapshot(cmd, "Unlink surface from its point cloud");
+    s.scan = {};
+    break;
   }
   log.push_back("Surface \"" + s.name + "\": removed " + what + " " + std::to_string(index + 1) +
                 " from the definition.");
@@ -309,7 +326,7 @@ bool RemoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, siz
 
 bool MoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, size_t index, int delta,
                         std::vector<std::string>& log) {
-  if (!ValidIndex(cmd, si) || delta == 0)
+  if (!DefinitionEditable(cmd, si, &log) || delta == 0)
     return false;
   CadSurface& s = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
   const long long j = static_cast<long long>(index) + delta;
@@ -332,7 +349,7 @@ bool MoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, size_
 }
 
 bool AddPointGroup(AppCommandState& cmd, int si, const std::string& groupName, std::vector<std::string>& log) {
-  if (!ValidIndex(cmd, si))
+  if (!DefinitionEditable(cmd, si, &log))
     return false;
   CadSurface& s = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
   if (std::find(s.sourcePointGroups.begin(), s.sourcePointGroups.end(), groupName) != s.sourcePointGroups.end())
@@ -346,7 +363,7 @@ bool AddPointGroup(AppCommandState& cmd, int si, const std::string& groupName, s
 
 void AddPointFile(AppCommandState& cmd, int si, const std::string& path, const std::string& layoutName,
                   bool firstRowIsHeader, std::vector<std::string>& log) {
-  if (!ValidIndex(cmd, si))
+  if (!DefinitionEditable(cmd, si, &log))
     return;
   // Straight through the command line, so the window and SURFACEADDFILE cannot disagree about what
   // linking means — including refusing a path that cannot be read, and the undo snapshot.
@@ -357,7 +374,7 @@ void AddPointFile(AppCommandState& cmd, int si, const std::string& path, const s
 }
 
 void ImportPointFile(AppCommandState& cmd, int si, size_t fileIndex, std::vector<std::string>& log) {
-  if (!ValidIndex(cmd, si))
+  if (!DefinitionEditable(cmd, si, &log))
     return;
   // REQ-086's break-the-link, routed through the command so the window and SURFACEIMPORTFILE share
   // one definition of what it does — including refusing to drop the link when nothing imported.
@@ -366,27 +383,30 @@ void ImportPointFile(AppCommandState& cmd, int si, size_t fileIndex, std::vector
 }
 
 std::vector<DefinitionRow> DefinitionRows(const CadSurface& s) {
+  using Kind = DefinitionRow::Kind;
   std::vector<DefinitionRow> rows;
   rows.reserve(s.sourcePointGroups.size() + s.sourcePointFiles.size() + s.breaklines.size() + s.contourSources.size() +
                s.boundaries.size() + s.swappedEdgePicks.size() + s.addedPointXyz.size() / 3 + s.deletedPointPicks.size());
   const auto numbered = [](const std::string& text, size_t i) { return text.empty() ? "#" + std::to_string(i + 1) : text; };
   for (size_t i = 0; i < s.sourcePointGroups.size(); ++i)
-    rows.push_back({"Point Group", s.sourcePointGroups[i], 0, i});
+    rows.push_back({"Point Group", s.sourcePointGroups[i], Kind::PointGroup, i});
   for (size_t i = 0; i < s.sourcePointFiles.size(); ++i)
-    rows.push_back({"Point File", s.sourcePointFiles[i].path, 1, i});
+    rows.push_back({"Point File", s.sourcePointFiles[i].path, Kind::PointFile, i});
+  if (s.scan.linked())
+    rows.push_back({"Point Cloud", std::to_string(s.scan.cloudIds.size()) + " linked", Kind::Scan, 0});
   for (size_t i = 0; i < s.breaklines.size(); ++i)
-    rows.push_back({"Breakline", numbered(s.breaklines[i].description, i), 2, i});
+    rows.push_back({"Breakline", numbered(s.breaklines[i].description, i), Kind::Breakline, i});
   for (size_t i = 0; i < s.contourSources.size(); ++i)
-    rows.push_back({"Contour", numbered(s.contourSources[i].description, i), 3, i});
+    rows.push_back({"Contour", numbered(s.contourSources[i].description, i), Kind::Contour, i});
   for (size_t i = 0; i < s.boundaries.size(); ++i)
     rows.push_back({s.boundaries[i].kind == CadBoundaryKind::Mask ? "Mask" : "Boundary",
-                    numbered(s.boundaries[i].name, i), 4, i});
+                    numbered(s.boundaries[i].name, i), Kind::Boundary, i});
   for (size_t i = 0; i < s.swappedEdgePicks.size(); ++i)
-    rows.push_back({"Edit", "Edge swap #" + std::to_string(i + 1), 5, i});
+    rows.push_back({"Edit", "Edge swap #" + std::to_string(i + 1), Kind::EdgeSwap, i});
   for (size_t i = 0; i < s.addedPointXyz.size() / 3; ++i)
-    rows.push_back({"Edit", "Added point #" + std::to_string(i + 1), 6, i});
+    rows.push_back({"Edit", "Added point #" + std::to_string(i + 1), Kind::AddedPoint, i});
   for (size_t i = 0; i < s.deletedPointPicks.size(); ++i)
-    rows.push_back({"Edit", "Deleted point #" + std::to_string(i + 1), 7, i});
+    rows.push_back({"Edit", "Deleted point #" + std::to_string(i + 1), Kind::DeletedPoint, i});
   return rows;
 }
 
@@ -400,20 +420,22 @@ bool CanMoveDefinitionRow(const std::vector<DefinitionRow>& rows, int sel, int d
 }
 
 bool MoveDefinitionRow(AppCommandState& cmd, int si, const std::vector<DefinitionRow>& rows, int sel, int delta) {
-  if (!ValidIndex(cmd, si) || !CanMoveDefinitionRow(rows, sel, delta))
+  if (!DefinitionEditable(cmd, si, nullptr) || !CanMoveDefinitionRow(rows, sel, delta))
     return false;
   CadSurface& s = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
   const DefinitionRow& r = rows[static_cast<size_t>(sel)];
   PushUndoSnapshot(cmd, "Reorder surface definition");
+  using Kind = DefinitionRow::Kind;
   switch (r.kind) {
-  case 0: MoveInVector(s.sourcePointGroups, r.index, delta); break;
-  case 1: MoveInVector(s.sourcePointFiles, r.index, delta); break;
-  case 2: MoveInVector(s.breaklines, r.index, delta); break;
-  case 3: MoveInVector(s.contourSources, r.index, delta); break;
-  case 4: MoveInVector(s.boundaries, r.index, delta); break;
-  case 5: MoveInVector(s.swappedEdgePicks, r.index, delta); break;
-  case 6: MoveAddedPointTriple(s.addedPointXyz, r.index, delta); break;
-  default: MoveInVector(s.deletedPointPicks, r.index, delta); break;
+  case Kind::PointGroup: MoveInVector(s.sourcePointGroups, r.index, delta); break;
+  case Kind::PointFile: MoveInVector(s.sourcePointFiles, r.index, delta); break;
+  case Kind::Breakline: MoveInVector(s.breaklines, r.index, delta); break;
+  case Kind::Contour: MoveInVector(s.contourSources, r.index, delta); break;
+  case Kind::Boundary: MoveInVector(s.boundaries, r.index, delta); break;
+  case Kind::EdgeSwap: MoveInVector(s.swappedEdgePicks, r.index, delta); break;
+  case Kind::AddedPoint: MoveAddedPointTriple(s.addedPointXyz, r.index, delta); break;
+  case Kind::DeletedPoint: MoveInVector(s.deletedPointPicks, r.index, delta); break;
+  case Kind::Scan: break;  // there is one row of them
   }
   BumpCadGpuCache(cmd);
   return true;

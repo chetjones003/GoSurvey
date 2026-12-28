@@ -418,7 +418,7 @@ StepSubmitResult ChamferSession::onBlankEnter(AppCommandState& st, std::vector<s
 
 void ChamferSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                     std::vector<std::string>& log) {
-  HandleChamferViewportPick(st, pick.localX, pick.localY, log);
+  HandleChamferViewportPick(st, pick.localX, pick.localY, log, pick.pickRay);
 }
 
 void ChamferSession::onCancel(AppCommandState&, std::vector<std::string>&) {

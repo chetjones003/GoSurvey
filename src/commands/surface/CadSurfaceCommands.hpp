@@ -55,7 +55,12 @@ void RefreshSurfaceDisplayGeometry(AppCommandState& st);
 /// the rebuild lands." Shared by the Surface Manager and the Volume Dashboard (TASK-095) — both need
 /// the identical current/stale/rebuilding classification for a surface, and it has no UI
 /// dependency, so it lives here rather than in either panel.
-enum class SurfaceState : std::uint8_t { Current, Stale, Rebuilding };
+enum class SurfaceState : std::uint8_t {
+  Current,
+  Stale,
+  Rebuilding,
+  ScanChanged,  ///< the point cloud it was made from shows something else now; waits for a rebuild to be asked for
+};
 
 /// \p surfaceIndex's current/stale/rebuilding state. Both non-`Current` states are already knowable
 /// without any new bookkeeping: a rebuild in flight is an entry in \c surfaceRebuildAsync, and
@@ -120,6 +125,13 @@ bool SetModelRasterDrape(AppCommandState& st, size_t imageIndex, size_t surfaceI
 ///
 /// Returns true when a surface was produced.
 bool BuildSurfaceFromSources(AppCommandState& st, CadSurface& surface, std::vector<std::string>& log);
+/// \ref BuildSurfaceFromSources for the surface at \p index, then lays what follows it on the new ground.
+void RebuildSurfaceFromSources(AppCommandState& st, size_t index, std::vector<std::string>& log);
+/// SURFACEREBUILD [<name>]: rebuilds one surface, or every one. A surface whose point cloud has changed reads it again
+/// first, in the background, and is rebuilt when that is done.
+void RunSurfaceRebuild(AppCommandState& st, const std::string& name, std::vector<std::string>& log);
+/// The entity id of the surface at \p index, 0 when it has none yet.
+[[nodiscard]] std::uint64_t SurfaceIdAt(const AppCommandState& st, size_t index);
 /// Refresh linked legend rows for surfaces using an edited style's analysis configuration.
 void RefreshSurfaceLegendTablesForStyle(AppCommandState& st, const std::string& styleName);
 /// Refresh linked entities and analysis results after a project-owned surface reference replaces its TIN.
@@ -144,6 +156,9 @@ void ReDrapeLinkedToSurface(AppCommandState& st, size_t si, std::vector<std::str
 /// erased, which are the same thing to the user. The one place the link becomes something a
 /// person reads, so the Properties panel and the `DRAPELINKS` report cannot disagree.
 [[nodiscard]] std::string DrapedOnSurfaceName(const AppCommandState& st, const SelectedEntity& e);
+
+/// Builds \p s and adds it to the drawing. The caller has made the undo step and checked the name. Returns its index.
+int AddSurface(AppCommandState& st, CadSurface s, std::vector<std::string>& log);
 
 /// Create a named surface from \p groupNames and build it. Returns the new surface's index, or -1
 /// when the name is taken or the build produced nothing.

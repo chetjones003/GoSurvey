@@ -11,6 +11,7 @@ Toggles the dockable **Field Review** QA panel. Reviews the active drawing for:
 - Duplicate shots within horizontal tolerance
 - Elevation jumps along line strings
 - TIN surface elevation spikes on linked Field-to-Finish surfaces
+- Arcs drawn without `PC` / `PT` codes, with the farthest shot from the circle: accept each one or keep its shots straight
 
 Click any finding to zoom to it, edit its **Raw code** or **Elevation** inline via the **Quick Fix** bar, dismiss intentional field conditions (persisted with the drawing), or adjust unit-aware thresholds.
 

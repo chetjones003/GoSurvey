@@ -21,34 +21,37 @@
 
 #include <GoSurvey/Geometry/brep.hpp>
 
+#include "EdgeBlendFixtures.hpp"
+
 using Catch::Approx;
 using brep::Problem;
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
+/// What rounding a square edge takes off per foot of it, over r^2.
+constexpr double kSquareEdge = 1.0 - kPi / 4.0;
+/// The part two such cuts share where they meet at a square corner, over r^3: the integral over the
+/// depth of the square of the cut's width there.
+constexpr double kSquareCornerShared = 5.0 / 3.0 - kPi / 2.0;
 
-ucs::Ucs World() { return ucs::Ucs{}; }
-
-brep::Solid Box(double l, double w, double h) {
-  brep::Solid s;
-  Problem why{};
-  REQUIRE(brep::MakeBox(World(), l, w, h, &s, &why));
-  return s;
-}
-
-/// The index of the one straight edge running along \p dir whose midpoint is \p mid.
-int EdgeAt(const brep::Solid& s, const ray3d::Vec3& mid) {
-  for (std::size_t i = 0; i < s.edges.size(); ++i) {
-    if (s.edges[i].kind != brep::CurveKind::Line)
-      continue;
-    const ray3d::Vec3 a = s.vertices[static_cast<std::size_t>(s.edges[i].v0)].p;
-    const ray3d::Vec3 b = s.vertices[static_cast<std::size_t>(s.edges[i].v1)].p;
-    const ray3d::Vec3 m{0.5 * (a.x + b.x), 0.5 * (a.y + b.y), 0.5 * (a.z + b.z)};
-    if (ray3d::Length(ray3d::Sub(m, mid)) < 1e-9)
-      return static_cast<int>(i);
-  }
-  return -1;
+/// What rounding the edge from \p a to \p b takes off, between faces with outward normals \p nA and \p nB and end
+/// faces with normals \p endA and \p endB. In section the cut is the kite from the edge to the tangent points and
+/// the centre, less the circle's sector. Its length falls off evenly with depth, so each of the two counts for its
+/// area times the length at its centroid, which lies on the bisector.
+double RoundedOff(const ray3d::Vec3& a, const ray3d::Vec3& b, ray3d::Vec3 nA, ray3d::Vec3 nB, const ray3d::Vec3& endA,
+                  const ray3d::Vec3& endB, double r) {
+  nA = ray3d::Normalize(nA), nB = ray3d::Normalize(nB);
+  const ray3d::Vec3 along = ray3d::Normalize(ray3d::Sub(b, a));
+  const ray3d::Vec3 inward = ray3d::Normalize(ray3d::Scale(ray3d::Add(nA, nB), -1.0));
+  const double half = 0.5 * (kPi - std::acos(ray3d::Dot(nA, nB)));  // half the angle between the faces
+  const double turn = 0.5 * kPi - half, setback = r / std::tan(half), centre = r / std::sin(half);
+  const double length = ray3d::Length(ray3d::Sub(b, a));
+  const auto lengthAt = [&](double depth) {
+    return length + depth * (ray3d::Dot(endA, inward) / ray3d::Dot(endA, along) -
+                             ray3d::Dot(endB, inward) / ray3d::Dot(endB, along));
+  };
+  return r * setback * lengthAt((setback * std::cos(half) + centre) / 3.0) -
+         r * r * turn * lengthAt(centre - 2.0 * r * std::sin(turn) / (3.0 * turn));
 }
 
 }  // namespace
@@ -214,27 +217,14 @@ TEST_CASE("Fillet: what it refuses, each by name", "[fillet][req323]") {
   }
 }
 
-TEST_CASE("Fillet: two edges sharing a vertex are refused, and nothing is built",
-          "[fillet][req323]") {
-  // REQ-323 item 7. Their cylinders would arrive at the corner and leave a curved triangular gap
-  // that needs a spherical patch trimmed against both — which is the whole distance between
-  // "round an edge" and issue #148's "round a chain", and why that acceptance line is still open.
+TEST_CASE("Fillet: two edges with no shared corner are rounded together", "[fillet][req323]") {
   const brep::Solid box = Box(20.0, 10.0, 8.0);
   const int topBack = EdgeAt(box, {0.0, 5.0, 8.0});     // along X at y=5, z=8
-  const int topLeft = EdgeAt(box, {-10.0, 0.0, 8.0});   // along Y at x=-10, z=8 — shares a corner
-  const int topFront = EdgeAt(box, {0.0, -5.0, 8.0});   // along X at y=-5, z=8 — shares nothing
+  const int topFront = EdgeAt(box, {0.0, -5.0, 8.0});   // along X at y=-5, z=8
   REQUIRE(topBack >= 0);
-  REQUIRE(topLeft >= 0);
   REQUIRE(topFront >= 0);
 
   brep::Solid out;
-  Problem why{};
-  CHECK_FALSE(brep::FilletEdges(box, {topBack, topLeft}, 2.0, &out, &why));
-  // Increment 2 narrowed this: it is not "they share a vertex" but "only SOME of the edges at that
-  // corner are selected", which is the case the corner patch genuinely cannot build.
-  CHECK(why == Problem::FilletCornerPartial);
-  CHECK(out.faces.empty());
-
   // Two OPPOSITE top edges share no vertex, so they are independent and both are rounded in one
   // operation. Twice the volume comes off, and the topology delta applies twice.
   Problem ok{};
@@ -353,24 +343,42 @@ TEST_CASE("Fillet: a vertex with more than three edges is refused, not guessed a
   CHECK(w == Problem::FilletVertexNotSimple);
 }
 
-TEST_CASE("Fillet: an oblique end face is refused, not fudged into a circle",
-          "[fillet][req323]") {
-  // REQ-323 item 5 / increment 4's boundary: a square PYRAMID's base rim sits between the (planar)
-  // base and one (planar) slanted side face -- both meeting FilletEdge's own preconditions -- but at
-  // each end of that rim, the ADJACENT side face is oblique to the rim rather than square to it, so
-  // the fillet-to-face boundary there would be an ellipse, not the circle increment 1 builds.
-  brep::Solid pyramid;
+TEST_CASE("Fillet: an edge that ends on a slanted face is cut off by it", "[fillet][req323]") {
+  // A wedge's lower side edge runs 20 along X from its square back to its slope, z = 8 - 0.4 (x + 10),
+  // so at height z the edge's cut is 20 - 2.5 z long. With q(z) = r - sqrt(r^2 - (r - z)^2) the width
+  // of the cut there, the volume taken off is the integral of (20 - 2.5 z) q(z) from 0 to r, which is
+  // 20 r^2 (1 - pi/4) - 2.5 r^3 (5/6 - pi/4).
+  brep::Solid wedge;
   Problem why{};
-  REQUIRE(brep::MakePyramid(World(), 4, 5.0, 0.0, 6.0, &pyramid, &why));
-
-  const ray3d::Vec3 mid{2.5, 2.5, 0.0};  // base rim from (5,0,0) to (0,5,0)
-  const int ei = EdgeAt(pyramid, mid);
-  REQUIRE(ei >= 0);
-
+  REQUIRE(brep::MakeWedge(World(), 20.0, 10.0, 8.0, &wedge, &why));
+  const int low = EdgeAt(wedge, {0.0, 5.0, 0.0});
+  REQUIRE(low >= 0);
+  const double r = 2.0;
   brep::Solid out;
-  Problem w{};
-  CHECK_FALSE(brep::FilletEdge(pyramid, ei, 0.3, &out, &w));
-  CHECK(w == Problem::FilletEndFaceUnsupported);
+  REQUIRE(brep::FilletEdge(wedge, low, r, &out, &why));
+  RequireBlended(out, 800.0 - (20.0 * r * r * kSquareEdge - 2.5 * r * r * r * (5.0 / 6.0 - kPi / 4.0)));
+
+  // A pyramid's base rim ends on a slanted face at both ends.
+  brep::Solid pyramid;
+  REQUIRE(brep::MakePyramid(World(), 4, 5.0, 0.0, 6.0, &pyramid, &why));
+  const int rim = EdgeAt(pyramid, {2.5, 2.5, 0.0});
+  REQUIRE(rim >= 0);
+  REQUIRE(brep::FilletEdge(pyramid, rim, 0.3, &out, &why));
+  RequireBlended(out, 100.0 - RoundedOff({5, 0, 0}, {0, 5, 0}, {0, 0, -1}, {6, 6, 5}, {6, -6, 5}, {-6, 6, 5}, 0.3));
+
+  // A regular tetrahedron of side 10, and a radius so large that the ends cross on the fillet's own axis.
+  const double up = 10.0 * std::sqrt(2.0 / 3.0), foot = 10.0 / std::sqrt(3.0);
+  brep::Solid tetra;
+  REQUIRE(brep::MakePyramid(World(), 3, foot, 0.0, up, &tetra, &why));
+  const ray3d::Vec3 top{0, 0, up}, a{foot, 0, 0}, b{-0.5 * foot, 5, 0}, c{-0.5 * foot, -5, 0};
+  const auto side = [&](const ray3d::Vec3& p, const ray3d::Vec3& q) {
+    return ray3d::Cross(ray3d::Sub(q, p), ray3d::Sub(top, p));
+  };
+  const int base = EdgeAt(tetra, ray3d::Scale(ray3d::Add(a, b), 0.5));
+  REQUIRE(base >= 0);
+  REQUIRE(brep::FilletEdge(tetra, base, 5.0, &out, &why));
+  RequireBlended(out, 1000.0 / (6.0 * std::sqrt(2.0)) -
+                          RoundedOff(a, b, {0, 0, -1}, side(a, b), side(c, a), side(b, c), 5.0));
 }
 
 TEST_CASE("Fillet: a filleted solid is still a solid the next operation accepts",
@@ -483,8 +491,6 @@ TEST_CASE("Fillet: all twelve edges of a box, against the rounded-box closed for
 
 TEST_CASE("Fillet: three edges at one corner give one patch and three open ends",
           "[fillet][req323]") {
-  // The smallest chain that works. Two edges sharing a corner do NOT: that leaves the third edge at
-  // the corner sharp, which is a partial corner and refused below.
   const brep::Solid box = Box(20.0, 10.0, 8.0);
   const int e1 = EdgeAt(box, {0.0, 5.0, 8.0});     // along X at y=5, z=8
   const int e2 = EdgeAt(box, {-10.0, 0.0, 8.0});   // along Y at x=-10, z=8
@@ -518,42 +524,160 @@ TEST_CASE("Fillet: three edges at one corner give one patch and three open ends"
   CHECK(hasVertex(-10.0, 3.0, 6.0));  // on the x = -10 face
 }
 
-TEST_CASE("Fillet: a corner with only some of its edges selected is refused", "[fillet][req323]") {
-  // The ball would have to roll off a rounded edge onto one staying sharp — a setback blend, and a
-  // different construction from the corner patch. Increment 1 refused ANY shared vertex; increment 2
-  // narrows that to the case it genuinely cannot build, and says which case it is.
+TEST_CASE("Fillet: two of a corner's three edges are rounded and the third stays sharp", "[fillet][req323]") {
+  // The two rounded edges take the cuts they take alone, less what both cuts take at the corner.
   const brep::Solid box = Box(20.0, 10.0, 8.0);
   const int e1 = EdgeAt(box, {0.0, 5.0, 8.0});
   const int e2 = EdgeAt(box, {-10.0, 0.0, 8.0});
+  const double r = 2.0;
   brep::Solid out;
   Problem why{};
-  CHECK_FALSE(brep::FilletEdges(box, {e1, e2}, 2.0, &out, &why));
+  REQUIRE(brep::FilletEdges(box, {e1, e2}, r, &out, &why));
+  RequireBlended(out, 1600.0 - 30.0 * r * r * kSquareEdge + r * r * r * kSquareCornerShared);
+  CHECK(out.faces.size() == 8);
+
+  // The upright edge at that corner now starts r below the top, and is still a sharp edge.
+  CHECK(EdgeAt(out, {-10.0, 5.0, 3.0}) >= 0);
+
+  // All the way round the top.
+  REQUIRE(brep::FilletEdges(box, RimEdges(box, 8.0), r, &out, &why));
+  RequireBlended(out, 1600.0 - 60.0 * r * r * kSquareEdge + 4.0 * r * r * r * kSquareCornerShared);
+
+  // Round the top and the bottom, until the upright edges between them are used up.
+  std::vector<int> both = RimEdges(box, 8.0);
+  for (const int ei : RimEdges(box, 0.0))
+    both.push_back(ei);
+  REQUIRE(brep::FilletEdges(box, both, 3.5, &out, &why));
+  RequireBlended(out, 1600.0 - 120.0 * 3.5 * 3.5 * kSquareEdge + 8.0 * 3.5 * 3.5 * 3.5 * kSquareCornerShared);
+  CHECK_FALSE(brep::FilletEdges(box, both, 4.0, &out, &why));
+}
+
+TEST_CASE("Fillet: the rim of a plan with an inside corner is rounded in one piece", "[fillet][req323]") {
+  // An L, 10 x 10 with a 6 x 6 notch, 3 high. A cut q wide all round takes 40 q - (5 - 1) q^2 off the
+  // plan: each outside corner is counted twice by the straight strips, and the inside one not at all.
+  const brep::Solid ell =
+      Prism({{0, 0, 0}, {10, 0, 0}, {10, 4, 0}, {4, 4, 0}, {4, 10, 0}, {0, 10, 0}}, 3.0);
+  const double r = 1.0;
+  brep::Solid out;
+  Problem why{};
+  REQUIRE(brep::FilletEdges(ell, RimEdges(ell, 3.0), r, &out, &why));
+  RequireBlended(out, 192.0 - 40.0 * r * r * kSquareEdge + 4.0 * r * r * r * kSquareCornerShared);
+
+  // At corners that are not square in plan: a right triangle, 3-4-5 times 4. A strip q wide leaves a
+  // similar triangle, 24 area for 12 perimeter times 16 and 4, less P q - (P^2 / 4A) q^2.
+  const brep::Solid tri = Prism({{0, 0, 0}, {16, 0, 0}, {0, 12, 0}}, 5.0);
+  REQUIRE(brep::FilletEdges(tri, RimEdges(tri, 5.0), r, &out, &why));
+  RequireBlended(out, 480.0 - 48.0 * r * r * kSquareEdge + 6.0 * r * r * r * kSquareCornerShared);
+
+  // A hexagon, past the radius where every other edge's strip would meet if the edges between did not cut
+  // them short. Each corner counts cot(60 degrees) of a square one.
+  const brep::Solid hex = RegularPrism(6, 5.0, 8.0);
+  const double big = 3.0;
+  REQUIRE(brep::FilletEdges(hex, RimEdges(hex, 8.0), big, &out, &why));
+  RequireBlended(out, 300.0 * std::sqrt(3.0) - 30.0 * big * big * kSquareEdge +
+                          6.0 / std::sqrt(3.0) * big * big * big * kSquareCornerShared);
+  CHECK_FALSE(brep::FilletEdges(hex, RimEdges(hex, 8.0), 4.4, &out, &why));
+}
+
+TEST_CASE("Fillet: a solid that already has mitred fillets can be filleted again", "[fillet][req323]") {
+  const brep::Solid box = Box(20.0, 10.0, 8.0);
+  const double r = 2.0;
+  brep::Solid first, out;
+  Problem why{};
+  REQUIRE(brep::FilletEdges(box, {EdgeAt(box, {0.0, 5.0, 8.0}), EdgeAt(box, {-10.0, 0.0, 8.0})}, r, &first, &why));
+  REQUIRE(brep::FilletEdge(first, EdgeAt(first, {0.0, -5.0, 0.0}), r, &out, &why));
+  RequireBlended(out, 1600.0 - 50.0 * r * r * kSquareEdge + r * r * r * kSquareCornerShared);
+}
+
+TEST_CASE("Fillet: a radius that would run into a notch in the face is refused", "[fillet][req323]") {
+  // A 20 x 10 block, 8 high, with a slot cut in from the back to 4 from the front.
+  const brep::Solid slotted = Prism(
+      {{0, 0, 0}, {20, 0, 0}, {20, 10, 0}, {12, 10, 0}, {12, 4, 0}, {8, 4, 0}, {8, 10, 0}, {0, 10, 0}}, 8.0);
+  const int front = EdgeAt(slotted, {10.0, 0.0, 8.0});
+  REQUIRE(front >= 0);
+  brep::Solid out;
+  Problem why{};
+  CHECK_FALSE(brep::FilletEdge(slotted, front, 5.0, &out, &why));
+  CHECK(why == Problem::FilletRadiusTooLarge);
+  REQUIRE(brep::FilletEdge(slotted, front, 3.0, &out, &why));
+  RequireBlended(out, 8.0 * (200.0 - 24.0) - 20.0 * 9.0 * kSquareEdge);
+}
+
+TEST_CASE("Fillet: a radius that just reaches a hole in the face is refused", "[fillet][req323]") {
+  for (const double turn : {0.0, kPi / 64.0, 0.3}) {
+    INFO("turned " << turn);
+    ray3d::Vec3 front[2];
+    const brep::Solid holed = BlockWithHole(turn, front);
+    const int edge = EdgeAt(holed, ray3d::Scale(ray3d::Add(front[0], front[1]), 0.5));
+    REQUIRE(edge >= 0);
+    brep::Solid out;
+    Problem why{};
+    CHECK_FALSE(brep::FilletEdge(holed, edge, 1.0001, &out, &why));
+    CHECK(why == Problem::FilletRadiusTooLarge);
+    REQUIRE(brep::FilletEdge(holed, edge, 0.9999, &out, &why));
+    CHECK(brep::ComputeMassProperties(out).volume ==
+          Approx(4.0 * (200.0 - kPi) - 20.0 * 0.9999 * 0.9999 * kSquareEdge).epsilon(1e-9));
+  }
+}
+
+TEST_CASE("Fillet: an edge between two ends that slant alike keeps its length", "[fillet][req323]") {
+  // Each end cuts up to 1.24 r off the edge, but never both on the same line of the fillet.
+  const brep::Solid block = LeaningBlock(2.0, 3.0);
+  const int low = EdgeAt(block, {1.0, 0.0, 0.0});
+  REQUIRE(low >= 0);
+  brep::Solid out;
+  Problem why{};
+  REQUIRE(brep::FilletEdge(block, low, 2.0, &out, &why));
+  RequireBlended(out, 200.0 - 2.0 * 4.0 * kSquareEdge);
+}
+
+TEST_CASE("Fillet: two rounded edges that miss each other on the third are refused by name", "[fillet][req323]") {
+  // At a wedge's toe the base meets the slope at a sharp angle and the side squarely, so fillets along
+  // the toe and along the base's side reach the third edge at different places.
+  brep::Solid wedge;
+  Problem why{};
+  REQUIRE(brep::MakeWedge(World(), 20.0, 10.0, 8.0, &wedge, &why));
+  const int toe = EdgeAt(wedge, {10.0, 0.0, 0.0});
+  const int side = EdgeAt(wedge, {0.0, 5.0, 0.0});
+  REQUIRE(toe >= 0);
+  REQUIRE(side >= 0);
+  brep::Solid out;
+  CHECK_FALSE(brep::FilletEdges(wedge, {toe, side}, 1.0, &out, &why));
   CHECK(why == Problem::FilletCornerPartial);
   CHECK(out.faces.empty());
 }
 
-TEST_CASE("Fillet: a corner whose faces are not square to each other is refused",
-          "[fillet][req323]") {
-  // A WEDGE's ridge corner: the slanted face is 68.199 degrees from the back face, so the three
-  // normals there are not mutually perpendicular and the patch would be a general spherical
-  // triangle rather than an octant — not an iso-rectangle, so not closed-form. Increment 2's own
-  // boundary, refused by name rather than approximated.
+TEST_CASE("Fillet: a corner with one face square to the other two is rounded", "[fillet][req323]") {
+  // Every edge of a wedge. A solid rounded all over is the solid inset by r and grown back by r, whose
+  // volume is V + S r + M r^2 + (4/3) pi r^3 of the inset one, with M half the sum over its edges of
+  // length times the turn between the two faces. Insetting a triangle scales it about its incentre.
   brep::Solid wedge;
   Problem why{};
   REQUIRE(brep::MakeWedge(World(), 20.0, 10.0, 8.0, &wedge, &why));
-  const int ridge = EdgeAt(wedge, {-10.0, 0.0, 8.0});
-  REQUIRE(ridge >= 0);
-  // Every edge at one end of the ridge, so the corner is complete but oblique.
-  const int rv = wedge.edges[static_cast<std::size_t>(ridge)].v0;
-  std::vector<int> atCorner;
+  std::vector<int> all;
   for (std::size_t i = 0; i < wedge.edges.size(); ++i)
-    if (wedge.edges[i].v0 == rv || wedge.edges[i].v1 == rv)
-      atCorner.push_back(static_cast<int>(i));
-  REQUIRE(atCorner.size() == 3);
+    all.push_back(static_cast<int>(i));
+  const double r = 1.0;
   brep::Solid out;
-  Problem w{};
-  CHECK_FALSE(brep::FilletEdges(wedge, atCorner, 1.0, &out, &w));
-  CHECK(w == Problem::FilletCornerNotOrthogonal);
+  REQUIRE(brep::FilletEdges(wedge, all, r, &out, &why));
+  const double perimeter = 28.0 + std::sqrt(464.0);
+  const double k = 1.0 - r / (160.0 / perimeter);
+  const double area = 80.0 * k * k;
+  const double depth = 10.0 - 2.0 * r;
+  const double round = perimeter * k;
+  RequireBlended(out, area * depth + (2.0 * area + round * depth) * r +
+                           (0.5 * kPi * round + kPi * depth) * r * r + 4.0 / 3.0 * kPi * r * r * r);
+}
+
+TEST_CASE("Fillet: a corner with no face square to the other two is refused by name", "[fillet][req323]") {
+  brep::Solid pyramid;
+  Problem why{};
+  REQUIRE(brep::MakePyramid(World(), 4, 5.0, 2.0, 6.0, &pyramid, &why));
+  const std::vector<int> corner = EdgesAtCorner(pyramid, {5.0, 0.0, 0.0});
+  REQUIRE(corner.size() == 3);
+  brep::Solid out;
+  CHECK_FALSE(brep::FilletEdges(pyramid, corner, 0.3, &out, &why));
+  CHECK(why == Problem::FilletCornerNotOrthogonal);
   CHECK(out.faces.empty());
 }
 

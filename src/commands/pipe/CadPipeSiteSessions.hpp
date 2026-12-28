@@ -66,6 +66,7 @@ struct PipeRunSession final : CommandSession {
 struct PipeFitSession final : CommandSession {
   int runIndex = -1;
   CadPipePartType partType = CadPipePartType::None;
+  std::string secondSize;  ///< the branch's or small end's, when one was given
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::PipeFit; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;

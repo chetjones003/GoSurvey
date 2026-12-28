@@ -27,6 +27,8 @@
 
 #include <GoSurvey/Geometry/brep.hpp>
 
+#include "EdgeBlendFixtures.hpp"
+
 using Catch::Approx;
 using brep::Problem;
 
@@ -34,27 +36,17 @@ namespace {
 
 constexpr double kRoot2 = 1.41421356237309504880;
 
-ucs::Ucs World() { return ucs::Ucs{}; }
-
-brep::Solid Box(double l, double w, double h) {
-  brep::Solid s;
-  Problem why{};
-  REQUIRE(brep::MakeBox(World(), l, w, h, &s, &why));
-  return s;
-}
-
-/// The index of the one straight edge whose midpoint is \p mid.
-int EdgeAt(const brep::Solid& s, const ray3d::Vec3& mid) {
-  for (std::size_t i = 0; i < s.edges.size(); ++i) {
-    if (s.edges[i].kind != brep::CurveKind::Line)
-      continue;
-    const ray3d::Vec3 a = s.vertices[static_cast<std::size_t>(s.edges[i].v0)].p;
-    const ray3d::Vec3 b = s.vertices[static_cast<std::size_t>(s.edges[i].v1)].p;
-    const ray3d::Vec3 m{0.5 * (a.x + b.x), 0.5 * (a.y + b.y), 0.5 * (a.z + b.z)};
-    if (ray3d::Length(ray3d::Sub(m, mid)) < 1e-9)
-      return static_cast<int>(i);
+/// The volume left when \p solid is cut by the plane of each face \p bevelled gained, one after another.
+double VolumeCutByBevels(const brep::Solid& solid, const brep::Solid& bevelled) {
+  brep::Solid left = solid;
+  for (std::size_t i = solid.faces.size(); i < bevelled.faces.size(); ++i) {
+    const ucs::Ucs& plane = bevelled.faces[i].surface.frame;
+    brep::Solid above, below;
+    Problem why{};
+    REQUIRE(brep::Slice(left, plane.origin, plane.zAxis, brep::SliceKeep::Below, &above, &below, &why));
+    left = below;
   }
-  return -1;
+  return brep::ComputeMassProperties(left).volume;
 }
 
 }  // namespace
@@ -335,30 +327,45 @@ TEST_CASE("Chamfer: a vertex with more than three edges is refused, not guessed 
   CHECK(w == Problem::ChamferVertexNotSimple);
 }
 
-TEST_CASE("Chamfer: an oblique end face is refused, and the FIRST answer was wrong",
-          "[chamfer][req331]") {
-  // REQ-331 item 10 / ADR-046 amendment (k)(5). This case exists because the requirement was
-  // initially expected to ACCEPT an oblique end face: a plane cuts a plane in a straight line at any
-  // angle, where the fillet's cylinder gives an ellipse and has to be refused. Working the
-  // construction showed otherwise — the cut point `p + d*u` lies ON the end face only while that
-  // face is square to the edge, since `u` is perpendicular to the edge direction and so the point
-  // keeps its position along it. Off-square, the cut lines would have to be trimmed to where the
-  // bevel plane crosses the end face instead, which is a second construction.
-  //
-  // A square PYRAMID's base rim: both adjacent faces (the base and one slanted side) are planar and
-  // pass every other precondition, but at each end of that rim the ADJACENT side face is oblique.
-  brep::Solid pyramid;
+TEST_CASE("Chamfer: an edge that ends on a slanted face is cut off by it", "[chamfer][req331]") {
+  // A wedge's lower side edge runs 20 along X from its square back to its slope, z = 8 - 0.4 (x + 10),
+  // so at height z it is 20 - 2.5 z long and the bevel there is d - z wide. The volume taken off is
+  // 20 d^2 / 2 - 2.5 d^3 / 6.
+  brep::Solid wedge;
   Problem why{};
-  REQUIRE(brep::MakePyramid(World(), 4, 5.0, 0.0, 6.0, &pyramid, &why));
-
-  const int ei = EdgeAt(pyramid, {2.5, 2.5, 0.0});  // base rim from (5,0,0) to (0,5,0)
-  REQUIRE(ei >= 0);
-
+  REQUIRE(brep::MakeWedge(World(), 20.0, 10.0, 8.0, &wedge, &why));
+  const int side = EdgeAt(wedge, {0.0, 5.0, 0.0});
+  REQUIRE(side >= 0);
+  const double d = 2.0;
   brep::Solid out;
-  Problem w{};
-  CHECK_FALSE(brep::ChamferEdge(pyramid, ei, 0.3, &out, &w));
-  CHECK(w == Problem::ChamferEndFaceUnsupported);
-  CHECK(out.faces.empty());
+  REQUIRE(brep::ChamferEdge(wedge, side, d, &out, &why));
+  RequireBlended(out, 800.0 - (10.0 * d * d - 2.5 * d * d * d / 6.0));
+
+  // A pyramid's base rim ends on a slanted face at both ends.
+  brep::Solid pyramid;
+  REQUIRE(brep::MakePyramid(World(), 4, 5.0, 0.0, 6.0, &pyramid, &why));
+  const int rim = EdgeAt(pyramid, {2.5, 2.5, 0.0});
+  REQUIRE(rim >= 0);
+  REQUIRE(brep::ChamferEdge(pyramid, rim, 0.3, &out, &why));
+  RequireBlended(out, VolumeCutByBevels(pyramid, out));
+}
+
+TEST_CASE("Chamfer: a bevel keeps clear of a hole, and of ends that slant alike", "[chamfer][req331]") {
+  ray3d::Vec3 front[2];
+  const brep::Solid holed = BlockWithHole(kPi / 64.0, front);
+  const int edge = EdgeAt(holed, ray3d::Scale(ray3d::Add(front[0], front[1]), 0.5));
+  REQUIRE(edge >= 0);
+  brep::Solid out;
+  Problem why{};
+  CHECK_FALSE(brep::ChamferEdge(holed, edge, 1.0001, &out, &why));
+  CHECK(why == Problem::ChamferDistanceTooLarge);
+  REQUIRE(brep::ChamferEdge(holed, edge, 0.9999, &out, &why));
+
+  const brep::Solid block = LeaningBlock(2.0, 3.0);
+  const int low = EdgeAt(block, {1.0, 0.0, 0.0});
+  REQUIRE(low >= 0);
+  REQUIRE(brep::ChamferEdge(block, low, 2.0, &out, &why));
+  RequireBlended(out, 200.0 - 2.0 * 2.0);
 }
 
 TEST_CASE("Chamfer: a chamfered solid is still a solid the next operation accepts",
@@ -394,7 +401,8 @@ TEST_CASE("Chamfer: every refusal has its own message, not the generic solid-inv
       Problem::ChamferFaceNotPlanar,       Problem::ChamferFacesParallel,
       Problem::ChamferEdgeConcave,         Problem::ChamferDistanceTooLarge,
       Problem::ChamferEndFaceUnsupported,  Problem::ChamferVertexNotSimple,
-      Problem::ChamferCornerNotOrthogonal, Problem::ChamferResultInvalid,
+      Problem::ChamferCornerPartial,       Problem::ChamferCornerTooSkewed,
+      Problem::ChamferResultInvalid,
   };
   for (const Problem p : chamferProblems) {
     const std::string text = brep::ProblemText(p);
@@ -554,60 +562,69 @@ TEST_CASE("Chamfer: two opposite edges share no corner and are done in one pass"
   CHECK(mp.volume == Approx(1600.0 - 2.0 * 40.0).epsilon(1e-12));
 }
 
-TEST_CASE("Chamfer: two edges of a corner meet in a mitre and the third stays sharp",
-          "[chamfer][req331]") {
+TEST_CASE("Chamfer: two of a corner's three edges are bevelled and the third stays sharp", "[chamfer][req331]") {
+  // Each bevel takes d^2 / 2 per foot, less what both take at the corner: a pyramid of d^3 / 3.
   const brep::Solid box = Box(20.0, 10.0, 8.0);
-  const int back = EdgeAt(box, {0.0, 5.0, 8.0});
-  const int left = EdgeAt(box, {-10.0, 0.0, 8.0});
-  const int front = EdgeAt(box, {0.0, -5.0, 8.0});
-  const int right = EdgeAt(box, {10.0, 0.0, 8.0});
-  // Where two 2-deep wedges cross at a corner, the volume both would take is 2^3 / 3.
-  const double shared = 8.0 / 3.0;
+  const int e1 = EdgeAt(box, {0.0, 5.0, 8.0});
+  const int e2 = EdgeAt(box, {-10.0, 0.0, 8.0});
+  const double d = 2.0;
   brep::Solid out;
   Problem why{};
-
-  REQUIRE(brep::ChamferEdges(box, {back, left}, 2.0, &out, &why));
-  CHECK(brep::Validate(out) == Problem::Ok);
-  CHECK(out.faces.size() == 8);
-  CHECK(brep::ComputeMassProperties(out).volume == Approx(1600.0 - 40.0 - 20.0 + shared).epsilon(1e-12));
-
-  // The whole top rim: a pad with its uprights left sharp.
-  REQUIRE(brep::ChamferEdges(box, {back, left, front, right}, 2.0, &out, &why));
-  CHECK(brep::Validate(out) == Problem::Ok);
-  CHECK(out.faces.size() == 10);
-  CHECK(out.vertices.size() == 12);
-  CHECK(out.edges.size() == 20);
-  CHECK(brep::ComputeMassProperties(out).volume == Approx(1600.0 - 80.0 - 40.0 + 4.0 * shared).epsilon(1e-12));
+  REQUIRE(brep::ChamferEdges(box, {e1, e2}, d, &out, &why));
+  RequireBlended(out, 1600.0 - 30.0 * d * d / 2.0 + d * d * d / 3.0);
+  CHECK(EdgeAt(out, {-10.0, 5.0, 3.0}) >= 0);
 
   // Deeper than the sharp edge is long: refused, and the output left alone.
   const brep::Solid slab = Box(20.0, 10.0, 1.0);
   brep::Solid none;
   CHECK_FALSE(brep::ChamferEdges(slab, {EdgeAt(slab, {0.0, 5.0, 1.0}), EdgeAt(slab, {-10.0, 0.0, 1.0})}, 1.0, &none, &why));
+  CHECK(why == Problem::ChamferDistanceTooLarge);
   CHECK(none.faces.empty());
+
+  // Round the rim of an L, whose inside corner takes nothing off twice.
+  const brep::Solid ell =
+      Prism({{0, 0, 0}, {10, 0, 0}, {10, 4, 0}, {4, 4, 0}, {4, 10, 0}, {0, 10, 0}}, 3.0);
+  REQUIRE(brep::ChamferEdges(ell, RimEdges(ell, 3.0), 1.0, &out, &why));
+  RequireBlended(out, 192.0 - 40.0 / 2.0 + 4.0 / 3.0);
+
+  // A hexagon, past the distance where every other edge's strip would meet if the edges between did not
+  // cut them short.
+  const brep::Solid hex = RegularPrism(6, 5.0, 8.0);
+  REQUIRE(brep::ChamferEdges(hex, RimEdges(hex, 8.0), 3.0, &out, &why));
+  RequireBlended(out, 300.0 * std::sqrt(3.0) - 30.0 * 9.0 / 2.0 + 6.0 / std::sqrt(3.0) * 27.0 / 3.0);
 }
 
-TEST_CASE("Chamfer: a corner whose faces are not square to each other is refused",
-          "[chamfer][req331]") {
-  // REQ-331 item 9 / amendment (k)(4) — refused, but NOT for the fillet's reason. There is no patch
-  // here to parametrise; three bevel planes still meet at a point. What fails is the CUT VERTEX:
-  // the meet of two bevels' cut lines inside a face they share is `p + d*u1 + d*u2` only while `u1`
-  // and `u2` are perpendicular, which is what mutual orthogonality of the three faces buys.
+TEST_CASE("Chamfer: two bevels that miss each other on the third edge are refused by name", "[chamfer][req331]") {
   brep::Solid wedge;
   Problem why{};
   REQUIRE(brep::MakeWedge(World(), 20.0, 10.0, 8.0, &wedge, &why));
-  const int ridge = EdgeAt(wedge, {-10.0, 0.0, 8.0});
-  REQUIRE(ridge >= 0);
-  const int rv = wedge.edges[static_cast<std::size_t>(ridge)].v0;
-  std::vector<int> atCorner;
-  for (std::size_t i = 0; i < wedge.edges.size(); ++i)
-    if (wedge.edges[i].v0 == rv || wedge.edges[i].v1 == rv)
-      atCorner.push_back(static_cast<int>(i));
-  REQUIRE(atCorner.size() == 3);
+  const int toe = EdgeAt(wedge, {10.0, 0.0, 0.0});
+  const int side = EdgeAt(wedge, {0.0, 5.0, 0.0});
+  REQUIRE(toe >= 0);
+  REQUIRE(side >= 0);
   brep::Solid out;
-  Problem w{};
-  CHECK_FALSE(brep::ChamferEdges(wedge, atCorner, 1.0, &out, &w));
-  CHECK(w == Problem::ChamferCornerNotOrthogonal);
+  CHECK_FALSE(brep::ChamferEdges(wedge, {toe, side}, 1.0, &out, &why));
+  CHECK(why == Problem::ChamferCornerPartial);
   CHECK(out.faces.empty());
+}
+
+TEST_CASE("Chamfer: a corner whose faces are not square to each other is bevelled", "[chamfer][req331]") {
+  // Checked against cutting the solid by the three bevel planes one after another.
+  const auto check = [](const brep::Solid& solid, const ray3d::Vec3& corner, double d) {
+    const std::vector<int> edges = EdgesAtCorner(solid, corner);
+    REQUIRE(edges.size() == 3);
+    brep::Solid out;
+    Problem why{};
+    REQUIRE(brep::ChamferEdges(solid, edges, d, &out, &why));
+    RequireBlended(out, VolumeCutByBevels(solid, out));
+    CHECK(out.faces.size() == solid.faces.size() + 3);
+  };
+  brep::Solid solid;
+  Problem why{};
+  REQUIRE(brep::MakeWedge(World(), 20.0, 10.0, 8.0, &solid, &why));
+  check(solid, {-10.0, 5.0, 8.0}, 1.0);
+  REQUIRE(brep::MakePyramid(World(), 4, 5.0, 2.0, 6.0, &solid, &why));
+  check(solid, {5.0, 0.0, 0.0}, 0.3);
 }
 
 // --- REQ-331 item 4 as amended (D-2026-09-08-g, ADR-046 amendment (l)) ----------------------------

@@ -33,6 +33,9 @@ inline constexpr int kLineLabelStyleCount = 12;
 /// The style named \p name (case and spaces ignored) or numbered \p name; 0 when there is none.
 [[nodiscard]] int FindLineLabelStyle(const std::string& name);
 
+/// A length as labels show it, to \p decimals: with a foot mark, or its unit's abbreviation.
+[[nodiscard]] std::string LineLabelDistanceText(const AppCommandState& st, double length, int decimals);
+
 /// The label text of style \p style for the segment from \p a to \p b (LOCAL x, y, z). Two lines,
 /// split by '\n', for the "over" styles.
 [[nodiscard]] std::string LineLabelText(const AppCommandState& st, int style, const double a[3], const double b[3]);

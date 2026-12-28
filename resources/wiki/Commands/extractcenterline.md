@@ -22,5 +22,6 @@ the true centre. Points that belong to something else nearby, such as a flange o
 
 ## Related
 
+- [[Point Clouds]]
 - [[Import and Export]]
 - [[Command Reference]]

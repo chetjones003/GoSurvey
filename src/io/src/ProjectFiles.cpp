@@ -115,9 +115,29 @@ const char* LayoutRole(Role r) {
   return "points";
 }
 
+bool IsScanSidecar(const fs::path& file) {
+  const std::string e = Lower(file.extension().u8string());
+  return e == ".gscloud" || e == ".gsclass";
+}
+
+std::vector<fs::path> ScanSidecars(const fs::path& scan) {
+  std::vector<fs::path> out;
+  const std::string stem = scan.filename().u8string() + ".gscloud";
+  std::error_code ec;
+  fs::directory_iterator it(scan.parent_path(), ec), end;
+  for (; !ec && it != end; it.increment(ec))
+    if (it->path().filename().u8string().rfind(stem, 0) == 0 && IsScanSidecar(it->path()))
+      out.push_back(it->path());
+  return out;
+}
+
+fs::path SidecarBeside(const fs::path& sidecar, const fs::path& scan, const fs::path& dest) {
+  return fs::u8path(dest.u8string() + sidecar.filename().u8string().substr(scan.filename().u8string().size()));
+}
+
 Role RoleForFile(const fs::path& file) {
   const std::string e = Lower(file.extension().u8string());
-  if (e == ".e57" || e == ".pts" || e == ".ptx" || e == ".las" || e == ".laz" || e == ".gscloud")
+  if (e == ".e57" || e == ".pts" || e == ".ptx" || e == ".las" || e == ".laz" || IsScanSidecar(file))
     return Role::PointCloud;
   if (e == ".pdf")
     return Role::Pdf;
@@ -169,7 +189,7 @@ bool PlanAttach(const gsproj::Project& p, const fs::path& source, Role role, Att
 }
 
 bool CopyIn(const AttachPlan& plan, Role role, std::string* err) {
-  if (plan.alreadyInProject || plan.reuseExisting)
+  if (plan.alreadyInProject)
     return true;
   std::error_code ec;
   fs::create_directories(plan.dest.parent_path(), ec);
@@ -186,13 +206,14 @@ bool CopyIn(const AttachPlan& plan, Role role, std::string* err) {
       fs::last_write_time(to, t, e);  // the cache is matched to its source by size and time
     return true;
   };
-  if (!copyOne(plan.source, plan.dest))
+  if (!plan.reuseExisting && !copyOne(plan.source, plan.dest))
     return false;
-  if (role == Role::PointCloud) {
-    const fs::path cache = fs::u8path(plan.source.u8string() + ".gscloud");
-    if (fs::is_regular_file(cache, ec))
-      copyOne(cache, fs::u8path(plan.dest.u8string() + ".gscloud"));  // a missing cache is rebuilt, not an error
-  }
+  // A copy made before may lack classes worked out since. A sidecar that cannot be copied is rebuilt or reported when
+  // the scan is opened, so it is not an error here.
+  if (role == Role::PointCloud)
+    for (const fs::path& sidecar : ScanSidecars(plan.source))
+      if (const fs::path to = SidecarBeside(sidecar, plan.source, plan.dest); !fs::exists(to, ec))
+        copyOne(sidecar, to);
   return true;
 }
 

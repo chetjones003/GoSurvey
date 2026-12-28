@@ -236,6 +236,7 @@ void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
 void RestoreDocumentFromSnapshot(AppCommandState& cmd, int idx) {
   if (idx < 0 || static_cast<size_t>(idx) >= cmd.documents.size()) return;
   RestoreSurfaceResults(cmd, idx);
+  CancelScanJobs(cmd);
   const DrawingDocument& doc = cmd.documents[static_cast<size_t>(idx)];
   cmd.currentViewportZoomScaleIndex = doc.currentViewportZoomScaleIndex;
   cmd.currentAnnotationScaleIndex = doc.currentAnnotationScaleIndex;

@@ -37,6 +37,24 @@ Field codes are **case-insensitive** (`ep1 beg` and `EP1 BEG` are identical). Co
 
 Between `PC` and `PT`, GoSurvey fits a circular arc in XY (exact 3-point circle for 3 shots; least-squares circle fit for 4+ shots) and computes exact sub-arc bulges between consecutive shots. Every surveyed shot remains a polyline vertex at its exact surveyed Z elevation so 3D breaklines stay faithful to field elevations.
 
+### Automatic arcs (no `PC` / `PT` needed)
+
+Crews often forget `PC` and `PT`. For codes whose **Auto arc** setting is on, GoSurvey looks for 3 or more shots in a row that lie on a circle and draws them as a true arc of that circle. The straight segments beside the curve stay straight.
+
+| Auto arc | Use it for | How close each shot must be to the circle |
+|---|---|---|
+| **Off** | Buildings, fences, walls, toe and top of slope | Never fitted |
+| **Hard edge** | Curb, pavement, walks | Within the arc tolerance (0.10 ft / 0.030 m) |
+| **Soft edge** | Shoulder, gravel | Within 3 times the arc tolerance |
+
+- **Which codes:** In the built-in library, `EP`, `TBC`, `BC`, `TC`, `FL`, `GUT`, `CL`, `DWY` and `SW` are **Hard edge**, `SHLD` is **Soft edge**, and every other code is **Off**. Change it per code in `F2FLIBRARY` or `F2FTEMPLATE`. Drawings and libraries saved before this feature keep every code **Off** until you switch it on.
+- **`PC` and `PT` always win.** Shots between them are never refitted.
+- **Compound and reverse curves** become one arc each.
+- **Short curves:** Three shots always fit some circle, and so do four around an evenly cut corner. A curve that short must therefore also be tangent to the segments beside it. A string of only 3 shots stays straight; use `PC` and `PT` there.
+- **Limits:** Shots more than 75 degrees apart around the centre, such as building corners, and curves too flat to tell from a straight line stay straight. A regular outline of 5 or more equal sides does lie on a circle; choose **Keep straight segments** for it. Set the tolerance and the smallest and largest radius (2 ft and 5000 ft) under **Thresholds** in Field Review.
+- **Labels:** Each automatic arc gets a radius label, for example `R=50.00'`. Under **Arc labels** in `F2FLIBRARY`, choose **Off**, **Radius**, or **Radius, length, delta**. Labels are rebuilt with the linework and locked like it; `F2FDETACH` frees one to move or edit.
+- **Review:** `FIELDREVIEW` lists each automatic arc with its largest miss. **Accept arc** keeps it and clears it from the list. **Keep straight segments** draws those shots straight, also after later rebuilds. To change your mind, click **Restore dismissed**, then **Draw the arc again**.
+
 ---
 
 ## Live edit lock, detaching, and re-linking
@@ -44,7 +62,7 @@ Between `PC` and `PT`, GoSurvey fits a circular arc in XY (exact 3-point circle 
 Generated polylines and symbols are **locked against direct geometry edits** (`MOVE`, `ROTATE`, `SCALE`, `STRETCH`, `ERASE`, `TRIM`, grips) so manual drafting cannot silently fight live field codes.
 
 - **`COPY`** is always allowed and produces an ordinary, detached CAD copy.
-- **`F2FDETACH`** detaches the selected Field-to-Finish polyline(s) or symbol(s) into ordinary editable geometry and records their provenance keys so subsequent rebuilds leave them alone.
+- **`F2FDETACH`** detaches the selected Field-to-Finish polyline(s), symbol(s) or arc label(s) into ordinary editable geometry and records their provenance keys so subsequent rebuilds leave them alone.
 - **`F2FRELINK`** clears detached keys and rebuilds all managed linework from the survey points.
 - **`F2FREBUILD`** (`FIELDTOFINISH`) forces an immediate rebuild even if auto-rebuild is turned off.
 
@@ -78,6 +96,7 @@ Run **`FIELDREVIEW`** (`F2FREVIEW`) to open the dockable **Field Review** QA pan
 | **Open BEG** | Line strings started with `BEG` that never received `END` or `CLO` |
 | **Duplicate point** | Distinct shots within the horizontal tolerance (default 0.05 ft / 0.015 m) |
 | **TIN surface spike** | Linked F2F surface vertices deviating sharply from surrounding neighbors (default 10 ft / 3 m) |
+| **Fitted arc** | Arcs drawn without `PC` / `PT`, with the radius and the farthest shot from the circle, to accept or keep straight |
 
 ### Typo-tolerant codes & remembered fixes
 
@@ -111,7 +130,7 @@ Each drawing stores its own embedded Field Code Library (undoable and saved insi
 Run **`F2FTEMPLATE`** (`F2FTEMPLATES`, `CODETEMPLATE`) — or click **Template Creator…** in `F2FLIBRARY` — to build and test custom firm or project code template sets inside GoSurvey:
 
 - **Starter presets:** Start from *GoSurvey Standard Topo*, *Roadway & Curb*, *Utilities & Drainage*, *Boundary & Control*, *Current Drawing*, or *Blank*.
-- **Codes tab:** Edit codes, layers, colors, linetypes, full descriptions, breakline/3D flags, point styles, and block symbols, with live validation for duplicate or blank codes and missing layers.
+- **Codes tab:** Edit codes, layers, colors, linetypes, full descriptions, breakline/3D flags, automatic arcs, point styles, and block symbols, with live validation for duplicate or blank codes and missing layers.
 - **Live Code Tester tab:** Type sample field shots (such as `EP1 BEG PC` or `EP1 END / TREE 18 OAK`) to see the exact parsed actions, string keys, target layers, and expanded descriptions before going to the field.
 - **Spreadsheets & Export tab:** Export your template set as **Excel (`.xlsx`)**, **Google Sheets (`.csv`)**, or **GoSurvey JSON (`.json`)**, import existing files, or open the bundled templates folder.
 
@@ -119,7 +138,7 @@ Run **`F2FTEMPLATE`** (`F2FTEMPLATES`, `CODETEMPLATE`) — or click **Template C
 
 GoSurvey ships ready-to-edit spreadsheet templates in `resources/field-code-templates/` (open it directly from `F2FTEMPLATE → Open Templates Folder`):
 
-- **`GoSurvey-Field-Code-Template.xlsx`** — Microsoft Excel workbook with `Field Codes` (frozen headers, filters, and dropdown validation for `Kind`, `Breakline`, and `3D`), `Instructions`, and `More Code Ideas`.
+- **`GoSurvey-Field-Code-Template.xlsx`** — Microsoft Excel workbook with `Field Codes` (frozen headers, filters, and dropdown validation for `Kind`, `Breakline`, `3D`, and `Auto Arc`), `Instructions`, and `More Code Ideas`.
 - **`GoSurvey-Field-Code-Template-Google-Sheets.xlsx`** — Google Sheets edition (`File → Import → Upload` in Google Sheets, then `File → Download → Microsoft Excel (.xlsx)` or `Comma Separated Values (.csv)`).
 - **`GoSurvey-Field-Code-Template-Google-Sheets.csv`** — Direct UTF-8 CSV template for quick import into Google Sheets or GoSurvey.
 

@@ -446,6 +446,7 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
         if (!attachedSetupComments && !setupBsSets.empty()) {
             TraverseSideShot check;
             check.atStationId = GetId(setup.stnName);
+            check.backsightStationId = GetId(setup.bsName);
             check.stationId = nextId++;
             td.stationNames.emplace_back(check.stationId, setup.bsName);
             check.description = setup.bsName;

@@ -176,7 +176,9 @@ enum class CadPipePartType : std::uint8_t {
   /// no existing enumerator's numeric value moves — the tag string is what internal document payload and the LIBEXPORT
   /// sidecars persist, but a stable numeric value costs nothing to keep, and an in-memory value that
   /// silently changed meaning would be the worst kind of bug to go looking for.
-  Nozzle
+  Nozzle,
+  /// A branch outlet welded onto the side of a run: weldolet, sockolet or threadolet.
+  Olet
 };
 
 [[nodiscard]] inline std::string_view CadPipePartTypeTag(CadPipePartType t) {
@@ -192,6 +194,7 @@ enum class CadPipePartType : std::uint8_t {
     case CadPipePartType::Cap: return "cap";
     case CadPipePartType::Other: return "other";
     case CadPipePartType::Nozzle: return "nozzle";
+    case CadPipePartType::Olet: return "olet";
     case CadPipePartType::None:
     default: return "";
   }
@@ -209,6 +212,7 @@ enum class CadPipePartType : std::uint8_t {
   if (s == "cap") return CadPipePartType::Cap;
   if (s == "other") return CadPipePartType::Other;
   if (s == "nozzle") return CadPipePartType::Nozzle;
+  if (s == "olet") return CadPipePartType::Olet;
   return CadPipePartType::None;
 }
 
@@ -271,6 +275,9 @@ struct CadBlockConnection {
   /// Empty = no restriction beyond nominalSize matching.
   std::string compatibilityTag;
   double engagementLength = 0.0;
+  /// How far this port stands from the part's centre, where the run lines cross; 0 = not stated, and then
+  /// \ref engagementLength is what a run is cut back by.
+  double centreToEnd = 0.0;
   /// Smart multi-mode behaviors (issue #496). Empty = legacy single-mode connection point.
   std::vector<CadBlockConnectionMode> modes;
 };
@@ -337,9 +344,10 @@ struct CadBlockWorldConnection {
   std::string name;
   std::string nominalSize;
   int blockRefIndex = -1;
-  /// The owning definition's piping part type (issue #496), used to classify this port as
-  /// `FlangeFace` vs `GenericPort` when resolving a connection mode.
+  /// The owning definition's piping part type (issue #496).
   CadPipePartType ownerPartType = CadPipePartType::None;
+  /// What a part joined here sees: a flange's face or any other port. Picks that part's connection mode.
+  CadConnectionModeTarget target = CadConnectionModeTarget::GenericPort;
 };
 
 /// One circle of \ref CadEntityStore::userCirclesCxCyZR: centre X, Y and Z, and radius (world units).
@@ -612,7 +620,11 @@ struct CadBlockLibraryEntry {
   bool isFitting = false;
   CadPipePartType partType = CadPipePartType::None;
   std::string nominalSize;
+  std::string secondSize;  ///< a reducer's small end or a branch's size, when it is known to differ
+  std::string description;
   CadPipePressureClass pressureClass = CadPipePressureClass::None;
+  bool standard = false;   ///< one GoSurvey makes itself (`StandardPipeParts.hpp`)
+  bool automatic = false;  ///< the standard part PIPERUN places for its type and sizes
 };
 
 struct CadBlockRef {
@@ -977,11 +989,17 @@ inline void CadBlockSnapInsertToConnection(const CadBlockConnection& src, double
   return cadblock_detail::RotationAligningTwoDirections(nearLocal, farLocal, bNear, outgoingDir, xf);
 }
 
-/// Classifies a placed connection port as a smart-mode snap target (issue #496): a flange-typed
-/// fitting's port reads as `FlangeFace`, any other fitting/block's port reads as `GenericPort`.
-[[nodiscard]] inline CadConnectionModeTarget CadBlockClassifyPortTarget(CadPipePartType ownerPartType) {
-  return ownerPartType == CadPipePartType::Flange ? CadConnectionModeTarget::FlangeFace
-                                                   : CadConnectionModeTarget::GenericPort;
+/// Classifies a placed connection port as a smart-mode snap target (issue #496): a port of a flange or a
+/// flanged nozzle reads as `FlangeFace`, any other fitting/block's port reads as `GenericPort`. So does the end
+/// of a flange or nozzle that \p port says is for the pipe: what goes there is welded on, not bolted.
+[[nodiscard]] inline CadConnectionModeTarget CadBlockClassifyPortTarget(CadPipePartType ownerPartType,
+                                                                        const CadBlockConnection* port = nullptr) {
+  if (ownerPartType != CadPipePartType::Flange && ownerPartType != CadPipePartType::Nozzle)
+    return CadConnectionModeTarget::GenericPort;
+  if (port && CadBlockConnectionHasExactMode(*port, CadConnectionModeTarget::PipeEnd) &&
+      !CadBlockConnectionHasExactMode(*port, CadConnectionModeTarget::FlangeFace))
+    return CadConnectionModeTarget::GenericPort;
+  return CadConnectionModeTarget::FlangeFace;
 }
 
 /// Applies a resolved mode's extra engagement translation on top of an already-computed snap
@@ -1179,6 +1197,7 @@ inline void CadBlockCollectWorldConnections(const std::vector<CadBlockDefinition
     wc.nominalSize = c.nominalSize;
     wc.blockRefIndex = refIndex;
     wc.ownerPartType = def.partType;
+    wc.target = CadBlockClassifyPortTarget(def.partType, &c);
     CadBlockXformPoint(ref.xf, c.x, c.y, c.z, &wc.x, &wc.y, &wc.z);
     CadBlockXformDirection(ref.xf, c.nx, c.ny, c.nz, &wc.nx, &wc.ny, &wc.nz);
     const double dl = std::sqrt(wc.nx * wc.nx + wc.ny * wc.ny + wc.nz * wc.nz);

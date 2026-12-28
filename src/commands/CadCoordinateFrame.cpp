@@ -9,6 +9,18 @@
 #include <type_traits>
 #include <cstdio>
 
+std::shared_ptr<const std::vector<double>> ShiftedInPlan(const std::shared_ptr<const std::vector<double>>& xyz, double dx,
+                                                         double dy) {
+  if (!xyz)
+    return nullptr;
+  auto moved = std::make_shared<std::vector<double>>(*xyz);
+  for (size_t i = 0; i + 2 < moved->size(); i += 3) {
+    (*moved)[i] += dx;
+    (*moved)[i + 1] += dy;
+  }
+  return moved;
+}
+
 namespace CadCoord {
 
 void LocalFromWorld(const AppCommandState& st, double wx, double wy, double* lx, double* ly) {
@@ -26,6 +38,18 @@ void WorldFromLocal(const AppCommandState& st, double lx, double ly, double* wx,
 }
 
 void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
+  // A surface made from a scan knows the scan by where it is, among other things. Both move, so one that was up to date
+  // still is: it is told so at the end.
+  std::vector<CadSurfaceScan*> upToDate;
+  const auto note = [&](CadSurfaceScan& scan) {
+    if (scan.linked() && SurfaceScanFingerprint(st, scan) == scan.readFrom)
+      upToDate.push_back(&scan);
+  };
+  for (CadSurface& surface : st.drawing.cadSurfaces)
+    note(surface.scan);
+  if (st.pointCloudSurfaceAsync)  // the worker does not look at what is changed here
+    for (auto& target : st.pointCloudSurfaceAsync->targets)
+      note(target.scan);
   auto add2 = [&](auto* x, auto* y) {
     *x = static_cast<decltype(+*x)>(static_cast<double>(*x) + dx);
     *y = static_cast<decltype(+*y)>(static_cast<double>(*y) + dy);
@@ -139,6 +163,7 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     for (size_t i = 0; i + 2 < xyz.size(); i += 3) add2(&xyz[i], &xyz[i + 1]);
   };
   for (CadSurface& surface : st.drawing.cadSurfaces) {
+    surface.scan.points = ShiftedInPlan(surface.scan.points, dx, dy);
     for (size_t i = 0; i + 2 < surface.addedPointXyz.size(); i += 3)
       add2(&surface.addedPointXyz[i], &surface.addedPointXyz[i + 1]);
     for (auto& pick : surface.deletedPointPicks) add2(&pick.first, &pick.second);
@@ -196,8 +221,9 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
       continue;
     auto moved = std::make_shared<CadPointCloud>(*cloud);
     add2(&moved->placement.origin[0], &moved->placement.origin[1]);
-    for (size_t i = 0; i + 2 < moved->pointsXyz.size(); i += 3)
-      add2(&moved->pointsXyz[i], &moved->pointsXyz[i + 1]);
+    for (std::vector<double>* pts : {&moved->pointsXyz, &moved->hiddenPreview.xyz})
+      for (size_t i = 0; i + 2 < pts->size(); i += 3)
+        add2(&(*pts)[i], &(*pts)[i + 1]);
     cloud = std::move(moved);
   }
   for (alignment::ViewFrameGroup& group : st.drawing.viewFrameGroups)
@@ -210,6 +236,8 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     add2(&line.origin.x, &line.origin.y);
   for (CadDrain& drain : st.drawing.drains)
     add2(&drain.x, &drain.y);
+  for (CadSurfaceScan* scan : upToDate)
+    scan->readFrom = SurfaceScanFingerprint(st, *scan);
 }
 
 void ApplyDocumentOriginRebase(AppCommandState& st, double newOriginX, double newOriginY,

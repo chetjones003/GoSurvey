@@ -119,6 +119,49 @@ struct CornerSource {
   }
 };
 
+/// Lowers \p nearest to how far \p ray passes from the polyline segment leaving \p a for \p b, if that is less.
+/// An arc is halved, where it could still be nearer, until it stands no more than \p tolerance off its chord.
+static void NearestToPolySegment(const ray3d::Ray& ray, const PolyVert& a, const PolyVert& b, double tolerance,
+                                 double* nearest) {
+  const double chord = ray3d::RaySegmentDistance(ray, {a.x, a.y, a.z}, {b.x, b.y, b.z});
+  const double bulge = 0.5 * std::fabs(a.bulge) * ray3d::Length({b.x - a.x, b.y - a.y, b.z - a.z});
+  if (!(chord - bulge < *nearest))
+    return;
+  if (bulge <= tolerance) {
+    *nearest = std::min(*nearest, chord);
+    return;
+  }
+  // The arc's middle stands off the middle of its chord by the bulge times half the chord, to the right of it.
+  const ray3d::Vec3 half{0.5 * (b.x - a.x), 0.5 * (b.y - a.y), 0.5 * (b.z - a.z)};
+  const ray3d::Vec3 off = ray3d::Scale(ray3d::Cross(half, {a.nx, a.ny, a.nz}), a.bulge);
+  PolyVert first = a, mid = a;
+  first.bulge = mid.bulge = std::tan(0.5 * std::atan(a.bulge));
+  mid.x = a.x + half.x + off.x, mid.y = a.y + half.y + off.y, mid.z = a.z + half.z + off.z;
+  NearestToPolySegment(ray, first, mid, tolerance, nearest);
+  NearestToPolySegment(ray, mid, b, tolerance, nearest);
+}
+
+/// The polyline segment under the pick. The camera ray decides where there is one: the sides of an upright polyline
+/// lie on top of each other in plan.
+static int PickedPolySegment(const PolyVerts& corners, bool closed, const CornerPick& pick) {
+  if (!pick.ray.valid()) {
+    BreakPoint nearest;
+    NearestOnPolyline(corners, closed, pick.x, pick.y, &nearest);
+    return nearest.segIndex;
+  }
+  int found = 0;
+  double best = std::numeric_limits<double>::infinity();
+  for (size_t i = 0; i < PolySegmentCount(corners, closed); ++i) {
+    const PolyVert &a = corners[i], &b = corners[(i + 1) % corners.size()];
+    const double chord = ray3d::Length({b.x - a.x, b.y - a.y, b.z - a.z});
+    const double before = best;
+    NearestToPolySegment(pick.ray, a, b, 1e-6 * chord * std::max(1.0, std::fabs(a.bulge)), &best);
+    if (best < before)
+      found = static_cast<int>(i);
+  }
+  return found;
+}
+
 /// Can the picked object take a corner? Finds the polyline segment under the pick; refusals say why (REQ-201).
 static bool CornerEligible(const CornerSource& from, bool fillet, CornerPick* pick, std::vector<std::string>& log) {
   const std::string cmd = fillet ? "FILLET — " : "CHAMFER — ";
@@ -146,13 +189,12 @@ static bool CornerEligible(const CornerSource& from, bool fillet, CornerPick* pi
     if (!from.Holds(*pick))
       return false;
     const PolyVerts corners = from.Corners(pick->index);
-    BreakPoint nearest;
-    NearestOnPolyline(corners, from.Closed(pick->index), pick->x, pick->y, &nearest);
-    if (corners[static_cast<size_t>(nearest.segIndex)].bulge != 0.0) {
+    const int seg = PickedPolySegment(corners, from.Closed(pick->index), *pick);
+    if (corners[static_cast<size_t>(seg)].bulge != 0.0) {
       log.push_back(cmd + "that part of the polyline is an arc; only its straight parts are supported. Nothing changed.");
       return false;
     }
-    pick->seg = nearest.segIndex;
+    pick->seg = seg;
     return true;
   }
   case CornerKind::Circle:
@@ -232,8 +274,24 @@ static CadArc PlanCornerArc(const FilletCorner& c, double z) {
   return arc;
 }
 
+/// The arc of a corner solved in \p frame, starting at \p start. Its angles are measured in its own canonical frame,
+/// FromNormal (REQ-312), not in the solve's.
+static CadArc CornerArcIn(const ucs::Ucs& frame, const FilletCorner& c, const ray3d::Vec3& start) {
+  const ray3d::Vec3 centre = ucs::PlaneToWorld(frame, ucs::Point2D{c.cx, c.cy});
+  CadArc arc = PlanCornerArc(c, centre.z);
+  ucs::Ucs own{};
+  if (!ucs::FromNormal(centre, frame.zAxis, &own))
+    return arc;
+  const ucs::Point2D at = ucs::WorldToPlane(own, start);
+  arc.cx = centre.x, arc.cy = centre.y;
+  arc.startRad = std::atan2(at.y, at.x);
+  arc.nx = frame.zAxis.x, arc.ny = frame.zAxis.y, arc.nz = frame.zAxis.z;
+  return arc;
+}
+
 /// Two adjoining segments of one polyline. The corner becomes part of the polyline: an arc segment for FILLET, a straight
 /// one for CHAMFER, so its area and length stay one object's. With trimming off the arc or line is drawn separately.
+/// A corner whose segments are not level is cut in the plane they share, as two lines are.
 static bool CutPolylineCorner(AppCommandState& st, PaperLayout* sheet, bool fillet, const CornerPick& first,
                               const CornerPick& second, std::vector<std::string>& log) {
   const std::string cmd = fillet ? "FILLET — " : "CHAMFER — ";
@@ -247,13 +305,30 @@ static bool CutPolylineCorner(AppCommandState& st, PaperLayout* sheet, bool fill
   }
   const size_t at = firstArrives ? e2 : e1, before = (at + n - 1) % n, after = (at + 1) % n;
   const PolyVert corner = p[at];
+  const auto spotOf = [](const PolyVert& v) { return ray3d::Vec3{v.x, v.y, v.z}; };
+  const bool tilted = p[before].z != corner.z || p[after].z != corner.z;
+  ucs::Ucs frame{};  // the world's own axes, so a level corner is solved on its own coordinates
+  frame.origin.z = corner.z;
+  if (tilted) {
+    if (!ucs::FromThreePoints(spotOf(corner), spotOf(p[before]), spotOf(p[after]), &frame)) {
+      log.push_back(cmd + "those two segments run in line; there is no corner to cut; refused.");
+      return false;
+    }
+    if (frame.zAxis.z < 0.0) {  // an arc that turns left seen from above has a positive bulge, as a level one does
+      frame.yAxis = ray3d::Scale(frame.yAxis, -1.0);
+      frame.zAxis = ray3d::Scale(frame.zAxis, -1.0);
+    }
+  }
+  const auto inPlane = [&](const PolyVert& v) { return ucs::WorldToPlane(frame, spotOf(v)); };
+  const auto apart = [&](const PolyVert& a, const PolyVert& b) { return ray3d::Length(ray3d::Sub(spotOf(a), spotOf(b))); };
   // Each leg keeps its far end. A corner may use a leg up exactly (two rounded corners often meet), so the legs are
   // solved a hair long and a cut that lands on the far corner is moved onto it.
   const auto leg = [&](size_t far) {
-    const double len = std::hypot(p[far].x - corner.x, p[far].y - corner.y), k = len > 0.0 ? 2.0 * kFilletLeastKept / len : 0.0;
+    const ucs::Point2D end = inPlane(p[far]), tip = inPlane(corner);
+    const double len = std::hypot(end.x - tip.x, end.y - tip.y), k = len > 0.0 ? 2.0 * kFilletLeastKept / len : 0.0;
     FilletCurve c;
-    c.ax = p[far].x + (p[far].x - corner.x) * k, c.ay = p[far].y + (p[far].y - corner.y) * k;
-    c.bx = corner.x, c.by = corner.y;
+    c.ax = end.x + (end.x - tip.x) * k, c.ay = end.y + (end.y - tip.y) * k;
+    c.bx = tip.x, c.by = tip.y;
     return c;
   };
   const size_t far1 = firstArrives ? before : after, far2 = firstArrives ? after : before;
@@ -261,14 +336,13 @@ static bool CutPolylineCorner(AppCommandState& st, PaperLayout* sheet, bool fill
   FilletCorner made;
   if (!SolveCorner(st, fillet, c1, c2, {c1.ax, c1.ay}, {c2.ax, c2.ay}, false, &made, log))
     return false;
-  const auto cutAt = [&](const FilletCut& cut, size_t far) {
+  const auto cutAt = [&](const FilletCut& cut) {
+    const ray3d::Vec3 on = ucs::PlaneToWorld(frame, ucs::Point2D{cut.x, cut.y});
     PolyVert v;
-    const double len = std::hypot(p[far].x - corner.x, p[far].y - corner.y);
-    v.x = cut.x, v.y = cut.y;
-    v.z = corner.z + (p[far].z - corner.z) * (len > 0.0 ? std::hypot(cut.x - corner.x, cut.y - corner.y) / len : 0.0);
+    v.x = on.x, v.y = on.y, v.z = on.z;
     return v;
   };
-  const PolyVert v1 = cutAt(made.cut[0], far1), v2 = cutAt(made.cut[1], far2);
+  const PolyVert v1 = cutAt(made.cut[0]), v2 = cutAt(made.cut[1]);
   if (CornerIsSharp(st, fillet)) {  // the segments already meet at a point
     log.push_back(cmd + (fillet ? "polyline corner trimmed to a point (radius 0)." : "polyline corner trimmed to a point (distance 0)."));
     return true;
@@ -277,16 +351,16 @@ static bool CutPolylineCorner(AppCommandState& st, PaperLayout* sheet, bool fill
   PushUndoSnapshot(st, std::string(fillet ? "Fillet" : "Chamfer") + (sheet ? " paper geometry" : ""));
   if (!st.cornerTrimMode) {
     if (fillet)
-      AddCornerArc(st, sheet, PlanCornerArc(made, 0.5 * (v1.z + v2.z)));
+      AddCornerArc(st, sheet, tilted ? CornerArcIn(frame, made, spotOf(v1)) : PlanCornerArc(made, corner.z));
     else
       AddCornerLine(st, sheet, {v1.x, v1.y, v1.z}, {v2.x, v2.y, v2.z});
   } else {
     PolyVert arrive = firstArrives ? v1 : v2, leave = firstArrives ? v2 : v1;
     const double bulge = fillet ? std::tan((firstArrives ? made.sweepRad : -made.sweepRad) * 0.25) : 0.0;
-    const auto meets = [&p](const PolyVert& v, size_t i) { return std::hypot(v.x - p[i].x, v.y - p[i].y) <= 2.0 * kFilletLeastKept; };
+    const auto meets = [&](const PolyVert& v, size_t i) { return apart(v, p[i]) <= 2.0 * kFilletLeastKept; };
     const bool noArrive = meets(arrive, before), noLeave = meets(leave, after);
     PolyVert& arcFrom = noArrive ? p[before] : arrive;
-    arcFrom.bulge = bulge, arcFrom.nx = 0.0, arcFrom.ny = 0.0, arcFrom.nz = 1.0;
+    arcFrom.bulge = bulge, arcFrom.nx = frame.zAxis.x, arcFrom.ny = frame.zAxis.y, arcFrom.nz = frame.zAxis.z;
     p[at].x = leave.x, p[at].y = leave.y, p[at].z = leave.z;  // still the start of the segment that leaves the corner
     const auto spot = p.begin() + static_cast<std::ptrdiff_t>(at);
     if (noLeave && noArrive)
@@ -460,17 +534,7 @@ static bool CutCornerBetween(AppCommandState& st, PaperLayout* sheet, bool fille
   } else if (!sharp && !tilted) {
     AddCornerArc(st, sheet, PlanCornerArc(made, 0.5 * (ends[0].z + ends[1].z)));
   } else if (!sharp) {
-    // The arc's angles are measured in its own canonical frame, FromNormal (REQ-312), not in the solve's.
-    const ray3d::Vec3 centre = ucs::PlaneToWorld(frame, ucs::Point2D{made.cx, made.cy});
-    ucs::Ucs own{};
-    if (ucs::FromNormal(centre, frame.zAxis, &own)) {
-      CadArc arc = PlanCornerArc(made, centre.z);
-      const ucs::Point2D start = ucs::WorldToPlane(own, ends[0]);
-      arc.cx = centre.x, arc.cy = centre.y;
-      arc.startRad = std::atan2(start.y, start.x);
-      arc.nx = frame.zAxis.x, arc.ny = frame.zAxis.y, arc.nz = frame.zAxis.z;
-      AddCornerArc(st, sheet, arc);
-    }
+    AddCornerArc(st, sheet, CornerArcIn(frame, made, ends[0]));
   }
   BumpCadGpuCache(st);
   if (cap)
@@ -538,10 +602,10 @@ void HandleFilletViewportPick(AppCommandState& st, double wx, double wy, std::ve
     return;
   }
   CornerPick pick = CornerPickOf(hit, -1, wx, wy);
-  if (!CornerEligible({&st.drawing, nullptr}, true, &pick, log))
-    return;
   if (pickRay)
     pick.ray = *pickRay;
+  if (!CornerEligible({&st.drawing, nullptr}, true, &pick, log))
+    return;
 
   if (sess->phase == FP::WaitFirstEntity) {
     sess->firstEntity = hit;
@@ -704,18 +768,21 @@ void StartChamferCommand(AppCommandState& st, std::vector<std::string>& log) {
                ". ESC cancels.");
 }
 
-void HandleChamferViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
+void HandleChamferViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log,
+                               const ray3d::Ray* pickRay) {
   auto* sess = st.sessionAs<stepengine::ChamferSession>();
   if (!sess)
     return;
   using CP = stepengine::ChamferPhase;
   SelectedEntity hit{};
   double d2 = 0.0;
-  if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
+  if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2, pickRay)) {
     log.push_back("CHAMFER — no object at pick.");
     return;
   }
   CornerPick pick = CornerPickOf(hit, -1, wx, wy);
+  if (pickRay)
+    pick.ray = *pickRay;
   if (!CornerEligible({&st.drawing, nullptr}, false, &pick, log))
     return;
 
@@ -724,11 +791,13 @@ void HandleChamferViewportPick(AppCommandState& st, double wx, double wy, std::v
     sess->firstPolySeg = pick.seg;
     sess->firstPickX = wx;
     sess->firstPickY = wy;
+    sess->firstPickRay = pick.ray;
     sess->phase = CP::WaitSecondEntity;
     log.push_back("CHAMFER — select second object:");
     return;
   }
-  const CornerPick first = CornerPickOf(sess->firstEntity, sess->firstPolySeg, sess->firstPickX, sess->firstPickY);
+  CornerPick first = CornerPickOf(sess->firstEntity, sess->firstPolySeg, sess->firstPickX, sess->firstPickY);
+  first.ray = sess->firstPickRay;
   const bool sameObject = first.kind == pick.kind && first.index == pick.index;
   if (!CutCorner(st, nullptr, false, first, pick, log) && sameObject && first.seg == pick.seg)
     return;  // the second pick is still wanted

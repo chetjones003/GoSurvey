@@ -115,6 +115,7 @@ void RegisterPipeSiteCommands(CommandRegistry& reg);
 void RegisterSurfaceCommands(CommandRegistry& reg);
 void RegisterAlignmentCommands(CommandRegistry& reg);
 void RegisterLineLabelCommands(CommandRegistry& reg);
+void RegisterPointCloudViewCommands(CommandRegistry& reg);
 void RegisterUcsViewCommands(CommandRegistry& reg);
 void RegisterGizmoGeoPropCommands(CommandRegistry& reg);
 void RegisterBlocksCommands(CommandRegistry& reg);
@@ -131,6 +132,7 @@ void RegisterAllCommandModules(CommandRegistry& reg) {
   RegisterSurfaceCommands(reg);
   RegisterAlignmentCommands(reg);
   RegisterLineLabelCommands(reg);
+  RegisterPointCloudViewCommands(reg);
   RegisterUcsViewCommands(reg);
   RegisterGizmoGeoPropCommands(reg);
   RegisterBlocksCommands(reg);

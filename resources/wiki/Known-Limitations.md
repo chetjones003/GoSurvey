@@ -94,6 +94,8 @@ presets
 | **DATAEXTRACTION into a drawing table** | Output goes to a `.xlsx` or `.csv` file only |
 | **Linked spreadsheets (`DATALINK`)** | Not available |
 | **Point table layout** | The `NameNEZD` column list has not yet been checked against Civil 3D |
+| **Surfaces across a gap in a scan** | A surface from a point cloud spans gaps and hollow sides with long triangles. Add an outer or a hide boundary. See [[Commands/pointcloudsurface]] |
+| **Fillets on every solid corner** | `FILLET` refuses curved and inside edges, and all three edges of a corner where no face is square to the other two. See [[Commands/fillet]] |
 | **Return shots and ties together with GPS vectors** | A loop or linked traverse with usable GPS vectors is adjusted from its averaged legs; the result names the checks left out. See [[Traverse Editor]] |
 | **Associative dimensions in standard DXF exports** | Other CAD applications see lines plus text. GoSurvey restores editable dimensions from the exported definition data. |
 

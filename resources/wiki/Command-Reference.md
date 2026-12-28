@@ -46,8 +46,8 @@ for a compact list inside the program.
 | `ISOLINES` | — | Curves drawn around a curved solid face: ISOLINES [0-256], or bare to report | [[Commands/isolines]] |
 | `LOFT` | `LFT` | Loft a solid through two or more selected closed polylines or circles, in pick order | [[Commands/loft]] |
 | `MASSPROP` | `MASSPROPERTIES`, `SOLIDMASSPROP`, `MASSP` | Mass properties of every solid: volume, area, centroid, inertia, principal axes | [[Commands/massprop]] |
-| `PIPECATALOG` | `PCAT` | Look up a fitting in the library: PIPECATALOG <part type> <size> [class] | [[Commands/pipecatalog]] |
-| `PIPEFIT` | `PFIT` | Place a catalog fitting on the selected pipe run: PIPEFIT <part type> | [[Commands/pipefit]] |
+| `PIPECATALOG` | `PCAT` | Look up a fitting in the library: PIPECATALOG <part type> <size> [second size] [class] | [[Commands/pipecatalog]] |
+| `PIPEFIT` | `PFIT` | Place a catalog fitting on the selected pipe run: PIPEFIT <part type> [second size] | [[Commands/pipefit]] |
 | `PIPEJOIN` | `PJOIN` | Join two selected pipe runs of the same size and class | [[Commands/pipejoin]] |
 | `PIPEPALETTE` | `PIPEPAL` | Toggle the Pipe Fittings palette | [[Commands/pipepalette]] |
 | `PIPEPROP` | `PPROP` | Change nominal size and pressure class on selected pipe runs: PIPEPROP <size> [class] | [[Commands/pipeprop]] |
@@ -413,6 +413,16 @@ for a compact list inside the program.
 | `PDFSPLIT` | — | Save chosen pages of the open PDF as a new PDF | [[Commands/pdfsplit]] |
 | `PDFVIEW` | `PV` | Open a PDF in the built-in viewer (REQ-387) | [[Commands/pdfview]] |
 | `POINTCLOUDATTACH` | `IMPORTPOINTCLOUD` | Import a point cloud (E57, PTS, PTX, LAS or LAZ) as reference geometry | [[Commands/pointcloudattach]] |
+| `POINTCLOUDCLASS` | `PCCLASS` | Give scan points a class, by rectangle, polygon or box | [[Commands/pointcloudclass]] |
+| `POINTCLOUDCLASSES` | `PCCLASSES` | Show, hide and color scan points by class | [[Commands/pointcloudclasses]] |
+| `POINTCLOUDCLIP` | `PCCLIP` | Show only part of a point cloud: rectangle, polygon or 3D box | [[Commands/pointcloudclip]] |
+| `POINTCLOUDGRID` | `PCGRID` | Make survey points from a scan at the crossings of a grid | [[Commands/pointcloudgrid]] |
+| `POINTCLOUDGROUND` | `PCGROUND` | Find the ground in a scan | [[Commands/pointcloudground]] |
+| `POINTCLOUDPOINT` | `PCPOINT` | Make a survey point at each scan point clicked | [[Commands/pointcloudpoint]] |
+| `POINTCLOUDSTRAY` | `PCSTRAY` | Find stray scan points, mark them as Noise and hide them | [[Commands/pointcloudstray]] |
+| `POINTCLOUDSURFACE` | `PCSURFACE` | Make a surface from a scan and keep the two linked | [[Commands/pointcloudsurface]] |
+| `POINTCLOUDTHIN` | `PCTHIN` | Thin a point cloud to one point in each cube of a size | [[Commands/pointcloudthin]] |
+| `POINTCLOUDUNCLIP` | `PCUNCLIP` | Take off the last clip, or all of them | [[Commands/pointcloudunclip]] |
 
 ### Diagnostics
 
@@ -512,6 +522,16 @@ for a compact list inside the program.
 | `PIPESPLIT` | `PSPLIT` | [[Commands/pipesplit]] |
 | `PIPESYS` | `PIPENET`, `PIPINGSYSTEM` | [[Commands/pipesys]] |
 | `POINTCLOUDATTACH` | `IMPORTPOINTCLOUD` | [[Commands/pointcloudattach]] |
+| `POINTCLOUDCLASS` | `PCCLASS` | [[Commands/pointcloudclass]] |
+| `POINTCLOUDCLASSES` | `PCCLASSES` | [[Commands/pointcloudclasses]] |
+| `POINTCLOUDCLIP` | `PCCLIP` | [[Commands/pointcloudclip]] |
+| `POINTCLOUDGRID` | `PCGRID` | [[Commands/pointcloudgrid]] |
+| `POINTCLOUDGROUND` | `PCGROUND` | [[Commands/pointcloudground]] |
+| `POINTCLOUDPOINT` | `PCPOINT` | [[Commands/pointcloudpoint]] |
+| `POINTCLOUDSTRAY` | `PCSTRAY` | [[Commands/pointcloudstray]] |
+| `POINTCLOUDSURFACE` | `PCSURFACE` | [[Commands/pointcloudsurface]] |
+| `POINTCLOUDTHIN` | `PCTHIN` | [[Commands/pointcloudthin]] |
+| `POINTCLOUDUNCLIP` | `PCUNCLIP` | [[Commands/pointcloudunclip]] |
 | `PROFILEPVI` | — | [[Commands/profilepvi]] |
 | `PROFILEDELPVI` | — | [[Commands/profiledelpvi]] |
 | `PROFILEQUERY` | — | [[Commands/profilequery]] |

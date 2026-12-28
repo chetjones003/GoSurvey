@@ -37,7 +37,7 @@
   /// palette happened to be open is not worth a key in the settings file. Opened automatically by
   /// PIPERUN and by the PIPEPALETTE command; stays open when the run finishes (REQ-350 (a)).
   bool pipeFittingPaletteOpen = false;
-  int pipeFittingPaletteTab = 0;  ///< a `CadPipePaletteCategory`: 0 Fittings, 1 Flanges, 2 Valves, 3 Nozzles, 4 Other
+  int pipeFittingPaletteTab = 0;  ///< a `CadPipePaletteCategory`: 0 Fittings, 1 Flanges, 2 Valves, 3 Nozzles, 4 Olets, 5 Other
   /// The size the palette last filtered on, so it can notice the routed size changing and refresh
   /// without being reopened (REQ-350's live re-filter acceptance condition).
   std::string pipeFittingPaletteShownSize;

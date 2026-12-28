@@ -2,6 +2,7 @@
 #include "LinetypeIo.hpp"
 #include "GsAnnotationJson.hpp"
 #include "GoSurvey/IO/PdfPlacementJson.hpp"
+#include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
 
 #include "CadCommands.hpp"
 #include <GoSurvey/Survey/AlignmentLabelSetPublic.hpp>
@@ -17,6 +18,8 @@
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
 #include "BrepJson.hpp"
+#include "ScanViewJson.hpp"
+#include "SurfaceScanJson.hpp"
 
 #include <algorithm>
 #include <initializer_list>
@@ -870,6 +873,8 @@ json CadBlockDefToJson(const CadBlockDefinition& d) {
       if (!c.compatibilityTag.empty())
         cj["compatibilityTag"] = c.compatibilityTag;
       cj["engagementLength"] = c.engagementLength;
+      if (c.centreToEnd != 0.0)
+        cj["centreToEnd"] = c.centreToEnd;
       if (!c.modes.empty()) {
         json modes = json::array();
         for (const CadBlockConnectionMode& m : c.modes) {
@@ -968,6 +973,7 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
       c.role = ParseCadBlockConnectionRole(cj.value("role", std::string()));
       c.compatibilityTag = cj.value("compatibilityTag", "");
       c.engagementLength = cj.value("engagementLength", 0.0);
+      c.centreToEnd = cj.value("centreToEnd", 0.0);
       if (cj.contains("modes") && cj["modes"].is_array()) {
         for (const auto& mj : cj["modes"]) {
           CadBlockConnectionMode m;

@@ -1,5 +1,6 @@
 // FINDOUTLIERS' Drawing Outliers dock: groups candidates by type and layer, frames them in the drawing,
 // and returns to the previous view (issue #1849).
+#include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
 
 #include <GoSurvey/Qt/EditorToolspace.hpp>

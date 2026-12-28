@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -22,6 +23,7 @@ enum class ReviewIssueKind : std::uint8_t {
   DuplicatePoint = 5,
   UnknownCode = 6,
   AutoMappedCode = 7,
+  FittedArc = 8,  ///< An arc fitted without PC/PT codes, to accept or keep straight (issue #1864).
 };
 
 /// Human-readable category label for UI grouping and command reports.
@@ -53,6 +55,11 @@ struct FieldReviewThresholds {
   double surfaceSpikeGradePct = 100.0;
   /// Minimum ratio of triangle grade to its neighbouring triangles' median grade.
   double surfaceSpikeNeighborRatio = 3.0;
+  /// Automatic arcs (issue #1864): how far a hard-edge shot may be from the circle (default 0.10 ft).
+  double arcTolerance = 0.10;
+  /// Smallest and largest radius drawn as an automatic arc (defaults 2 ft and 5000 ft).
+  double arcMinRadius = 2.0;
+  double arcMaxRadius = 5000.0;
   /// Optional per-code threshold overrides (matched case-insensitively on base code).
   std::vector<FieldReviewCodeOverride> codeOverrides;
 
@@ -60,7 +67,8 @@ struct FieldReviewThresholds {
     return rodHeightJump == o.rodHeightJump && zigZagTurnDeg == o.zigZagTurnDeg &&
            crossingElevDelta == o.crossingElevDelta && duplicateTolerance == o.duplicateTolerance &&
            surfaceSpikeGradePct == o.surfaceSpikeGradePct &&
-           surfaceSpikeNeighborRatio == o.surfaceSpikeNeighborRatio && codeOverrides == o.codeOverrides;
+           surfaceSpikeNeighborRatio == o.surfaceSpikeNeighborRatio && arcTolerance == o.arcTolerance &&
+           arcMinRadius == o.arcMinRadius && arcMaxRadius == o.arcMaxRadius && codeOverrides == o.codeOverrides;
   }
   [[nodiscard]] bool operator!=(const FieldReviewThresholds& o) const { return !(*this == o); }
 };
@@ -84,12 +92,18 @@ struct FieldReviewItem {
   double expectedZ = 0.0;          ///< Reference/interpolated elevation for one-click fixes.
 };
 
+/// The review key of the arc over the shots \p fromPointId..\p toPointId of a string, or of the same shots kept
+/// straight.
+[[nodiscard]] std::string FittedArcItemKey(std::string_view code, std::string_view stringNumber, int fromPointId,
+                                           int toPointId, bool keptStraight);
+
 /// Runs the pure Survey-owned Field Review checks:
 /// - Rod-height busts (elevation jump against neighbours on the same 3D string)
 /// - Zig-zag / out-of-sequence shots along a string
 /// - Crossing breaklines with elevation differences
 /// - Open BEG strings with no matching END or CLO
 /// - Duplicate survey points (same ID or within plan duplicate tolerance)
+/// - Arcs fitted without PC/PT codes, with their largest residual, and those the user keeps straight
 ///
 /// Any item whose \c itemKey is in \p dismissedKeys is omitted (and counted in \p outDismissedCount).
 [[nodiscard]] std::vector<FieldReviewItem> RunSurveyFieldReview(
@@ -144,6 +158,9 @@ enum class ReviewResolutionAction : std::uint8_t {
   DeletePoint = 4,      ///< Delete survey point pointIdA and its linked label.
   AverageAndMerge = 5,  ///< Average N/E/Z of pointIdA and pointIdB into pointIdA, then delete pointIdB.
   ForgetAlias = 6,      ///< Remove a remembered typo alias (newRawCode holds fromCode).
+  AcceptArc = 7,        ///< Keep the fitted arc and stop listing it (itemKey).
+  KeepStraight = 8,     ///< Draw the shots pointIds of string stringKey as straight segments.
+  RestoreArc = 9,       ///< Undo KeepStraight for the same shots.
 };
 
 /// One concrete, ready-to-apply conflict resolution suggestion for a Field Review finding.
@@ -155,11 +172,14 @@ struct FieldReviewResolution {
   int pointIdB = 0;         ///< Secondary point (for SwapPointIds, TrimStringEnd, AverageAndMerge).
   std::string newRawCode;   ///< Target raw code for SetRawCode / TrimStringEnd.
   double newElevation = 0.0;///< Target elevation for SetElevation.
+  std::string stringKey;    ///< String acted on, for KeepStraight / RestoreArc.
+  std::string itemKey;      ///< Review item to dismiss, for AcceptArc.
+  std::vector<int> pointIds;  ///< Shots of the arc in string order, for KeepStraight / RestoreArc.
   bool recommended = false; ///< True for the #1 best automated resolution.
 };
 
 /// Computes ranked, actionable conflict-resolution suggestions for a non-code Field Review item
-/// (ZigZag, RodHeightBust, CrossingBreaklines, OpenBegin, DuplicatePoint, SurfaceSpike).
+/// (ZigZag, RodHeightBust, CrossingBreaklines, OpenBegin, DuplicatePoint, SurfaceSpike, FittedArc).
 [[nodiscard]] std::vector<FieldReviewResolution> SuggestFieldReviewResolutions(
     const FieldReviewItem& item, const std::vector<SurveyPoint>& points, const FieldCodeLibrary& library,
     const FieldToFinishResult& built, const std::map<int, std::string>* pointCodeOverrides = nullptr);

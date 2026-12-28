@@ -136,6 +136,7 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
         int setupNumber = 0;
         std::string atName;
         std::string toName;
+        std::string backName;
         TraverseSideShot shot;
     };
     std::vector<PendingSideShot> pendingSides;
@@ -494,6 +495,7 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
                         ps.setupNumber = setupNumber;
                         ps.atName = op;
                         ps.toName = fp;
+                        if (haveCurrentBackPoint) ps.backName = currentBackPoint;
                         ps.shot.description = fp;
                         ps.shot.code = noteCode;
                         ps.shot.isZenithAngle = haveZe || !haveVa;
@@ -580,6 +582,7 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
         const std::string disp = (count == 0) ? ps.toName : (ps.toName + "." + std::to_string(count));
         ++count;
         ps.shot.atStationId = GetId(ps.atName);
+        if (!ps.backName.empty()) ps.shot.backsightStationId = GetId(ps.backName);
         ps.shot.stationId = nextId++;
         idToName.emplace_back(ps.shot.stationId, ps.toName);
         ps.shot.description = disp;

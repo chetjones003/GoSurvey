@@ -7,6 +7,8 @@
 #include <GoSurvey/IO/ModelImport.hpp>
 #include "DwgMeshConvert.hpp"
 #include "DwgIo.hpp"
+#include "pointcloud/CadPointCloudTargets.hpp"
+#include "pointcloud/CadPointCloudView.hpp"
 #include <GoSurvey/UI/FileDialogs.hpp>
 #include <algorithm>
 #include <array>
@@ -39,54 +41,31 @@
 #include <utility>
 #include <vector>
 
-/// the LOD renderer pages real detail from the `.gscloud` cache directly. Keeping this bounded is
-/// what keeps the *entity itself* (and every undo snapshot sharing its pointer) cheap regardless of
-/// source scan size.
-constexpr std::int64_t kPointCloudPreviewCap = 2'000'000;
+namespace pointcloudcmd {
 
-/// Reads a spatially-representative subset of `cache`'s points, at most `previewCap` of them, by
-/// taking every `stride`-th point from EVERY leaf (stride chosen so the total lands near the cap)
-/// — sampling per leaf rather than only the first N leaves is what keeps the preview covering the
-/// whole cloud instead of just whatever octree region happened to be visited first.
-///
-/// This is a full read-back of the cache (every leaf, even though only a fraction of each is
-/// kept) — a real pass with a real cost, so `leavesReadOut`/`totalLeavesOut` (both optional) exist
-/// to report it: earlier this phase had NO progress signal at all, which read as "stuck at 100%"
-/// while the worker was genuinely still working (TASK-270 log).
-void BuildPreviewFromCache(const pointcloudcache::OpenCache& cache, std::int64_t previewCap,
-                           std::vector<double>& outXyz, std::vector<float>& outColors,
-                           std::vector<float>& outIntensity,
-                           std::atomic<std::int64_t>* leavesReadOut = nullptr,
-                           std::atomic<std::int64_t>* totalLeavesOut = nullptr) {
-  const std::int64_t stride =
-      std::max<std::int64_t>(1, cache.totalPointCount / std::max<std::int64_t>(1, previewCap));
+void ReadSample(const pointcloudcache::OpenCache& cache, std::int64_t previewCap, pointcloud::PointSet* out,
+                std::atomic<std::int64_t>* leavesReadOut, std::atomic<std::int64_t>* totalLeavesOut,
+                const std::atomic<bool>* cancel) {
+  const std::int64_t every = cache.totalPointCount / std::max<std::int64_t>(1, previewCap);
   if (totalLeavesOut) {
     std::int64_t leafCount = 0;
     for (const auto& n : cache.octree.nodes)
       if (n.isLeaf()) ++leafCount;
     totalLeavesOut->store(leafCount, std::memory_order_relaxed);
   }
+  pointcloud::PointSet leaf;
   for (int i = 0; i < static_cast<int>(cache.octree.nodes.size()); ++i) {
     if (!cache.octree.nodes[static_cast<size_t>(i)].isLeaf()) continue;
-    std::vector<double> leafXyz;
-    std::vector<float> leafColors, leafIntensity;
-    if (pointcloudcache::ReadLeafPoints(cache, i, leafXyz, leafColors, leafIntensity)) {
-      const std::int64_t n = static_cast<std::int64_t>(leafXyz.size() / 3);
-      for (std::int64_t p = 0; p < n; p += stride) {
-        outXyz.push_back(leafXyz[static_cast<size_t>(p) * 3 + 0]);
-        outXyz.push_back(leafXyz[static_cast<size_t>(p) * 3 + 1]);
-        outXyz.push_back(leafXyz[static_cast<size_t>(p) * 3 + 2]);
-        if (cache.hasColor) {
-          outColors.push_back(leafColors[static_cast<size_t>(p) * 3 + 0]);
-          outColors.push_back(leafColors[static_cast<size_t>(p) * 3 + 1]);
-          outColors.push_back(leafColors[static_cast<size_t>(p) * 3 + 2]);
-        }
-        if (cache.hasIntensity) outIntensity.push_back(leafIntensity[static_cast<size_t>(p)]);
-      }
-    }
+    if (cancel && cancel->load(std::memory_order_acquire)) return;
+    if (pointcloudcache::ReadLeaf(cache, i, &leaf))
+      for (std::size_t p = 0; p < leaf.count(); ++p)
+        if (pointcloud::InSample(leaf.xyz[p * 3], leaf.xyz[p * 3 + 1], leaf.xyz[p * 3 + 2], every))
+          out->append(leaf, p);
     if (leavesReadOut) leavesReadOut->fetch_add(1, std::memory_order_relaxed);
   }
 }
+
+}  // namespace pointcloudcmd
 
 /// The background half of `StartPointCloudImportAsync` (REQ-172 / ADR-060, D-2026-09-17-d — E57
 /// delivered first). Touches ONLY `*job`'s own fields plus the read-only source/cache paths —
@@ -95,25 +74,27 @@ void BuildPreviewFromCache(const pointcloudcache::OpenCache& cache, std::int64_t
 void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job) {
   std::string errorMessage;
   bool built = true;
-  if (pointcloudcache::MatchesSource(job->cachePath, job->sourcePath)) {
-    built = true;  // reuse (ADR-060 (b)) — nothing to build
-  } else {
+  using SourceFormat = AppCommandState::PointCloudImportAsync::SourceFormat;
+  bool reuse = pointcloudcache::MatchesSource(job->cachePath, job->sourcePath);
+  if (reuse && (job->format == SourceFormat::Las || job->format == SourceFormat::Laz))
+    reuse = pointcloudcache::Open(job->cachePath).cache.hasClasses;  // built before caches kept classes
+  if (!reuse) {
+    job->cacheRebuilt = true;
     std::vector<std::string> buildLog;  // human-readable lines; not surfaced yet (numeric progress
                                         // is what the UI polls) but kept for a future log dump.
-    using Format = AppCommandState::PointCloudImportAsync::SourceFormat;
-    if (job->format == Format::Pts) {
+    if (job->format == SourceFormat::Pts) {
       built = pointcloudcache_io::BuildFromPts(job->sourcePath, job->cachePath, buildLog,
                                             &errorMessage, &job->pointsStreamed,
                                             &job->pointsFinalized, &job->cancelRequested);
-    } else if (job->format == Format::Ptx) {
+    } else if (job->format == SourceFormat::Ptx) {
       built = pointcloudcache_io::BuildFromPtx(job->sourcePath, job->cachePath, buildLog,
                                             &errorMessage, &job->pointsStreamed,
                                             &job->pointsFinalized, &job->cancelRequested);
-    } else if (job->format == Format::Las) {
+    } else if (job->format == SourceFormat::Las) {
       built = pointcloudcache_io::BuildFromLas(job->sourcePath, job->cachePath, buildLog,
                                             &errorMessage, &job->pointsStreamed,
                                             &job->pointsFinalized, &job->cancelRequested);
-    } else if (job->format == Format::Laz) {
+    } else if (job->format == SourceFormat::Laz) {
       built = pointcloudcache_io::BuildFromLaz(job->sourcePath, job->cachePath, buildLog,
                                             &errorMessage, &job->pointsStreamed,
                                             &job->pointsFinalized, &job->cancelRequested);
@@ -140,9 +121,10 @@ void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job) {
 
   job->octree = opened.cache.octree;
   job->totalPointCount = opened.cache.totalPointCount;
-  BuildPreviewFromCache(opened.cache, kPointCloudPreviewCap, job->previewXyz, job->previewColors,
-                        job->previewIntensity, &job->previewLeavesRead, &job->previewTotalLeaves);
-  job->ok = !job->previewXyz.empty();
+  job->scanVersion = pointcloudcache::ScanVersion(opened.cache);
+  pointcloudcmd::ReadSample(opened.cache, pointcloudcmd::kPreviewCap, &job->preview, &job->previewLeavesRead,
+                            &job->previewTotalLeaves);
+  job->ok = !job->preview.xyz.empty();
   if (!job->ok) job->errorMessage = "internal error: preview sample came back empty";
   job->done.store(true, std::memory_order_release);
 }
@@ -167,11 +149,34 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
   cloud->cloudCachePath = job.cachePath;
   cloud->octree = std::move(job.octree);
   cloud->totalPointCount = job.totalPointCount;
-  cloud->pointsXyz = std::move(job.previewXyz);
-  cloud->colorsRgb = std::move(job.previewColors);
-  cloud->intensity = std::move(job.previewIntensity);
+  cloud->scanVersion = job.scanVersion;
+  cloud->pointsXyz = std::move(job.preview.xyz);
+  cloud->colorsRgb = std::move(job.preview.colorsRgb);
+  cloud->intensity = std::move(job.preview.intensity);
+  cloud->classes = job.preview.classes;
+  cloud->sourceClasses = std::move(job.preview.classes);
+  cloud->prioritySample = true;
 
   PushUndoSnapshot(st, "Import point cloud");
+  if (job.cacheRebuilt)
+    st.pointCloudOpenCaches.clear();
+  for (std::size_t i = 0; i < st.drawing.cadPointClouds.size(); ++i) {
+    auto& other = st.drawing.cadPointClouds[i];
+    if (!other || other->cloudCachePath != job.cachePath)
+      continue;
+    // Another attachment of the same scan. What it kept of a cache that has been replaced no longer fits, so it has to be
+    // read again even on a locked layer; one that only lacks the classes read since is left as it is there.
+    const bool lacksClasses =
+        !cloud->sourceClasses.empty() && other->sourceClasses.empty() && other->hiddenPreview.classes.empty();
+    if (!job.cacheRebuilt && (!lacksClasses || pointcloudcmd::LockedLayerOf(st, i)))
+      continue;
+    auto stale = std::make_shared<CadPointCloud>(*other);
+    stale->sampleStale = true;
+    stale->totalPointCount = cloud->totalPointCount;
+    stale->scanVersion = cloud->scanVersion;
+    other = std::move(stale);
+  }
+
   st.drawing.cadPointClouds.push_back(cloud);
   st.drawing.cadPointCloudAttrs.push_back(MakeNewEntityAttrs(st));
   BumpCadGpuCache(st);
@@ -264,82 +269,38 @@ std::set<int> ResolvePointCloudsForExport(const AppCommandState& st) {
   return resolved;
 }
 
-/// Shared by \ref ExportPointCloudsToFile: resolves the
-/// selected `CadPointCloud`(s) from `st.selection`, or every cloud in the drawing when none is
-/// selected (REQ-172 acceptance text: "Export writes the selected cloud(s) (or all, when none
-/// selected — stated in the command)"), and reads back every point each resolved cloud actually
-/// has — the full `.gscloud` out-of-core cache when one exists (every leaf, not the bounded
-/// preview sample), else the cloud's own in-memory preview — merged into one flat point set.
-///
-/// Decided once across every resolved cloud (same "decide once, default-fill the rest" tolerance
-/// `BuildFromE57`/`StreamPtsFile`/`StreamPtxFile`/`StreamLasFile`/`StreamLazFile` already use for
-/// a mixed-schema source) — a channel is carried in the merged output if ANY resolved cloud has
-/// it; a cloud lacking that channel gets zero-filled.
-void CollectSelectedPointCloudsForExport(AppCommandState& st, std::set<int>& resolved,
-                                         std::vector<double>& xyz, std::vector<float>& colors,
-                                         std::vector<float>& intensity,
-                                         std::int64_t& totalCount) {
-  resolved = ResolvePointCloudsForExport(st);
-
-  bool anyColor = false, anyIntensity = false;
+/// Every point of the clouds in \p resolved, merged into one set: each cloud's whole `.gscloud` cache as its view shows
+/// it, or its in-memory preview when it has none. A channel any cloud has is carried, zero-filled for the others.
+static pointcloud::PointSet CollectPointCloudsForExport(const AppCommandState& st, const std::set<int>& resolved) {
+  pointcloud::PointSet all;
   for (int idx : resolved) {
-    const auto& cloud = st.drawing.cadPointClouds[static_cast<size_t>(idx)];
-    if (cloud->hasOutOfCoreCache()) {
-      const pointcloudcache::OpenResult opened = pointcloudcache::Open(cloud->cloudCachePath);
+    const CadPointCloud& cloud = *st.drawing.cadPointClouds[static_cast<size_t>(idx)];
+    pointcloud::PointSet own;
+    if (cloud.hasOutOfCoreCache()) {
+      const pointcloudcache::OpenResult opened = pointcloudcache::Open(cloud.cloudCachePath, cloud.view);
       if (opened.ok) {
-        anyColor = anyColor || opened.cache.hasColor;
-        anyIntensity = anyIntensity || opened.cache.hasIntensity;
-        continue;
+        pointcloudcmd::ReadSample(opened.cache, opened.cache.totalPointCount, &own);  // a cap of everything: every point
+        cloud.placement.mapToDrawing(own.xyz);  // where the cloud is placed (issue #1700)
       }
     }
-    anyColor = anyColor || cloud->hasColor();
-    anyIntensity = anyIntensity || cloud->hasIntensity();
-  }
+    if (own.xyz.empty())
+      own = {cloud.pointsXyz, cloud.colorsRgb, cloud.intensity, cloud.classes};
 
-  totalCount = 0;
-  for (int idx : resolved) {
-    const auto& cloud = st.drawing.cadPointClouds[static_cast<size_t>(idx)];
-    std::vector<double> cloudXyz;
-    std::vector<float> cloudColors, cloudIntensity;
-    bool cloudHasColor = false, cloudHasIntensity = false;
-    if (cloud->hasOutOfCoreCache()) {
-      const pointcloudcache::OpenResult opened = pointcloudcache::Open(cloud->cloudCachePath);
-      if (opened.ok) {
-        // previewCap == totalPointCount makes BuildPreviewFromCache's stride compute to 1 — a
-        // full read of every leaf, reused rather than writing a second "read everything" loop.
-        BuildPreviewFromCache(opened.cache, std::max<std::int64_t>(1, opened.cache.totalPointCount),
-                              cloudXyz, cloudColors, cloudIntensity);
-        cloud->placement.mapToDrawing(cloudXyz);  // where the cloud is placed (issue #1700)
-        cloudHasColor = opened.cache.hasColor;
-        cloudHasIntensity = opened.cache.hasIntensity;
-      }
-    }
-    if (cloudXyz.empty()) {  // no cache (small cloud) or the cache failed to open: fall back
-      cloudXyz = cloud->pointsXyz;
-      cloudColors = cloud->colorsRgb;
-      cloudIntensity = cloud->intensity;
-      cloudHasColor = cloud->hasColor();
-      cloudHasIntensity = cloud->hasIntensity();
-    }
-
-    const std::int64_t n = static_cast<std::int64_t>(cloudXyz.size() / 3);
-    xyz.insert(xyz.end(), cloudXyz.begin(), cloudXyz.end());
-    if (anyColor) {
-      if (cloudHasColor && cloudColors.size() == static_cast<size_t>(n) * 3)
-        colors.insert(colors.end(), cloudColors.begin(), cloudColors.end());
-      else
-        colors.insert(colors.end(), static_cast<size_t>(n) * 3, 0.0f);
-    }
-    if (anyIntensity) {
-      if (cloudHasIntensity && cloudIntensity.size() == static_cast<size_t>(n))
-        intensity.insert(intensity.end(), cloudIntensity.begin(), cloudIntensity.end());
-      else
-        intensity.insert(intensity.end(), static_cast<size_t>(n), 0.0f);
-    }
-    totalCount += n;
+    const std::size_t before = all.count(), after = before + own.count();
+    const auto merge = [&](auto& to, const auto& from, std::size_t perPoint) {
+      if (to.empty() && from.empty())
+        return;
+      to.resize(before * perPoint);
+      to.insert(to.end(), from.begin(), from.end());
+      to.resize(after * perPoint);
+    };
+    merge(all.colorsRgb, own.colorsRgb, 3);
+    merge(all.intensity, own.intensity, 1);
+    merge(all.classes, own.classes, 1);
+    all.xyz.insert(all.xyz.end(), own.xyz.begin(), own.xyz.end());
   }
+  return all;
 }
-
 
 const char* PointCloudExportCommandName(PointCloudExportFormat format) {
   switch (format) {
@@ -363,7 +324,7 @@ PointCloudExportPlan PlanPointCloudExport(const AppCommandState& st, PointCloudE
       plan.fromSelection = true;
   for (int idx : resolved) {
     const auto& cloud = st.drawing.cadPointClouds[static_cast<size_t>(idx)];
-    plan.pointCount += cloud->totalPointCount > 0 ? cloud->totalPointCount : cloud->pointCount();
+    plan.pointCount += PointCloudShownCount(*cloud);
   }
   const char* ext = format == PointCloudExportFormat::Pts ? ".pts"
                   : format == PointCloudExportFormat::Ptx ? ".ptx"
@@ -378,7 +339,7 @@ PointCloudExportPlan PlanPointCloudExport(const AppCommandState& st, PointCloudE
 
 /// REQ-172 export (PTS issue #825 increment 1, PTX 2, LAS 3, LAZ 4) — the one writer behind
 /// `EXPORTPTS` / `EXPORTPTX` / `EXPORTLAS` / `EXPORTLAZ` and the Qt export dialog, which differ
-/// only in how \p pathUtf8 is chosen. See \ref CollectSelectedPointCloudsForExport for cloud
+/// only in how \p pathUtf8 is chosen. See \ref ResolvePointCloudsForExport for cloud
 /// resolution; the merged points are written to ONE file.
 ///
 /// **Documented choice, not a spec requirement either way**: multiple resolved clouds are
@@ -412,10 +373,10 @@ void StartExtractCenterlineCommand(AppCommandState& st, std::vector<std::string>
 const pointcloudcache::OpenCache* GetOrOpenPointCloudCache(AppCommandState& st, int cloudIdx) {
   const CadPointCloud& pc = *st.drawing.cadPointClouds[static_cast<size_t>(cloudIdx)];
   for (const auto& entry : st.pointCloudOpenCaches)
-    if (entry.cloudIndex == cloudIdx && entry.cachePath == pc.cloudCachePath)
+    if (entry.cloudIndex == cloudIdx && entry.cachePath == pc.cloudCachePath && entry.view == pc.view)
       return entry.ok ? &entry.cache : nullptr;
   // No entry, or the cloud at this index was re-imported/replaced since the last open (a
-  // different `cloudCachePath`) — drop any stale entry for this index and open fresh.
+  // different `cloudCachePath`), or shows other points (`view`) — drop any stale entry for this index and open fresh.
   st.pointCloudOpenCaches.erase(
       std::remove_if(st.pointCloudOpenCaches.begin(), st.pointCloudOpenCaches.end(),
                      [&](const auto& e) { return e.cloudIndex == cloudIdx; }),
@@ -423,7 +384,8 @@ const pointcloudcache::OpenCache* GetOrOpenPointCloudCache(AppCommandState& st, 
   AppCommandState::PointCloudOpenCacheEntry entry;
   entry.cloudIndex = cloudIdx;
   entry.cachePath = pc.cloudCachePath;
-  const pointcloudcache::OpenResult opened = pointcloudcache::Open(pc.cloudCachePath);
+  entry.view = pc.view;
+  const pointcloudcache::OpenResult opened = pointcloudcache::Open(pc.cloudCachePath, pc.view);
   entry.ok = opened.ok;
   if (opened.ok)
     entry.cache = opened.cache;
@@ -469,6 +431,68 @@ static void ReadExtractCenterlineNeighborhood(const pointcloudcache::OpenCache& 
   }
 }
 
+/// Gives \p use every visible scan point in the leaves nearest \p ray 's line, those within \p radius of it among
+/// them, at the scan's full density; a cloud without a cache gives its preview. False when a cache failed to open.
+static bool ForEachScanPointNear(AppCommandState& st, const ray3d::Ray& ray, double radius,
+                                 const std::function<void(int cloud, const ray3d::Vec3&)>& use) {
+  constexpr int kMaxLeaves = 24;
+  bool allOpened = true;
+  for (size_t pci = 0; pci < st.drawing.cadPointClouds.size(); ++pci) {
+    const std::shared_ptr<const CadPointCloud> pc = st.drawing.cadPointClouds[pci];
+    if (!pc || !PointCloudVisible(st, pci))
+      continue;
+    const int cloud = static_cast<int>(pci);
+    const auto useAll = [&](const std::vector<double>& xyz) {
+      for (size_t i = 0; i + 2 < xyz.size(); i += 3)
+        use(cloud, {xyz[i], xyz[i + 1], xyz[i + 2]});
+    };
+    const pointcloudcache::OpenCache* cache = pc->hasOutOfCoreCache() ? GetOrOpenPointCloudCache(st, cloud) : nullptr;
+    if (!cache) {
+      allOpened = allOpened && !pc->hasOutOfCoreCache();
+      useAll(pc->pointsXyz);
+      continue;
+    }
+    // Asked in cache coordinates, through the cloud's placement (issue #1700).
+    double o[3] = {ray.origin.x, ray.origin.y, ray.origin.z};
+    double d[3] = {ray.dir.x, ray.dir.y, ray.dir.z};
+    double cacheRadius = radius, co[3], cd[3];
+    if (!pc->placement.isIdentity() && pc->placement.scale() > 0.0 &&
+        pc->placement.toCache(o[0], o[1], o[2], co) && pc->placement.directionToCache(d[0], d[1], d[2], cd)) {
+      const double length = std::sqrt(cd[0] * cd[0] + cd[1] * cd[1] + cd[2] * cd[2]);
+      for (int k = 0; k < 3; ++k) {
+        o[k] = co[k];
+        d[k] = length > 0.0 ? cd[k] / length : cd[k];
+      }
+      cacheRadius = radius / pc->placement.scale();
+    }
+    std::vector<double> xyz;
+    std::vector<float> colors, intensity;
+    for (const pointcloud::CylinderLodLeaf& leaf : pointcloud::SelectLodLeavesInCylinder(
+             cache->octree, o[0], o[1], o[2], d[0], d[1], d[2], cacheRadius, kMaxLeaves)) {
+      if (!pointcloudcache::ReadLeafPoints(*cache, leaf.leafNodeIndex, xyz, colors, intensity))
+        continue;
+      pc->placement.mapToDrawing(xyz);
+      useAll(xyz);
+    }
+  }
+  return allOpened;
+}
+
+bool pointcloudcmd::ScanPointUnder(AppCommandState& st, const ray3d::Ray& ray, ray3d::Vec3* at) {
+  if (!ray.valid())
+    return false;
+  const double within = CadHoverEntityPickTolWorld(st);
+  double nearest = std::numeric_limits<double>::infinity();
+  (void)ForEachScanPointNear(st, ray, within, [&](int, const ray3d::Vec3& p) {
+    const double along = ray3d::Dot(ray3d::Sub(p, ray.origin), ray.dir);
+    if (along < nearest && ray3d::RayPointDistance(ray, p) <= within) {
+      nearest = along;
+      *at = p;
+    }
+  });
+  return std::isfinite(nearest);
+}
+
 void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
   auto* sess = st.sessionAs<stepengine::ExtractCenterlineSession>();
   if (!sess)
@@ -502,80 +526,16 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
   int bestCloud = -1;
   double bestD2 = 1e300;
   double bestX = 0, bestY = 0, bestZ = 0;
-  bool anyCacheOpenFailed = false;
-  constexpr int kMaxProbeLeaves = 24;
-  for (size_t pci = 0; pci < st.drawing.cadPointClouds.size(); ++pci) {
-    if (!PointCloudVisible(st, pci))
-      continue;
-    const std::shared_ptr<const CadPointCloud>& pc = st.drawing.cadPointClouds[pci];
-    if (!pc)
-      continue;
-    const int cloudIdx = static_cast<int>(pci);
-    bool searchedRealDensity = false;
-    if (pc->hasOutOfCoreCache()) {
-      const pointcloudcache::OpenCache* cache = GetOrOpenPointCloudCache(st, cloudIdx);
-      if (!cache)
-        anyCacheOpenFailed = true;
-      if (cache) {
-        searchedRealDensity = true;
-        // Asked in cache coordinates, through the cloud's placement (issue #1700).
-        double o[3] = {ray.origin.x, ray.origin.y, ray.origin.z};
-        double d[3] = {ray.dir.x, ray.dir.y, ray.dir.z};
-        double probeRadius = radius;
-        if (!pc->placement.isIdentity()) {
-          double co[3], cd[3];
-          if (pc->placement.toCache(o[0], o[1], o[2], co) && pc->placement.directionToCache(d[0], d[1], d[2], cd) &&
-              pc->placement.scale() > 0.0) {
-            const double dl = std::sqrt(cd[0] * cd[0] + cd[1] * cd[1] + cd[2] * cd[2]);
-            for (int k = 0; k < 3; ++k) {
-              o[k] = co[k];
-              d[k] = dl > 0.0 ? cd[k] / dl : cd[k];
-            }
-            probeRadius = radius / pc->placement.scale();
-          }
-        }
-        const std::vector<pointcloud::CylinderLodLeaf> leaves = pointcloud::SelectLodLeavesInCylinder(
-            cache->octree, o[0], o[1], o[2], d[0], d[1], d[2], probeRadius, kMaxProbeLeaves);
-        std::vector<double> leafXyz;
-        std::vector<float> leafColors, leafIntensity;
-        for (const pointcloud::CylinderLodLeaf& leaf : leaves) {
-          leafXyz.clear();
-          leafColors.clear();
-          leafIntensity.clear();
-          if (!pointcloudcache::ReadLeafPoints(*cache, leaf.leafNodeIndex, leafXyz, leafColors,
-                                               leafIntensity))
-            continue;
-          pc->placement.mapToDrawing(leafXyz);
-          for (size_t i = 0; i + 2 < leafXyz.size(); i += 3) {
-            const double d = ray3d::RayPointDistance(
-                ray, ray3d::Vec3{leafXyz[i], leafXyz[i + 1], leafXyz[i + 2]});
-            const double d2 = d * d;
-            if (d2 < bestD2) {
-              bestD2 = d2;
-              bestCloud = cloudIdx;
-              bestX = leafXyz[i];
-              bestY = leafXyz[i + 1];
-              bestZ = leafXyz[i + 2];
-            }
-          }
-        }
-      }
+  const bool anyCacheOpenFailed = !ForEachScanPointNear(st, ray, radius, [&](int cloud, const ray3d::Vec3& p) {
+    const double d = ray3d::RayPointDistance(ray, p);
+    if (d * d < bestD2) {
+      bestD2 = d * d;
+      bestCloud = cloud;
+      bestX = p.x;
+      bestY = p.y;
+      bestZ = p.z;
     }
-    if (!searchedRealDensity) {
-      const std::vector<double>& P = pc->pointsXyz;
-      for (size_t i = 0; i + 2 < P.size(); i += 3) {
-        const double d = ray3d::RayPointDistance(ray, ray3d::Vec3{P[i], P[i + 1], P[i + 2]});
-        const double d2 = d * d;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          bestCloud = cloudIdx;
-          bestX = P[i];
-          bestY = P[i + 1];
-          bestZ = P[i + 2];
-        }
-      }
-    }
-  }
+  });
   if (bestCloud < 0) {
     sess->hoverDiag =
         anyCacheOpenFailed ? "no visible point cloud (its out-of-core cache failed to open)"
@@ -792,11 +752,9 @@ bool ExportPointCloudsToFile(AppCommandState& st, PointCloudExportFormat format,
     return false;
   }
 
-  std::set<int> resolved;
-  std::vector<double> xyz;
-  std::vector<float> colors, intensity;
-  std::int64_t totalCount = 0;
-  CollectSelectedPointCloudsForExport(st, resolved, xyz, colors, intensity, totalCount);
+  const std::set<int> resolved = ResolvePointCloudsForExport(st);
+  const pointcloud::PointSet points = CollectPointCloudsForExport(st, resolved);
+  const auto& [xyz, colors, intensity, classes] = points;
 
   if (xyz.empty()) {
     log.push_back(name + " — the selected point cloud(s) have no points to export.");
@@ -815,11 +773,11 @@ bool ExportPointCloudsToFile(AppCommandState& st, PointCloudExportFormat format,
       ok = wr.ok; error = wr.errorMessage; break;
     }
     case PointCloudExportFormat::Las: {
-      const auto wr = pointcloud_las::WriteLasFile(pathUtf8, xyz, colors, intensity);
+      const auto wr = pointcloud_las::WriteLasFile(pathUtf8, xyz, colors, intensity, classes);
       ok = wr.ok; error = wr.errorMessage; break;
     }
     case PointCloudExportFormat::Laz: {
-      const auto wr = pointcloud_laz::WriteLazFile(pathUtf8, xyz, colors, intensity);
+      const auto wr = pointcloud_laz::WriteLazFile(pathUtf8, xyz, colors, intensity, classes);
       ok = wr.ok; error = wr.errorMessage; break;
     }
   }
@@ -829,9 +787,15 @@ bool ExportPointCloudsToFile(AppCommandState& st, PointCloudExportFormat format,
   }
   char msg[384];
   std::snprintf(msg, sizeof(msg), " — wrote %lld point(s) from %zu cloud(s) to %s.",
-                static_cast<long long>(totalCount), resolved.size(),
+                static_cast<long long>(points.count()), resolved.size(),
                 std::filesystem::u8path(pathUtf8).filename().u8string().c_str());
   log.push_back(name + msg);
+  const bool isLas = format == PointCloudExportFormat::Las || format == PointCloudExportFormat::Laz;
+  if (const auto lost = std::count_if(classes.begin(), classes.end(), [](std::uint8_t c) { return c > pointcloud::kMaxLasClass; });
+      isLas && lost > 0)
+    log.push_back(name + " - " + std::to_string(lost) +
+                  " point(s) have a class above 31, which this kind of file cannot hold; they were written as 1, "
+                  "Unclassified.");
   return true;
 }
 

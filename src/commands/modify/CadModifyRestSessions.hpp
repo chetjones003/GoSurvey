@@ -213,6 +213,7 @@ class ChamferSession final : public CommandSession {
   int firstPolySeg = -1;
   double firstPickX = 0.0;
   double firstPickY = 0.0;
+  ray3d::Ray firstPickRay{};
   bool textAwaitingFirstValue = false;
   bool textAwaitingSecondDist = false;
   bool textAwaitingAngle = false;
