@@ -1010,6 +1010,7 @@ struct InsertConnectorSnap {
   CadBlockXform xf;   ///< at the block's drawn size, unit scale included
   int pipeRun = -1;   ///< the run whose end it joins, or -1
   std::string message;
+  bool wrongSize = false;  ///< nothing joined because the ends in reach are another size
 };
 
 /// Shared by the click and the ghost, so the preview is the placement. False, with the reason in \p why
@@ -1063,6 +1064,7 @@ bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, dou
   bool usePipeEnd = false;
   int bestRank = -1;
   double bestD2 = 0.0;
+  std::string otherSizes;  // a part's end and the end it was tried on, when they differ
   const std::string pipeSize =
       pipeRun >= 0 ? st.drawing.cadPipeRuns[static_cast<size_t>(pipeRun)].nominalSize : std::string();
   // Two passes, EXACT matches before default-fallback ones: a port whose mode is tagged for the
@@ -1086,11 +1088,14 @@ bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, dou
       // A reducer has a port for each size: the one that fits what is under the cursor joins it. A flange has
       // an end to weld and a face to bolt: the end joins a fitting, which has no face to bolt to.
       const std::string& targetSize = tryPipe ? pipeSize : tgt.nominalSize;
-      const bool sizeSuits = targetSize.empty() || CadPipeSizeSuits(c->nominalSize, targetSize);
+      if (!targetSize.empty() && c->nominalSize != targetSize && !CadPipeSizeSuits(c->nominalSize, targetSize)) {
+        otherSizes = c->nominalSize + " does not join " + targetSize;
+        continue;
+      }
       const bool welds = !tryPipe && portTarget == CadConnectionModeTarget::GenericPort &&
                          tgt.ownerPartType != CadPipePartType::None &&
                          CadBlockConnectionHasExactMode(*c, CadConnectionModeTarget::PipeEnd);
-      const int rank = (sizeSuits ? 2 : 0) + (welds ? 1 : 0);
+      const int rank = welds ? 1 : 0;
       if (rank > bestRank || (rank == bestRank && d2 < bestD2)) {
         src = c;
         bestRank = rank;
@@ -1098,6 +1103,11 @@ bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, dou
         bestD2 = d2;
       }
     }
+  }
+  if (!src && !otherSizes.empty()) {
+    out->wrongSize = true;
+    *why = "INSERT — not joined: " + otherSizes + ".";
+    return false;
   }
   if (!src) {
     *why = insertedDef.connections.size() > 1
@@ -1170,8 +1180,8 @@ bool SubmitInsertBlockConnectorPick(AppCommandState& st, double wx, double wy, d
     // `optional` is the Pipe Fittings palette asking "snap if there is anything to snap to"
     // (REQ-350 (f)): a part staged beside the line is a placement, not a failure, so the
     // caller places it plainly and says so. Every other caller asked for a snap and gets the
-    // refusal by name (REQ-201).
-    if (!optional)
+    // refusal by name (REQ-201). An end of another size is told in both cases.
+    if (!optional || snap.wrongSize)
       log.push_back(why.empty() ? "INSERT — no connection port near that point (within 2 ft)." : why);
     return false;
   }

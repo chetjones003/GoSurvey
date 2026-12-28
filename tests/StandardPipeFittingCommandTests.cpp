@@ -326,6 +326,12 @@ TEST_CASE("Standard parts placed by hand go into the run, onto its side or onto 
     CHECK(ports[0].x == Approx(20.0));
     CHECK(ports[0].nx == Approx(-1.0));
   }
+  SECTION("a reducer with no end of the pipe's size is set down there, not joined") {
+    PlaceFromPalette(st, "8in_x_6in_REDUCER_CONC", 20.0, 0.0, 0.0, log);
+    CHECK(Said(log, "does not join 4in"));
+    CHECK_FALSE(Said(log, "snapped to pipe end"));
+    CHECK(st.drawing.cadPipeRuns.size() == 1);
+  }
 }
 
 TEST_CASE("A part that cannot go into the run leaves the run alone and says why", "[fittings]") {
@@ -391,6 +397,10 @@ TEST_CASE("The catalogue offers a standard part only when the user has none that
   CHECK(tee("3in") == "SHOP TEE");
   CHECK(tee("4in") == "6in_x_4in_TEE");
   CHECK(tee("6in") == "6in_TEE");
+  own.name = "SHOP EQUAL TEE";
+  own.connections.back().nominalSize = "6in";
+  st.drawing.blockDefs.push_back(own);
+  CHECK(tee("6in") == "SHOP EQUAL TEE");
 }
 
 TEST_CASE("The Pipe Fittings window lists reducers by either end and olets on their own tab", "[fittings]") {
