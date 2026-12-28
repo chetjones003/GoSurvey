@@ -77,7 +77,7 @@ int CreateVolumeFromParents(AppCommandState& cmd, const std::string& name, const
 
 // --- Definition (Surfaces ▸ tree, Surface Properties ▸ Definition) -----------------------------------
 
-enum class DefinitionKind : std::uint8_t { PointGroup = 0, Breakline, Boundary, PointFile };
+enum class DefinitionKind : std::uint8_t { PointGroup = 0, Breakline, Boundary, PointFile, Scan };
 
 /// Removes definition item \p index. False when the surface or index no longer exists.
 bool RemoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, size_t index,

@@ -57,8 +57,31 @@ struct PointCloudClassUse {
 };
 [[nodiscard]] PointCloudClassUse PointCloudClassesInUse(const AppCommandState& st);
 
-/// Reaps a finished POINTCLOUDSTRAY run: one undo step, or a logged reason. Call every service tick.
-void TickPointCloudStray(AppCommandState& st, std::vector<std::string>& log);
+/// \p feet in drawing units, to two figures: 60 feet is 18 in a drawing in meters. For the defaults of lengths.
+[[nodiscard]] double RoundLengthFromFeet(const AppCommandState& st, double feet);
+/// What POINTCLOUDGROUND uses when it is given nothing: what it used last, or the defaults for the drawing's units.
+[[nodiscard]] pointcloud::GroundSettings PointCloudGroundSettings(const AppCommandState& st);
+
+/// Reaps a finished POINTCLOUDSTRAY or POINTCLOUDGROUND run: one undo step, or a logged reason. True when it found ground,
+/// which the user is then to check. Call every service tick.
+bool TickPointCloudClassify(AppCommandState& st, std::vector<std::string>& log);
+
+/// What POINTCLOUDSURFACE uses when it is given only a name. No clouds or points.
+[[nodiscard]] CadSurfaceScan PointCloudSurfaceSettings(const AppCommandState& st);
+/// Tells what the clouds of \p scan show the surface from anything else they could show. 0 when one is gone.
+[[nodiscard]] std::uint64_t SurfaceScanFingerprint(const AppCommandState& st, const CadSurfaceScan& scan);
+/// The clouds \p surface was made from show something else than when it read them, or one is gone.
+[[nodiscard]] bool SurfaceScanChanged(const AppCommandState& st, const CadSurface& surface);
+/// The scan is being read again for the surface with entity id \p surfaceId.
+[[nodiscard]] bool SurfaceScanBeingRead(const AppCommandState& st, std::uint64_t surfaceId);
+/// Starts reading the scans again of the ones of \p surfaces whose scan has changed: \ref SurfaceScanBeingRead then tells
+/// which. They are rebuilt when it is done. A surface whose clouds are gone keeps its points.
+void RereadChangedSurfaceScans(AppCommandState& st, const std::vector<std::size_t>& surfaces, std::vector<std::string>& log);
+/// Reports surfaces whose scan has changed, and makes or rebuilds the surfaces whose scans have been read. Call every
+/// service tick.
+void TickPointCloudSurfaces(AppCommandState& st, std::vector<std::string>& log);
+/// Adds the survey points of a finished POINTCLOUDGRID run. Call every service tick.
+void TickPointCloudGrid(AppCommandState& st, std::vector<std::string>& log);
 
 /// Reads the preview of every cloud marked `sampleStale` again in the background, and swaps it in when done. The user did
 /// not ask for it and what the drawing shows of the scan stays the same, so it is no undo step. Call every service tick.

@@ -1655,6 +1655,8 @@ json BuildRoot(const AppCommandState& st) {
         pointFiles.push_back(std::move(pfo));
       }
       o["sourcePointFiles"] = std::move(pointFiles);
+      if (s.scan.linked())
+        o["scan"] = gsio::SurfaceScanToJson(s.scan);
       // REQ-069: breaklines/boundaries are stored by stable entity id (REQ-076), never index —
       // the same rule every other cross-object reference in this file follows.
       //

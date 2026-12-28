@@ -1,5 +1,5 @@
-// REQ-172 (issue #916) — the Qt side of point-cloud attach and export, and of a scan's classes and stray points
-// (issue #1953).
+// REQ-172 (issue #916) — the Qt side of point-cloud attach and export, of a scan's classes, and of the background work
+// of the tools that read a whole scan (issue #1953).
 //
 // The shared command layer already reads E57 / LAS / LAZ / PTS / PTX (`StartPointCloudImportAsync`,
 // reaped by `TickPointCloudImport`) and writes PTS / PTX / LAS / LAZ (`ExportPointCloudsToFile`). This
@@ -613,37 +613,55 @@ void EditorWindow::ShowPointCloudClasses() {
     open->activateWindow();
     return;
   }
-  auto run = [this](const QString& command) {
-    CancelActiveCommand(m_State, m_Log);
-    Submit(command);
-    m_Viewport->setFocus();
-  };
-  (new PointCloudClassesWindow(m_State, run, [this] { Refresh(); }, this))->show();
+  (new PointCloudClassesWindow(m_State, [this](const QString& command) { RunPointCloudTool(command); }, [this] { Refresh(); }, this))->show();
 }
 
-// Called every service tick: reaps a finished search for stray points, shows its progress window while one runs, and
-// keeps the Classes window up to date.
-void EditorWindow::ServicePointCloudTools() {
-  TickPointCloudStray(m_State, m_Log);
-  TickPointCloudRefresh(m_State, m_Log);
-  auto* progressDialog = findChild<QDialog*>("pointCloudStrayProgress");
-  const auto* run = m_State.pointCloudStrayAsync.get();
-  if (!run) {
-    if (progressDialog) progressDialog->deleteLater();
-  } else {
-    if (!progressDialog)
-      progressDialog = ShowPointCloudProgress(this, "pointCloudStray", "Finding Stray Points",
-          run->targets.size() == 1
-              ? QFileInfo(QString::fromUtf8(run->targets.front().cloud->sourcePath.c_str())).fileName()
-              : QString("%1 point clouds").arg(run->targets.size()),
-          [this] {
-            if (m_State.pointCloudStrayAsync) m_State.pointCloudStrayAsync->cancelRequested.store(true, std::memory_order_release);
-          });
-    const double toRead = static_cast<double>(std::max<std::int64_t>(1, run->pointsToRead));
-    const double read = static_cast<double>(run->pointsRead.load(std::memory_order_relaxed));
-    SetPointCloudProgress(progressDialog, "pointCloudStray", "Reading the scan",
-                          static_cast<float>(std::min(1.0, read / toRead)), {});
+namespace {
+
+/// The progress window of the job in \p slot, while there is one.
+template <class Job>
+void ServiceJobProgress(EditorWindow* window, std::unique_ptr<Job>& slot, const QString& name, const QString& title,
+                        const std::vector<std::shared_ptr<const CadPointCloud>>& clouds, const QString& afterReading) {
+  auto* dialog = window->findChild<QDialog*>(name + "Progress");
+  if (!slot) {
+    if (dialog) dialog->deleteLater();
+    return;
   }
+  if (!dialog)
+    dialog = ShowPointCloudProgress(window, name, title,
+        clouds.size() == 1 ? QFileInfo(QString::fromUtf8(clouds.front()->sourcePath.c_str())).fileName()
+                           : QString("%1 point clouds").arg(clouds.size()),
+        [&slot] { if (slot) slot->cancelRequested.store(true, std::memory_order_release); });
+  const auto toRead = slot->pointsToRead.load(std::memory_order_relaxed), read = slot->pointsRead.load(std::memory_order_relaxed);
+  const bool reading = read < toRead;
+  SetPointCloudProgress(dialog, name, reading ? QString("Reading the scan") : afterReading,
+                        reading ? static_cast<float>(static_cast<double>(read) / static_cast<double>(toRead)) : -1.f, {});
+}
+
+}  // namespace
+
+// Called every service tick: reaps what the background tools found, shows their progress while they run, and keeps the
+// Classes window up to date.
+void EditorWindow::ServicePointCloudTools() {
+  if (TickPointCloudClassify(m_State, m_Log)) ShowPointCloudClasses();
+  TickPointCloudSurfaces(m_State, m_Log);
+  TickPointCloudGrid(m_State, m_Log);
+  TickPointCloudRefresh(m_State, m_Log);
+
+  std::vector<std::shared_ptr<const CadPointCloud>> clouds;
+  bool ground = false;
+  if (const auto& run = m_State.pointCloudClassifyAsync) {
+    ground = run->kind == AppCommandState::PointCloudClassifyAsync::Kind::Ground;
+    for (const auto& target : run->targets) clouds.push_back(target.cloud);
+  }
+  ServiceJobProgress(this, m_State.pointCloudClassifyAsync, "pointCloudClassify", ground ? "Finding the Ground" : "Finding Stray Points",
+                     clouds, ground ? "Working out the ground" : "Looking for stray points");
+  clouds.clear();
+  if (const auto& run = m_State.pointCloudSurfaceAsync)
+    for (const auto& target : run->targets) clouds.insert(clouds.end(), target.clouds.begin(), target.clouds.end());
+  ServiceJobProgress(this, m_State.pointCloudSurfaceAsync, "pointCloudSurface", "Reading the Scan for a Surface", clouds, "Thinning the points");
+  clouds = m_State.pointCloudGridAsync ? m_State.pointCloudGridAsync->clouds : decltype(clouds){};
+  ServiceJobProgress(this, m_State.pointCloudGridAsync, "pointCloudGrid", "Adding a Grid of Points", clouds, "Adding the points");
   if (auto* classes = findChild<QDialog*>("pointCloudClassesDialog"))
     static_cast<PointCloudClassesWindow*>(classes)->Sync();
 }

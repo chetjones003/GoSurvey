@@ -178,6 +178,13 @@ rewritten, so undo and other drawings can still use an older one. Not a drawing 
 **Stray point**: A scan point with next to no others near it. It gets class 7, Noise.
 _Avoid_: outlier (used for far-off drawing objects).
 
+**Ground**: The points of class 2, whether the scan came with them, a command found them or they were painted.
+
+**Linked surface**: A surface made from the points some point clouds show. It keeps the points it took, is marked out of
+date when the clouds show something else, and reads them again only when a rebuild is asked for. See ADR 0027.
+
+**Tolerance** (of a linked surface): The most the scan points sampled for it may be above or below the surface.
+
 ## Qt appearance
 
 **Neutral scale**: The 20 graphite steps per appearance in `QtTheme.hpp` that every Qt chrome grey

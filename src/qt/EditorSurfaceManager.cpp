@@ -50,8 +50,8 @@ using surfaceui::S;
 namespace {
 
 enum NodeType : std::uint8_t {
-  SurfaceNode = 0, DefinitionNode, GroupCategory, BreaklineCategory, BoundaryCategory, FileCategory,
-  GroupItem, BreaklineItem, BoundaryItem, FileItem,
+  SurfaceNode = 0, DefinitionNode, GroupCategory, BreaklineCategory, BoundaryCategory, FileCategory, ScanCategory,
+  GroupItem, BreaklineItem, BoundaryItem, FileItem, ScanItem,
 };
 constexpr int kRoleType = Qt::UserRole;
 constexpr int kRoleSurface = Qt::UserRole + 1;
@@ -72,7 +72,21 @@ const char* BoundaryKindName(CadBoundaryKind k) {
 }
 
 QString StateChip(SurfaceState state) {
-  return state == SurfaceState::Rebuilding ? "rebuilding" : state == SurfaceState::Stale ? "out of date" : "current";
+  switch (state) {
+  case SurfaceState::Rebuilding: return "rebuilding";
+  case SurfaceState::Stale: return "out of date";
+  case SurfaceState::ScanChanged: return "out of date: its point cloud changed";
+  default: return "current";
+  }
+}
+
+/// How the surface takes its points from its point clouds, for the tree row.
+QString ScanText(const CadSurfaceScan& scan) {
+  const bool even = scan.thin == CadSurfaceScan::Thin::EvenSpacing;
+  return QString("%1 cloud(s): %2, %3 %4  (%5 points)")
+      .arg(scan.cloudIds.size())
+      .arg(scan.groundOnly ? "ground" : "all points", even ? "every" : "within", Q(FormatLinear(even ? scan.spacing : scan.tolerance, 3)))
+      .arg(scan.points ? scan.points->size() / 3 : 0);
 }
 
 /// What a definition item points at, for the tree row. An id that no longer resolves is SHOWN rather
@@ -109,7 +123,7 @@ void EditorWindow::ShowSurfaceManager() {
   auto state = std::make_shared<ManagerState>();
   auto* root = new QVBoxLayout(dialog);
   surfaceui::AddBanner(root, dialog, "Surfaces",
-                       "The definition of every surface in this drawing: point groups, breaklines, boundaries and point files.");
+                       "The definition of every surface in this drawing: point groups, breaklines, boundaries, point files and point clouds.");
   auto* body = new QHBoxLayout;
   root->addLayout(body, 1);
 
@@ -134,7 +148,10 @@ void EditorWindow::ShowSurfaceManager() {
   auto* downButton = makeButton("Move down", "surfaceManagerMoveDown");
   auto* importButton = makeButton("Import into drawing", "surfaceManagerImport");
   importButton->setToolTip("Breaks the link: the file's points become drawing survey points.");
-  for (auto* button : {addButton, removeButton, upButton, downButton, importButton}) nodeActions->addWidget(button);
+  // Takes the place of Import while the point cloud row is selected.
+  auto* settingsButton = makeButton("Point cloud settings...", "surfaceManagerScanSettings");
+  settingsButton->hide();
+  for (auto* button : {addButton, removeButton, upButton, downButton, importButton, settingsButton}) nodeActions->addWidget(button);
   left->addLayout(nodeActions);
   auto* newSurface = makeButton("New surface", "surfaceManagerNew");
   auto* newVolume = makeButton("New volume surface...", "surfaceManagerNewVolume");
@@ -221,7 +238,7 @@ void EditorWindow::ShowSurfaceManager() {
   // The tree and the panel mirror the document; rebuilt only when what they would show has changed.
   const auto refresh = [this, state, tree, pages, nameEdit, volumeInfo, styleCombo, contoursNote, styleNote,
                         stateLabel, builtLabel, watershedLabel, buildMessage, definitionLabel, newVolume, newGroup,
-                        deleteSurface, addButton, removeButton, upButton, downButton, importButton, validSurface, nodeType](bool force) {
+                        deleteSurface, addButton, removeButton, upButton, downButton, importButton, settingsButton, validSurface, nodeType](bool force) {
     struct Row { QString text; int type; int surface; int index; int depth; };
     std::vector<Row> rows;
     for (size_t si = 0; si < m_State.drawing.cadSurfaces.size(); ++si) {
@@ -251,6 +268,10 @@ void EditorWindow::ShowSurfaceManager() {
       for (size_t i = 0; i < s.sourcePointFiles.size(); ++i) {
         const CadSurfacePointFile& f = s.sourcePointFiles[i];
         rows.push_back({QString("%1  (%2%3)").arg(Q(f.path), LayoutName(f.layoutIndex), f.skipFirstRow ? ", header" : ""), FileItem, int(si), int(i), 3});
+      }
+      if (s.scan.linked()) {
+        rows.push_back({"Point Cloud", ScanCategory, int(si), 0, 2});
+        rows.push_back({ScanText(s.scan), ScanItem, int(si), 0, 3});
       }
     }
     QString fingerprint;
@@ -310,7 +331,7 @@ void EditorWindow::ShowSurfaceManager() {
     // Node buttons follow the selected node.
     const int type = nodeType(tree->currentItem());
     const bool category = type == GroupCategory || type == BreaklineCategory || type == BoundaryCategory || type == FileCategory;
-    const bool item = type == GroupItem || type == BreaklineItem || type == BoundaryItem || type == FileItem;
+    const bool item = type == GroupItem || type == BreaklineItem || type == BoundaryItem || type == FileItem || type == ScanItem;
     const int itemIndex = tree->currentItem() ? tree->currentItem()->data(0, kRoleIndex).toInt() : 0;
     int count = 0;
     if (validSurface() && (type == BreaklineItem || type == BoundaryItem)) {
@@ -319,10 +340,12 @@ void EditorWindow::ShowSurfaceManager() {
     }
     addButton->setEnabled(category);
     removeButton->setEnabled(item);
-    removeButton->setText(type == FileItem ? "Remove link" : "Remove");
+    removeButton->setText(type == FileItem || type == ScanItem ? "Remove link" : "Remove");
     upButton->setEnabled((type == BreaklineItem || type == BoundaryItem) && itemIndex > 0);
     downButton->setEnabled((type == BreaklineItem || type == BoundaryItem) && itemIndex + 1 < count);
     importButton->setEnabled(type == FileItem);
+    settingsButton->setVisible(type == ScanItem);
+    importButton->setVisible(type != ScanItem);
 
     // Right panel.
     if (m_State.drawing.cadSurfaces.empty()) {
@@ -375,7 +398,8 @@ void EditorWindow::ShowSurfaceManager() {
     }
     buildMessage->setText(Q(s.lastBuildMessage));
     definitionLabel->setText(QString("Definition: %1 group(s), %2 breakline(s), %3 boundary(ies).")
-                                 .arg(s.sourcePointGroups.size()).arg(s.breaklines.size()).arg(s.boundaries.size()));
+                                 .arg(s.sourcePointGroups.size()).arg(s.breaklines.size()).arg(s.boundaries.size()) +
+                             (s.scan.linked() ? QString("\nPoint cloud: %1.").arg(ScanText(s.scan)) : QString()));
   };
 
   // --- actions ----------------------------------------------------------------------------------
@@ -555,6 +579,14 @@ void EditorWindow::ShowSurfaceManager() {
     afterEdit();
   };
 
+  const auto editScan = [this, currentNode, nodeType, afterEdit] {
+    QTreeWidgetItem* item = currentNode();
+    if (!item || nodeType(item) != ScanItem) return;
+    ShowPointCloudSurface(item->data(0, kRoleSurface).toInt());
+    afterEdit();
+  };
+
+  QObject::connect(settingsButton, &QPushButton::clicked, dialog, editScan);
   QObject::connect(tree, &QTreeWidget::currentItemChanged, dialog, [refresh, say] { say({}); refresh(false); });
   QObject::connect(addButton, &QPushButton::clicked, dialog, addToNode);
   QObject::connect(removeButton, &QPushButton::clicked, dialog, removeNode);
@@ -587,6 +619,10 @@ void EditorWindow::ShowSurfaceManager() {
       add("Add...", true, addToNode);
     } else if (type == FileItem) {
       add("Import into drawing (breaks the link)", true, importNode);
+      menu.addSeparator();
+      add("Remove link", true, removeNode);
+    } else if (type == ScanItem) {
+      add("Settings...", !ActiveDrawingReadOnly(), editScan);
       menu.addSeparator();
       add("Remove link", true, removeNode);
     } else if (type >= GroupItem) {

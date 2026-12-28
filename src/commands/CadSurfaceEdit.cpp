@@ -241,9 +241,7 @@ void AssignSurfaceStyle(AppCommandState& cmd, int si, const std::string& styleNa
 void RebuildSurface(AppCommandState& cmd, int si, std::vector<std::string>& log) {
   if (!ValidIndex(cmd, si))
     return;
-  PushUndoSnapshot(cmd, "Rebuild surface");
-  BuildSurfaceFromSources(cmd, cmd.drawing.cadSurfaces[static_cast<size_t>(si)], log);
-  BumpCadGpuCache(cmd);
+  RunSurfaceRebuild(cmd, cmd.drawing.cadSurfaces[static_cast<size_t>(si)].name, log);
 }
 
 void DeleteSurface(AppCommandState& cmd, int si, std::vector<std::string>& log) {
@@ -299,6 +297,13 @@ bool RemoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, siz
     what = "point file link";
     PushUndoSnapshot(cmd, "Unlink surface point file");
     s.sourcePointFiles.erase(s.sourcePointFiles.begin() + static_cast<std::ptrdiff_t>(index));
+    break;
+  case DefinitionKind::Scan:
+    if (!s.scan.linked())
+      return false;
+    what = "point cloud link";
+    PushUndoSnapshot(cmd, "Unlink surface from its point cloud");
+    s.scan = {};
     break;
   }
   log.push_back("Surface \"" + s.name + "\": removed " + what + " " + std::to_string(index + 1) +
@@ -374,6 +379,8 @@ std::vector<DefinitionRow> DefinitionRows(const CadSurface& s) {
     rows.push_back({"Point Group", s.sourcePointGroups[i], 0, i});
   for (size_t i = 0; i < s.sourcePointFiles.size(); ++i)
     rows.push_back({"Point File", s.sourcePointFiles[i].path, 1, i});
+  if (s.scan.linked())
+    rows.push_back({"Point Cloud", std::to_string(s.scan.cloudIds.size()) + " linked", 8, 0});
   for (size_t i = 0; i < s.breaklines.size(); ++i)
     rows.push_back({"Breakline", numbered(s.breaklines[i].description, i), 2, i});
   for (size_t i = 0; i < s.contourSources.size(); ++i)

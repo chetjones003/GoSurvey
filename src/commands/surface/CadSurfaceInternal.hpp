@@ -341,7 +341,6 @@ void RunSurfaceProfileView(AppCommandState& st, const std::string& args, std::ve
 void RunQuickProfile(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceRename(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceDelete(AppCommandState& st, const std::string& name, std::vector<std::string>& log);
-void RunSurfaceRebuild(AppCommandState& st, const std::string& name, std::vector<std::string>& log);
 void RunSurfaceLodCommand(AppCommandState& st, const std::string& args, bool reduced, std::vector<std::string>& log);
 void RunMoveToSurfaceCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void ExecuteSurfStyleCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);

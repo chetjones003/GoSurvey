@@ -127,6 +127,7 @@ enum class CadCommandKind : std::uint8_t {
   AddLineLabels,
   PointCloudClip,
   PointCloudClass,
+  PointCloudPoint,
   SurfaceLabelPick,
   SurfaceLegendPick,
   SurfaceVisibilityPick,

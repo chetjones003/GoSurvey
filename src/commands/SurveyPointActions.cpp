@@ -234,6 +234,36 @@ std::string CreatePointsLayer(AppCommandState& st) {
   return EnsureDrawingLayer(st, typed);
 }
 
+std::string PlaceNewSurveyPoints(AppCommandState& st, const std::vector<double>& xyz, const std::string& description) {
+  std::unordered_set<int> used;
+  for (const SurveyPoint& p : st.drawing.surveyPoints)
+    used.insert(p.id);
+  const int offset = st.drawing.createPointsOpts.pointNumberOffset;
+  const int step = offset != 0 ? offset : 1;
+  const std::string layer = CreatePointsLayer(st);
+  int id = st.drawing.createPointsNextId;
+  int first = id, last = id;
+  for (size_t i = 0; i + 2 < xyz.size(); i += 3) {
+    while (!used.insert(id).second)
+      id += step;
+    SurveyPoint p{};
+    p.id = id;
+    p.easting = xyz[i];
+    p.northing = xyz[i + 1];
+    p.elevation = xyz[i + 2];
+    p.layer = layer;
+    p.description = p.rawDescription = description;
+    st.drawing.surveyPoints.push_back(std::move(p));
+    EnsureSurveyPointLabelMtext(st, st.drawing.surveyPoints.size() - 1, nullptr);
+    if (i == 0)
+      first = id;
+    last = id;
+  }
+  st.drawing.createPointsNextId = last + step;
+  RebuildFieldToFinish(st, nullptr);
+  return "numbers " + std::to_string(first) + " to " + std::to_string(last);
+}
+
 bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, double elevation,
                          std::vector<std::string>& log, bool pushUndo) {
   auto& opts = st.drawing.createPointsOpts;

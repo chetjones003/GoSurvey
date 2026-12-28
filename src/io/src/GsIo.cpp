@@ -18,6 +18,7 @@
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
 #include "BrepJson.hpp"
 #include "ScanViewJson.hpp"
+#include "SurfaceScanJson.hpp"
 
 #include <algorithm>
 #include <initializer_list>

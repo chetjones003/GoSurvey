@@ -28,6 +28,18 @@ visible one when none is selected.
 | [[Commands/pointcloudstray]] | Find stray points, mark them as Noise and hide them |
 | [[Commands/pointcloudclass]] | Give points a class by hand |
 
+## Ground, surfaces and survey points
+
+| Tool | What it does |
+|---|---|
+| [[Commands/pointcloudground]] | Find the ground, or use the ground the scan came with |
+| [[Commands/pointcloudsurface]] | Make a surface that stays linked to the scan |
+| [[Commands/pointcloudpoint]] | Click scan points to make numbered survey points |
+| [[Commands/pointcloudgrid]] | Make survey points at the crossings of a grid |
+
+For a surface of the ground: press **Find Ground**, check the colors, correct what is wrong in the
+**Classes** window, then press **Surface**.
+
 ## Take geometry from a scan
 
 [[Commands/extractcenterline]] places a centerline along a scanned pipe, pole or column.
@@ -36,8 +48,8 @@ visible one when none is selected.
 
 ## What hiding means
 
-A hidden point does not exist for the drawing. It is not drawn or snapped to, extraction does not use it,
-and exports leave it out. Properties shows about how many points are left.
+A hidden point does not exist for the drawing. It is not drawn or snapped to, extraction, surfaces and
+survey points do not use it, and exports leave it out. Properties shows about how many points are left.
 
 Nothing here changes the scan. Clips, classes and thinning are saved with the drawing, each change is one
 undo step, and all of them move with the scan. Classes found by a command are kept in a small `.gsclass`

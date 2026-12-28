@@ -383,8 +383,17 @@ private:
   void ShowPointCloudAttach();
   void ShowPointCloudExport(int formatIndex = 0);
   void ServicePointCloudImport();
-  // Issue #1953: a scan's classes, and the search for its stray points.
+  // Issue #1953: a scan's classes, and the tools that work on a whole scan.
   void ShowPointCloudClasses();
+  void ShowPointCloudGround();
+  /// Settings of a new surface from the scan, or of the one at \p surfaceIndex, which is linked to a scan.
+  void ShowPointCloudSurface(int surfaceIndex = -1);
+  void ShowPointCloudPoint();
+  void ShowPointCloudGrid();
+  /// Whether there is a scan to work on and it may be; tells the user when not.
+  bool PointCloudToolReady(const QString& title);
+  /// Ends whatever command is active and runs \p command.
+  void RunPointCloudTool(const QString& command);
   void ServicePointCloudTools();
   void ShowSettings();
   void ShowSurveyPointDisplay();

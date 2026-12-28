@@ -2087,6 +2087,27 @@ struct CadGradingOptimizeSettings {
 /// Surfaces are **not written to DXF**; **DWG** writes a built TIN as `POLYLINE_PFACE` (issue #611).
 /// A surface without a triangulation stays in the export loss list (ADR-028 (f), REQ-201).
 /// Grading groups additionally own per-member baked strips.
+/// The point clouds a surface is made from (issue #1953, ADR 0027). The surface keeps the few points it took from them, so
+/// it is there without the scan; \ref readFrom tells when they no longer are what the scan shows.
+struct CadSurfaceScan {
+  enum class Thin : std::uint8_t {
+    Tolerance,    ///< as few points as keep the surface within \ref tolerance of the scan
+    EvenSpacing,  ///< one point every \ref spacing
+  };
+  static constexpr std::uint32_t kFewestMaxPoints = 100, kMostMaxPoints = 500'000;
+
+  std::vector<std::uint64_t> cloudIds;  ///< entity ids; empty when the surface has nothing to do with a scan
+  bool groundOnly = true;               ///< only points of class 2, or every one shown
+  Thin thin = Thin::Tolerance;
+  double tolerance = 0.0, spacing = 0.0;  ///< drawing units
+  std::uint32_t maxPoints = 100'000;
+  std::shared_ptr<const std::vector<double>> points;  ///< x,y,z in the local frame; null until read
+  std::uint64_t readFrom = 0;   ///< `SurfaceScanFingerprint` of the clouds when \ref points was read
+  bool changeReported = false;  ///< the user was told they have changed since; not saved
+
+  [[nodiscard]] bool linked() const { return !cloudIds.empty(); }
+};
+
 struct CadSurface {
   bool gradingGroup = false;
   /// REQ-514: a project data shortcut is a local read-only reference to another drawing's surface.
@@ -2136,6 +2157,8 @@ struct CadSurface {
   /// \c AppCommandState nor the filesystem (architecture §8 rule 1).
   std::vector<CadSurfacePointFile> sourcePointFiles;
 
+  CadSurfaceScan scan;
+
   /// Breaklines forcing a triangulation edge along them (REQ-069) — each a Line or a Polyline in the
   /// drawing, referenced by stable entity id (REQ-076, architecture §11.9), never by index. An id
   /// that no longer resolves at rebuild time is dropped from this list, not left dangling
@@ -2178,6 +2201,16 @@ struct CadSurface {
            !volumeComparisonName.empty();
   }
 
+  /// There are definition points that an edit can delete or move.
+  [[nodiscard]] bool hasDefinitionPoints() const {
+    return !sourcePointGroups.empty() || !sourcePointFiles.empty() || !addedPointXyz.empty() || scan.linked();
+  }
+  /// There is something to rebuild an ordinary TIN from. False for one imported as a fixed triangulation.
+  [[nodiscard]] bool hasDefinition() const {
+    return hasDefinitionPoints() || !breaklines.empty() || !contourSources.empty() || !boundaries.empty() ||
+           !movedPoints.empty() || !corridorFeatureLines.empty() || fieldToFinishBreaklines || fieldToFinishPoints;
+  }
+
   /// The built triangulation, or null when the surface has never been built.
   std::shared_ptr<const CadTin> tin;
   /// True for a triangulation imported from a Civil 3D DWG that has no definition to rebuild from. Tracked
@@ -2205,6 +2238,9 @@ struct CadSurface {
   /// cadGpuRevision` means "something changed since this surface was last built," whatever that
   /// something was. Not persisted — a reload always looks current until the next real edit.
   std::uint32_t builtAtRevision = 0xFFFFFFFFu;
+  /// For a surface linked to a scan: what \ref tin was built from, so that a change elsewhere in the drawing does not
+  /// triangulate all of it again. Not saved.
+  std::uint64_t builtInputs = 0;
 
   [[nodiscard]] int vertexCount() const { return tin ? tin->vertexCount() : 0; }
   [[nodiscard]] int triangleCount() const { return tin ? tin->triangleCount() : 0; }

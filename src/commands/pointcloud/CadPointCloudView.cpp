@@ -4,10 +4,13 @@
 #include "alignment/CadAlignmentCommands.hpp"  // ActiveProjectPointsReadOnly
 #include "engine/CommandRegistry.hpp"
 #include "engine/StepEngine.hpp"
-#include "pointcloud/CadPointCloudStray.hpp"
+#include "pointcloud/CadPointCloudClassify.hpp"
+#include "pointcloud/CadPointCloudPoints.hpp"
+#include "pointcloud/CadPointCloudSurface.hpp"
 #include "pointcloud/CadPointCloudTargets.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
+#include <GoSurvey/Core/Units.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -74,14 +77,73 @@ std::vector<std::uint64_t> Changeable(const AppCommandState& st, const char* ver
 }
 
 std::vector<std::uint64_t> StartOn(AppCommandState& st, const char* verb, std::vector<std::string>& log) {
-  if (st.pointCloudStrayAsync) {
-    log.push_back(std::string(verb) + " - wait for the search for stray points to finish, or cancel it.");
+  if (st.pointCloudClassifyAsync) {
+    log.push_back(std::string(verb) + " - wait for the search for " +
+                  (st.pointCloudClassifyAsync->kind == AppCommandState::PointCloudClassifyAsync::Kind::Stray ? "stray points"
+                                                                                                             : "the ground") +
+                  " to finish, or cancel it.");
     return {};
   }
   const std::vector<std::uint64_t> ids = TargetClouds(st);
   if (ids.empty())
     log.push_back(std::string(verb) + " - there is no visible point cloud in this drawing.");
   return Changeable(st, verb, ids, log);
+}
+
+bool ReadScan(const pointcloudcache::OpenCache& cache, AppCommandState::PointCloudJob* job, std::string* error,
+              const std::function<bool(const pointcloud::PointSet&)>& use) {
+  pointcloud::PointSet leaf;
+  for (std::size_t i = 0; i < cache.octree.nodes.size(); ++i) {
+    if (!cache.octree.nodes[i].isLeaf() || cache.octree.nodes[i].pointCount == 0)
+      continue;
+    if (job->stopped())
+      return false;
+    if (!pointcloudcache::ReadLeaf(cache, static_cast<int>(i), &leaf)) {
+      *error = "the scan's cache could not be read.";
+      return false;
+    }
+    if (!use(leaf))
+      return false;
+    job->pointsRead.fetch_add(cache.octree.nodes[i].pointCount, std::memory_order_relaxed);
+  }
+  return true;
+}
+
+PlanExtent ShownPlanExtent(const std::vector<std::shared_ptr<const CadPointCloud>>& clouds) {
+  constexpr double kFar = std::numeric_limits<double>::infinity();
+  PlanExtent e{kFar, kFar, -kFar, -kFar};
+  const auto cover = [&e](const std::vector<double>& xyz) {
+    for (std::size_t i = 0; i + 2 < xyz.size(); i += 3)
+      e = {std::min(e.minX, xyz[i]), std::min(e.minY, xyz[i + 1]), std::max(e.maxX, xyz[i]), std::max(e.maxY, xyz[i + 1])};
+  };
+  for (const auto& pc : clouds) {
+    if (!pc->sampleStale && !pc->previewFromLeaves) {
+      cover(pc->pointsXyz);
+      continue;
+    }
+    std::vector<double> corners;
+    for (const pointcloud::Node& node : pc->octree.nodes) {
+      if (!node.isLeaf() || node.pointCount == 0)
+        continue;
+      const pointcloud::Bounds& b = node.bounds;
+      for (int k = 0; k < 8; ++k)
+        corners.insert(corners.end(), {(k & 1) ? b.maxX : b.minX, (k & 2) ? b.maxY : b.minY, (k & 4) ? b.maxZ : b.minZ});
+    }
+    pc->placement.mapToDrawing(corners);
+    cover(corners);
+  }
+  return e.minX <= e.maxX ? e : PlanExtent{};
+}
+
+bool OpenShown(const CadPointCloud& pc, pointcloudcache::OpenCache* cache, std::string* error) {
+  pointcloudcache::OpenResult opened = pointcloudcache::Open(pc.cloudCachePath, pc.view);
+  if (!opened.ok)
+    *error = "the scan's cache could not be opened (" + opened.errorMessage + ").";
+  else if (!opened.cache.lostClassFile.empty())
+    *error = pointcloudcache::MissingClassLayer(opened.cache);
+  else
+    *cache = std::move(opened.cache);
+  return error->empty();
 }
 
 void MapToCache(const pointcloud::Placement& place, std::vector<double>* xyz) {
@@ -559,6 +621,21 @@ std::vector<Vec3> PointCloudRegionPreview(const AppCommandState& st, const Vec3&
   return region ? region->previewSegments(cursor, st.viewportSnapPickValid) : std::vector<Vec3>{};
 }
 
+double RoundLengthFromFeet(const AppCommandState& st, double feet) {
+  const bool us = CadUsSurveyFoot(st);
+  const double unit = GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits, us);
+  const double foot = GoSurvey::Core::MetersPerInsUnit(2, us);
+  const double exact = unit > 0.0 ? feet * foot / unit : feet;
+  const double step = std::pow(10.0, std::floor(std::log10(exact)) - 1.0);
+  return std::round(exact / step) * step;
+}
+
+pointcloud::GroundSettings PointCloudGroundSettings(const AppCommandState& st) {
+  if (st.pointCloudGround.objectSize > 0.0)
+    return st.pointCloudGround;
+  return {RoundLengthFromFeet(st, 60.0), 0.2, RoundLengthFromFeet(st, 0.5)};
+}
+
 PointCloudClassUse PointCloudClassesInUse(const AppCommandState& st) {
   PointCloudClassUse use;
   use.hidden.set();
@@ -858,8 +935,20 @@ void RegisterPointCloudViewCommands(CommandRegistry& reg) {
   reg.Add({"pointcloudstray", "pcstray",
            "Hide a point cloud's stray points: POINTCLOUDSTRAY [<distance>|AUTO] [<neighbours>]", CadCommandKind::None,
            false, true, RunPointCloudStray});
+  reg.Add({"pointcloudground", "pcground",
+           "Find a point cloud's ground: POINTCLOUDGROUND [<widest object> [<steepest ground, percent> [<height>]]] [REDO]",
+           CadCommandKind::None, false, true, RunPointCloudGround});
   reg.Add({"pointcloudthin", "pcthin", "Thin a point cloud to one point every <spacing>: POINTCLOUDTHIN <spacing>|OFF",
            CadCommandKind::None, false, true, RunPointCloudThin});
+  reg.Add({"pointcloudsurface", "pcsurface",
+           "Make a surface from a point cloud, linked to it: POINTCLOUDSURFACE <name>[, GROUND|ALL][, WITHIN <height>|EVERY "
+           "<spacing>][, MAX <points>]",
+           CadCommandKind::None, false, true, RunPointCloudSurface});
+  reg.Add({"pointcloudpoint", "pcpoint", "Place survey points on clicked scan points: POINTCLOUDPOINT [<code>]",
+           CadCommandKind::PointCloudPoint, true, true, RunPointCloudPoint});
+  reg.Add({"pointcloudgrid", "pcgrid",
+           "Place survey points on a point cloud at the crossings of a grid: POINTCLOUDGRID <spacing> [GROUND|ALL] [<code>]",
+           CadCommandKind::None, false, true, RunPointCloudGrid});
 }
 
 }  // namespace stepengine

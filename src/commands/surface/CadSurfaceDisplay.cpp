@@ -60,13 +60,16 @@ SurfaceState SurfaceRebuildStateOf(const AppCommandState& st, size_t surfaceInde
   const CadSurface& s = st.drawing.cadSurfaces[surfaceIndex];
   // By stable id, matching how the job itself is keyed (ADR-036 (a)). Keying this on the name showed
   // "Rebuilding" against the wrong surface the moment one was renamed mid-rebuild.
-  const std::uint64_t id =
-      surfaceIndex < st.drawing.cadSurfaceAttrs.size() ? st.drawing.cadSurfaceAttrs[surfaceIndex].id : 0;
+  const std::uint64_t id = SurfaceIdAt(st, surfaceIndex);
   if (id != 0)
     for (const auto& job : st.surfaceRebuildAsync)
       if (job && job->surfaceId == id)
         return SurfaceState::Rebuilding;
-  return s.builtAtRevision == st.cadGpuRevision ? SurfaceState::Current : SurfaceState::Stale;
+  if (SurfaceScanBeingRead(st, id))
+    return SurfaceState::Rebuilding;
+  if (s.builtAtRevision != st.cadGpuRevision)
+    return SurfaceState::Stale;
+  return SurfaceScanChanged(st, s) ? SurfaceState::ScanChanged : SurfaceState::Current;
 }
 
 

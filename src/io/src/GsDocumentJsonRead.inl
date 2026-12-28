@@ -2284,6 +2284,10 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           pf.skipFirstRow = pfo.value("skipFirstRow", false);
           s.sourcePointFiles.push_back(std::move(pf));
         }
+      if (const auto scanIt = el.find("scan"); scanIt != el.end() && !gsio::SurfaceScanFromJson(*scanIt, &s.scan)) {
+        s.scan = {};
+        log.push_back("Surface \"" + s.name + "\" - its link to a point cloud is malformed and was dropped.");
+      }
       //
       // Breaklines are read in BOTH forms. `breaklines` is the current one, objects carrying the
       // REQ-075 description; `breaklineIds` is what REQ-069 originally wrote, a bare id array. A

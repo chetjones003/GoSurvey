@@ -22,6 +22,7 @@
     std::atomic<bool>  cancel{false}; ///< cooperative; checked before the worker starts real work
     std::uint32_t      generation = 0;  ///< cadGpuRevision at dispatch — a mismatch on completion means discard
     double             originX = 0.0, originY = 0.0;
+    std::uint64_t      inputs = 0;  ///< becomes CadSurface::builtInputs
     TinBuildResult      result;
 
     /// Joins the worker if it is still running. Without this, destroying a job whose thread is
