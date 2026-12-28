@@ -50,6 +50,7 @@ json EntryToJson(const f2f::FieldCodeEntry& e) {
   if (e.breakline) o["breakline"] = true;
   if (!e.connect3d) o["connect3d"] = false;
   if (e.arcFit != f2f::ArcFit::Off) o["arcFit"] = ArcFitName(e.arcFit);
+  if (e.squareCorners) o["squareCorners"] = true;
   if (!e.pointStyleName.empty()) o["pointStyleName"] = e.pointStyleName;
   if (!e.labelStyleName.empty()) o["labelStyleName"] = e.labelStyleName;
   if (!e.blockName.empty()) o["blockName"] = e.blockName;
@@ -99,6 +100,7 @@ bool EntryFromJson(const json& o, f2f::FieldCodeEntry* out) {
       !ReadStringField(o, "color", &e.color, "ByLayer") || !ReadStringField(o, "linetype", &e.linetype, "ByLayer") ||
       !ReadStringField(o, "kind", &kindStr, "point") || !ReadBoolField(o, "breakline", &e.breakline, false) ||
       !ReadBoolField(o, "connect3d", &e.connect3d, true) || !ReadStringField(o, "arcFit", &arcFit) ||
+      !ReadBoolField(o, "squareCorners", &e.squareCorners, false) ||
       !ReadStringField(o, "pointStyleName", &e.pointStyleName) ||
       !ReadStringField(o, "labelStyleName", &e.labelStyleName) || !ReadStringField(o, "blockName", &e.blockName) ||
       !ReadDoubleField(o, "blockScale", &e.blockScale, 1.0)) {

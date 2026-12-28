@@ -1369,3 +1369,103 @@ TEST_CASE("F2F Issue #1864: the arc setting round-trips and is off in older file
     std::filesystem::remove(file, ec);
   }
 }
+
+TEST_CASE("F2F Issue #1865: squared buildings review, keep-unsquared persistence, undo and RECT polylines",
+          "[f2f][workflow]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  // Slightly noisy 40x25 building.
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(101, 0.0, 0.0, 10.0, "BLDG1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(102, 40.0, 0.20, 10.0, "BLDG1"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(103, 39.85, 25.05, 10.0, "BLDG1"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(104, 0.12, 24.90, 10.0, "BLDG1 CLO"));
+
+  const auto bldgItem = [](const AppCommandState& s) {
+    for (const f2f::FieldReviewItem& it : RunFullFieldReview(s))
+      if (it.kind == f2f::ReviewIssueKind::SquaredBuilding) return it;
+    return f2f::FieldReviewItem{};
+  };
+  const auto resolve = [&](AppCommandState& target, f2f::ReviewResolutionAction action) {
+    for (const auto& r : SuggestResolutionsForFieldReviewItem(target, bldgItem(target)))
+      if (r.action == action) return ApplyFieldReviewResolution(target, r, &log);
+    return false;
+  };
+
+  CHECK(RebuildFieldToFinish(st, &log).buildingsSquared == 1);
+  REQUIRE(st.drawing.userPolylineVerts.size() == 12);
+  // Raw survey points are untouched while the generated polyline corner moved to exact 90 degrees.
+  CHECK(st.drawing.surveyPoints[1].northing == Catch::Approx(0.20));
+  CHECK(std::fabs(st.drawing.userPolylineVerts[4] - 0.20) > 0.01);
+
+  // Field Review lists the squared building with residuals.
+  const f2f::FieldReviewItem reviewIt = bldgItem(st);
+  REQUIRE_FALSE(reviewIt.itemKey.empty());
+  CHECK(reviewIt.relatedPointIds == std::vector<int>({101, 102, 103, 104}));
+
+  // Keep as surveyed restores raw polyline vertices, clears review item, and persists through JSON save/load.
+  REQUIRE(resolve(st, f2f::ReviewResolutionAction::KeepUnsquared));
+  CHECK(st.drawing.userPolylineVerts[4] == Catch::Approx(0.20).margin(1e-9));
+  CHECK(bldgItem(st).itemKey.empty());
+
+  AppCommandState loaded;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, SerializeGoSurveyJson(st), log));
+  CHECK(loaded.drawing.fieldToFinish.unsquaredBuildings == st.drawing.fieldToFinish.unsquaredBuildings);
+  CHECK(loaded.drawing.fieldToFinish.library.Find("BLDG")->squareCorners);
+  CHECK(RebuildFieldToFinish(loaded, &log).buildingsSquared == 0);
+
+  // Renumbering and deleting a shot preserve the keep-unsquared decision.
+  loaded.drawing.surveyPoints[3].id = 404;
+  MigrateFieldToFinishPointId(loaded, 104, 404);
+  CHECK(RebuildFieldToFinish(loaded, &log).buildingsSquared == 0);
+  CHECK(bldgItem(loaded).itemKey.empty());
+  loaded.drawing.surveyPoints.pop_back();
+  CHECK(RebuildFieldToFinish(loaded, &log).buildingsSquared == 0);
+
+  // Restore dismissed + Restore squaring brings squaring back, and undo/redo toggles it cleanly.
+  RestoreDismissedFieldReviewItems(st, &log);
+  REQUIRE(resolve(st, f2f::ReviewResolutionAction::RestoreSquaring));
+  CHECK(st.drawing.fieldToFinish.unsquaredBuildings.empty());
+  CHECK(std::fabs(st.drawing.userPolylineVerts[4] - 0.20) > 0.01);
+  REQUIRE(DoUndo(st, log));
+  CHECK(st.drawing.userPolylineVerts[4] == Catch::Approx(0.20).margin(1e-9));
+  REQUIRE(DoRedo(st, log));
+
+  // Accept clears the item while keeping the squared polyline.
+  REQUIRE(resolve(st, f2f::ReviewResolutionAction::AcceptSquaredBuilding));
+  CHECK(bldgItem(st).itemKey.empty());
+  CHECK(std::fabs(st.drawing.userPolylineVerts[4] - 0.20) > 0.01);
+
+  // 2-shot RECT produces a closed 4-vertex CAD polyline alongside existing buildings.
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(201, 100.0, 0.0, 10.0, "BLDG2 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(202, 130.0, 0.0, 10.0, "BLDG2 RECT 20"));
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  REQUIRE(st.drawing.userPolylineOffsets.size() == 3);
+  CHECK(st.drawing.userPolylineClosed[1] == 1u);
+  CHECK((st.drawing.userPolylineOffsets[2] - st.drawing.userPolylineOffsets[1]) == 4);
+}
+
+TEST_CASE("F2F Issue #1865: squareCorners round-trips across JSON/CSV/XLSX and defaults off in older files",
+          "[f2f][io]") {
+  f2f::FieldCodeLibrary lib = f2f::DefaultFieldCodeLibrary();
+  std::string err;
+  f2f::FieldCodeLibrary back;
+  REQUIRE(f2fio::LibraryFromJsonString(f2fio::LibraryToJsonString(lib), &back, &err));
+  CHECK(back == lib);
+  REQUIRE(f2fio::LibraryFromJsonString(R"({"entries":[{"code":"BLDG","kind":"Line"}]})", &back, &err));
+  CHECK_FALSE(back.Find("BLDG")->squareCorners);
+
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path base =
+      std::filesystem::temp_directory_path() / ("gosurvey_f2f_square_" + std::to_string(stamp));
+  for (const char* ext : {".csv", ".xlsx"}) {
+    const std::filesystem::path file = base.string() + ext;
+    REQUIRE((std::string(ext) == ".csv" ? f2fio::ExportLibraryToCsvFile(file, lib, &err)
+                                         : f2fio::ExportLibraryToXlsxFile(file, lib, &err)));
+    f2fio::CodeLibraryImportResult res;
+    REQUIRE(f2fio::ImportCodeLibraryFile(file, &res, &err));
+    CHECK(res.library.Find("BLDG")->squareCorners);
+    CHECK_FALSE(res.library.Find("FNC")->squareCorners);
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+  }
+}

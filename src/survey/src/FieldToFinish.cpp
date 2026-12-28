@@ -1,9 +1,11 @@
 #include <GoSurvey/Survey/FieldToFinish.hpp>
 
 #include "FieldArcFit.hpp"
+#include "FieldBuildingSquare.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -24,6 +26,7 @@ enum class ControlToken : std::uint8_t {
   Close,
   BeginCurve,
   EndCurve,
+  Rect,
 };
 
 struct ControlFlags {
@@ -32,8 +35,11 @@ struct ControlFlags {
   bool close = false;
   bool beginCurve = false;
   bool endCurve = false;
+  bool rect = false;
+  bool hasRectWidth = false;
+  double rectWidth = 0.0;
 
-  [[nodiscard]] bool any() const { return begin || end || close || beginCurve || endCurve; }
+  [[nodiscard]] bool any() const { return begin || end || close || beginCurve || endCurve || rect; }
   void apply(ControlToken tok) {
     switch (tok) {
     case ControlToken::Begin: begin = true; break;
@@ -41,6 +47,7 @@ struct ControlFlags {
     case ControlToken::Close: close = true; break;
     case ControlToken::BeginCurve: beginCurve = true; break;
     case ControlToken::EndCurve: endCurve = true; break;
+    case ControlToken::Rect: rect = true; break;
     case ControlToken::None: break;
     }
   }
@@ -50,6 +57,13 @@ struct ControlFlags {
     dst.close |= close;
     dst.beginCurve |= beginCurve;
     dst.endCurve |= endCurve;
+    if (rect) {
+      dst.rect = true;
+      if (hasRectWidth) {
+        dst.hasRectWidth = true;
+        dst.rectWidth = rectWidth;
+      }
+    }
   }
 };
 
@@ -77,11 +91,93 @@ ControlToken ClassifyControlToken(std::string_view upper, const FieldCodeLibrary
   if (upper == "CLO" || upper == "CLS") return ControlToken::Close;
   if (upper == "PC") return ControlToken::BeginCurve;
   if (upper == "PT") return ControlToken::EndCurve;
+  if (upper == "RECT") return ControlToken::Rect;
   // Single-letter control shorthands yield if the user's code library explicitly defines that letter as a code.
   if (upper == "B" && !library.Find("B")) return ControlToken::Begin;
   if (upper == "E" && !library.Find("E")) return ControlToken::End;
   if (upper == "C" && !library.Find("C")) return ControlToken::Close;
   return ControlToken::None;
+}
+
+bool ParseStrictDouble(std::string_view tok, double* out) {
+  if (tok.empty()) return false;
+  std::size_t pos = 0;
+  if (tok[pos] == '+' || tok[pos] == '-') ++pos;
+  bool anyDigit = false;
+  bool seenDot = false;
+  while (pos < tok.size()) {
+    const char c = tok[pos];
+    if (IsAsciiDigit(c)) {
+      anyDigit = true;
+    } else if (c == '.' && !seenDot) {
+      seenDot = true;
+    } else {
+      return false;
+    }
+    ++pos;
+  }
+  if (!anyDigit) return false;
+  // std::from_chars rejects leading '+' so skip it explicitly; always uses '.' regardless of LC_NUMERIC.
+  const std::string_view parseSlice = (!tok.empty() && tok.front() == '+') ? tok.substr(1) : tok;
+  double v = 0.0;
+  const auto res = std::from_chars(parseSlice.data(), parseSlice.data() + parseSlice.size(), v);
+  if (res.ec != std::errc{} || res.ptr != parseSlice.data() + parseSlice.size() || !std::isfinite(v)) return false;
+  *out = v;
+  return true;
+}
+
+int ParseRectSideToken(std::string_view upper) {
+  if (upper == "L" || upper == "LEFT") return -1;
+  if (upper == "R" || upper == "RIGHT") return +1;
+  return 0;
+}
+
+/// Consumes optional width and side arguments immediately following a RECT token at \p idx:
+///   RECT 40        -> +40 (right of travel)
+///   RECT -40       -> -40 (left of travel)
+///   RECT L 40      -> -40
+///   RECT R 40      -> +40
+///   RECT 40 L/R    -> -40 / +40
+///   RECT 40L/40R   -> -40 / +40
+/// Leaves \p idx on the last consumed token.
+void ConsumeRectArgs(const std::vector<std::string_view>& rawTokens, const std::vector<std::string>& upperTokens,
+                     std::size_t& idx, const FieldCodeLibrary& library, ControlFlags& flags) {
+  if (idx + 2 < upperTokens.size()) {
+    const int side = ParseRectSideToken(upperTokens[idx + 1]);
+    double val = 0.0;
+    if (side != 0 && ParseStrictDouble(rawTokens[idx + 2], &val) && std::fabs(val) > 1e-9) {
+      flags.hasRectWidth = true;
+      flags.rectWidth = static_cast<double>(side) * std::fabs(val);
+      idx += 2;
+      return;
+    }
+  }
+  if (idx + 1 < upperTokens.size()) {
+    double val = 0.0;
+    if (ParseStrictDouble(rawTokens[idx + 1], &val) && std::fabs(val) > 1e-9) {
+      flags.hasRectWidth = true;
+      flags.rectWidth = val;
+      idx += 1;
+      if (idx + 1 < upperTokens.size()) {
+        const int side = ParseRectSideToken(upperTokens[idx + 1]);
+        if (side != 0 && !library.Find(upperTokens[idx + 1])) {
+          flags.rectWidth = static_cast<double>(side) * std::fabs(val);
+          idx += 1;
+        }
+      }
+      return;
+    }
+    const std::string& nextU = upperTokens[idx + 1];
+    if (nextU.size() >= 2 && (nextU.back() == 'L' || nextU.back() == 'R') && !library.Find(nextU)) {
+      const std::string_view numPart = rawTokens[idx + 1].substr(0, rawTokens[idx + 1].size() - 1);
+      if (ParseStrictDouble(numPart, &val) && std::fabs(val) > 1e-9) {
+        const double side = (nextU.back() == 'L') ? -1.0 : 1.0;
+        flags.hasRectWidth = true;
+        flags.rectWidth = side * std::fabs(val);
+        idx += 1;
+      }
+    }
+  }
 }
 
 /// Splits a feature token like "EP1", "EP01", "EP-2", "EP_3" into (baseCode, canonicalStringNumber).
@@ -158,6 +254,7 @@ void ParseClause(std::string_view clause, const FieldCodeLibrary& library,
       const ControlToken ctrl = ClassifyControlToken(upperTokens[i], library);
       if (ctrl != ControlToken::None) {
         pending.apply(ctrl);
+        if (ctrl == ControlToken::Rect) ConsumeRectArgs(rawTokens, upperTokens, i, library, pending);
         continue;
       }
       const bool startFeature = !haveAnyFeature || pending.any() || LooksLikeFeatureCodeToken(upperTokens[i], library);
@@ -194,6 +291,7 @@ void ParseClause(std::string_view clause, const FieldCodeLibrary& library,
     if (ctrl != ControlToken::None && haveFeatureInClause && !inNotes) {
       ControlFlags f;
       f.apply(ctrl);
+      if (ctrl == ControlToken::Rect) ConsumeRectArgs(rawTokens, upperTokens, i, library, f);
       f.mergeInto(out.back());
       sawControlSinceFeature = true;
       continue;
@@ -245,8 +343,75 @@ struct WorkingString {
   bool explicitBegin = false;
   bool explicitEnd = false;
   ArcFit arcFit = ArcFit::Off;
+  bool squareCorners = false;
+  bool rectRequested = false;
+  bool hasRectWidth = false;
+  double rectWidth = 0.0;
+  bool fromRectCode = false;
   std::vector<ShotVertex> shots;
 };
+
+/// Completes a 2-shot (+ width) or 3-shot rectangle in XY (issue #1865).
+/// Positive width offsets to the right of travel (P0 -> P1); negative width offsets to the left.
+bool TryCompleteRectangle(WorkingString& ws) {
+  if (ws.shots.size() == 2 && ws.hasRectWidth && std::fabs(ws.rectWidth) > 1e-9) {
+    const ShotVertex p0 = ws.shots[0];
+    const ShotVertex p1 = ws.shots[1];
+    const double dx = p1.x - p0.x;
+    const double dy = p1.y - p0.y;
+    const double len = std::hypot(dx, dy);
+    if (!(len > 1e-9) || !std::isfinite(len)) return false;
+    // Right of travel in Easting(X)/Northing(Y): (dy/len, -dx/len).
+    const double rx = dy / len;
+    const double ry = -dx / len;
+    const double vx = ws.rectWidth * rx;
+    const double vy = ws.rectWidth * ry;
+    ShotVertex c2;
+    c2.pointId = 0;
+    c2.x = p1.x + vx;
+    c2.y = p1.y + vy;
+    c2.z = p1.z;
+    ShotVertex c3;
+    c3.pointId = 0;
+    c3.x = p0.x + vx;
+    c3.y = p0.y + vy;
+    c3.z = p0.z;
+    ws.shots.push_back(c2);
+    ws.shots.push_back(c3);
+    ws.closed = true;
+    ws.explicitEnd = true;
+    ws.fromRectCode = true;
+    return true;
+  }
+  if (ws.shots.size() == 3) {
+    const ShotVertex p0 = ws.shots[0];
+    const ShotVertex p1 = ws.shots[1];
+    const ShotVertex p2 = ws.shots[2];
+    const double dx = p1.x - p0.x;
+    const double dy = p1.y - p0.y;
+    const double len = std::hypot(dx, dy);
+    if (!(len > 1e-9) || !std::isfinite(len)) return false;
+    const double rx = dy / len;
+    const double ry = -dx / len;
+    const double w = (p2.x - p1.x) * rx + (p2.y - p1.y) * ry;
+    if (!(std::fabs(w) > 1e-9) || !std::isfinite(w)) return false;
+    const double vx = w * rx;
+    const double vy = w * ry;
+    ws.shots[2].x = p1.x + vx;
+    ws.shots[2].y = p1.y + vy;
+    ShotVertex c3;
+    c3.pointId = 0;
+    c3.x = p0.x + vx;
+    c3.y = p0.y + vy;
+    c3.z = p0.z + (p2.z - p1.z);
+    ws.shots.push_back(c3);
+    ws.closed = true;
+    ws.explicitEnd = true;
+    ws.fromRectCode = true;
+    return true;
+  }
+  return false;
+}
 
 /// Fits a circular arc in XY through shots[iStart..iEnd] (inclusive, >= 3 points) and assigns
 /// exact sub-arc bulges to each consecutive shot pair [k -> k+1], preserving every shot vertex
@@ -351,7 +516,33 @@ void FitUncodedCurves(const WorkingString& ws, const ArcFitOptions& options, std
             [](const FittedCurve& a, const FittedCurve& b) { return a.fromVertex < b.fromVertex; });
 }
 
-GeneratedString FinalizeWorkingString(const WorkingString& ws, const ArcFitOptions& arcOptions) {
+bool IsKeptUnsquared(const WorkingString& ws, const BuildingSquareOptions& options) {
+  if (options.unsquaredBuildings.empty()) return false;
+  std::size_t realCount = 0;
+  for (const ShotVertex& sv : ws.shots) {
+    if (sv.pointId > 0) ++realCount;
+  }
+  if (realCount < 2) return false;
+  for (const UnsquaredBuilding& ub : options.unsquaredBuildings) {
+    if (ub.code != ws.code || ub.stringNumber != ws.stringNumber || ub.pointIds.size() < 2) continue;
+    std::size_t matched = 0;
+    for (int id : ub.pointIds) {
+      if (id <= 0) continue;
+      for (const ShotVertex& sv : ws.shots) {
+        if (sv.pointId == id) {
+          ++matched;
+          break;
+        }
+      }
+    }
+    const std::size_t minSize = std::min(ub.pointIds.size(), realCount);
+    if (matched >= 2 && matched * 2 >= minSize) return true;
+  }
+  return false;
+}
+
+GeneratedString FinalizeWorkingString(const WorkingString& ws, const ArcFitOptions& arcOptions,
+                                      const BuildingSquareOptions& squareOptions) {
   GeneratedString out;
   out.stringKey = ws.stringKey;
   out.code = ws.code;
@@ -363,6 +554,7 @@ GeneratedString FinalizeWorkingString(const WorkingString& ws, const ArcFitOptio
   out.closed = ws.closed && ws.shots.size() >= 3;
   out.explicitBegin = ws.explicitBegin;
   out.explicitEnd = ws.explicitEnd;
+  out.fromRectCode = ws.fromRectCode;
 
   const std::size_t n = ws.shots.size();
   out.pointIds.reserve(n);
@@ -403,6 +595,28 @@ GeneratedString FinalizeWorkingString(const WorkingString& ws, const ArcFitOptio
       break;
     }
   }
+
+  // Square up near-90° corners by least squares for building codes (issue #1865).
+  if (ws.squareCorners && !ws.fromRectCode && n >= 3) {
+    const bool keptUnsquared = IsKeptUnsquared(ws, squareOptions);
+    std::vector<detail::PlanPoint> planPts;
+    planPts.reserve(n);
+    for (const ShotVertex& sv : ws.shots) planPts.push_back({sv.x, sv.y});
+    const detail::BuildingSquareLimits sqLimits{squareOptions.angleToleranceDeg, squareOptions.maxCornerMove,
+                                                squareOptions.flagBandDeg};
+    out.buildingSquare = detail::SquareBuildingCorners(planPts, out.pointIds, out.closed, coded, sqLimits,
+                                                       /*applyToPoints=*/!keptUnsquared);
+    if (keptUnsquared) {
+      out.buildingSquare.keptUnsquared = true;
+      out.buildingSquare.active = true;
+    } else if (out.buildingSquare.squaredCornerCount > 0) {
+      for (std::size_t k = 0; k < n; ++k) {
+        out.vertsXyz[k * 3 + 0] = planPts[k].x;
+        out.vertsXyz[k * 3 + 1] = planPts[k].y;
+      }
+    }
+  }
+
   FitUncodedCurves(ws, arcOptions, std::move(coded), out);
   return out;
 }
@@ -545,10 +759,12 @@ FieldCodeLibrary DefaultFieldCodeLibrary() {
   pt("BM", "Benchmark", "V-CTRL-BNCH", "Cyan");
 
   // Road edges curve; buildings, fences and grade breaks keep their corners unless the user asks (issue #1864).
+  // Buildings square up near-90° corners by default (issue #1865).
   for (FieldCodeEntry& e : lib.entries) {
     for (const char* code : {"EP", "TBC", "BC", "TC", "FL", "GUT", "CL", "DWY", "SW"})
       if (e.code == code) e.arcFit = ArcFit::HardEdge;
     if (e.code == "SHLD") e.arcFit = ArcFit::SoftEdge;
+    if (e.code == "BLDG") e.squareCorners = true;
   }
 
   return lib;
@@ -666,7 +882,8 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
                                        const FieldCodeLibrary& library,
                                        const std::unordered_set<std::string>& detachedKeys,
                                        const std::map<int, std::string>& pointCodeOverrides,
-                                       const ArcFitOptions& arcOptions) {
+                                       const ArcFitOptions& arcOptions,
+                                       const BuildingSquareOptions& squareOptions) {
   FieldToFinishResult out;
   if (points.empty()) return out;
 
@@ -788,6 +1005,7 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
         ws.linetype = entry->linetype.empty() ? "ByLayer" : entry->linetype;
         ws.breakline = entry->breakline;
         ws.arcFit = entry->arcFit;
+        ws.squareCorners = entry->squareCorners;
         ws.explicitBegin = act.begin;
         working.push_back(std::move(ws));
         activeByBaseKey[baseKey] = working.size() - 1;
@@ -804,7 +1022,21 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
       sv.endCurve = act.endCurve;
       cur.shots.push_back(sv);
 
-      if (act.close) {
+      if (act.rect) {
+        cur.rectRequested = true;
+        if (act.hasRectWidth) {
+          cur.hasRectWidth = true;
+          cur.rectWidth = act.rectWidth;
+        }
+      }
+
+      const bool readyFor2ShotRect = cur.rectRequested && cur.hasRectWidth && cur.shots.size() == 2;
+      const bool readyFor3ShotRect = cur.rectRequested && cur.shots.size() == 3;
+      if (readyFor2ShotRect || readyFor3ShotRect) {
+        TryCompleteRectangle(cur);
+        cur.explicitEnd = true;
+        activeByBaseKey.erase(activeIt);
+      } else if (act.close) {
         cur.closed = true;
         cur.explicitEnd = true;
         activeByBaseKey.erase(activeIt);
@@ -822,7 +1054,7 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
   out.allStrings.reserve(working.size());
   out.strings.reserve(working.size());
   for (const WorkingString& ws : working) {
-    GeneratedString gs = FinalizeWorkingString(ws, arcOptions);
+    GeneratedString gs = FinalizeWorkingString(ws, arcOptions, squareOptions);
     if (gs.vertexCount() >= 2 && detachedKeys.find(gs.stringKey) == detachedKeys.end()) {
       out.strings.push_back(gs);
     }
@@ -1026,7 +1258,7 @@ StandardSwitchPreview PreviewStandardSwitch(const std::vector<SurveyPoint>& poin
         fe && te &&
         (fe->kind != te->kind || fe->color != te->color || std::abs(fe->blockScale - te->blockScale) > 1e-9 ||
          fe->breakline != te->breakline || fe->connect3d != te->connect3d ||
-         fe->arcFit != te->arcFit ||
+         fe->arcFit != te->arcFit || fe->squareCorners != te->squareCorners ||
          (!te->pointStyleName.empty() && fe->pointStyleName != te->pointStyleName) ||
          fe->fullDescription != te->fullDescription);
     const bool codeRemapped = (!bCode.empty() && !aCode.empty() && bCode != aCode) || (fe == nullptr && te != nullptr);

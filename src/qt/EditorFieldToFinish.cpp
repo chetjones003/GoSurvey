@@ -43,6 +43,7 @@ enum Col {
   ColBlockName,
   ColBlockScale,
   ColArcFit,
+  ColSquareCorners,
   ColCount
 };
 
@@ -53,7 +54,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   QDialog dialog(this);
   dialog.setObjectName("fieldToFinishLibraryDialog");
   dialog.setWindowTitle("Field-to-Finish Code Library");
-  dialog.resize(1166, 560);
+  dialog.resize(1230, 560);
 
   const bool readOnly = ActiveDrawingReadOnly();
 
@@ -102,10 +103,13 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   table->setObjectName("f2fLibraryTable");
   table->setColumnCount(ColCount);
   table->setHorizontalHeaderLabels({"Code", "Kind", "Layer", "Color", "Linetype", "Full description",
-                                    "Breakline", "3D", "Point style", "Block symbol", "Block scale", "Auto arc"});
+                                    "Breakline", "3D", "Point style", "Block symbol", "Block scale", "Auto arc",
+                                    "Square"});
   table->horizontalHeaderItem(ColArcFit)->setToolTip(
       "Draw shots that lie on a circle as arcs, without PC/PT codes.\n"
       "Hard edge: curb, pavement. Soft edge: shoulder, gravel (3 times the tolerance).");
+  table->horizontalHeaderItem(ColSquareCorners)->setToolTip(
+      "Square near-90° corners by least squares (building codes). Out-of-tolerance corners are flagged in Field Review.");
   table->verticalHeader()->hide();
   table->verticalHeader()->setDefaultSectionSize(28);
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -158,8 +162,22 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     arcCombo->setCurrentIndex(arcCombo->findData(static_cast<int>(e.arcFit)));
     arcCombo->setEnabled(!readOnly && e.kind == f2f::FeatureKind::Line);
     table->setCellWidget(row, ColArcFit, arcCombo);
+    makeCheck(ColSquareCorners, e.kind == f2f::FeatureKind::Line && e.squareCorners);
+    auto* sqItem = table->item(row, ColSquareCorners);
+    if (sqItem && e.kind != f2f::FeatureKind::Line) {
+      sqItem->setFlags(sqItem->flags() & ~Qt::ItemIsEnabled);
+    }
     connect(kindCombo, qOverload<int>(&QComboBox::currentIndexChanged), arcCombo,
-            [arcCombo](int kind) { arcCombo->setEnabled(kind == 1); });
+            [readOnly, arcCombo, sqItem](int kind) {
+              const bool isLine = (kind == 1);
+              arcCombo->setEnabled(!readOnly && isLine);
+              if (sqItem) {
+                Qt::ItemFlags fl = Qt::ItemIsSelectable | (readOnly ? Qt::NoItemFlags : Qt::ItemIsUserCheckable);
+                if (isLine) fl |= Qt::ItemIsEnabled;
+                else sqItem->setCheckState(Qt::Unchecked);
+                sqItem->setFlags(fl);
+              }
+            });
   };
 
   // The remembered typo fixes are not in the table: Field Review adds and removes them. They stay with the drawing
@@ -180,6 +198,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     table->setColumnWidth(Col3D, 50);
     table->setColumnWidth(ColBlockScale, 84);
     table->setColumnWidth(ColArcFit, 140);
+    table->setColumnWidth(ColSquareCorners, 64);
   };
 
   auto readRowFromUi = [&](int row, bool allowBlankCode) -> std::optional<f2f::FieldCodeEntry> {
@@ -211,6 +230,8 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     if (auto* combo = qobject_cast<QComboBox*>(table->cellWidget(row, ColArcFit));
         combo && e.kind == f2f::FeatureKind::Line)
       e.arcFit = static_cast<f2f::ArcFit>(combo->currentData().toInt());
+    e.squareCorners = e.kind == f2f::FeatureKind::Line && table->item(row, ColSquareCorners) &&
+                      table->item(row, ColSquareCorners)->checkState() == Qt::Checked;
     return e;
   };
 

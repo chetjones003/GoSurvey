@@ -169,8 +169,8 @@ bool PathsReferToSameFile(const std::string& pathA, const std::string& pathB) {
   return normPath(pa) == normPath(pb);
 }
 
-/// Takes deleted shots out of the spans kept straight. A span keeps its other shots, and stays off the review list
-/// when it was.
+/// Takes deleted shots out of the spans kept straight and buildings kept unsquared. Each entry keeps its other shots,
+/// and stays off the review list when it was.
 void PruneStraightSpans(AppCommandState& st, const std::unordered_set<int>& liveIds) {
   auto& f = st.drawing.fieldToFinish;
   const auto keyOf = [](const f2f::StraightSpan& s) {
@@ -188,6 +188,23 @@ void PruneStraightSpans(AppCommandState& st, const std::unordered_set<int>& live
   f.straightSpans.erase(std::remove_if(f.straightSpans.begin(), f.straightSpans.end(),
                                        [](const f2f::StraightSpan& s) { return s.pointIds.size() < 2; }),
                         f.straightSpans.end());
+
+  const auto bldgKeyOf = [](const f2f::UnsquaredBuilding& b) {
+    return f2f::SquaredBuildingItemKey(b.code, b.stringNumber, b.pointIds.front(), b.pointIds.back(),
+                                       /*keptUnsquared=*/true);
+  };
+  for (f2f::UnsquaredBuilding& b : f.unsquaredBuildings) {
+    if (b.pointIds.empty()) continue;
+    const std::string oldKey = bldgKeyOf(b);
+    b.pointIds.erase(std::remove_if(b.pointIds.begin(), b.pointIds.end(),
+                                    [&](int id) { return liveIds.count(id) == 0; }),
+                     b.pointIds.end());
+    if (!b.pointIds.empty())
+      std::replace(f.dismissedReviewKeys.begin(), f.dismissedReviewKeys.end(), oldKey, bldgKeyOf(b));
+  }
+  f.unsquaredBuildings.erase(std::remove_if(f.unsquaredBuildings.begin(), f.unsquaredBuildings.end(),
+                                            [](const f2f::UnsquaredBuilding& b) { return b.pointIds.size() < 2; }),
+                             f.unsquaredBuildings.end());
 }
 
 /// The live strings, symbols and arcs of the drawing's points, by its own library and settings.
@@ -199,8 +216,12 @@ f2f::FieldToFinishResult BuildDrawingFieldToFinish(const AppCommandState& st) {
   arcs.minRadius = t.arcMinRadius;
   arcs.maxRadius = t.arcMaxRadius;
   arcs.straightSpans = f.straightSpans;
+  f2f::BuildingSquareOptions sq;
+  sq.angleToleranceDeg = t.buildingSquareAngleDeg;
+  sq.maxCornerMove = t.buildingSquareMaxMove;
+  sq.unsquaredBuildings = f.unsquaredBuildings;
   const std::unordered_set<std::string> detached(f.detachedKeys.begin(), f.detachedKeys.end());
-  return f2f::BuildFieldToFinish(st.drawing.surveyPoints, f.library, detached, f.pointCodeOverrides, arcs);
+  return f2f::BuildFieldToFinish(st.drawing.surveyPoints, f.library, detached, f.pointCodeOverrides, arcs, sq);
 }
 
 }  // namespace
@@ -303,6 +324,10 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     st.drawing.userPolylineAttrs.push_back(std::move(attrs));
     ++summary.stringsBuilt;
     for (const f2f::FittedCurve& curve : gs.curves) summary.curvesFitted += curve.keptStraight ? 0 : 1;
+    if (gs.buildingSquare.active && !gs.buildingSquare.keptUnsquared && gs.buildingSquare.squaredCornerCount > 0 &&
+        gs.buildingSquare.maxMove > 1e-5) {
+      ++summary.buildingsSquared;
+    }
   }
 
   // Emit managed block INSERT symbols when the named block exists in the drawing.
@@ -406,9 +431,10 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     }
   }
 
-  // Prune auto-expanded description, code-override and kept-straight records for deleted points.
+  // Prune auto-expanded description, code-override, kept-straight and kept-unsquared records for deleted points.
   auto& codeOverrides = st.drawing.fieldToFinish.pointCodeOverrides;
-  if (!autoExpanded.empty() || !codeOverrides.empty() || !st.drawing.fieldToFinish.straightSpans.empty()) {
+  if (!autoExpanded.empty() || !codeOverrides.empty() || !st.drawing.fieldToFinish.straightSpans.empty() ||
+      !st.drawing.fieldToFinish.unsquaredBuildings.empty()) {
     std::unordered_set<int> liveIds;
     liveIds.reserve(st.drawing.surveyPoints.size());
     for (const SurveyPoint& pt : st.drawing.surveyPoints) liveIds.insert(pt.id);
@@ -441,6 +467,9 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     }
     if (summary.curvesFitted > 0) {
       msg += ", fitted " + std::to_string(summary.curvesFitted) + " arc(s) without PC/PT (listed in FIELDREVIEW)";
+    }
+    if (summary.buildingsSquared > 0) {
+      msg += ", squared " + std::to_string(summary.buildingsSquared) + " building(s) (listed in FIELDREVIEW)";
     }
     msg += ".";
     log->push_back(std::move(msg));
@@ -506,12 +535,13 @@ std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector
 
 namespace {
 
-/// Carries the choices made about automatic arcs over to new point numbers: shots kept straight, arcs settled in
-/// Field Review, and detached arc labels. The keys of the last two end in "<first shot>-<last shot>".
+/// Carries the choices made about automatic arcs and building squaring over to new point numbers.
 void RenumberArcShots(AppCommandState& st, const std::function<int(int)>& renumbered) {
   auto& f = st.drawing.fieldToFinish;
   for (f2f::StraightSpan& s : f.straightSpans)
     for (int& id : s.pointIds) id = renumbered(id);
+  for (f2f::UnsquaredBuilding& b : f.unsquaredBuildings)
+    for (int& id : b.pointIds) id = renumbered(id);
   const auto renumberKey = [&](std::string& key) {
     const std::size_t shots = key.find_last_of(": ");
     const std::size_t dash = key.rfind('-');
@@ -521,8 +551,17 @@ void RenumberArcShots(AppCommandState& st, const std::function<int(int)>& renumb
     };
     key = key.substr(0, shots + 1) + id(shots + 1, dash) + "-" + id(dash + 1, key.size());
   };
-  for (std::string& key : f.dismissedReviewKeys)
-    if (key.rfind("ARC:", 0) == 0 || key.rfind("STRAIGHT:", 0) == 0) renumberKey(key);
+  for (std::string& key : f.dismissedReviewKeys) {
+    if (key.rfind("ARC:", 0) == 0 || key.rfind("STRAIGHT:", 0) == 0 ||
+        key.rfind("SQUARE:", 0) == 0 || key.rfind("UNSQUARED:", 0) == 0) {
+      renumberKey(key);
+    } else if (key.rfind("SQCORNER:", 0) == 0) {
+      const std::size_t colon = key.rfind(':');
+      if (colon != std::string::npos && colon + 1 < key.size()) {
+        key = key.substr(0, colon + 1) + std::to_string(renumbered(std::atoi(key.substr(colon + 1).c_str())));
+      }
+    }
+  }
   for (std::string& key : f.detachedKeys)
     if (f2f::ParseFieldToFinishKey(key).isCurveLabel) renumberKey(key);
 }
@@ -758,7 +797,8 @@ bool FocusFieldReviewItem(AppCommandState& st, const f2f::FieldReviewItem& item,
       expandBox(cx - 22.0, cy - 22.0);
       expandBox(cx + 22.0, cy + 22.0);
     }
-  } else if ((item.kind == f2f::ReviewIssueKind::ZigZag || item.kind == f2f::ReviewIssueKind::FittedArc) &&
+  } else if ((item.kind == f2f::ReviewIssueKind::ZigZag || item.kind == f2f::ReviewIssueKind::FittedArc ||
+              item.kind == f2f::ReviewIssueKind::SquaredBuilding) &&
              !item.relatedPointIds.empty()) {
     // Frame the full reversal span (prev -> cur -> next), or every shot of the arc, with comfortable surrounding context.
     for (int pid : item.relatedPointIds) {
@@ -979,7 +1019,46 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
   }
 
   case f2f::ReviewResolutionAction::AcceptArc:
+  case f2f::ReviewResolutionAction::AcceptSquaredBuilding:
     return DismissFieldReviewItem(st, res.itemKey, log);
+
+  case f2f::ReviewResolutionAction::KeepUnsquared:
+  case f2f::ReviewResolutionAction::RestoreSquaring: {
+    const f2f::ParsedFieldToFinishKey string = f2f::ParseFieldToFinishKey(res.stringKey);
+    const f2f::UnsquaredBuilding entry{string.code, string.stringNumber, res.pointIds};
+    auto& kept = st.drawing.fieldToFinish.unsquaredBuildings;
+    const auto matchesBuilding = [&](const f2f::UnsquaredBuilding& b) {
+      if (b.code != entry.code || b.stringNumber != entry.stringNumber || b.pointIds.size() < 2) return false;
+      std::size_t matched = 0;
+      for (int id : b.pointIds) {
+        if (id > 0 && std::find(entry.pointIds.begin(), entry.pointIds.end(), id) != entry.pointIds.end()) ++matched;
+      }
+      const std::size_t minSize = std::min(b.pointIds.size(), entry.pointIds.size());
+      return matched >= 2 && matched * 2 >= minSize;
+    };
+    const auto at = std::find_if(kept.begin(), kept.end(), matchesBuilding);
+    const bool keep = res.action == f2f::ReviewResolutionAction::KeepUnsquared;
+    if (entry.code.empty() || entry.pointIds.size() < 2 || keep != (at == kept.end())) return false;
+    PushUndoSnapshot(st, "Field Review: " + res.label);
+    auto& dismissed = st.drawing.fieldToFinish.dismissedReviewKeys;
+    const std::string key =
+        f2f::SquaredBuildingItemKey(entry.code, entry.stringNumber, res.pointIdA, res.pointIdB, /*keptUnsquared=*/true);
+    if (!keep) {
+      const std::string storedKey = f2f::SquaredBuildingItemKey(at->code, at->stringNumber, at->pointIds.front(),
+                                                                at->pointIds.back(), /*keptUnsquared=*/true);
+      dismissed.erase(std::remove_if(dismissed.begin(), dismissed.end(),
+                                     [&](const std::string& k) { return k == key || k == storedKey; }),
+                      dismissed.end());
+      kept.erase(at);
+      break;
+    }
+    kept.push_back(entry);
+    if (std::find(dismissed.begin(), dismissed.end(), key) == dismissed.end()) {
+      dismissed.push_back(key);
+      std::sort(dismissed.begin(), dismissed.end());
+    }
+    break;
+  }
 
   case f2f::ReviewResolutionAction::KeepStraight:
   case f2f::ReviewResolutionAction::RestoreArc: {

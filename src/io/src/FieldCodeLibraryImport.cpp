@@ -373,7 +373,8 @@ bool ImportTableRows(const std::vector<std::vector<std::string>>& rows, bool car
   const std::vector<std::string>& firstRow = rows.front();
 
   int colCode = -1, colDesc = -1, colLayer = -1, colType = -1, colSymbol = -1;
-  int colLinetype = -1, colColor = -1, colBreakline = -1, col3d = -1, colPointStyle = -1, colScale = -1, colArcFit = -1;
+  int colLinetype = -1, colColor = -1, colBreakline = -1, col3d = -1, colPointStyle = -1, colScale = -1, colArcFit = -1,
+      colSquareCorners = -1;
 
   // Detect header row by matching common GoSurvey / Carlson / Civil 3D column titles.
   int headerHits = 0;
@@ -414,6 +415,9 @@ bool ImportTableRows(const std::vector<std::vector<std::string>>& rows, bool car
       ++headerHits;
     } else if (h == "auto arc" || h == "arc fit") {
       colArcFit = i;
+      ++headerHits;
+    } else if (h == "square corners" || h == "square" || h == "square buildings") {
+      colSquareCorners = i;
       ++headerHits;
     }
   }
@@ -472,6 +476,7 @@ bool ImportTableRows(const std::vector<std::vector<std::string>>& rows, bool car
     if (colBreakline >= 0) e.breakline = ParseBoolFlag(fieldAt(colBreakline), false);
     if (col3d >= 0) e.connect3d = ParseBoolFlag(fieldAt(col3d), true);
     if (colArcFit >= 0) e.arcFit = ArcFitFromName(fieldAt(colArcFit));
+    if (colSquareCorners >= 0) e.squareCorners = ParseBoolFlag(fieldAt(colSquareCorners), false);
     if (e.breakline && colType < 0) e.kind = f2f::FeatureKind::Line;
     if (colPointStyle >= 0) {
       const std::string ps = fieldAt(colPointStyle);
@@ -720,8 +725,8 @@ bool ExportLibraryToXlsxFile(const std::filesystem::path& file, const f2f::Field
 
     const char* headers[] = {"Code",      "Kind",        "Layer",        "Color",      "Linetype",
                              "Full Description", "Breakline", "3D", "Point Style", "Block Symbol",
-                             "Block Scale", "Auto Arc"};
-    for (std::uint16_t c = 0; c < 12; ++c) {
+                             "Block Scale", "Auto Arc", "Square Corners"};
+    for (std::uint16_t c = 0; c < 13; ++c) {
       wks.cell(1, static_cast<std::uint16_t>(c + 1)).value() = std::string(headers[c]);
     }
     std::uint32_t row = 2;
@@ -739,6 +744,7 @@ bool ExportLibraryToXlsxFile(const std::filesystem::path& file, const f2f::Field
       wks.cell(row, 10).value() = e.blockName;
       wks.cell(row, 11).value() = (std::isfinite(e.blockScale) && e.blockScale > 0.0) ? e.blockScale : 1.0;
       wks.cell(row, 12).value() = std::string(ArcFitName(e.arcFit));
+      wks.cell(row, 13).value() = e.squareCorners ? std::string("Yes") : std::string("No");
       ++row;
     }
 
@@ -750,7 +756,7 @@ bool ExportLibraryToXlsxFile(const std::filesystem::path& file, const f2f::Field
     info.cell(4, 1).value() =
         std::string("Import this .xlsx file (or a downloaded .csv) back into GoSurvey via F2FLIBRARY or F2FTEMPLATE.");
     info.cell(6, 1).value() =
-        std::string("Control codes: BEG/B (begin), END/E (end), CLO/CLS/C (close), PC (begin arc), PT (end arc).");
+        std::string("Control codes: BEG/B (begin), END/E (end), CLO/CLS/C (close), PC (begin arc), PT (end arc), RECT [L|R] [width] (rectangle).");
 
     doc.save();
     doc.close();
@@ -778,7 +784,7 @@ bool ExportLibraryToCsvFile(const std::filesystem::path& file, const f2f::FieldC
       if (err) *err = "Could not create temporary CSV template file.";
       return false;
     }
-    out << "Code,Kind,Layer,Color,Linetype,Full Description,Breakline,3D,Point Style,Block Symbol,Block Scale,Auto Arc\r\n";
+    out << "Code,Kind,Layer,Color,Linetype,Full Description,Breakline,3D,Point Style,Block Symbol,Block Scale,Auto Arc,Square Corners\r\n";
     for (const f2f::FieldCodeEntry& e : lib.entries) {
       if (e.code.empty()) continue;
       char scBuf[64];
@@ -791,7 +797,7 @@ bool ExportLibraryToCsvFile(const std::filesystem::path& file, const f2f::FieldC
           << (e.breakline ? "Yes" : "No") << ',' << (e.connect3d ? "Yes" : "No") << ','
           << CsvEscape(e.pointStyleName) << ',' << CsvEscape(e.blockName) << ','
           << std::string_view(scBuf, static_cast<std::size_t>(scRes.ptr - scBuf)) << ',' << ArcFitName(e.arcFit)
-          << "\r\n";
+          << ',' << (e.squareCorners ? "Yes" : "No") << "\r\n";
     }
     out.flush();
     if (!out.good()) {

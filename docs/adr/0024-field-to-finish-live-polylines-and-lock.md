@@ -28,3 +28,9 @@ Field-to-Finish (#1860) makes the drawing a live result of survey point codes: f
 - A line code may also turn shots that lie on a circle into arcs without `PC`..`PT`. These are the same polyline bulges; the fit is not stored, only repeated on each rebuild. `PC`..`PT` always wins.
 - Each such arc may carry a managed MTEXT label, keyed `CURVE <string key> <first shot>-<last shot>`. It is locked and detached like the linework.
 - A user's choice to keep shots straight is stored by code, string number and point IDs, not by geometry, so it survives rebuilds, renumbering and the loss of a shot.
+
+## Amendment: building squaring and `RECT` shape codes (#1865, 2026-12-28)
+
+- A line code with `squareCorners` enabled (default on for `BLDG`) adjusts near-90° corners to exact 90° on the generated polyline via a global orthogonal least-squares fit, leaving raw `SurveyPoint` coordinates untouched. Corners in the out-of-tolerance band or exceeding the max corner move cap are flagged in Field Review rather than forced.
+- A user's choice to keep a building unsquared (`UnsquaredBuilding`) is stored by code, string number and point IDs, mirroring `StraightSpan` so it survives rebuilds, renumbering and the loss of a shot.
+- The `RECT` control code builds a closed 4-corner rectangle from 2 shots plus a width (right/left of travel) or 3 shots on any line code; synthetic corners carry `pointId = 0` on `GeneratedString` and never create synthetic `SurveyPoint` records.

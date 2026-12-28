@@ -127,6 +127,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           e.breakline = boolOr(eo, "breakline", false);
           e.connect3d = boolOr(eo, "connect3d", true);
           e.arcFit = f2fio::ArcFitFromName(strOr(eo, "arcFit", ""));
+          e.squareCorners = boolOr(eo, "squareCorners", false);
           e.pointStyleName = strOr(eo, "pointStyleName", "");
           e.labelStyleName = strOr(eo, "labelStyleName", "");
           e.blockName = strOr(eo, "blockName", "");
@@ -197,6 +198,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       rt.arcTolerance = numOr(rtObj, "arcTolerance", rt.arcTolerance);
       rt.arcMinRadius = numOr(rtObj, "arcMinRadius", rt.arcMinRadius);
       rt.arcMaxRadius = numOr(rtObj, "arcMaxRadius", rt.arcMaxRadius);
+      rt.buildingSquareAngleDeg = numOr(rtObj, "buildingSquareAngleDeg", rt.buildingSquareAngleDeg);
+      rt.buildingSquareMaxMove = numOr(rtObj, "buildingSquareMaxMove", rt.buildingSquareMaxMove);
       if (rtObj.contains("codeOverrides") && rtObj["codeOverrides"].is_array()) {
         for (const auto& ovo : rtObj["codeOverrides"]) {
           if (!ovo.is_object()) continue;
@@ -222,6 +225,15 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         for (const auto& id : s["points"])
           if (id.is_number_integer()) span.pointIds.push_back(id.get<int>());
         st.drawing.fieldToFinish.straightSpans.push_back(std::move(span));
+      }
+    }
+    if (f2fObj.contains("unsquaredBuildings") && f2fObj["unsquaredBuildings"].is_array()) {
+      for (const auto& b : f2fObj["unsquaredBuildings"]) {
+        if (!b.is_object() || !b.contains("points") || !b["points"].is_array()) continue;
+        GoSurvey::Survey::f2f::UnsquaredBuilding ub{strOr(b, "code", ""), strOr(b, "string", ""), {}};
+        for (const auto& id : b["points"])
+          if (id.is_number_integer()) ub.pointIds.push_back(id.get<int>());
+        st.drawing.fieldToFinish.unsquaredBuildings.push_back(std::move(ub));
       }
     }
     if (f2fObj.contains("dismissedReviewKeys") && f2fObj["dismissedReviewKeys"].is_array()) {

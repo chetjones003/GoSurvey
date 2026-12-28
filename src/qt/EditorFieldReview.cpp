@@ -59,6 +59,8 @@ QColor CategoryTint(f2f::ReviewIssueKind kind, bool dark) {
   case f2f::ReviewIssueKind::DuplicatePoint: return QColor(dark ? "#a78bfa" : "#6d28d9");
   case f2f::ReviewIssueKind::AutoMappedCode: return QColor(dark ? "#34d399" : "#047857");
   case f2f::ReviewIssueKind::FittedArc: return QColor(dark ? "#2dd4bf" : "#0f766e");
+  case f2f::ReviewIssueKind::SquaredBuilding: return QColor(dark ? "#60a5fa" : "#1d4ed8");
+  case f2f::ReviewIssueKind::OutOfSquareCorner: return QColor(dark ? "#fbbf24" : "#b45309");
   }
   return QColor(QtNeutral(dark, 15));
 }
@@ -307,6 +309,12 @@ void EditorWindow::ShowFieldReviewDock() {
                          "Codes set to Soft edge allow 3 times this.");
   auto* arcMinSpin = makeSpin(0.0, 1.0e6, 2, 1.0, unitSuffix);
   auto* arcMaxSpin = makeSpin(0.0, 1.0e8, 2, 100.0, unitSuffix);
+  auto* bldgAngleSpin = makeSpin(0.0, 20.0, 1, 0.5, QString::fromUtf8(" °"));
+  bldgAngleSpin->setObjectName("fieldReviewBuildingSquareAngle");
+  bldgAngleSpin->setToolTip("Building corners within this many degrees of 90° are squared by least squares.");
+  auto* bldgMoveSpin = makeSpin(0.0, 100.0, 3, 0.05, unitSuffix);
+  bldgMoveSpin->setObjectName("fieldReviewBuildingSquareMaxMove");
+  bldgMoveSpin->setToolTip("Maximum plan distance a building corner may move during squaring; corners exceeding this are flagged.");
 
   threshForm->addRow("Rod-height jump", rodSpin);
   threshForm->addRow("Zig-zag angle", zigSpin);
@@ -317,6 +325,8 @@ void EditorWindow::ShowFieldReviewDock() {
   threshForm->addRow("Arc tolerance", arcTolSpin);
   threshForm->addRow("Smallest arc radius", arcMinSpin);
   threshForm->addRow("Largest arc radius", arcMaxSpin);
+  threshForm->addRow("Square angle tol", bldgAngleSpin);
+  threshForm->addRow("Square max move", bldgMoveSpin);
 
   auto* threshBtnRow = new QHBoxLayout;
   auto* applyThreshBtn = new QPushButton("Apply", threshCard);
@@ -352,6 +362,8 @@ void EditorWindow::ShowFieldReviewDock() {
   categoryCombo->addItem("Duplicate point", static_cast<int>(f2f::ReviewIssueKind::DuplicatePoint));
   categoryCombo->addItem("Surface spike", static_cast<int>(f2f::ReviewIssueKind::SurfaceSpike));
   categoryCombo->addItem("Fitted arc", static_cast<int>(f2f::ReviewIssueKind::FittedArc));
+  categoryCombo->addItem("Squared building", static_cast<int>(f2f::ReviewIssueKind::SquaredBuilding));
+  categoryCombo->addItem("Out-of-square corner", static_cast<int>(f2f::ReviewIssueKind::OutOfSquareCorner));
   categoryCombo->setMaximumWidth(145);
 
   filterRow->addWidget(filterEdit, 1);
@@ -595,7 +607,7 @@ void EditorWindow::ShowFieldReviewDock() {
   auto syncThresholdsToUi = [=] {
     const f2f::FieldReviewThresholds t = EffectiveFieldReviewThresholds(m_State);
     const QSignalBlocker b1(rodSpin), b2(zigSpin), b3(xingSpin), b4(dupSpin), b5(spikeGradeSpin), b6(spikeRatioSpin),
-        b7(arcTolSpin), b8(arcMinSpin), b9(arcMaxSpin);
+        b7(arcTolSpin), b8(arcMinSpin), b9(arcMaxSpin), b10(bldgAngleSpin), b11(bldgMoveSpin);
     rodSpin->setValue(t.rodHeightJump);
     zigSpin->setValue(t.zigZagTurnDeg);
     xingSpin->setValue(t.crossingElevDelta);
@@ -605,6 +617,8 @@ void EditorWindow::ShowFieldReviewDock() {
     arcTolSpin->setValue(t.arcTolerance);
     arcMinSpin->setValue(t.arcMinRadius);
     arcMaxSpin->setValue(t.arcMaxRadius);
+    bldgAngleSpin->setValue(t.buildingSquareAngleDeg);
+    bldgMoveSpin->setValue(t.buildingSquareMaxMove);
     const bool writable = !ActiveDrawingReadOnly() && !m_State.blockEditActive;
     applyThreshBtn->setEnabled(writable);
     resetThreshBtn->setEnabled(writable);
@@ -1156,11 +1170,13 @@ void EditorWindow::ShowFieldReviewDock() {
     Refresh();
     populate();
   });
-  // The arc settings shape the linework itself, not only this list, so a change to them redraws it.
+  // Arc and building-squaring settings shape the linework itself, so a change to them redraws it.
   auto showNewThresholds = [=](const f2f::FieldReviewThresholds& before) {
     const f2f::FieldReviewThresholds now = EffectiveFieldReviewThresholds(m_State);
     if (now.arcTolerance != before.arcTolerance || now.arcMinRadius != before.arcMinRadius ||
-        now.arcMaxRadius != before.arcMaxRadius)
+        now.arcMaxRadius != before.arcMaxRadius ||
+        now.buildingSquareAngleDeg != before.buildingSquareAngleDeg ||
+        now.buildingSquareMaxMove != before.buildingSquareMaxMove)
       RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true);
     BumpCadGpuCache(m_State);
     Refresh();
@@ -1181,6 +1197,8 @@ void EditorWindow::ShowFieldReviewDock() {
     f2fSt.reviewThresholds.arcTolerance = arcTolSpin->value();
     f2fSt.reviewThresholds.arcMinRadius = arcMinSpin->value();
     f2fSt.reviewThresholds.arcMaxRadius = std::max(arcMinSpin->value(), arcMaxSpin->value());
+    f2fSt.reviewThresholds.buildingSquareAngleDeg = bldgAngleSpin->value();
+    f2fSt.reviewThresholds.buildingSquareMaxMove = bldgMoveSpin->value();
     showNewThresholds(before);
     threshToggle->setChecked(false);
     populate();
