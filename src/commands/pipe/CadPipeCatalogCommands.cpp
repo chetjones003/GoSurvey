@@ -292,8 +292,9 @@ bool CadPipeCatalogFind(AppCommandState& st, const CadPipeCatalogQuery& asked, s
       log.push_back("PIPECATALOG - " + partTag + " " + sizeDesc + classDesc + ": " + why + ".");
       return false;
     }
-    log.push_back("PIPECATALOG - no " + partTag + " found for " + sizeDesc + classDesc +
-                  ". Import or LIBEXPORT a matching fitting first, or PIPECATALOG with a different size/class.");
+    if (query.reportMissing)
+      log.push_back("PIPECATALOG - no " + partTag + " found for " + sizeDesc + classDesc +
+                    ". Import or LIBEXPORT a matching fitting first, or PIPECATALOG with a different size/class.");
     return false;
   };
   if (sizeTypeMatches.empty())

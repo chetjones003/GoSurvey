@@ -6,7 +6,9 @@ Open **LSA Editor** from the Survey ribbon or type `LSAEDITOR` or `LSA EDITOR`. 
 
 Use **Import** or drop field files onto the editor. Raw imports append to the working session. Opening a saved session replaces it after you have a chance to save your edits.
 
-Import a STAR*NET network into an empty session. The editor reports an error if an import would combine network observations with an existing session.
+After an import, a notice at the right end of the status bar names what came in and offers **Undo**.
+
+Import a STAR*NET network into an empty session. Every network point needs approximate coordinates in the file. The editor reports an error if an import would combine network observations with an existing session.
 
 | Extension | Format |
 |---|---|
@@ -32,6 +34,8 @@ For JobXML, the adjustment uses face readings when they are available, so edits 
 1. Choose **2D** or **3D**, and review the instrument standard errors under **Settings**.
 2. Select **Run adjustment** or press **F5**. **Auto-adjust** can rerun the calculation after edits once you have run an adjustment.
 3. Review the fit and residuals. Double-click a residual to jump to its observations. The fit gauge compares the result with the expected range when there are enough independent measurements for the statistical test.
+   A closed loop, or a chain of linked traverses, is adjusted from the averaged value of each leg. Return shots and
+   ties add independent checks only to an open traverse.
 4. Use the plan to inspect sights and stations. **Ellipses** shows horizontal uncertainty and **Shifts** shows how far the adjustment moved each station. The plan labels any magnification of these graphics. **Replay** shows the station movement again.
 
 ## Command Text editor
@@ -110,7 +114,7 @@ Use **Save** or **Save As** to keep the observations, settings, and original imp
 
 ## Committing to the drawing
 
-After checking the result, select **Accept**, then **Commit to drawing**. The adjusted stations become survey points in the drawing. Use drawing Undo to reverse the commit.
+After checking the result, select **Accept**, then **Commit to drawing**. Each mark becomes one survey point, with its field name as the description. Use drawing Undo to reverse the commit.
 
 ## Reports
 

@@ -258,7 +258,7 @@ void EditorWindow::ShowRawObservationsWindow(int focusPointId) {
   shotsTable->horizontalHeader()->setStretchLastSection(true);
   obsLay->addWidget(shotsTable, 1);
 
-  tabs->addTab(obsTab, "Raw Shots & Setups");
+  tabs->addTab(obsTab, "Raw Shots && Setups");
 
   // ======================== TAB 2: AUDIT TRAIL ========================
   auto* auditTab = new QWidget(tabs);

@@ -106,14 +106,13 @@ std::string CadPipeRunPromptText(const AppCommandState& st) {
     return buf;
   }
   if (phase == PRP::WaitFirstPoint) {
-    PrintRounded(buf, sizeof(buf), "PIPERUN [%s%s wall %.3fin] - start point, or ESC to cancel:",
+    PrintRounded(buf, sizeof(buf), "PIPERUN: Start point of the %s%s pipe, wall %.3f in | ESC cancel",
                   st.pipeRunNominalSize.c_str(), classSuffix.c_str(), st.pipeRunWallThicknessIn);
     return buf;
   }
-  PrintRounded(buf, sizeof(buf), "PIPERUN [%s%s wall %.3fin] - next point (compass %s, fittings %s), or Undo/End/Compass/Fittings, Enter to finish:",
-                st.pipeRunNominalSize.c_str(), classSuffix.c_str(), st.pipeRunWallThicknessIn,
-                st.pipeRunCompassOn ? "on" : "off", st.pipeRunAutoFittings ? "on" : "off");
-  return buf;
+  return "PIPERUN: Next point of the " + st.pipeRunNominalSize + classSuffix + " pipe | [U] undo | [COMPASS] " +
+         (st.pipeRunCompassOn ? "off" : "on") + " | [FITTINGS] " + (st.pipeRunAutoFittings ? "off" : "on") +
+         " | [END] finish | ESC cancel";
 }
 
 namespace {
@@ -291,9 +290,10 @@ bool TryPlanAutoFitBend(AppCommandState& st, CadPipePartType elbowType, const st
   constexpr double kElbowAngleToleranceDeg = 0.5;
   CadPipeCatalogQuery query{elbowType, nominalSize, pressureClass};
   query.standardParts = offAngleDeg <= kElbowAngleToleranceDeg;
+  query.reportMissing = false;  // a smooth bend is an ordinary result
   std::string blockName;
   if (!CadPipeCatalogFind(st, query, &blockName, log))
-    return false;  // CadPipeCatalogFind already logged why
+    return false;
   const int di = CadBlockFindDef(st.drawing.blockDefs, blockName);
   if (di < 0)
     return false;
@@ -1075,9 +1075,18 @@ void AddPipeRunPoint(AppCommandState& st, const ray3d::Vec3& pt, std::vector<std
       return;
     }
   }
-  ps->draftVerts.push_back(pt.x);
-  ps->draftVerts.push_back(pt.y);
-  ps->draftVerts.push_back(pt.z);
+  CadPipeRun next;
+  next.vertsXyz = ps->draftVerts;
+  next.vertsXyz.insert(next.vertsXyz.end(), {pt.x, pt.y, pt.z});
+  next.nominalSize = st.pipeRunNominalSize;
+  next.wallThicknessIn = st.pipeRunWallThicknessIn;
+  std::vector<CadSolidPtr> preview;
+  if (n >= 6 && !CadBuildPipeRunSolids(next, &preview)) {
+    log.push_back("PIPERUN - the pipe cannot turn there: the corner is too sharp or the leg too short for " +
+                  st.pipeRunNominalSize + ". Pick another point.");
+    return;
+  }
+  ps->draftVerts = std::move(next.vertsXyz);
   ++st.pipeRunPerf.clicks;
   SyncLivePipeRun(st);
   log.push_back(CadPipeRunPromptText(st));
@@ -1321,6 +1330,17 @@ bool HandlePipeRunTextInput(const std::string& lineIn, AppCommandState& st, std:
     return true;
   AddPipeRunPoint(st, pt, log);
   return true;
+}
+
+std::optional<ray3d::Plane> CadPipeRunCompassPlane(const AppCommandState& st) {
+  const auto* run = st.sessionAs<stepengine::PipeRunSession>();
+  if (!run || !st.pipeRunCompassOn || run->phase != stepengine::PipeRunPhase::WaitNextPoint ||
+      run->draftVerts.size() < 3)
+    return std::nullopt;
+  const double* last = run->draftVerts.data() + run->draftVerts.size() - 3;
+  ray3d::Plane plane = CadActiveWorkPlane(st);
+  plane.point = {last[0], last[1], last[2]};
+  return plane;
 }
 
 void SubmitPipeRunViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
@@ -2103,6 +2123,9 @@ void HandlePipePropCommand(const std::string& args, AppCommandState& st, std::ve
   PushUndoSnapshot(st, "Change Pipe Properties");
   for (int idx : picked) {
     CadPipeRun candidate = st.drawing.cadPipeRuns[static_cast<size_t>(idx)];
+    // A schedule 40 wall stays schedule 40 at the new size; only a wall the user chose is kept as a number.
+    const CadPipeNpsEntry* was = CadPipeNpsFind(candidate.nominalSize);
+    if (was && std::fabs(candidate.wallThicknessIn - was->sch40WallIn) < 1e-6) candidate.wallThicknessIn = 0.0;
     candidate.nominalSize = sizeTok;
     candidate.pressureClassTag = classTag;
     if (wallGiven)
@@ -2120,6 +2143,11 @@ void HandlePipePropCommand(const std::string& args, AppCommandState& st, std::ve
     if (!CadBuildPipeRunSolids(candidate, &preview)) {
       ++refused;
       continue;
+    }
+    // A run still in its old size's colour takes the new size's; one the user coloured keeps its own.
+    if (static_cast<size_t>(idx) < st.drawing.cadPipeRunAttrs.size()) {
+      std::string& color = st.drawing.cadPipeRunAttrs[static_cast<size_t>(idx)].color;
+      if (was && color == was->colorHex) CadPipeNominalSizeColor(candidate.nominalSize, &color);
     }
     st.drawing.cadPipeRuns[static_cast<size_t>(idx)] = std::move(candidate);
     ++changed;

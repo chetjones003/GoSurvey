@@ -791,7 +791,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   auto* xferCol = new QVBoxLayout(xferCard);
   xferCol->setContentsMargins(18, 14, 18, 14);
   xferCol->setSpacing(10);
-  auto* xferTitle = new QLabel("Import Existing Libraries && JSON Exchange", xferCard);
+  auto* xferTitle = new QLabel("Import Existing Libraries & JSON Exchange", xferCard);
   xferTitle->setProperty("f2fCardTitle", true);
   auto* xferDesc = new QLabel(
       "Bring in an existing Excel workbook (.xlsx), Google Sheets CSV (.csv), Carlson Field-to-Finish (.fld), "

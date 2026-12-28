@@ -18,7 +18,8 @@ point lands on a real endpoint or intersection instead of near it.
 ## Choosing which snaps are active
 
 **Right-click the `OSNAP` button** on the status bar for a checklist, or open
-**Settings → Drafting**. Both edit the same eight toggles.
+**Settings → Object Snap**. Both edit the same settings. The **3D Snap** button (`F4`) has a checklist of its own,
+for the corners, edges and faces of solids.
 
 ![Object snap settings](wiki-img:13-options-drafting.png)
 
@@ -30,12 +31,17 @@ point lands on a real endpoint or intersection instead of near it.
 | **Survey point** | The marker position of a survey point | **On** | High |
 | **Midpoint** | The middle of a line or polyline segment | **On** | Medium |
 | **Node** | A POINT object, and an alignment's PIs — where two tangents meet, over a curve or a spiral group — drawn as a circle with a cross | **On** | Medium |
-| **Geometric center** | The centroid of a closed polyline | **Off** | Medium |
+| **Geometric center** | The centroid of a closed polyline | **On** | Medium |
+| **Quadrant** | The 0°, 90°, 180° and 270° points of a circle or arc | **Off** | Medium |
+| **Station** | Whole stations along an alignment | **Off** | Medium |
+| **Surface** | A point on a surface, at the ground's elevation | **On** | Low |
+| **Point cloud** | A measured point of an attached scan | **Off** | Low |
 | **Apparent intersection** | Points where objects cross **as seen in the current view** but need not meet in space | **Off** | Medium |
 | **Perpendicular** | The foot of a perpendicular from a reference point onto an object | **On** | Lowest |
 | **Nearest** | The closest point of a line, straight polyline segment, spline or alignment (one-shot override only) | — | Lowest |
 
-**Geometric center** and **Apparent intersection** ship **off** — if you want either, tick it first.
+**Quadrant**, **Station**, **Apparent intersection** and **Point cloud** ship **off** — if you want one, tick it first.
+Turn **Point cloud** off again when you finish with a scan: with millions of points on screen it finds one everywhere.
 
 Two related settings live in **Settings → Drafting**: **Aperture (screen px)** (default 14.0), the size of
 the diameter of the snap target circle — a snap is offered within half of it (7 px by default) of the cursor — and **Snap indicator half-size (px)** (default
@@ -63,6 +69,10 @@ clear, so the line stays visible. Along a path the cursor is drawn to:
 - where the path **crosses an object** (with **Intersection** snap on), marked with an X;
 - the **foot of the perpendicular** from the command's reference point — for example the previous
   LINE point — onto the path (with **Perpendicular** snap on), marked with the perpendicular symbol.
+
+Tracking works in a tilted 3D view as well, at the height of the acquired point, and on top of a solid.
+To start a set distance from a corner, type `'CAL end + [6,5]` at the point prompt and click the corner. See
+[[Transparent Commands]].
 
 A real snap inside the aperture always wins. At most seven tracking points are kept (the oldest goes
 first). They are cleared when you pick a point, when the command ends, and when you move away:

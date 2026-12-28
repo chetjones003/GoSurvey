@@ -299,5 +299,5 @@ and Block annotation are not supported.
 
 ## What is not here
 
-GoSurvey has no `XLINE`, `RAY`, `DONUT`, `SOLID`, `REVCLOUD`, `WIPEOUT`, or `MLINE` command.
+GoSurvey has no `XLINE`, `RAY`, `DONUT`, `SOLID`, `WIPEOUT`, or `MLINE` command.
 See [[Known Limitations]].

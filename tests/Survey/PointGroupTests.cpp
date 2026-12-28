@@ -138,6 +138,15 @@ TEST_CASE("A description rule resolves to exactly the matching points", "[pointg
   REQUIRE(Resolve(rule, Sample()) == std::vector<int>{1, 2, 20, 30});
 }
 
+TEST_CASE("A description rule can list several patterns", "[pointgroup]") {
+  const std::vector<Pt> pts = {{1, "EG", "EG"}, {2, "GS 4", "GS 4"}, {3, "TREE", "TREE"}, {4, "PIN, FOUND", "PIN, FOUND"}};
+  PointGroupRule rule;
+  rule.rawDescriptionMatch = "EG, GS*,";  // a trailing comma adds nothing
+  CHECK(Resolve(rule, pts) == std::vector<int>{1, 2});
+  rule.rawDescriptionMatch = "PIN, FOUND";  // a comma that is part of the description
+  CHECK(Resolve(rule, pts) == std::vector<int>{4});
+}
+
 TEST_CASE("A raw-description rule is independent of an edited description", "[pointgroup][req066]") {
   // The reason REQ-066 exists: the office rewrites the description, the field code stands.
   std::vector<Pt> pts = {{1, "Existing ground at NW corner", "EG"}, {2, "Top of curb", "TC"}};

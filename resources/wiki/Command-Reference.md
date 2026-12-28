@@ -29,7 +29,7 @@ for a compact list inside the program.
 | `PDMODE` | — | CAD point display mode | [[Commands/pdmode]] |
 | `PDSIZE` | — | CAD point display size | [[Commands/pdsize]] |
 | `POINT` | — | Place CAD point markers (`PDMODE` / `PDSIZE`) | [[Commands/point]] |
-| `POLYLINE` | `PL` | Draw a connected polyline | [[Commands/polyline]] |
+| `POLYLINE` | `PL`, `PLINE` | Draw a connected polyline | [[Commands/polyline]] |
 | `RECT` | `RECTANG`, `RECTANGLE` | Draw a rectangle (two opposite corners, or a corner with a length and width) | [[Commands/rect]] |
 | `REVCLOUD` | — | Revision cloud: click corners round an area, or convert a closed shape | [[Commands/revcloud]] |
 | `SPLINE` | `SPL` | Draw a NURBS spline (Fit or CV) | [[Commands/spline]] |
@@ -651,7 +651,7 @@ for a compact list inside the program.
 | `PLAN` | — | [[Commands/plan]] |
 | `PLOTSCALE` | `PSCALE` | [[Commands/plotscale]] |
 | `POINT` | — | [[Commands/point]] |
-| `POLYLINE` | `PL` | [[Commands/polyline]] |
+| `POLYLINE` | `PL`, `PLINE` | [[Commands/polyline]] |
 | `POLYSOLID` | `PSOLID` | [[Commands/polysolid]] |
 | `PRESSPULL` | `PP` | [[Commands/presspull]] |
 | `PROFILEVIEW` | — | [[Commands/profileview]] |

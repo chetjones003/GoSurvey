@@ -241,8 +241,10 @@ void Consider(SnapPickAccum* acc, double wx, double wy, double px, double py, Ki
 ///        is the same interpolation (REQ-058). Without it the candidate defaulted to Z 0 and was
 ///        measured against the cursor ray at the wrong depth — the snap was either missed entirely
 ///        or accepted and then committed on the datum instead of on the segment.
+/// \param anywhere the user asked for Perpendicular by name, so pointing at any part of the segment is enough.
 void AppendPerpendicularFromRef(double refX, double refY, double wx, double wy, double ax, double ay, double bx,
-                                double by, double tolWorld, SnapPickAccum* acc, double az = 0.0, double bz = 0.0) {
+                                double by, double tolWorld, SnapPickAccum* acc, double az = 0.0, double bz = 0.0,
+                                bool anywhere = false) {
   const double vx = bx - ax;
   const double vy = by - ay;
   const double len2 = vx * vx + vy * vy;
@@ -252,6 +254,13 @@ void AppendPerpendicularFromRef(double refX, double refY, double wx, double wy, 
   t = std::clamp(t, 0.0, 1.0);
   const double qx = ax + t * vx;
   const double qy = ay + t * vy;
+  if (anywhere) {
+    const double u = std::clamp(((wx - ax) * vx + (wy - ay) * vy) / len2, 0.0, 1.0);
+    const double d = acc->ray ? ray3d::RaySegmentDistance(*acc->ray, {ax, ay, az}, {bx, by, bz})
+                              : std::hypot(ax + u * vx - wx, ay + u * vy - wy);
+    ConsiderSnap(acc, wx, wy, qx, qy, Kind::Perpendicular, d * d, tolWorld, az + t * (bz - az), true);
+    return;
+  }
   Consider(acc, wx, wy, qx, qy, Kind::Perpendicular, tolWorld, az + t * (bz - az));
 }
 
@@ -915,7 +924,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
           if (havePerpRef)
             for (const doc::EntitySnapChord& c : chords)
               AppendPerpendicularFromRef(refPx, refPy, wx, wy, c.a.x, c.a.y, c.b.x, c.b.y, tolWorld, &acc, c.a.z,
-                                         c.b.z);
+                                         c.b.z, onlyKind != nullptr);
           if (wantNearest) {  // REQ-443: the one point of the drawn path nearest the cursor
             bool found = false;
             double best = std::numeric_limits<double>::infinity();
@@ -1606,7 +1615,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
           double lx0 = 0.0, ly0 = 0.0, lx1 = 0.0, ly1 = 0.0;
           pdfToLocal(SL[i],     SL[i + 1], &lx0, &ly0);
           pdfToLocal(SL[i + 2], SL[i + 3], &lx1, &ly1);
-          AppendPerpendicularFromRef(refPx, refPy, wx, wy, lx0, ly0, lx1, ly1, tolWorld, &acc);
+          AppendPerpendicularFromRef(refPx, refPy, wx, wy, lx0, ly0, lx1, ly1, tolWorld, &acc, 0.0, 0.0,
+                                     onlyKind != nullptr);
         }
       }
 

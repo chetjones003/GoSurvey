@@ -7,6 +7,8 @@
 
 Create a cylinder solid: CYLINDER <X,Y[,Z]> <radius> <height>
 
+Each size can be clicked or typed. A negative height builds down.
+
 See [[Drawing Tools]] for related tools and workflows.
 
 ---

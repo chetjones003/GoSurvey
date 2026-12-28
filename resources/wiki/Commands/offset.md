@@ -20,6 +20,8 @@ OFFSET: Pick side of object (polyline/ellipse use closest edge) | ESC cancel
 2. **Pick the object.**
 3. **Click the side** to offset toward, or the through-point.
 
+In a tilted view the side is judged at the object's own height.
+
 Circles and arcs offset **concentrically**. Polylines and ellipses offset as a whole, using the
 closest edge to decide the side.
 

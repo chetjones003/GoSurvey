@@ -445,7 +445,7 @@ void StartPolylineCommand(AppCommandState& st, std::vector<std::string>& log) {
   st.selectedSurveyPointIndices.clear();
   stepengine::BeginSession(st, std::make_unique<stepengine::PolylineSession>(false), /*recordAsLastCommand=*/true);
   log.push_back("POLYLINE — click points; click the FIRST point to close, Enter to finish open. "
-                "(CLOSE/CL, END still work.) A / 2P bearing lock; ortho; ESC cancels.");
+                "(C to close, END still work.) A / 2P bearing lock; ortho; ESC cancels.");
 }
 
 
@@ -455,7 +455,7 @@ void StartPolyline3dCommand(AppCommandState& st, std::vector<std::string>& log) 
   stepengine::BeginSession(st, std::make_unique<stepengine::PolylineSession>(true), /*recordAsLastCommand=*/false);
   log.push_back("3DPOLY — vertices carry their own elevation: type X,Y,Z (or @dx,dy,dz), or snap. "
                 "X,Y alone uses the snapped point's elevation, else ELEV. Click the FIRST point to "
-                "close, Enter to finish open. (CLOSE/CL, END still work.) ESC cancels.");
+                "close, Enter to finish open. (C to close, END still work.) ESC cancels.");
 }
 
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log) {
@@ -533,7 +533,7 @@ bool CadRectCorners(const AppCommandState& st, double x1, double y1, double x2, 
 
 }  // namespace stepengine
 
-void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, double y2,
+void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, double y2, double z,
                      std::vector<std::string>& log) {
   double xs[4], ys[4];
   double length = 0.0, width = 0.0;
@@ -562,7 +562,7 @@ void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, doubl
       st.drawing.userPolylineOffsets.push_back(0);
     const int baseVert = st.drawing.userPolylineOffsets.back();
     for (int i = 0; i < 4; ++i)
-      st.drawing.pushVertex(CadPolyVertex{xs[i], ys[i], CadCommitElevation(st)});
+      st.drawing.pushVertex(CadPolyVertex{xs[i], ys[i], z});
     st.drawing.userPolylineOffsets.push_back(baseVert + 4);
     SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
     SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());
@@ -1015,8 +1015,9 @@ bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<s
   }
 
   constexpr double kCloseEps = 1e-4;
+  // Elevation counts: in an upright UCS a vertex straight above the first one is a different point.
   if (pl->draftVerts.size() >= 9 && std::fabs(x - pl->firstX) <= kCloseEps &&
-      std::fabs(y - pl->firstY) <= kCloseEps) {
+      std::fabs(y - pl->firstY) <= kCloseEps && std::fabs(vz - pl->draftVerts[2]) <= kCloseEps) {
     if (!pl->draftBulge.empty())
       pl->draftBulge.back() = CadPolylineDraftBulgeForNextPoint(st, pl->firstX, pl->firstY);
     CommitPolylineDraft(st, true, log);

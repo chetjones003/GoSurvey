@@ -218,10 +218,11 @@ struct SnapCtx {
     const auto it = seen.find(key);
     if (it != seen.end()) {
       out[it->second].weight = std::max(out[it->second].weight, weight);
+      out[it->second].linework = out[it->second].linework || weight < 3.5f;
       return;
     }
     seen.emplace(key, out.size());
-    out.push_back({vx, vy, weight});
+    out.push_back({vx, vy, weight, weight < 3.5f});
     if (out.size() >= maxPoints)
       stop = true;
   }
@@ -248,7 +249,7 @@ struct SnapCtx {
     // quadrant points, not a ring of vertices: the centre is the strongest point (weight 4), the quadrants weight 2.
     const bool ring = closed || dist(0, n - 1) < 0.75f;
     if (ring && n >= (hadCurve ? 4u : 12u)) {
-      const size_t m = (!closed && dist(0, n - 1) < 0.75f) ? n - 1 : n; // the duplicate end point is not a vertex
+      const size_t m = dist(0, n - 1) < (closed ? 0.05f : 0.75f) ? n - 1 : n; // the duplicate end point is not a vertex
       float cx = 0.f, cy = 0.f;
       for (size_t i = 0; i < m; ++i) {
         cx += p[i].first;

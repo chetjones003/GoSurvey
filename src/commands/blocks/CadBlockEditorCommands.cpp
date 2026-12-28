@@ -1,5 +1,6 @@
 #include "CadBlocks.hpp"
 #include "blocks/CadBlocksInternal.hpp"
+#include "clipboard/CadClipboardCommands.hpp"
 #include "blocks/CadBlockCreateInternal.hpp"
 #include "connect/CadBlockConnectInternal.hpp"
 #include "CadCommands.hpp"
@@ -1533,6 +1534,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     PushUndoSnapshot(st, "Pasteblock");
+    AddClipboardLayers(st);
     for (CadBlockDefinition& def : defs)
       st.drawing.blockDefs.push_back(std::move(def));
     for (size_t i = 0; i < refs.size(); ++i) {

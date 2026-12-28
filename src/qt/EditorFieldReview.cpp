@@ -217,11 +217,13 @@ void EditorWindow::ShowFieldReviewDock() {
   prevBtn->setObjectName("fieldReviewPrev");
   prevBtn->setToolTip("Previous issue (auto-zooms)");
   prevBtn->setFixedWidth(28);
+  prevBtn->setStyleSheet("padding:0;");
 
   auto* nextBtn = new QPushButton(QString::fromUtf8("▶"), content);
   nextBtn->setObjectName("fieldReviewNext");
   nextBtn->setToolTip("Next issue (auto-zooms)");
   nextBtn->setFixedWidth(28);
+  nextBtn->setStyleSheet("padding:0;");
 
   auto* aliasesToggle = new QPushButton("Fixes", content);
   aliasesToggle->setObjectName("fieldReviewAliasesToggle");
@@ -745,6 +747,7 @@ void EditorWindow::ShowFieldReviewDock() {
     const bool writable = !ActiveDrawingReadOnly() && !m_State.blockEditActive;
     const f2f::FieldReviewItem* it = currentItemPtr();
     if (!it) {
+      kindBadge->setStyleSheet({});  // drop the last issue's color
       kindBadge->setText(itemsPtr->empty() ? QString::fromUtf8("✓ Clean") : "None");
       detailTitle->setText(itemsPtr->empty() ? "No field review issues found" : "Select an issue above");
       detailReason->setText(itemsPtr->empty() ? "All surveyed linework, codes, and surfaces passed checks." : "");

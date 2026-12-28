@@ -268,40 +268,6 @@ std::unordered_map<std::string, std::string> BuildPlotStyleNamesByHandle(const s
   return result;
 }
 
-/// Each layer's plot style and Plot flag.
-void ApplyDxfLayerPlotSettings(const std::vector<DxfPair>& pairs,
-                            const std::unordered_map<std::string, std::string>& namesByHandle,
-                            AppCommandState& st) {
-  size_t begin = 0, end = 0;
-  if (!FindSectionBounds(pairs, "TABLES", &begin, &end)) return;
-  for (size_t i = begin; i < end; ++i) {
-    if (pairs[i].code != 0 || !EqCiStr(pairs[i].value, "LAYER")) continue;
-    size_t j = i + 1;
-    while (j < end && pairs[j].code != 0) ++j;
-    std::string name, styleHandle;
-    bool plottable = true;
-    for (size_t k = i + 1; k < j; ++k) {
-      if (pairs[k].code == 2) name = Trim(pairs[k].value);
-      else if (pairs[k].code == 390) styleHandle = Trim(pairs[k].value);
-      else if (pairs[k].code == 290) plottable = Trim(pairs[k].value) != "0";
-    }
-    const auto style = namesByHandle.find(NormalizeDxfHandle(std::move(styleHandle)));
-    if (!name.empty() && (style != namesByHandle.end() || !plottable)) {
-      auto row = std::find_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
-                              [&](const CadLayerRow& r) { return EqCiStr(r.name, name); });
-      if (row == st.drawing.drawingLayerTable.end()) {
-        CadLayerRow added{};
-        added.name = name;
-        row = st.drawing.drawingLayerTable.insert(st.drawing.drawingLayerTable.end(), std::move(added));
-      }
-      row->plottable = plottable;
-      if (style != namesByHandle.end())
-        row->plotStyleName = style->second;
-    }
-    i = j - 1;
-  }
-}
-
 bool LoadDxfPairs(const std::filesystem::path& path, std::vector<DxfPair>* out, std::string* err) {
   out->clear();
   std::ifstream in(path, std::ios::binary);
@@ -410,22 +376,13 @@ bool NamedColorToRgbPacked(const std::string& c, uint32_t* rgb) {
   return false;
 }
 
-uint32_t ResolveLayerRgbPacked(const std::unordered_map<std::string, uint32_t>& layerRgb,
-                               const std::string& layer) {
-  auto it = layerRgb.find(layer);
-  if (it != layerRgb.end())
-    return it->second & 0xFFFFFFu;
-  return DxfRgbPackedFromAci(7);
-}
-
 std::string HexFromRgbPacked(uint32_t rgb) {
   char buf[16];
   std::snprintf(buf, sizeof(buf), "#%06X", static_cast<unsigned>(rgb & 0xFFFFFFu));
   return std::string(buf);
 }
 
-std::string EntityColorStorage(int color62, bool has420, int rgb420, const std::string& layer,
-                               const std::unordered_map<std::string, uint32_t>& layerRgb) {
+std::string EntityColorStorage(int color62, bool has420, int rgb420) {
   uint32_t rgb = 0;
   if (has420) {
     rgb = static_cast<uint32_t>(rgb420) & 0xFFFFFFu;
@@ -433,9 +390,53 @@ std::string EntityColorStorage(int color62, bool has420, int rgb420, const std::
   }
   const int aci = NormalizeAci(color62);
   if (aci == 256)
-    return HexFromRgbPacked(ResolveLayerRgbPacked(layerRgb, layer));
+    return "ByLayer";
   rgb = DxfRgbPackedFromAci(aci);
   return HexFromRgbPacked(rgb);
+}
+
+/// Each layer's color, On/Frozen/Locked state, plot style and Plot flag.
+void ApplyDxfLayerTable(const std::vector<DxfPair>& pairs,
+                        const std::unordered_map<std::string, std::string>& namesByHandle,
+                        AppCommandState& st) {
+  size_t begin = 0, end = 0;
+  if (!FindSectionBounds(pairs, "TABLES", &begin, &end)) return;
+  for (size_t i = begin; i < end; ++i) {
+    if (pairs[i].code != 0 || !EqCiStr(pairs[i].value, "LAYER")) continue;
+    size_t j = i + 1;
+    while (j < end && pairs[j].code != 0) ++j;
+    std::string name, styleHandle;
+    bool plottable = true, has420 = false;
+    int color62 = 7, rgb420 = 0, flags = 0;
+    for (size_t k = i + 1; k < j; ++k) {
+      if (pairs[k].code == 2) name = Trim(pairs[k].value);
+      else if (pairs[k].code == 390) styleHandle = Trim(pairs[k].value);
+      else if (pairs[k].code == 290) plottable = Trim(pairs[k].value) != "0";
+      else if (pairs[k].code == 62) ParseIntFlexible(pairs[k].value, &color62);
+      else if (pairs[k].code == 420) has420 = ParseIntFlexible(pairs[k].value, &rgb420);
+      else if (pairs[k].code == 70) ParseIntFlexible(pairs[k].value, &flags);
+    }
+    const auto style = namesByHandle.find(NormalizeDxfHandle(std::move(styleHandle)));
+    if (!name.empty()) {
+      auto row = std::find_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
+                              [&](const CadLayerRow& r) { return EqCiStr(r.name, name); });
+      if (row == st.drawing.drawingLayerTable.end()) {
+        CadLayerRow added{};
+        added.name = name;
+        row = st.drawing.drawingLayerTable.insert(st.drawing.drawingLayerTable.end(), std::move(added));
+      }
+      row->plottable = plottable;
+      row->on = color62 >= 0;  // a negative color number is a layer turned off
+      row->frozen = (flags & 1) != 0;
+      row->locked = (flags & 4) != 0;
+      // Color 7 is "White", which draws black on paper; a true-color white would not.
+      const int aci = NormalizeAci(color62);
+      row->color = !has420 && (aci == 7 || aci == 256) ? "White" : EntityColorStorage(color62, has420, rgb420);
+      if (style != namesByHandle.end())
+        row->plotStyleName = style->second;
+    }
+    i = j - 1;
+  }
 }
 
 /// Finds DXF section body `[contentBegin, contentEnd)` — indices of pairs inside section before ENDSEC.

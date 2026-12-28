@@ -103,6 +103,7 @@ struct CadPipeCatalogQuery {
   CadPipePressureClass pressureClass = CadPipePressureClass::None;
   std::string secondSize;     ///< a reducer's other end, or the branch; empty takes a user's part of any
   bool standardParts = true;  ///< whether a standard part will do when the user has none
+  bool reportMissing = true;  ///< whether finding no part is worth a log line
 };
 /// Catalog lookup (issue #486 increment B4 / REQ-345): maps (size, class, part type) to a block
 /// definition name in the bundled/user fittings library, importing it into \p st.drawing.blockDefs if it

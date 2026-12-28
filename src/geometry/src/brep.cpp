@@ -1234,9 +1234,6 @@ const char* ProblemText(Problem p) {
            "there.";
   case Problem::ChamferVertexNotSimple:
     return "More than three edges meet at one end of this edge, so it cannot be chamfered alone.";
-  case Problem::ChamferCornerPartial:
-    return "Some of the edges that share a corner are selected and some are not; select all three, "
-           "or none of them.";
   case Problem::ChamferCornerNotOrthogonal:
     return "The three faces at that corner are not square to each other, which this chamfer does "
            "not yet bevel.";

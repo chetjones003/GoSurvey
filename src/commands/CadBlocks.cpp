@@ -306,6 +306,16 @@ int ImportCadBlocksFromPathImpl(AppCommandState& dest, const char* pathUtf8, std
         a.height *= toDestScale;
     }
   }
+  // The file's objects take their layers' colors, so layers this drawing lacks come along. A layer it
+  // already has keeps its own settings.
+  if (ext == ".dxf") {
+    for (const CadLayerRow& row : scratch.drawing.drawingLayerTable) {
+      const bool present = std::any_of(dest.drawing.drawingLayerTable.begin(), dest.drawing.drawingLayerTable.end(),
+                                       [&](const CadLayerRow& r) { return CadBlockEqCi(r.name, row.name); });
+      if (!present)
+        dest.drawing.drawingLayerTable.push_back(row);
+    }
+  }
   const bool skipWrapDuringBedit = ext == ".sat" && dest.blockEditActive && dropLooseSatGeometry;
   int n = 0;
   for (CadBlockDefinition& d : scratch.drawing.blockDefs)
@@ -635,8 +645,12 @@ bool CadBlocksImportLibraryEntry(AppCommandState& st, const CadBlockLibraryEntry
     return CadBlockFindDef(st.drawing.blockDefs, entry.name) >= 0;
   const int nBefore = static_cast<int>(st.drawing.blockDefs.size());
   const bool dropLoose = !entry.isFitting;
-  if (ImportCadBlocksFromPathImpl(st, entry.path.c_str(), log, dropLoose) < 0)
+  // Placing a library part is not a file import to the user: where it was read from matters only if that failed.
+  std::vector<std::string> importLog;
+  if (ImportCadBlocksFromPathImpl(st, entry.path.c_str(), importLog, dropLoose) < 0) {
+    log.insert(log.end(), importLog.begin(), importLog.end());
     return false;
+  }
   return CadBlockFindDef(st.drawing.blockDefs, entry.name) >= 0 || static_cast<int>(st.drawing.blockDefs.size()) > nBefore;
 }
 

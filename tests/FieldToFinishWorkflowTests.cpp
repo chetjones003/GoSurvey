@@ -314,6 +314,7 @@ TEST_CASE("F2F Slice 3: live breaklines and ground points drive TIN surface and 
   CHECK(surf.fieldToFinishPoints);
   REQUIRE(surf.tin != nullptr);
   CHECK(surf.vertexCount() == 4);  // OHW points (5, 6) excluded from ground surface!
+  CHECK(SurfaceBreaklineCount(st, surf) == 1);  // EP1; the overhead wire is not a breakline
 
   // Because EP1 forces breakline edge (0,0,10)-(10,10,10), elevation at center (5,5) must be 10.0!
   double zCenter1 = 0.0;
@@ -1204,4 +1205,21 @@ TEST_CASE("F2F Issue #1863: rebuild drawing through a second client standard, pr
 
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST_CASE("Crossing Field to Finish lines can be settled", "[f2f][surface]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  st.drawing.surveyPoints = {MakeSurveyPt(1, 0.0, 0.0, 10.0, "EP1 BEG"), MakeSurveyPt(2, 10.0, 10.0, 10.0, "EP1 END"),
+                             MakeSurveyPt(3, 10.0, 0.0, 20.0, "EP2 BEG"), MakeSurveyPt(4, 0.0, 10.0, 20.0, "EP2 END")};
+  REQUIRE(CreateOrLinkFieldToFinishSurface(st, {}, &log));
+  REQUIRE(st.drawing.cadSurfaces[0].breaklines.empty());  // both come from the points
+  REQUIRE(SurfaceCrossingRows(st, 0).size() == 1);
+  char line[] = "SURFCROSSBL Existing Ground, RESOLVE, 5, 5, HIGHER";
+  ProcessCommandLineSubmit(line, sizeof(line), st, log);
+  CHECK(SurfaceCrossingRows(st, 0).empty());
+  double z = 0.0;
+  const CadSurface& surf = st.drawing.cadSurfaces[0];
+  REQUIRE(TinSurfaceQuery(surf.tin->vertsXyz, surf.tin->indices).elevationAt(5.0, 5.0, &z));
+  CHECK(z == Catch::Approx(20.0).margin(1e-6));
 }

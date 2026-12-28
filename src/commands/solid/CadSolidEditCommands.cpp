@@ -50,10 +50,11 @@ std::vector<int> SelectedCircleIndices(const AppCommandState& st) {
 }
 
 // If s is a right circular cylinder (2 half-cylinder faces + 2 caps, as built by MakeCylinder/PRESSPULL),
-// extract its axis midpoint, direction and radius. Used to turn a short PRESSPULL cylinder into a
+// extract its axis midpoint, direction, radius and length. Used to turn a short PRESSPULL cylinder into a
 // through-hole cutter when BooleanSubtract would otherwise refuse "only partly enters".
-bool TryGetCylinderInfo(const brep::Solid& s, brep::Vec3* outCentre, brep::Vec3* outNormal, double* outRadius) {
-  if (!outCentre || !outNormal || !outRadius) return false;
+bool TryGetCylinderInfo(const brep::Solid& s, brep::Vec3* outCentre, brep::Vec3* outNormal, double* outRadius,
+                        double* outLength) {
+  if (!outCentre || !outNormal || !outRadius || !outLength) return false;
   if (s.faces.size() != 4 || s.vertices.size() != 4 || s.edges.size() != 6) return false;
   int cylIdx = -1;
   int cylCount = 0, planeCount = 0;
@@ -77,6 +78,7 @@ bool TryGetCylinderInfo(const brep::Solid& s, brep::Vec3* outCentre, brep::Vec3*
   *outCentre = ray3d::Add(base, ray3d::Scale(dir, len*0.5));
   *outNormal = dir;
   *outRadius = r;
+  *outLength = len;
   return true;
 }
 
@@ -278,14 +280,21 @@ void CommitBoolean(AppCommandState& st, CadBooleanOp op, const std::vector<int>&
         std::vector<brep::Solid> r;
         brep::Problem why = brep::Problem::Ok;
         if (!brep::BooleanSubtract(piece, sub, &r, &why)) {
-          // If a short PRESSPULL cylinder only partly enters, retry as a through-hole
-          // using its axis/radius with auto-depth (common UX: user pulls a small nub to
-          // indicate a hole location, not the exact depth).
-          brep::Vec3 cc, nn; double rr;
-          if (why == brep::Problem::BooleanCurvedFace && TryGetCylinderInfo(sub, &cc, &nn, &rr)) {
+          // A cylinder that stands out of the solid and ends inside it is a hole that deep. One that is
+          // flush, buried or not touching only marks a location: retry as a through-hole using its
+          // axis/radius with auto-depth (common UX: user pulls a small nub to show where the hole goes).
+          brep::Vec3 cc, nn; double rr, len;
+          if (why == brep::Problem::BooleanCurvedFace && TryGetCylinderInfo(sub, &cc, &nn, &rr, &len)) {
             brep::Solid cut;
             brep::Problem why2 = brep::Problem::Ok;
+            const brep::Vec3 half = ray3d::Scale(nn, len * 0.5);
+            if (brep::SubtractBlindBore(piece, ray3d::Sub(cc, half), ray3d::Add(cc, half), rr, &cut, &why2)) {
+              next.push_back(std::move(cut));
+              continue;
+            }
             if (brep::SubtractCircleThrough(piece, cc, nn, rr, &cut, &why2)) {
+              log.push_back(verb + " — that cylinder does not stand out of the solid, so it was read as the place for a "
+                                   "hole and cut all the way through.");
               next.push_back(std::move(cut));
               continue;
             }
@@ -876,7 +885,7 @@ bool HandlePressPullTextInput(const std::string& lineIn, AppCommandState& st,
     log.push_back("PRESSPULL — \"" + line + "\" is not a distance. Type a non-zero number, or ESC.");
     return true;
   }
-  const double signedD = pp->distPickValid ? std::copysign(d, pp->distPick) : d;
+  const double signedD = CadTypedAlongPick(d, pp->distPickValid, pp->distPick);
   CommitPressPull(st, signedD, log);
   return true;
 }
@@ -901,12 +910,10 @@ void CadResolvePressPullPick(AppCommandState& st, const ray3d::Vec3& cursorOnPla
   if (!pp)
     return;
   pp->distPickValid = false;
-  if (pp->phase != stepengine::PressPullPhase::WaitDistance)
+  if (pp->phase != stepengine::PressPullPhase::WaitDistance) {
+    pp->distFrom.reset();
     return;
-
-  (void)cursorOnPlane;
-  if (!ray || !ray->valid())
-    return;
+  }
 
   ray3d::Vec3 anchor{};
   ray3d::Vec3 axis{};
@@ -917,13 +924,8 @@ void CadResolvePressPullPick(AppCommandState& st, const ray3d::Vec3& cursorOnPla
     anchor = pp->profile.plane.origin;
     axis = pp->profile.plane.zAxis;
   }
-  double d = 0.0;
-  if (!CadAxisDragParam(anchor, axis, *ray, &d))
-    return;
-  if (!std::isfinite(d) || std::fabs(d) <= 1e-9)
-    return;
-  pp->distPick = d;
-  pp->distPickValid = true;
+  const ray3d::Vec3 from = CadSolidDragFrom(pp->distFrom, anchor, axis, ray);
+  pp->distPickValid = CadSolidAxisPick(st, from, axis, cursorOnPlane, ray, &pp->distPick);
 }
 
 bool CadApplyPushPull(AppCommandState& st, const SelectedSubObject& ref, double distance,

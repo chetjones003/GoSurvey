@@ -508,7 +508,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   workspaceFrameLayout->addWidget(splitter, 1);
   centralLayout->addWidget(workspaceFrame, 1);
   setCentralWidget(central);
-  m_Toast = new LsaToast(central);
+  m_Toast = new LsaToast(this);
   m_Toast->undo = [this] { StepEdits(true); };
   setStyleSheet(AdjustmentChromeStyle(!qApp->property("cadLightTheme").toBool()));
   m_TextStatus = new QLabel(this);
@@ -722,15 +722,16 @@ QWidget* AdjustmentWindow::BuildObservationsPage(QWidget* parent) {
     label->setObjectName(name);
     label->setAlignment(Qt::AlignCenter);
     emptyLayout->addWidget(label);
+    return label;
   };
-  line("Drop raw files here", "adjustmentEmptyTitle");
+  m_EmptyTitle = line("Drop raw files here", "adjustmentEmptyTitle");
   line("Trimble JobXML (.jxl, .xml)  ·  Carlson .rw5  ·  Autodesk .fbk  ·  STAR*NET .dat", "adjustmentEmptyNote");
   emptyLayout->addSpacing(8);
   auto* choose = new QPushButton("Choose files…", empty);
   connect(choose, &QPushButton::clicked, this, [this] { Import(); });
   emptyLayout->addWidget(choose, 0, Qt::AlignCenter);
   emptyLayout->addSpacing(8);
-  line("Or type traverse commands in the Commands tab.", "adjustmentEmptyNote");
+  m_EmptyHint = line("Or type traverse commands in the Commands tab.", "adjustmentEmptyNote");
   emptyLayout->addStretch(3);
   m_ObservationPages->addWidget(empty);
 
@@ -830,7 +831,7 @@ QWidget* AdjustmentWindow::BuildObservationsPage(QWidget* parent) {
   for (int column : {0, 1}) m_RawObservations->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Fixed);
   m_RawObservations->setColumnWidth(0, 34);
   m_RawObservations->setColumnWidth(1, 48);
-  m_RawObservations->horizontalHeader()->setStretchLastSection(true);
+  m_RawObservations->horizontalHeader()->setStretchLastSection(false);  // it would squeeze the last column; scroll instead
   m_LegReductionTable = new QTableWidget(tables);
   m_LegReductionTable->setObjectName("adjustmentLegReductions");
   m_LegReductionTable->setColumnCount(8);
@@ -988,7 +989,7 @@ void AdjustmentWindow::RefreshFilesAndSummary() {
                                         : QString("Precision: perfect"));
   } else if (braced.canAdjustAsNetwork) {
     lines << QString("Braced traverse (%1 backsight readings along prior legs)").arg(braced.reciprocalBacksightCount);
-  } else {
+  } else if (!HasNetwork(data)) {
     lines << "Open traverse (no closure or brace ties).";
   }
   const auto& result = m_State.traverseLsaResult;
@@ -1639,6 +1640,8 @@ void AdjustmentWindow::JumpFromResidualRow(int row) {
   if (!fromItem || !toItem) return;
   const int targetFrom = fromItem->data(Qt::UserRole).toInt();
   const int targetTo = toItem->data(Qt::UserRole).toInt();
+  const auto* kind = m_Residuals->item(row, 0);
+  if (HasNetwork(m_PreviewData) && kind && ShowNetworkLine(targetFrom, targetTo, kind->text())) return;
   ShowSight(targetFrom, targetTo);
 }
 
@@ -2019,7 +2022,8 @@ void AdjustmentWindow::PresentResult() {
     const int sid = result.stationIds[row];
     double unadjE = 0.0, unadjN = 0.0;
     bool hasUnadj = false;
-    if (sid == m_Data.startStationId) { unadjE = m_Data.startEasting; unadjN = m_Data.startNorthing; hasUnadj = true; }
+    // A network has no starting station of its own: every point's first position is in networkStations.
+    if (sid == m_Data.startStationId && !HasNetwork(m_Data)) { unadjE = m_Data.startEasting; unadjN = m_Data.startNorthing; hasUnadj = true; }
     else {
       for (const TraverseLeg& l : m_Data.legs) {
         if (l.stationId == sid && l.computed) { unadjE = l.computedEasting; unadjN = l.computedNorthing; hasUnadj = true; break; }

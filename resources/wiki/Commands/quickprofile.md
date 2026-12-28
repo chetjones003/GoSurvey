@@ -7,6 +7,8 @@
 
 Quick profile along two points: QUICKPROFILE <surface>[, <x1>, <y1>, <x2>, <y2>]
 
+With a surface selected, choose **Quick Profile** and click both ends. A window opens with the profile graph.
+
 See [[Point Groups and Surfaces]] for related tools and workflows.
 
 ---
