@@ -1,5 +1,6 @@
 #pragma once
 
+#include <GoSurvey/Survey/FieldUtilityNetwork.hpp>
 #include <GoSurvey/Survey/SurveyPointRecords.hpp>
 
 #include <cstdint>
@@ -38,6 +39,7 @@ struct FieldCodeEntry {
   bool connect3d = true;              ///< True: 3D vertices from point Z; false: flatten Z to 0.
   ArcFit arcFit = ArcFit::Off;        ///< Line codes: draw shots that lie on a circle as arcs (issue #1864).
   bool squareCorners = false;         ///< Line codes: square near-90° corners by least squares (issue #1865).
+  bool utilityStructure = false;      ///< Structure codes: rim/invert utility structure (e.g. MH, CB; issue #1866).
   std::string pointStyleName;         ///< Optional SurveyPointStyleDefinition name; empty leaves point style alone.
   std::string labelStyleName;         ///< Optional SurveyPointLabelStyleDefinition name; empty leaves label style alone.
   std::string blockName;              ///< Optional CAD block definition name for a managed INSERT symbol.
@@ -46,8 +48,9 @@ struct FieldCodeEntry {
   [[nodiscard]] bool operator==(const FieldCodeEntry& o) const {
     return code == o.code && fullDescription == o.fullDescription && layer == o.layer && color == o.color &&
            linetype == o.linetype && kind == o.kind && breakline == o.breakline && connect3d == o.connect3d &&
-           arcFit == o.arcFit && squareCorners == o.squareCorners && pointStyleName == o.pointStyleName &&
-           labelStyleName == o.labelStyleName && blockName == o.blockName && blockScale == o.blockScale;
+           arcFit == o.arcFit && squareCorners == o.squareCorners && utilityStructure == o.utilityStructure &&
+           pointStyleName == o.pointStyleName && labelStyleName == o.labelStyleName && blockName == o.blockName &&
+           blockScale == o.blockScale;
   }
   [[nodiscard]] bool operator!=(const FieldCodeEntry& o) const { return !(*this == o); }
 };
@@ -277,20 +280,23 @@ struct FieldToFinishResult {
   std::vector<PointCodeAssignment> pointAssignments;
   std::vector<int> unmatchedPointIds;       ///< Points with non-empty code matching no library entry or alias.
   std::vector<AppliedCodeMapping> appliedMappings;  ///< Auto-applied remembered aliases & non-destructive overrides.
+  UtilityNetwork utilityNetwork;            ///< Surveyed utility structures & gravity pipes (issue #1866).
 };
 
-/// Builds live strings, arc bulges, symbols, and point styling assignments from survey points.
+/// Builds live strings, arc bulges, symbols, utility networks, and point styling assignments from survey points.
 /// Points are connected in ascending SurveyPoint::id order.
 /// Any stringKey or symbolKey present in \p detachedKeys is omitted from \c strings / \c symbols.
 /// Optional \p pointCodeOverrides maps SurveyPoint::id -> effective raw description without mutating rawDescription.
 /// \p arcOptions sets how shots of codes with an \ref ArcFit become arcs; segments inside PC..PT are never refitted.
 /// \p squareOptions sets how codes with \ref FieldCodeEntry::squareCorners square near-90° corners (issue #1865).
+/// \p manualPipeLinks adds persisted user-picked utility pipe connections (F2FCONNECTPIPE; issue #1866).
 [[nodiscard]] FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
                                                      const FieldCodeLibrary& library,
                                                      const std::unordered_set<std::string>& detachedKeys = {},
                                                      const std::map<int, std::string>& pointCodeOverrides = {},
                                                      const ArcFitOptions& arcOptions = {},
-                                                     const BuildingSquareOptions& squareOptions = {});
+                                                     const BuildingSquareOptions& squareOptions = {},
+                                                     const std::vector<ManualUtilityPipeLink>& manualPipeLinks = {});
 
 /// The provenance key of the label on a fitted curve: "CURVE <stringKey> <fromPointId>-<toPointId>". The space
 /// cannot occur in a field code, so it never matches a string's or a symbol's key.
@@ -308,11 +314,15 @@ struct FieldToFinishResult {
 struct ParsedFieldToFinishKey {
   bool isSymbol = false;
   bool isCurveLabel = false;
+  bool isUtilitySymbol = false;
+  bool isUtilityPipe = false;
+  bool isUtilityArrow = false;
+  bool isUtilityLabel = false;
   std::string code;          ///< Base feature code (e.g. "FNC", "MH").
   std::string stringNumber;  ///< String number for line keys (e.g. "1"); empty when unnumbered.
   int anchorPointId = 0;     ///< Starting shot ID (line) or host point ID (symbol), 0 if unavailable.
   std::string displayName;   ///< Human-friendly label (e.g. "FNC1", "SW", "MH").
-  int curveFromPointId = 0;  ///< For a curve label: the first and last shot of its arc.
+  int curveFromPointId = 0;  ///< For a curve label or utility pipe: the first and last shot ID.
   int curveToPointId = 0;
 };
 

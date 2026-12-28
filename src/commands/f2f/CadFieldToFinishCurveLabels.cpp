@@ -119,7 +119,7 @@ void SyncFieldToFinishCurveLabels(AppCommandState& st, const f2f::FieldToFinishR
   std::vector<char> present(wanted.size(), 0);
   for (std::size_t i = std::min(d.cadAnnotations.size(), d.cadAnnotationAttrs.size()); i-- > 0;) {
     const std::string& key = d.cadAnnotationAttrs[i].fieldToFinishKey;
-    if (key.empty()) continue;
+    if (key.empty() || !f2f::ParseFieldToFinishKey(key).isCurveLabel) continue;
     const auto it = wantedAt.find(key);
     if (it == wantedAt.end() || present[it->second]) {
       EraseCadAnnotationAtIndex(st, i);
@@ -144,7 +144,10 @@ void SyncFieldToFinishCurveLabels(AppCommandState& st, const f2f::FieldToFinishR
 void RescaleFieldToFinishCurveLabels(AppCommandState& st) {
   auto& d = st.drawing;
   for (std::size_t i = 0; i < std::min(d.cadAnnotations.size(), d.cadAnnotationAttrs.size()); ++i) {
-    if (d.cadAnnotationAttrs[i].fieldToFinishKey.empty()) continue;
+    const std::string& key = d.cadAnnotationAttrs[i].fieldToFinishKey;
+    if (key.empty()) continue;
+    const f2f::ParsedFieldToFinishKey parsed = f2f::ParseFieldToFinishKey(key);
+    if (!parsed.isCurveLabel && !parsed.isUtilityLabel) continue;
     CadAnnotation& label = d.cadAnnotations[i];
     const double lines = 1.0 + static_cast<double>(std::count(label.text.begin(), label.text.end(), '\n'));
     const double oldHeight = std::fabs(label.boxMaxY - label.boxMinY) / (kLineFrame * lines);

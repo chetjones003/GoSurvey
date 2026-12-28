@@ -1,33 +1,35 @@
-Code,Kind,Layer,Color,Linetype,Full Description,Breakline,3D,Point Style,Block Symbol,Block Scale,Auto Arc,Square Corners
-EP,Line,V-ROAD-EDGE,#CBD5E1,ByLayer,Edge of Pavement,Yes,Yes,,,1.0,Hard,No
-TBC,Line,V-ROAD-CURB,Yellow,ByLayer,Top Back of Curb,Yes,Yes,,,1.0,Hard,No
-BC,Line,V-ROAD-CURB,Yellow,ByLayer,Back of Curb,Yes,Yes,,,1.0,Hard,No
-TC,Line,V-ROAD-CURB,Yellow,ByLayer,Top of Curb,Yes,Yes,,,1.0,Hard,No
-FL,Line,V-ROAD-GUTR,Cyan,ByLayer,Flow Line,Yes,Yes,,,1.0,Hard,No
-GUT,Line,V-ROAD-GUTR,Cyan,ByLayer,Gutter,Yes,Yes,,,1.0,Hard,No
-CL,Line,V-ROAD-CNTR,Red,CENTER,Centerline,Yes,Yes,,,1.0,Hard,No
-SHLD,Line,V-ROAD-SHLD,#94A3B8,ByLayer,Shoulder,Yes,Yes,,,1.0,Soft,No
-DWY,Line,V-ROAD-DRWY,#CBD5E1,ByLayer,Driveway,Yes,Yes,,,1.0,Hard,No
-SW,Line,V-ROAD-SWLK,#E2D9C8,ByLayer,Sidewalk,Yes,Yes,,,1.0,Hard,No
-TOE,Line,V-TOPO-BRKL,#C68B59,ByLayer,Toe of Slope,Yes,Yes,,,1.0,Off,No
-TOP,Line,V-TOPO-BRKL,#C68B59,ByLayer,Top of Bank,Yes,Yes,,,1.0,Off,No
-DITCH,Line,V-TOPO-DTCH,#38BDF8,ByLayer,Ditch Flow Line,Yes,Yes,,,1.0,Off,No
-WALL,Line,V-SITE-WALL,Orange,ByLayer,Retaining Wall,Yes,Yes,,,1.0,Off,No
-BLDG,Line,V-BLDG,#F59E0B,ByLayer,Building,No,Yes,,,1.0,Off,Yes
-FNC,Line,V-SITE-FENC,Magenta,DASHED,Fence,No,Yes,,,1.0,Off,No
-OHW,Line,V-POWR-OHLN,Red,DASHED,Overhead Wire,No,No,,,1.0,Off,No
-UG,Line,V-UTIL-UGLN,#FACC15,DASHED,Underground Utility,No,No,,,1.0,Off,No
-EG,Point,V-NODE-TOPO,Gray,ByLayer,Existing Ground,No,Yes,,,1.0,Off,No
-GS,Point,V-NODE-TOPO,Gray,ByLayer,Ground Shot,No,Yes,,,1.0,Off,No
-SPOT,Point,V-NODE-SPOT,#94A3B8,ByLayer,Spot Elevation,No,Yes,,,1.0,Off,No
-MH,Point,V-STRM-STRC,Green,ByLayer,Manhole,No,Yes,,,1.0,Off,No
-CB,Point,V-STRM-STRC,Green,ByLayer,Catch Basin,No,Yes,,,1.0,Off,No
-HYD,Point,V-DOMW-HYDR,#3B82F6,ByLayer,Fire Hydrant,No,Yes,,,1.0,Off,No
-WV,Point,V-DOMW-VALV,#3B82F6,ByLayer,Water Valve,No,Yes,,,1.0,Off,No
-PP,Point,V-POWR-POLE,Red,ByLayer,Power Pole,No,Yes,,,1.0,Off,No
-LP,Point,V-LITE-POLE,#FDE047,ByLayer,Light Pole,No,Yes,,,1.0,Off,No
-TREE,Point,V-SITE-TREE,#22C55E,ByLayer,Tree,No,Yes,,,1.0,Off,No
-SIGN,Point,V-SITE-SIGN,Orange,ByLayer,Sign,No,Yes,,,1.0,Off,No
-MON,Point,V-PROP-MONU,Magenta,ByLayer,Monument,No,Yes,,,1.0,Off,No
-IP,Point,V-PROP-MONU,Magenta,ByLayer,Iron Pin,No,Yes,,,1.0,Off,No
-BM,Point,V-CTRL-BNCH,Cyan,ByLayer,Benchmark,No,Yes,,,1.0,Off,No
+Code,Kind,Layer,Color,Linetype,Full Description,Breakline,3D,Point Style,Block Symbol,Block Scale,Auto Arc,Square Corners,Utility Structure
+EP,Line,V-ROAD-EDGE,#CBD5E1,ByLayer,Edge of Pavement,Yes,Yes,,,1.0,Hard,No,No
+TBC,Line,V-ROAD-CURB,Yellow,ByLayer,Top Back of Curb,Yes,Yes,,,1.0,Hard,No,No
+BC,Line,V-ROAD-CURB,Yellow,ByLayer,Back of Curb,Yes,Yes,,,1.0,Hard,No,No
+TC,Line,V-ROAD-CURB,Yellow,ByLayer,Top of Curb,Yes,Yes,,,1.0,Hard,No,No
+FL,Line,V-ROAD-GUTR,Cyan,ByLayer,Flow Line,Yes,Yes,,,1.0,Hard,No,No
+GUT,Line,V-ROAD-GUTR,Cyan,ByLayer,Gutter,Yes,Yes,,,1.0,Hard,No,No
+CL,Line,V-ROAD-CNTR,Red,CENTER,Centerline,Yes,Yes,,,1.0,Hard,No,No
+SHLD,Line,V-ROAD-SHLD,#94A3B8,ByLayer,Shoulder,Yes,Yes,,,1.0,Soft,No,No
+DWY,Line,V-ROAD-DRWY,#CBD5E1,ByLayer,Driveway,Yes,Yes,,,1.0,Hard,No,No
+SW,Line,V-ROAD-SWLK,#E2D9C8,ByLayer,Sidewalk,Yes,Yes,,,1.0,Hard,No,No
+TOE,Line,V-TOPO-BRKL,#C68B59,ByLayer,Toe of Slope,Yes,Yes,,,1.0,Off,No,No
+TOP,Line,V-TOPO-BRKL,#C68B59,ByLayer,Top of Bank,Yes,Yes,,,1.0,Off,No,No
+DITCH,Line,V-TOPO-DTCH,#38BDF8,ByLayer,Ditch Flow Line,Yes,Yes,,,1.0,Off,No,No
+WALL,Line,V-SITE-WALL,Orange,ByLayer,Retaining Wall,Yes,Yes,,,1.0,Off,No,No
+BLDG,Line,V-BLDG,#F59E0B,ByLayer,Building,No,Yes,,,1.0,Off,Yes,No
+FNC,Line,V-SITE-FENC,Magenta,DASHED,Fence,No,Yes,,,1.0,Off,No,No
+OHW,Line,V-POWR-OHLN,Red,DASHED,Overhead Wire,No,No,,,1.0,Off,No,No
+UG,Line,V-UTIL-UGLN,#FACC15,DASHED,Underground Utility,No,No,,,1.0,Off,No,No
+STM,Line,V-STRM-PIPE,Green,ByLayer,Storm Drain Pipe,No,Yes,,,1.0,Off,No,No
+SAN,Line,V-SSWR-PIPE,#22C55E,ByLayer,Sanitary Sewer Pipe,No,Yes,,,1.0,Off,No,No
+EG,Point,V-NODE-TOPO,Gray,ByLayer,Existing Ground,No,Yes,,,1.0,Off,No,No
+GS,Point,V-NODE-TOPO,Gray,ByLayer,Ground Shot,No,Yes,,,1.0,Off,No,No
+SPOT,Point,V-NODE-SPOT,#94A3B8,ByLayer,Spot Elevation,No,Yes,,,1.0,Off,No,No
+MH,Point,V-STRM-STRC,Green,ByLayer,Manhole,No,Yes,,,1.0,Off,No,Yes
+CB,Point,V-STRM-STRC,Green,ByLayer,Catch Basin,No,Yes,,,1.0,Off,No,Yes
+HYD,Point,V-DOMW-HYDR,#3B82F6,ByLayer,Fire Hydrant,No,Yes,,,1.0,Off,No,No
+WV,Point,V-DOMW-VALV,#3B82F6,ByLayer,Water Valve,No,Yes,,,1.0,Off,No,No
+PP,Point,V-POWR-POLE,Red,ByLayer,Power Pole,No,Yes,,,1.0,Off,No,No
+LP,Point,V-LITE-POLE,#FDE047,ByLayer,Light Pole,No,Yes,,,1.0,Off,No,No
+TREE,Point,V-SITE-TREE,#22C55E,ByLayer,Tree,No,Yes,,,1.0,Off,No,No
+SIGN,Point,V-SITE-SIGN,Orange,ByLayer,Sign,No,Yes,,,1.0,Off,No,No
+MON,Point,V-PROP-MONU,Magenta,ByLayer,Monument,No,Yes,,,1.0,Off,No,No
+IP,Point,V-PROP-MONU,Magenta,ByLayer,Iron Pin,No,Yes,,,1.0,Off,No,No
+BM,Point,V-CTRL-BNCH,Cyan,ByLayer,Benchmark,No,Yes,,,1.0,Off,No,No

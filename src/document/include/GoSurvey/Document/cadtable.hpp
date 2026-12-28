@@ -76,6 +76,8 @@ struct CadTable {
   /// Live surface-analysis legend link (REQ-516). Rows are refreshed from the referenced surface.
   std::uint64_t surfaceLegendForId = 0;
   std::string surfaceLegendKind;
+  /// Live Field-to-Finish utility structure table (issue #1866). Rows refresh on F2F rebuilds.
+  bool utilityStructureTable = false;
 };
 
 [[nodiscard]] inline bool CadTableIsDynamicPointTable(const CadTable& table) {

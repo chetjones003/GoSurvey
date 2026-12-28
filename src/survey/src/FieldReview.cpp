@@ -236,6 +236,8 @@ const char* ReviewIssueKindLabel(ReviewIssueKind kind) {
   case ReviewIssueKind::FittedArc: return "Fitted arc";
   case ReviewIssueKind::SquaredBuilding: return "Squared building";
   case ReviewIssueKind::OutOfSquareCorner: return "Out-of-square corner";
+  case ReviewIssueKind::UtilityInvertAboveRim: return "Invert above rim";
+  case ReviewIssueKind::UtilityPipeSlope: return "Utility pipe slope";
   }
   return "Field review";
 }
@@ -750,6 +752,71 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
         emit(std::move(it));
       }
     }
+  }
+
+  // --- 4d: Utility structure & gravity pipe checks (issue #1866) ---
+  for (const UtilityStructure& s : built.utilityNetwork.structures) {
+    for (std::size_t k = 0; k < s.inverts.size(); ++k) {
+      const UtilityInvert& inv = s.inverts[k];
+      if (inv.elevation <= s.rimElevation + 1e-6) continue;
+      const double excess = inv.elevation - s.rimElevation;
+      FieldReviewItem it;
+      it.itemKey = "UTILINV:" + std::to_string(s.pointId) + ":" + std::to_string(k);
+      it.kind = ReviewIssueKind::UtilityInvertAboveRim;
+      const std::string invTag =
+          !inv.direction.empty() ? ("INV " + inv.direction) : ("INV #" + std::to_string(k + 1));
+      it.title = s.name + " (Pt " + std::to_string(s.pointId) + ") — " + invTag + " " + FmtNum(inv.elevation, 2) +
+                 " above rim " + FmtNum(s.rimElevation, 2);
+      it.reason = "Structure " + s.name + " has " + invTag + " at " + FmtNum(inv.elevation, 2) + ", which is " +
+                  FmtNum(excess, 2) + " above its rim elevation (" + FmtNum(s.rimElevation, 2) +
+                  "). Check for a transposed digit, wrong rim elevation, or negative dip.";
+      it.primaryPointId = s.pointId;
+      it.relatedPointIds = {s.pointId};
+      it.x = s.x;
+      it.y = s.y;
+      it.z = s.rimElevation;
+      emit(std::move(it));
+    }
+  }
+
+  for (const UtilityPipe& p : built.utilityNetwork.pipes) {
+    if (p.hasSlope && !p.reverseSlope && !p.flatSlope) continue;
+    FieldReviewItem it;
+    it.kind = ReviewIssueKind::UtilityPipeSlope;
+    it.stringKey = p.pipeKey;
+    it.primaryPointId = p.fromPointId;
+    it.relatedPointIds = {p.fromPointId, p.toPointId};
+    it.x = 0.5 * (p.fromX + p.toX);
+    it.y = 0.5 * (p.fromY + p.toY);
+    it.z = 0.5 * (p.startInvert + p.endInvert);
+    if (!p.hasStartInvert || !p.hasEndInvert) {
+      it.itemKey = "UTILNOINV:" + std::to_string(p.fromPointId) + "-" + std::to_string(p.toPointId);
+      const std::string missingEnd = (!p.hasStartInvert && !p.hasEndInvert)
+                                         ? (p.fromName + " and " + p.toName)
+                                         : (!p.hasStartInvert ? p.fromName : p.toName);
+      it.title = p.fromName + " \xE2\x86\x92 " + p.toName + " — missing invert at " + missingEnd;
+      it.reason = "Pipe connects " + p.fromName + " to " + p.toName + " (" + FmtNum(p.length, 1) +
+                  "), but " + missingEnd + " has no matched invert elevation so pipe slope cannot be computed.";
+    } else if (!p.hasSlope) {
+      it.itemKey = "UTILZERO:" + std::to_string(p.fromPointId) + "-" + std::to_string(p.toPointId);
+      it.title = p.fromName + " \xE2\x86\x92 " + p.toName + " — undefined slope (zero length)";
+      it.reason = "Pipe connects " + p.fromName + " (INV " + FmtNum(p.startInvert, 2) + ") to " + p.toName +
+                  " (INV " + FmtNum(p.endInvert, 2) +
+                  "), but both structures share identical plan coordinates (length 0.0), so grade is undefined.";
+    } else if (p.reverseSlope) {
+      it.itemKey = "UTILREV:" + std::to_string(p.fromPointId) + "-" + std::to_string(p.toPointId);
+      it.title = p.fromName + " \xE2\x86\x92 " + p.toName + " — reverse slope (" + FmtNum(p.slopePct, 2) + "%)";
+      it.reason = "Gravity pipe from " + p.fromName + " (INV " + FmtNum(p.startInvert, 2) + ") to " + p.toName +
+                  " (INV " + FmtNum(p.endInvert, 2) + ") rises by " + FmtNum(p.endInvert - p.startInvert, 2) +
+                  " over " + FmtNum(p.length, 1) + " (" + FmtNum(p.slopePct, 2) +
+                  "% adverse grade). Check invert shots or pipe direction.";
+    } else {
+      it.itemKey = "UTILFLAT:" + std::to_string(p.fromPointId) + "-" + std::to_string(p.toPointId);
+      it.title = p.fromName + " \xE2\x86\x92 " + p.toName + " — flat pipe (0.00%)";
+      it.reason = "Pipe from " + p.fromName + " to " + p.toName + " has equal start and end inverts (" +
+                  FmtNum(p.startInvert, 2) + ") over " + FmtNum(p.length, 1) + " (0.00% slope).";
+    }
+    emit(std::move(it));
   }
 
   // --- 5: Duplicate points (same ID or within plan tolerance) ---
@@ -1441,6 +1508,29 @@ std::vector<FieldReviewResolution> SuggestFieldReviewResolutions(
   case ReviewIssueKind::OutOfSquareCorner:
     // Out-of-tolerance corners are flagged for inspection, never forced.
     break;
+
+  case ReviewIssueKind::UtilityInvertAboveRim:
+    break;
+
+  case ReviewIssueKind::UtilityPipeSlope: {
+    for (const UtilityPipe& p : built.utilityNetwork.pipes) {
+      if (p.pipeKey != item.stringKey) continue;
+      if (p.reverseSlope && p.manualLink) {
+        FieldReviewResolution r;
+        r.action = ReviewResolutionAction::FlipManualUtilityPipe;
+        r.pointIdA = p.fromPointId;
+        r.pointIdB = p.toPointId;
+        r.stringKey = p.pipeKey;
+        r.recommended = true;
+        r.label = "Reverse pipe direction (" + p.toName + " \xE2\x86\x92 " + p.fromName + ")";
+        r.detail = "Flips the manual F2FCONNECTPIPE link so flow runs downhill from " + p.toName + " to " +
+                   p.fromName + ".";
+        out.push_back(std::move(r));
+      }
+      break;
+    }
+    break;
+  }
 
   case ReviewIssueKind::ZigZag: {
     const GeneratedString* gs = findString(item.stringKey);

@@ -4,6 +4,7 @@
 #include "CadCommands.hpp"
 #include "CadPropertyEdit.hpp"
 #include "GsIo.hpp"
+#include "f2f/CadFieldToFinishUtilities.hpp"
 #include "modify/CadModifyInternal.hpp"
 
 #include <GoSurvey/Document/EntityKindOps.hpp>
@@ -1180,10 +1181,11 @@ TEST_CASE("F2F Issue #1863: rebuild drawing through a second client standard, pr
     CHECK(st.drawing.surveyPoints[i].rawDescription == origPts[i].raw);
   }
 
-  // 3) Single-step Undo restores GoSurvey Default library, layers, and removes DOT_MH symbol cleanly!
+  // 3) Single-step Undo restores GoSurvey Default library, layers, and reverts DOT_MH back to the default utility symbol!
   REQUIRE(DoUndo(st, log));
   CHECK(st.drawing.fieldToFinish.library.name == "GoSurvey Default");
-  CHECK(st.drawing.cadBlockRefs.empty());
+  REQUIRE(st.drawing.cadBlockRefs.size() == 1);
+  CHECK(st.drawing.cadBlockRefs[0].defName == "F2F_UTIL_MH");
 
   // 4) Switch with RelinkAll replaces the detached hand-edited FL1 (no duplicate!) and installs Municipal label styles!
   StandardRebuildOptions relinkOpts;
@@ -1465,6 +1467,172 @@ TEST_CASE("F2F Issue #1865: squareCorners round-trips across JSON/CSV/XLSX and d
     REQUIRE(f2fio::ImportCodeLibraryFile(file, &res, &err));
     CHECK(res.library.Find("BLDG")->squareCorners);
     CHECK_FALSE(res.library.Find("FNC")->squareCorners);
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+  }
+}
+
+TEST_CASE("F2F Issue #1866: utility structures, 3D pipes, arrows, labels, live table, F2FCONNECTPIPE, and detach",
+          "[f2f][workflow]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(101, 0.0, 0.0, 100.0, "MH INV E 95.0 18RCP / STM1 BEG"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(102, 100.0, 0.0, 99.5, "CB INV W 93.0 18RCP / STM1 END"));
+  // Include a non-structure point to test F2FCONNECTPIPE validation.
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(103, 50.0, 50.0, 101.0, "GS"));
+
+  const FieldToFinishRebuildSummary sum = RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(sum.utilityStructures == 2);
+  CHECK(sum.utilityPipes == 1);
+
+  // Auto-created F2F_UTIL_MH and F2F_UTIL_CB block symbols placed at structure rim elevations.
+  REQUIRE(st.drawing.cadBlockRefs.size() == 2);
+  CHECK(st.drawing.cadBlockRefs[0].defName == "F2F_UTIL_MH");
+  CHECK(st.drawing.cadBlockRefs[1].defName == "F2F_UTIL_CB");
+  CHECK(f2f::ParseFieldToFinishKey(st.drawing.cadBlockRefAttrs[0].fieldToFinishKey).isUtilitySymbol);
+
+  // Managed 3D invert-to-invert pipe polyline (Z=95.0 -> Z=93.0) + downhill flow arrow polyline + slope MTEXT label.
+  int pipeIdx = -1, arrowIdx = -1;
+  const std::size_t polyCount =
+      st.drawing.userPolylineOffsets.size() > 1 ? st.drawing.userPolylineOffsets.size() - 1 : 0;
+  for (std::size_t i = 0; i < polyCount; ++i) {
+    const auto pk = f2f::ParseFieldToFinishKey(st.drawing.userPolylineAttrs[i].fieldToFinishKey);
+    if (pk.isUtilityPipe) pipeIdx = static_cast<int>(i);
+    if (pk.isUtilityArrow) arrowIdx = static_cast<int>(i);
+  }
+  REQUIRE(pipeIdx >= 0);
+  REQUIRE(arrowIdx >= 0);
+  const int pStart = st.drawing.userPolylineOffsets[static_cast<std::size_t>(pipeIdx)];
+  CHECK(st.drawing.userPolylineVerts[static_cast<std::size_t>(pStart) * 3 + 2] == Catch::Approx(95.0));
+  CHECK(st.drawing.userPolylineVerts[static_cast<std::size_t>(pStart + 1) * 3 + 2] == Catch::Approx(93.0));
+
+  int labelIdx = -1;
+  for (std::size_t i = 0; i < st.drawing.cadAnnotations.size(); ++i) {
+    if (f2f::ParseFieldToFinishKey(st.drawing.cadAnnotationAttrs[i].fieldToFinishKey).isUtilityLabel) {
+      labelIdx = static_cast<int>(i);
+    }
+  }
+  REQUIRE(labelIdx >= 0);
+  CHECK(st.drawing.cadAnnotations[static_cast<std::size_t>(labelIdx)].text.find("18\" RCP") != std::string::npos);
+  CHECK(st.drawing.cadAnnotations[static_cast<std::size_t>(labelIdx)].text.find("2.00%") != std::string::npos);
+
+  // F2FSTRUCTTABLE places a live CadTable that auto-updates when an invert changes, survives JSON save/load, and undoes cleanly.
+  REQUIRE(PlaceUtilityStructureTable(st, "200 100", log));
+  REQUIRE(st.drawing.cadTables.size() == 1);
+  CHECK(st.drawing.cadTables[0].utilityStructureTable);
+  CHECK(st.drawing.cadTables[0].cols == 6);
+  const auto tableHasText = [](const CadTable& t, const char* needle) {
+    for (const std::string& cell : t.cells)
+      if (cell.find(needle) != std::string::npos) return true;
+    return false;
+  };
+  CHECK(tableHasText(st.drawing.cadTables[0], "2.00%"));
+
+  // Update Pt 102 invert -> 94.0 (1.00% slope) and rebuild; live table refreshes automatically.
+  st.drawing.surveyPoints[1].rawDescription = "CB INV W 94.0 18RCP / STM1 END";
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(tableHasText(st.drawing.cadTables[0], "1.00%"));
+  CHECK_FALSE(tableHasText(st.drawing.cadTables[0], "2.00%"));
+
+  // F2FCONNECTPIPE rejects non-structure endpoints, connects two structures, flips via Field Review, and round-trips through JSON.
+  CHECK_FALSE(ConnectUtilityPipeCommand(st, "101 103 12PVC", log));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(104, 100.0, 50.0, 100.0, "MH INV S 96.0 12PVC"));
+  REQUIRE(ConnectUtilityPipeCommand(st, "102 104 12PVC", log));  // 94.0 -> 96.0 is reverse slope!
+  REQUIRE(st.drawing.fieldToFinish.utilityPipeLinks.size() == 1);
+
+  const auto review = RunFullFieldReview(st);
+  const f2f::FieldReviewItem* revItem = nullptr;
+  for (const f2f::FieldReviewItem& it : review)
+    if (it.kind == f2f::ReviewIssueKind::UtilityPipeSlope) revItem = &it;
+  REQUIRE(revItem != nullptr);
+  const auto res = SuggestResolutionsForFieldReviewItem(st, *revItem);
+  REQUIRE_FALSE(res.empty());
+  REQUIRE(res[0].action == f2f::ReviewResolutionAction::FlipManualUtilityPipe);
+  REQUIRE(ApplyFieldReviewResolution(st, res[0], &log));
+  CHECK(st.drawing.fieldToFinish.utilityPipeLinks[0].fromPointId == 104);
+  CHECK(st.drawing.fieldToFinish.utilityPipeLinks[0].toPointId == 102);
+  CHECK(RunFullFieldReview(st).empty());
+
+  // JSON round-trip preserves utilityStructureTable and manual utilityPipeLinks.
+  AppCommandState loaded;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, SerializeGoSurveyJson(st), log));
+  REQUIRE(loaded.drawing.cadTables.size() == 1);
+  CHECK(loaded.drawing.cadTables[0].utilityStructureTable);
+  REQUIRE(loaded.drawing.fieldToFinish.utilityPipeLinks.size() == 1);
+  CHECK(loaded.drawing.fieldToFinish.utilityPipeLinks[0].fromPointId == 104);
+  CHECK(loaded.drawing.fieldToFinish.utilityPipeLinks[0].material == "PVC");
+
+  // Point renumbering migrates manual pipe link endpoints cleanly.
+  loaded.drawing.surveyPoints[3].id = 204;
+  MigrateFieldToFinishPointId(loaded, 104, 204);
+  CHECK(loaded.drawing.fieldToFinish.utilityPipeLinks[0].fromPointId == 204);
+  CHECK(RebuildFieldToFinish(loaded, &log, /*forceEvenIfAutoOff=*/true).utilityPipes == 2);
+
+  // Detaching a pipe polyline detaches its arrow and label together so rebuild doesn't recreate duplicates.
+  int detachPipeIdx = -1;
+  const std::size_t loadedPolys =
+      loaded.drawing.userPolylineOffsets.size() > 1 ? loaded.drawing.userPolylineOffsets.size() - 1 : 0;
+  for (std::size_t i = 0; i < loadedPolys; ++i) {
+    if (loaded.drawing.userPolylineAttrs[i].fieldToFinishKey == "UTILPIPE:101-102") {
+      detachPipeIdx = static_cast<int>(i);
+      break;
+    }
+  }
+  REQUIRE(detachPipeIdx >= 0);
+  loaded.selection = {{SelectedEntity::Type::Polyline, detachPipeIdx}};
+  CHECK(DetachSelectedFieldToFinishEntities(loaded, &log) == 3);  // pipe + arrow + label
+  RebuildFieldToFinish(loaded, &log, /*forceEvenIfAutoOff=*/true);
+  for (const EntityAttributes& a : loaded.drawing.userPolylineAttrs)
+    CHECK(a.fieldToFinishKey != "UTILPIPE:101-102");
+
+  // F2FCONNECTPIPE REMOVE removes the manual pipe link.
+  REQUIRE(ConnectUtilityPipeCommand(st, "REMOVE 104 102", log));
+  CHECK(st.drawing.fieldToFinish.utilityPipeLinks.empty());
+
+  // Non-feet drawing units (e.g. km=7, unitless=0) format structure table cleanly without false foot marks.
+  st.drawing.drawingInsUnits = 7;  // kilometers
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(tableHasText(st.drawing.cadTables[0], " km"));
+  CHECK_FALSE(tableHasText(st.drawing.cadTables[0], "'"));
+
+  // Out-of-range sizeInches loaded from JSON is clamped/rejected safely to 0.
+  AppCommandState clamped;
+  st.drawing.fieldToFinish.utilityPipeLinks.push_back({101, 102, 18.0, "RCP"});
+  std::string badJson = SerializeGoSurveyJson(st);
+  const std::size_t keyPos = badJson.find("\"sizeInches\"");
+  REQUIRE(keyPos != std::string::npos);
+  const std::size_t colonPos = badJson.find(':', keyPos);
+  const std::size_t endPos = badJson.find_first_of(",}", colonPos + 1);
+  REQUIRE(colonPos != std::string::npos);
+  REQUIRE(endPos != std::string::npos);
+  badJson.replace(colonPos + 1, endPos - (colonPos + 1), " 1e20");
+  REQUIRE(LoadGoSurveyFromJsonUtf8(clamped, badJson, log));
+  REQUIRE(clamped.drawing.fieldToFinish.utilityPipeLinks.size() == 1);
+  CHECK(clamped.drawing.fieldToFinish.utilityPipeLinks[0].sizeInches == Catch::Approx(0.0));
+}
+
+TEST_CASE("F2F Issue #1866: utilityStructure round-trips across JSON/CSV/XLSX and defaults off in older files",
+          "[f2f][io]") {
+  f2f::FieldCodeLibrary lib = f2f::DefaultFieldCodeLibrary();
+  std::string err;
+  f2f::FieldCodeLibrary back;
+  REQUIRE(f2fio::LibraryFromJsonString(f2fio::LibraryToJsonString(lib), &back, &err));
+  CHECK(back == lib);
+  REQUIRE(f2fio::LibraryFromJsonString(R"({"entries":[{"code":"MH","kind":"Point"}]})", &back, &err));
+  CHECK_FALSE(back.Find("MH")->utilityStructure);
+
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path base =
+      std::filesystem::temp_directory_path() / ("gosurvey_f2f_util_" + std::to_string(stamp));
+  for (const char* ext : {".csv", ".xlsx"}) {
+    const std::filesystem::path file = base.string() + ext;
+    REQUIRE((std::string(ext) == ".csv" ? f2fio::ExportLibraryToCsvFile(file, lib, &err)
+                                         : f2fio::ExportLibraryToXlsxFile(file, lib, &err)));
+    f2fio::CodeLibraryImportResult res;
+    REQUIRE(f2fio::ImportCodeLibraryFile(file, &res, &err));
+    CHECK(res.library.Find("MH")->utilityStructure);
+    CHECK(res.library.Find("CB")->utilityStructure);
+    CHECK_FALSE(res.library.Find("HYD")->utilityStructure);
     std::error_code ec;
     std::filesystem::remove(file, ec);
   }

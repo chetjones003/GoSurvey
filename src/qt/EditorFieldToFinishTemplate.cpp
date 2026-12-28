@@ -116,6 +116,8 @@ f2f::FieldCodeLibrary UtilityPreset() {
       MakePoint("WV", "Water Valve", "V-DOMW-VALV", "#3B82F6"),
       MakePoint("WM", "Water Meter", "V-DOMW-METR", "#3B82F6"),
       MakePoint("PP", "Power Pole", "V-POWR-POLE", "Red"),
+      MakeLine("STM", "Storm Drain Pipe", "V-STRM-PIPE", "Green", "ByLayer", false),
+      MakeLine("SAN", "Sanitary Sewer Pipe", "V-SSWR-PIPE", "#16A34A", "ByLayer", false),
       MakeLine("CULV", "Culvert Invert", "V-STRM-CULV", "Cyan", "ByLayer", true),
       MakeLine("DITCH", "Ditch Flow Line", "V-TOPO-DTCH", "#38BDF8", "ByLayer", true),
       MakeLine("SWALE", "Swale Flow Line", "V-TOPO-DTCH", "#38BDF8", "ByLayer", true),
@@ -124,6 +126,9 @@ f2f::FieldCodeLibrary UtilityPreset() {
       MakeLine("ELEC", "Underground Electric", "V-POWR-UGLN", "Red", "DASHED", false, false),
       MakeLine("TEL", "Telecom / Fiber Mark", "V-COMM-UGLN", "Orange", "DASHED", false, false),
   };
+  for (f2f::FieldCodeEntry& e : lib.entries) {
+    if (e.code == "SSMH" || e.code == "STMH" || e.code == "CB") e.utilityStructure = true;
+  }
   return lib;
 }
 
@@ -153,6 +158,7 @@ QString FlagsSummary(const f2f::FieldCodeEntry& e) {
   if (e.kind == f2f::FeatureKind::Line && e.breakline) parts << "Breakline";
   if (e.kind == f2f::FeatureKind::Line && e.arcFit != f2f::ArcFit::Off) parts << "Arcs";
   if (e.kind == f2f::FeatureKind::Line && e.squareCorners) parts << "Square";
+  if (e.utilityStructure) parts << "Utility";
   parts << (e.connect3d ? "3D" : "2D");
   if (!e.blockName.empty()) parts << "Block";
   return parts.join(" · ");
@@ -582,9 +588,12 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   auto* chkBreakline = new QCheckBox("Feed linked TIN surfaces as a live 3D breakline (F2FSURFACE)", inspectorBody);
   auto* chkSquareCorners = new QCheckBox("Square near-90° corners by least squares (building codes)", inspectorBody);
   chkSquareCorners->setObjectName("f2fTemplateSquareCorners");
+  auto* chkUtilityStruct = new QCheckBox("Utility structure (rim/invert attributes, pipes, structure table)", inspectorBody);
+  chkUtilityStruct->setObjectName("f2fTemplateUtilityStructure");
   inspLayout->addWidget(chk3d);
   inspLayout->addWidget(chkBreakline);
   inspLayout->addWidget(chkSquareCorners);
+  inspLayout->addWidget(chkUtilityStruct);
   auto* arcForm = new QFormLayout;
   arcForm->setHorizontalSpacing(12);
   auto* edArcFit = new QComboBox(inspectorBody);
@@ -998,6 +1007,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
       chk3d->setChecked(true);
       chkBreakline->setChecked(false);
       chkSquareCorners->setChecked(false);
+      chkUtilityStruct->setChecked(false);
       edArcFit->setCurrentIndex(0);
       edPointStyle->setCurrentText("");
       edBlock->setCurrentText("");
@@ -1022,6 +1032,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     chkBreakline->setChecked(e.kind == f2f::FeatureKind::Line && e.breakline);
     chkSquareCorners->setEnabled(e.kind == f2f::FeatureKind::Line);
     chkSquareCorners->setChecked(e.kind == f2f::FeatureKind::Line && e.squareCorners);
+    chkUtilityStruct->setChecked(e.utilityStructure);
     edArcFit->setEnabled(e.kind == f2f::FeatureKind::Line);
     edArcFit->setCurrentIndex(
         edArcFit->findData(static_cast<int>(e.kind == f2f::FeatureKind::Line ? e.arcFit : f2f::ArcFit::Off)));
@@ -1134,6 +1145,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
       e.breakline = chkBreakline->isChecked();
       e.squareCorners = chkSquareCorners->isChecked();
     }
+    e.utilityStructure = chkUtilityStruct->isChecked();
     edArcFit->setEnabled(e.kind == f2f::FeatureKind::Line);
     if (e.kind != f2f::FeatureKind::Line) {
       const QSignalBlocker b(edArcFit);
@@ -1194,6 +1206,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   connect(chk3d, &QCheckBox::toggled, &dialog, commitInspectorToModel);
   connect(chkBreakline, &QCheckBox::toggled, &dialog, commitInspectorToModel);
   connect(chkSquareCorners, &QCheckBox::toggled, &dialog, commitInspectorToModel);
+  connect(chkUtilityStruct, &QCheckBox::toggled, &dialog, commitInspectorToModel);
   connect(edPointStyle, &QComboBox::currentTextChanged, &dialog, commitInspectorToModel);
   connect(edBlock, &QComboBox::currentTextChanged, &dialog, commitInspectorToModel);
   connect(edScale, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, commitInspectorToModel);

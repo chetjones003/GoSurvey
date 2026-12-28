@@ -91,6 +91,7 @@ json BuildRoot(const AppCommandState& st) {
       if (!e.connect3d) eo["connect3d"] = false;
       if (e.arcFit != GoSurvey::Survey::f2f::ArcFit::Off) eo["arcFit"] = f2fio::ArcFitName(e.arcFit);
       if (e.squareCorners) eo["squareCorners"] = true;
+      if (e.utilityStructure) eo["utilityStructure"] = true;
       if (!e.pointStyleName.empty()) eo["pointStyleName"] = e.pointStyleName;
       if (!e.labelStyleName.empty()) eo["labelStyleName"] = e.labelStyleName;
       if (!e.blockName.empty()) eo["blockName"] = e.blockName;
@@ -164,6 +165,16 @@ json BuildRoot(const AppCommandState& st) {
       for (const auto& b : f2fState.unsquaredBuildings)
         bldgs.push_back({{"code", b.code}, {"string", b.stringNumber}, {"points", b.pointIds}});
       f2fObj["unsquaredBuildings"] = std::move(bldgs);
+    }
+    if (!f2fState.utilityPipeLinks.empty()) {
+      json links = json::array();
+      for (const auto& l : f2fState.utilityPipeLinks) {
+        json lo = {{"from", l.fromPointId}, {"to", l.toPointId}};
+        if (l.sizeInches > 0.0) lo["sizeInches"] = l.sizeInches;
+        if (!l.material.empty()) lo["material"] = l.material;
+        links.push_back(std::move(lo));
+      }
+      f2fObj["utilityPipeLinks"] = std::move(links);
     }
     if (!f2fState.dismissedReviewKeys.empty()) {
       f2fObj["dismissedReviewKeys"] = f2fState.dismissedReviewKeys;

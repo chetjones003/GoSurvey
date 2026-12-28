@@ -1335,3 +1335,218 @@ TEST_CASE("F2F RECT shape codes build 2-shot and 3-shot rectangles (#1865)", "[f
     CHECK(colRes.strings[0].pointIds == std::vector<int>({10, 11, 12, 13}));
   }
 }
+
+TEST_CASE("F2F utility structures, pipes, slopes, Field Review, and structure table (#1866)", "[f2f][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+
+  SECTION("collector-friendly attribute parser handles no-= keywords, DIP measure-downs, = syntax, and ignores non-utility notes") {
+    const ParsedUtilityAttributes a = ParseUtilityStructureAttributes("INV N 804.2 18RCP INV S 804.0 18RCP", 812.4);
+    CHECK(a.hasAnyUtilityTag);
+    CHECK_FALSE(a.hasExplicitRim);
+    CHECK(a.rimElevation == Catch::Approx(812.4));
+    REQUIRE(a.inverts.size() == 2);
+    CHECK(a.inverts[0].direction == "N");
+    CHECK(a.inverts[0].elevation == Catch::Approx(804.2));
+    CHECK(a.inverts[0].sizeInches == Catch::Approx(18.0));
+    CHECK(a.inverts[0].material == "RCP");
+    CHECK(a.inverts[1].direction == "S");
+    CHECK(a.inverts[1].elevation == Catch::Approx(804.0));
+    CHECK(a.inverts[1].sizeInches == Catch::Approx(18.0));
+    CHECK(a.inverts[1].material == "RCP");
+
+    // DIP measure-down subtracts depth from rim elevation (including explicit RIM override).
+    const ParsedUtilityAttributes dip = ParseUtilityStructureAttributes("RIM 100.0 DIP E 6.5 12PVC DIPW 6.2 TO 102 NAME MH-A", 99.0);
+    CHECK(dip.hasExplicitRim);
+    CHECK(dip.rimElevation == Catch::Approx(100.0));
+    CHECK(dip.customName == "MH-A");
+    REQUIRE(dip.explicitTargetPointIds == std::vector<int>({102}));
+    REQUIRE(dip.inverts.size() == 2);
+    CHECK(dip.inverts[0].direction == "E");
+    CHECK(dip.inverts[0].isMeasureDown);
+    CHECK(dip.inverts[0].measureDown == Catch::Approx(6.5));
+    CHECK(dip.inverts[0].elevation == Catch::Approx(93.5));
+    CHECK(dip.inverts[0].sizeInches == Catch::Approx(12.0));
+    CHECK(dip.inverts[0].material == "PVC");
+    CHECK(dip.inverts[1].direction == "W");
+    CHECK(dip.inverts[1].elevation == Catch::Approx(93.8));
+
+    // Legacy = syntax still works seamlessly.
+    const ParsedUtilityAttributes eq = ParseUtilityStructureAttributes("RIM=812.4 INV1=804.2 INV2=804.0 SIZE=24 MAT=CMP", 800.0);
+    CHECK(eq.hasExplicitRim);
+    CHECK(eq.rimElevation == Catch::Approx(812.4));
+    REQUIRE(eq.inverts.size() == 2);
+    CHECK(eq.inverts[0].elevation == Catch::Approx(804.2));
+    CHECK(eq.inverts[1].elevation == Catch::Approx(804.0));
+    CHECK(eq.defaultSizeInches == Catch::Approx(24.0));
+    CHECK(eq.defaultMaterial == "CMP");
+
+    // Regular non-utility notes (e.g. TREE 18 OAK, MON ID 5) must NOT trigger utility structure detection.
+    const ParsedUtilityAttributes tree = ParseUtilityStructureAttributes("18 OAK", 100.0);
+    CHECK_FALSE(tree.hasAnyUtilityTag);
+    CHECK(tree.inverts.empty());
+    const ParsedUtilityAttributes mon = ParseUtilityStructureAttributes("ID 5", 100.0);
+    CHECK_FALSE(mon.hasAnyUtilityTag);
+  }
+
+  SECTION("shared utility line string connects structures by compass bearing and suppresses duplicate rim polyline") {
+    // Pt 101 at (0, 0) rim 100, INV E 95.0 18RCP -> Pt 102 at (100, 0) rim 99.5, INV W 93.0 18RCP -> 2.00% downhill.
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(101, 0.0, 0.0, 100.0, "MH INV E 95.0 18RCP / STM1 BEG"),
+        MakePoint(102, 100.0, 0.0, 99.5, "CB INV W 93.0 18RCP INV S 92.8 18RCP / STM1"),
+        MakePoint(103, 100.0, -50.0, 99.0, "MH INV N 91.8 18RCP / STM1 END"),
+    };
+    const FieldToFinishResult built = BuildFieldToFinish(pts, lib);
+    CHECK(built.unmatchedPointIds.empty());
+    // Rim-level STM1 string is consumed by the 3D utility pipes so no duplicate rim polyline is emitted.
+    CHECK(built.strings.empty());
+    REQUIRE(built.utilityNetwork.structures.size() == 3);
+    REQUIRE(built.utilityNetwork.pipes.size() == 2);
+
+    const UtilityPipe& p1 = built.utilityNetwork.pipes[0];
+    CHECK(p1.fromPointId == 101);
+    CHECK(p1.toPointId == 102);
+    CHECK(p1.startInvert == Catch::Approx(95.0));
+    CHECK(p1.endInvert == Catch::Approx(93.0));
+    CHECK(p1.length == Catch::Approx(100.0));
+    CHECK(p1.hasSlope);
+    CHECK(p1.slopePct == Catch::Approx(2.0));
+    CHECK_FALSE(p1.reverseSlope);
+    CHECK_FALSE(p1.flatSlope);
+    CHECK(p1.sizeInches == Catch::Approx(18.0));
+    CHECK(p1.material == "RCP");
+    CHECK(p1.layer == "V-STRM-PIPE");
+
+    const UtilityPipe& p2 = built.utilityNetwork.pipes[1];
+    CHECK(p2.fromPointId == 102);
+    CHECK(p2.toPointId == 103);
+    CHECK(p2.startInvert == Catch::Approx(92.8));
+    CHECK(p2.endInvert == Catch::Approx(91.8));
+    CHECK(p2.length == Catch::Approx(50.0));
+    CHECK(p2.slopePct == Catch::Approx(2.0));
+    CHECK_FALSE(p2.reverseSlope);
+
+    // Clean downhill network produces zero Field Review alarms.
+    const auto review = RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2));
+    CHECK(review.empty());
+
+    // Structure table rows report structure name, rim, max depth, inverts, and outgoing pipe slopes.
+    const auto rows = BuildUtilityStructureTableRows(built.utilityNetwork, 2, "'");
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].pointIdText == "101");
+    CHECK(rows[0].rimText == "100.00");
+    CHECK(rows[0].depthText == "5.00'");
+    CHECK(rows[0].invertsText.find("E: 95.00") != std::string::npos);
+    CHECK(rows[0].pipesText.find("2.00%") != std::string::npos);
+  }
+
+  SECTION("numbered runs, explicit TO, manual links, and Field Review QA (reverse, flat, missing invert, invert above rim)") {
+    const std::vector<SurveyPoint> pts = {
+        // Pt 1 -> Pt 2 via numbered run MH1: reverse slope (90.0 -> 91.0) AND invert above rim on Pt 1 (102.0 > 100.0).
+        MakePoint(1, 0.0, 0.0, 100.0, "MH1 INV E 90.0 INV N 102.0"),
+        MakePoint(2, 100.0, 0.0, 100.0, "MH1 INV W 91.0 INV E 91.0 TO 3"),
+        // Pt 2 -> Pt 3 via explicit TO: flat 0.00% slope (91.0 -> 91.0).
+        MakePoint(3, 200.0, 0.0, 100.0, "CB INV W 91.0"),
+        // Pt 3 -> Pt 4 via manual link: Pt 4 has no inverts (missing invert QA).
+        MakePoint(4, 300.0, 0.0, 100.0, "CB"),
+    };
+    const std::vector<ManualUtilityPipeLink> manual = {{3, 4, 15.0, "HDPE"}};
+    const FieldToFinishResult built = BuildFieldToFinish(pts, lib, {}, {}, {}, {}, manual);
+    REQUIRE(built.utilityNetwork.structures.size() == 4);
+    REQUIRE(built.utilityNetwork.pipes.size() == 3);
+
+    CHECK(built.utilityNetwork.pipes[0].manualLink);
+    CHECK_FALSE(built.utilityNetwork.pipes[0].hasEndInvert);
+    CHECK(built.utilityNetwork.pipes[1].flatSlope);
+    CHECK(built.utilityNetwork.pipes[2].reverseSlope);
+
+    const auto review = RunSurveyFieldReview(pts, lib, built, DefaultFieldReviewThresholds(2));
+    int invAboveRim = 0, reverseCnt = 0, flatCnt = 0, missingCnt = 0;
+    for (const FieldReviewItem& it : review) {
+      if (it.kind == ReviewIssueKind::UtilityInvertAboveRim) ++invAboveRim;
+      if (it.kind == ReviewIssueKind::UtilityPipeSlope) {
+        if (it.itemKey.rfind("UTILREV:", 0) == 0) ++reverseCnt;
+        if (it.itemKey.rfind("UTILFLAT:", 0) == 0) ++flatCnt;
+        if (it.itemKey.rfind("UTILNOINV:", 0) == 0) ++missingCnt;
+      }
+    }
+    CHECK(invAboveRim == 1);
+    CHECK(reverseCnt == 1);
+    CHECK(flatCnt == 1);
+    CHECK(missingCnt == 1);
+
+    // Manual reverse-slope pipe suggests FlipManualUtilityPipe resolution.
+    const std::vector<SurveyPoint> revManualPts = {
+        MakePoint(10, 0.0, 0.0, 100.0, "MH INV E 90.0"),
+        MakePoint(11, 50.0, 0.0, 100.0, "MH INV W 92.0"),
+    };
+    const std::vector<ManualUtilityPipeLink> revManual = {{10, 11, 12.0, "PVC"}};
+    const FieldToFinishResult revBuilt = BuildFieldToFinish(revManualPts, lib, {}, {}, {}, {}, revManual);
+    const auto revItems = RunSurveyFieldReview(revManualPts, lib, revBuilt, DefaultFieldReviewThresholds(2));
+    REQUIRE(revItems.size() == 1);
+    CHECK(revItems[0].kind == ReviewIssueKind::UtilityPipeSlope);
+    const auto res = SuggestFieldReviewResolutions(revItems[0], revManualPts, lib, revBuilt);
+    REQUIRE_FALSE(res.empty());
+    CHECK(res[0].action == ReviewResolutionAction::FlipManualUtilityPipe);
+    CHECK(res[0].pointIdA == 10);
+    CHECK(res[0].pointIdB == 11);
+  }
+
+  SECTION("regression: out-of-order numbered slots, reserved TO inverts, zero-length slope QA, and custom block RIM Z") {
+    // 1. Out-of-order numbered attributes bind strictly to their explicit slot (never overwrite another slot).
+    const ParsedUtilityAttributes ooo = ParseUtilityStructureAttributes("INV2 90 DIR1 N SIZE1 18 MAT1 RCP INV1 91", 100.0);
+    REQUIRE(ooo.inverts.size() == 2);
+    CHECK(ooo.inverts[0].elevation == Catch::Approx(90.0));
+    CHECK(ooo.inverts[0].direction.empty());
+    CHECK(ooo.inverts[0].sizeInches == Catch::Approx(0.0));
+    CHECK(ooo.inverts[0].material.empty());
+    CHECK(ooo.inverts[1].elevation == Catch::Approx(91.0));
+    CHECK(ooo.inverts[1].direction == "N");
+    CHECK(ooo.inverts[1].sizeInches == Catch::Approx(18.0));
+    CHECK(ooo.inverts[1].material == "RCP");
+
+    // Prefix DIR1 before INV1 is preserved cleanly.
+    const ParsedUtilityAttributes pref = ParseUtilityStructureAttributes("DIR1 S SIZE1 12 MAT1 PVC INV1 88.5", 100.0);
+    REQUIRE(pref.inverts.size() == 1);
+    CHECK(pref.inverts[0].direction == "S");
+    CHECK(pref.inverts[0].sizeInches == Catch::Approx(12.0));
+    CHECK(pref.inverts[0].material == "PVC");
+
+    // 2. Inverts reserved with TO <otherId> are excluded from fallback matching to an unrelated structure.
+    const std::vector<SurveyPoint> resPts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "MH INV 95 TO 2 INV 90 TO 3"),
+        MakePoint(2, 50.0, 0.0, 100.0, "MH INV 94"),
+        MakePoint(3, 0.0, 50.0, 100.0, "MH INV 89"),
+        MakePoint(4, 50.0, 50.0, 100.0, "MH INV 88"),
+    };
+    const std::vector<ManualUtilityPipeLink> resManual = {{1, 4, 12.0, "PVC"}};
+    const FieldToFinishResult resBuilt = BuildFieldToFinish(resPts, lib, {}, {}, {}, {}, resManual);
+    REQUIRE(resBuilt.utilityNetwork.pipes.size() == 3);
+    // Manual link 1 -> 4 must NOT steal Pt 1's TO 2 or TO 3 inverts!
+    CHECK_FALSE(resBuilt.utilityNetwork.pipes[0].hasStartInvert);
+
+    // 3. Coincident XY structures (zero-length pipe) produce an undefined-slope Field Review item.
+    const std::vector<SurveyPoint> zeroPts = {
+        MakePoint(10, 50.0, 50.0, 100.0, "MH INV 95.0"),
+        MakePoint(11, 50.0, 50.0, 100.0, "MH INV 96.0"),
+    };
+    const std::vector<ManualUtilityPipeLink> zeroManual = {{10, 11, 12.0, "PVC"}};
+    const FieldToFinishResult zeroBuilt = BuildFieldToFinish(zeroPts, lib, {}, {}, {}, {}, zeroManual);
+    REQUIRE(zeroBuilt.utilityNetwork.pipes.size() == 1);
+    CHECK_FALSE(zeroBuilt.utilityNetwork.pipes[0].hasSlope);
+    const auto zeroRev = RunSurveyFieldReview(zeroPts, lib, zeroBuilt, DefaultFieldReviewThresholds(2));
+    bool foundZeroSlope = false;
+    for (const FieldReviewItem& it : zeroRev) {
+      if (it.kind == ReviewIssueKind::UtilityPipeSlope && it.itemKey == "UTILZERO:10-11") foundZeroSlope = true;
+    }
+    CHECK(foundZeroSlope);
+
+    // 4. Custom blockName on a utility structure honors explicit RIM override elevation.
+    FieldCodeLibrary customLib = lib;
+    for (FieldCodeEntry& e : customLib.entries)
+      if (e.code == "MH") e.blockName = "CUSTOM_MH";
+    const std::vector<SurveyPoint> rimPts = {MakePoint(20, 10.0, 20.0, 99.0, "MH RIM 100.0 INV 94.0")};
+    const FieldToFinishResult rimBuilt = BuildFieldToFinish(rimPts, customLib);
+    REQUIRE(rimBuilt.symbols.size() == 1);
+    CHECK(rimBuilt.symbols[0].z == Catch::Approx(100.0));
+  }
+}
