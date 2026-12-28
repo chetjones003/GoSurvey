@@ -227,6 +227,92 @@ TEST_CASE("A first backsight on the last loop station checks the starting angle"
   CHECK(Flagged(seen) > 0);
 }
 
+TEST_CASE("A second setup on a station keeps its own backsight", "[traverse][lsa][issue1950]") {
+  // After closing, the crew sets up on 1 again with the circle at 17 on station 4, and shoots stations 2 and 3.
+  TraverseData td = Perfect(kBlock, kLoop, true);
+  td.legs[0].backsightCircleDeg = 17.0;  // the same circle as the first setup, which was on an outside mark
+  td.legs[0].rawSets[0] = Sight(kBlock.at(1), kBlock.at(2), td.startBearingDeg - 17.0);
+  ReduceLegFromSets(td.legs[0]);
+  const double circle = Bearing(kBlock.at(1), kBlock.at(4)) - 17.0;
+  for (const int to : {2, 3}) {
+    TraverseSideShot shot;
+    shot.atStationId = 1;
+    shot.stationId = 200 + to;
+    shot.backsightStationId = 4;
+    shot.hasInstrumentHeight = shot.hasBacksightCircle = true;
+    shot.instrumentHeight = 5.0;
+    shot.backsightCircleDeg = 17.0;
+    shot.rawSets.push_back(Sight(kBlock.at(1), kBlock.at(to), circle));
+    ReduceSideShotFromSets(shot);
+    td.sideShots.push_back(shot);
+    TraverseSetStationName(td, shot.stationId, "P" + std::to_string(to));
+  }
+  ComputeTraverse(td);
+  CHECK(td.sideShots[0].computedEasting == Approx(kBlock.at(2).e).margin(1e-6));
+  CHECK(td.sideShots[0].computedNorthing == Approx(kBlock.at(2).n).margin(1e-6));
+  const LsaResult r = ComputeTraverseLeastSquares(td, LsaWeights{});
+  INFO(r.message);
+  REQUIRE(r.ok);
+  CHECK(Flagged(r) == 0);
+  CHECK(r.redundancy == 5 + 2 + 3 - 1);  // two distances and three directions more, one circle orientation more
+  CheckMarks(r, kBlock, 1e-5);
+}
+
+TEST_CASE("A single shot onto the measured backsight mark is a tie", "[traverse][lsa][issue1950]") {
+  Marks marks = kBlock;
+  marks[8] = {5000 + 300 * std::sin(210.0 * 3.14159265358979323846 / 180), 5000 + 300 * std::cos(210.0 * 3.14159265358979323846 / 180), 100};
+  TraverseData td = Perfect(marks, kLoop, false);
+  td.legs[0].backsightStationId = 8;
+  td.legs[0].backsightRawSets.push_back(Sight(marks.at(1), marks.at(8), 0.0));
+  ReduceLegFromSets(td.legs[0]);
+  AddSide(td, marks, 1, 8, 108);
+  CHECK(AnalyzeBracedTraverse(td).braceStationCount == 1);
+  LsaResult r = ComputeTraverseLeastSquares(td, LsaWeights{});
+  INFO(r.message);
+  REQUIRE(r.ok);
+  CheckMarks(r, marks, 1e-5);
+  // Sighted for direction only, the mark still needs two shots, and they join the backsight rather than a second mark.
+  td.legs[0].backsightRawSets.clear();
+  ComputeTraverse(td);
+  CHECK_FALSE(AnalyzeBracedTraverse(td).canAdjustAsNetwork);
+  AddSide(td, marks, 2, 8, 208);
+  r = ComputeTraverseLeastSquares(td, LsaWeights{});
+  REQUIRE(r.ok);
+  CHECK(r.stationIds.size() == 4);
+  CHECK(Flagged(r) == 0);
+}
+
+TEST_CASE("A tie typed with an elevation angle uses its level distance", "[traverse][lsa][issue1950]") {
+  TraverseData td = Perfect(kBlock, kLoop, false);
+  AddSide(td, kBlock, 1, 4, 104);
+  TraverseSideShot& shot = td.sideShots[0];
+  shot.vertAngleDeg = 90.0 - shot.vertAngleDeg;
+  shot.isZenithAngle = false;
+  shot.rawSets.clear();
+  ComputeTraverse(td);
+  const LsaResult r = ComputeTraverseLeastSquares(td, LsaWeights{});
+  REQUIRE(r.ok);
+  CheckMarks(r, kBlock, 1e-5);
+}
+
+TEST_CASE("A start bearing onto the known end point does not fight the two coordinates", "[traverse][lsa][issue1950]") {
+  TraverseData td = Perfect(kBlock, {1, 2, 3, 4}, true);
+  td.hasEndCoordinates = true;
+  td.endEasting = kBlock.at(4).e;
+  td.endNorthing = kBlock.at(4).n;
+  td.endElevation = kBlock.at(4).z;
+  td.legs[0].backsightStationId = 4;
+  td.startBearingDeg = Bearing(kBlock.at(1), kBlock.at(4));
+  td.legs[0].backsightCircleDeg = td.startBearingDeg;
+  td.startBearingDeg += 3.0 / 3600.0;
+  ComputeTraverse(td);
+  const LsaResult r = ComputeTraverseLeastSquares(td, LsaWeights{});
+  INFO(r.message);
+  REQUIRE(r.ok);
+  CHECK(Flagged(r) == 0);
+  CheckMarks(r, kBlock, 1e-4);
+}
+
 TEST_CASE("A loop with return shots adjusts elevations too", "[traverse][lsa][issue1950]") {
   TraverseData td = Perfect(kBlock, kLoop, true);
   LsaWeights w;
@@ -271,6 +357,18 @@ TEST_CASE("A leg's own standard errors hold when the traverse is adjusted from r
       ++found;
     }
   CHECK(found == 2);
+
+  // A leg's own prism error stands in place of the project's, even when it is the smaller.
+  td.legs[1].hasTsWeights = false;
+  td.legs[1].hasPrismError = true;
+  td.legs[1].prismError = 0.001;
+  w.sigmaDistConstFt = 0.004;
+  w.sigmaDistPpm = 0.0;
+  const LsaResult own = ComputeTraverseLeastSquares(td, w);
+  REQUIRE(own.ok);
+  for (const LsaMeasResidual& row : own.measResiduals)
+    if (row.kind == LsaMeasKind::Distance && row.fromStationId == 2)
+      CHECK(row.stdError == Approx(row.toStationId == 3 ? std::hypot(0.004, 0.001) : 0.005).margin(1e-9));
 }
 
 TEST_CASE("Return shots are named as left out when GPS vectors are used", "[traverse][lsa][issue1950]") {
@@ -289,6 +387,7 @@ TEST_CASE("Return shots are named as left out when GPS vectors are used", "[trav
   REQUIRE(r.ok);
   CHECK(r.usedGpsVectors);
   CHECK(r.message.find("left out") != std::string::npos);
+  CHECK(TraverseCheckSummary(AnalyzeBracedTraverse(td)).find("left out") != std::string::npos);
 }
 
 TEST_CASE("A network works out its own starting coordinates", "[traverse][lsa][issue1950]") {
@@ -325,6 +424,14 @@ TEST_CASE("A network works out its own starting coordinates", "[traverse][lsa][i
     CHECK(r.stationIds == std::vector<int>{5});
     CheckMarks(r, m, 1e-3);
   }
+  SECTION("by resection when the first two marks are in line with the instrument") {
+    const Marks line = {{1, {0, 1000, 0}}, {2, {0, -1000, 0}}, {3, {1000, 0, 0}}, {4, {700, 900, 0}}, {5, {0, 0, 0}}};
+    const LsaResult r = Network(Control(1, line) + Control(2, line) + Control(3, line) + Control(4, line) +
+                                Angle(5, 1, 2, line) + Angle(5, 1, 3, line) + Angle(5, 1, 4, line), td);
+    INFO(r.message);
+    REQUIRE(r.ok);
+    CheckMarks(r, line, 1e-3);
+  }
   SECTION("by swinging a chain with no starting direction between two control points") {
     const LsaResult r = Network(Control(1, m) + Control(3, m) + Dist(1, 5, m) + Dist(5, 2, m) + Dist(2, 3, m) +
                                 Angle(5, 1, 2, m) + Angle(2, 5, 3, m), td);
@@ -357,8 +464,24 @@ TEST_CASE("A network carries elevations to stations without one, and names those
   CHECK(up[2] == Approx(1040.0).margin(0.01));
   CHECK(up[3] == Approx(1045.0).margin(0.01));
 
+  // Control with elevations, and nothing vertical measured: positions only.
+  TraverseData flat;
+  const LsaResult level = Network("CTRL 1 0 0 100 ! ! !\nCTRL 2 100 0 120 ! ! !\nDIST 1 3 100\nDIST 2 3 141.4213562\nANGLE 1 3 2 90\n", flat);
+  INFO(level.message);
+  REQUIRE(level.ok);
+  REQUIRE(level.stationIds == std::vector<int>{3});
+  CHECK(level.adjNorthing[0] == Approx(100.0).margin(1e-3));
+
+  // Weighted control is what the elevations hang on when nothing is fixed.
+  TraverseData soft;
+  const LsaResult hung = Network("CTRL 1 0 0\nCTRL 2 1000 0 500 ! ! 0.05\nDIST 1 2 1000\nEDIF 1 2 10\nEDIF 2 1 -10\n", soft);
+  INFO(hung.message);
+  REQUIRE(hung.ok);
+  for (std::size_t i = 0; i < hung.stationIds.size(); ++i)
+    CHECK(hung.adjElevation[i] == Approx(hung.stationIds[i] == 1 ? 490.0 : 500.0).margin(1e-3));
+
   TraverseData loose;
-  const LsaResult missing = Network(plan + "ZENITH 1 2 68.198590513648\n", loose);
+  const LsaResult missing = Network(plan + "ZENITH 1 2 68.198590513648\nEDIF 3 4 5\nDIST 3 4 50\nAZIMUTH 3 4 0\n", loose);
   CHECK_FALSE(missing.ok);
   CHECK(missing.message.find("station 3") != std::string::npos);
 }

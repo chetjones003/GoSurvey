@@ -40,7 +40,8 @@ Every measurement beyond the bare chain of legs is a check, on an open traverse,
 known end point:
 
 - **Return shots**: backsight distances measured back along the leg before.
-- **Tie points**: a point off the traverse shot from two or more setups under the same station name.
+- **Tie points**: a point off the traverse shot from two or more setups under the same station name. A first backsight mark
+  that was measured to counts as one of them.
 - **Cross ties**: a side shot onto another station of the traverse.
 - **A closing backsight**: a first backsight that is itself a station of the traverse, such as the last station of a loop.
 
@@ -54,7 +55,8 @@ result says so.
 A network needs control and measurements, but not coordinates for every station. Stations without coordinates get a
 starting position from the angles, distances, azimuths and directions that reach them, and a starting elevation from
 zenith angles and elevation differences. If nothing ties a station to the control, the adjustment stops and names it. Give
-such a station approximate coordinates, or add a measurement to it. Two distances alone leave two possible positions, so
+such a station approximate coordinates, or add a measurement to it. A station with no vertical measurement is adjusted in
+position only, and the result names it. Two distances alone leave two possible positions, so
 they also need an angle or a third distance.
 
 ## Command Text editor

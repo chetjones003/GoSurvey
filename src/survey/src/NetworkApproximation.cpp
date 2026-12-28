@@ -133,7 +133,8 @@ private:
                 if (std::abs(crossing) <= best) continue;
                 const double de = b.from.e - a.from.e, dn = b.from.n - a.from.n;
                 const double along = (dn * std::sin(b.azimuth) - de * std::cos(b.azimuth)) / crossing;
-                if (!(along > 1e-6)) continue;  // behind the instrument
+                const double alongB = (dn * std::sin(a.azimuth) - de * std::cos(a.azimuth)) / crossing;
+                if (!(along > 1e-6) || !(alongB > 1e-6)) continue;  // behind an instrument
                 best = std::abs(crossing);
                 out = Along(a.from, a.azimuth, along);
             }
@@ -169,15 +170,21 @@ private:
         return false;
     }
 
-    /// The turns at \p id between placed stations, joined through any unplaced ones sighted in the same round.
-    std::vector<Turn> TurnsToPlaced(int id) const {
-        std::vector<Turn> out;
+    /// A placed station sighted from an unplaced one, and the angle to it from any one line of the round, radians.
+    struct Sight {
+        int target = 0;
+        double reading = 0.0;
+    };
+
+    /// The placed stations sighted from \p id, one list for each round whose angles tie together.
+    std::vector<std::vector<Sight>> RoundsAt(int id) const {
+        std::vector<std::vector<Sight>> rounds;
         const auto here = m_TurnsAt.find(id);
-        if (here == m_TurnsAt.end()) return out;
+        if (here == m_TurnsAt.end()) return rounds;
         std::unordered_map<int, double> reading;
         for (const Turn& start : here->second) {
             if (reading.count(start.from) || reading.count(start.to)) continue;
-            std::vector<int> round{start.from};
+            std::vector<int> targets{start.from};
             reading[start.from] = 0.0;
             for (bool grew = true; grew;) {
                 grew = false;
@@ -186,25 +193,25 @@ private:
                     if (hasFrom == hasTo) continue;
                     if (hasFrom) reading[turn.to] = reading[turn.from] + turn.angle;
                     else reading[turn.from] = reading[turn.to] - turn.angle;
-                    round.push_back(hasFrom ? turn.to : turn.from);
+                    targets.push_back(hasFrom ? turn.to : turn.from);
                     grew = true;
                 }
             }
-            int first = id;
-            for (const int target : round) {
-                if (!Find(target)) continue;
-                if (first == id) first = target;
-                else out.push_back({id, first, target, Wrap(reading[target] - reading[first])});
-            }
+            std::vector<Sight> placed;
+            for (const int target : targets)
+                if (Find(target)) placed.push_back({target, reading[target]});
+            rounds.push_back(std::move(placed));
         }
-        return out;
+        return rounds;
     }
 
     /// How badly \p at disagrees with the measurements to placed stations, radians.
     double Misfit(int id, const NetworkPlanPoint& at) const {
         double miss = 0.0;
-        for (const Turn& turn : TurnsToPlaced(id))
-            miss += std::abs(Wrap(AzimuthOf(at, *Find(turn.to)) - AzimuthOf(at, *Find(turn.from)) - turn.angle));
+        for (const std::vector<Sight>& round : RoundsAt(id))
+            for (std::size_t i = 1; i < round.size(); ++i)
+                miss += std::abs(Wrap(AzimuthOf(at, *Find(round[i].target)) - AzimuthOf(at, *Find(round[0].target)) -
+                                      (round[i].reading - round[0].reading)));
         const auto it = m_Neighbours.find(id);
         if (it != m_Neighbours.end()) for (const Neighbour& neighbour : it->second)
             if (const NetworkPlanPoint* other = Find(neighbour.id))
@@ -214,39 +221,40 @@ private:
 
     /// Three placed stations sighted from an unplaced one: where the circles through each pair meet.
     bool Resect(int id, NetworkPlanPoint& out) const {
-        const std::vector<Turn> turns = TurnsToPlaced(id);
-        for (std::size_t i = 0; i < turns.size(); ++i)
-            for (std::size_t j = i + 1; j < turns.size(); ++j) {
-                const Turn& first = turns[i];
-                const Turn& second = turns[j];
-                NetworkPlanPoint c1, c2;
-                if (first.from != second.from || !CircleCentre(first, c1) || !CircleCentre(second, c2)) continue;
-                const int shared = first.from;
-                const double apart = Length(c1, c2);
-                const double radius = Length(c1, *Find(shared));
-                if (apart < 0.02 * radius) continue;  // all four stations near one circle
-                // Both circles pass through the shared station; the wanted one is its mirror across their centres.
-                const NetworkPlanPoint& s = *Find(shared);
-                const double ue = (c2.e - c1.e) / apart, un = (c2.n - c1.n) / apart;
-                const double along = (s.e - c1.e) * ue + (s.n - c1.n) * un;
-                const NetworkPlanPoint p{2.0 * (c1.e + along * ue) - s.e, 2.0 * (c1.n + along * un) - s.n};
-                if (Length(p, s) < 1e-3 * radius) continue;
-                out = p;
-                return true;
-            }
+        for (const std::vector<Sight>& round : RoundsAt(id))
+            for (const Sight& shared : round)
+                for (std::size_t i = 0; i < round.size(); ++i)
+                    for (std::size_t j = i + 1; j < round.size(); ++j)
+                        if (round[i].target != shared.target && round[j].target != shared.target &&
+                            CrossCircles(shared, round[i], round[j], out))
+                            return true;
         return false;
     }
 
-    /// The centre of the circle on which \p turn's two placed targets are seen under its angle.
-    bool CircleCentre(const Turn& turn, NetworkPlanPoint& centre) const {
-        const NetworkPlanPoint* a = Find(turn.from);
-        const NetworkPlanPoint* b = Find(turn.to);
-        const double sine = std::sin(turn.angle);
-        if (!a || !b || std::abs(sine) < kMinCrossing) return false;
-        const double half = 0.5 * std::cos(turn.angle) / sine;
-        const double de = b->e - a->e, dn = b->n - a->n;
-        centre = {0.5 * (a->e + b->e) + half * dn, 0.5 * (a->n + b->n) - half * de};
-        return Length(*a, *b) > 1e-6;
+    bool CrossCircles(const Sight& shared, const Sight& first, const Sight& second, NetworkPlanPoint& out) const {
+        NetworkPlanPoint c1, c2;
+        if (!CircleCentre(shared, first, c1) || !CircleCentre(shared, second, c2)) return false;
+        const NetworkPlanPoint& s = *Find(shared.target);
+        const double apart = Length(c1, c2), radius = Length(c1, s);
+        if (apart < 0.02 * radius) return false;  // all four stations near one circle
+        // Both circles pass through the shared station; the wanted one is its mirror across the line of centres.
+        const double ue = (c2.e - c1.e) / apart, un = (c2.n - c1.n) / apart;
+        const double along = (s.e - c1.e) * ue + (s.n - c1.n) * un;
+        const NetworkPlanPoint p{2.0 * (c1.e + along * ue) - s.e, 2.0 * (c1.n + along * un) - s.n};
+        if (Length(p, s) < 1e-3 * radius) return false;
+        out = p;
+        return true;
+    }
+
+    /// The centre of the circle on which two placed stations are seen under the angle between their sights.
+    bool CircleCentre(const Sight& from, const Sight& to, NetworkPlanPoint& centre) const {
+        const NetworkPlanPoint& a = *Find(from.target);
+        const NetworkPlanPoint& b = *Find(to.target);
+        const double sine = std::sin(to.reading - from.reading);
+        if (std::abs(sine) < kMinCrossing || Length(a, b) < 1e-6) return false;
+        const double half = 0.5 * std::cos(to.reading - from.reading) / sine;
+        centre = {0.5 * (a.e + b.e) + half * (b.n - a.n), 0.5 * (a.n + b.n) - half * (b.e - a.e)};
+        return true;
     }
 
     const std::vector<Turn>& m_Turns;

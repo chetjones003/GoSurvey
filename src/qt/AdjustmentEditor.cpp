@@ -1264,6 +1264,7 @@ void KeepTraverseMetadataFromPrevious(TraverseData& now, const TraverseData& was
   for (TraverseSideShot& ss : now.sideShots) {
     for (const TraverseSideShot& prev : was.sideShots) {
       if (prev.stationId != ss.stationId || prev.atStationId != ss.atStationId) continue;
+      if (ss.backsightStationId == 0) ss.backsightStationId = prev.backsightStationId;
       CopySetSourceLinesHelper(ss.rawSets, prev.rawSets);
       break;
     }

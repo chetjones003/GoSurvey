@@ -430,13 +430,13 @@ TEST_CASE("FBK import detects a re-observed closed loop", "[fbk][REQ-015]") {
     const LsaResult averaged = ComputeTraverseLeastSquares(legsOnly, LsaWeights{});
     REQUIRE(averaged.ok);
     CHECK(averaged.redundancy == 2);
+    CHECK(averaged.adjClosureLinear < 1e-3);   // adjustment closes the loop.
     for (size_t i = 0; i < averaged.stationIds.size(); ++i)
         for (size_t j = 0; j < r.stationIds.size(); ++j) {
             if (r.stationIds[j] != averaged.stationIds[i]) continue;
             CHECK(r.adjEasting[j] == Approx(averaged.adjEasting[i]).margin(0.03));
             CHECK(r.adjNorthing[j] == Approx(averaged.adjNorthing[i]).margin(0.03));
         }
-    CHECK(r.adjClosureLinear < 1e-3);   // adjustment closes the loop.
     CHECK(std::isfinite(r.refStdDev));
 
     // Leg 1 (KCP3) has the F2 face disabled in the field: F1 only.

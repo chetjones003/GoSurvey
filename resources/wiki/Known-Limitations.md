@@ -97,6 +97,7 @@ presets
 | **Linked spreadsheets (`DATALINK`)** | Not available |
 | **Point table layout** | The `NameNEZD` column list has not yet been checked against Civil 3D |
 | **Native DWG reading** | Planned; today DWG needs an external converter |
+| **Return shots and ties together with GPS vectors** | A loop or linked traverse with usable GPS vectors is adjusted from its averaged legs; the result names the checks left out. See [[Traverse Editor]] |
 | **Associative dimensions in standard DXF exports** | Other CAD applications see lines plus text. GoSurvey restores editable dimensions from the exported definition data. |
 
 ---

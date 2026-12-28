@@ -212,6 +212,8 @@ struct TraverseSideShot {
 
     int atStationId = 0;         ///< The station occupied when this shot was taken.
     int stationId = 0;           ///< This shot's own point number.
+    /// The station backsighted in this shot's setup. 0 = not recorded: the backsight the traverse used there.
+    int backsightStationId = 0;
 
     bool hasHorizAngle = false;
     bool hasHorizDist = false;
@@ -314,6 +316,7 @@ struct NetworkDistObs {
     int toId = 0;
     double distance = 0.0;
     double stdError = 0.0;
+    bool stdErrorIsTotal = false; ///< \c stdError already includes the centering errors.
     std::string code;
     int sourceOrder = 0;
 };
