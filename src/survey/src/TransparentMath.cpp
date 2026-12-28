@@ -190,6 +190,19 @@ bool ParseAngleDeg(const std::string& raw, bool ddmmssDefault, double* outDegree
   return ParseDoubleStrict(s, outDegrees);
 }
 
+bool ParseLatLonDeg(const std::string& raw, bool latitude, double* outDegrees) {
+  std::string s = Trim(raw);
+  if (s.empty()) return false;
+  const char last = static_cast<char>(std::toupper(static_cast<unsigned char>(s.back())));
+  if (last != 'N' && last != 'S' && last != 'E' && last != 'W') return ParseAngleDeg(s, false, outDegrees);
+  if (latitude != (last == 'N' || last == 'S')) return false;
+  s.pop_back();
+  double deg = 0.0;
+  if (!outDegrees || !ParseAngleDeg(s, false, &deg) || deg < 0.0) return false;
+  *outDegrees = last == 'S' || last == 'W' ? -deg : deg;
+  return true;
+}
+
 int ParseQuadrantToken(const std::string& raw) {
   const std::string u = ToUpperAscii(Trim(raw));
   if (u == "1" || u == "NE") return 1;

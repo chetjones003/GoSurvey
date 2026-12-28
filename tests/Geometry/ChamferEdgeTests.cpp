@@ -394,8 +394,7 @@ TEST_CASE("Chamfer: every refusal has its own message, not the generic solid-inv
       Problem::ChamferFaceNotPlanar,       Problem::ChamferFacesParallel,
       Problem::ChamferEdgeConcave,         Problem::ChamferDistanceTooLarge,
       Problem::ChamferEndFaceUnsupported,  Problem::ChamferVertexNotSimple,
-      Problem::ChamferCornerPartial,       Problem::ChamferCornerNotOrthogonal,
-      Problem::ChamferResultInvalid,
+      Problem::ChamferCornerNotOrthogonal, Problem::ChamferResultInvalid,
   };
   for (const Problem p : chamferProblems) {
     const std::string text = brep::ProblemText(p);
@@ -555,18 +554,36 @@ TEST_CASE("Chamfer: two opposite edges share no corner and are done in one pass"
   CHECK(mp.volume == Approx(1600.0 - 2.0 * 40.0).epsilon(1e-12));
 }
 
-TEST_CASE("Chamfer: a corner with only some of its edges selected is refused",
+TEST_CASE("Chamfer: two edges of a corner meet in a mitre and the third stays sharp",
           "[chamfer][req331]") {
-  // REQ-331 item 8. The bevel would have to run off onto an edge staying sharp — a setback blend,
-  // and its own construction. Same boundary the fillet draws, for the same reason.
   const brep::Solid box = Box(20.0, 10.0, 8.0);
-  const int e1 = EdgeAt(box, {0.0, 5.0, 8.0});
-  const int e2 = EdgeAt(box, {-10.0, 0.0, 8.0});
+  const int back = EdgeAt(box, {0.0, 5.0, 8.0});
+  const int left = EdgeAt(box, {-10.0, 0.0, 8.0});
+  const int front = EdgeAt(box, {0.0, -5.0, 8.0});
+  const int right = EdgeAt(box, {10.0, 0.0, 8.0});
+  // Where two 2-deep wedges cross at a corner, the volume both would take is 2^3 / 3.
+  const double shared = 8.0 / 3.0;
   brep::Solid out;
   Problem why{};
-  CHECK_FALSE(brep::ChamferEdges(box, {e1, e2}, 2.0, &out, &why));
-  CHECK(why == Problem::ChamferCornerPartial);
-  CHECK(out.faces.empty());
+
+  REQUIRE(brep::ChamferEdges(box, {back, left}, 2.0, &out, &why));
+  CHECK(brep::Validate(out) == Problem::Ok);
+  CHECK(out.faces.size() == 8);
+  CHECK(brep::ComputeMassProperties(out).volume == Approx(1600.0 - 40.0 - 20.0 + shared).epsilon(1e-12));
+
+  // The whole top rim: a pad with its uprights left sharp.
+  REQUIRE(brep::ChamferEdges(box, {back, left, front, right}, 2.0, &out, &why));
+  CHECK(brep::Validate(out) == Problem::Ok);
+  CHECK(out.faces.size() == 10);
+  CHECK(out.vertices.size() == 12);
+  CHECK(out.edges.size() == 20);
+  CHECK(brep::ComputeMassProperties(out).volume == Approx(1600.0 - 80.0 - 40.0 + 4.0 * shared).epsilon(1e-12));
+
+  // Deeper than the sharp edge is long: refused, and the output left alone.
+  const brep::Solid slab = Box(20.0, 10.0, 1.0);
+  brep::Solid none;
+  CHECK_FALSE(brep::ChamferEdges(slab, {EdgeAt(slab, {0.0, 5.0, 1.0}), EdgeAt(slab, {-10.0, 0.0, 1.0})}, 1.0, &none, &why));
+  CHECK(none.faces.empty());
 }
 
 TEST_CASE("Chamfer: a corner whose faces are not square to each other is refused",

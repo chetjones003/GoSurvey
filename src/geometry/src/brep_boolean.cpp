@@ -911,4 +911,110 @@ bool SubtractCircleThrough(const Solid& base, const Vec3& centre, const Vec3& no
   return Succeed(outWhy);
 }
 
+namespace {
+
+/// Whether \p p is inside the closed surface \p t: the solid angle the surface subtends there is a full
+/// sphere inside and nothing outside. Unlike counting ray crossings, no direction can graze an edge.
+bool InsideMesh(const Tessellation& t, const Vec3& p) {
+  const auto from = [&](std::uint32_t i) {
+    const std::size_t b = static_cast<std::size_t>(i) * 3;
+    return ray3d::Sub(Vec3{t.vertsXyz[b], t.vertsXyz[b + 1], t.vertsXyz[b + 2]}, p);
+  };
+  double halfAngles = 0.0;
+  for (std::size_t i = 0; i + 2 < t.indices.size(); i += 3) {
+    const Vec3 a = from(t.indices[i]), b = from(t.indices[i + 1]), c = from(t.indices[i + 2]);
+    const double la = ray3d::Length(a), lb = ray3d::Length(b), lc = ray3d::Length(c);
+    halfAngles += std::atan2(ray3d::Dot(a, ray3d::Cross(b, c)), la * lb * lc + ray3d::Dot(a, b) * lc +
+                                                                    ray3d::Dot(b, c) * la + ray3d::Dot(c, a) * lb);
+  }
+  return std::fabs(halfAngles) > kTwoPi * 0.5;
+}
+
+} // namespace
+
+bool SubtractBlindBore(const Solid& base, const Vec3& endA, const Vec3& endB, double radius, Solid* out,
+                       Problem* outWhy) {
+  const double length = ray3d::Length(ray3d::Sub(endB, endA));
+  if (!out || !(radius > 0.0) || !std::isfinite(radius))
+    return Fail(Problem::NonPositiveRadius, outWhy);
+  if (!(length > 1e-9) || !std::isfinite(length))
+    return Fail(Problem::NonPositiveHeight, outWhy);
+  Tessellation mesh;
+  if (!Tessellate(base, std::max(radius, 1e-6) * 0.01, &mesh, outWhy))
+    return false;
+  const bool aInside = InsideMesh(mesh, endA);
+  if (aInside == InsideMesh(mesh, endB))
+    return Fail(Problem::BooleanCurvedFace, outWhy);
+  const Vec3 floorC = aInside ? endA : endB;
+  const Vec3 outward = ray3d::Scale(ray3d::Sub(aInside ? endB : endA, floorC), 1.0 / length);
+
+  // The first flat face square to the axis on the way out is the one the drill enters.
+  const double eps = 1e-7 * std::max(ModelScale(base), 1.0);
+  int entryFace = -1;
+  double depth = std::numeric_limits<double>::max();
+  for (std::size_t i = 0; i < base.faces.size(); ++i) {
+    const Surface& sf = base.faces[i].surface;
+    if (sf.kind != SurfaceKind::Plane || ray3d::Dot(sf.frame.zAxis, outward) < 1.0 - 1e-9)
+      continue;
+    const double d = ray3d::Dot(ray3d::Sub(sf.frame.origin, floorC), outward);
+    if (d <= eps || d > length - eps || d >= depth)
+      continue;
+    // Just under this face, and not just above it: the axis really does leave the material here.
+    const double step = std::min(d, radius) * 1e-3;
+    if (!InsideMesh(mesh, ray3d::Add(floorC, ray3d::Scale(outward, d - step))) ||
+        InsideMesh(mesh, ray3d::Add(floorC, ray3d::Scale(outward, d + step))))
+      continue;
+    depth = d;
+    entryFace = static_cast<int>(i);
+  }
+  if (entryFace < 0)
+    return Fail(Problem::BooleanCurvedFace, outWhy);
+
+  // Solid all round the hole, from the floor to just under the face, or it is not a plain blind bore.
+  const Surface& entry = base.faces[static_cast<std::size_t>(entryFace)].surface;
+  constexpr int kAround = 24;
+  constexpr int kDown = 9;
+  const double rim = radius * 1.01;
+  for (int k = 0; k <= kDown; ++k) {
+    const double z = depth * (0.0005 + 0.999 * k / kDown);
+    for (int a = 0; a < kAround; ++a) {
+      const double u = kTwoPi * a / kAround;
+      const Vec3 off = ray3d::Add(ray3d::Scale(entry.frame.xAxis, rim * std::cos(u)),
+                                  ray3d::Scale(entry.frame.yAxis, rim * std::sin(u)));
+      if (!InsideMesh(mesh, ray3d::Add(ray3d::Add(floorC, off), ray3d::Scale(outward, z))))
+        return Fail(Problem::BooleanCurvedFace, outWhy);
+    }
+  }
+  // The cylinder may reach past the face, but not into another arm of the solid: that one would be cut too.
+  const auto drill = [&](std::uint32_t i) {
+    const std::size_t b = static_cast<std::size_t>(i) * 3;
+    const Vec3 d = ray3d::Sub(Vec3{mesh.vertsXyz[b], mesh.vertsXyz[b + 1], mesh.vertsXyz[b + 2]}, floorC);
+    return Vec3{ray3d::Dot(d, entry.frame.xAxis), ray3d::Dot(d, entry.frame.yAxis), ray3d::Dot(d, outward)};
+  };
+  for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+    const Vec3 t[3] = {drill(mesh.indices[i]), drill(mesh.indices[i + 1]), drill(mesh.indices[i + 2])};
+    if (std::max({t[0].z, t[1].z, t[2].z}) <= depth + eps || std::min({t[0].z, t[1].z, t[2].z}) >= length - eps)
+      continue;
+    double nearest = std::numeric_limits<double>::max();
+    int left = 0, right = 0;
+    for (int e = 0; e < 3; ++e) {
+      const Vec3& a = t[e];
+      const double dx = t[(e + 1) % 3].x - a.x, dy = t[(e + 1) % 3].y - a.y, len2 = dx * dx + dy * dy;
+      const double k = len2 > 0.0 ? std::clamp(-(a.x * dx + a.y * dy) / len2, 0.0, 1.0) : 0.0;
+      nearest = std::min(nearest, std::hypot(a.x + dx * k, a.y + dy * k));
+      const double side = dx * -a.y - dy * -a.x;
+      left += side > 0.0;
+      right += side < 0.0;
+    }
+    if (nearest < radius || left == 3 || right == 3)
+      return Fail(Problem::BooleanCurvedFace, outWhy);
+  }
+  const Vec3 entryC = ray3d::Add(floorC, ray3d::Scale(outward, depth));
+  Solid bored;
+  if (!BuildBore(base, entryFace, entryC, outward, radius, /*through=*/false, -1, {}, depth, &bored, outWhy))
+    return false;
+  *out = std::move(bored);
+  return Succeed(outWhy);
+}
+
 } // namespace brep

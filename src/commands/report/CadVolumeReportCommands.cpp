@@ -1,12 +1,58 @@
 #include "CadCommandsInternal.hpp"
+#include "surface/CadSurfaceInternal.hpp"
 
 #include <fstream>
 
 #include <GoSurvey/UI/FileDialogs.hpp>
 
+namespace {
+CadTable VolumeTable(AppCommandState& st) {
+  CadTable tbl;
+  tbl.cols = 2;
+  tbl.cells = {"Item", "Value"};
+  if (st.hasLastVolumeResult)
+    AppendVolumeTableItemValue(st, st.lastVolumeResult, &tbl.cells);
+  for (const auto& row : st.volumeDashboard.rows) {
+    if (!row.hasResult)
+      continue;
+    tbl.cells.push_back(row.label.empty() ? std::string("Row") : row.label);
+    tbl.cells.push_back(FormatVolume(row.result.netFt3, st.drawing.drawingInsUnits, st.displayLinearPrecision));
+  }
+  if (const TextStyle* ts = ActiveTextStyle(st))
+    tbl.fontFamily = ts->fontFamily;
+  tbl.plottedHeightInches = st.drawing.defaultPlottedTextHeightInches;
+  CadTableFitToContent(&tbl, st.drawing.modelUnitsPerPlottedInch);
+  tbl.cellAlignments.assign(tbl.cells.size(), kCadTableMiddleCenter);
+  tbl.insZ = CadCommitElevation(st);
+  return tbl;
+}
+
+void AddVolumeTable(AppCommandState& st, CadTable tbl, std::vector<std::string>& log) {
+  if (RefuseReadOnlyProject(st, "VOLTABLE", log)) return;
+  PushUndoSnapshot(st, "VOLTABLE");
+  st.drawing.cadTables.push_back(std::move(tbl));
+  AppendNewObjectAttrs(st, st.drawing.cadTableAttrs, st.drawing.cadTables.size(), ObjectLayerKind::Table, {});  // REQ-361
+  EnsureAttrCounts(st);
+  BumpCadGpuCache(st);
+  log.push_back("VOLREPORT TABLE — TABLE inserted.");
+}
+}  // namespace
+
+void InsertVolumeTable(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
+  CadTable tbl = VolumeTable(st);
+  tbl.insX = x;
+  tbl.insY = y;
+  AddVolumeTable(st, std::move(tbl), log);
+}
+
 void RunVolReport(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::string verb = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(args));
-  const bool wantTable = (verb == "table");
+  const bool pick = verb == "table pick", wantTable = verb == "table" || pick;
+  if (!wantTable && !verb.empty()) {
+    log.push_back("VOLREPORT — usage: VOLREPORT [TABLE [PICK]] | VOLTABLE [PICK]. PICK asks where the table goes.");
+    return;
+  }
+  if (RefuseReadOnlyProject(st, wantTable ? "VOLTABLE" : "VOLREPORT", log)) return;
   // The newest result, whether VOLUMES or the dashboard worked it out, so the text and the table agree.
   const std::string& text = st.lastVolumeReportText;
   const SurfaceVolumeResult* numbers = st.hasLastVolumeResult ? &st.lastVolumeResult : nullptr;
@@ -15,33 +61,17 @@ void RunVolReport(AppCommandState& st, const std::string& args, std::vector<std:
                             : "VOLREPORT — no volume result to insert.");
     return;
   }
-  PushUndoSnapshot(st, wantTable ? "VOLTABLE" : "VOLREPORT");
-  if (wantTable) {
-    CadTable tbl;
-    tbl.cols = 2;
-    tbl.cells = {"Item", "Value"};
-    if (numbers)
-      AppendVolumeTableItemValue(st, *numbers, &tbl.cells);
-    for (const auto& row : st.volumeDashboard.rows) {
-      if (!row.hasResult)
-        continue;
-      tbl.cells.push_back(row.label.empty() ? std::string("Row") : row.label);
-      tbl.cells.push_back(FormatVolume(row.result.netFt3, st.drawing.drawingInsUnits, st.displayLinearPrecision));
-    }
-    if (const TextStyle* ts = ActiveTextStyle(st))
-      tbl.fontFamily = ts->fontFamily;
-    tbl.plottedHeightInches = st.drawing.defaultPlottedTextHeightInches;
-    CadTableFitToContent(&tbl, st.drawing.modelUnitsPerPlottedInch);
-    tbl.insX = 0.0;
-    tbl.insY = tbl.height;
-    tbl.insZ = CadCommitElevation(st);
-    st.drawing.cadTables.push_back(std::move(tbl));
-    AppendNewObjectAttrs(st, st.drawing.cadTableAttrs, st.drawing.cadTables.size(), ObjectLayerKind::Table, {});  // REQ-361
-    EnsureAttrCounts(st);
-    BumpCadGpuCache(st);
-    log.push_back("VOLREPORT TABLE — TABLE inserted.");
+  if (pick) {
+    StartSurfacePickCommand(st, {}, stepengine::SurfacePickMode::VolumeTable, {}, log);
     return;
   }
+  if (wantTable) {
+    CadTable tbl = VolumeTable(st);
+    tbl.insY = tbl.height;
+    AddVolumeTable(st, std::move(tbl), log);
+    return;
+  }
+  PushUndoSnapshot(st, "VOLREPORT");
   CadAnnotation ann;
   ann.kind = CadAnnotation::Kind::Mtext;
   ann.boxMinX = 0.0;
@@ -84,11 +114,12 @@ void RunVolCsv(AppCommandState& st, const std::string& args, std::vector<std::st
   const std::string cubic = VolumeUnitLabel(units), square = AreaUnitLabel(units);
   f << "label,base,comparison,cut_" << cubic << ",fill_" << cubic << ",net_" << cubic << ",cut_area_" << square
     << ",fill_area_" << square << ",common_area_" << square << "\n";
+  // The unit is in the heading, so a cell holds the bare number and a spreadsheet can add it up.
+  const auto number = [&](double v) { return FormatLinear(VolumeInCountedUnit(v, units), p); };
   auto emit = [&](const std::string& label, const std::string& base, const std::string& comparison,
                   const SurfaceVolumeResult& r) {
     f << '"' << label << '"' << ',' << '"' << base << '"' << ',' << '"' << comparison << '"' << ','
-      << FormatVolume(r.cutFt3, units, p) << ',' << FormatVolume(r.fillFt3, units, p) << ','
-      << FormatVolume(r.netFt3, units, p)
+      << number(r.cutFt3) << ',' << number(r.fillFt3) << ',' << number(r.netFt3)
       << ',' << FormatLinear(r.cutAreaFt2, p) << ',' << FormatLinear(r.fillAreaFt2, p) << ','
       << FormatLinear(r.commonAreaFt2, p) << '\n';
   };

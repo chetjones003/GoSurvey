@@ -266,6 +266,22 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   const float depthPad = cam.OrthoDepthPad();
   glEnable(GL_DEPTH_CLAMP);
   Ortho(-halfW, halfW, -halfH, halfH, -depthPad, depthPad, proj);
+  if (cam.projection == Camera::Projection::Perspective) {
+    // The same eye Camera::WorldToScreen and the pick ray use: `dist` behind the target, so a point in the
+    // target plane is drawn where the orthographic view draws it. The near plane is a fraction of `dist`
+    // because the depth step at the target grows with dist^2 / nearPlane.
+    const float dist = halfH / std::tan(0.5f * cam.fovDeg * 3.14159265f / 180.f);
+    const float nearPlane = dist * 0.01f, farPlane = dist + depthPad;
+    const float a = (farPlane + nearPlane) / (farPlane - nearPlane);
+    const float b = 2.f * farPlane * nearPlane / (farPlane - nearPlane);
+    for (float& v : proj) v = 0.f;
+    proj[0] = dist / halfW;
+    proj[5] = dist / halfH;
+    proj[10] = -a;
+    proj[11] = -1.f;
+    proj[14] = a * dist - b;
+    proj[15] = dist;
+  }
 
   // The camera rotation (REQ-058). Identity in plan view, so the composed matrices below are
   // bit-identical to the pre-3D pipeline until the user actually orbits.

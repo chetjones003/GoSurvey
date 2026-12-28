@@ -19,6 +19,10 @@ struct Point2 {
 /// explicit degree/minute/second markers always parse as DMS regardless of \p ddmmssDefault.
 [[nodiscard]] bool ParseAngleDeg(const std::string& raw, bool ddmmssDefault, double* outDegrees);
 
+/// Parses a latitude or longitude: signed decimal degrees or DMS, with an optional N, S, E or W at the end
+/// (S and W are negative). \p latitude picks which pair of letters is allowed.
+[[nodiscard]] bool ParseLatLonDeg(const std::string& raw, bool latitude, double* outDegrees);
+
 /// Converts a quadrant (1=NE, 2=SE, 3=SW, 4=NW) and bearing angle in [0, 90] degrees to
 /// azimuth clockwise from North in [0, 360).
 [[nodiscard]] bool AzimuthFromQuadrantBearing(int quadrant, double bearingDeg, double* outAzimuthDeg);

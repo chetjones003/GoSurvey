@@ -103,7 +103,7 @@ DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackC
   return view;
 }
 
-/// The strip at the cursor: faint and mostly see-through, so it never competes with the drawing under it. It lies on
+/// The strip at the cursor: quiet, but solid enough to read over linework. It lies on
 /// the drawing, not on the window, so it is dark over a dark drawing in either theme.
 QString DynamicInputStyle(bool dark) {
   return QtApplyTheme(QString::fromLatin1(R"(
@@ -121,7 +121,7 @@ QString DynamicInputStyle(bool dark) {
     #dynamicInput QLineEdit:focus { border-bottom-color:@strong@; }
     #dynamicInput[readoutOnly="true"] { background:@n19/2@; border:1px solid @n15/6@; border-radius:4px; }
     #dynamicInput[readoutOnly="true"] #dynamicAlignmentReadout { color:@n1/19@; border:none; padding:1px 4px; }
-)").arg(dark ? "rgba(24,27,32,190)" : "rgba(246,248,251,205)", QtAxisInk('X', dark), QtAxisInk('Y', dark), QtAxisInk('Z', dark)), dark);
+)").arg(dark ? "rgba(24,27,32,235)" : "rgba(246,248,251,240)", QtAxisInk('X', dark), QtAxisInk('Y', dark), QtAxisInk('Z', dark)), dark);
 }
 
 /// True for a default short enough to name in the input's placeholder (`5.000`, `World`), not a
@@ -161,8 +161,13 @@ void EditorWindow::BuildDraftingInput() {
   };
   mode("draftOrtho", "Ortho", "draft-ortho.svg", Qt::Key_F8, &AppCommandState::orthoMode);
   auto* polar = mode("draftPolar", "Polar", "draft-polar.svg", Qt::Key_F10, &AppCommandState::polarMode);
-  mode("draftOsnap", "Snap", "snap.svg", Qt::Key_F3, &AppCommandState::objectSnapEnabled);
-  mode("draft3dSnap", "3D Snap", "solid-box.svg", Qt::Key_F4, &AppCommandState::objectSnap3dEnabled);
+  const auto snapMenu = [this](QToolButton* button, const char* key, const std::vector<ObjectSnapMode>& modes) {
+    button->setContextMenuPolicy(Qt::CustomContextMenu);
+    button->setToolTip(QString("%1 (%2). Right-click to choose which snaps are on.").arg(button->text(), key));
+    connect(button, &QWidget::customContextMenuRequested, this, [this, button, &modes] { ShowSnapModes(button, modes); });
+  };
+  snapMenu(mode("draftOsnap", "Snap", "snap.svg", Qt::Key_F3, &AppCommandState::objectSnapEnabled), "F3", kObjectSnapModes);
+  snapMenu(mode("draft3dSnap", "3D Snap", "solid-box.svg", Qt::Key_F4, &AppCommandState::objectSnap3dEnabled), "F4", kObjectSnap3dModes);
   mode("draftOtrack", "Track", "draft-track.svg", Qt::Key_F11, &AppCommandState::objectSnapTracking);
   polar->setContextMenuPolicy(Qt::CustomContextMenu);
   polar->setToolTip("Polar tracking (F10). Right-click for increment and additional angles.");
@@ -808,13 +813,29 @@ void EditorWindow::ShowSnapOverride(const QPoint& position) {
   menu.exec(position); Refresh();
 }
 
+void EditorWindow::ShowSnapModes(QToolButton* button, const std::vector<ObjectSnapMode>& modes) {
+  QMenu menu(this); menu.setObjectName("snapModesMenu");
+  menu.addSection("Snaps that stay on");
+  for (const auto& mode : modes) {
+    auto* action = menu.addAction(mode.label);
+    action->setCheckable(true); action->setChecked(m_State.*mode.on);
+    connect(action, &QAction::toggled, this, [this, on = mode.on](bool checked) {
+      m_State.*on = checked;
+      if (!SaveUserStartupPrefs(m_State)) m_Log.push_back("SNAP — the choice could not be saved for next time.");
+    });
+  }
+  menu.addSeparator();
+  connect(menu.addAction("Settings..."), &QAction::triggered, this, [this] { ShowSettings(); });
+  menu.exec(button->mapToGlobal(QPoint(0, -menu.sizeHint().height()))); Refresh();
+}
+
 void EditorWindow::ShowPolarSettings() {
   QDialog dialog(this); dialog.setObjectName("polarSettingsDialog"); dialog.setWindowTitle("Polar tracking angles");
   dialog.setMinimumWidth(360);
   auto* layout = new QVBoxLayout(&dialog);
   layout->setContentsMargins(14, 12, 14, 12);
   layout->setSpacing(10);
-  auto* summary = new QLabel("Angles follow the active UCS.\nThe pipe compass uses these same presets.", &dialog);
+  auto* summary = new QLabel("Angles follow the active UCS.\nThe pipe compass uses them too, and always stops at every 45°.", &dialog);
   summary->setObjectName("polarSettingsSummary"); layout->addWidget(summary);
   auto* form = new QFormLayout;
   form->setHorizontalSpacing(10);

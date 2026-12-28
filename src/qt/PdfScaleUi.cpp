@@ -337,6 +337,10 @@ void PdfWindow::SceneChanged() {
   m_SelectedMore.clear();
   setWindowModified(HasUnsavedChanges());
   UpdateScaleDisplay();
+  if (m_AuditReady) {
+    const PageScale* scale = EffectiveScale(m_AuditPage);
+    if (!((scale ? *scale : PageScale{}) == m_AuditScale)) RefreshScaleAudit();
+  }
   m_Page->update();
 }
 

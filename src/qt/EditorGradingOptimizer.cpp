@@ -8,12 +8,15 @@
 // Apply, which goes through FinishGradingOptimization, the code path GRADINGOPTIMIZE ends in.
 
 #include "EditorGradingOptimizerViews.hpp"
+#include "EditorGradingRuleDialog.hpp"
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
 
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include <GoSurvey/Terrain/gradingoptimize.hpp>
+
+#include <GoSurvey/Core/StringUtil.hpp>
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -29,7 +32,6 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
-#include <QLineEdit>
 #include <QMessageBox>
 #include <QPointer>
 #include <QProgressBar>
@@ -37,6 +39,7 @@
 #include <QRadioButton>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -168,7 +171,7 @@ private:
     root->addWidget(split, 1);
 
     // Left: the inputs, the answers, the figures, and the rules.
-    auto* left = new QWidget(split);
+    auto* left = new QWidget(this);
     auto* leftBox = new QVBoxLayout(left);
     leftBox->setContentsMargins(0, 0, 6, 0);
     leftBox->setSpacing(6);
@@ -273,8 +276,16 @@ private:
     m_SideTabs->setDocumentMode(true);
     m_SideTabs->addTab(BuildRulesTab(), "Rules");
     m_SideTabs->addTab(BuildMembersTab(), "Members");
+    m_SideTabs->setMinimumHeight(190);
     leftBox->addWidget(m_SideTabs, 1);
-    split->addWidget(left);
+    // A window too short for the inputs scrolls them; squeezed, their rows drew over each other.
+    auto* leftScroll = new QScrollArea(split);
+    leftScroll->setFrameShape(QFrame::NoFrame);
+    leftScroll->setWidgetResizable(true);
+    leftScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    leftScroll->setMinimumWidth(left->minimumSizeHint().width());
+    leftScroll->setWidget(left);
+    split->addWidget(leftScroll);
 
     // Right: the 3D view and the plan on top; the section and the search below.
     auto* views = new QSplitter(Qt::Vertical, split);
@@ -383,20 +394,6 @@ private:
     m_Rules->setWordWrap(false);
     box->addWidget(m_Rules, 1);
 
-    // A new rule is typed as GRADINGRULE takes it; Pick point adds the clicked point's coordinates.
-    auto* add = new QHBoxLayout;
-    add->setSpacing(4);
-    m_RuleText = new QLineEdit(tab);
-    m_RuleText->setPlaceholderText("Fall, Pad Edge, 100, 50  ·  Slope, Pad Edge, 1, 5  ·  Depth, Lot, 2");
-    m_RuleText->setToolTip("A rule as GRADINGRULE takes it. Add \", Should\" for a rule kept only when it can be.");
-    auto* pick = new QPushButton("Pick point", tab);
-    pick->setToolTip("Click a point in the drawing to add its coordinates to the rule.");
-    auto* addButton = new QPushButton("Add", tab);
-    add->addWidget(m_RuleText, 1);
-    add->addWidget(pick);
-    add->addWidget(addButton);
-    box->addLayout(add);
-
     auto* edit = new QHBoxLayout;
     edit->setSpacing(4);
     auto* must = new QPushButton("Must / Should", tab);
@@ -407,24 +404,26 @@ private:
                      "about it.");
     auto* drain = new QPushButton("Pick drain…", tab);
     drain->setToolTip("Click where a drain goes. Water that reaches it drains away; its rim follows the grade.");
+    auto* outlet = new QPushButton("Pick outlet…", tab);
+    outlet->setToolTip("Click both ends of a pad edge where water may run off, such as the edge along a street.");
+    auto* addButton = new QPushButton("New rule…", tab);
+    addButton->setObjectName("gradingRuleNew");
+    addButton->setToolTip("Pick a rule from a list and fill it in.");
+    edit->addWidget(addButton);
     edit->addWidget(must);
     edit->addWidget(remove);
     edit->addStretch(1);
-    edit->addWidget(lock);
-    edit->addWidget(drain);
     box->addLayout(edit);
-    m_EditButtons = {addButton, must, remove, lock, drain, pick};
+    auto* picks = new QHBoxLayout;
+    picks->setSpacing(4);
+    picks->addWidget(lock);
+    picks->addWidget(drain);
+    picks->addWidget(outlet);
+    picks->addStretch(1);
+    box->addLayout(picks);
+    m_EditButtons = {addButton, must, remove, lock, drain, outlet};
 
-    connect(m_RuleText, &QLineEdit::returnPressed, this, [this] { AddRule(); });
     connect(addButton, &QPushButton::clicked, this, [this] { AddRule(); });
-    connect(pick, &QPushButton::clicked, this, [this] {
-      Pick("Click the point for the rule. Esc to cancel.", [this](double x, double y) {
-        QString text = m_RuleText->text().trimmed();
-        if (!text.isEmpty() && !text.endsWith(',')) text += ",";
-        m_RuleText->setText(text + (text.isEmpty() ? "" : " ") + World(x, y));
-        m_RuleText->setFocus();
-      });
-    });
     connect(must, &QPushButton::clicked, this, [this] {
       const GradingRuleStatus* rule = SelectedRule();
       if (!rule) return;
@@ -443,13 +442,20 @@ private:
       Pick("Click where the drain goes. Esc to cancel.",
            [this](double x, double y) { RunCommand("DRAIN " + NextDrainName() + ", " + World(x, y)); });
     });
+    connect(outlet, &QPushButton::clicked, this, [this] {
+      Pick("Click one end of the edge water may run off. Esc to cancel.", [this](double x1, double y1) {
+        Pick("Click the other end of that edge. Esc to cancel.", [this, x1, y1](double x2, double y2) {
+          RunCommand("GRADINGGROUP " + Group() + ", Outlet " + World(x1, y1, " ") + " " + World(x2, y2, " "));
+        });
+      });
+    });
     return tab;
   }
 
   // ADR-0019: the group's members, how each may move and how the answer on show moves it. Mode and Edge run
   // GRADINGGROUP on that member, so each change is one undo step and restarts the search.
   QWidget* BuildMembersTab() {
-    m_Members = new QTableWidget(0, 4, this);
+    m_Members = new QTableWidget(0, 4, this); m_Members->setObjectName("gradingMembers");
     m_Members->setHorizontalHeaderLabels({"Member", "Mode", "Edge", "Move"});
     m_Members->verticalHeader()->setVisible(false);
     m_Members->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
@@ -634,10 +640,27 @@ private:
   }
 
   void AddRule() {
-    const QString text = m_RuleText->text().trimmed();
-    if (text.isEmpty()) return;
-    RunCommand("GRADINGRULE " + Group() + ", " + text);
-    m_RuleText->clear();
+    QStringList members, lines;
+    for (const GradingMemberRow& row : m_MemberRows)
+      if (!row.missing) members << QString::fromStdString(row.name);
+    for (const auto& line : m_State.drawing.featureLineInfo) lines << QString::fromStdString(line.name);
+    if (auto parts = gradingopt::AskForGradingRule(this, members, lines)) FinishRule(std::move(*parts));
+  }
+
+  // Asks for the rule's points one after another, then adds it.
+  void FinishRule(std::vector<gradingopt::RulePart> parts) {
+    const auto point = std::find_if(parts.begin(), parts.end(), [](const auto& part) { return !part.prompt.isEmpty(); });
+    if (point == parts.end()) {
+      QStringList text;
+      for (const auto& part : parts) text << part.text;
+      RunCommand("GRADINGRULE " + QString::fromStdString(StringUtil::commaField(Group().toStdString())) + ", " + text.join(", "));
+      return;
+    }
+    const auto at = point - parts.begin();
+    Pick(point->prompt + " Esc to cancel.", [this, parts = std::move(parts), at](double x, double y) mutable {
+      parts[static_cast<size_t>(at)] = {World(x, y), {}};
+      FinishRule(std::move(parts));
+    });
   }
 
   const GradingRuleStatus* SelectedRule() const {
@@ -654,16 +677,24 @@ private:
     m_Picking = true;
     m_Log.push_back("Grading Optimization: " + prompt.toStdString());
     if (m_Hooks.refresh) m_Hooks.refresh();
+    const QRect where = geometry();
+    const bool maximized = isMaximized();
     hide();
     QPointer<GradingOptimizerWindow> self(this);
-    m_Hooks.pickPoint([self, done = std::move(done)](std::optional<ray3d::Vec3> point) {
+    m_Hooks.pickPoint([self, where, maximized, done = std::move(done)](std::optional<ray3d::Vec3> point) {
       if (!self) return;
       self->m_Picking = false;
       if (self->DrawingUid() != self->m_DrawingUid) {
         self->close();
         return;
       }
-      self->show();
+      if (maximized) {
+        self->showMaximized();
+      } else {  // back where it was, at the size it was
+        self->setGeometry(where);
+        self->show();
+        self->setGeometry(where);
+      }
       self->raise();
       self->activateWindow();
       if (point) done(point->x, point->y);
@@ -706,7 +737,7 @@ private:
   }
 
   void ShowStatus(const QString& text, bool warn) {
-    m_Status->setText(text);
+    m_Status->setText(text.left(1).toUpper() + text.mid(1));
     m_Status->setStyleSheet(warn ? "color:" + QString(QtAccentFor(IsDark()).warn) + ";" : QString());
   }
 
@@ -758,7 +789,6 @@ private:
     FillMembers();
     const bool canEdit = !m_Hooks.readOnly();
     for (QPushButton* b : m_EditButtons) b->setEnabled(canEdit);
-    m_RuleText->setEnabled(canEdit);
 
     const auto refuse = [this](const std::string& why) {
       m_Scene.picture.reset();
@@ -1267,7 +1297,6 @@ private:
   Tile m_TileWork, m_TileNet, m_TileCut, m_TileFill, m_TileRules, m_TileDrainage;
   QTabWidget* m_SideTabs = nullptr;
   QTableWidget* m_Rules = nullptr;
-  QLineEdit* m_RuleText = nullptr;
   std::vector<QPushButton*> m_EditButtons;  ///< the Rules tab's buttons that change the drawing
   QTableWidget* m_Members = nullptr;
   std::vector<GradingMemberRow> m_MemberRows;

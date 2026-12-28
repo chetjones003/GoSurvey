@@ -35,6 +35,8 @@ QString Yd3(double ft3, int decimals);
 QString PondNote(const GoSurvey::Terrain::GradingPonding& ponding);
 /// A round number near `span / divisions`: 1, 2 or 5 times a power of ten.
 double NiceStep(double span, int divisions);
+/// Decimals that tell ticks \p step apart: 0 for 1 or more, 1 for 0.2, 2 for 0.05.
+int StepDecimals(double step);
 /// Contours through a triangulation (\p vertsXyz, \p indices) at every multiple of \p interval, as GL_LINES endpoint
 /// pairs (x,y,z each). Every fifth level goes to \p major, the rest to \p minor.
 void ContourSegments(const std::vector<double>& vertsXyz, const std::vector<std::uint32_t>& indices, double interval,

@@ -87,6 +87,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -983,6 +984,11 @@ struct AppCommandState {
     case Kind::MoveTinPoint:       return "SURFACEMOVEPOINT";
     case Kind::DelTinLine:         return "SURFDELLINE";
     case Kind::QuickProfile:       return "QUICKPROFILE";
+    case Kind::SurfaceLabelPick:      return "SURFLABEL";
+    case Kind::SurfaceLegendPick:     return "SURFACELEGEND";
+    case Kind::SurfaceVisibilityPick: return "SURFACEVISIBILITY";
+    case Kind::VolumeTablePick:       return "VOLTABLE";
+    case Kind::DrapePick:             return "DRAPE";
     case Kind::DesignateBreakline: return "DESIGNATEBREAKLINE";
     case Kind::DesignateBoundary:  return "DESIGNATEBOUNDARY";
     case Kind::InsertBlock:        return "INSERT";
@@ -1143,6 +1149,9 @@ struct AppCommandState {
   /// absolute plane placement through a point the user never aimed at. Starting at -1 makes the
   /// omission fail closed instead: a consumer that needs the kind checks for it.
   int viewportSnapPickKind = -1;
+  /// The snap is only the nearest spot on a solid's face or edge: wherever the cursor is over the solid, not a
+  /// point the user aimed at. A height being dragged ignores it (\ref CadSolidAxisPick).
+  bool viewportSnapPickNearest = false;
   /// Command-line log cache for the selectable read-only multiline (rebuilt each frame from \ref log).
   std::vector<char> commandLogCacheBytes;
   size_t commandLogLastSizeForAutoscroll = 0;
@@ -1701,6 +1710,8 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
 std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector<std::string>* log = nullptr);
 FieldToFinishRebuildSummary RelinkAndRebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log = nullptr);
 void MigrateFieldToFinishPointId(AppCommandState& st, int oldPointId, int newPointId);
+/// Breaklines the surface is built from: the ones designated on it and, when it follows Field to Finish, the live ones.
+[[nodiscard]] int SurfaceBreaklineCount(const AppCommandState& st, const CadSurface& surface);
 bool CreateOrLinkFieldToFinishSurface(AppCommandState& st, const std::string& surfaceName = {},
                                       std::vector<std::string>* log = nullptr);
 [[nodiscard]] GoSurvey::Survey::f2f::FieldReviewThresholds EffectiveFieldReviewThresholds(const AppCommandState& st);

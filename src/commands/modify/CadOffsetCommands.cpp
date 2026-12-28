@@ -113,6 +113,35 @@ static void HandlePaperOffsetViewportPick(AppCommandState& st, double wx, double
     OffsetCmd::CommitPaperOffset(st, wx, wy, log);
 }
 
+std::optional<double> CadOffsetObjectElevation(const AppCommandState& st) {
+  const auto* ofs = st.sessionAs<stepengine::OffsetSession>();
+  if (!ofs || !ofs->entityValid || ofs->paperLayoutIndex >= 0 || ofs->entity.index < 0 || !CadWorkPlaneIsWorldXy(st))
+    return std::nullopt;
+  const auto k = static_cast<std::size_t>(ofs->entity.index);
+  const DrawingContent& d = st.drawing;
+  switch (ofs->entity.type) {
+  case SelectedEntity::Type::LineSeg:
+    if (k < d.lineCount()) return d.line(k).z0;
+    break;
+  case SelectedEntity::Type::Circle:
+    if (k < d.circleCount()) return d.circle(k).cz;
+    break;
+  case SelectedEntity::Type::Arc:
+    if (k < d.userArcs.size()) return d.userArcs[k].z;
+    break;
+  case SelectedEntity::Type::Ellipse:
+    if (k < d.userEllipses.size()) return d.userEllipses[k].z;
+    break;
+  case SelectedEntity::Type::Polyline:
+    if (k + 1 < d.userPolylineOffsets.size() && d.userPolylineOffsets[k] < d.userPolylineOffsets[k + 1])
+      return d.vertex(d.userPolylineOffsets[k]).z;
+    break;
+  default:
+    break;
+  }
+  return std::nullopt;
+}
+
 void SubmitOffsetViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   const auto* ofs = st.sessionAs<stepengine::OffsetSession>();
   if (!ofs)

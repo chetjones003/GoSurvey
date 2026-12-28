@@ -298,6 +298,8 @@ void RunSurfMovePoint(AppCommandState& st, const std::string& args, std::vector<
 void RunSurfDelLine(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfAddPoint(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfDelPoint(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
+/// The volume results as a table whose top left corner is at drawing-local \p x, \p y.
+void InsertVolumeTable(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 void RunVolReport(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunVolCsv(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunWatershed(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
@@ -315,19 +317,7 @@ namespace {
 /// kind off the END of the line, which does not generalise to a variable-length group list. Empty
 /// fields are kept rather than skipped so the caller can reject them by name instead of silently
 /// building from a shorter list than the user typed.
-std::vector<std::string> SplitCommaFields(const std::string& s) {
-  std::vector<std::string> out;
-  size_t start = 0;
-  for (;;) {
-    const size_t comma = s.find(',', start);
-    const size_t len = (comma == std::string::npos) ? std::string::npos : comma - start;
-    out.push_back(StringUtil::trimCopy(s.substr(start, len)));
-    if (comma == std::string::npos)
-      break;
-    start = comma + 1;
-  }
-  return out;
-}
+std::vector<std::string> SplitCommaFields(const std::string& s) { return StringUtil::splitCommaFields(s); }
 
 } // namespace
 

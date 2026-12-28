@@ -1,4 +1,4 @@
-/// The LAYER table: each layer's color, linetype, lineweight, plot style and Plot flag.
+/// The LAYER table: each layer's color, On/Frozen/Locked state, linetype, lineweight, plot style and Plot flag.
 void ApplyDxfLayerTable(const std::vector<DxfPair>& pairs, const std::unordered_map<std::string, std::string>& plotStyleNamesByHandle,
                         AppCommandState& st, std::vector<std::string>& log) {
   size_t begin = 0, end = 0;
@@ -9,7 +9,7 @@ void ApplyDxfLayerTable(const std::vector<DxfPair>& pairs, const std::unordered_
     if (pairs[i].code != 0 || !EqCiStr(pairs[i].value, "LAYER"))
       continue;
     std::string name, linetype, styleHandle;
-    int c62 = 7, rgb420 = 0, lineweight = -3;
+    int c62 = 7, rgb420 = 0, lineweight = -3, flags = 0;
     bool has420 = false, plottable = true;
     for (size_t k = i + 1; k < end && pairs[k].code != 0; ++k) {
       const std::string& v = pairs[k].value;
@@ -17,6 +17,7 @@ void ApplyDxfLayerTable(const std::vector<DxfPair>& pairs, const std::unordered_
       case 2: name = Trim(v); break;
       case 6: linetype = Trim(v); break;
       case 62: ParseIntFlexible(v, &c62); break;
+      case 70: ParseIntFlexible(v, &flags); break;
       case 420: has420 = ParseIntFlexible(v, &rgb420); break;
       case 370: ParseIntFlexible(v, &lineweight); break;
       case 390: styleHandle = Trim(v); break;
@@ -39,6 +40,9 @@ void ApplyDxfLayerTable(const std::vector<DxfPair>& pairs, const std::unordered_
       row->linetype = CadCanonicalLinetypeNameForDxf(linetype);
     row->lineweightMm = CadDxfLineweightMmFromEnum370(lineweight);
     row->plottable = plottable;
+    row->on = c62 >= 0;  // a negative color number is a layer turned off
+    row->frozen = (flags & 1) != 0;
+    row->locked = (flags & 4) != 0;
     const auto style = plotStyleNamesByHandle.find(NormalizeDxfHandle(std::move(styleHandle)));
     if (style != plotStyleNamesByHandle.end())
       row->plotStyleName = style->second;

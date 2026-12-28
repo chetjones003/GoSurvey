@@ -167,3 +167,52 @@ TEST_CASE("DXF export and import handle finite subnormal coordinates without thr
   CHECK(in.drawing.line(0).x0 + in.drawing.worldDocumentOriginX == 1e-310);
   CHECK(in.drawing.line(0).x1 + in.drawing.worldDocumentOriginX == 10.0);
 }
+
+TEST_CASE("DXF keeps ByLayer objects and the layer table that colors them", "[dxf][layers]") {
+  DxfPrecisionScratchDir dir("dxf-bylayer");
+  const auto path = (dir.path / "a.dxf").string();
+
+  AppCommandState st;
+  CadLayerRow bldg;
+  bldg.name = "C-BLDG";
+  bldg.color = "Red";
+  bldg.locked = true;
+  CadLayerRow notes;
+  notes.name = "C-NOTE";
+  notes.color = "Cyan";
+  notes.on = false;
+  notes.frozen = true;
+  st.drawing.drawingLayerTable = {bldg, notes};
+
+  EntityAttributes byLayer;
+  byLayer.layer = "C-BLDG";
+  byLayer.color = "ByLayer";
+  EntityAttributes own = byLayer;
+  own.color = "#00FF00";
+  st.drawing.pushLine(CadLineRecord{0, 0, 0, 10, 0, 0});
+  st.drawing.userLineAttrs.push_back(byLayer);
+  st.drawing.pushLine(CadLineRecord{0, 5, 0, 10, 5, 0});
+  st.drawing.userLineAttrs.push_back(own);
+
+  std::vector<std::string> log;
+  REQUIRE(ExportDxfFile(st, path.c_str(), log));
+  AppCommandState in;
+  REQUIRE(ImportDxfFile(in, path.c_str(), log));
+
+  REQUIRE(in.drawing.userLineAttrs.size() == 2);
+  CHECK(in.drawing.userLineAttrs[0].color == "ByLayer");
+  CHECK(in.drawing.userLineAttrs[1].color == "#00FF00");
+  const auto layer = [&](const char* name) {
+    for (const CadLayerRow& r : in.drawing.drawingLayerTable)
+      if (r.name == name)
+        return r;
+    FAIL("missing layer " << name);
+    return CadLayerRow{};
+  };
+  CHECK(layer("C-BLDG").color == "ACI:1");
+  CHECK(layer("C-BLDG").locked);
+  CHECK(layer("C-BLDG").on);
+  CHECK(layer("C-NOTE").color == "ACI:4");
+  CHECK_FALSE(layer("C-NOTE").on);
+  CHECK(layer("C-NOTE").frozen);
+}

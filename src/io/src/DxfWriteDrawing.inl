@@ -1003,8 +1003,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(100, "AcDbSymbolTableRecord");
     emitPair(100, "AcDbLayerTableRecord");
     emitPair(2, lyr);
-    emitPair(70, "0");
-    emitPair(62, color.aci62);
+    emitPair(70, std::to_string(row ? (row->frozen ? 1 : 0) | (row->locked ? 4 : 0) : 0));
+    emitPair(62, (row && !row->on ? "-" : "") + color.aci62);  // negative = turned off
     if (!color.rgb420.empty())
       emitPair(420, color.rgb420);
     emitPair(6, ltype6);

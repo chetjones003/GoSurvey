@@ -100,6 +100,7 @@ private:
   void RefreshDashboard();
   bool CanAdjust() const;
   static bool HasShots(const TraverseData& data);
+  static bool HasNetwork(const TraverseData& data);
   std::vector<TraverseMeasSet>* RoundOf(const ShotKey& shot);
   ShotKey ShotAt(int row) const;
   std::vector<ShotKey> SelectedShots() const;
@@ -107,6 +108,8 @@ private:
   void OnShotClicked(int row);
   /// Selects a sight's shots, or only one of them when \p setIndex is given.
   void ShowSight(int fromId, int toId, int setIndex = -1, bool isF2 = false);
+  /// Shows a network measurement's own command line; false when there is none.
+  bool ShowNetworkLine(int fromId, int toId, const QString& measurement = {});
   void ShowStation(int stationId);
   void ShowSetup(int setup);
   void OnFindingClicked(int index);
@@ -167,6 +170,8 @@ private:
   LsaChipBar* m_RawObsFilter = nullptr;
   QComboBox* m_AngleFormat = nullptr;
   QStackedWidget* m_ShotBar = nullptr;  ///< the filter, or the actions on the selected shots
+  QLabel* m_EmptyTitle = nullptr;
+  QLabel* m_EmptyHint = nullptr;
   QStackedWidget* m_ObservationPages = nullptr;
   QLabel* m_SelectedCount = nullptr;
   QTableWidget* m_RawObservations = nullptr;

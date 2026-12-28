@@ -36,6 +36,18 @@ character.
 
 ---
 
+## Polar tracking — `F10`
+
+**Toggle:** `F10`, or the status-bar **Polar** button.
+
+Pulls the cursor onto fixed angles from the last point. **Right-click Polar** to choose the increment
+(90, 45, 30, 22.5, 18, 15, 10 or 5 degrees) and to add angles of your own. Angles follow the active UCS.
+Turning Polar on turns Ortho off, and the other way round.
+
+The pipe compass uses these angles too, and always stops at every 45°. See [[Commands/piperun]].
+
+---
+
 ## Grid
 
 **Toggle:** the status-bar **GRID** button.
@@ -112,18 +124,16 @@ POLYLINE lock the direction so you can enter a distance. Full detail in [[Coordi
 
 ## Object snap
 
-`F3` and the **OSNAP** button. See [[Object Snaps]].
+`F3` and the **Snap** button for 2D snaps, `F4` and the **3D Snap** button for faces, edges and corners of
+solids. **Right-click** either button to choose which snaps stay on. Object snap tracking is `F11` and the
+**Track** button. See [[Object Snaps]].
 
 ---
 
-## Aids that do not work yet
-
-Be aware of these — the controls exist and respond, but nothing happens in the drawing.
+## Aids that GoSurvey does not have
 
 | Aid | State |
 |---|---|
-| **POLAR** (status bar) | The button toggles and lights up, but **polar tracking is not implemented**. Its tooltip says *"Polar tracking (UI only for now)"* |
-| **Object snap tracking** | Not present |
 | **Temporary tracking points** | Not present |
 | **Snap-to-grid** | Not present — the grid is display only |
 | **Parametric constraints** | Not present |

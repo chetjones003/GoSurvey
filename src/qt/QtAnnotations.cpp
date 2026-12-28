@@ -1298,7 +1298,8 @@ static void DrawTable(QPainter& painter, const AppCommandState& state, const Cad
     const std::string kind = cellKind(ci);
     const auto fill = StyleProperty(properties, kind + ".fillColor", "None");
     painter.save();
-    if (fill != "None") painter.setBrush(resolveTableColor(fill, 1, 1, 1));
+    if (const std::string* swatch = CadTableLegendSwatch(table, ci)) painter.setBrush(QColor(QString::fromStdString(*swatch)));
+    else if (fill != "None") painter.setBrush(resolveTableColor(fill, 1, 1, 1));
     else painter.setBrush(Qt::NoBrush);
     if (!StyleFlag(properties, kind + ".bordersVisible", true) && !selected) painter.setPen(Qt::NoPen);
     else {
@@ -1312,7 +1313,7 @@ static void DrawTable(QPainter& painter, const AppCommandState& state, const Cad
   for (std::size_t ci = 0; ci < cells.size(); ++ci) {
     const auto cell = CadTableLocalCellRect(table, static_cast<int>(ci));
     if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
-    if (ci >= table.cells.size() || table.cells[ci].empty()) continue;
+    if (ci >= table.cells.size() || table.cells[ci].empty() || CadTableLegendSwatch(table, ci)) continue;
     // The cell's edges as its text reads: rows may run up from the top edge (issue #1700).
     const double textTop = CadTableCellTextTop(table, cell), textBottom = CadTableCellTextBottom(table, cell);
     const auto tl = cellProject(cell.x0, textTop), tr = cellProject(cell.x1, textTop);

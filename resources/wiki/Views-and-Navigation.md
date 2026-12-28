@@ -141,10 +141,10 @@ style applies to **that viewport**; in model space it applies to the model view.
 |---|---|
 | **2D Wireframe** | Every edge visible, no depth testing — the classic CAD view. Draw order decides what sits on top |
 | **Hidden** | Depth testing on, so near geometry hides far geometry |
-| **Shaded** | Depth testing on, **plus** lit fills for imported meshes and hatches |
+| **Shaded** | Depth testing on, **plus** lit fills for 3D solids, pipes, imported meshes and hatches |
 
-**What "Shaded" actually fills.** Only two things: **imported meshes** (`IMPORTMODEL`) and
-**hatches / filled regions**. It does **not** fill TIN surfaces — those are drawn as triangle edges
+**What "Shaded" actually fills.** 3D solids and pipe runs, **imported meshes** (`IMPORTMODEL`) and
+**hatches / filled regions**. In a shaded view, a click on a solid replaces the selection; hold **Shift** to add. It does **not** fill TIN surfaces — those are drawn as triangle edges
 in all three styles, so switching styles on a surface changes nothing you can see. See
 [[Known Limitations]].
 
