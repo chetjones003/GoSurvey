@@ -118,9 +118,9 @@ See [[Paper Space and Layouts]].
 
 ## Layers and file exchange
 
-- **DXF export** writes a full `LAYER` table with plot-style pointers, ACI colours, and
-  lineweights. Objects carry their layer.
-- **DXF import** creates the layers the file defines.
+- **DXF export** writes a full `LAYER` table with plot-style pointers, colors, linetypes,
+  lineweights and the on, frozen, locked and plot settings. Objects carry their layer.
+- **DXF import** creates the layers the file defines, with the same settings.
 - **Survey points** carry a per-point layer, set in the Create Points panel or the Viewpoints
   table, and exported as the POINT entity's layer.
 

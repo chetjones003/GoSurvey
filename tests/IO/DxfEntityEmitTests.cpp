@@ -7,6 +7,7 @@
 
 #include "DxfEntityEmit.hpp"
 
+#include <cmath>
 #include <catch2/catch_test_macros.hpp>
 
 #include <limits>
@@ -150,7 +151,7 @@ TEST_CASE("TEXT record carries the values it was given", "[dxf][emit]") {
 }
 
 TEST_CASE("group 440 is emitted only when the entity is actually transparent", "[dxf][emit]") {
-  SECTION("opaque entities omit 440 entirely") {
+  SECTION("entities without their own transparency omit 440 entirely") {
     // An explicit "fully opaque" 440 is NOT the same as inheriting ByLayer, so it must be absent.
     DxfTextRecord r = MakeRecord();
     r.hasTransparency = false;
@@ -172,28 +173,53 @@ TEST_CASE("group 440 is emitted only when the entity is actually transparent", "
   }
 }
 
-TEST_CASE("DxfTransparency440 packs alpha into AutoCAD's 0x02000000 form", "[dxf][emit]") {
+TEST_CASE("DxfTransparency440 packs opacity into AutoCAD's 0x02000000 form", "[dxf][emit]") {
   int packed = -1;
 
-  SECTION("opaque returns false and writes nothing") {
-    REQUIRE_FALSE(DxfTransparency440(0.f, &packed));
+  SECTION("ByLayer returns false and writes nothing") {
+    REQUIRE_FALSE(DxfTransparency440(-1.f, &packed));
     REQUIRE(packed == -1);
-    REQUIRE_FALSE(DxfTransparency440(1.e-6f, &packed)); // below the epsilon
   }
 
-  SECTION("half transparency packs to 0x02000000 | 128") {
+  SECTION("opaque set on the object packs to 0x02000000 | 255, as AutoCAD writes it") {
+    REQUIRE(DxfTransparency440(0.f, &packed));
+    REQUIRE(packed == 33554687);
+    REQUIRE(DxfTransparency01From440(packed) == 0.f);
+  }
+
+  SECTION("AutoCAD itself writes 50% as 0x02000000 | 127") {
     REQUIRE(DxfTransparency440(0.5f, &packed));
-    REQUIRE(packed == static_cast<int>(0x02000000u | 128u));
+    REQUIRE(packed == 33554559);
+    REQUIRE(DxfTransparency01From440(packed) == 0.5f);
   }
 
-  SECTION("full transparency packs to 0x02000000 | 255") {
+  SECTION("every whole percent AutoCAD offers survives") {
+    for (int percent = 0; percent <= 90; ++percent) {
+      INFO(percent);
+      REQUIRE(DxfTransparency440(static_cast<float>(percent) / 100.f, &packed));
+      REQUIRE(std::lround(DxfTransparency01From440(packed) * 100.f) == percent);
+    }
+  }
+
+  SECTION("AutoCAD itself writes 25% as 0x02000000 | 191") {
+    REQUIRE(DxfTransparency440(0.25f, &packed));
+    REQUIRE(packed == 33554623);
+    REQUIRE(DxfTransparency01From440(packed) == 0.25f);
+  }
+
+  SECTION("full transparency packs to 0x02000000 | 0") {
     REQUIRE(DxfTransparency440(1.f, &packed));
-    REQUIRE(packed == static_cast<int>(0x02000000u | 255u));
+    REQUIRE(packed == static_cast<int>(0x02000000u));
   }
 
   SECTION("out-of-range input is clamped, not wrapped") {
     REQUIRE(DxfTransparency440(5.f, &packed));
-    REQUIRE(packed == static_cast<int>(0x02000000u | 255u));
+    REQUIRE(packed == static_cast<int>(0x02000000u));
+  }
+
+  SECTION("ByLayer and ByBlock read as no transparency of its own") {
+    REQUIRE(DxfTransparency01From440(0) == -1.f);
+    REQUIRE(DxfTransparency01From440(0x01000000) == -1.f);
   }
 
   SECTION("a null out-pointer is tolerated") {

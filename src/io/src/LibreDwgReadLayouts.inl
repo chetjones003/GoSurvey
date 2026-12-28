@@ -240,9 +240,19 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
   NoteSkip(skipHist, skipName.c_str());
 }
 
+/// Records where \p entity went, if it added one dimension to \p annotations (which had \p countBefore).
+static void NoteImportedDimension(const Dwg_Object& entity, int layout, const std::vector<CadAnnotation>& annotations,
+                                  size_t countBefore, ImportedDimensions* dimensionsByHandle) {
+  if (dimensionsByHandle && annotations.size() == countBefore + 1 && CadAnnotationIsDimension(annotations.back()) &&
+      (entity.fixedtype == DWG_TYPE_DIMENSION_LINEAR || entity.fixedtype == DWG_TYPE_DIMENSION_ALIGNED ||
+       entity.fixedtype == DWG_TYPE_DIMENSION_ANG3PT))
+    dimensionsByHandle->emplace(entity.handle.value, ImportedDimension{layout, countBefore});
+}
+
 static void ImportPaperLayoutsFromDwg(AppCommandState& st, Dwg_Data* dwg,
                                       std::unordered_map<std::string, int>* skipHist, int* degenerateExtrusions,
-                                      const LegacyLeaderScaleContext& scaleContext) {
+                                      const LegacyLeaderScaleContext& scaleContext,
+                                      ImportedDimensions* dimensionsByHandle) {
   st.drawing.paperLayouts.clear();
   struct LayoutRow {
     int tab = 0;
@@ -303,7 +313,10 @@ static void ImportPaperLayoutsFromDwg(AppCommandState& st, Dwg_Data* dwg,
               clipBoundaryHandles.count(dwg->object[entityIndex].handle.value) != 0)
             continue;
         }
+        const size_t textsBefore = pl.paperTexts.size();
         ImportPaperEntity(pl, st, dwg, e, skipHist, degenerateExtrusions, scaleContext);
+        NoteImportedDimension(*e, static_cast<int>(st.drawing.paperLayouts.size()), pl.paperTexts, textsBefore,
+                              dimensionsByHandle);
       }
     }
     for (CadTable& table : pl.paperTables)  // a style's margins are the same number of units on the sheet as in the model

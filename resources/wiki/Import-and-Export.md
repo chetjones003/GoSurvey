@@ -38,7 +38,7 @@ independent annotative scale. DXF export uses the R2018 format so this viewport 
 |---|---|
 | **HEADER** | Drawing limits, extents, system variables, `$HANDSEED`, `$INSUNITS` from the `UNITS` insertion-units setting, and — when survey points are present — `$PDMODE` / `$PDSIZE` so POINT entities display as an X |
 | **TABLES** | LAYER (with plot-style pointers), VIEW, UCS, VPORT, APPID, DIMSTYLE, BLOCK_RECORD with canonical `*Model_Space` / `*Paper_Space` names |
-| **ENTITIES** | Lines, circles, arcs, ellipses and elliptical arcs, polylines, text, mtext, aligned dimensions, with layers, ACI colours, lineweights, and model-space ownership |
+| **ENTITIES** | Lines, circles, arcs, ellipses and elliptical arcs, polylines, text, mtext, aligned dimensions, with layers, colors, lineweights, hatches, and model-space ownership |
 | **OBJECTS** | A minimal named-object dictionary, so hosts like Civil 3D accept the file |
 
 **Survey points** are written as native `POINT` / `AcDbPoint` entities at world coordinates, with
@@ -49,8 +49,15 @@ DXF reader still sees a plain valid POINT.
 **Text** is placed by its baseline, as AutoCAD places it (TEXT group 10), in DXF and DWG alike: in
 model space, in blocks and on sheets, so text read from an AutoCAD file lands where AutoCAD shows it.
 
-Objects that are **ByLayer** stay ByLayer, and a layer that is off, frozen or locked stays that way, in both
-directions. An object with its own true color is written with the nearest AutoCAD color number.
+**Colors, lineweights and layers** survive in both directions. ByLayer and ByBlock objects stay that way, index
+colors keep their number, and true colors are written exactly. So is an object's transparency. A layer keeps its color,
+linetype, lineweight and plot setting, and stays off, frozen or locked.
+
+**Hatches** keep their pattern, angle and scale in model space, on sheets and inside blocks, and arcs in a hatch's
+boundary are followed. A pattern that is not in GoSurvey's pattern library keeps its name but has no lines, and the log
+names it.
+
+**Dimensions** in model space, on sheets and in blocks are written as described below.
 
 The log reports `DXF export — wrote <path>`. Anything excluded is stated:
 `DXF export — excluded …`.

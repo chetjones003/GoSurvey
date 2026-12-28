@@ -209,10 +209,10 @@ TEST_CASE("DXF keeps ByLayer objects and the layer table that colors them", "[dx
     FAIL("missing layer " << name);
     return CadLayerRow{};
   };
-  CHECK(layer("C-BLDG").color == "#FF0000");
+  CHECK(layer("C-BLDG").color == "ACI:1");
   CHECK(layer("C-BLDG").locked);
   CHECK(layer("C-BLDG").on);
-  CHECK(layer("C-NOTE").color == "#00FFFF");
+  CHECK(layer("C-NOTE").color == "ACI:4");
   CHECK_FALSE(layer("C-NOTE").on);
   CHECK(layer("C-NOTE").frozen);
 }

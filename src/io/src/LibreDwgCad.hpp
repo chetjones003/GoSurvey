@@ -10,9 +10,16 @@ struct AppCommandState;
 struct _dwg_struct;  // LibreDWG's drawing handle; Dwg_Data is a typedef of it (dwg.h).
 struct SurveyPointLabelStyleDefinition;
 
+/// Where an imported DIMENSION record went.
+struct ImportedDimension {
+  int layout = -1;   ///< index into the drawing's paperLayouts, -1 for model space
+  size_t index = 0;  ///< into that sheet's paperTexts, or model space's cadAnnotations
+};
+using ImportedDimensions = std::unordered_map<uint64_t, ImportedDimension>;  // by DXF handle
+
 /// Load a drawing through GNU LibreDWG (REQ-170). \p asDxf selects dxf_read_file vs dwg_read_file.
 bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
-                        bool asDxf, std::unordered_map<uint64_t, size_t>* dimensionIndicesByHandle = nullptr);
+                        bool asDxf, ImportedDimensions* dimensionsByHandle = nullptr);
 
 /// Save through GNU LibreDWG. DWG uses the selected save version; DXF is ASCII R2018 from the same
 /// in-memory drawing so native viewport annotation scales are available (D-2026-10-25-c).

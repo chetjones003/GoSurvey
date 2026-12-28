@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <string>
@@ -68,6 +69,7 @@ struct DxfTextRecord {
   std::string layer;          ///< group 8
   std::string linetype;       ///< group 6
   std::string colorAci;       ///< group 62
+  std::string trueColor420;   ///< group 420, written only when set
   std::string lineweight370;  ///< group 370
   /// Group 440 is written only when the entity actually carries transparency.
   bool hasTransparency = false;
@@ -88,7 +90,7 @@ struct DxfTextRecord {
 /// Appends a conformant TEXT record to \p out.
 ///
 /// The subclass layout follows the ObjectARX DXF reference exactly:
-///   0 TEXT · 5 · 330 · 100 AcDbEntity · 8 · 6 · 62 · 370 · [440]
+///   0 TEXT · 5 · 330 · 100 AcDbEntity · 8 · 6 · 62 · [420] · 370 · [440]
 ///          · 100 AcDbText · 10 20 30 · 40 · 1 · 50 · 7 · 71 · 72 · 210 220 230
 ///          · 100 AcDbText · 73
 /// AcDbText is declared **twice**; group 73 is a member of the second declaration. Emitting 73
@@ -106,6 +108,8 @@ inline void DxfAppendTextRecord(const DxfTextRecord& r, std::vector<DxfOutPair>*
   add(8, r.layer);
   add(6, r.linetype);
   add(62, r.colorAci);
+  if (!r.trueColor420.empty())
+    add(420, r.trueColor420);
   add(370, r.lineweight370);
   if (r.hasTransparency)
     add(440, r.transparency440);
@@ -129,19 +133,25 @@ inline void DxfAppendTextRecord(const DxfTextRecord& r, std::vector<DxfOutPair>*
   add(73, r.vJust73);
 }
 
-/// Packs a 0..1 transparency into a DXF group-440 value, AutoCAD's 0x02000000 | alpha encoding.
-/// Returns false when the entity is opaque, in which case group 440 must be omitted entirely
-/// (an explicit "fully opaque" 440 is not the same as ByLayer).
+/// Packs a transparency (0 opaque to 1 clear) into a DXF group-440 value, AutoCAD's 0x02000000 | opacity (255 opaque),
+/// rounded down as AutoCAD rounds it. False for a negative one, which is ByLayer and has no group 440.
 inline bool DxfTransparency440(float transparency01, int* packedOut) {
-  if (transparency01 <= 1.e-5f)
+  if (transparency01 < 0.f)
     return false;
-  double t = transparency01;
-  if (t < 0.0) t = 0.0;
-  if (t > 1.0) t = 1.0;
-  const unsigned char b = static_cast<unsigned char>(static_cast<int>(t * 255.0 + 0.5));
+  const double opacity = 1.0 - std::min<double>(transparency01, 1.0);
   if (packedOut)
-    *packedOut = static_cast<int>(0x02000000u | static_cast<unsigned int>(b));
+    *packedOut = 0x02000000 | static_cast<int>(opacity * 255.0 + 1.0e-3);
   return true;
+}
+
+/// The application whose extended data on a LAYER holds the layer's transparency, packed as group 440 is.
+inline constexpr char kDxfLayerTransparencyApp[] = "AcCmTransparency";
+
+/// The transparency group 440 states, to the whole percent AutoCAD offers; -1 when it is ByLayer or ByBlock.
+inline float DxfTransparency01From440(int packed) {
+  if ((static_cast<unsigned int>(packed) >> 24) != 2u)
+    return -1.f;
+  return static_cast<float>(std::round(100.0 * (1.0 - (packed & 0xFF) / 255.0)) / 100.0);
 }
 
 /// A lightweight polyline (AcDbEntity + AcDbPolyline) — what AutoCAD's RECTANG produces and what
@@ -152,6 +162,7 @@ struct DxfLwPolylineRecord {
   std::string layer;          ///< group 8
   std::string linetype;       ///< group 6
   std::string colorAci;       ///< group 62
+  std::string trueColor420;   ///< group 420, written only when set
   std::string lineweight370;  ///< group 370
   /// Group 440 is written only when the entity actually carries transparency.
   bool hasTransparency = false;
@@ -173,7 +184,7 @@ struct DxfLwPolylineRecord {
 /// Appends a conformant LWPOLYLINE record to \p out.
 ///
 /// Group-code order per the ObjectARX DXF reference:
-///   0 LWPOLYLINE · 5 · 330 · 100 AcDbEntity · 8 · 6 · 62 · 370 · [440]
+///   0 LWPOLYLINE · 5 · 330 · 100 AcDbEntity · 8 · 6 · 62 · [420] · 370 · [440]
 ///                · 100 AcDbPolyline · 90 (vertex count) · 70 (flags) · 38
 ///                · {10 · 20} per vertex · 210 220 230
 ///
@@ -192,6 +203,8 @@ inline void DxfAppendLwPolylineRecord(const DxfLwPolylineRecord& r, std::vector<
   add(8, r.layer);
   add(6, r.linetype);
   add(62, r.colorAci);
+  if (!r.trueColor420.empty())
+    add(420, r.trueColor420);
   add(370, r.lineweight370);
   if (r.hasTransparency)
     add(440, r.transparency440);

@@ -49,6 +49,7 @@ if(GOSURVEY_BUILD_APP)
     tests/IO/PointTableTests.cpp
     tests/IO/DxfEntityEmitTests.cpp
     tests/IO/DxfPrecisionTests.cpp
+    tests/IO/DxfStyleTests.cpp
     tests/IO/SheetObjectsTests.cpp
     tests/IO/LibreDwgDxfAuditTests.cpp)
   target_link_libraries(GoSurveyFastTests PRIVATE gosurvey_headless_seams LibreDWG::libredwg)
