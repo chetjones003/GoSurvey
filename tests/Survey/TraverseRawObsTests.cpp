@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include "TraverseTestApprox.hpp"
 
+#include "CadCommands.hpp"
+#include "TraverseActions.hpp"
 #include "GoSurvey/Survey/TraverseCalc.hpp"
 #include "GoSurvey/Survey/TraverseLeastSquares.hpp"
 #include <GoSurvey/IO/FbkImportPublic.hpp>
@@ -14,6 +16,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 
 TEST_CASE("Raw shot provenance survives appending another source", "[traverse][issue1937]") {
@@ -632,6 +635,32 @@ TEST_CASE("Braced open traverse with common tie points and reciprocal backsights
     // AdjustNetwork reports free stations (102, 104, and merged brace station 201 = id 4; start 100 is fixed).
     CHECK(r2d.stationIds.size() == 3);
     CHECK(std::find(r2d.stationIds.begin(), r2d.stationIds.end(), 4) != r2d.stationIds.end());
+
+    // Committing places each mark once, at its adjusted position and under its field name: point 201 was
+    // sighted from two setups but is one point.
+    {
+        AppCommandState st;
+        st.drawingTabs.resize(2);
+        st.activeDrawingIdx = 1;
+        TraverseData accepted = td;
+        std::string error;
+        REQUIRE(AcceptTraverseAdjustment(accepted, r2d, error));
+        std::vector<std::string> log;
+        CHECK(CommitTraverseToDrawing(st, accepted, &r2d, log) == 4);
+        REQUIRE(st.drawing.surveyPoints.size() == 4);
+        std::set<std::string> names;
+        for (const SurveyPoint& p : st.drawing.surveyPoints) names.insert(p.description);
+        CHECK(names == std::set<std::string>{"100", "102", "104", "201"});
+    }
+
+    // A plain side shot moves with the station it was taken from when the adjustment is accepted.
+    {
+        TraverseData accepted = td;
+        const double before = accepted.sideShots[1].computedEasting - accepted.legs[0].computedEasting;
+        std::string error;
+        REQUIRE(AcceptTraverseAdjustment(accepted, r2d, error));
+        CHECK(std::abs(accepted.sideShots[1].computedEasting - accepted.legs[0].computedEasting - before) < 1e-9);
+    }
 
     // 3D adjustment solves elevations too; introducing a 1.0 ft HT blunder on leg 2 backsight triggers a flagged zenith residual in 3D,
     // while 2D remains completely unaffected!

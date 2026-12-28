@@ -111,6 +111,13 @@ private:
   bool PaintAnnotationLayer(QSize margin);
   [[nodiscard]] std::optional<ray3d::Vec3> DraftAnchor() const;
   void ApplyObjectTracking(bool snapping, double tolWorld);
+  /// Forgets what the last cursor position showed. The acquired tracking points and the running rest
+  /// outlive it: they are what object snap tracking measures from.
+  void ForgetCursorSnap();
+  /// The snap is a solid's nearest face or edge, and the user did not ask for that kind by name.
+  [[nodiscard]] bool OnSolidNearest() const;
+  /// The cursor on the level plane at \p z, when the view is tilted and the cursor's ray meets it.
+  [[nodiscard]] std::optional<ray3d::Vec3> CursorAtElevation(double z) const;
   [[nodiscard]] bool CursorLeftTrackPoints() const;
   void ArmTrackingDwell();
   void ToggleTrackPoint();

@@ -815,7 +815,8 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           continue;
         const std::vector<std::array<double, 2>> box{at(cell.x0, cell.y0), at(cell.x1, cell.y0), at(cell.x1, cell.y1), at(cell.x0, cell.y1)};
         const std::string kind = cellKind(ci);
-        const std::string fill = StyleProperty(properties, kind + ".fillColor", "None");
+        const std::string* swatch = CadTableLegendSwatch(tbl, ci);
+        const std::string fill = swatch ? *swatch : StyleProperty(properties, kind + ".fillColor", "None");
         if (fill != "None") {
           float rgba[4] = {0.f, 0.f, 0.f, 1.f};  // a fill keeps its colour; only ink turns dark on the sheet
           const CadLayerRow* lr = FindDrawingLayerRowCi(st, layer);
@@ -834,7 +835,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
       }
       for (size_t ci = 0; ci < tbl.cells.size() && ci < static_cast<size_t>(rows * tbl.cols); ++ci) {
         const CadTableCellRect local = CadTableLocalCellRect(tbl, static_cast<int>(ci));
-        if (local.x1 <= local.x0 || local.y1 <= local.y0 || tbl.cells[ci].empty())
+        if (local.x1 <= local.x0 || local.y1 <= local.y0 || tbl.cells[ci].empty() || CadTableLegendSwatch(tbl, ci))
           continue;
         const size_t row = ci / static_cast<size_t>(tbl.cols);
         const std::string kind = cellKind(ci);

@@ -10,11 +10,14 @@
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Document/CadDimGeom.hpp>
 #include "CadDimStroke.hpp"
+#include "modify/CadModifyInternal.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_set>
@@ -254,14 +257,6 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, double a, double b, d
     t.plottedHeightInches = std::max(t.plottedHeightInches * sc, 1e-6);
   }
 
-  // PDF underlays
-  constexpr double kR2D = 180.0 / 3.14159265358979323846;
-  for (auto& att : st.drawing.pdfAttachments) {
-    HelmertPt(a, b, tx, ty, &att.insertX, &att.insertY);
-    att.scale      = std::max(att.scale * sc, 1e-9);
-    att.rotationDeg = PdfNormalizedRotationDeg(static_cast<double>(att.rotationDeg) + rad * kR2D);
-  }
-
   // Survey points
   const bool hasSelSurvey = selSurvey != nullptr;
   std::unordered_set<int> surveySet;
@@ -277,6 +272,72 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, double a, double b, d
   }
 
   BumpCadGpuCache(st);
+}
+
+/// The elevation \p e stands on, or 0 for a kind whose elevations are put back or that has none.
+static double AlignBaseElevation(const AppCommandState& st, const SelectedEntity& e) {
+  using T = SelectedEntity::Type;
+  if (e.type == T::PointCloud) {
+    const auto i = static_cast<size_t>(e.index);
+    if (e.index < 0 || i >= st.drawing.cadPointClouds.size() || !st.drawing.cadPointClouds[i]) return 0.0;
+    const std::vector<double>& points = st.drawing.cadPointClouds[i]->pointsXyz;
+    double low = points.size() < 3 ? 0.0 : points[2];
+    for (size_t p = 5; p < points.size(); p += 3) low = std::min(low, points[p]);
+    return low;
+  }
+  const std::optional<EntityKind> kind = EntityKindForSelection(e.type);
+  if (!kind || *kind == EntityKind::BlockRef) return 0.0;
+  const auto bounds = GoSurvey::Document::EntityBounds(st.drawing, {*kind, e.index}, {});
+  return bounds.valid ? bounds.min.z : 0.0;
+}
+
+// Everything the walk above does not know (blocks, hatches, feature lines, underlays, solids...) goes through the
+// transform MOVE and ROTATE use. The fit is in plan, so elevations stay: every feature line vertex and block keeps its
+// own, and a solid, scan or mesh, which can only be sized evenly, keeps the elevation it stands on.
+static void ApplyHelmertToOtherObjects(AppCommandState& st, double a, double b, double tx, double ty,
+                                       const std::vector<SelectedEntity>* selEnts, bool surveyMoved,
+                                       std::vector<std::string>& log) {
+  using T = SelectedEntity::Type;
+  const auto walked = [](T t) {
+    return t == T::LineSeg || t == T::Circle || t == T::Arc || t == T::Ellipse || t == T::Polyline ||
+           t == T::Annotation || t == T::Table;
+  };
+  std::map<double, std::vector<SelectedEntity>> byBase;
+  const double size = std::hypot(a, b);
+  const auto add = [&](const SelectedEntity& e) {
+    // Field to Finish draws its objects again from the points that moved.
+    if (walked(e.type) || (surveyMoved && CadEntityFieldToFinishLocked(st, e))) return;
+    byBase[size == 1.0 ? 0.0 : AlignBaseElevation(st, e)].push_back(e);
+  };
+  if (selEnts) {
+    for (const SelectedEntity& e : *selEnts) add(e);
+  } else {
+    for (const EntityKind kind : GoSurvey::Document::kAllEntityKinds) {
+      const int n = static_cast<int>(kind == EntityKind::PointCloud
+                                         ? st.drawing.cadPointClouds.size()
+                                         : GoSurvey::Document::EntityCountForKind(st.drawing, kind));
+      for (int i = 0; i < n; ++i) add({SelectionTypeForEntityKind(kind), i});
+    }
+    for (int i = 0; i < static_cast<int>(st.drawing.pdfAttachments.size()); ++i) add({T::PdfUnderlay, i});
+    for (int i = 0; i < static_cast<int>(st.drawing.alignments.size()); ++i) add({T::Alignment, i});
+  }
+  const std::vector<double> lineVerts = st.drawing.featureLineVerts;
+  std::vector<double> blockZ;
+  for (const CadBlockRef& ref : st.drawing.cadBlockRefs) blockZ.push_back(ref.xf.z);
+  std::vector<int> survey;
+  st.selectedSurveyPointIndices.swap(survey);
+  for (auto& [base, group] : byBase) {
+    using Xf = GoSurvey::Document::SimilarityTransform;
+    st.selection.swap(group);
+    TransformSelection(st,
+                       Xf::Compose(Xf::Translation({0.0, 0.0, base * (1.0 - size)}),
+                                   GoSurvey::Document::entityops_detail::PlanarSimilarity(a, -b, b, a, tx, ty)),
+                       GoSurvey::Document::EntityOp::RotatePlan, "ALIGN", false, log);
+    st.selection.swap(group);
+  }
+  st.selectedSurveyPointIndices.swap(survey);
+  for (size_t i = 2; i < lineVerts.size(); i += 3) st.drawing.featureLineVerts[i] = lineVerts[i];
+  for (size_t i = 0; i < blockZ.size(); ++i) st.drawing.cadBlockRefs[i].xf.z = blockZ[i];
 }
 
 // The shift between typed coordinates; \p tx, \p ty act on coordinates stored relative to the drawing's origin.
@@ -393,6 +454,8 @@ void ApplyAlignCommand(AppCommandState& st, std::vector<std::string>& log, bool 
     ApplyHelmertToAllGeometry(st, a, b, tx, ty, &st.alignSelectionSnapshot, &st.alignSurveySnapshot);
   else
     ApplyHelmertToAllGeometry(st, a, b, tx, ty);
+  const bool surveyMoved = !st.alignHasSelection || !st.alignSurveySnapshot.empty();
+  ApplyHelmertToOtherObjects(st, a, b, tx, ty, st.alignHasSelection ? &st.alignSelectionSnapshot : nullptr, surveyMoved, log);
 
   // Post-transform: restore destination survey points and tag ADJ/CON.
   // Restrict scan to the survey snapshot (only those actually moved).
@@ -418,6 +481,7 @@ void ApplyAlignCommand(AppCommandState& st, std::vector<std::string>& log, bool 
       p.description += (p.description.empty() ? "ADJ" : " ADJ");
     EnsureSurveyPointLabelMtext(st, static_cast<size_t>(idx), nullptr);
   }
+  if (surveyMoved) RebuildFieldToFinish(st, nullptr);
   BumpCadGpuCache(st);
 
   // Build report, in the coordinates the user types.

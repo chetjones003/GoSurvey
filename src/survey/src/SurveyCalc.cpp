@@ -68,6 +68,68 @@ struct Token {
   double num = 0.0;
 };
 
+/// Length of the feet-and-inches literal at \p i (`12'`, `12'6`, `12'-7 1/2"`, `7 1/2"`), or 0 when the text
+/// there is a plain number. A dash after the foot mark belongs to the literal only when an inch mark closes
+/// it, so `12' - 7` still subtracts.
+std::size_t FeetInchLiteralLength(const std::string& src, std::size_t i) {
+  const std::size_t start = i;
+  const auto digit = [&](std::size_t k) { return k < src.size() && std::isdigit(static_cast<unsigned char>(src[k])); };
+  const auto skipSpaces = [&](std::size_t k) { while (k < src.size() && src[k] == ' ') ++k; return k; };
+  const auto number = [&](std::size_t k) {  // digits[.digits]; returns k when there is none
+    std::size_t e = k;
+    while (digit(e)) ++e;
+    if (e < src.size() && src[e] == '.') { ++e; while (digit(e)) ++e; }
+    return digit(k) || (k < src.size() && src[k] == '.' && digit(k + 1)) ? e : k;
+  };
+  const auto fraction = [&](std::size_t k) {  // digits/digits; returns k when there is none
+    std::size_t e = k;
+    while (digit(e)) ++e;
+    if (e == k || e >= src.size() || src[e] != '/' || !digit(e + 1)) return k;
+    ++e;
+    while (digit(e)) ++e;
+    return e;
+  };
+  const auto inches = [&](std::size_t k) {  // a number, a fraction, or a number and a fraction
+    if (const std::size_t f = fraction(k); f != k) return f;
+    const std::size_t n = number(k);
+    if (n == k) return k;
+    std::size_t gap = skipSpaces(n);
+    if (gap == n && gap < src.size() && src[gap] == '-') ++gap;
+    const std::size_t f = gap != n ? fraction(gap) : gap;
+    return gap != n && f != gap ? f : n;
+  };
+  if (const std::size_t in = inches(i); in != i && in < src.size() && src[in] == '"') return in + 1 - start;
+  const std::size_t feet = number(i);
+  if (feet == i || feet >= src.size() || src[feet] != '\'') return 0;
+  i = feet + 1;
+  std::size_t rest = skipSpaces(i);
+  const bool dash = rest < src.size() && src[rest] == '-';
+  if (dash) rest = skipSpaces(rest + 1);
+  const std::size_t in = inches(rest);
+  if (in == rest) return i - start;
+  if (in < src.size() && src[in] == '"') return in + 1 - start;
+  return dash ? i - start : in - start;
+}
+
+/// Length of the angle literal at \p i (`45d30'30"`, `45d30'`, `45d`), or 0 when the text there is not one.
+std::size_t AngleLiteralLength(const std::string& src, std::size_t i) {
+  const std::size_t start = i;
+  const auto digit = [&](std::size_t k) { return k < src.size() && std::isdigit(static_cast<unsigned char>(src[k])); };
+  const auto part = [&](std::size_t k, char mark) {  // digits[.digits] closed by the mark; returns k when there is none
+    std::size_t e = k;
+    while (digit(e)) ++e;
+    if (e > k && e < src.size() && src[e] == '.') { ++e; while (digit(e)) ++e; }
+    return e > k && e < src.size() && src[e] == mark ? e + 1 : k;
+  };
+  while (digit(i)) ++i;
+  if (i == start || i >= src.size() || (src[i] != 'd' && src[i] != 'D')) return 0;
+  ++i;
+  i = part(i, '\'');
+  i = part(i, '"');
+  // `45dist` is a typing slip, not 45 degrees.
+  return i < src.size() && std::isalnum(static_cast<unsigned char>(src[i])) ? 0 : i - start;
+}
+
 bool Tokenize(const std::string& src, std::vector<Token>* out, std::string* err) {
   out->clear();
   std::size_t i = 0;
@@ -78,6 +140,28 @@ bool Tokenize(const std::string& src, std::vector<Token>* out, std::string* err)
       continue;
     }
     if (std::isdigit(c) || (c == '.' && i + 1 < src.size() && std::isdigit(static_cast<unsigned char>(src[i + 1])))) {
+      if (const std::size_t len = AngleLiteralLength(src, i); len > 0) {
+        const std::string text = src.substr(i, len);
+        double deg = 0.0;
+        if (!survey::transparent::ParseAngleDeg(text, false, &deg)) {
+          if (err) *err = "Invalid degrees, minutes and seconds in expression.";
+          return false;
+        }
+        out->push_back({TokKind::Number, text, deg});
+        i += len;
+        continue;
+      }
+      if (const std::size_t len = FeetInchLiteralLength(src, i); len > 0) {
+        const std::string text = src.substr(i, len);
+        double feet = 0.0;
+        if (!ParseFeetInches(text, &feet)) {
+          if (err) *err = "Invalid feet and inches in expression.";
+          return false;
+        }
+        out->push_back({TokKind::Number, text, feet});
+        i += len;
+        continue;
+      }
       const char* start = src.c_str() + i;
       char* endPtr = nullptr;
       const double v = std::strtod(start, &endPtr);

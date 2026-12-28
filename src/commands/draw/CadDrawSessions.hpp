@@ -167,7 +167,7 @@ class EllipseSession final : public CommandSession {
 class RectSession final : public CommandSession {
  public:
   RectPhase phase = RectPhase::WaitFirstCorner;
-  double x1 = 0.0, y1 = 0.0;
+  double x1 = 0.0, y1 = 0.0, z1 = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Rect; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;

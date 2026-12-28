@@ -176,43 +176,95 @@ void SwapTinEdgeSession::onViewportPick(AppCommandState& st, const StepPickInput
 
 void SwapTinEdgeSession::onCancel(AppCommandState&, std::vector<std::string>&) {}
 
+// --- Elevation of an added or moved point ---
+
+namespace {
+
+/// Splits a typed `x,y` or `x,y,z` into its point, and says whether the elevation was typed.
+bool ParseSurfaceEditPoint(AppCommandState& st, const std::string& line, double* x, double* y, double* z,
+                           bool* typedZ) {
+  if (!ParseStoragePointZ(st, line, x, y, z, false, 0.0, 0.0))
+    return false;
+  *typedZ = std::count(line.begin(), line.end(), ',') == 2;
+  return true;
+}
+
+/// The elevation Enter accepts: the snapped object's when the point was snapped above or below the work plane, else
+/// the ground there, so a plan pick does not pull the surface down to zero.
+double DefaultSurfaceEditZ(const AppCommandState& st, const std::string& surfaceName, double groundX, double groundY) {
+  const double commitZ = CadCommitElevation(st);
+  const int si = FindSurfaceIndex(st, surfaceName);
+  double ground = 0.0;
+  if (std::abs(commitZ - CadWorkPlaneElevation(st)) < 1e-9 && si >= 0) {
+    const CadSurface& s = st.drawing.cadSurfaces[static_cast<size_t>(si)];
+    if (s.tin && TinElevationAt(s.tin->vertsXyz, s.tin->indices, groundX, groundY, &ground))
+      return ground;
+  }
+  return commitZ;
+}
+
+StepDescriptor SurfaceEditElevationStep(const AppCommandState& st, const char* command, double defaultZ) {
+  return StepDescriptor::Distance(std::string(command) + ": Elevation <" +
+                                  FormatLinear(defaultZ, st.displayLinearPrecision) + "> | ESC cancel");
+}
+
+}  // namespace
+
 // --- AddTinPointSession ---
 
-StepDescriptor AddTinPointSession::currentStep(const AppCommandState&) const {
-  return StepDescriptor::Point("SURFACEADDPOINT: Pick a plan position (Z = work plane) | ESC cancel");
+StepDescriptor AddTinPointSession::currentStep(const AppCommandState& st) const {
+  if (waitingForZ)
+    return SurfaceEditElevationStep(st, "SURFACEADDPOINT", defaultZ);
+  return StepDescriptor::Point("SURFACEADDPOINT: Pick a plan position, or type X,Y,Z | ESC cancel");
+}
+
+void AddTinPointSession::commit(AppCommandState& st, double z, std::vector<std::string>& log) {
+  const int si = FindSurfaceIndex(st, surfaceName);
+  if (si < 0)
+    log.push_back("SURFACEADDPOINT — no surface named \"" + surfaceName + "\".");
+  else
+    CommitSurfAddPointLocal(st, st.drawing.cadSurfaces[static_cast<size_t>(si)], atX, atY, z, log);
+  EndSession(st);
 }
 
 StepSubmitResult AddTinPointSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                             std::vector<std::string>& log) {
-  double px = 0.0, py = 0.0;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
-    log.push_back("SURFACEADDPOINT — type X,Y (World) or pick a point in the drawing.");
+  double z = 0.0;
+  if (waitingForZ) {
+    if (ParseOneFloat(trimmedLine, &z, st.drawing.drawingInsUnits))
+      commit(st, z, log);
+    else
+      log.push_back("SURFACEADDPOINT — type an elevation, or press Enter to use the one shown.");
     return StepSubmitResult::Handled;
   }
-  const int si = FindSurfaceIndex(st, surfaceName);
-  if (si < 0) {
-    log.push_back("SURFACEADDPOINT — no surface named \"" + surfaceName + "\".");
-    EndSession(st);
+  bool typedZ = false;
+  if (!ParseSurfaceEditPoint(st, trimmedLine, &atX, &atY, &z, &typedZ)) {
+    log.push_back("SURFACEADDPOINT — type X,Y or X,Y,Z (World), or pick a point in the drawing.");
     return StepSubmitResult::Handled;
   }
-  CommitSurfAddPointLocal(st, st.drawing.cadSurfaces[static_cast<size_t>(si)],
-                          static_cast<double>(px), static_cast<double>(py), CadCommitElevation(st),
-                          log);
-  EndSession(st);
+  if (typedZ) {
+    commit(st, z, log);
+    return StepSubmitResult::Handled;
+  }
+  defaultZ = DefaultSurfaceEditZ(st, surfaceName, atX, atY);
+  waitingForZ = true;
+  return StepSubmitResult::Handled;
+}
+
+StepSubmitResult AddTinPointSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
+  if (waitingForZ)
+    commit(st, defaultZ, log);
   return StepSubmitResult::Handled;
 }
 
 void AddTinPointSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
-                                        std::vector<std::string>& log) {
-  const int si = FindSurfaceIndex(st, surfaceName);
-  if (si < 0) {
-    log.push_back("SURFACEADDPOINT — no surface named \"" + surfaceName + "\".");
-    EndSession(st);
+                                        std::vector<std::string>&) {
+  if (waitingForZ)
     return;
-  }
-  CommitSurfAddPointLocal(st, st.drawing.cadSurfaces[static_cast<size_t>(si)], pick.localX,
-                          pick.localY, CadCommitElevation(st), log);
-  EndSession(st);
+  atX = pick.localX;
+  atY = pick.localY;
+  defaultZ = DefaultSurfaceEditZ(st, surfaceName, atX, atY);
+  waitingForZ = true;
 }
 
 void AddTinPointSession::onCancel(AppCommandState&, std::vector<std::string>&) {}
@@ -259,58 +311,72 @@ void DelTinPointSession::onCancel(AppCommandState&, std::vector<std::string>&) {
 
 // --- MoveTinPointSession ---
 
-StepDescriptor MoveTinPointSession::currentStep(const AppCommandState&) const {
+StepDescriptor MoveTinPointSession::currentStep(const AppCommandState& st) const {
   if (phase == MoveTinPointPhase::WaitFrom)
     return StepDescriptor::Point("SURFACEMOVEPOINT: Pick the point to move | ESC cancel");
-  return StepDescriptor::Point(
-      "SURFACEMOVEPOINT: Pick the new position (Z = work plane) | ESC cancel");
+  if (phase == MoveTinPointPhase::WaitTo)
+    return StepDescriptor::Point("SURFACEMOVEPOINT: Pick the new position, or type X,Y,Z | ESC cancel");
+  return SurfaceEditElevationStep(st, "SURFACEMOVEPOINT", defaultZ);
+}
+
+void MoveTinPointSession::commit(AppCommandState& st, double z, std::vector<std::string>& log) {
+  const int si = FindSurfaceIndex(st, surfaceName);
+  if (si < 0)
+    log.push_back("SURFACEMOVEPOINT — no surface named \"" + surfaceName + "\".");
+  else
+    CommitSurfMovePointLocal(st, st.drawing.cadSurfaces[static_cast<size_t>(si)], fromX, fromY, toX, toY, z, log);
+  EndSession(st);
+}
+
+void MoveTinPointSession::takePoint(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
+  if (phase == MoveTinPointPhase::WaitFrom) {
+    fromX = x;
+    fromY = y;
+    phase = MoveTinPointPhase::WaitTo;
+    log.push_back("SURFACEMOVEPOINT — pick the new position.");
+    return;
+  }
+  toX = x;
+  toY = y;
+  defaultZ = DefaultSurfaceEditZ(st, surfaceName, fromX, fromY);  // a moved point keeps its elevation
+  phase = MoveTinPointPhase::WaitZ;
 }
 
 StepSubmitResult MoveTinPointSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                              std::vector<std::string>& log) {
-  double px = 0.0, py = 0.0;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
-    log.push_back("SURFACEMOVEPOINT — type X,Y (World) or pick a point in the drawing.");
+  double px = 0.0, py = 0.0, z = 0.0;
+  if (phase == MoveTinPointPhase::WaitZ) {
+    if (ParseOneFloat(trimmedLine, &z, st.drawing.drawingInsUnits))
+      commit(st, z, log);
+    else
+      log.push_back("SURFACEMOVEPOINT — type an elevation, or press Enter to use the one shown.");
     return StepSubmitResult::Handled;
   }
-  const int si = FindSurfaceIndex(st, surfaceName);
-  if (si < 0) {
-    log.push_back("SURFACEMOVEPOINT — no surface named \"" + surfaceName + "\".");
-    EndSession(st);
+  bool typedZ = false;
+  if (!ParseSurfaceEditPoint(st, trimmedLine, &px, &py, &z, &typedZ)) {
+    log.push_back("SURFACEMOVEPOINT — type X,Y or X,Y,Z (World), or pick a point in the drawing.");
     return StepSubmitResult::Handled;
   }
-  if (phase == MoveTinPointPhase::WaitFrom) {
-    fromX = static_cast<double>(px);
-    fromY = static_cast<double>(py);
-    phase = MoveTinPointPhase::WaitTo;
-    log.push_back("SURFACEMOVEPOINT — pick the new position (Z = work plane).");
+  if (phase == MoveTinPointPhase::WaitTo && typedZ) {
+    toX = px;
+    toY = py;
+    commit(st, z, log);
     return StepSubmitResult::Handled;
   }
-  CommitSurfMovePointLocal(st, st.drawing.cadSurfaces[static_cast<size_t>(si)], fromX, fromY,
-                           static_cast<double>(px), static_cast<double>(py),
-                           CadCommitElevation(st), log);
-  EndSession(st);
+  takePoint(st, px, py, log);
+  return StepSubmitResult::Handled;
+}
+
+StepSubmitResult MoveTinPointSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
+  if (phase == MoveTinPointPhase::WaitZ)
+    commit(st, defaultZ, log);
   return StepSubmitResult::Handled;
 }
 
 void MoveTinPointSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                          std::vector<std::string>& log) {
-  const int si = FindSurfaceIndex(st, surfaceName);
-  if (si < 0) {
-    log.push_back("SURFACEMOVEPOINT — no surface named \"" + surfaceName + "\".");
-    EndSession(st);
-    return;
-  }
-  if (phase == MoveTinPointPhase::WaitFrom) {
-    fromX = pick.localX;
-    fromY = pick.localY;
-    phase = MoveTinPointPhase::WaitTo;
-    log.push_back("SURFACEMOVEPOINT — pick the new position (Z = work plane).");
-    return;
-  }
-  CommitSurfMovePointLocal(st, st.drawing.cadSurfaces[static_cast<size_t>(si)], fromX, fromY,
-                           pick.localX, pick.localY, CadCommitElevation(st), log);
-  EndSession(st);
+  if (phase != MoveTinPointPhase::WaitZ)
+    takePoint(st, pick.localX, pick.localY, log);
 }
 
 void MoveTinPointSession::onCancel(AppCommandState&, std::vector<std::string>&) {}
@@ -795,10 +861,10 @@ void RegisterSurfaceCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              RunVolReport(st, args, log);
            }});
-  reg.Add({"voltable", "", "Insert a TABLE of the last volume report: VOLTABLE",
+  reg.Add({"voltable", "", "Insert a TABLE of the last volume report: VOLTABLE [PICK]",
            CadCommandKind::None, false, true,
-           [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             RunVolReport(st, "table", log);
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             RunVolReport(st, "table " + args, log);
            }});
   reg.Add({"volcsv", "", "Write CSV of volume results: VOLCSV [<path>]",
            CadCommandKind::None, false, true,

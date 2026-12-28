@@ -753,6 +753,22 @@ void SetGradingSpot(AppCommandState& st, size_t groupIx, bool remove, const std:
   log.push_back("GRADINGGROUP - spot " + std::string(remove ? "removed from" : "set in") + " \"" + memberName + "\".");
 }
 
+/// The member an outlet typed without one lies on: the first whose edge holds it.
+std::optional<size_t> MemberAtOutlet(const AppCommandState& st, const CadSurface& group, const std::string& value,
+                                     std::vector<std::string>& log) {
+  std::array<double, 4> outlet{};
+  if (ParseFiniteNumbers(value, 4, outlet.data())) {
+    for (size_t i = 0; i < outlet.size(); i += 2) {
+      outlet[i] -= st.drawing.worldDocumentOriginX;
+      outlet[i + 1] -= st.drawing.worldDocumentOriginY;
+    }
+    for (size_t m = 0; m < group.gradingMembers.size(); ++m)
+      if (GradingMemberContainsOutlet(group.gradingMembers[m], outlet)) return m;
+  }
+  log.push_back("GRADINGGROUP - both ends of an outlet must be on one edge of an infill in \"" + group.name + "\".");
+  return std::nullopt;
+}
+
 void SetGradingOutlet(AppCommandState& st, const CadGradingGroupMember& member, bool remove, const std::string& value,
                       size_t groupIx, size_t memberIx, std::vector<std::string>& log) {
   std::array<double, 4> outlet{};
@@ -972,7 +988,7 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
   if (name.empty() || fields.size() > (takesMember ? 3u : 2u) ||
       (verb != "add" && verb != "remove" && verb != "list" && !takesValue) ||
       (!flow && takesValue == value.empty()) ||
-      (fields.size() == 3 && fields[2].empty()) || ((spot || outlet || flow || verb == "area") && fields.size() != 3)) {
+      (fields.size() == 3 && fields[2].empty()) || ((spot || flow || verb == "area" || verb == "unoutlet") && fields.size() != 3)) {
     log.push_back(std::string("GRADINGGROUP - usage: ") + kGradingGroupSyntax +
                   ". Select grading results first; Add creates the group if needed. Mode and Edge set how Grading "
                   "Optimization may move the selected members, or the member named; Lock holds a member's vertex at "
@@ -1046,7 +1062,7 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
   if (outlet || flow) {
     const size_t g = static_cast<size_t>(existing);
     const CadSurface& group = st.drawing.cadSurfaces[g];
-    const auto m = FindGradingInfill(st, group, fields[2], log);
+    const auto m = fields.size() == 3 ? FindGradingInfill(st, group, fields[2], log) : MemberAtOutlet(st, group, value, log);
     if (!m) return;
     if (flow) ReportGradingFlow(st, group, group.gradingMembers[*m], value, log);
     else SetGradingOutlet(st, group.gradingMembers[*m], verb == "unoutlet", value, g, *m, log);

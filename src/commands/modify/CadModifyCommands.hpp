@@ -102,6 +102,9 @@ void CadTrimAppendDrawnPreview(const AppCommandState& st, const ray3d::Vec3& fro
 /// Tight world pick tolerance for the idle hover highlight: fixed small pixel aperture so the cursor must
 /// visually touch the stroke at any zoom level.
 [[nodiscard]] double CadHoverEntityPickTolWorld(const AppCommandState& st);
+/// Elevation of the object OFFSET is waiting to be shown a side of (or a through point for), so a tilted view
+/// reads the cursor at that height. Nothing when there is no such object or the work plane is tilted.
+[[nodiscard]] std::optional<double> CadOffsetObjectElevation(const AppCommandState& st);
 /// Live offset preview from cursor (through mode or typed distance + side); clears vectors first.
 void CadOffsetAppendLivePreview(const AppCommandState& cmd, double cursorWx, double cursorWy,
                                 std::vector<float>* previewLines, std::vector<float>* previewCircles);

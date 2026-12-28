@@ -144,6 +144,17 @@ struct CadTable {
                                                                                   : styleHeight;
 }
 
+/// Middle Center in \ref CadTable::cellAlignments: keeps text off the lines of a table that has no style.
+inline constexpr int kCadTableMiddleCenter = 5;
+
+/// The stored colour cell \p index of a surface legend stands for, or nullptr. Such a cell is drawn filled with
+/// that colour in place of its text.
+[[nodiscard]] inline const std::string* CadTableLegendSwatch(const CadTable& t, std::size_t index) {
+  if (t.surfaceLegendForId == 0 || t.cols != 3 || index < 3 || index % 3 != 2 || index >= t.cells.size()) return nullptr;
+  const std::string& cell = t.cells[index];
+  return cell.size() == 7 && cell[0] == '#' ? &cell : nullptr;
+}
+
 /// The alignment of cell \p index: its own, then \p styleAlignment.
 [[nodiscard]] inline std::string CadTableCellAlignment(const CadTable& t, std::size_t index, const std::string& styleAlignment) {
   static constexpr const char* kNames[] = {"Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center",

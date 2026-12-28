@@ -211,9 +211,7 @@ void RunWaterDropCommand(AppCommandState& st, const std::string& args, std::vect
                   " polyline (unlinked).");
     return;
   }
-  std::string name = f.empty() ? std::string() : f[0];
-  if (name.empty() && st.drawing.cadSurfaces.size() == 1)
-    name = st.drawing.cadSurfaces[0].name;
+  const std::string name = f.empty() || f[0].empty() ? ImpliedSurfaceName(st) : f[0];
   if (name.empty()) {
     if (st.drawing.cadSurfaces.empty()) {
       log.push_back("WATERDROP — no surfaces in the drawing.");
@@ -256,9 +254,7 @@ void RunCatchmentCommand(AppCommandState& st, const std::string& args, std::vect
     log.push_back("CATCHMENT EXTRACT — " + std::to_string(n) + " closed polyline(s) (unlinked).");
     return;
   }
-  std::string name = f.empty() ? std::string() : f[0];
-  if (name.empty() && st.drawing.cadSurfaces.size() == 1)
-    name = st.drawing.cadSurfaces[0].name;
+  const std::string name = f.empty() || f[0].empty() ? ImpliedSurfaceName(st) : f[0];
   if (name.empty()) {
     if (st.drawing.cadSurfaces.empty()) {
       log.push_back("CATCHMENT — no surfaces in the drawing.");

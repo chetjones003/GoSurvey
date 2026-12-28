@@ -5,7 +5,7 @@
 **Command:** `PASTEORIG` — aliases: `PO`
 **Category overview:** [[Modify Tools]]
 
-Paste at original coordinates
+Paste at original coordinates. The layers the objects need come with them.
 
 `PASTEORIG` carries selected model-space survey points with copied geometry. Point-number
 collisions use **Overwrite / Renumber / Cancel**. If both drawings have defined, different

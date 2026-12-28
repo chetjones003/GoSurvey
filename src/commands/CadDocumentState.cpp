@@ -164,6 +164,21 @@ void RenameBlockNameInList(std::vector<std::string>& names, std::string_view old
 
 } // namespace
 
+static std::uint32_t TabUid(const AppCommandState& cmd, int idx) {
+  return idx > 0 && static_cast<size_t>(idx) < cmd.drawingTabs.size() ? cmd.drawingTabs[static_cast<size_t>(idx)].uid : 0u;
+}
+
+/// Surfaces are known by ids that start over in every drawing, so what was measured in one is not shown in another. The
+/// surfaces compared and the results kept come back with their drawing.
+static void RestoreSurfaceResults(AppCommandState& cmd, int idx) {
+  cmd.volumeDashboard = {};
+  if (const auto parked = cmd.parkedVolumeDashboards.find(TabUid(cmd, idx)); parked != cmd.parkedVolumeDashboards.end())
+    static_cast<AppCommandState::VolumeComparison&>(cmd.volumeDashboard) = parked->second;
+  cmd.hasLastVolumeResult = false;
+  cmd.lastVolumeReportText.clear();
+  cmd.quickProfile = {};
+}
+
 void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
   if (idx < 0 || static_cast<size_t>(idx) >= cmd.documents.size()) return;
   DrawingDocument& doc = cmd.documents[static_cast<size_t>(idx)];
@@ -215,10 +230,12 @@ void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
   doc.cadGpuRevision = cmd.cadGpuRevision;
   doc.savedRevision = cmd.activeDocSavedRevision;
   doc.filePath = cmd.activeDocFilePath;
+  cmd.parkedVolumeDashboards[TabUid(cmd, idx)] = cmd.volumeDashboard;
 }
 
 void RestoreDocumentFromSnapshot(AppCommandState& cmd, int idx) {
   if (idx < 0 || static_cast<size_t>(idx) >= cmd.documents.size()) return;
+  RestoreSurfaceResults(cmd, idx);
   const DrawingDocument& doc = cmd.documents[static_cast<size_t>(idx)];
   cmd.currentViewportZoomScaleIndex = doc.currentViewportZoomScaleIndex;
   cmd.currentAnnotationScaleIndex = doc.currentAnnotationScaleIndex;

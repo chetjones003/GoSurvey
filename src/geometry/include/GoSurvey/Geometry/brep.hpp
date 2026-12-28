@@ -1047,6 +1047,13 @@ struct SectionEllipseArc {
 [[nodiscard]] bool SubtractCircleThrough(const Solid& base, const Vec3& centre, const Vec3& normal,
                                         double radius, Solid* out, Problem* outWhy);
 
+/// Blind variant for a target that need not be convex: a flat-bottomed hole left by a cylinder running
+/// from \p endA to \p endB, one inside \p base and the other standing clear of it. False, and nothing
+/// written, when the cylinder is not such a cutter (flush with the face counts as not standing clear) or
+/// when it breaks out anywhere below the face it enters.
+[[nodiscard]] bool SubtractBlindBore(const Solid& base, const Vec3& endA, const Vec3& endB, double radius,
+                                     Solid* out, Problem* outWhy);
+
 /// Stepped/shouldered coaxial through-bore in one pass (issue #493 / REQ-337 — a composite-operand
 /// SUBTRACT, e.g. a stepped shaft/counterbore). \p radii is one entry per segment, entry-to-exit
 /// order along \p nHat, and must be **non-increasing** (the wide end faces the entry) — a widening
@@ -1617,6 +1624,9 @@ inline constexpr int kDraftFullCircleSegments = 64;
 /// **hexagon** — a rectangle with a V-notch bitten out of each end by its two neighbours — which is
 /// a six-vertex straight-edged loop on a plane, so `PlaneFaceArea` covers it and REQ-321's general
 /// trim loops are not needed.
+///
+/// With only two of a corner's three edges requested, the bevels meet in a mitre that ends on the
+/// third edge, which stays sharp but shorter.
 ///
 /// Refused, in addition to everything \ref ChamferEdge refuses:
 /// - \ref Problem::ChamferCornerPartial — two of a corner's edges are requested and their bevels do not

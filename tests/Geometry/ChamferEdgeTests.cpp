@@ -574,6 +574,13 @@ TEST_CASE("Chamfer: two of a corner's three edges are bevelled and the third sta
   RequireBlended(out, 1600.0 - 30.0 * d * d / 2.0 + d * d * d / 3.0);
   CHECK(EdgeAt(out, {-10.0, 5.0, 3.0}) >= 0);
 
+  // Deeper than the sharp edge is long: refused, and the output left alone.
+  const brep::Solid slab = Box(20.0, 10.0, 1.0);
+  brep::Solid none;
+  CHECK_FALSE(brep::ChamferEdges(slab, {EdgeAt(slab, {0.0, 5.0, 1.0}), EdgeAt(slab, {-10.0, 0.0, 1.0})}, 1.0, &none, &why));
+  CHECK(why == Problem::ChamferDistanceTooLarge);
+  CHECK(none.faces.empty());
+
   // Round the rim of an L, whose inside corner takes nothing off twice.
   const brep::Solid ell =
       Prism({{0, 0, 0}, {10, 0, 0}, {10, 4, 0}, {4, 4, 0}, {4, 10, 0}, {0, 10, 0}}, 3.0);

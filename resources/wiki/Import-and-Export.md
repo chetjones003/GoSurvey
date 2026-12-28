@@ -49,6 +49,9 @@ DXF reader still sees a plain valid POINT.
 **Text** is placed by its baseline, as AutoCAD places it (TEXT group 10), in DXF and DWG alike: in
 model space, in blocks and on sheets, so text read from an AutoCAD file lands where AutoCAD shows it.
 
+Objects that are **ByLayer** stay ByLayer, and a layer that is off, frozen or locked stays that way, in both
+directions. An object with its own true color is written with the nearest AutoCAD color number.
+
 The log reports `DXF export — wrote <path>`. Anything excluded is stated:
 `DXF export — excluded …`.
 
@@ -131,37 +134,12 @@ During Test Block, run `BCLOSE` to return to the block editor and again to retur
 
 **File → Import DWG… / Export DWG…**
 
-DWG goes through an **external converter**. The menu items stay disabled until one is found:
+GoSurvey reads and writes DWG itself. No AutoCAD, ODA File Converter or other program is needed. The one
+exception is `IMPORTMODEL` on a `.dwg`, which turns 3D solids into a mesh and needs `accoreconsole.exe`
+from an installed AutoCAD, or another converter named by `GOSURVEY_DWG_CONVERTER`.
 
-> *DWG needs a converter: install the free ODA File Converter, or set `GOSURVEY_DWG_CONVERTER` to
-> ODAFileConverter.exe or accoreconsole.exe.*
-
-| Converter | Notes |
-|---|---|
-| **ODA File Converter** | Free, from opendesign.com |
-| **accoreconsole.exe** | Present on machines with AutoCAD installed |
-| **`GOSURVEY_DWG_CONVERTER`** | Environment variable pointing at either executable |
-
-Hovering an enabled menu item shows which converter is in use.
-
-### Export warning
-
-Because DWG is written **through DXF**, export is lossy, and GoSurvey says so before it writes:
-
-> *GoSurvey writes DWG through DXF, so this export drops:*
-> - elevations, block attributes, multileaders and tables
-> - Civil 3D objects, proxies and anything else GoSurvey does not model
-
-If the target file already exists, the dialog escalates:
-*"\<file\> already exists. Overwriting it will permanently discard the data listed above."* with an
-**Overwrite** button.
-
-Import is subject to the same modelling limits in reverse.
-
-Failures name the cause — a missing converter, a timeout, a file that is not a DWG
-(`is not a DWG file (no AC#### format tag)`), an empty output, or a converter exit code.
-
-> Native DWG reading, with no converter, is planned.
+Anything a DWG cannot hold is listed before the file is written. A failed import names the cause, for example
+`is not a DWG file (no AC#### format tag)`.
 
 ---
 
@@ -304,7 +282,6 @@ Set the visual style to **Shaded** and use `ORBIT` to look at an imported model.
 | Civil 3D points did not import | They are custom objects, absent from the DXF | Export a PNEZD CSV from Civil 3D |
 | DXF import wiped my points | It should not — points are kept by design | Check the log; if IDs collided you were prompted to overwrite or offset |
 | Some entities did not export | The type has no export branch yet | Read the `DXF export — excluded …` line; see [[Known Limitations]] |
-| DWG menu items are greyed out | No converter found | Install the ODA File Converter, or set `GOSURVEY_DWG_CONVERTER` |
 | `IMPORTMODEL` refuses the scale | Zero or non-finite | Give a non-zero finite number |
 | A DXF import zoomed out to nothing | An outlier entity at a wild coordinate | The log prints both the full and the outlier-excluded bounding box — find and delete it, then `ZE` |
 | LandXML import asked about point numbers | The file has point numbers already used in this drawing | Choose Overwrite to replace them, or Offset to keep both |

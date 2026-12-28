@@ -401,6 +401,7 @@ void ExecuteDrapeLinksCommand(AppCommandState& st, std::vector<std::string>& log
 /// shape that is neither the original nor the ground ΓÇö wrong in a way that looks plausible, which
 /// REQ-201 forbids. Every other entity in the selection still drapes.
 void ExecuteDrapeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+  if (RefuseReadOnlyProject(st, "DRAPE", log)) return;
   const std::vector<std::string> f = SplitCommaFields(StringUtil::trimCopy(args));
   std::string surfaceName = f.empty() ? std::string() : StringUtil::trimCopy(f[0]);
   bool link = false;

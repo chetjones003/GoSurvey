@@ -376,8 +376,10 @@ void ApplyPipeRunCompassFromAnchor(const AppCommandState& st, double anchorX, do
   double fwx = flatTarget.x;
   double fwy = flatTarget.y;
   double fwz = flatTarget.z;
-  SnapPointToAngleSet(frame, anchorX, anchorY, &fwx, &fwy, anchorZ, fwz, &fwz, st.polarIncrementDeg,
-                      st.polarExtraAnglesDeg);
+  // Pipe turns on 45 and 90 degree elbows, so the compass stops there whatever POLAR is set to.
+  std::vector<double> angles = st.polarExtraAnglesDeg;
+  angles.insert(angles.end(), {0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0});
+  SnapPointToAngleSet(frame, anchorX, anchorY, &fwx, &fwy, anchorZ, fwz, &fwz, st.polarIncrementDeg, angles);
   *wx = fwx;
   *wy = fwy;
   if (wz)

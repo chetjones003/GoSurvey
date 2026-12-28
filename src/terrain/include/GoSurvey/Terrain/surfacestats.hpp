@@ -20,7 +20,7 @@ struct SurfaceStats {
   double minTriArea2d = 0.0;
   double maxTriArea2d = 0.0;
   int uniqueEdges = 0;
-  int breaklineEdges = 0;  ///< Caller-supplied count of constrained TIN edges (REQ-140).
+  int breaklineEdges = 0;  ///< Caller-supplied count of breaklines (REQ-140).
   double minSlopeDeg = 0.0;
   double maxSlopeDeg = 0.0;
   double meanSlopeDeg = 0.0;

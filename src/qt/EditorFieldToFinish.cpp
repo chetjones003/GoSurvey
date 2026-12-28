@@ -141,7 +141,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     for (const f2f::FieldCodeEntry& e : lib.entries) addEntryRow(e);
     table->resizeColumnsToContents();
     table->setColumnWidth(ColCode, std::max(table->columnWidth(ColCode), 74));
-    table->setColumnWidth(ColKind, std::max(table->columnWidth(ColKind), 88));
+    table->setColumnWidth(ColKind, std::max(table->columnWidth(ColKind), 104));
     table->setColumnWidth(ColBreakline, 74);
     table->setColumnWidth(Col3D, 50);
     table->setColumnWidth(ColBlockScale, 84);

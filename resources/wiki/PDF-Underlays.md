@@ -17,26 +17,21 @@ PDFs, GoSurvey can resolve the copy tracked by the project.
 PDFATTACH — select PDF file and options in the dialog, then place the underlay.
 ```
 
-The **PDF Attach** dialog:
+The **Attach PDF Underlay** dialog:
 
 | Section | Controls |
 |---|---|
-| **PDF File** | Path and **Browse…** |
-| **Page Selection** | Thumbnails of every page — `%d page(s)`. Click the page you want |
-| **Placement** | **Specify on screen**, or type **Insertion X:**, **Insertion Y:**, **Scale:**, **Rotation °:** |
-| **Snap Recognition** | Which features to detect for snapping |
-| **Raster DPI:** | Rasterisation resolution, 72–300 |
+| **Name** | The PDF, and **Browse...** |
+| **Pages** | Thumbnails of every page. Click the page you want |
+| **Path type** | Relative, full or no path |
+| **Insertion point** | **Specify on-screen**, or type X and Y |
+| **Scale** | **Specify on-screen**, or type how many drawing units one inch of the sheet covers |
+| **Rotation** | **Specify on-screen**, or type the angle |
+| **Details** | **Raster DPI** (72–300) and which features to recognize for snapping: **Lines**, **Circles** |
 
-Then press **Attach**.
+Then press **Attach**. With **Specify on-screen** ticked, the page follows the cursor until you click.
 
-- **Specify on screen** — `PDFATTACH — click in viewport to set insertion point. ESC to cancel.`
-  The page follows the cursor as a preview until you click. Scale and rotation can be entered in the
-  dialog or requested on screen. After placement, use **SCALE** with a reference length to calibrate it.
-- **Direct insert** — enter the insertion point, scale, and rotation numerically and it is placed
-  without a click.
-
-While the page is being converted the dialog shows `Rasterizing... ` and the log says
-`PDFATTACH — rasterizing, please wait...`. On success: `PDFATTACH — underlay placed.`
+On success: `PDFATTACH — underlay placed.`
 
 ### Raster DPI
 
@@ -69,6 +64,7 @@ Appears when a PDF attachment is selected.
 |---|---|
 | **Show Underlay** | Shows or hides the underlay raster background |
 | **Enable Snap** | Enables or disables snap targets from the selected underlay |
+| **Align to Drawing** | Moves, turns and scales the sheet onto matching points in the drawing (`ALIGN`). The quickest way to put a plan on state plane coordinates |
 | **Import as Objects** | Adds PDF snap-line geometry as drawing entities on the current layer |
 | **Fade** | 0–100% opacity slider |
 | **Snap: L / C / T** | Per-underlay snap toggles for **L**ines, **C**ircles, **T**ext |
@@ -136,13 +132,13 @@ Select an underlay and the Properties panel shows:
 **Goal:** get a recorded plat into a drawing at real-world coordinates.
 
 1. `PA` and attach the plat PDF at, say, 200 DPI. Place it roughly.
-2. Set **Fade** so you can see your own linework against it.
-3. Turn **OSNAP** on (`F3`) and check the underlay's **Lines** snap toggle.
-4. Draw the boundary with `LINE` or `POLYLINE`, snapping to the PDF corners. Or press
+2. Select it and choose **Align to Drawing**. Click two corners on the sheet, each followed by the survey
+   point it belongs to. The sheet moves, turns and scales to fit. See [[Coordinate Alignment]].
+3. Set **Fade** so you can see your own linework against it.
+4. Turn **OSNAP** on (`F3`) and check the underlay's **Lines** snap toggle.
+5. Draw the boundary with `LINE` or `POLYLINE`, snapping to the PDF corners. Or press
    **Vectorize** to convert the detected lines in bulk, then clean up.
-5. Run `OVERKILL` to remove duplicates and merge collinear segments.
-6. If you have control coordinates for two monuments, run `ALIGN` to move the traced geometry onto
-   state plane — see [[Coordinate Alignment]].
+6. Run `OVERKILL` to remove duplicates and merge collinear segments.
 7. Delete or fade the underlay once you are done.
 
 ---
@@ -156,8 +152,30 @@ Select an underlay and the Properties panel shows:
 | Nothing to snap to | The underlay's **Lines** toggle is off, or OSNAP is off | Check both; press `F3` |
 | Snap targets are sparse or blobby | The raster DPI is too low for the line weight | Re-attach at a higher DPI |
 | The underlay hides the drawing | Fade is at 0% and Background is on | Raise **Fade**, or turn **Background** off |
-| The traced geometry is the wrong size | The insertion scale was a guess | `SCALE` with **R** (reference length) across a known dimension, or `ALIGN` with control pairs |
+| The traced geometry is the wrong size | The insertion scale was a guess | **Align to Drawing** before you trace, or `SCALE` with **R** (reference length) across a known dimension |
 | Vectorize produced a mess of short segments | Raster tracing always does, on a busy sheet | `OVERKILL`, then `JOIN` |
+
+---
+
+## Checking a sheet and its revisions in the PDF viewer
+
+Open a PDF with `PDFVIEW` (see [[Commands/pdfview]]). Two tools on the **Review** tab read the sheet for you.
+
+**Audit scale** reads the dimensions printed on the page, measures the same lines, and lists each one with
+the scale it implies and a verdict: **Good**, **Check** or **Blunder**. Set the page scale first. When most
+dimensions agree on a different scale, **Use consensus scale** sets it, and the list is judged again. Click a
+row to see that dimension on the sheet. What stays marked **Blunder** is a dimension that does not match its
+own line. To test one dimension by hand, use **Measure → Check**.
+
+**Compare revisions** opens a second PDF over this one.
+
+1. The revision opens at the same page as the base. **Base page** and **Revision page** change them.
+2. The status line says what share of the marks line up. If it is low, use **Align automatically**, or
+   **Pick one matching point** or **Pick two matching points**. A scan that is turned or resized needs two points.
+3. **Find changes** boxes what was added, removed or changed and lists it. Text that reads differently is
+   listed even when the drawn digits nearly overlap, such as 101.90 against 101.09.
+4. **Show** switches between the tinted overlay, the base and the revision. **Tolerance** and **Minimum
+   region** hide small differences.
 
 ---
 

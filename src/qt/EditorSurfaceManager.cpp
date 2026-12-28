@@ -148,7 +148,7 @@ void EditorWindow::ShowSurfaceManager() {
   pages->setObjectName("surfaceManagerPages");
   body->addWidget(pages, 1);
   auto* empty = new QLabel("No surfaces yet.\n\nA surface is triangulated from the points in one or more point groups. "
-                           "Define a group under Survey > Groups, then create a surface from it here. Once it exists, "
+                           "Create a group under Survey > Create Point Group, then create a surface from it here. Once it exists, "
                            "use Add... on Breaklines or Boundaries in the tree to add to its definition.", pages);
   empty->setObjectName("surfaceManagerEmpty");
   empty->setWordWrap(true);

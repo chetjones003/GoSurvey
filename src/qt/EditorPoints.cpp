@@ -220,7 +220,9 @@ void EditorWindow::ShowPoints(bool database) {
       }
     }
     if (!valid) QMessageBox::warning(&dialog, "Survey point edit", "The edit could not be applied. Enter a finite coordinate, a unique positive point number, or a valid layer in a writable project.");
-    RefreshProjects(); populate(); Refresh();
+    RefreshProjects();
+    if (database && cell->column() == 4) RefreshProjects();  // brings back the description the new code gives
+    populate(); Refresh();
   });
   auto selectPoints = [&] {
     const auto ids = selectedNumbers(); ClearSelection(m_State);

@@ -79,6 +79,7 @@ EXPECT SUBOBJECTEDGES 2
 CMD CHAMFER 2
 EXPECT LOG "bevelled at distance"
 EXPECT SOLIDPROPS 0 1542.6666666667 839.1959594929 11 17 8
+CHECK ALL
 
 # --- Two edges that share NOTHING are one operation --------------------------------------------------
 # The opposite top edges. Twice the prism comes off, and the topology delta applies twice:

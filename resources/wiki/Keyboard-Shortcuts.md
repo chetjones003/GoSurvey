@@ -40,7 +40,7 @@ focus**, so they behave as ordinary text editing there.
 These are mode keys, not characters, so handling them during text input never interferes with
 typing a command.
 
-The status bar carries the same toggles, plus **GRID**, **POLAR** *(not yet functional)*,
+The status bar carries the same toggles, plus **GRID**, **POLAR** (`F10`),
 **VPLOCK**, and **SEL**.
 
 ---

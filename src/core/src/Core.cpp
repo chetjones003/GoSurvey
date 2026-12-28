@@ -82,9 +82,12 @@ std::string FormatVolumeYd3(double volumeFt3, int precision) {
   return FormatLinear(volumeFt3 / kCubicFeetPerCubicYard, precision) + " yd3";
 }
 
+double VolumeInCountedUnit(double cubicUnits, int insUnits) {
+  return cubicUnits / (insUnits == 6 ? 1.0 : insUnits == 4 ? 1.0e9 : insUnits == 1 ? 46656.0 : kCubicFeetPerCubicYard);
+}
+
 std::string FormatVolume(double cubicUnits, int insUnits, int precision) {
-  const double perUnit = insUnits == 6 ? 1.0 : insUnits == 4 ? 1.0e9 : insUnits == 1 ? 46656.0 : kCubicFeetPerCubicYard;
-  return FormatLinear(cubicUnits / perUnit, precision) + " " + VolumeUnitLabel(insUnits);
+  return FormatLinear(VolumeInCountedUnit(cubicUnits, insUnits), precision) + " " + VolumeUnitLabel(insUnits);
 }
 
 const char* VolumeUnitLabel(int insUnits) { return insUnits == 6 || insUnits == 4 ? "m3" : "yd3"; }
@@ -170,6 +173,41 @@ std::string trimCopy(std::string_view value) {
   size_t end = value.size();
   while (end > begin && std::isspace(static_cast<unsigned char>(value[end - 1]))) --end;
   return std::string(value.substr(begin, end - begin));
+}
+
+std::vector<std::string> splitCommaFields(std::string_view s) {
+  std::vector<std::string> out;
+  size_t start = 0;
+  for (;;) {
+    const size_t first = s.find_first_not_of(" \t", start);
+    if (first != std::string_view::npos && s[first] == '"') {
+      std::string field;
+      size_t i = first + 1;
+      for (; i < s.size() && (s[i] != '"' || (i + 1 < s.size() && s[i + 1] == '"')); ++i) {
+        if (s[i] == '"') ++i;
+        field += s[i];
+      }
+      const size_t after = i < s.size() ? s.find_first_not_of(" \t", i + 1) : i;
+      // Only a whole field in quotes is quoted: 6" main keeps its inch mark.
+      if (i < s.size() && (after == std::string_view::npos || s[after] == ',')) {
+        out.push_back(field);
+        if (after == std::string_view::npos) return out;
+        start = after + 1;
+        continue;
+      }
+    }
+    const size_t comma = s.find(',', start);
+    out.push_back(trimCopy(s.substr(start, comma == std::string_view::npos ? comma : comma - start)));
+    if (comma == std::string_view::npos) return out;
+    start = comma + 1;
+  }
+}
+
+std::string commaField(std::string_view name) {
+  if (name.find(',') == std::string_view::npos && (name.empty() || name.front() != '"')) return std::string(name);
+  std::string out = "\"";
+  for (const char c : name) out += c == '"' ? std::string("\"\"") : std::string(1, c);
+  return out + '"';
 }
 
 std::string toLowerAsciiCopy(std::string_view value) {
