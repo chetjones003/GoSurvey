@@ -1,13 +1,15 @@
-// The windows of the Point Cloud tab's Pipe, Flange and Slice tools (issue #1953). They stay open beside the drawing while
+// The windows of the Point Cloud tab's Slice tool and of those that take a shape from the scan, such as Pipe and Steel (issue #1953). They stay open beside the drawing while
 // the tool runs, show what it found, and send it the words a user would type.
 #include "EditorSurfaceUi.hpp"
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
 
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
@@ -73,127 +75,109 @@ void Show(Box* box, Value value) {
   box->setValue(value);
 }
 
-QString ClassName(CadPipePressureClass c) {
-  return c == CadPipePressureClass::CS150 ? "150" : c == CadPipePressureClass::CS300 ? "300" : QString();
-}
-
-/// What POINTCLOUDPIPE or POINTCLOUDFLANGE found, how well it fits, and how to draw it.
-class ScannedPipeWindow final : public ToolWindow {
+/// What a command that takes a shape from the scan found, how well it fits, and how to draw it. The command says which
+/// settings there are.
+class ScanShapeWindow final : public ToolWindow {
  public:
   /// \p run gives the running command a line; \p cancel ends it.
-  ScannedPipeWindow(AppCommandState& state, bool part, std::function<void(const QString&)> run, std::function<void()> cancel, QWidget* parent)
-      : ToolWindow(parent, "pointCloudPipeWindow", part ? "Flange from Point Cloud" : "Pipe from Point Cloud"),
-        m_State(state), m_Part(part), m_Run(std::move(run)), m_Cancel(std::move(cancel)) {
-    resize(400, 390);
+  ScanShapeWindow(AppCommandState& state, const ScanShapeTool& tool, std::function<void(const QString&)> run, std::function<void()> cancel, QWidget* parent)
+      : ToolWindow(parent, "scanShapeWindow", Q(tool.title)), m_State(state), m_Tool(tool), m_Run(std::move(run)), m_Cancel(std::move(cancel)) {
+    const std::vector<ScanShapeOption> options = ScanShapeOptions(state);
+    resize(410, 420);
     m_Title = new QLabel(this);
-    m_Title->setObjectName("pointCloudPipeTitle");
+    m_Title->setObjectName("scanShapeTitle");
     m_Title->setWordWrap(true);
     root->addWidget(m_Title);
-    m_Report = new QTreeWidget(this);
-    m_Report->setObjectName("pointCloudPipeReport");
-    m_Report->setColumnCount(2);
+    m_Report = tree("scanShapeReport", 2);
     m_Report->setHeaderHidden(true);
-    m_Report->setRootIsDecorated(false);
-    m_Report->setSelectionMode(QAbstractItemView::NoSelection);
-    m_Report->setFocusPolicy(Qt::NoFocus);
-    m_Report->setWordWrap(true);
-    m_Report->header()->setStretchLastSection(true);
-    m_Report->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    root->addWidget(m_Report, 1);
+    root->addWidget(m_Report, 3);
+    m_Table = tree("scanShapeTable", 0);
+    m_Table->hide();
+    root->addWidget(m_Table, 2);
 
     auto* form = new QFormLayout;
     form->setVerticalSpacing(4);
-    m_Square = new QCheckBox("Square up, within", this);
-    m_Square->setObjectName("pointCloudPipeSquare");
-    m_Square->setToolTip("Off: drawn exactly as scanned.\nOn: straights this close to level or plumb, and bends this close to 45 or 90\n"
-                         "degrees, are drawn as if they were, at the standard size and with standard elbows. The rest stays as scanned.");
+    const ScanShapeSquare square = ScanShapeSquareUp(state);
+    m_Square = new QCheckBox(Q(square.label), this);
+    m_Square->setObjectName("scanShapeSquare");
+    m_Square->setToolTip(Q(square.tip));
     connect(m_Square, &QCheckBox::clicked, this, [this](bool on) { m_Run(on ? "SQUARE" : "SCANNED"); });
-    m_Tolerance = number("pointCloudPipeTolerance", 0.05, 20.0, "How far off a straight or a bend may be to be squared up, and to count as level, plumb, 45 or 90 in the report.");
+    m_Tolerance = number("scanShapeTolerance", 0.01, square.most, Q(square.tip));
     m_Tolerance->setDecimals(2);
-    m_Tolerance->setSingleStep(0.5);
-    m_Tolerance->setSuffix(QString(QChar(0x00B0)));
+    m_Tolerance->setSingleStep(square.inFeet ? 0.05 : 0.5);
+    m_Tolerance->setSuffix(square.inFeet ? QString(" ft") : QString(QChar(0x00B0)));
     connect(m_Tolerance, &QDoubleSpinBox::valueChanged, this, [this](double v) { m_Run("TOLERANCE " + QString::number(v, 'g', 6)); });
     form->addRow(m_Square, m_Tolerance);
-    if (part) {
-      m_Kind = new QComboBox(this);
-      m_Kind->setObjectName("pointCloudFlangeKind");
-      m_Kind->addItems({"Flange", "Nozzle"});
-      m_Kind->setToolTip("Flange: a weld-neck flange. Nozzle: the same with a length of neck, for the side of a tank or vessel.");
-      connect(m_Kind, &QComboBox::activated, this, [this](int i) { m_Run(i == 0 ? "FLANGE" : "NOZZLE"); });
-      form->addRow("Place a", m_Kind);
-    } else {
-      m_Flanges = new QCheckBox("Add the flanges on it", this);
-      m_Flanges->setObjectName("pointCloudPipeFlanges");
-      m_Flanges->setToolTip("Puts a standard weld-neck flange wherever the scan has one on the pipe.");
-      connect(m_Flanges, &QCheckBox::clicked, this, [this](bool on) { m_Run(on ? "FLANGES ON" : "FLANGES OFF"); });
-      form->addRow(m_Flanges);
+    for (const ScanShapeOption& o : options) {
+      const QString word = Q(o.word);
+      if (o.choices.size() == 2 && o.choices[0] == "ON") {
+        auto* box = new QCheckBox(Q(o.label), this);
+        connect(box, &QCheckBox::clicked, this, [this, word](bool on) { m_Run(word + (on ? " ON" : " OFF")); });
+        form->addRow(box);
+        m_Fields.push_back(box);
+      } else {
+        auto* box = new QComboBox(this);
+        box->setPlaceholderText("none");
+        connect(box, &QComboBox::activated, this, [this, word, box](int i) { m_Run((word + " " + box->itemText(i)).trimmed()); });
+        form->addRow(Q(o.label), box);
+        m_Fields.push_back(box);
+      }
+      m_Fields.back()->setObjectName("scanShape" + (word.isEmpty() ? QString("Kind") : word));
+      m_Fields.back()->setToolTip(Q(o.tip));
     }
-    m_Size = new QComboBox(this);
-    m_Size->setObjectName("pointCloudPipeSize");
-    for (const CadPipeNpsEntry& entry : kCadPipeNpsTable) m_Size->addItem(QString::number(entry.nps) + "in");
-    m_Size->setToolTip("The standard size nearest to what was measured. Choose another one for insulated pipe.");
-    connect(m_Size, &QComboBox::activated, this, [this](int i) { m_Run("SIZE " + m_Size->itemText(i)); });
-    form->addRow("Size", m_Size);
-    m_Class = new QComboBox(this);
-    m_Class->setObjectName("pointCloudPipeClass");
-    m_Class->addItems({"150", "300"});
-    m_Class->setPlaceholderText("none");
-    m_Class->setToolTip("The pressure class of the flanges, by how wide they are. Choose another one if that is wrong.");
-    connect(m_Class, &QComboBox::activated, this, [this](int i) { m_Run("CLASS " + m_Class->itemText(i)); });
-    form->addRow("Flange class", m_Class);
     root->addLayout(form);
 
     auto* row = new QHBoxLayout;
+    m_Copy = button(row, "scanShapeCopy", "Copy Table", "Copy the table, to paste into a spreadsheet.", [this] { CopyTable(); });
+    m_Copy->hide();
     row->addStretch();
-    m_Place = button(row, "pointCloudPipePlace", "Place", "Add it to the drawing (Enter), then click the next one.", [this] { m_Run(QString()); });
-    button(row, "pointCloudPipeDone", "Done", "End the command. What is not placed is dropped.", [this] { reject(); });
+    m_Place = button(row, "scanShapePlace", "Place", "Add it to the drawing (Enter), then click the next one.", [this] { m_Run(QString()); });
+    button(row, "scanShapeDone", "Done", "End the command. What is not placed is dropped.", [this] { reject(); });
     root->addLayout(row);
     Sync();
   }
 
-  [[nodiscard]] bool part() const { return m_Part; }
+  [[nodiscard]] const std::string& verb() const { return m_Tool.verb; }
 
   void Sync() {
-    const ScannedPipeReview* review = PointCloudPipeInReview(m_State);
-    const bool working = m_State.pointCloudPipeAsync != nullptr;
-    const unsigned revision = review ? review->revision : 0;
-    const Settings settings{m_State.pointCloudPipeSquare, m_State.pointCloudPipeTolerance, m_State.pointCloudPipeFlanges,
-                            m_State.pointCloudFlangeNozzle};
-    if (m_Shown && working == m_Working && (review != nullptr) == m_HadReview && revision == m_Revision && settings == m_Settings) return;
-    m_Shown = true;
-    m_Working = working;
-    m_HadReview = review != nullptr;
-    m_Revision = revision;
-    m_Settings = settings;
+    const ScanShapeReview* review = ScanShapeInReview(m_State);
+    const bool working = m_State.pointCloudShapeAsync != nullptr;
+    const ScanShapeSquare square = ScanShapeSquareUp(m_State);
+    const std::vector<ScanShapeOption> options = ScanShapeOptions(m_State);
+    std::string now = std::to_string(working) + "|" + (review ? std::to_string(review->revision) : "") + "|" + std::to_string(square.on) + "|" +
+                      std::to_string(square.tolerance);
+    for (const ScanShapeOption& o : options) now += "|" + o.value;
+    if (now == m_Shown) return;
+    m_Shown = now;
     {
       const QSignalBlocker block(m_Square);
-      m_Square->setChecked(settings.square);
+      m_Square->setChecked(square.on);
     }
-    Show(m_Tolerance, settings.tolerance);
-    if (m_Flanges) {
-      const QSignalBlocker block(m_Flanges);
-      m_Flanges->setChecked(settings.flanges);
-    }
-    if (m_Kind) m_Kind->setCurrentIndex(settings.nozzle ? 1 : 0);
+    Show(m_Tolerance, square.tolerance);
+    for (std::size_t i = 0; i < options.size() && i < m_Fields.size(); ++i) ShowOption(m_Fields[i], options[i], review != nullptr);
     m_Report->clear();
-    m_Size->setCurrentIndex(review ? m_Size->findText(Q(review->nominalSize)) : -1);
-    m_Class->setCurrentIndex(review ? m_Class->findText(ClassName(review->pressureClass)) : -1);
-    m_Size->setEnabled(review);
-    m_Class->setEnabled(review);
+    m_Table->clear();
+    const bool table = review && !review->table.empty();
+    m_Table->setVisible(table);
+    m_Copy->setVisible(table);
     m_Place->setEnabled(review && review->why.empty());
     if (!review) {
-      m_Title->setText(working  ? QString("Following the pipe...")
-                       : m_Part ? QString("Click a scanned flange, or the pipe next to it.")
-                                : QString("Click a scanned pipe. It is followed both ways, through its bends."));
+      QString click = Q(m_Tool.click);
+      click[0] = click[0].toUpper();
+      m_Title->setText(working ? Q(m_Tool.working) + "..." : (click + ". " + Q(m_Tool.explain)).trimmed());
       return;
     }
     QString title = Q(review->title);
     if (!title.isEmpty()) title[0] = title[0].toUpper();
     m_Title->setText("<b>" + title.toHtmlEscaped() + "</b>" +
                      (review->why.empty() ? QString() : "<br>It cannot be placed: " + Q(review->why).toHtmlEscaped() + "."));
-    for (const ScannedPipeReview::Row& line : review->report) {
+    for (const ScanShapeReview::Row& line : review->report) {
       auto* item = new QTreeWidgetItem(m_Report, {Q(line.what), Q(line.found)});
       item->setToolTip(1, Q(line.found));
+    }
+    if (table) {
+      ShowTable(review->table);
+      if (constexpr int kWithTable = 600; height() < kWithTable) resize(width(), kWithTable);
     }
   }
 
@@ -203,29 +187,75 @@ class ScannedPipeWindow final : public ToolWindow {
   }
 
  private:
-  struct Settings {
-    bool square = false;
-    double tolerance = 0.0;
-    bool flanges = false, nozzle = false;
-    bool operator==(const Settings& o) const {
-      return square == o.square && tolerance == o.tolerance && flanges == o.flanges && nozzle == o.nozzle;
+  QTreeWidget* tree(const char* name, int columns) {
+    auto* t = new QTreeWidget(this);
+    t->setObjectName(name);
+    t->setColumnCount(columns);
+    t->setRootIsDecorated(false);
+    t->setSelectionMode(QAbstractItemView::NoSelection);
+    t->setFocusPolicy(Qt::NoFocus);
+    t->setWordWrap(true);
+    t->header()->setStretchLastSection(true);
+    t->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    return t;
+  }
+
+  static void ShowOption(QWidget* field, const ScanShapeOption& o, bool found) {
+    const QSignalBlocker block(field);
+    field->setEnabled(found || !o.afterFound);
+    if (auto* check = qobject_cast<QCheckBox*>(field)) {
+      check->setChecked(o.value == "ON");
+      return;
     }
-  };
+    auto* box = static_cast<QComboBox*>(field);
+    QStringList choices;
+    for (const std::string& c : o.choices) choices.push_back(Q(c));
+    if (!o.value.empty() && !choices.contains(Q(o.value))) choices.push_back(Q(o.value));  // one that was typed
+    box->clear();
+    box->addItems(choices);
+    box->setCurrentIndex(found || !o.afterFound ? static_cast<int>(choices.indexOf(Q(o.value))) : -1);
+  }
+
+  void ShowTable(const std::vector<std::vector<std::string>>& table) {
+    const auto cells = [](const std::vector<std::string>& line) {
+      QStringList out;
+      for (const std::string& c : line) out.push_back(Q(c));
+      return out;
+    };
+    m_Table->setColumnCount(static_cast<int>(table.front().size()));
+    m_Table->setHeaderLabels(cells(table.front()));
+    QList<QTreeWidgetItem*> items;
+    for (std::size_t i = 1; i < table.size(); ++i) {
+      auto* item = new QTreeWidgetItem(cells(table[i]));
+      for (int c = 0; c < item->columnCount(); ++c) item->setTextAlignment(c, Qt::AlignRight | Qt::AlignVCenter);
+      items.push_back(item);
+    }
+    m_Table->addTopLevelItems(items);
+  }
+
+  void CopyTable() {
+    const ScanShapeReview* review = ScanShapeInReview(m_State);
+    if (!review) return;
+    QStringList lines;
+    for (const std::vector<std::string>& line : review->table) {
+      QStringList cells;
+      for (const std::string& c : line) cells.push_back(Q(c));
+      lines.push_back(cells.join('\t'));
+    }
+    QGuiApplication::clipboard()->setText(lines.join('\n'));
+  }
+
   AppCommandState& m_State;
-  bool m_Part;
+  ScanShapeTool m_Tool;
   std::function<void(const QString&)> m_Run;
   std::function<void()> m_Cancel;
   QLabel* m_Title;
-  QTreeWidget* m_Report;
+  QTreeWidget *m_Report, *m_Table;
   QCheckBox* m_Square;
   QDoubleSpinBox* m_Tolerance;
-  QCheckBox* m_Flanges = nullptr;
-  QComboBox* m_Kind = nullptr;
-  QComboBox *m_Size, *m_Class;
-  QPushButton* m_Place;
-  bool m_Shown = false, m_Working = false, m_HadReview = false;
-  unsigned m_Revision = 0;
-  Settings m_Settings;
+  std::vector<QWidget*> m_Fields;  ///< one for each option, in their order
+  QPushButton *m_Copy, *m_Place;
+  std::string m_Shown;  ///< what is on it, to leave it alone while that stays the same
 };
 
 /// Where the slice is and how thick. The slider moves it through the scan.
@@ -346,31 +376,29 @@ void EditorWindow::ShowPointCloudSlice() {
   open->raise();
 }
 
-// Called every service tick: the window of the pipe tools is there while one of them runs, and the slice's while there is one.
-void EditorWindow::ServicePointCloudPipes() {
-  TickPointCloudPipe(m_State, m_Log);
-  auto* review = static_cast<ScannedPipeWindow*>(findChild<QDialog*>("pointCloudPipeWindow"));
-  const bool part = m_State.active == CadCommandKind::PointCloudFlange;
-  if (!part && m_State.active != CadCommandKind::PointCloudPipe) {
-    if (review) delete review;
-  } else {
-    if (review && review->part() != part) {
-      delete review;
-      review = nullptr;
-    }
-    if (!review) {
-      review = new ScannedPipeWindow(m_State, part,
-          [this](const QString& line) {
-            Submit(line);
-            m_Viewport->setFocus();
-          },
-          [this] {
-            CancelActiveCommand(m_State, m_Log);
-            Refresh();
-          },
-          this);
-      ShowBesideDrawing(review, m_Viewport);
-    }
+// Called every service tick: the window of the tools that take a shape from the scan is there while one of them runs, and the
+// slice's while there is one.
+void EditorWindow::ServicePointCloudShapes() {
+  TickScanShape(m_State, m_Log);
+  auto* review = static_cast<ScanShapeWindow*>(findChild<QDialog*>("scanShapeWindow"));
+  const ScanShapeTool* tool = ScanShapeToolRunning(m_State);
+  if (review && (!tool || review->verb() != tool->verb)) {
+    delete review;
+    review = nullptr;
+  }
+  if (tool && !review) {
+    review = new ScanShapeWindow(m_State, *tool,
+        [this](const QString& line) {
+          Submit(line);
+          m_Viewport->setFocus();
+        },
+        [this] {
+          CancelActiveCommand(m_State, m_Log);
+          Refresh();
+        },
+        this);
+    ShowBesideDrawing(review, m_Viewport);
+  } else if (review) {
     review->Sync();
   }
 

@@ -12,10 +12,16 @@
   double pointCloudGridSpacingFeet = 0.0;  ///< read with \ref PointCloudGridSpacing
   double pointCloudSliceThicknessFeet = 0.0;  ///< used last; 0 for the default
   ucs::Ucs pointCloudUcsBeforeSlice;          ///< to go back to when `PointCloudDisplaySettings::slice` ends
-  bool pointCloudPipeSquare = false;       ///< pipes from a scan are squared up instead of drawn as scanned
-  double pointCloudPipeTolerance = 3.0;    ///< degrees off that squaring up still puts right
+  bool pointCloudSquareUp = false;         ///< what is taken from a scan is squared up instead of drawn as scanned
+  double pointCloudSquareTolerance = 3.0;  ///< degrees off that squaring up still puts right
   bool pointCloudPipeFlanges = true;       ///< pipes from a scan get the flanges found on them
   bool pointCloudFlangeNozzle = false;     ///< POINTCLOUDFLANGE makes nozzles
+  bool pointCloudFaceOutline = true;       ///< POINTCLOUDFACE draws the outline of a face
+  bool pointCloudFaceMeet = true;          ///< and the lines where it meets the ones before it
+  bool pointCloudEdgeStraight = false;     ///< POINTCLOUDEDGE draws long straights instead of every bend scanned
+  double pointCloudEdgeWithin = 0.1;       ///< feet off that a straight may be
+  std::string pointCloudEdgeLines = "Both";       ///< TOP, BOTTOM or BOTH lines of a curb
+  std::string pointCloudTankInterval = "1";       ///< feet between the heights of a volume table
 
   /// A one-shot worker reading a scan, as \ref PointCloudImportAsync is. It touches only its own struct, and a Tick
   /// function reaps it.
@@ -94,18 +100,19 @@
   };
   std::unique_ptr<PointCloudGridAsync> pointCloudGridAsync;
 
-  /// A pipe being followed through the scan for POINTCLOUDPIPE or POINTCLOUDFLANGE, reaped by \ref TickPointCloudPipe.
-  struct PointCloudPipeAsync : PointCloudJob {
+  /// A shape being looked for in the scan, reaped by \ref TickScanShape.
+  struct PointCloudShapeAsync : PointCloudJob {
+    /// Gets the scan point clicked and what gives the points of the scan; returns what it found.
+    using Finder = std::function<std::any(const ray3d::Vec3& at, const pointcloud::PointsNear& pointsNear)>;
     std::vector<std::shared_ptr<const CadPointCloud>> clouds;
     ray3d::Vec3 at;  ///< the scan point clicked, drawing coordinates
-    pipetrace::Settings settings;
     // Results.
-    pipetrace::Trace trace;
+    std::any found;
     std::string error;
 
-    ~PointCloudPipeAsync() { finishWorker(); }
+    ~PointCloudShapeAsync() { finishWorker(); }
   };
-  std::unique_ptr<PointCloudPipeAsync> pointCloudPipeAsync;
+  std::unique_ptr<PointCloudShapeAsync> pointCloudShapeAsync;
 
   /// Previews being read again from their scans (`CadPointCloud::sampleStale`), started and reaped by
   /// \ref TickPointCloudRefresh.

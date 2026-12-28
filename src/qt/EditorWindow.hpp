@@ -396,7 +396,7 @@ private:
   void RunPointCloudTool(const QString& command);
   void ServicePointCloudTools();
   void ShowPointCloudSlice();
-  void ServicePointCloudPipes();
+  void ServicePointCloudShapes();
   void ShowSettings();
   void ShowSurveyPointDisplay();
   void SyncSurveyPointDisplay();

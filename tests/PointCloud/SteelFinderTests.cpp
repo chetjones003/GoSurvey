@@ -31,8 +31,9 @@ const std::vector<pointcloud::SteelSection>& Shapes() {
   return all;
 }
 
-/// The sides of a member that face the scanner.
-void AddSteel(ShapeScan* scan, const char* name, const Vec3& from, const Vec3& to, const Vec3& xAxis, const Vec3& scanner) {
+/// The sides of a member that face \p scanner, or all of them when it was scanned from all round.
+void AddSteel(ShapeScan* scan, const char* name, const Vec3& from, const Vec3& to, const Vec3& xAxis, const Vec3& scanner,
+              bool allRound = false, double step = 0.012) {
   const StandardSteelShape* shape = FindStandardSteelShape(name);
   REQUIRE(shape);
   const Vec3 along = Sub(to, from), z = Normalize(along), x = Normalize(Sub(xAxis, Scale(z, Dot(xAxis, z)))), y = ray3d::Cross(z, x);
@@ -40,8 +41,8 @@ void AddSteel(ShapeScan* scan, const char* name, const Vec3& from, const Vec3& t
   const auto at = [&](const Vec3& c) { return Add(from, Add(Scale(x, c.x), Scale(y, c.y))); };
   for (std::size_t i = 0; i < outline.size(); ++i) {
     const Vec3 a = at(outline[i]), side = Sub(at(outline[(i + 1) % outline.size()]), a);
-    if (Dot(ray3d::Cross(side, z), scanner) > 0.05 * ray3d::Length(side))
-      scan->sheet(a, side, along, 0.012);
+    if (allRound || Dot(ray3d::Cross(side, z), scanner) > 0.05 * ray3d::Length(side))
+      scan->sheet(a, side, along, step);
   }
 }
 
@@ -140,4 +141,20 @@ TEST_CASE("Walls, room corners and pipe are not steel", "[pointcloud][steel][iss
       pipe.add({0.36 * std::cos(a), 0.36 * std::sin(a), z});
   CHECK_FALSE(Find(pipe, {0.36, 0, 4}).ok);
   CHECK_FALSE(pointcloud::FindSteel({0, 0, 0}, Shapes(), {}, [](const Vec3&, double, std::vector<double>*) { return true; }).ok);
+}
+
+TEST_CASE("Steel scanned from all round is the right size, though both faces of its walls were seen", "[pointcloud][steel][issue1953]") {
+  for (const char* name : {"W12x40", "W16x36", "C8x11.5", "L6x4x1/2"})
+    for (const Vec3& xAxis : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}}) {
+      ShapeScan scan;
+      AddSteel(&scan, name, {5, 5, 1}, {5, 5, 7}, xAxis, {}, true, 0.02);
+      const auto steel = Find(scan, {5, 4.5, 4});
+      INFO(name);
+      REQUIRE(steel.ok);
+      INFO(NameOf(steel));
+      CHECK(StandardSteelShapes()[steel.fits.front().shape].family == FindStandardSteelShape(name)->family);
+      CHECK(Offered(steel, name));
+      CHECK(StandardSteelShapes()[steel.fits.front().shape].depth == Approx(FindStandardSteelShape(name)->depth).margin(0.02));
+      CHECK(StandardSteelShapes()[steel.fits.front().shape].width == Approx(FindStandardSteelShape(name)->width).margin(0.02));
+    }
 }

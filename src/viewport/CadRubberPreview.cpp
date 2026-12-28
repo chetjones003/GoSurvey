@@ -947,8 +947,8 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     PushRubberSegViewRel(rubberLines, region[i].x, region[i].y, region[i + 1].x, region[i + 1].y, 0., 0., region[i].z,
                          region[i + 1].z);
 
-  // POINTCLOUDPIPE / POINTCLOUDFLANGE (issue #1953): what was found, before it is placed.
-  if (const std::vector<double>* found = PointCloudPipePreview(cmd))
+  // POINTCLOUDPIPE and the others that take a shape from a scan (issue #1953): what was found, before it is placed.
+  if (const std::vector<double>* found = ScanShapePreview(cmd))
     for (std::size_t i = 0; i + 5 < found->size(); i += 6) {
       const double* s = found->data() + i;
       PushRubberSegViewRel(rubberLines, s[0], s[1], s[3], s[4], 0., 0., s[2], s[5]);

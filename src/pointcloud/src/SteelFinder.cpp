@@ -106,19 +106,31 @@ void Settle(const SteelSection& shape, const std::vector<Place2>& points, bool t
   }
 }
 
-/// For each side of an outline the one before it that is the other face of a thin wall, or itself. The scan does not tell
-/// such faces apart, so what is seen of them counts once.
+/// For each side of an outline the longer one that is the other face of the same wall, or itself. What is seen of the two
+/// counts once: a scan hardly tells them apart, and else a thicker shape than the real one would have more to show.
 std::vector<std::size_t> OtherFaces(const Outline& o) {
   std::vector<std::size_t> other;
+  double area = 0.0;
+  for (std::size_t i = 0; i < o.size(); ++i)
+    area += o[i].x * o[(i + 1) % o.size()].y - o[(i + 1) % o.size()].x * o[i].y;
+  const double left = area > 0.0 ? 1.0 : -1.0;  // the side the steel is on; a mirrored outline goes round the other way
   for (std::size_t i = 0; i < o.size(); ++i) {
     other.push_back(i);
+    if (o.size() <= 4)
+      continue;  // a tube shows only its outside
     const Place2 a = o[i], d = o[(i + 1) % o.size()] - a;
     const double length = Size(d);
-    for (std::size_t k = 0; k < i; ++k) {
+    double wall = length;  // the ends of a flange are farther apart than they are long
+    for (std::size_t k = 0; k < o.size(); ++k) {
       const Place2 b = o[k], e = o[(k + 1) % o.size()] - b, across = b - a;
-      const double apart = (d.x * across.y - d.y * across.x) / length;  // the steel is on the left
-      if (d.x * e.x + d.y * e.y < -0.99 * length * Size(e) && apart > 0.0 && apart < kOn)
+      const double facing = Size(e), apart = left * (d.x * across.y - d.y * across.x) / length;
+      const double from = (across.x * d.x + across.y * d.y) / length, to = from + (e.x * d.x + e.y * d.y) / length;
+      const bool beside = std::min(length, std::max(from, to)) - std::max(0.0, std::min(from, to)) > 0.5 * length;
+      if (d.x * e.x + d.y * e.y < -0.99 * length * facing && apart > 0.0 && apart < wall && beside &&
+          (facing > length + 1e-9 || (facing > length - 1e-9 && k < i))) {
+        wall = apart;
         other.back() = k;
+      }
     }
   }
   return other;
@@ -377,6 +389,17 @@ bool IsMember(const SteelSection& shape, const SteelFit& fit, const Section& sec
   return std::min(across, up) > 0.12 * a.seen;
 }
 
+/// The face through 0,0,0 when the points \p beside it are on both faces of a thin wall, which were scanned from two sides.
+PlaneFit OneFace(const std::vector<Vec3>& beside) {
+  constexpr double kFlat = 0.009;
+  std::vector<double> xyz;
+  for (const Vec3& d : beside)
+    Append(&xyz, d);
+  PlaneFit fit = FindPlane(xyz, {}, kFlat);
+  fit.ok = fit.ok && fit.points * 3 > static_cast<int>(beside.size());
+  return fit;
+}
+
 /// The directions the scan's surfaces near \p at all run along, the likeliest first.
 std::vector<Vec3> AxesNear(const std::vector<double>& xyz) {
   const std::vector<double> few = Thinned(xyz, 15'000), at = Thinned(few, 220);
@@ -399,6 +422,8 @@ std::vector<Vec3> AxesNear(const std::vector<double>& xyz) {
         sum.add(Sub(d, middle));
       if (const Spread s = sum.spread(); std::sqrt(s.along[0]) < 0.012 && s.along[0] < 0.08 * s.along[1])
         normals.push_back(s.axis[0]);
+      else if (const PlaneFit one = OneFace(beside); one.ok)
+        normals.push_back(one.normal);
       break;
     }
   }

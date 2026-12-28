@@ -3,6 +3,7 @@
 #include <array>
 #include <bitset>
 #include <atomic>
+#include <any>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -47,7 +48,7 @@
 // across hover frames rather than re-opening it every frame.
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
 #include "GoSurvey/PointCloud/GroundFinder.hpp"
-#include "GoSurvey/PointCloud/PipeTrace.hpp"
+#include "GoSurvey/PointCloud/PointsNear.hpp"
 #include "GoSurvey/PointCloud/Slice.hpp"
 #include "DwgIo.hpp"
 #include "GoSurvey/Pdf/PdfAttach.hpp"
@@ -1024,6 +1025,10 @@ struct AppCommandState {
     case Kind::PointCloudPipe:     return "POINTCLOUDPIPE";
     case Kind::PointCloudSlice:    return "POINTCLOUDSLICE";
     case Kind::PointCloudFlange:   return "POINTCLOUDFLANGE";
+    case Kind::PointCloudFace:     return "POINTCLOUDFACE";
+    case Kind::PointCloudEdge:     return "POINTCLOUDEDGE";
+    case Kind::PointCloudSteel:    return "POINTCLOUDSTEEL";
+    case Kind::PointCloudTank:     return "POINTCLOUDTANK";
     case Kind::Move3d:             return "3DMOVE";
     case Kind::Rotate3d:           return "3DROTATE";
     case Kind::Scale3d:            return "3DSCALE";

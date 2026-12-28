@@ -350,7 +350,11 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/grading/CadGradingSearch.cpp
   src/commands/solid/CadSolidDisplay.cpp
   src/commands/pointcloud/CadPointCloudCommands.cpp
+  src/commands/pointcloud/CadPointCloudFaces.cpp
   src/commands/pointcloud/CadPointCloudPipes.cpp
+  src/commands/pointcloud/CadPointCloudSteel.cpp
+  src/commands/pointcloud/CadPointCloudTanks.cpp
+  src/commands/pointcloud/CadScanShapes.cpp
   src/commands/pointcloud/CadPointCloudSlice.cpp
   src/commands/pointcloud/CadPointCloudPoints.cpp
   src/commands/pointcloud/CadPointCloudRefresh.cpp

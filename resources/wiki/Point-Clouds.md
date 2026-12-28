@@ -47,10 +47,15 @@ For a surface of the ground: press **Find Ground**, check the colors, correct wh
 |---|---|
 | [[Commands/pointcloudpipe]] | Click a pipe to draw it, bends and flanges included |
 | [[Commands/pointcloudflange]] | Put a standard flange or nozzle on a scanned one |
+| [[Commands/pointcloudsteel]] | Click a beam, column, channel, angle or tube to draw it as its AISC shape |
+| [[Commands/pointcloudtank]] | Click a tank or vessel for its size, lean, out-of-round and volume by height |
+| [[Commands/pointcloudface]] | Click a wall, slab or plate to outline it, and draw where faces meet |
+| [[Commands/pointcloudedge]] | Click a curb, pavement edge or break in the ground to follow it |
 | [[Commands/extractcenterline]] | Place a centerline along a scanned pipe, pole or column |
 
-Pipe is drawn exactly as scanned, unless you turn on **Square up**. Either way a report tells how far it is from
-the scan, from level and plumb, from 45 and 90 degrees and from its standard size.
+All but the centerline are drawn exactly as scanned, unless you turn on **Square up**. Either way a report tells how far
+it is from the scan, from level and plumb, from 45 and 90 degrees and from its standard size. Nothing is added to the
+drawing until you press **Place**.
 
 ---
 
