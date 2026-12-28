@@ -103,7 +103,9 @@ bool ParseTrunkDiameterToken(std::string_view upper, bool defaultMetric, std::ve
                              bool* outIsMetricCm) {
   if (upper.empty()) return false;
   std::vector<double> stems;
-  int explicitUnit = 0;  // 1 = cm, -1 = inches, 0 = default
+  std::vector<int> partUnits;  // 1 = cm, -1 = inches, 0 = bare/default
+  bool hasIn = false;
+  bool hasCm = false;
 
   std::size_t start = 0;
   while (start < upper.size()) {
@@ -114,15 +116,28 @@ bool ParseTrunkDiameterToken(std::string_view upper, bool defaultMetric, std::ve
     int partUnit = 0;
     if (!ParseSingleStemPiece(part, &dia, &partUnit)) return false;
     stems.push_back(dia);
-    if (partUnit != 0) explicitUnit = partUnit;
+    partUnits.push_back(partUnit);
+    if (partUnit < 0) hasIn = true;
+    else if (partUnit > 0) hasCm = true;
     if (sep == std::string_view::npos) break;
     start = sep + 1;
     if (start >= upper.size()) return false;  // Reject trailing '+' or '/'
   }
   if (stems.empty()) return false;
 
+  const bool mixedExplicit = hasIn && hasCm;
+  const bool targetMetric = mixedExplicit ? defaultMetric : (hasCm ? true : (hasIn ? false : defaultMetric));
+  if (mixedExplicit) {
+    for (std::size_t i = 0; i < stems.size(); ++i) {
+      const bool srcMetric = (partUnits[i] != 0) ? (partUnits[i] > 0) : defaultMetric;
+      if (srcMetric && !targetMetric) stems[i] /= 2.54;
+      else if (!srcMetric && targetMetric) stems[i] *= 2.54;
+      if (!std::isfinite(stems[i]) || stems[i] <= 0.0 || stems[i] > kTreeMaxDbh) return false;
+    }
+  }
+
   *outTrunks = std::move(stems);
-  *outIsMetricCm = (explicitUnit != 0) ? (explicitUnit > 0) : defaultMetric;
+  *outIsMetricCm = targetMetric;
   return true;
 }
 

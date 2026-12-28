@@ -21,7 +21,8 @@ namespace {
 
 constexpr double kTreeCmdPi = 3.14159265358979323846;
 constexpr double kTreeLineFrame = 1.667;
-constexpr int kTreeAttachBottomLeft = 7;
+constexpr int kTreeAttachBottomCentre = 8;
+constexpr double kTreeLabelHeightRatio = 0.55;
 
 const char* kBlockNameTreeDeciduous = "F2F_TREE";
 const char* kBlockNameTreeConifer = "F2F_TREE_CONIFER";
@@ -106,21 +107,24 @@ std::string TreeUnitSuffixForDrawing(int drawingInsUnits) {
 }
 
 double TreeTextHeight(const AppCommandState& st, const CadAnnotation& label) {
-  return std::max<double>(CadAnnotationHeightWorld(label, st.drawing.modelUnitsPerPlottedInch), 1.e-6);
+  const double mup = AnnotativeModelUnitsPerPlottedInch(
+      label, nullptr, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
+      st.currentAnnotationScaleIndex);
+  return std::max<double>(CadAnnotationHeightWorld(label, mup), 1.e-6);
 }
 
 void PlaceTreeLabel(const AppCommandState& st, const f2f::GeneratedTree& t, CadAnnotation& label) {
   label.kind = CadAnnotation::Kind::Mtext;
   label.text = t.labelText;
   label.rotationRad = 0.0;
-  label.mtextAttach = kTreeAttachBottomLeft;
+  label.mtextAttach = kTreeAttachBottomCentre;
 
   const double h = TreeTextHeight(st, label);
-  // Offset neatly to the upper-right of the tree symbol so it stays readable and off the trunk.
-  const double symRadius = t.blockName.empty() ? (2.3 * t.symbolScale) : std::max(1.0 * t.symbolScale, h);
-  const double offset = std::max(symRadius * 0.85, 0.75 * h);
-  label.insX = t.x + offset;
-  label.insY = t.y + offset;
+  // Center the tree label cleanly above the symbol so it stays clear of the right-side survey-point label.
+  const double symRadius = t.blockName.empty() ? (2.4 * t.symbolScale) : std::max(1.2 * t.symbolScale, h);
+  const double clearY = std::max(symRadius + 0.55 * h, 1.35 * h);
+  label.insX = t.x;
+  label.insY = t.y + clearY;
   label.insZ = t.z;
 
   std::size_t longest = 0, lines = 0;
@@ -129,7 +133,7 @@ void PlaceTreeLabel(const AppCommandState& st, const f2f::GeneratedTree& t, CadA
     longest = std::max(longest, (end == std::string::npos ? label.text.size() : end) - start);
     start = end == std::string::npos ? end : end + 1;
   }
-  CadMtextPlaceFrame(label, (static_cast<double>(longest) + 2.0) * h,
+  CadMtextPlaceFrame(label, (static_cast<double>(longest) * 1.15 + 2.0) * h,
                      kTreeLineFrame * static_cast<double>(lines) * h);
 }
 
@@ -268,7 +272,7 @@ void SyncFieldToFinishTrees(AppCommandState& st, const f2f::FieldToFinishResult&
 
     // 3. Managed upright MTEXT tree label.
     const std::string labelKey = f2f::TreeLabelKey(t.pointId, t.code);
-    if (!t.labelText.empty() && detached.count(labelKey) == 0 && !symDetached) {
+    if (d.fieldToFinish.library.treeShowLabel && !t.labelText.empty() && detached.count(labelKey) == 0 && !symDetached) {
       wantedLabels.emplace_back(labelKey, &t);
     }
   }
@@ -296,8 +300,9 @@ void SyncFieldToFinishTrees(AppCommandState& st, const f2f::FieldToFinishResult&
     if (present[i]) continue;
     const f2f::GeneratedTree& t = *wantedLabels[i].second;
     CadAnnotation label;
-    label.plottedHeightInches = d.defaultPlottedTextHeightInches;
     StampActiveTextStyleOnNewText(st, label);
+    label.plottedHeightInches = std::max(0.05, d.defaultPlottedTextHeightInches * kTreeLabelHeightRatio);
+    label.ovHeight = true;
     PlaceTreeLabel(st, t, label);
     EntityAttributes attrs;
     attrs.layer = t.layer.empty() ? "0" : t.layer;

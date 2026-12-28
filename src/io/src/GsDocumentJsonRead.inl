@@ -159,6 +159,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       const double canopyRatio = numOr(libObj, "treeCanopyRatio", 1.0);
       lib.treeCanopyRatio =
           (std::isfinite(canopyRatio) && canopyRatio >= 0.0 && canopyRatio <= 20.0) ? canopyRatio : 1.0;
+      lib.treeShowLabel = boolOr(libObj, "treeShowLabel", true);
+      lib.treeShowPointLabel = boolOr(libObj, "treeShowPointLabel", false);
       st.drawing.fieldToFinish.library = std::move(lib);
     }
     if (f2fObj.contains("pointCodeOverrides") && f2fObj["pointCodeOverrides"].is_object()) {
@@ -196,6 +198,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           st.drawing.fieldToFinish.autoExpandedDescriptions[id] = it.value().get<std::string>();
         } catch (...) {
         }
+      }
+    }
+    if (f2fObj.contains("autoSuppressedPointLabels") && f2fObj["autoSuppressedPointLabels"].is_array()) {
+      for (const auto& v : f2fObj["autoSuppressedPointLabels"]) {
+        if (v.is_number_integer()) st.drawing.fieldToFinish.autoSuppressedPointLabels.insert(v.get<int>());
       }
     }
     if (f2fObj.contains("reviewThresholds") && f2fObj["reviewThresholds"].is_object()) {

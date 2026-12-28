@@ -1666,6 +1666,23 @@ TEST_CASE("F2F Issue #1867: scaled tree symbols, canopy circles, MTEXT labels, l
   CHECK(f2f::ParseFieldToFinishKey(st.drawing.userCircleAttrs[0].fieldToFinishKey).isTreeCanopy);
 
   // Managed upright MTEXT tree labels (beside any survey-point label MTEXTs).
+  // By default on tree shots, tree labels are ON and main survey-point labels are OFF.
+  auto countLabels = [](const AppCommandState& s, int* outTreeLabels, int* outPointLabels) {
+    int tl = 0, pl = 0;
+    for (std::size_t i = 0; i < s.drawing.cadAnnotations.size(); ++i) {
+      if (f2f::ParseFieldToFinishKey(s.drawing.cadAnnotationAttrs[i].fieldToFinishKey).isTreeLabel) ++tl;
+      if (s.drawing.cadAnnotations[i].surveyPointLabelForId >= 0) ++pl;
+    }
+    *outTreeLabels = tl;
+    *outPointLabels = pl;
+  };
+  int treeLblCount = 0, ptLblCount = 0;
+  countLabels(st, &treeLblCount, &ptLblCount);
+  CHECK(treeLblCount == 3);
+  CHECK(ptLblCount == 0);
+  CHECK(st.drawing.surveyPoints[0].labelSuppressed);
+  CHECK(st.drawing.fieldToFinish.autoSuppressedPointLabels.count(301) == 1);
+
   std::vector<std::string> treeLabels;
   for (std::size_t i = 0; i < st.drawing.cadAnnotations.size(); ++i) {
     if (f2f::ParseFieldToFinishKey(st.drawing.cadAnnotationAttrs[i].fieldToFinishKey).isTreeLabel) {
@@ -1676,6 +1693,36 @@ TEST_CASE("F2F Issue #1867: scaled tree symbols, canopy circles, MTEXT labels, l
   CHECK(treeLabels[0] == "18\" Live Oak (Good)");
   CHECK(treeLabels[1] == "12\"+10\" Pine (Dead)");
   CHECK(treeLabels[2] == "24\" RareOak");
+
+  // Both labels ON -> main survey-point labels return while tree labels stay.
+  st.drawing.fieldToFinish.library.treeShowPointLabel = true;
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  countLabels(st, &treeLblCount, &ptLblCount);
+  CHECK(treeLblCount == 3);
+  CHECK(ptLblCount == 3);
+  CHECK_FALSE(st.drawing.surveyPoints[0].labelSuppressed);
+
+  // Tree labels OFF, main point labels ON.
+  st.drawing.fieldToFinish.library.treeShowLabel = false;
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  countLabels(st, &treeLblCount, &ptLblCount);
+  CHECK(treeLblCount == 0);
+  CHECK(ptLblCount == 3);
+
+  // Both labels OFF.
+  st.drawing.fieldToFinish.library.treeShowPointLabel = false;
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  countLabels(st, &treeLblCount, &ptLblCount);
+  CHECK(treeLblCount == 0);
+  CHECK(ptLblCount == 0);
+  CHECK(st.drawing.surveyPoints[0].labelSuppressed);
+
+  // Restore default (tree labels ON, main point labels OFF).
+  st.drawing.fieldToFinish.library.treeShowLabel = true;
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  countLabels(st, &treeLblCount, &ptLblCount);
+  CHECK(treeLblCount == 3);
+  CHECK(ptLblCount == 0);
 
   // F2FTREETABLE places a live CadTable that auto-refreshes when a shot changes, persists in JSON, and undoes cleanly.
   REQUIRE(PlaceTreeTable(st, "200 100", log));
@@ -1698,7 +1745,7 @@ TEST_CASE("F2F Issue #1867: scaled tree symbols, canopy circles, MTEXT labels, l
   CHECK(tableHas(st.drawing.cadTables[0], "Protected"));
   CHECK_FALSE(tableHas(st.drawing.cadTables[0], "Live Oak"));
 
-  // JSON round-trip preserves treeTable, custom treeSpecies, and treeCanopyRatio.
+  // JSON round-trip preserves treeTable, custom treeSpecies, treeCanopyRatio, label flags, and autoSuppressedPointLabels.
   st.drawing.fieldToFinish.library.treeCanopyRatio = 1.5;
   st.drawing.fieldToFinish.library.treeSpecies.push_back({"ROK", "Rare Custom Oak", false});
   AppCommandState loaded;
@@ -1706,6 +1753,18 @@ TEST_CASE("F2F Issue #1867: scaled tree symbols, canopy circles, MTEXT labels, l
   REQUIRE(loaded.drawing.cadTables.size() == 1);
   CHECK(loaded.drawing.cadTables[0].treeTable);
   CHECK(loaded.drawing.fieldToFinish.library.treeCanopyRatio == Catch::Approx(1.5));
+  CHECK(loaded.drawing.fieldToFinish.library.treeShowLabel);
+  CHECK_FALSE(loaded.drawing.fieldToFinish.library.treeShowPointLabel);
+  CHECK(loaded.drawing.fieldToFinish.autoSuppressedPointLabels.count(301) == 1);
+  // Re-coding a tree shot to a non-tree code restores its F2F-suppressed main point label.
+  {
+    AppCommandState recode;
+    REQUIRE(LoadGoSurveyFromJsonUtf8(recode, SerializeGoSurveyJson(st), log));
+    recode.drawing.surveyPoints[2].rawDescription = "MH RIM 102";
+    RebuildFieldToFinish(recode, &log, /*forceEvenIfAutoOff=*/true);
+    CHECK_FALSE(recode.drawing.surveyPoints[2].labelSuppressed);
+    CHECK(recode.drawing.fieldToFinish.autoSuppressedPointLabels.count(303) == 0);
+  }
   bool foundCustomSpecies = false;
   for (const auto& sp : loaded.drawing.fieldToFinish.library.treeSpecies)
     if (sp.code == "ROK" && sp.fullName == "Rare Custom Oak") foundCustomSpecies = true;
@@ -1733,6 +1792,8 @@ TEST_CASE("F2F Issue #1867: treeFeature, treeSpecies, and treeCanopyRatio round-
           "[f2f][io]") {
   f2f::FieldCodeLibrary lib = f2f::DefaultFieldCodeLibrary();
   lib.treeCanopyRatio = 1.25;
+  lib.treeShowLabel = false;
+  lib.treeShowPointLabel = true;
   std::string err;
   f2f::FieldCodeLibrary back;
   REQUIRE(f2fio::LibraryFromJsonString(f2fio::LibraryToJsonString(lib), &back, &err));
@@ -1740,6 +1801,8 @@ TEST_CASE("F2F Issue #1867: treeFeature, treeSpecies, and treeCanopyRatio round-
   REQUIRE(f2fio::LibraryFromJsonString(R"({"entries":[{"code":"TREE","kind":"Point"}]})", &back, &err));
   CHECK_FALSE(back.Find("TREE")->treeFeature);
   CHECK(back.treeCanopyRatio == Catch::Approx(1.0));
+  CHECK(back.treeShowLabel);
+  CHECK_FALSE(back.treeShowPointLabel);
 
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
   const std::filesystem::path base =

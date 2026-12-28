@@ -459,9 +459,44 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     }
   }
 
-  // Prune auto-expanded description, code-override, kept-straight and kept-unsquared records for deleted points.
+  // Tree codes hide the main survey-point label by default unless library.treeShowPointLabel is enabled (#1867).
+  // Track points hidden by F2F so toggling the option on or re-coding a point restores only F2F-hidden labels.
+  auto& autoSuppressed = st.drawing.fieldToFinish.autoSuppressedPointLabels;
+  {
+    const std::unordered_set<std::string> detachedSet(st.drawing.fieldToFinish.detachedKeys.begin(),
+                                                      st.drawing.fieldToFinish.detachedKeys.end());
+    std::unordered_set<int> activeTreePointIds;
+    std::unordered_set<int> detachedTreePointIds;
+    for (const f2f::GeneratedTree& t : built.trees) {
+      const bool symDet = detachedSet.count(f2f::TreeSymbolKey(t.pointId, t.code)) != 0 ||
+                          detachedSet.count("SYM:" + std::to_string(t.pointId) + ":" + t.code) != 0;
+      if (symDet) detachedTreePointIds.insert(t.pointId);
+      else activeTreePointIds.insert(t.pointId);
+    }
+    const bool hideTreePointLabels = !st.drawing.fieldToFinish.library.treeShowPointLabel;
+    for (std::size_t idx = 0; idx < st.drawing.surveyPoints.size(); ++idx) {
+      SurveyPoint& pt = st.drawing.surveyPoints[idx];
+      if (detachedTreePointIds.count(pt.id) != 0 && activeTreePointIds.count(pt.id) == 0) continue;
+      const bool wantSuppress = hideTreePointLabels && (activeTreePointIds.count(pt.id) != 0);
+      if (wantSuppress) {
+        if (!pt.labelSuppressed) {
+          pt.labelSuppressed = true;
+          autoSuppressed.insert(pt.id);
+          EnsureSurveyPointLabelMtext(st, idx, nullptr);
+        } else if (autoSuppressed.count(pt.id) != 0 && FindSurveyLabelAnnIndex(st, pt) >= 0) {
+          EnsureSurveyPointLabelMtext(st, idx, nullptr);
+        }
+      } else if (autoSuppressed.erase(pt.id) > 0 && pt.labelSuppressed) {
+        pt.labelSuppressed = false;
+        EnsureSurveyPointLabelMtext(st, idx, nullptr);
+      }
+    }
+  }
+
+  // Prune auto-expanded description, auto-suppressed label, code-override, kept-straight and kept-unsquared records for deleted points.
   auto& codeOverrides = st.drawing.fieldToFinish.pointCodeOverrides;
-  if (!autoExpanded.empty() || !codeOverrides.empty() || !st.drawing.fieldToFinish.straightSpans.empty() ||
+  if (!autoExpanded.empty() || !autoSuppressed.empty() || !codeOverrides.empty() ||
+      !st.drawing.fieldToFinish.straightSpans.empty() ||
       !st.drawing.fieldToFinish.unsquaredBuildings.empty() ||
       !st.drawing.fieldToFinish.utilityPipeLinks.empty()) {
     std::unordered_set<int> liveIds;
@@ -470,6 +505,12 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     for (auto it = autoExpanded.begin(); it != autoExpanded.end();) {
       if (liveIds.find(it->first) == liveIds.end())
         it = autoExpanded.erase(it);
+      else
+        ++it;
+    }
+    for (auto it = autoSuppressed.begin(); it != autoSuppressed.end();) {
+      if (liveIds.find(*it) == liveIds.end())
+        it = autoSuppressed.erase(it);
       else
         ++it;
     }
@@ -1038,6 +1079,13 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
     };
     swapMapEntries(st.drawing.fieldToFinish.autoExpandedDescriptions);
     swapMapEntries(st.drawing.fieldToFinish.pointCodeOverrides);
+    {
+      auto& sup = st.drawing.fieldToFinish.autoSuppressedPointLabels;
+      const bool hasA = sup.erase(idA) > 0;
+      const bool hasB = sup.erase(idB) > 0;
+      if (hasA) sup.insert(idB);
+      if (hasB) sup.insert(idA);
+    }
     RenumberArcShots(st, [&](int id) { return id == idA ? idB : id == idB ? idA : id; });
 
     EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(idxA), nullptr);

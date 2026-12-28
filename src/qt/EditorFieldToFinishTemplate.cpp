@@ -1178,6 +1178,8 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     out.aliases = working.aliases;
     out.treeSpecies = working.treeSpecies;
     out.treeCanopyRatio = working.treeCanopyRatio;
+    out.treeShowLabel = working.treeShowLabel;
+    out.treeShowPointLabel = working.treeShowPointLabel;
     for (f2f::FieldCodeEntry e : working.entries) {
       e.code = f2f::UpperAscii(e.code);
       if (e.code.empty()) continue;

@@ -125,6 +125,8 @@ json BuildRoot(const AppCommandState& st) {
         f2fState.library.treeCanopyRatio != 1.0) {
       libObj["treeCanopyRatio"] = std::min(f2fState.library.treeCanopyRatio, 20.0);
     }
+    if (!f2fState.library.treeShowLabel) libObj["treeShowLabel"] = false;
+    if (f2fState.library.treeShowPointLabel) libObj["treeShowPointLabel"] = true;
     f2fObj["library"] = std::move(libObj);
     if (!f2fState.pointCodeOverrides.empty()) {
       json ovObj = json::object();
@@ -140,6 +142,11 @@ json BuildRoot(const AppCommandState& st) {
       for (const auto& [ptId, desc] : f2fState.autoExpandedDescriptions)
         expObj[std::to_string(ptId)] = desc;
       f2fObj["autoExpandedDescriptions"] = std::move(expObj);
+    }
+    if (!f2fState.autoSuppressedPointLabels.empty()) {
+      json supArr = json::array();
+      for (int ptId : f2fState.autoSuppressedPointLabels) supArr.push_back(ptId);
+      f2fObj["autoSuppressedPointLabels"] = std::move(supArr);
     }
     if (f2fState.customReviewThresholds) {
       const auto& rt = f2fState.reviewThresholds;

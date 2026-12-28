@@ -149,6 +149,8 @@ json LibraryToJsonObject(const f2f::FieldCodeLibrary& lib) {
   if (std::isfinite(lib.treeCanopyRatio) && lib.treeCanopyRatio >= 0.0 && lib.treeCanopyRatio != 1.0) {
     o["treeCanopyRatio"] = std::min(lib.treeCanopyRatio, 20.0);
   }
+  if (!lib.treeShowLabel) o["treeShowLabel"] = false;
+  if (lib.treeShowPointLabel) o["treeShowPointLabel"] = true;
   return o;
 }
 
@@ -194,6 +196,8 @@ bool LibraryFromJsonObject(const json& o, f2f::FieldCodeLibrary* out) {
   double ratio = 1.0;
   if (!ReadDoubleField(o, "treeCanopyRatio", &ratio, 1.0)) return false;
   lib.treeCanopyRatio = (std::isfinite(ratio) && ratio >= 0.0 && ratio <= 20.0) ? ratio : 1.0;
+  if (!ReadBoolField(o, "treeShowLabel", &lib.treeShowLabel, true)) return false;
+  if (!ReadBoolField(o, "treeShowPointLabel", &lib.treeShowPointLabel, false)) return false;
   *out = std::move(lib);
   return true;
 }

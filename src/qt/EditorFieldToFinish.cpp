@@ -157,6 +157,23 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   canopyBar->addStretch();
   speciesLayout->addLayout(canopyBar);
 
+  auto* treeLabelBar = new QHBoxLayout;
+  auto* showTreeLabelCheck = new QCheckBox("Show tree labels", speciesTab);
+  showTreeLabelCheck->setObjectName("f2fTreeShowLabel");
+  showTreeLabelCheck->setToolTip("Draw generated tree MTEXT labels (e.g. 18\" Live Oak) above each tree symbol.");
+  showTreeLabelCheck->setEnabled(!readOnly);
+  auto* showTreePointLabelCheck = new QCheckBox("Show main point labels on tree shots", speciesTab);
+  showTreePointLabelCheck->setObjectName("f2fTreeShowPointLabel");
+  showTreePointLabelCheck->setToolTip(
+      "Show the standard survey-point label (point #, elevation, raw description) on tree shots.\n"
+      "Off by default so tree labels stay clean; enable to display both or turn both off.");
+  showTreePointLabelCheck->setEnabled(!readOnly);
+  treeLabelBar->addWidget(showTreeLabelCheck);
+  treeLabelBar->addSpacing(14);
+  treeLabelBar->addWidget(showTreePointLabelCheck);
+  treeLabelBar->addStretch();
+  speciesLayout->addLayout(treeLabelBar);
+
   auto* speciesTable = new QTableWidget(speciesTab);
   speciesTable->setObjectName("f2fTreeSpeciesTable");
   speciesTable->setColumnCount(3);
@@ -310,6 +327,8 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     const auto& species = lib.treeSpecies.empty() ? f2f::DefaultTreeSpecies() : lib.treeSpecies;
     for (const f2f::TreeSpeciesEntry& sp : species) addSpeciesRow(sp);
     canopyRatioSpin->setValue((std::isfinite(lib.treeCanopyRatio) && lib.treeCanopyRatio >= 0.0) ? lib.treeCanopyRatio : 1.0);
+    showTreeLabelCheck->setChecked(lib.treeShowLabel);
+    showTreePointLabelCheck->setChecked(lib.treeShowPointLabel);
   };
 
   auto readRowFromUi = [&](int row, bool allowBlankCode) -> std::optional<f2f::FieldCodeEntry> {
@@ -361,6 +380,8 @@ void EditorWindow::ShowFieldToFinishLibrary() {
       }
     }
     lib.treeCanopyRatio = canopyRatioSpin->value();
+    lib.treeShowLabel = showTreeLabelCheck->isChecked();
+    lib.treeShowPointLabel = showTreePointLabelCheck->isChecked();
     for (int row = 0; row < speciesTable->rowCount(); ++row) {
       auto* cCode = speciesTable->item(row, 0);
       auto* cName = speciesTable->item(row, 1);

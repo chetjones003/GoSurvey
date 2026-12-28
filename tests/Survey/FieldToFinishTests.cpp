@@ -1599,6 +1599,21 @@ TEST_CASE("F2F trees from attribute codes, scaled symbols, canopies, species tab
     CHECK(cmOverride.isMetricCm);
     CHECK(cmOverride.effectiveDbh == Catch::Approx(30.0));
 
+    // Mixed explicit units in a single multi-trunk token convert consistently to the drawing default unit.
+    const ParsedTreeAttributes mixedImp = ParseTreeAttributes("12IN+30CM OAK", lib.treeSpecies, /*defaultMetric=*/false);
+    CHECK_FALSE(mixedImp.isMetricCm);
+    REQUIRE(mixedImp.trunks.size() == 2);
+    CHECK(mixedImp.trunks[0] == Catch::Approx(12.0));
+    CHECK(mixedImp.trunks[1] == Catch::Approx(30.0 / 2.54));
+    CHECK(mixedImp.effectiveDbh == Catch::Approx(std::hypot(12.0, 30.0 / 2.54)));
+
+    const ParsedTreeAttributes mixedMet = ParseTreeAttributes("12IN+30CM OAK", lib.treeSpecies, /*defaultMetric=*/true);
+    CHECK(mixedMet.isMetricCm);
+    REQUIRE(mixedMet.trunks.size() == 2);
+    CHECK(mixedMet.trunks[0] == Catch::Approx(12.0 * 2.54));
+    CHECK(mixedMet.trunks[1] == Catch::Approx(30.0));
+    CHECK(mixedMet.effectiveDbh == Catch::Approx(std::hypot(12.0 * 2.54, 30.0)));
+
     // Unknown species pass through verbatim unchanged.
     const ParsedTreeAttributes unk = ParseTreeAttributes("16 MysteriousTree", lib.treeSpecies);
     CHECK(unk.speciesCode.empty());

@@ -75,6 +75,8 @@ struct FieldCodeLibrary {
   std::vector<FieldCodeAlias> aliases;        ///< Remembered typo mappings applied automatically on rebuild/import.
   std::vector<TreeSpeciesEntry> treeSpecies;  ///< Editable tree species abbreviations (issue #1867).
   double treeCanopyRatio = 1.0;               ///< Canopy radius (ft) per 1" DBH (0 disables ratio fallback; issue #1867).
+  bool treeShowLabel = true;                  ///< Show generated tree MTEXT labels (e.g. '18" Live Oak'; issue #1867).
+  bool treeShowPointLabel = false;            ///< Show main survey-point labels on tree shots (off by default; issue #1867).
 
   /// Case-insensitive lookup by base feature code. Returns nullptr when not present.
   [[nodiscard]] const FieldCodeEntry* Find(std::string_view code) const;
@@ -95,7 +97,8 @@ struct FieldCodeLibrary {
 
   [[nodiscard]] bool operator==(const FieldCodeLibrary& o) const {
     return name == o.name && entries == o.entries && aliases == o.aliases && treeSpecies == o.treeSpecies &&
-           treeCanopyRatio == o.treeCanopyRatio;
+           treeCanopyRatio == o.treeCanopyRatio && treeShowLabel == o.treeShowLabel &&
+           treeShowPointLabel == o.treeShowPointLabel;
   }
   [[nodiscard]] bool operator!=(const FieldCodeLibrary& o) const { return !(*this == o); }
 };
