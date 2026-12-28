@@ -79,11 +79,6 @@ void ReadGrid(GridRun* run) {
     run->averageOff = sum / static_cast<double>(count);
 }
 
-/// Whether \p a shows the points of the scan \p b does, in the same place. Its preview may have been read again meanwhile.
-bool ShowsTheSame(const CadPointCloud& a, const CadPointCloud& b) {
-  return a.cloudCachePath == b.cloudCachePath && a.view == b.view && a.placement == b.placement;
-}
-
 bool MayAddPoints(const AppCommandState& st, const char* verb, std::vector<std::string>& log) {
   if (ActiveProjectPointsReadOnly(st))
     log.push_back(std::string(verb) + " - the project is read-only; nothing was changed.");
@@ -151,15 +146,12 @@ void TickPointCloudGrid(AppCommandState& st, std::vector<std::string>& log) {
   const std::unique_ptr<GridRun> run = std::move(st.pointCloudGridAsync);
   run->thread.join();
   std::string why = run->error;
-  const auto& clouds = st.drawing.cadPointClouds;
   if (run->stopped())
     why = "cancelled; no points were added.";
   else if (why.empty() && ActiveProjectPointsReadOnly(st))
     why = "the project is read-only; nothing was changed.";
   else if (why.empty() && (run->originX != st.drawing.worldDocumentOriginX || run->originY != st.drawing.worldDocumentOriginY ||
-                           !std::all_of(run->clouds.begin(), run->clouds.end(), [&](const auto& pc) {
-                             return std::any_of(clouds.begin(), clouds.end(), [&](const auto& now) { return ShowsTheSame(*now, *pc); });
-                           })))
+                           !StillShown(st, run->clouds)))
     why = "the point cloud was changed meanwhile; run it again.";
   if (!why.empty()) {
     log.push_back("POINTCLOUDGRID - " + why);

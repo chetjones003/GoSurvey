@@ -548,9 +548,11 @@ static std::uint64_t SinglePipeRunSig(const CadPipeRun& r) {
   for (unsigned char c : r.nominalSize)
     mix(c);
   mix(0x9E3779B9ull);
-  std::uint64_t wallBits;
-  std::memcpy(&wallBits, &r.wallThicknessIn, sizeof(wallBits));
-  mix(wallBits);
+  for (const double v : {r.wallThicknessIn, r.exactBends ? 1.0 : 0.0, r.measuredOdIn, r.bendRadiusFt}) {
+    std::uint64_t bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    mix(bits);
+  }
   for (unsigned char c : r.pressureClassTag)
     mix(c);
   return sig;

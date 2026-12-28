@@ -126,6 +126,16 @@ inline constexpr CadPipeNpsEntry kCadPipeNpsTable[] = {
   return false;
 }
 
+/// The outside diameter \p run is drawn at, in feet: the one measured on a scan, or its size's. False (and `*odFeet`
+/// untouched) for a size the table does not carry, measured or not: its parts and its wall are looked up by size.
+[[nodiscard]] inline bool CadPipeRunOdFeet(const CadPipeRun& run, double* odFeet) {
+  if (!CadPipeNominalOdFeet(run.nominalSize, odFeet))
+    return false;
+  if (run.measuredOdIn > 0.0)
+    *odFeet = run.measuredOdIn / 12.0;
+  return true;
+}
+
 /// Whether a part marked \p partSize goes on pipe of \p pipeSize. An unmarked part goes on any.
 [[nodiscard]] inline bool CadPipeSizeSuits(std::string_view partSize, std::string_view pipeSize) {
   double part = 0.0;
@@ -160,16 +170,21 @@ inline constexpr CadPipeNpsEntry kCadPipeNpsTable[] = {
   return true;
 }
 
+/// The label of a nominal size: "4in", "1.5in". Part names and lookups go by it.
+[[nodiscard]] inline std::string CadPipeNpsLabel(double nps) {
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%gin", nps);
+  return buf;
+}
+
 /// Every size the table carries, as the labels PIPERUN accepts ("0.5in, 0.75in, ... 24in") — read
 /// from the table so the prompt's list cannot fall behind it.
 [[nodiscard]] inline std::string CadPipeKnownNominalSizesText() {
   std::string out;
   for (const CadPipeNpsEntry& e : kCadPipeNpsTable) {
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%gin", e.nps);
     if (!out.empty())
       out += ", ";
-    out += buf;
+    out += CadPipeNpsLabel(e.nps);
   }
   return out;
 }
@@ -208,7 +223,7 @@ inline constexpr CadPipeNpsEntry kCadPipeNpsTable[] = {
   if (!outFeet)
     return false;
   double odFeet = 0.0;
-  if (!CadPipeNominalOdFeet(run.nominalSize, &odFeet))
+  if (!CadPipeRunOdFeet(run, &odFeet))
     return false;
   double wallIn = run.wallThicknessIn;
   if (!(wallIn > 0.0) && !CadPipeStandardWallThicknessInches(run.nominalSize, &wallIn))
@@ -289,6 +304,73 @@ inline constexpr double kCadPipeFilletStandardAnglesDeg[] = {90.0, 60.0, 45.0, 3
   return true;
 }
 
+/// The way through every one of \p corners, turning by the real angle at each (ADR 0028): as \p bendRadius says where there
+/// is room for it, and tighter where the straights are too short. False for a run that doubles back on itself, or one
+/// with two corners in one place.
+[[nodiscard]] inline bool CadBuildExactSweepPath(const std::vector<ray3d::Vec3>& corners, double bendRadius,
+                                                 brep::SweepPath* out, ray3d::Vec3* startTangent, ray3d::Vec3* endTangent) {
+  // A turn slighter than this cannot be told from straight; a sweep needs its pieces to be tangent.
+  constexpr double kStraightRad = 1e-5;
+  const std::size_t n = corners.size();
+  if (n < 2 || !(bendRadius > 0.0))
+    return false;
+  std::vector<ray3d::Vec3> dir(n - 1);
+  std::vector<double> length(n - 1), turn(n, 0.0), back(n, 0.0);  // back: from the corner to where its bend starts and ends
+  for (std::size_t i = 0; i + 1 < n; ++i) {
+    const ray3d::Vec3 d = ray3d::Sub(corners[i + 1], corners[i]);
+    length[i] = ray3d::Length(d);
+    if (!(length[i] > 1e-9))
+      return false;
+    dir[i] = ray3d::Scale(d, 1.0 / length[i]);
+  }
+  for (std::size_t i = 1; i + 1 < n; ++i) {
+    turn[i] = std::atan2(ray3d::Length(ray3d::Cross(dir[i - 1], dir[i])), ray3d::Dot(dir[i - 1], dir[i]));
+    if (turn[i] > 175.0 * cadpiperun_detail::kDegToRad)
+      return false;
+    back[i] = turn[i] > kStraightRad ? bendRadius * std::tan(0.5 * turn[i]) : 0.0;
+  }
+  // Bends that want more than the straight between them share it as they would have used it.
+  std::vector<double> room(n, 1.0);
+  for (std::size_t i = 0; i + 1 < n; ++i)
+    if (const double wanted = back[i] + back[i + 1]; wanted > length[i]) {
+      room[i] = std::min(room[i], length[i] / wanted);
+      room[i + 1] = std::min(room[i + 1], length[i] / wanted);
+    }
+  std::vector<ray3d::Vec3> points{corners[0]};
+  std::vector<brep::SweepSegment> segments;
+  const auto straightTo = [&](const ray3d::Vec3& p) {
+    if (ray3d::Length(ray3d::Sub(p, points.back())) > 1e-7) {
+      points.push_back(p);
+      segments.push_back(brep::SweepSegment{});
+    }
+  };
+  for (std::size_t i = 1; i + 1 < n; ++i) {
+    if (!(turn[i] > kStraightRad)) {
+      straightTo(corners[i]);
+      continue;
+    }
+    const double tangent = back[i] * room[i], radius = tangent / std::tan(0.5 * turn[i]);
+    if (!(tangent > 1e-9))
+      return false;
+    straightTo(ray3d::Sub(corners[i], ray3d::Scale(dir[i - 1], tangent)));
+    brep::SweepSegment bend;
+    bend.arc = true;
+    bend.normal = ray3d::Normalize(ray3d::Cross(dir[i - 1], dir[i]));
+    bend.centre = ray3d::Add(points.back(), ray3d::Scale(ray3d::Cross(bend.normal, dir[i - 1]), radius));
+    bend.sweep = turn[i];
+    points.push_back(ray3d::Add(corners[i], ray3d::Scale(dir[i], tangent)));
+    segments.push_back(bend);
+  }
+  straightTo(corners[n - 1]);
+  if (points.size() < 2)
+    return false;
+  *startTangent = dir.front();
+  *endTangent = dir.back();
+  out->points = std::move(points);
+  out->segments = std::move(segments);
+  return true;
+}
+
 /// Builds ONE swept pipe solid for \p run's entire path, with an automatic fillet at every
 /// direction change greater than \ref cadpiperun_detail::kMinFilletTurnRad: the corner's bend
 /// radius is the long-radius elbow takeoff (\ref CadPipeFilletRadiusFeet, 1.5x nominal size), its
@@ -311,6 +393,8 @@ inline constexpr double kCadPipeFilletStandardAnglesDeg[] = {90.0, 60.0, 45.0, 3
 /// truncated bend (REQ-201): route with more spacing around a tight corner, or accept the nearest
 /// smaller standard angle by routing a second, shallower bend instead.
 ///
+/// A run with \ref CadPipeRun::exactBends keeps its own angles and passes through every vertex (\ref CadBuildExactSweepPath).
+///
 /// Split out of \ref CadBuildPipeRunSweptSolid (rather than duplicated) so a connection-port query
 /// (\ref CadPipeRunEndPorts) reads EXACTLY the same geometry that gets rendered — no second path
 /// computation to ever drift out of sync with the first.
@@ -323,7 +407,7 @@ inline constexpr double kCadPipeFilletStandardAnglesDeg[] = {90.0, 60.0, 45.0, 3
   if (!CadParsePipeNominalSizeInches(run.nominalSize, &npsIn))
     return false;
   double odFeet = 0.0;
-  if (!CadPipeNominalOdFeet(run.nominalSize, &odFeet))
+  if (!CadPipeRunOdFeet(run, &odFeet))
     return false;
   const double pipeRadius = odFeet * 0.5;
   if (!(pipeRadius > 0.0))
@@ -337,6 +421,12 @@ inline constexpr double kCadPipeFilletStandardAnglesDeg[] = {90.0, 60.0, 45.0, 3
   std::vector<ray3d::Vec3> v(nVerts);
   for (size_t i = 0; i < nVerts; ++i)
     v[i] = ray3d::Vec3{run.vertsXyz[i * 3 + 0], run.vertsXyz[i * 3 + 1], run.vertsXyz[i * 3 + 2]};
+
+  if (run.exactBends) {
+    *outPipeRadius = pipeRadius;
+    return CadBuildExactSweepPath(v, run.bendRadiusFt > 0.0 ? run.bendRadiusFt : bendRadiusNominal, outPath,
+                                  outStartTangent, outEndTangent);
+  }
 
   std::vector<double> legLen(nVerts - 1);
   std::vector<ray3d::Vec3> legDir(nVerts - 1);

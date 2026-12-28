@@ -20,6 +20,7 @@ visible one when none is selected.
 | [[Commands/pointcloudunclip]] | Take off the last clip, or all of them |
 | [[Commands/pointcloudclasses]] | Show, hide and color points by class |
 | [[Commands/pointcloudthin]] | Keep one point in each cube of a given size |
+| [[Commands/pointcloudslice]] | Look at a thin slice, move it with a slider, and draw on it |
 
 ## Clean a scan up
 
@@ -42,7 +43,14 @@ For a surface of the ground: press **Find Ground**, check the colors, correct wh
 
 ## Take geometry from a scan
 
-[[Commands/extractcenterline]] places a centerline along a scanned pipe, pole or column.
+| Tool | What it does |
+|---|---|
+| [[Commands/pointcloudpipe]] | Click a pipe to draw it, bends and flanges included |
+| [[Commands/pointcloudflange]] | Put a standard flange or nozzle on a scanned one |
+| [[Commands/extractcenterline]] | Place a centerline along a scanned pipe, pole or column |
+
+Pipe is drawn exactly as scanned, unless you turn on **Square up**. Either way a report tells how far it is from
+the scan, from level and plumb, from 45 and 90 degrees and from its standard size.
 
 ---
 

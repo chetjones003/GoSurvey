@@ -668,7 +668,7 @@ bool WriteStraightPipeRunAsCylinder(const AppCommandState& st, const CadPipeRun&
   if (run.vertsXyz.size() != 6)
     return false;
   double odFeet = 0.0;
-  if (!CadPipeNominalOdFeet(run.nominalSize, &odFeet))
+  if (!CadPipeRunOdFeet(run, &odFeet))
     return false;
   const double r = odFeet * 0.5;
   if (!(r > 0.0))
@@ -723,7 +723,7 @@ size_t CountSkippedPipeRuns(const AppCommandState& st) {
     }
     if (!canExport && run.vertsXyz.size() == 6) {
       double odFeet = 0.0;
-      if (CadPipeNominalOdFeet(run.nominalSize, &odFeet) && odFeet > 0.0)
+      if (CadPipeRunOdFeet(run, &odFeet) && odFeet > 0.0)
         canExport = true;
     }
     if (!canExport)

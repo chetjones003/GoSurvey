@@ -492,6 +492,7 @@ private:
     /// area, never a "these leaves are full density, those are empty" cliff at the coverage edge —
     /// see TASK-270 part 10. 0 = nothing uploaded yet.
     int lodStride = 0;
+    pointcloud::Slice lodSlice;  ///< the leaves were chosen for
 
     /// The colour scheme the CURRENTLY UPLOADED vertex data (both the preview buffer and every
     /// resident LOD leaf) was baked with. Neither the preview's `anchorStale` gate nor the LOD

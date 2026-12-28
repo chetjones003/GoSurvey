@@ -7,7 +7,7 @@
 #include <vector>
 
 /// One of the standard pipe parts GoSurvey makes itself: butt-weld, socket-weld and threaded fittings, branch
-/// outlets and flanged nozzles (ADR 0025). Each is a row of published dimensions; its solid is built when it is
+/// outlets, weld-neck flanges and flanged nozzles (ADR 0025). Each is a row of published dimensions; its solid is built when it is
 /// used, so the library ships no file for it.
 struct StandardPipePart {
   std::string name;  ///< the block's name, e.g. `4in_ELBOW_90_LR`
@@ -24,6 +24,15 @@ struct StandardPipePart {
 
 /// The standard part called \p name (any case), or nullptr.
 [[nodiscard]] const StandardPipePart* FindStandardPipePart(std::string_view name);
+
+/// A standard weld-neck flange and the nozzle with one. Lengths in feet.
+struct StandardFlangeSize {
+  std::string flange, nozzle;  ///< names in \ref StandardPipeParts; empty for a size or class without one
+  double diameter = 0.0;       ///< of the rim
+  double flangeLength = 0.0;   ///< from the weld to the face
+  double nozzleLength = 0.0;   ///< from the shell to the face
+};
+[[nodiscard]] StandardFlangeSize StandardFlange(std::string_view nominalSize, CadPipePressureClass pressureClass);
 
 /// Builds \p part's block: one hollow solid in feet and its connection points. False with \p why when its
 /// geometry fails to build.

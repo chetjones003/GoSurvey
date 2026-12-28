@@ -340,3 +340,63 @@ TEST_CASE("PIPERUN refuses a point the pipe cannot turn to and keeps the route",
   for (const std::string& line : log)
     CHECK(line.find("PIPECATALOG") == std::string::npos);  // a smooth bend is not a problem to report
 }
+
+TEST_CASE("A run from a scan passes through every corner at its real angle and size", "[piperun][pointcloudpipe]") {
+  CadPipeRun run;
+  run.nominalSize = "4in";
+  run.exactBends = true;
+  run.measuredOdIn = 4.62;
+  run.bendRadiusFt = 0.6;
+  // 37 and 88 degrees, neither one an elbow is made at.
+  const double a = 37.0 * 3.14159265358979 / 180.0, b = 88.0 * 3.14159265358979 / 180.0;
+  run.vertsXyz = {0, 0, 0, 10, 0, 0, 10 + 5 * std::cos(a), 5 * std::sin(a), 0,
+                  10 + 5 * std::cos(a) + 4 * std::cos(a + b), 5 * std::sin(a) + 4 * std::sin(a + b), 0};
+  brep::SweepPath path;
+  double radius = 0.0;
+  ray3d::Vec3 start, end;
+  REQUIRE(CadBuildPipeRunSweepPath(run, &path, &radius, &start, &end));
+  CHECK(radius * 24.0 == Catch::Approx(4.62));
+  REQUIRE(path.segments.size() == 5);
+  CHECK(path.segments[1].sweep == Catch::Approx(a));
+  CHECK(path.segments[3].sweep == Catch::Approx(b));
+  const ray3d::Vec3 last{run.vertsXyz[9], run.vertsXyz[10], run.vertsXyz[11]};
+  CHECK(ray3d::Length(ray3d::Sub(path.points.back(), last)) < 1e-9);  // where it was scanned to end
+  std::vector<CadSolidPtr> solids;
+  CHECK(CadBuildPipeRunSolids(run, &solids));
+  CHECK(solids.size() == 1);
+
+  // Two bends with less than their own takeoff between them are both drawn tighter.
+  run.vertsXyz = {0, 0, 0, 10, 0, 0, 10, 0, 1.0, 20, 0, 1.0};
+  REQUIRE(CadBuildPipeRunSweepPath(run, &path, &radius, &start, &end));
+  CHECK(path.segments.size() == 4);
+  solids.clear();
+  CHECK(CadBuildPipeRunSolids(run, &solids));
+
+  run.vertsXyz = {0, 0, 0, 10, 0, 0, 2, 0, 0.001};  // back on itself
+  CHECK_FALSE(CadBuildPipeRunSweepPath(run, &path, &radius, &start, &end));
+}
+
+TEST_CASE("Choosing another size for a pipe from a scan gives it that size", "[piperun][pointcloudpipe]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  CadPipeRun run;
+  run.nominalSize = "4in";
+  run.exactBends = true;
+  run.measuredOdIn = 4.62;
+  run.bendRadiusFt = 0.6;
+  run.vertsXyz = {0, 0, 0, 10, 0, 0};
+  st.drawing.cadPipeRuns = {run};
+  st.drawing.cadPipeRunAttrs.assign(1, {});
+  st.selection = {{SelectedEntity::Type::PipeRun, 0}};
+  char same[64] = "PIPEPROP 4 CS300";  // another class for the same pipe
+  ProcessCommandLineSubmit(same, sizeof same, st, log);
+  CHECK(st.drawing.cadPipeRuns[0].measuredOdIn == 4.62);
+  CHECK(st.drawing.cadPipeRuns[0].bendRadiusFt == 0.6);
+  char line[64] = "PIPEPROP 6in CS150";
+  ProcessCommandLineSubmit(line, sizeof line, st, log);
+  double od = 0.0;
+  REQUIRE(CadPipeRunOdFeet(st.drawing.cadPipeRuns[0], &od));
+  CHECK(od * 12.0 == Catch::Approx(6.625));
+  CHECK(st.drawing.cadPipeRuns[0].bendRadiusFt == 0.0);
+  CHECK(st.drawing.cadPipeRuns[0].exactBends);  // its route is still the scan's
+}

@@ -904,6 +904,11 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     glUseProgram(vcLineProgram_);
     const GLint locPcMvp = glGetUniformLocation(vcLineProgram_, "uMVP");
     const double pcAnchorDriftBudget = std::max(halfHd * 0.5, 1.e-12);
+    static const pointcloud::Slice kNoSlice;
+    const pointcloud::Slice& slice = pointCloudDisplay ? pointCloudDisplay->slice : kNoSlice;
+    const GLint locSlice = glGetUniformLocation(vcLineProgram_, "uSlice");
+    const GLint locSliceHalf = glGetUniformLocation(vcLineProgram_, "uSliceHalf");
+    glUniform1f(locSliceHalf, slice.on ? static_cast<float>(0.5 * slice.thickness) : 0.f);
 
     for (size_t pci = 0; pci < pointClouds->size(); ++pci) {
       const std::shared_ptr<const CadPointCloud>& pc = (*pointClouds)[pci];
@@ -1022,6 +1027,11 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       MulMat4(projRot, pcModel, pcMvp);
       glUniformMatrix4fv(locPcMvp, 1, GL_FALSE, pcMvp);
       setClipAnchor(clipLocVcLine_, entry->anchorX, entry->anchorY);
+      const ray3d::Vec3& sliceN = slice.frame.zAxis;
+      const double sliceAtAnchor =
+          ucs::SignedDistanceToPlane(slice.frame, {entry->anchorX, entry->anchorY, 0.0}) - slice.offset;
+      glUniform4f(locSlice, static_cast<float>(sliceN.x), static_cast<float>(sliceN.y), static_cast<float>(sliceN.z),
+                  static_cast<float>(sliceAtAnchor));
 
       glBindVertexArray(entry->vao);
       glPointSize(pointCloudDisplay ? pointCloudDisplay->pointSizePx : 2.0f);  // REQ-171 ribbon control
@@ -1098,8 +1108,11 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           // pass until the camera happened to move enough to reselect anyway (TASK-270 part 14
           // bugfix; the preview buffer above has the matching `colorSchemeStale` fix).
           const bool lodTargetStale = entry->lastLodTargetPoints != kTargetLodPoints;
+          const bool sliceStale = slice.on != entry->lodSlice.on || slice.offset != entry->lodSlice.offset ||
+                                  slice.thickness != entry->lodSlice.thickness ||
+                                  !ucs::FramesMatch(slice.frame, entry->lodSlice.frame);
           const bool movedEnough =
-              !entry->lodSelectionValid ||
+              !entry->lodSelectionValid || sliceStale ||
               focusMoved > 0.15 * std::max(lateralRadius, 1e-9) ||
               radiusRatio < 0.85 || radiusRatio > 1.15 ||
               dirDot < 0.9986 ||  // cos(~3 deg)
@@ -1111,7 +1124,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           // selection (`!lodSelectionValid`) always runs regardless of the clock.
           const auto now = std::chrono::steady_clock::now();
           const bool longEnoughSinceLast =
-              !entry->lodSelectionValid || colorSchemeStale || lodTargetStale ||
+              !entry->lodSelectionValid || colorSchemeStale || lodTargetStale || sliceStale ||
               now - entry->lodLastReselectTime >= std::chrono::milliseconds(200);
           const bool needsReselect = movedEnough && longEnoughSinceLast;
 
@@ -1141,8 +1154,9 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
               }
             }
             const std::vector<pointcloud::CylinderLodLeaf> candidates =
-                pointcloud::SelectLodLeavesInCylinder(entry->diskCache.octree, qFocus[0], qFocus[1], qFocus[2],
-                                                       qDir[0], qDir[1], qDir[2], qRadius, kMaxLodLeafCandidates);
+                pointcloud::SelectLeavesInSlice(entry->diskCache.octree, pc->placement, slice, qFocus, qDir, qRadius,
+                                                kMaxLodLeafCandidates);
+            entry->lodSlice = slice;
             entry->lodFocusX = cam.targetX;
             entry->lodFocusY = cam.targetY;
             entry->lodFocusZ = cam.targetZ;
@@ -1299,6 +1313,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       }
     }
     glBindVertexArray(0);
+    glUniform1f(locSliceHalf, 0.f);  // the program draws lines as well
     setClipAnchor(clipLocVcLine_, viewAnchorX, viewAnchorY);  // back to the shared anchor
   }
 

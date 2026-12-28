@@ -1632,7 +1632,7 @@ inline bool TransformPositionMarker(CadDrawingEntityStore& store, std::size_t in
   for (std::size_t k = 0; k + 2 < run.vertsXyz.size(); k += 3)
     b.expand({run.vertsXyz[k], run.vertsXyz[k + 1], run.vertsXyz[k + 2]});
   double od = 0.0;
-  if (b.valid && CadPipeNominalOdFeet(run.nominalSize, &od) && od > 0.0) {
+  if (b.valid && CadPipeRunOdFeet(run, &od) && od > 0.0) {
     const double r = 0.5 * od;
     b.min = ray3d::Sub(b.min, {r, r, r});
     b.max = ray3d::Add(b.max, {r, r, r});

@@ -39,19 +39,13 @@ Pipe PipeOf(double nps) {
   return {};
 }
 
-std::string SizeLabel(double nps) {
-  char buf[32];
-  std::snprintf(buf, sizeof(buf), "%gin", nps);
-  return buf;
-}
-
 /// Where a pipe or another part joins this one. \p slide is how far a pipe runs into the end.
 void AddPort(CadBlockDefinition* def, const char* name, CadBlockConnectionRole role, double nps, const Vec3& at,
              const Vec3& outward, double centreToEnd, double slide = 0.0) {
   CadBlockConnection c;
   c.name = name;
   c.role = role;
-  c.nominalSize = SizeLabel(nps);
+  c.nominalSize = CadPipeNpsLabel(nps);
   c.x = at.x;
   c.y = at.y;
   c.z = at.z;
@@ -281,26 +275,34 @@ Make BranchOutlet(double run, double branch, double height, double baseRadius, c
   };
 }
 
-/// A weld-neck flange on a length of pipe, its face up. The shell end is at the origin.
-Make FlangedNozzle(const pipeparts::FlangeRow& f, double projection) {
+constexpr const char* kFlange150 = "FLANGE_WN_CS150";
+constexpr const char* kFlange300 = "FLANGE_WN_CS300";
+constexpr const char* kNozzle150 = "NOZZLE_CS150";
+constexpr const char* kNozzle300 = "NOZZLE_CS300";
+
+/// How far a flange's raised face stands out.
+constexpr double kRaise = 2.0 * kMillimetre;
+
+/// A weld-neck flange, its face up at height \p projection. The end at the origin, called \p start, is the neck's or that
+/// of a length of pipe welded to it.
+Make WeldNeck(const pipeparts::FlangeRow& f, double projection, const char* start) {
   return [=](CadBlockDefinition* def, Solid* out, Problem* why) {
     const Pipe p = PipeOf(f.nps);
-    constexpr double kRaise = 2.0 * kMillimetre;
     const double flat = projection - kRaise;
     const double back = flat - f.thickness * kMillimetre;
     const double rim = 0.5 * f.outside * kMillimetre;
     const double raised = 0.5 * f.raisedFace * kMillimetre;
+    std::vector<std::array<double, 2>> outline{{0.0, p.bore}, {0.0, p.outer}};
+    if (const double neck = flat - f.throughHub * kMillimetre; neck > 1e-9)
+      outline.push_back({neck, p.outer});
+    outline.insert(outline.end(), {{back, 0.5 * f.hub * kMillimetre},
+                                   {back, rim},
+                                   {flat, rim},
+                                   {flat, raised},
+                                   {projection, raised},
+                                   {projection, p.bore}});
     Solid body;
-    if (!Turned({{0.0, p.bore},
-                 {0.0, p.outer},
-                 {flat - f.throughHub * kMillimetre, p.outer},
-                 {back, 0.5 * f.hub * kMillimetre},
-                 {back, rim},
-                 {flat, rim},
-                 {flat, raised},
-                 {projection, raised},
-                 {projection, p.bore}},
-                &body, why))
+    if (!Turned(outline, &body, why))
       return false;
     for (int i = 0; i < f.bolts; ++i) {
       const double a = 2.0 * kPi * (i + 0.5) / f.bolts;  // the holes straddle the centrelines
@@ -313,11 +315,11 @@ Make FlangedNozzle(const pipeparts::FlangeRow& f, double projection) {
     }
     if (!brep::Rotate(body, Vec3{}, kSide, -0.5 * kPi, out, why))  // stand it up along Z
       return false;
-    AddPort(def, "shell", kInlet, f.nps, Vec3{}, Along(kUp, -1.0), 0.0);
+    AddPort(def, start, kInlet, f.nps, Vec3{}, Along(kUp, -1.0), 0.0);
     CadBlockConnection face;
     face.name = "flangeFace";
     face.role = kOutlet;
-    face.nominalSize = SizeLabel(f.nps);
+    face.nominalSize = CadPipeNpsLabel(f.nps);
     face.z = projection;
     face.nz = 1.0;
     CadBlockConnectionMode bolted;
@@ -345,12 +347,12 @@ class EntryList {
   void Add(const Label& label, double size, double second, Make make,
            CadPipePressureClass pressureClass = CadPipePressureClass::None) {
     Entry e;
-    e.part.name = SizeLabel(size) + (second > 0.0 ? "_x_" + SizeLabel(second) : std::string()) + "_" + label.suffix;
+    e.part.name = CadPipeNpsLabel(size) + (second > 0.0 ? "_x_" + CadPipeNpsLabel(second) : std::string()) + "_" + label.suffix;
     e.part.description = label.description;
     e.part.partType = label.type;
-    e.part.nominalSize = SizeLabel(size);
+    e.part.nominalSize = CadPipeNpsLabel(size);
     if (second > 0.0 && second != size)
-      e.part.secondSize = SizeLabel(second);
+      e.part.secondSize = CadPipeNpsLabel(second);
     e.part.pressureClass = pressureClass;
     e.part.automatic = label.automatic;
     e.make = std::move(make);
@@ -448,14 +450,21 @@ void AddOutlets(EntryList* list) {
     }
 }
 
+/// How far a nozzle stands off its shell. No standard sets it; these are common.
+double NozzleProjection(double nps) { return (nps <= 4.0 ? 6.0 : nps <= 12.0 ? 8.0 : 10.0) * kInch; }
+
 template <std::size_t N>
 void AddNozzles(EntryList* list, const pipeparts::FlangeRow (&rows)[N], const Label& label,
                 CadPipePressureClass pressureClass) {
-  for (const pipeparts::FlangeRow& f : rows) {
-    // No standard sets how far a nozzle stands off its shell; these are common projections.
-    const double projection = (f.nps <= 4.0 ? 6.0 : f.nps <= 12.0 ? 8.0 : 10.0) * kInch;
-    list->Add(label, f.nps, 0, FlangedNozzle(f, projection), pressureClass);
-  }
+  for (const pipeparts::FlangeRow& f : rows)
+    list->Add(label, f.nps, 0, WeldNeck(f, NozzleProjection(f.nps), "shell"), pressureClass);
+}
+
+template <std::size_t N>
+void AddFlanges(EntryList* list, const pipeparts::FlangeRow (&rows)[N], const Label& label,
+                CadPipePressureClass pressureClass) {
+  for (const pipeparts::FlangeRow& f : rows)
+    list->Add(label, f.nps, 0, WeldNeck(f, f.throughHub * kMillimetre + kRaise, "weldNeck"), pressureClass);
 }
 
 const std::vector<Entry>& Entries() {
@@ -465,10 +474,14 @@ const std::vector<Entry>& Entries() {
     AddForged(&list);
     AddOutlets(&list);
     AddNozzles(&list, pipeparts::kClass150,
-               {"NOZZLE_CS150", "Nozzle, weld neck flange, class 150", CadPipePartType::Nozzle, true},
+               {kNozzle150, "Nozzle, weld neck flange, class 150", CadPipePartType::Nozzle, true},
                CadPipePressureClass::CS150);
     AddNozzles(&list, pipeparts::kClass300,
-               {"NOZZLE_CS300", "Nozzle, weld neck flange, class 300", CadPipePartType::Nozzle, true},
+               {kNozzle300, "Nozzle, weld neck flange, class 300", CadPipePartType::Nozzle, true},
+               CadPipePressureClass::CS300);
+    AddFlanges(&list, pipeparts::kClass150, {kFlange150, "Flange, weld neck, class 150", CadPipePartType::Flange},
+               CadPipePressureClass::CS150);
+    AddFlanges(&list, pipeparts::kClass300, {kFlange300, "Flange, weld neck, class 300", CadPipePartType::Flange},
                CadPipePressureClass::CS300);
     return std::move(list.all);
   }();
@@ -503,6 +516,22 @@ const std::vector<StandardPipePart>& StandardPipeParts() {
     return out;
   }();
   return parts;
+}
+
+StandardFlangeSize StandardFlange(std::string_view nominalSize, CadPipePressureClass pressureClass) {
+  const CadPipeNpsEntry* size = CadPipeNpsFind(nominalSize);
+  const auto in = [&](const auto& rows, const char* flange, const char* nozzle) -> StandardFlangeSize {
+    for (const pipeparts::FlangeRow& f : rows)
+      if (size && f.nps == size->nps)
+        return {CadPipeNpsLabel(f.nps) + "_" + flange, CadPipeNpsLabel(f.nps) + "_" + nozzle, f.outside * kMillimetre,
+                f.throughHub * kMillimetre + kRaise, NozzleProjection(f.nps)};
+    return {};
+  };
+  switch (pressureClass) {
+  case CadPipePressureClass::CS150: return in(pipeparts::kClass150, kFlange150, kNozzle150);
+  case CadPipePressureClass::CS300: return in(pipeparts::kClass300, kFlange300, kNozzle300);
+  default: return {};
+  }
 }
 
 const StandardPipePart* FindStandardPipePart(std::string_view name) {

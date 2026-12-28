@@ -214,6 +214,26 @@ inline ucs::Ucs CadActiveUcsStorage(const AppCommandState& st) {
   return u;
 }
 
+/// The drawing plane of the point cloud slice, in TRUE WORLD coordinates like \ref AppCommandState::activeUcs. The slice
+/// itself is in storage space.
+inline ucs::Ucs CadSliceUcs(const AppCommandState& st) {
+  ucs::Ucs u = st.pointCloudDisplay.slice.plane();
+  u.origin.x += st.drawing.worldDocumentOriginX;
+  u.origin.y += st.drawing.worldDocumentOriginY;
+  return u;
+}
+
+/// True while \p u is the plane of the slice shown: the drawing plane goes with the slice, unless the user chose another.
+inline bool CadUcsIsOnSlice(const AppCommandState& st, const ucs::Ucs& u) {
+  return st.pointCloudDisplay.slice.on && ucs::FramesMatch(u, CadSliceUcs(st));
+}
+
+/// \ref CadDrawingScopedUcs as a file keeps it: a slice is not saved, so neither is the UCS it brought.
+inline const ucs::Ucs& CadUcsToSave(const AppCommandState& st) {
+  const ucs::Ucs& u = CadDrawingScopedUcs(st);
+  return CadUcsIsOnSlice(st, u) ? st.pointCloudUcsBeforeSlice : u;
+}
+
 /// The live section clip as it stands (REQ-341), in STORAGE coordinates like everything the renderer
 /// and the picks see. Inactive when the clip is off. The one derivation the renderer, the solid pick
 /// and the snap all read, so the three cannot disagree about where the cut is.

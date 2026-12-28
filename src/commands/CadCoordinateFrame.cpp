@@ -249,6 +249,8 @@ void ApplyDocumentOriginRebase(AppCommandState& st, double newOriginX, double ne
   ShiftAllStorageBy(st, dx, dy);
   st.viewportPanX += dx;
   st.viewportPanY += dy;
+  st.pointCloudDisplay.slice.frame.origin.x += dx;
+  st.pointCloudDisplay.slice.frame.origin.y += dy;
   st.drawing.worldDocumentOriginX = newOriginX;
   st.drawing.worldDocumentOriginY = newOriginY;
   // The origin moved, so {north}/{east} label text is now stale — rebuild it against the new origin.

@@ -212,7 +212,8 @@ gosurvey_enable_unity(gosurvey_pdf BATCH_SIZE 16)
 endif()
 
 gosurvey_library(gosurvey_pointcloud GoSurvey::PointCloud INCLUDE src/pointcloud/include
-  SOURCES src/pointcloud/src/Octree.cpp src/pointcloud/src/Cache.cpp src/pointcloud/src/CylinderFit.cpp
+  SOURCES src/pointcloud/src/Octree.cpp src/pointcloud/src/Cache.cpp src/pointcloud/src/CylinderFit.cpp src/pointcloud/src/PipeTrace.cpp src/pointcloud/src/Slice.cpp
+          src/pointcloud/src/PipeSquare.cpp
     src/pointcloud/src/GroundFinder.cpp
     src/pointcloud/src/ScanView.cpp
     src/pointcloud/src/StrayPoints.cpp
@@ -314,6 +315,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/blocks/CadBlocksModule.cpp
   src/commands/misc/CadMiscModule.cpp
   src/commands/pipe/CadPipeCommands.cpp
+  src/commands/pipe/CadPipeFlangedRun.cpp
   src/commands/surface/CadSurfaceCommands.cpp
   src/commands/connect/CadBlockConnectCommands.cpp
   src/commands/blocks/CadBlockCreateCommands.cpp
@@ -341,6 +343,8 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/grading/CadGradingSearch.cpp
   src/commands/solid/CadSolidDisplay.cpp
   src/commands/pointcloud/CadPointCloudCommands.cpp
+  src/commands/pointcloud/CadPointCloudPipes.cpp
+  src/commands/pointcloud/CadPointCloudSlice.cpp
   src/commands/pointcloud/CadPointCloudPoints.cpp
   src/commands/pointcloud/CadPointCloudRefresh.cpp
   src/commands/pointcloud/CadPointCloudSurface.cpp

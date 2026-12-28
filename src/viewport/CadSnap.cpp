@@ -1337,6 +1337,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
     // in memory (`CadPointCloud::octree`) — no disk IO happens at all unless a candidate leaf is
     // actually found near the cursor.
     constexpr int kMaxSnapProbeLeaves = 8;
+    const pointcloud::Slice& slice = cmd.pointCloudDisplay.slice;
     for (size_t pci = 0; pci < cmd.drawing.cadPointClouds.size(); ++pci) {
       if (!PointCloudVisible(cmd, pci))
         continue;
@@ -1375,8 +1376,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
             }
           }
           if (ok) {
-            const std::vector<pointcloud::CylinderLodLeaf> cl = pointcloud::SelectLodLeavesInCylinder(
-                pc->octree, o[0], o[1], o[2], d[0], d[1], d[2], radius, kMaxSnapProbeLeaves);
+            const std::vector<pointcloud::CylinderLodLeaf> cl = pointcloud::SelectLeavesInSlice(
+                pc->octree, place, slice, o, d, radius, kMaxSnapProbeLeaves);
             for (const pointcloud::CylinderLodLeaf& l : cl)
               leaves.push_back(l.leafNodeIndex);
           } else {
@@ -1391,6 +1392,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
               continue;
             if (n.bounds.maxX < wx - tolWorld || n.bounds.minX > wx + tolWorld ||
                 n.bounds.maxY < wy - tolWorld || n.bounds.minY > wy + tolWorld)
+              continue;
+            if (!slice.meets(n.bounds, place))
               continue;
             leaves.push_back(ni);
             if (static_cast<int>(leaves.size()) >= kMaxSnapProbeLeaves)
@@ -1426,7 +1429,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
                   const double dx = leafXyz[i] - wx, dy = leafXyz[i + 1] - wy;
                   d2 = dx * dx + dy * dy;
                 }
-                if (d2 < bestD2) {
+                if (d2 < bestD2 && slice.shows({leafXyz[i], leafXyz[i + 1], leafXyz[i + 2]})) {
                   bestD2 = d2;
                   found = true;
                   bestPx = leafXyz[i];
@@ -1454,7 +1457,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
             const double dx = P[i] - wx, dy = P[i + 1] - wy;
             d2 = dx * dx + dy * dy;
           }
-          if (d2 < bestD2) {
+          if (d2 < bestD2 && slice.shows({P[i], P[i + 1], P[i + 2]})) {
             bestD2 = d2;
             found = true;
             bestPx = P[i];

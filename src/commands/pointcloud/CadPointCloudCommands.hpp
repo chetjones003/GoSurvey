@@ -100,6 +100,34 @@ void CancelScanJobs(AppCommandState& st);
 /// Adds the survey points of a finished POINTCLOUDGRID run. Call every service tick.
 void TickPointCloudGrid(AppCommandState& st, std::vector<std::string>& log);
 
+/// The pipe or part POINTCLOUDPIPE or POINTCLOUDFLANGE has found, before it is placed.
+struct ScannedPipeReview {
+  struct Row {
+    std::string what, found;
+  };
+  std::string title;
+  std::vector<Row> report;  ///< how it compares with the scan, and with level, plumb and standard sizes
+  std::string nominalSize;
+  CadPipePressureClass pressureClass = CadPipePressureClass::None;  ///< of its flanges
+  bool part = false;        ///< one flange or nozzle, not a pipe
+  std::string why;          ///< why it cannot be placed, or empty
+  unsigned revision = 0;    ///< another one for each change
+};
+/// Null while there is none.
+[[nodiscard]] const ScannedPipeReview* PointCloudPipeInReview(const AppCommandState& st);
+/// Takes the pipe followed through the scan to the command that asked. Call every service tick.
+void TickPointCloudPipe(AppCommandState& st, std::vector<std::string>& log);
+/// The outline of the pipe in review, x,y,z of two points a segment.
+[[nodiscard]] const std::vector<double>* PointCloudPipePreview(const AppCommandState& st);
+
+/// The thickness a new slice gets: the last used, or the default.
+[[nodiscard]] double PointCloudSliceThickness(const AppCommandState& st);
+/// How far the visible clouds reach along the slice's Z, from where it was made.
+[[nodiscard]] pointcloud::Reach PointCloudSliceReach(const AppCommandState& st);
+/// Puts the slice \p offset from where it was made, and the drawing plane with it. For a slider: nothing is logged.
+void MovePointCloudSlice(AppCommandState& st, double offset);
+void SetPointCloudSliceThickness(AppCommandState& st, double thickness);
+
 /// Reads the preview of every cloud marked `sampleStale` again in the background, and swaps it in when done. The user did
 /// not ask for it and what the drawing shows of the scan stays the same, so it is no undo step. Call every service tick.
 void TickPointCloudRefresh(AppCommandState& st, std::vector<std::string>& log);

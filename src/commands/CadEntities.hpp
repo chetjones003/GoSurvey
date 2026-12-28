@@ -1197,6 +1197,13 @@ struct CadPipeRun {
   /// saved before pipes were hollow — every run in it carrying 0 — open as real pipe rather than as
   /// rod, with no migration step and no `internal document payload` version bump.
   double wallThicknessIn = 0.0;
+  /// Bent by the real angle at each vertex and so through every one of them, instead of by the nearest stock elbow: how a
+  /// run taken from a scan is drawn (issue #1953, ADR 0028).
+  bool exactBends = false;
+  /// The outside diameter measured, in inches. 0: the one \ref nominalSize has.
+  double measuredOdIn = 0.0;
+  /// The radius its bends were measured at, in feet, to the pipe's axis. 0: a long-radius elbow of its size.
+  double bendRadiusFt = 0.0;
   /// "CS150" / "CS300" (D-2026-09-12 decision 1) or empty for an unclassified run. Kept a string,
   /// not `CadPipePressureClass`, so this header stays free of cadblock.hpp's heavier includes;
   /// `ParseCadPipePressureClass` / `CadPipePressureClassTag` convert at the few sites that need it.

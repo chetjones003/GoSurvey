@@ -293,6 +293,8 @@ std::shared_ptr<const AppCommandState> CaptureDwgSaveInput(const AppCommandState
   copy->floatingViewportLayout = state.floatingViewportLayout;
   copy->drawingActiveUcsStash = state.drawingActiveUcsStash;
   copy->activeUcs = state.activeUcs;
+  copy->pointCloudDisplay.slice = state.pointCloudDisplay.slice;  // CadUcsToSave asks
+  copy->pointCloudUcsBeforeSlice = state.pointCloudUcsBeforeSlice;
   copy->activeViewName = state.activeViewName;
   copy->ucsFollow = state.ucsFollow;
   copy->dwgImportedLightList = state.dwgImportedLightList;

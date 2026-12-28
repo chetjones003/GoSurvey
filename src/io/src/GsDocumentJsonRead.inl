@@ -1755,6 +1755,12 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       // schedule-40 wall for the run's size rather than as a rod — D-2026-09-23-a, the user's call.
       if (el.contains("wallThicknessIn") && el["wallThicknessIn"].is_number())
         r.wallThicknessIn = el["wallThicknessIn"].get<double>();
+      if (el.contains("exactBends") && el["exactBends"].is_boolean())
+        r.exactBends = el["exactBends"].get<bool>();
+      if (el.contains("measuredOdIn") && el["measuredOdIn"].is_number())
+        r.measuredOdIn = el["measuredOdIn"].get<double>();
+      if (el.contains("bendRadiusFt") && el["bendRadiusFt"].is_number())
+        r.bendRadiusFt = el["bendRadiusFt"].get<double>();
       if (el.contains("pressureClassTag") && el["pressureClassTag"].is_string())
         r.pressureClassTag = el["pressureClassTag"].get<std::string>();
       st.drawing.cadPipeRuns.push_back(std::move(r));

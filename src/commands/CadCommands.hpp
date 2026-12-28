@@ -47,6 +47,8 @@
 // across hover frames rather than re-opening it every frame.
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
 #include "GoSurvey/PointCloud/GroundFinder.hpp"
+#include "GoSurvey/PointCloud/PipeTrace.hpp"
+#include "GoSurvey/PointCloud/Slice.hpp"
 #include "DwgIo.hpp"
 #include "GoSurvey/Pdf/PdfAttach.hpp"
 #include "ProjectPointRules.hpp"  // projpts::Db + projpts::Rules (REQ-376, REQ-377)
@@ -751,6 +753,8 @@ struct DrawingDocument {
   std::vector<ucs::Ucs> ucsPrevious;
   std::vector<ViewHistoryEntry> viewPrevious;
   std::string activeViewName;
+  pointcloud::Slice pointCloudSlice;
+  ucs::Ucs pointCloudUcsBeforeSlice;
   bool ucsFollow = false;
   /// Per-drawing entity-id counter (REQ-076). Saved/restored with the tab so two open drawings
   /// number independently; see AppCommandState::nextEntityId for why undo never rewinds it.
@@ -836,6 +840,7 @@ struct PointCloudDisplaySettings {
   float pointSizePx = 2.0f;                 // was the hardcoded glPointSize(2.0f) in ViewportRenderer
   int lodTargetPoints = 800000;             // was the file-local kTargetLodPoints constant
   PointCloudColorScheme colorScheme = PointCloudColorScheme::Rgb;
+  pointcloud::Slice slice;  ///< of the active drawing; `DrawingDocument` keeps those of the others (issue #1953)
 };
 
 /// What the gizmo DOES — chosen by the user, unlike \ref CadGizmoMode which is derived (REQ-060
@@ -1016,6 +1021,9 @@ struct AppCommandState {
     case Kind::PointCloudClip:     return "POINTCLOUDCLIP";
     case Kind::PointCloudClass:    return "POINTCLOUDCLASS";
     case Kind::PointCloudPoint:    return "POINTCLOUDPOINT";
+    case Kind::PointCloudPipe:     return "POINTCLOUDPIPE";
+    case Kind::PointCloudSlice:    return "POINTCLOUDSLICE";
+    case Kind::PointCloudFlange:   return "POINTCLOUDFLANGE";
     case Kind::Move3d:             return "3DMOVE";
     case Kind::Rotate3d:           return "3DROTATE";
     case Kind::Scale3d:            return "3DSCALE";

@@ -27,7 +27,7 @@
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
+constexpr double kInquiryPi = 3.14159265358979323846;
 constexpr double kInquiryTwoPi = 6.28318530717958647692;
 constexpr double kJoinTol = 1.0e-3;
 
@@ -975,7 +975,7 @@ bool AreaFromPicked(const AppCommandState& st, const SelectedEntity& e, double* 
     const double r = st.drawing.circle(ci).r;
     if (!(r > 0.0))
       return false;
-    *area = kPi * r * r;
+    *area = kInquiryPi * r * r;
     *peri = kInquiryTwoPi * r;
     return true;
   }
@@ -995,7 +995,7 @@ bool AreaFromPaper(const PaperLayout& L, const PaperEntityRef& r, double* area, 
     const double rad = L.paperCircles[k + 2];
     if (!(rad > 0.0))
       return false;
-    *area = kPi * rad * rad;
+    *area = kInquiryPi * rad * rad;
     *peri = kInquiryTwoPi * rad;
     return true;
   }

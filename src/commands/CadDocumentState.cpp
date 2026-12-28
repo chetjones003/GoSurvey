@@ -205,6 +205,8 @@ void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
   doc.ucsPrevious = cmd.ucsPrevious;
   doc.viewPrevious = cmd.viewPrevious;
   doc.activeViewName = cmd.activeViewName;
+  doc.pointCloudSlice = cmd.pointCloudDisplay.slice;
+  doc.pointCloudUcsBeforeSlice = cmd.pointCloudUcsBeforeSlice;
   doc.ucsFollow = cmd.ucsFollow;
   doc.content = static_cast<const DrawingContent&>(cmd.drawing);
   doc.dwgImportedLights = cmd.dwgImportedLights;
@@ -261,6 +263,8 @@ void RestoreDocumentFromSnapshot(AppCommandState& cmd, int idx) {
   cmd.viewPrevious = doc.viewPrevious;
   ++cmd.viewHistoryMutationSerial;
   cmd.activeViewName = doc.activeViewName;
+  cmd.pointCloudDisplay.slice = doc.pointCloudSlice;
+  cmd.pointCloudUcsBeforeSlice = doc.pointCloudUcsBeforeSlice;
   cmd.ucsFollow = doc.ucsFollow;
   cmd.drawing = doc.content;
   FillEmptyDrawingContentTables(cmd.drawing);
@@ -614,6 +618,7 @@ void StartOptionsCommand(AppCommandState& st, std::vector<std::string>& log) {
 void ClearCadGeometry(AppCommandState& st) {
   st.drawing.clearCadGeometry();
   st.activeUcs = ucs::Ucs{};
+  st.pointCloudDisplay.slice = {};
   st.ucsPrevious.clear();
   st.viewPrevious.clear();
   ++st.viewHistoryMutationSerial;

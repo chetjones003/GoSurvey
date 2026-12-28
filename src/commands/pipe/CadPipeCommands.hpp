@@ -30,6 +30,11 @@ void SubmitPipeRunViewportPick(AppCommandState& st, double wx, double wy, std::v
 /// Reset the draft path, keeping the remembered nominal size and pressure class.
 void CancelPipeRunCommand(AppCommandState& st);
 
+/// A new pipe run's attributes: the ordinary new-entity ones (current layer), coloured by its size
+/// from the size palette (REQ-353, `kCadPipeNpsTable`). A size the table does not carry keeps
+/// `ByLayer`.
+[[nodiscard]] EntityAttributes MakeNewPipeRunAttrs(AppCommandState& st, std::string_view nominalSize);
+
 // --- PIPEFIT (issue #486 increment B7 / REQ-345) -------------------------------------------------
 /// Open the command: requires exactly one `CadPipeRun` selected and a recognized \p partTypeTok
 /// (`CadPipePartType`'s own tags — valve, flange, reducer, coupling, ...); refuses immediately
