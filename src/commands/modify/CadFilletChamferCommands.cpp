@@ -119,6 +119,20 @@ struct CornerSource {
   }
 };
 
+/// How far \p ray passes from the polyline segment leaving \p a for \p b. An arc is halved until its pieces are
+/// near enough straight.
+static double RayToPolySegment(const ray3d::Ray& ray, const PolyVert& a, const PolyVert& b, int halvings = 5) {
+  if (a.bulge == 0.0 || halvings == 0)
+    return ray3d::RaySegmentDistance(ray, {a.x, a.y, a.z}, {b.x, b.y, b.z});
+  // The arc's middle stands off the middle of its chord by the bulge times half the chord, to the right of it.
+  const ray3d::Vec3 half{0.5 * (b.x - a.x), 0.5 * (b.y - a.y), 0.5 * (b.z - a.z)};
+  const ray3d::Vec3 off = ray3d::Scale(ray3d::Cross(half, {a.nx, a.ny, a.nz}), a.bulge);
+  PolyVert first = a, mid = a;
+  first.bulge = mid.bulge = std::tan(0.5 * std::atan(a.bulge));
+  mid.x = a.x + half.x + off.x, mid.y = a.y + half.y + off.y, mid.z = a.z + half.z + off.z;
+  return std::min(RayToPolySegment(ray, first, mid, halvings - 1), RayToPolySegment(ray, mid, b, halvings - 1));
+}
+
 /// The polyline segment under the pick. The camera ray decides where there is one: the sides of an upright polyline
 /// lie on top of each other in plan.
 static int PickedPolySegment(const PolyVerts& corners, bool closed, const CornerPick& pick) {
@@ -130,8 +144,7 @@ static int PickedPolySegment(const PolyVerts& corners, bool closed, const Corner
   int found = 0;
   double best = std::numeric_limits<double>::infinity();
   for (size_t i = 0; i < PolySegmentCount(corners, closed); ++i) {
-    const PolyVert &a = corners[i], &b = corners[(i + 1) % corners.size()];
-    const double off = ray3d::RaySegmentDistance(pick.ray, {a.x, a.y, a.z}, {b.x, b.y, b.z});
+    const double off = RayToPolySegment(pick.ray, corners[i], corners[(i + 1) % corners.size()]);
     if (off < best)
       best = off, found = static_cast<int>(i);
   }
@@ -300,11 +313,11 @@ static bool CutPolylineCorner(AppCommandState& st, PaperLayout* sheet, bool fill
   // Each leg keeps its far end. A corner may use a leg up exactly (two rounded corners often meet), so the legs are
   // solved a hair long and a cut that lands on the far corner is moved onto it.
   const auto leg = [&](size_t far) {
-    const ucs::Point2D end = inPlane(p[far]), at2 = inPlane(corner);
-    const double len = std::hypot(end.x - at2.x, end.y - at2.y), k = len > 0.0 ? 2.0 * kFilletLeastKept / len : 0.0;
+    const ucs::Point2D end = inPlane(p[far]), tip = inPlane(corner);
+    const double len = std::hypot(end.x - tip.x, end.y - tip.y), k = len > 0.0 ? 2.0 * kFilletLeastKept / len : 0.0;
     FilletCurve c;
-    c.ax = end.x + (end.x - at2.x) * k, c.ay = end.y + (end.y - at2.y) * k;
-    c.bx = at2.x, c.by = at2.y;
+    c.ax = end.x + (end.x - tip.x) * k, c.ay = end.y + (end.y - tip.y) * k;
+    c.bx = tip.x, c.by = tip.y;
     return c;
   };
   const size_t far1 = firstArrives ? before : after, far2 = firstArrives ? after : before;

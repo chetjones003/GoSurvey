@@ -26,7 +26,7 @@ namespace {
 // The chamfer has exactly the fillet's TOPOLOGY delta and none of its geometry, which is why this
 // is a sibling of the builder above rather than a mode of it. `V + 2`, `E + 3`, `F + 1` per edge,
 // box 8/12/6 -> 10/15/7 — but a `Plane` where the fillet builds a `Cylinder`, and a `Line` where it
-// builds an `Arc`.
+// builds an `Arc` or an `Ellipse`.
 //
 // Three things are genuinely simpler here, and each is a place the fillet had to work:
 //
@@ -53,7 +53,7 @@ namespace {
 
 
 /// One requested edge, and everything derived from it. The fillet's twin, minus the axis (a bevel
-/// has no axis) and with a straight end edge in place of the arc.
+/// has no axis) and with a straight end edge in place of the curved one.
 struct ChamferEdgePlan {
   int edge = -1;
   int face[2] = {-1, -1};      ///< [0] = A, [1] = B, in `BuildEdgeUseTable` order.
@@ -188,17 +188,12 @@ bool ChamferEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, do
   for (const auto& [vk, slots] : atVertex) {
     if (degree[static_cast<std::size_t>(vk)] != 3)
       return fail(Problem::ChamferVertexNotSimple);
-    std::vector<int> around;
-    for (std::size_t fi = 0; fi < s.faces.size(); ++fi) {
-      const std::vector<int> vs = FaceVertexSet(s, s.faces[fi]);
-      if (std::binary_search(vs.begin(), vs.end(), vk))
-        around.push_back(static_cast<int>(fi));
-    }
+    const std::vector<int> around = FacesAtVertex(s, vk);
     if (around.size() != 3)
       return fail(Problem::ChamferVertexNotSimple);
     for (const int fi : around)
       if (s.faces[static_cast<std::size_t>(fi)].surface.kind != SurfaceKind::Plane)
-        return fail(slots.size() == 1 ? Problem::ChamferEndFaceUnsupported : Problem::ChamferFaceNotPlanar);
+        return fail(Problem::ChamferEndFaceUnsupported);
     const auto normalOf = [&](int fi) {
       return ray3d::Normalize(s.faces[static_cast<std::size_t>(fi)].surface.frame.zAxis);
     };
@@ -260,32 +255,34 @@ bool ChamferEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, do
   // ends eating each other. `CHAMFER 6` on the two 20-long top edges of a 20 x 10 x 8 box was
   // ACCEPTED and returned a self-intersecting solid reporting volume 880.
   //
-  // What an end takes off an edge's own LENGTH is the longer of its two cut lines' losses there. It is
-  // negative where a cut line runs on past the edge's own end, as it does round an inside corner.
+  // What an end takes off an edge's own LENGTH is the longer of its two cut lines' losses there.
   {
     std::vector<BlendSpan> spans;
     spans.reserve(plans.size());
     for (const ChamferEdgePlan& p : plans) {
       BlendSpan b;
+      b.edge = p.edge;
       for (int k = 0; k < 2; ++k) {
         b.v[k] = p.v[k];
         b.p[k] = s.vertices[static_cast<std::size_t>(p.v[k])].p;
         b.face[k] = p.face[k];
-        b.u[k] = p.u[k];
+        for (int which = 0; which < 2; ++which)
+          b.cut[which][k] = ray3d::Add(b.p[k], cutOffset.at({p.v[k], p.face[which]}));
         const double sense = k == 0 ? 1.0 : -1.0;
         b.consumed[k] = std::max(sense * ray3d::Dot(cutOffset.at({p.v[k], p.face[0]}), p.t),
                                  sense * ray3d::Dot(cutOffset.at({p.v[k], p.face[1]}), p.t));
       }
       b.t = p.t;
       b.length = ray3d::Length(ray3d::Sub(b.p[1], b.p[0]));
-      b.setback = distance;
       spans.push_back(b);
     }
-    switch (BlendsFit(spans)) {
+    switch (BlendsFit(s, spans)) {
     case BlendFit::EdgeTooShort:
       return fail(Problem::ChamferEdgeTooShortForItsCorners);
     case BlendFit::Overlaps:
       return fail(Problem::ChamferDistanceOverlapsAnother);
+    case BlendFit::RunsOffFace:
+      return fail(Problem::ChamferDistanceTooLarge);
     case BlendFit::Ok:
       break;
     }
@@ -379,16 +376,6 @@ bool ChamferEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, do
     }
     if (LineTurnedRound(s, s.edges[ei], r, x))
       return fail(Problem::ChamferDistanceTooLarge);
-    // A shortened arc keeps its centre and radius; only its start direction is re-anchored.
-    if (x.kind == CurveKind::Arc || x.kind == CurveKind::Ellipse) {
-      const Vec3 toStart = ray3d::Sub(r.vertices[static_cast<std::size_t>(x.v0)].p, x.frame.origin);
-      const Vec3 z = ray3d::Normalize(x.frame.zAxis);
-      const Vec3 nx = ray3d::Sub(toStart, ray3d::Scale(z, ray3d::Dot(toStart, z)));
-      if (ray3d::Length(nx) > 1e-12) {
-        x.frame.xAxis = ray3d::Normalize(nx);
-        x.frame.yAxis = ray3d::Normalize(ray3d::Cross(z, x.frame.xAxis));
-      }
-    }
   }
 
   // Each requested edge becomes its face's cut line, keeping the sense the loop already had.

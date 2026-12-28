@@ -481,8 +481,7 @@ enum class Problem {
   // --- REQ-331 CHAMFER: a flat bevel in place of a sharp edge (ADR-046 amendment (k)). The same
   //     shape of pre-check the fillet's block above uses, and for the same reason. They are separate
   //     values rather than shared ones because the MESSAGES differ - "radius" and "distance" are not
-  //     the same word to a user - and because two of the reasons genuinely differ: see
-  //     `ChamferCornerTooSkewed` and `ChamferEndFaceUnsupported`. ---
+  //     the same word to a user. ---
   ChamferDistanceNotPositive,  ///< A distance of zero or less: there is nothing to cut back.
   ChamferEdgeNotLine,          ///< Increment 1 bevels a straight edge; a curved one is its own case.
   ChamferFaceNotPlanar,        ///< One of the two faces meeting the edge is curved.
@@ -1532,7 +1531,7 @@ inline constexpr int kDraftFullCircleSegments = 64;
 /// rather than clamped, and why the check below is on `d` and not on the radius.
 ///
 /// **The topology changes**, which no operation before this one did (amendment (j)): the edge is
-/// deleted, and two tangent lines, one arc at each end, one cylindrical face and two vertices per
+/// deleted, and two tangent lines, one arc or ellipse at each end, one cylindrical face and two vertices per
 /// endpoint take its place. `V + 2`, `E + 3`, `F + 1`, leaving `V - E + F` unchanged. A box filleted
 /// on one edge goes from 8/12/6 to 10/15/7.
 ///

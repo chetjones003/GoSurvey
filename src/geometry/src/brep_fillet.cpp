@@ -91,6 +91,17 @@ struct EdgeUsers {
   return out;
 }
 
+/// Every face with \p vertex on its boundary.
+[[nodiscard]] std::vector<int> FacesAtVertex(const Solid& s, int vertex) {
+  std::vector<int> out;
+  for (std::size_t fi = 0; fi < s.faces.size(); ++fi) {
+    const std::vector<int> vs = FaceVertexSet(s, s.faces[fi]);
+    if (std::binary_search(vs.begin(), vs.end(), vertex))
+      out.push_back(static_cast<int>(fi));
+  }
+  return out;
+}
+
 /// Drop the vertices and edges nothing uses any more, and re-point every index that survives.
 ///
 /// Its own pass rather than bookkeeping woven through the edit: the edit is much easier to read when
@@ -220,16 +231,24 @@ struct FilletEdgePlan {
   bool endCurveFromB[2] = {false, false};  ///< stored B-side -> A-side rather than A -> B
   bool cylCurveRev[2] = {false, false};    ///< how the CYLINDER used each of those curves
 
-  /// From the axis to the fillet, \p f of the way round from face A to face B.
-  [[nodiscard]] Vec3 Radial(double radius, double f) const {
-    const double turn = std::acos(std::clamp(ray3d::Dot(n[0], n[1]), -1.0, 1.0));
-    return ray3d::Scale(ray3d::Add(ray3d::Scale(n[0], std::sin((1.0 - f) * turn)), ray3d::Scale(n[1], std::sin(f * turn))),
-                        radius / std::sin(turn));
-  }
-
   /// How far along the edge from `axisPt[k]` the cut is, on the line that is \p radial off the axis.
   [[nodiscard]] double CutOffset(int k, const Vec3& radial) const {
     return -ray3d::Dot(cut[k], radial) / ray3d::Dot(cut[k], t);
+  }
+
+  /// Where the fillet leaves face \p which at end \p k.
+  [[nodiscard]] Vec3 TangentPoint(int k, int which, double radius) const {
+    const Vec3 radial = ray3d::Scale(n[which], radius);
+    return ray3d::Add(ray3d::Add(axisPt[k], radial), ray3d::Scale(t, CutOffset(k, radial)));
+  }
+
+  /// The largest \p sense times that offset gets anywhere on the fillet, where \p sense is 1 or -1.
+  [[nodiscard]] double FarthestOffset(int k, double radius, double sense) const {
+    const Vec3 slope = ray3d::Scale(ray3d::Sub(cut[k], ray3d::Scale(t, ray3d::Dot(cut[k], t))),
+                                    -sense * radius / ray3d::Dot(cut[k], t));
+    const double at0 = ray3d::Dot(slope, n[0]), at1 = ray3d::Dot(slope, n[1]), c = ray3d::Dot(n[0], n[1]);
+    const bool steepestIsOnIt = at0 > c * at1 && at1 > c * at0;
+    return steepestIsOnIt ? ray3d::Length(slope) : std::max(at0, at1);
   }
 };
 
@@ -279,82 +298,76 @@ struct FilletCornerPlan {
   return t;
 }
 
-/// Do the strips two blends take from one face meet? \p ka and \p kb pick that face on each. Two rectangles are
-/// apart only when they are apart along a side of one of them.
-[[nodiscard]] bool StripsTouch(const BlendSpan& a, int ka, const BlendSpan& b, int kb) {
-  const auto corners = [](const BlendSpan& s, int k) {
-    const Vec3 deep = ray3d::Scale(s.u[k], s.setback);
-    const Vec3 p0 = ray3d::Add(s.p[0], ray3d::Scale(s.t, std::min(0.0, s.consumed[0])));
-    const Vec3 p1 = ray3d::Sub(s.p[1], ray3d::Scale(s.t, std::min(0.0, s.consumed[1])));
-    return std::array<Vec3, 4>{p0, p1, ray3d::Add(p0, deep), ray3d::Add(p1, deep)};
-  };
-  const std::array<Vec3, 4> ca = corners(a, ka), cb = corners(b, kb);
-  for (const Vec3& along : {a.t, a.u[ka], b.t, b.u[kb]}) {
-    const auto range = [&](const std::array<Vec3, 4>& at) {
-      double lo = std::numeric_limits<double>::infinity(), hi = -lo;
-      for (const Vec3& p : at) {
-        const double d = ray3d::Dot(ray3d::Sub(p, a.p[0]), along);
-        lo = std::min(lo, d);
-        hi = std::max(hi, d);
-      }
-      return std::pair{lo, hi};
-    };
-    const auto [loA, hiA] = range(ca);
-    const auto [loB, hiB] = range(cb);
-    if (loA > hiB + 1e-9 || loB > hiA + 1e-9)
-      return false;
-  }
+/// Do two convex outlines on the plane with normal \p n meet? They are apart only when they are apart across a
+/// side of one of them.
+[[nodiscard]] bool OutlinesTouch(const std::vector<Vec3>& a, const std::vector<Vec3>& b, const Vec3& n) {
+  for (const std::vector<Vec3>* from : {&a, &b})
+    for (std::size_t i = 0; i < from->size(); ++i) {
+      const Vec3 side = ray3d::Sub((*from)[(i + 1) % from->size()], (*from)[i]);
+      if (!(ray3d::Length(side) > 1e-12))
+        continue;
+      const Vec3 across = ray3d::Normalize(ray3d::Cross(n, side));
+      const auto range = [&](const std::vector<Vec3>& at) {
+        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+        for (const Vec3& p : at) {
+          const double d = ray3d::Dot(ray3d::Sub(p, a.front()), across);
+          lo = std::min(lo, d);
+          hi = std::max(hi, d);
+        }
+        return std::pair{lo, hi};
+      };
+      const auto [loA, hiA] = range(a);
+      const auto [loB, hiB] = range(b);
+      if (loA > hiB + 1e-9 || loB > hiA + 1e-9)
+        return false;
+    }
   return true;
 }
 
 /// Does the whole REQUEST fit — not merely each edge of it one at a time?
 ///
-/// **ADR-046 amendment (l), and this exists because the original precondition was measured one edge
-/// at a time.** Amendment (i)'s rule — a modifying operation owns its own precondition, because
-/// `Validate` checks topology and not geometry — was implemented as "for this edge, does the setback
-/// reach the far boundary of each adjacent face?". That question is answered against the ORIGINAL
-/// face, so it sees nothing of what the other requested edges take out of the same face, and nothing
-/// of one edge's two ends eating each other at their corners. Both let a request through whose
-/// blends overlap, and the result is a self-intersecting solid that `Validate` accepts and whose
-/// mass properties are meaningless. On a 20 x 10 x 8 box, `FILLET 6` and `CHAMFER 6` on the two
-/// 20-long top edges — 10 apart across a 10-wide face — were both accepted.
+/// A modifying operation owns its own precondition, because `Validate` checks topology and not geometry
+/// (ADR-046 amendments (i) and (l)): blends that overlap give a self-intersecting solid it accepts, whose mass
+/// properties are meaningless. Three things have to hold:
 ///
-/// Two things have to hold, and they are separate statements rather than one:
+///  1. **An edge must survive its own two ends**: something of its length is left between what the corners,
+///     mitres or slanted end faces take off it.
+///  2. **Two requested edges bounding one face must not cut into each other.** What each takes from the face is
+///     the strip between the edge and its cut line.
+///  3. **A strip must not run across the rest of the face's boundary**, such as a notch or a hole.
 ///
-///  1. **An edge must survive its own two ends.** At a corner the blend runs `consumed` along the
-///     edge before it begins, so the blend face is `length - consumed[0] - consumed[1]` long and
-///     that has to be positive.
-///  2. **Two requested edges bounding one face must not cut into each other.** Their strips are
-///     `setback` and `setback'` wide, so the room between them has to exceed the sum. **ADJACENT
-///     edges are exempt**: their cuts are *meant* to meet, at the shared corner vertex, and (1) is
-///     what covers their interaction instead.
-///
-/// Equality is refused in both, for the reason the original check already gave: at the limit the
-/// face does not become thin, it vanishes.
-///
-/// (2) compares the two strips as rectangles on the shared face, each as long as its edge, or longer where the
-/// blend runs on past the edge's end round an inside corner.
-[[nodiscard]] BlendFit BlendsFit(const std::vector<BlendSpan>& spans) {
-  constexpr double kEps = 1e-9;
-
+/// Edges that share a vertex are exempt from (2) and (3): their cuts are *meant* to meet there, and (1) and
+/// \ref LineTurnedRound cover them. Touching is refused, because at the limit the face does not become thin,
+/// it vanishes.
+[[nodiscard]] BlendFit BlendsFit(const Solid& s, const std::vector<BlendSpan>& spans) {
   for (const BlendSpan& a : spans)
-    if (!(a.consumed[0] + a.consumed[1] < a.length - kEps))
+    if (!(a.consumed[0] + a.consumed[1] < a.length - 1e-9))
       return BlendFit::EdgeTooShort;
 
-  for (std::size_t ia = 0; ia < spans.size(); ++ia)
-    for (std::size_t ib = 0; ib < spans.size(); ++ib) {
-      if (ia == ib)
-        continue;
-      const BlendSpan& a = spans[ia];
-      const BlendSpan& b = spans[ib];
-      if (a.v[0] == b.v[0] || a.v[0] == b.v[1] || a.v[1] == b.v[0] || a.v[1] == b.v[1])
-        continue;  // adjacent: their cuts meet at the shared corner by construction
-      for (int ka = 0; ka < 2; ++ka)
-        for (int kb = 0; kb < 2; ++kb) {
-          if (b.face[kb] != a.face[ka])
+  const auto strip = [](const BlendSpan& b, int k) {
+    return std::vector<Vec3>{b.p[0], b.p[1], b.cut[k][1], b.cut[k][0]};
+  };
+  for (const BlendSpan& a : spans)
+    for (int ka = 0; ka < 2; ++ka) {
+      const Face& face = s.faces[static_cast<std::size_t>(a.face[ka])];
+      const std::vector<Vec3> mine = strip(a, ka);
+      for (const Loop& lp : face.loops)
+        for (const EdgeUse& u : lp.uses) {
+          const Edge& e = s.edges[static_cast<std::size_t>(u.edge)];
+          if (e.v0 == a.v[0] || e.v0 == a.v[1] || e.v1 == a.v[0] || e.v1 == a.v[1])
             continue;
-          if (StripsTouch(a, ka, b, kb))
-            return BlendFit::Overlaps;
+          const auto other = std::find_if(spans.begin(), spans.end(), [&](const BlendSpan& b) { return b.edge == u.edge; });
+          if (other != spans.end()) {
+            const int kb = other->face[0] == a.face[ka] ? 0 : 1;
+            if (OutlinesTouch(mine, strip(*other, kb), face.surface.frame.zAxis))
+              return BlendFit::Overlaps;
+            continue;
+          }
+          const int pieces = e.kind == CurveKind::Line ? 1 : 32;
+          for (int i = 0; i < pieces; ++i)
+            if (OutlinesTouch(mine, {EdgePointAt(s, e, double(i) / pieces), EdgePointAt(s, e, double(i + 1) / pieces)},
+                              face.surface.frame.zAxis))
+              return BlendFit::RunsOffFace;
         }
     }
   return BlendFit::Ok;
@@ -486,19 +499,11 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
   for (const auto& [vk, slots] : atVertex) {
     if (degree[static_cast<std::size_t>(vk)] != 3)
       return fail(Problem::FilletVertexNotSimple);
-    std::vector<int> fs;
-    for (std::size_t fi = 0; fi < s.faces.size(); ++fi) {
-      const std::vector<int> vs = FaceVertexSet(s, s.faces[fi]);
-      if (std::binary_search(vs.begin(), vs.end(), vk))
-        fs.push_back(static_cast<int>(fi));
-    }
+    const std::vector<int> fs = FacesAtVertex(s, vk);
     if (fs.size() != 3)
       return fail(Problem::FilletVertexNotSimple);
     const auto normalOf = [&](int face) {
       return ray3d::Normalize(s.faces[static_cast<std::size_t>(face)].surface.frame.zAxis);
-    };
-    const auto isPlane = [&](int face) {
-      return s.faces[static_cast<std::size_t>(face)].surface.kind == SurfaceKind::Plane;
     };
     const Vec3 at = s.vertices[static_cast<std::size_t>(vk)].p;
 
@@ -509,7 +514,7 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
       for (const int f : fs) {
         if (f == p.face[0] || f == p.face[1])
           continue;
-        if (!isPlane(f))
+        if (s.faces[static_cast<std::size_t>(f)].surface.kind != SurfaceKind::Plane)
           return fail(Problem::FilletEndFaceUnsupported);
         p.cut[k] = normalOf(f);
       }
@@ -522,8 +527,6 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
     }
 
     // Two or three rounded edges: a ball touching all three faces, on whose centre their axes cross.
-    if (!isPlane(fs[0]) || !isPlane(fs[1]) || !isPlane(fs[2]))
-      return fail(Problem::FilletFaceNotPlanar);
     Vec3 w{};
     if (!SolveThreePlanes(normalOf(fs[0]), -radius, normalOf(fs[1]), -radius, normalOf(fs[2]), -radius, &w))
       return fail(Problem::FilletVertexNotSimple);
@@ -553,8 +556,7 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
         p.cut[k] = mirror;
         m.sharedFace = p.face[shared];
         m.onShared = ray3d::Add(centre, ray3d::Scale(p.n[shared], radius));
-        const Vec3 radial = ray3d::Scale(p.n[1 - shared], radius);
-        reached[i] = ray3d::Add(ray3d::Add(centre, radial), ray3d::Scale(p.t, p.CutOffset(k, radial)));
+        reached[i] = p.TangentPoint(k, 1 - shared, radius);
       }
       if (ray3d::Length(ray3d::Sub(reached[0], reached[1])) > 1e-9 * (1.0 + radius))
         return fail(Problem::FilletCornerPartial);
@@ -590,38 +592,33 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
   // returned a self-intersecting solid reporting volume 1290.97336.
   //
   // Here rather than in the per-edge loop because it needs every edge's setback at once, and after
-  // the end cuts are known because they are what take length off an edge. `consumed` is the most any
-  // line of the fillet loses there; it is negative where the fillet runs on past the edge's own end,
-  // as it does round an inside corner.
+  // the end cuts are known because they are what take length off an edge.
   {
     std::vector<BlendSpan> spans;
     spans.reserve(plans.size());
     for (const FilletEdgePlan& p : plans) {
       BlendSpan b;
+      b.edge = p.edge;
+      b.t = p.t;
+      b.length = p.length;
       for (int k = 0; k < 2; ++k) {
         b.v[k] = p.v[k];
         b.p[k] = s.vertices[static_cast<std::size_t>(p.v[k])].p;
         b.face[k] = p.face[k];
-        b.u[k] = p.u[k];
-      }
-      b.t = p.t;
-      b.length = p.length;
-      b.setback = p.setback;
-      for (int k = 0; k < 2; ++k) {
-        const double axis = ray3d::Dot(ray3d::Sub(p.axisPt[k], b.p[k]), p.t);
         const double sense = k == 0 ? 1.0 : -1.0;
-        b.consumed[k] = -std::numeric_limits<double>::infinity();
-        constexpr int kLines = 16;
-        for (int i = 0; i <= kLines; ++i)
-          b.consumed[k] = std::max(b.consumed[k], sense * (axis + p.CutOffset(k, p.Radial(radius, double(i) / kLines))));
+        b.consumed[k] = sense * ray3d::Dot(ray3d::Sub(p.axisPt[k], b.p[k]), p.t) + p.FarthestOffset(k, radius, sense);
+        for (int which = 0; which < 2; ++which)
+          b.cut[which][k] = p.TangentPoint(k, which, radius);
       }
       spans.push_back(b);
     }
-    switch (BlendsFit(spans)) {
+    switch (BlendsFit(s, spans)) {
     case BlendFit::EdgeTooShort:
       return fail(Problem::FilletEdgeTooShortForItsCorners);
     case BlendFit::Overlaps:
       return fail(Problem::FilletRadiusOverlapsAnother);
+    case BlendFit::RunsOffFace:
+      return fail(Problem::FilletRadiusTooLarge);
     case BlendFit::Ok:
       break;
     }
@@ -647,9 +644,7 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
     const auto it = tangentVert.find(key);
     if (it != tangentVert.end())
       return it->second;
-    const Vec3 radial = ray3d::Scale(p.n[which], radius);
-    const int id = AddVertex(
-        &r, ray3d::Add(ray3d::Add(p.axisPt[k], radial), ray3d::Scale(p.t, p.CutOffset(k, radial))));
+    const int id = AddVertex(&r, p.TangentPoint(k, which, radius));
     tangentVert.emplace(key, id);
     return id;
   };
@@ -725,16 +720,6 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
     }
     if (LineTurnedRound(s, s.edges[ei], r, x))
       return fail(Problem::FilletRadiusTooLarge);
-    // A shortened arc keeps its centre and radius; only its start direction is re-anchored.
-    if (x.kind == CurveKind::Arc || x.kind == CurveKind::Ellipse) {
-      const Vec3 toStart = ray3d::Sub(r.vertices[static_cast<std::size_t>(x.v0)].p, x.frame.origin);
-      const Vec3 z = ray3d::Normalize(x.frame.zAxis);
-      const Vec3 nx = ray3d::Sub(toStart, ray3d::Scale(z, ray3d::Dot(toStart, z)));
-      if (ray3d::Length(nx) > 1e-12) {
-        x.frame.xAxis = ray3d::Normalize(nx);
-        x.frame.yAxis = ray3d::Normalize(ray3d::Cross(z, x.frame.xAxis));
-      }
-    }
   }
 
   // Each requested edge becomes its face's tangent line, keeping the sense the loop already had.
@@ -754,11 +739,11 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
     const Edge& x = r.edges[static_cast<std::size_t>(u.edge)];
     return u.reversed ? x.v0 : x.v1;
   };
-  std::map<std::pair<int, int>, int> arcByEnds;
+  std::map<std::pair<int, int>, int> curveByEnds;
   for (const FilletEdgePlan& p : plans)
     for (int k = 0; k < 2; ++k) {
       const Edge& a = r.edges[static_cast<std::size_t>(p.endCurve[k])];
-      arcByEnds[{std::min(a.v0, a.v1), std::max(a.v0, a.v1)}] = p.endCurve[k];
+      curveByEnds[{std::min(a.v0, a.v1), std::max(a.v0, a.v1)}] = p.endCurve[k];
     }
   for (Face& f : r.faces)
     for (Loop& lp : f.loops) {
@@ -768,8 +753,8 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
         const int from = useFrom(lp.uses[j]);
         if (to == from)
           continue;
-        const auto it = arcByEnds.find({std::min(to, from), std::max(to, from)});
-        if (it == arcByEnds.end())
+        const auto it = curveByEnds.find({std::min(to, from), std::max(to, from)});
+        if (it == curveByEnds.end())
           continue;  // not a gap this fillet opened; Validate will report it
         const Edge& a = r.edges[static_cast<std::size_t>(it->second)];
         lp.uses.insert(lp.uses.begin() + static_cast<std::ptrdiff_t>(i) + 1,
@@ -798,12 +783,14 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
     Face f;
     f.surface.kind = SurfaceKind::Cylinder;
     f.surface.radius = radius;
-    f.surface.height =
-        ray3d::Length(ray3d::Sub(p.axisPt[1], p.axisPt[0]));  // shorter than the edge at a corner
+    // The surface spans the whole face, so its height is positive even where slanted ends cross on the axis.
+    const Vec3 start = ray3d::Sub(p.axisPt[0], ray3d::Scale(p.t, p.FarthestOffset(0, radius, -1.0)));
+    const Vec3 stop = ray3d::Add(p.axisPt[1], ray3d::Scale(p.t, p.FarthestOffset(1, radius, 1.0)));
+    f.surface.height = ray3d::Dot(ray3d::Sub(stop, start), p.t);
     f.surface.frame.zAxis = axisZ;
     f.surface.frame.xAxis = frameX;
     f.surface.frame.yAxis = ray3d::Normalize(ray3d::Cross(axisZ, frameX));
-    f.surface.frame.origin = phi > 0.0 ? p.axisPt[0] : p.axisPt[1];
+    f.surface.frame.origin = phi > 0.0 ? start : stop;
     f.uStart = 0.0;
     f.uEnd = std::fabs(phi);
     f.loops.push_back(std::move(lp));

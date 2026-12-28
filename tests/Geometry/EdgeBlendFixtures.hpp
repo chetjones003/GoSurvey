@@ -13,7 +13,7 @@ brep::Solid Box(double l, double w, double h) {
   return s;
 }
 
-/// The index of the one straight edge running along \p dir whose midpoint is \p mid.
+/// The index of the one straight edge whose midpoint is \p mid.
 int EdgeAt(const brep::Solid& s, const ray3d::Vec3& mid) {
   for (std::size_t i = 0; i < s.edges.size(); ++i) {
     if (s.edges[i].kind != brep::CurveKind::Line)
@@ -55,6 +55,15 @@ brep::Solid Prism(const std::vector<ray3d::Vec3>& corners, double height) {
   Problem why{};
   REQUIRE(brep::Extrude(profile, height, &s, &why));
   return s;
+}
+
+/// A regular prism of \p sides sides \p side long, standing \p height high.
+brep::Solid RegularPrism(int sides, double side, double height) {
+  const double r = side / (2.0 * std::sin(kPi / sides));
+  std::vector<ray3d::Vec3> corners;
+  for (int i = 0; i < sides; ++i)
+    corners.push_back({r * std::cos(2.0 * kPi * i / sides), r * std::sin(2.0 * kPi * i / sides), 0.0});
+  return Prism(corners, height);
 }
 
 /// A sound solid of the expected volume, whose drawn mesh is closed and holds that volume too.

@@ -36,6 +36,19 @@ namespace {
 
 constexpr double kRoot2 = 1.41421356237309504880;
 
+/// The volume left when \p solid is cut by the plane of each face \p bevelled gained, one after another.
+double VolumeCutByBevels(const brep::Solid& solid, const brep::Solid& bevelled) {
+  brep::Solid left = solid;
+  for (std::size_t i = solid.faces.size(); i < bevelled.faces.size(); ++i) {
+    const ucs::Ucs& plane = bevelled.faces[i].surface.frame;
+    brep::Solid above, below;
+    Problem why{};
+    REQUIRE(brep::Slice(left, plane.origin, plane.zAxis, brep::SliceKeep::Below, &above, &below, &why));
+    left = below;
+  }
+  return brep::ComputeMassProperties(left).volume;
+}
+
 }  // namespace
 
 TEST_CASE("Chamfer: a box edge, against the closed form", "[chamfer][req331]") {
@@ -334,8 +347,7 @@ TEST_CASE("Chamfer: an edge that ends on a slanted face is cut off by it", "[cha
   const int rim = EdgeAt(pyramid, {2.5, 2.5, 0.0});
   REQUIRE(rim >= 0);
   REQUIRE(brep::ChamferEdge(pyramid, rim, 0.3, &out, &why));
-  RequireBlended(out, brep::ComputeMassProperties(out).volume);
-  CHECK(brep::ComputeMassProperties(out).volume < brep::ComputeMassProperties(pyramid).volume);
+  RequireBlended(out, VolumeCutByBevels(pyramid, out));
 }
 
 TEST_CASE("Chamfer: a chamfered solid is still a solid the next operation accepts",
@@ -549,6 +561,12 @@ TEST_CASE("Chamfer: two of a corner's three edges are bevelled and the third sta
       Prism({{0, 0, 0}, {10, 0, 0}, {10, 4, 0}, {4, 4, 0}, {4, 10, 0}, {0, 10, 0}}, 3.0);
   REQUIRE(brep::ChamferEdges(ell, RimEdges(ell, 3.0), 1.0, &out, &why));
   RequireBlended(out, 192.0 - 40.0 / 2.0 + 4.0 / 3.0);
+
+  // A hexagon, past the distance where every other edge's strip would meet if the edges between did not
+  // cut them short.
+  const brep::Solid hex = RegularPrism(6, 5.0, 8.0);
+  REQUIRE(brep::ChamferEdges(hex, RimEdges(hex, 8.0), 3.0, &out, &why));
+  RequireBlended(out, 300.0 * std::sqrt(3.0) - 30.0 * 9.0 / 2.0 + 6.0 / std::sqrt(3.0) * 27.0 / 3.0);
 }
 
 TEST_CASE("Chamfer: two bevels that miss each other on the third edge are refused by name", "[chamfer][req331]") {
@@ -573,14 +591,7 @@ TEST_CASE("Chamfer: a corner whose faces are not square to each other is bevelle
     brep::Solid out;
     Problem why{};
     REQUIRE(brep::ChamferEdges(solid, edges, d, &out, &why));
-    brep::Solid cut = solid;
-    for (std::size_t i = solid.faces.size(); i < out.faces.size(); ++i) {
-      const ucs::Ucs& plane = out.faces[i].surface.frame;
-      brep::Solid above, below;
-      REQUIRE(brep::Slice(cut, plane.origin, plane.zAxis, brep::SliceKeep::Below, &above, &below, &why));
-      cut = below;
-    }
-    RequireBlended(out, brep::ComputeMassProperties(cut).volume);
+    RequireBlended(out, VolumeCutByBevels(solid, out));
     CHECK(out.faces.size() == solid.faces.size() + 3);
   };
   brep::Solid solid;

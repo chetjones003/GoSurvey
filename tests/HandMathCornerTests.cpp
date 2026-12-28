@@ -416,6 +416,17 @@ TEST_CASE("A polyline's corner is cut in the plane its two sides share", "[handm
     CHECK(near(CurvePointAt(CurvePlane(arc), arc.r, arc.startRad + 0.5 * arc.sweepRad), {10 - diagonal, 0, diagonal * up}));
   }
 
+  // An arc under the camera ray is refused as an arc, not taken for the straight side beyond its chord.
+  Table curved = draw({{0, 0, 0}, {10, 0, 0}, {10, 0, 1}, {0, 0, 1}});
+  curved.st.drawing.userPolylineVertsBulge = {1.0, 0.0, 0.0, 0.0};
+  curved.st.drawing.userPolylineVertsNormal = {0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+  curved.Settings("F", 1, 0);
+  const ray3d::Vec3 top = middle(curved, 0);
+  CHECK(near(top, {5, 0, 5}));
+  const ray3d::Ray onArc{{top.x, -50, top.z}, {0, 1, 0}};
+  SubmitViewportPick(curved.st, top.x, 0, curved.log, false, false, &onArc);
+  CHECK(curved.Said("is an arc"));
+
   Table inLine = draw({{0, 0, 0}, {0, 0, 5}, {0, 0, 9}});
   inLine.Settings("F", 1, 0);
   for (const double z : {2.0, 7.0}) {
