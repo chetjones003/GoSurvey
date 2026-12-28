@@ -551,7 +551,7 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
             if (measuredUp.count(id)) { unreached.push_back(id); continue; }
             // Nothing vertical was measured to it, so only its position is adjusted.
             stations[id].upFixed = true;
-            if (!hasUp.count(id) && !measuredUp.empty()) noElevation.push_back(id);
+            if (!hasUp.count(id)) noElevation.push_back(id);
         }
         if (!unreached.empty()) {
             result.message = "No elevation could be worked out for " + StationList(td, unreached) +

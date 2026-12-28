@@ -471,6 +471,7 @@ TEST_CASE("A network carries elevations to stations without one, and names those
   REQUIRE(level.ok);
   REQUIRE(level.stationIds == std::vector<int>{3});
   CHECK(level.adjNorthing[0] == Approx(100.0).margin(1e-3));
+  CHECK(level.message.find("No elevation was measured to station 3") != std::string::npos);
 
   // Weighted control is what the elevations hang on when nothing is fixed.
   TraverseData soft;
