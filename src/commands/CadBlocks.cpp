@@ -9,6 +9,7 @@
 #include <GoSurvey/Renderer/CadSolidDisplay.hpp>
 #include "GoSurvey/Document/cadpiperun.hpp"  // CadPipeRunEndPorts (issue #486, "pipe end" connection port)
 #include "GoSurvey/Document/CadPipePorts.hpp"
+#include <GoSurvey/Document/StandardPipeParts.hpp>
 #include "util/solidpick.hpp"
 #include "GsIo.hpp"
 #include "DxfIo.hpp"
@@ -28,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <unordered_set>
 
 namespace {
 
@@ -214,11 +216,21 @@ bool ImportSatFileToScratch(AppCommandState& scratch, const char* pathUtf8, std:
   return true;
 }
 
+/// The size among a part's port sizes \p ports that is not its nominal one: a reducer's small end or a branch.
+/// Empty when they are all the same, or not marked.
+std::string OtherPortSize(const std::string& nominalSize, const std::vector<std::string>& ports) {
+  for (const std::string& size : ports)
+    if (!size.empty() && !nominalSize.empty() && !CadPipeSizeSuits(size, nominalSize))
+      return size;
+  return {};
+}
+
 /// The piping metadata in \p libraryFile's same-stem `.json` sidecar (`LIBEXPORT` writes one; a part
 /// dropped in by hand needs one — resources/blocks/fittings/README.md). False when there is no
 /// readable sidecar; the outputs are then untouched.
 bool ReadFittingSidecar(const std::filesystem::path& libraryFile, CadPipePartType* partType,
-                        std::string* nominalSize, CadPipePressureClass* pressureClass) {
+                        std::string* nominalSize, CadPipePressureClass* pressureClass,
+                        std::string* secondSize = nullptr) {
   std::filesystem::path sidecar = libraryFile;
   sidecar.replace_extension(".json");
   std::error_code ec;
@@ -233,6 +245,12 @@ bool ReadFittingSidecar(const std::filesystem::path& libraryFile, CadPipePartTyp
     *partType = ParseCadPipePartType(j.value("partType", std::string()));
     *nominalSize = j.value("nominalSize", std::string());
     *pressureClass = ParseCadPipePressureClass(j.value("pressureClass", std::string()));
+    if (secondSize) {
+      std::vector<std::string> ports;
+      for (const nlohmann::json& port : j.value("connections", nlohmann::json::array()))
+        ports.push_back(port.value("nominalSize", std::string()));
+      *secondSize = OtherPortSize(*nominalSize, ports);
+    }
     return true;
   } catch (...) {
     return false;  // malformed sidecar — the part still imports, just without filter metadata
@@ -492,21 +510,17 @@ double CadBlockInsertUnitsScale(const AppCommandState& st, const CadBlockDefinit
   return CadBlockUnitsScale(def.units, drawUnits, inchesPerMeter);
 }
 
-void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBlockLibraryEntry>* out) {
-  assert(out != nullptr);
-  out->clear();
-  for (const CadBlockDefinition& d : st.drawing.blockDefs) {
-    if (d.name.empty() || d.dynamicAnonymous)
-      continue;
-    CadBlockLibraryEntry e;
-    e.name = d.name;
-    e.imported = true;
-    e.isFitting = d.partType != CadPipePartType::None;
-    e.partType = d.partType;
-    e.nominalSize = d.nominalSize;
-    e.pressureClass = d.pressureClass;
-    out->push_back(std::move(e));
-  }
+namespace {
+
+void DescribeStandardPart(const StandardPipePart& part, CadBlockLibraryEntry* e) {
+  e->standard = true;
+  e->automatic = part.automatic;
+  e->secondSize = part.secondSize;
+  e->description = part.description;
+}
+
+/// Appends the block files in the bundled library and the user's own.
+void CadBlocksCollectLibraryFiles(const AppCommandState& st, std::vector<CadBlockLibraryEntry>* out) {
   namespace fs = std::filesystem;
   fs::path dir = ResolveBundledAssetPath(fs::path("resources") / "blocks");
   if (dir.empty())
@@ -535,7 +549,7 @@ void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBl
     // fitting metadata — read it here so the library pane can filter/label without importing.
     // A malformed or missing sidecar leaves the entry listed, just without filter metadata.
     if (fitting)
-      (void)ReadFittingSidecar(p, &e.partType, &e.nominalSize, &e.pressureClass);
+      (void)ReadFittingSidecar(p, &e.partType, &e.nominalSize, &e.pressureClass, &e.secondSize);
     out->push_back(std::move(e));
   };
   for (const fs::directory_entry& ent : fs::directory_iterator(dir, ec)) {
@@ -564,6 +578,49 @@ void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBl
         addFile(ent.path(), true);
     }
   }
+}
+
+}  // namespace
+
+void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBlockLibraryEntry>* out) {
+  assert(out != nullptr);
+  out->clear();
+  for (const CadBlockDefinition& d : st.drawing.blockDefs) {
+    if (d.name.empty() || d.dynamicAnonymous)
+      continue;
+    CadBlockLibraryEntry e;
+    e.name = d.name;
+    e.imported = true;
+    e.isFitting = d.partType != CadPipePartType::None;
+    e.partType = d.partType;
+    e.nominalSize = d.nominalSize;
+    e.pressureClass = d.pressureClass;
+    if (const StandardPipePart* part = FindStandardPipePart(d.name); part && part->partType == d.partType) {
+      DescribeStandardPart(*part, &e);
+    } else {
+      std::vector<std::string> ports;
+      for (const CadBlockConnection& c : d.connections)
+        ports.push_back(c.nominalSize);
+      e.secondSize = OtherPortSize(d.nominalSize, ports);
+    }
+    out->push_back(std::move(e));
+  }
+  CadBlocksCollectLibraryFiles(st, out);
+  std::unordered_set<std::string> taken;
+  for (const CadBlockLibraryEntry& e : *out)
+    taken.insert(StringUtil::toLowerAsciiCopy(e.name));
+  for (const StandardPipePart& part : StandardPipeParts()) {
+    if (taken.count(StringUtil::toLowerAsciiCopy(part.name)) != 0)
+      continue;
+    CadBlockLibraryEntry e;
+    e.name = part.name;
+    e.isFitting = true;
+    e.partType = part.partType;
+    e.nominalSize = part.nominalSize;
+    e.pressureClass = part.pressureClass;
+    DescribeStandardPart(part, &e);
+    out->push_back(std::move(e));
+  }
   std::sort(out->begin(), out->end(), [](const CadBlockLibraryEntry& a, const CadBlockLibraryEntry& b) {
     if (a.imported != b.imported)
       return a.imported > b.imported;
@@ -573,6 +630,17 @@ void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBl
 
 bool CadBlocksImportLibraryEntry(AppCommandState& st, const CadBlockLibraryEntry& entry,
                                  std::vector<std::string>& log) {
+  if (entry.standard && CadBlockFindDef(st.drawing.blockDefs, entry.name) < 0) {
+    const StandardPipePart* part = FindStandardPipePart(entry.name);
+    CadBlockDefinition def;
+    std::string why;
+    if (!part || !BuildStandardPipePart(*part, &def, &why)) {
+      log.push_back("Pipe Fittings — could not build \"" + entry.name + "\": " + why);
+      return false;
+    }
+    st.drawing.blockDefs.push_back(std::move(def));
+    return true;
+  }
   if (entry.imported || entry.path.empty())
     return CadBlockFindDef(st.drawing.blockDefs, entry.name) >= 0;
   const int nBefore = static_cast<int>(st.drawing.blockDefs.size());
@@ -939,11 +1007,24 @@ static bool FindNearestPipeEndpoint(const AppCommandState& st, double px, double
 
 namespace {
 
+/// True, with the run, when a click at \p pick puts the part from the Pipe Fittings window on a pipe run. At a
+/// run's end a part joins the pipe there instead: splicing would leave a sliver beyond it. An olet sits on the
+/// side wherever it is.
+bool PickLandsOnPipeRun(const AppCommandState& st, const ray3d::Vec3& pick, int* run) {
+  if (!st.insertBlockPipeSpliceArmed || !CadPipeRunUnderPick(st, pick, run))
+    return false;
+  const int di = CadBlockFindDef(st.drawing.blockDefs, st.insertBlockName);
+  const bool olet =
+      di >= 0 && st.drawing.blockDefs[static_cast<size_t>(di)].partType == CadPipePartType::Olet;
+  return olet || !CadPipeRunEndUnderPick(st, *run, pick);
+}
+
 /// Where the block being inserted goes when it joins the connection point nearest (wx, wy, wz).
 struct InsertConnectorSnap {
   CadBlockXform xf;   ///< at the block's drawn size, unit scale included
   int pipeRun = -1;   ///< the run whose end it joins, or -1
   std::string message;
+  bool wrongSize = false;  ///< nothing joined because the ends in reach are another size
 };
 
 /// Shared by the click and the ghost, so the preview is the placement. False, with the reason in \p why
@@ -965,7 +1046,7 @@ bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, dou
                                                        &pipeNy, &pipeNz, &pipeRun);
   if (!foundPortRaw && !foundPipeEndRaw)
     return false;
-  const CadConnectionModeTarget portTarget = CadBlockClassifyPortTarget(tgt.ownerPartType);
+  const CadConnectionModeTarget portTarget = tgt.target;
   const double portD2 = (tgt.x - wx) * (tgt.x - wx) + (tgt.y - wy) * (tgt.y - wy) + (tgt.z - wz) * (tgt.z - wz);
   const double pipeD2 =
       (pipeX - wx) * (pipeX - wx) + (pipeY - wy) * (pipeY - wy) + (pipeZ - wz) * (pipeZ - wz);
@@ -995,7 +1076,11 @@ bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, dou
   // point logic," not always the first port defined.
   const CadBlockConnection* src = nullptr;
   bool usePipeEnd = false;
+  int bestRank = -1;
   double bestD2 = 0.0;
+  std::string otherSizes;  // a part's end and the end it was tried on, when they differ
+  const std::string pipeSize =
+      pipeRun >= 0 ? st.drawing.cadPipeRuns[static_cast<size_t>(pipeRun)].nominalSize : std::string();
   // Two passes, EXACT matches before default-fallback ones: a port whose mode is tagged for the
   // exact target under the cursor always outranks one that merely falls back to an `isDefault`
   // mode for the same target — otherwise two single-mode ports that both happen to be flagged
@@ -1014,12 +1099,29 @@ bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, dou
         continue;
       const bool tryPipe = pipeOk && (!portOk || pipeD2 < portD2);
       const double d2 = tryPipe ? pipeD2 : portD2;
-      if (!src || d2 < bestD2) {
+      // A reducer has a port for each size: the one that fits what is under the cursor joins it. A flange has
+      // an end to weld and a face to bolt: the end joins a fitting, which has no face to bolt to.
+      const std::string& targetSize = tryPipe ? pipeSize : tgt.nominalSize;
+      if (!targetSize.empty() && c->nominalSize != targetSize && !CadPipeSizeSuits(c->nominalSize, targetSize)) {
+        otherSizes = c->nominalSize + " does not join " + targetSize;
+        continue;
+      }
+      const bool welds = !tryPipe && portTarget == CadConnectionModeTarget::GenericPort &&
+                         tgt.ownerPartType != CadPipePartType::None &&
+                         CadBlockConnectionHasExactMode(*c, CadConnectionModeTarget::PipeEnd);
+      const int rank = welds ? 1 : 0;
+      if (rank > bestRank || (rank == bestRank && d2 < bestD2)) {
         src = c;
+        bestRank = rank;
         usePipeEnd = tryPipe;
         bestD2 = d2;
       }
     }
+  }
+  if (!src && !otherSizes.empty()) {
+    out->wrongSize = true;
+    *why = "INSERT — not joined: " + otherSizes + ".";
+    return false;
   }
   if (!src) {
     *why = insertedDef.connections.size() > 1
@@ -1092,8 +1194,8 @@ bool SubmitInsertBlockConnectorPick(AppCommandState& st, double wx, double wy, d
     // `optional` is the Pipe Fittings palette asking "snap if there is anything to snap to"
     // (REQ-350 (f)): a part staged beside the line is a placement, not a failure, so the
     // caller places it plainly and says so. Every other caller asked for a snap and gets the
-    // refusal by name (REQ-201).
-    if (!optional)
+    // refusal by name (REQ-201). An end of another size is told in both cases.
+    if (!optional || snap.wrongSize)
       log.push_back(why.empty() ? "INSERT — no connection port near that point (within 2 ft)." : why);
     return false;
   }
@@ -1130,7 +1232,7 @@ void BlockFittingStart(AppCommandState& st, std::vector<std::string>& log) {
   log.push_back(
       "BLOCKFITTING — part type [" +
       (def.partType == CadPipePartType::None ? std::string("none") : std::string(CadPipePartTypeTag(def.partType))) +
-      "] (elbow-90|elbow-45|tee|cross|reducer|flange|valve|coupling|cap|nozzle|other|none, "
+      "] (elbow-90|elbow-45|tee|olet|cross|reducer|flange|valve|coupling|cap|nozzle|other|none, "
       "Enter to keep current):");
 }
 
@@ -1531,8 +1633,9 @@ bool CadBlockInsertPreviewXform(const AppCommandState& st, double curX, double c
     std::string why;
     int run = -1;
     const ray3d::Vec3 cur{curX, curY, curZ};
-    const bool splices = phase == Ph::WaitInsertPoint && st.insertBlockPipeSpliceArmed &&
-                         CadPipeRunUnderPick(st, cur, &run) && !CadPipeRunEndUnderPick(st, run, cur);
+    const bool splices = phase == Ph::WaitInsertPoint && PickLandsOnPipeRun(st, cur, &run);
+    if (splices && CadPipeFitPreviewXform(st, run, st.insertBlockName, cur, out))
+      return true;
     if (!splices && ResolveInsertConnector(st, curX, curY, curZ,
                                             phase == Ph::WaitConnectorTarget ? 2.0 : InsertConnectorReach(st), &snap, &why)) {
       *out = snap.xf;
@@ -1624,9 +1727,7 @@ void SubmitInsertBlockPick(AppCommandState& st, double wx, double wy, double wz,
       const ray3d::Vec3 pick{static_cast<double>(wx), static_cast<double>(wy), static_cast<double>(wz)};
       const std::string armed = st.insertBlockName;
       int runIdx = -1;
-      // At a run's END the part joins the pipe there (step 2): splicing would cut the pipe and leave a
-      // sliver beyond the part.
-      if (CadPipeRunUnderPick(st, pick, &runIdx) && !CadPipeRunEndUnderPick(st, runIdx, pick)) {
+      if (PickLandsOnPipeRun(st, pick, &runIdx)) {
         st.insertBlockPipeSpliceArmed = false;
         stepengine::EndSession(st);
         if (CadPipeFitNamedAtPick(st, runIdx, armed, pick, log))

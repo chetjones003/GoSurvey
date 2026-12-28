@@ -96,17 +96,27 @@ void CadBlockRestoreDynGripOrig(AppCommandState& st, CadBlockRef* r);
 void LoadBundledBlockLibrary(AppCommandState& dest, std::vector<std::string>& log);
 
 void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBlockLibraryEntry>* out);
+/// What \ref CadPipeCatalogFind looks for.
+struct CadPipeCatalogQuery {
+  CadPipePartType partType = CadPipePartType::None;
+  std::string nominalSize;
+  CadPipePressureClass pressureClass = CadPipePressureClass::None;
+  std::string secondSize;     ///< a reducer's other end, or the branch; empty takes a user's part of any
+  bool standardParts = true;  ///< whether a standard part will do when the user has none
+  bool reportMissing = true;  ///< whether finding no part is worth a log line
+};
 /// Catalog lookup (issue #486 increment B4 / REQ-345): maps (size, class, part type) to a block
 /// definition name in the bundled/user fittings library, importing it into \p st.drawing.blockDefs if it
 /// was found but not yet imported. Refuses (returns false, reason pushed to \p log) when nothing
 /// matches, or when the match is ambiguous (more than one candidate) — never guesses among several.
 /// \p pressureClass may be `None` to mean "no restriction"; a specific class prefers an exact-tagged
 /// part and falls back to a class-agnostic one only if no exact match exists, mirroring
-/// `CadBlockResolveMode`'s own exact-then-default precedent. With \p reportMissing false, finding
-/// no part returns false without a log line.
-bool CadPipeCatalogFind(AppCommandState& st, CadPipePartType partType, const std::string& nominalSize,
-                        CadPipePressureClass pressureClass, std::string* outBlockName,
-                        std::vector<std::string>& log, bool reportMissing = true);
+/// `CadBlockResolveMode`'s own exact-then-default precedent.
+///
+/// The user's own parts come first. When none fits, the standard part of that kind is used (ADR 0025): the one
+/// marked automatic, so a type with several makes, such as an elbow, still has one answer.
+bool CadPipeCatalogFind(AppCommandState& st, const CadPipeCatalogQuery& query, std::string* outBlockName,
+                        std::vector<std::string>& log);
 /// `<UserDataDirectory>/blocks/fittings` — where LIBEXPORT writes user-authored fitting parts
 /// (issue #486 increment A3). Empty if the user data directory cannot be determined.
 [[nodiscard]] std::filesystem::path CadFittingLibraryExportDir();
@@ -116,8 +126,8 @@ bool CadBlocksImportLibraryEntry(AppCommandState& st, const CadBlockLibraryEntry
 /// One right-hand tab of the Pipe Fittings palette (REQ-350 (b), D-2026-09-24-a (1)). A tab is a
 /// CATEGORY, grouping several `CadPipePartType` values, because one tab per part type is ten vertical
 /// tabs in a tall window of which most are empty in any real library.
-enum class CadPipePaletteCategory : std::uint8_t { Fittings = 0, Flanges, Valves, Nozzles, Other };
-inline constexpr int kCadPipePaletteCategoryCount = 5;
+enum class CadPipePaletteCategory : std::uint8_t { Fittings = 0, Flanges, Valves, Nozzles, Olets, Other };
+inline constexpr int kCadPipePaletteCategoryCount = 6;
 
 /// The tab's label ("Flanges"), and the lower-case plural it reads as in prose ("flanges") for the
 /// empty-tab sentence. Two functions rather than one label plus `toLower` at the call site, because

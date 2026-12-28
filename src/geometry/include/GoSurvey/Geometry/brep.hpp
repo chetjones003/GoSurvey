@@ -785,6 +785,11 @@ struct Profile {
 /// `MakeCylinder` / `MakeCone` build, recipe included (GitHub #515, ADR-048 amendment).
 [[nodiscard]] bool Loft(const std::vector<Profile>& profiles, Solid* out, Problem* outWhy);
 
+/// \ref Loft made hollow: the material between the loft of \p outer and the loft of \p inner, which have the
+/// same number of profiles on the same planes, each inner one inside its outer one. The ends are rings.
+[[nodiscard]] bool LoftTube(const std::vector<Profile>& outer, const std::vector<Profile>& inner, Solid* out,
+                            Problem* outWhy);
+
 /// One segment of a \ref SweepPath: the span from `points[k]` to `points[k+1]`.
 struct SweepSegment {
   bool arc = false;    ///< false — a straight span. true — a circular arc.

@@ -1526,6 +1526,12 @@ void EditorWindow::BuildRibbonPages() {
         QStringList sizes; for (const auto& entry : kCadPipeNpsTable) sizes.append(QString::number(entry.nps) + "in");
         auto* size = combo("ribbonPipeSize", sizes);
         connect(size, &QComboBox::textActivated, this, [this](const QString& value) { ChoosePipeRunNominalSize(m_State, value.toUtf8().toStdString()); Refresh(); });
+        auto* fittings = new QCheckBox("Auto fittings", panel); fittings->setObjectName("ribbonPipeAutoFittings");
+        fittings->setToolTip("Auto fittings — PIPERUN puts an elbow at each 90 or 45 degree bend, and a tee or olet where it meets another run.\nTurn it off to place them by hand from the Pipe Fittings window.\nPIPERUN option: Fittings");
+        m_State.pipeRunAutoFittings = QSettings().value("editor/pipeAutoFittings", true).toBool();
+        fittings->setChecked(m_State.pipeRunAutoFittings);
+        grid->addWidget(fittings, 1, col - 1);
+        connect(fittings, &QCheckBox::toggled, this, [this](bool on) { m_State.pipeRunAutoFittings = on; QSettings().setValue("editor/pipeAutoFittings", on); });
       }
       if (name == "PointCloudCtx" && panelName == "Centerline Fit") {
         auto* radius = new QDoubleSpinBox(panel); radius->setObjectName("ribbonCenterlineRadius"); radius->setRange(0.05, 20); radius->setSingleStep(0.1); radius->setPrefix("Radius "); radius->setSuffix(" ft"); grid->addWidget(radius, 0, col);
@@ -1973,6 +1979,8 @@ void EditorWindow::RefreshRibbon() {
     const auto* pr = m_State.sessionAs<stepengine::PipeRunSession>();
     combo->setEnabled(!pr || pr->phase == stepengine::PipeRunPhase::WaitNominalSize);
   }
+  // Not blocked: PIPERUN's own Fittings option is saved the same way as a click here.
+  if (auto* fittings = ribbon->findChild<QCheckBox*>("ribbonPipeAutoFittings")) fittings->setChecked(m_State.pipeRunAutoFittings);
   if (auto* combo = ribbon->findChild<QComboBox*>("ribbonUcs")) {
     const QSignalBlocker block(combo); while (combo->count() > 7) combo->removeItem(7);
     for (const auto& frame : m_State.drawing.ucsNamed) combo->addItem(Text(frame.name.c_str()));

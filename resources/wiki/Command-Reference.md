@@ -46,8 +46,8 @@ for a compact list inside the program.
 | `ISOLINES` | — | Curves drawn around a curved solid face: ISOLINES [0-256], or bare to report | [[Commands/isolines]] |
 | `LOFT` | `LFT` | Loft a solid through two or more selected closed polylines or circles, in pick order | [[Commands/loft]] |
 | `MASSPROP` | `MASSPROPERTIES`, `SOLIDMASSPROP`, `MASSP` | Mass properties of every solid: volume, area, centroid, inertia, principal axes | [[Commands/massprop]] |
-| `PIPECATALOG` | `PCAT` | Look up a fitting in the library: PIPECATALOG <part type> <size> [class] | [[Commands/pipecatalog]] |
-| `PIPEFIT` | `PFIT` | Place a catalog fitting on the selected pipe run: PIPEFIT <part type> | [[Commands/pipefit]] |
+| `PIPECATALOG` | `PCAT` | Look up a fitting in the library: PIPECATALOG <part type> <size> [second size] [class] | [[Commands/pipecatalog]] |
+| `PIPEFIT` | `PFIT` | Place a catalog fitting on the selected pipe run: PIPEFIT <part type> [second size] | [[Commands/pipefit]] |
 | `PIPEJOIN` | `PJOIN` | Join two selected pipe runs of the same size and class | [[Commands/pipejoin]] |
 | `PIPEPALETTE` | `PIPEPAL` | Toggle the Pipe Fittings palette | [[Commands/pipepalette]] |
 | `PIPEPROP` | `PPROP` | Change nominal size and pressure class on selected pipe runs: PIPEPROP <size> [class] | [[Commands/pipeprop]] |

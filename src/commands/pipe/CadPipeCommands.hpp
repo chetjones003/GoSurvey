@@ -34,7 +34,9 @@ void CancelPipeRunCommand(AppCommandState& st);
 /// Open the command: requires exactly one `CadPipeRun` selected and a recognized \p partTypeTok
 /// (`CadPipePartType`'s own tags — valve, flange, reducer, coupling, ...); refuses immediately
 /// (never entering the command) otherwise, mirroring `PIPECATALOG`'s own inline-argument refusals.
-void StartPipeFitCommand(AppCommandState& st, const std::string& partTypeTok, std::vector<std::string>& log);
+/// \p secondSizeTok is a reducing tee's or olet's branch size or a reducer's small end; empty when not given.
+void StartPipeFitCommand(AppCommandState& st, const std::string& partTypeTok, const std::string& secondSizeTok,
+                         std::vector<std::string>& log);
 /// Flattens a `brep::Tessellation` into the flat per-vertex GL arrays the renderer uploads (REQ-313 /
 /// ADR-045): triangle vertices, one normal per vertex, and the owning face id per TRIANGLE. Shared by
 /// the viewport's solid display cache and REQ-350's part thumbnails, so the two cannot disagree about
@@ -57,6 +59,9 @@ void ExpandTessellation(const brep::Tessellation& t, std::vector<float>* verts, 
 /// refuses when several parts match a type.
 bool CadPipeFitNamedAtPick(AppCommandState& st, int runIdx, const std::string& blockName,
                            const ray3d::Vec3& pick, std::vector<std::string>& log);
+/// Where \ref CadPipeFitNamedAtPick would put the part, for the ghost; false where it would refuse.
+[[nodiscard]] bool CadPipeFitPreviewXform(const AppCommandState& st, int runIdx, const std::string& blockName,
+                                          const ray3d::Vec3& pick, CadBlockXform* out);
 /// Handle a viewport click: the station point to splice the fitting in at. Always ends the command,
 /// success or refusal — there is nothing left to pick after one point.
 void SubmitPipeFitViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);

@@ -321,14 +321,22 @@ TEST_CASE("PIPERUN refuses a point the pipe cannot turn to and keeps the route",
   AppCommandState st;
   std::vector<std::string> log;
   st.pipeRunNominalSize = "4in";
+  // 2,0,0 doubles back. The last leg is bent, not fitted: the switch is off, or no elbow turns 30 degrees.
+  std::vector<const char*> lines{"0,0,0", "10,0,0", "2,0,0", "10,5,0", ""};
+  std::vector<double> route{0, 0, 0, 10, 0, 0, 10, 5, 0};
+  SECTION("fittings off") { st.pipeRunAutoFittings = false; }
+  SECTION("fittings on") {
+    lines[3] = "20,5.773502692,0";
+    route = {0, 0, 0, 10, 0, 0, 20, 5.773502692, 0};
+  }
   StartPipeRunAtCurrentSize(st, log);
-  for (const char* line : {"0,0,0", "10,0,0", "2,0,0", "10,5,0", ""}) {  // 2,0,0 doubles back
+  for (const char* line : lines) {
     char buf[256];
     std::snprintf(buf, sizeof buf, "%s", line);
     ProcessCommandLineSubmit(buf, sizeof buf, st, log);
   }
   REQUIRE(st.drawing.cadPipeRuns.size() == 1);
-  CHECK(st.drawing.cadPipeRuns[0].vertsXyz == std::vector<double>{0, 0, 0, 10, 0, 0, 10, 5, 0});
+  CHECK(st.drawing.cadPipeRuns[0].vertsXyz == route);
   for (const std::string& line : log)
     CHECK(line.find("PIPECATALOG") == std::string::npos);  // a smooth bend is not a problem to report
 }
