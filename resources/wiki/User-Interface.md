@@ -36,13 +36,9 @@ adjacent buttons give quick access to New, Open, Save, Undo, and Redo.
 | **Save as Template…** | — | Saves reusable standards and setup as a `.gst` without changing the drawing |
 | **Import DXF…** | — | Replaces the CAD geometry from a DXF; keeps survey points ([[Import and Export]]) |
 | **Export DXF…** | — | Writes an ASCII DXF (AC1032) |
-| **Import DWG…** | — | Needs an external converter; greyed out if none is installed |
-| **Export DWG…** | — | Needs an external converter; warns about what is lost first |
+| **Import DWG…** | — | Reads a DWG into this drawing |
+| **Export DWG…** | — | Writes a DWG copy; lists anything the format cannot hold |
 | **Quit Application** | — | Prompts if any tab has unsaved changes |
-
-> **Note** — the DWG items stay disabled until a converter is found. Hover them and the tooltip
-> reads: *DWG needs a converter: install the free ODA File Converter, or set
-> `GOSURVEY_DWG_CONVERTER` to ODAFileConverter.exe or accoreconsole.exe.*
 
 ### Edit
 
@@ -220,10 +216,10 @@ Bottom of the window.
 |---|---|
 | **MODEL / PAPER / FLOAT** | Current space. Click to toggle model against the current layout. **FLOAT** means you are editing the model through a viewport — click it, or press `Esc`, to leave |
 | **VPLOCK** | Viewport zoom lock. ON = pan and zoom always move the sheet. OFF = while editing a viewport in place, pan and zoom adjust that viewport model framing |
-| **OSNAP** | Object snap on and off (`F3`). **Right-click it** for the snap-type checklist |
+| **OSNAP** | Object snap on and off (`F3`). **Right-click it** for the snap-type checklist. **3D Snap** (`F4`) has a checklist of its own |
 | **ORTHO** | Ortho constraint on and off (`F8`) |
 | **GRID** | Drawing grid on and off |
-| **POLAR** | Polar tracking — **the button toggles but has no effect yet** |
+| **POLAR** | Polar tracking on and off (`F10`). **Right-click it** for the increment and extra angles |
 | **Plot scale** | Annotation-scale dropdown, e.g. `1" = 50'`. Same as `PLOTSCALE` |
 | **Annotation scale** | Sets the scale that annotative objects are sized for, in model space and paper space. It never moves the view. A new drawing starts with AutoCAD's standard list. See [[Views and Navigation]] |
 | **MULTI** | Multi Selection: choose between objects that overlap where you click |

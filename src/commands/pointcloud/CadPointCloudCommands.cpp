@@ -609,6 +609,7 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
   sess->p1X = fit.p1X;
   sess->p1Y = fit.p1Y;
   sess->p1Z = fit.p1Z;
+  sess->radius = fit.radius;
 }
 
 void SubmitExtractCenterlineViewportPick(AppCommandState& st, std::vector<std::string>& log) {
@@ -623,7 +624,8 @@ void SubmitExtractCenterlineViewportPick(AppCommandState& st, std::vector<std::s
   st.drawing.pushLine(CadLineRecord{sess->p0X, sess->p0Y, sess->p0Z, sess->p1X, sess->p1Y, sess->p1Z});
   st.drawing.userLineAttrs.push_back(MakeNewEntityAttrs(st));
   BumpCadGpuCache(st);
-  log.push_back("EXTRACTCENTERLINE — line placed along the fitted cylinder axis.");
+  log.push_back("EXTRACTCENTERLINE — centerline placed. The fitted pipe is " +
+                FormatLinear(2.0 * sess->radius, st.displayLinearPrecision) + " across.");
 }
 
 bool ImportGltfModel(AppCommandState& st, const std::string& path, double unitScale, double insX, double insY,

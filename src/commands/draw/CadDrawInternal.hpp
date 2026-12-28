@@ -155,7 +155,7 @@ static inline bool HandleSplineTextInput(const std::string& lineIn, AppCommandSt
     log.push_back("SPLINE — last draft point removed.");
     return true;
   }
-  if (option == "CLOSE" || option == "CL") {
+  if (option == "CLOSE" || option == "CL" || option == "C") {
     (void)FinishSplineDraft(st, true, log);
     return true;
   }

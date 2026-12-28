@@ -1129,7 +1129,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
         static_cast<int>(m_AuditMatches.matches.size()), *current);
     if (m_Annotations.SetScales({{m_AuditPage, next}})) {
       SceneChanged();
-      m_AuditSummary->setText(QString("Scale updated to %1. This change can be undone.").arg(QString::fromUtf8(next.RatioText().c_str())));
+      m_AuditSummary->setText(m_AuditSummary->text() + QString("<br>Scale updated to %1. This change can be undone.").arg(QString::fromUtf8(next.RatioText().c_str())));
     }
   });
   m_AuditPoll = new QTimer(this);
@@ -2833,19 +2833,18 @@ void PdfWindow::PollScaleAudit() {
     return;
   }
   m_AuditMatches = std::move(outcome.matches);
-  const auto* scale = EffectiveScale(m_AuditPage);
-  const pdfview::PageScale unknown{};
-  m_AuditResult = pdfview::AuditDimensions(m_AuditMatches, scale ? *scale : unknown, m_Limits);
-  m_AuditSelected = !m_AuditResult.offenders.empty() ? m_AuditResult.offenders.front() :
-      (!m_AuditMatches.matches.empty() ? 0 : -1);
   m_AuditReady = true;
   RefreshScaleAudit();
+  m_AuditSelected = !m_AuditResult.offenders.empty() ? m_AuditResult.offenders.front() :
+      (!m_AuditMatches.matches.empty() ? 0 : -1);
 }
 
 void PdfWindow::RefreshScaleAudit() {
   if (!m_AuditReady || !m_Document || m_AuditPage < 0) return;
   const bool dark = !qApp->property("cadLightTheme").toBool();
   const auto* scale = EffectiveScale(m_AuditPage);
+  m_AuditScale = scale ? *scale : pdfview::PageScale{};
+  m_AuditResult = pdfview::AuditDimensions(m_AuditMatches, m_AuditScale, m_Limits);
   const auto& matches = m_AuditMatches.matches;
   QString summary = QString("<b>Page %1 · %2 dimensions matched</b> · %3 unmatched text runs · %4 unmatched dimension lines")
       .arg(m_AuditPage + 1).arg(matches.size()).arg(m_AuditMatches.unmatchedText).arg(m_AuditMatches.unmatchedLines);
@@ -2876,6 +2875,7 @@ void PdfWindow::RefreshScaleAudit() {
     const auto& match = matches[static_cast<std::size_t>(index)];
     const auto& result = m_AuditResult.results[static_cast<std::size_t>(index)];
     pdfview::PageScale implied = scale ? *scale : pdfview::PageScale{};
+    implied.label.clear(); // a preset's name would hide the implied value
     implied.realValue = match.metresPerPt * 72.0 / pdfview::UnitInMetres(implied.realUnit);
     QStringList cells{QString::fromUtf8(match.text.c_str()),
       QString("%1 %2").arg(result.measured, 0, 'f', 3).arg(pdfview::UnitLabel(match.unit)),

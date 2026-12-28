@@ -320,6 +320,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   };
   m_Viewport->textEntered = [this](const QString& text) { if (m_CommandBar->isHidden()) m_CommandBar->ToggleVisible(); m_Command->setFocus(); m_Command->insert(text); };
   m_Viewport->cursorChanged = [this](double x, double y, double z) {
+    // PIPERUN's compass locks the point it takes, not the crosshair; read out the point it will take.
+    if (const auto compass = CadPipeRunCompassPlane(m_State); compass && !m_State.viewportSnapPickValid) {
+      const ray3d::Vec3& last = compass->point;
+      ApplyPipeRunCompassFromAnchor(m_State, last.x, last.y, &x, &y, true, last.z, z, &z);
+    }
     m_DynamicCursor = {x + m_State.drawing.worldDocumentOriginX, y + m_State.drawing.worldDocumentOriginY, z};
     const auto local = ucs::WorldToTypedPoint(m_State.activeUcs, m_DynamicCursor);  // as typed (#1797)
     const int prec = std::clamp(m_State.displayLinearPrecision, 0, 8);
@@ -811,6 +816,9 @@ bool EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QSt
     m_State.activeDocFilePath.clear();
     m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   }
+  // A new drawing has its layer 0 from the start: without the row, objects on it drew in the renderer's
+  // per-type fallback colours until something opened the layer list.
+  SyncDrawingLayerTableWithGeometry(m_State);
   SeedFieldToFinishLibraryForActiveDrawing(projectUid);
   m_Viewport->InvalidateGeometry();
   Refresh();
@@ -1846,6 +1854,11 @@ void EditorWindow::RefreshToolspace() {
 void EditorWindow::Refresh() {
   if (m_Refreshing) return;
   m_Refreshing = true;
+  if (m_SurfaceWindowsGeneration != m_DocumentGeneration) {  // these measure the drawing they were opened on
+    m_SurfaceWindowsGeneration = m_DocumentGeneration;
+    for (const char* name : {"volumesDialog", "surfaceCrossingsDialog", "quickProfileWindow"})
+      delete findChild<QDialog*>(name);
+  }
   if (m_State.pendingF2fAliasSync) {
     const auto beforeAliases = std::move(m_State.pendingF2fAliasesBefore);
     m_State.pendingF2fAliasesBefore.clear();

@@ -45,12 +45,12 @@ StepDescriptor PdfAttachSession::currentStep(const AppCommandState&) const {
                                   false, false, dyn);
   }
   if (phase == PAP::WaitScaleRef) {
-    return StepDescriptor::Custom("PDFATTACH: Second point for scale | ESC cancel",
-                                  StepClickRoute::Ignore, BlankEnterPolicy::Custom);
+    return StepDescriptor::Custom("PDFATTACH: Sheet width — click, or type units per sheet inch | Enter keeps the scale",
+                                  StepClickRoute::PdfAttachInsertPoint, BlankEnterPolicy::Custom);
   }
   if (phase == PAP::WaitRotationPt) {
-    return StepDescriptor::Custom("PDFATTACH: Rotation reference point | ESC cancel",
-                                  StepClickRoute::Ignore, BlankEnterPolicy::Custom);
+    return StepDescriptor::Custom("PDFATTACH: Rotation — click, or type an angle | Enter keeps the angle",
+                                  StepClickRoute::PdfAttachInsertPoint, BlankEnterPolicy::Custom);
   }
   return StepDescriptor::Custom("PDFATTACH: Configure in the dialog",
                                 StepClickRoute::Ignore, BlankEnterPolicy::Custom);
@@ -69,6 +69,26 @@ StepSubmitResult PdfAttachSession::onText(AppCommandState& st, const std::string
     SubmitPdfAttachInsertPoint(st, px, py, log);
     return StepSubmitResult::Handled;
   }
+  if (phase == PAP::WaitScaleRef) {
+    double unitsPerInch = 0.0;
+    if (!ParseDistanceToken(trimmedLine, false, false, &unitsPerInch, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
+      log.push_back("PDFATTACH — type how many drawing units one inch on the sheet stands for, such as 40.");
+      return StepSubmitResult::Handled;
+    }
+    st.pdfAttachScale = unitsPerInch;
+    ContinuePdfAttach(st, log);
+    return StepSubmitResult::Handled;
+  }
+  if (phase == PAP::WaitRotationPt) {
+    double degrees = 0.0;
+    if (!ParseAngleToken(trimmedLine, &degrees, nullptr)) {
+      log.push_back("PDFATTACH — type the rotation in degrees, counterclockwise.");
+      return StepSubmitResult::Handled;
+    }
+    st.pdfAttachRotDeg = degrees;
+    ContinuePdfAttach(st, log);
+    return StepSubmitResult::Handled;
+  }
   if (phase == PAP::WaitDialog || phase == PAP::Building)
     log.push_back("PDFATTACH — complete the attach dialog, or ESC to cancel.");
   else
@@ -76,12 +96,15 @@ StepSubmitResult PdfAttachSession::onText(AppCommandState& st, const std::string
   return StepSubmitResult::Handled;
 }
 
+StepSubmitResult PdfAttachSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
+  if (phase == PdfAttachPhase::WaitScaleRef || phase == PdfAttachPhase::WaitRotationPt)
+    ContinuePdfAttach(st, log);
+  return StepSubmitResult::Handled;
+}
+
 void PdfAttachSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                       std::vector<std::string>& log) {
-  if (phase == PdfAttachPhase::WaitInsertPoint) {
-    SubmitPdfAttachInsertPoint(st, pick.localX,
-                               static_cast<double>(pick.localY), log);
-  }
+  SubmitPdfAttachInsertPoint(st, pick.localX, static_cast<double>(pick.localY), log);
 }
 
 void PdfAttachSession::onCancel(AppCommandState& st, std::vector<std::string>& log) {
@@ -219,7 +242,7 @@ void VpThawSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
 }
 
 StepDescriptor ExtractCenterlineSession::currentStep(const AppCommandState&) const {
-  return StepDescriptor::Custom("", StepClickRoute::ExtractCenterlinePick, BlankEnterPolicy::Custom);
+  return StepDescriptor::Custom("Hover a scanned pipe and click", StepClickRoute::ExtractCenterlinePick, BlankEnterPolicy::Custom);
 }
 
 StepSubmitResult ExtractCenterlineSession::onText(AppCommandState&, const std::string&,

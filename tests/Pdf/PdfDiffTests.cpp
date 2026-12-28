@@ -115,6 +115,9 @@ TEST_CASE("automatic alignment finds a known shift, scale and 2 degree rotation"
   const AutoResult r = AutoAlign(Sheet(base), kH, Sheet(rev), kH, kPpp);
   REQUIRE(r.matched);
   CHECK(r.confidence > 0.9);
+  // An alignment picked by hand is scored as picked: the right one high, none at all low.
+  CHECK(AlignmentConfidence(Sheet(base), kH, Sheet(rev), kH, kPpp, truth) > 0.9);
+  CHECK(AlignmentConfidence(Sheet(base), kH, Sheet(rev), kH, kPpp, {}) < kLowConfidence);
   for (const Pt q : {Pt{0, 0}, Pt{kW, 0}, Pt{kW, kH}, Pt{0, kH}, Pt{400, 300}}) {
     CHECK(r.xf.Apply(q).x == Approx(truth.Apply(q).x).margin(0.5));
     CHECK(r.xf.Apply(q).y == Approx(truth.Apply(q).y).margin(0.5));
@@ -187,6 +190,47 @@ TEST_CASE("a revision shifted by 5 pt reports no changes after automatic alignme
   pdfview::Bitmap aligned;
   ResampleAligned(revBmp, static_cast<float>(kH), static_cast<float>(kPpp), al.xf, baseBmp.w, baseBmp.h, static_cast<float>(kPpp), static_cast<float>(kH), aligned);
   CHECK(pdfdiff::FindChanges(baseBmp, aligned, kPpp, kH, {}).regions.empty());
+}
+
+TEST_CASE("a number whose digits changed in place is found from the text, whatever the ink says", "[pdf][req393]") {
+  const std::vector<pdfview::DimText> base{{"101.90", 100, 100, 140, 112}, {"101.65", 100, 130, 140, 142}, {"GONE", 300, 300, 340, 312}};
+  // The revision sits 5 pt to the right; one value changed, one did not, one run is new.
+  const std::vector<pdfview::DimText> rev{{"101.09", 105, 100, 145, 112}, {"101.65", 105, 130, 145, 142}, {"NEW", 205, 200, 235, 212}};
+  const Transform shift{1, 0, -5, 0};
+  const TextChanges found = FindTextChanges(base, rev, shift);
+  REQUIRE(found.base.size() == 1);
+  REQUIRE(found.revision.size() == 1);
+  CHECK(found.base[0].y0 == Approx(100));
+  CHECK(found.revision[0].x0 == Approx(105));
+  // Without the alignment the runs no longer share a place, so nothing is claimed.
+  CHECK(FindTextChanges(base, rev, {}).base.empty());
+
+  // On a revision turned two degrees a long run's box is several points taller than its words.
+  constexpr double kTurn = 2.0 * 3.14159265358979323846 / 180.0;
+  const Transform turned{std::cos(kTurn), std::sin(kTurn), 40, -12};
+  const auto onTurnedSheet = [&](const char* text, float x0, float y0, float x1, float y1) {
+    const Transform back = turned.Inverse();
+    pdfview::DimText t{text, 1e9f, 1e9f, -1e9f, -1e9f};
+    for (const Pt corner : {Pt{x0, y0}, Pt{x1, y0}, Pt{x1, y1}, Pt{x0, y1}}) {
+      const Pt p = back.Apply(corner);
+      t.x0 = std::min(t.x0, static_cast<float>(p.x)); t.y0 = std::min(t.y0, static_cast<float>(p.y));
+      t.x1 = std::max(t.x1, static_cast<float>(p.x)); t.y1 = std::max(t.y1, static_cast<float>(p.y));
+    }
+    return t;
+  };
+  const std::vector<pdfview::DimText> longBase{{"RIM ELEVATION 101.90", 100, 100, 250, 112}, {"UP 7", 400, 100, 412, 250}};
+  const auto turnedFound = FindTextChanges(longBase, {onTurnedSheet("RIM ELEVATION 101.09", 100, 100, 250, 112), onTurnedSheet("UP 9", 400, 100, 412, 250)}, turned);
+  CHECK(turnedFound.base.size() == 2);
+  CHECK(FindTextChanges(longBase, {onTurnedSheet("RIM ELEVATION 101.90", 100, 100, 250, 112)}, turned).base.empty());
+
+  // A unit marked changed is reported even when the two pictures are the same.
+  pdfview::Bitmap sheet = Blank(300, 200);
+  Draw(sheet, 200, {{100, 100, 110, 100}, {114, 100, 124, 100}});
+  PixRect unit{98, 95, 128, 105};
+  CHECK(pdfdiff::FindChanges(sheet, sheet, kPpp, 200, {}, {unit}, {unit}).regions.empty());
+  unit.changed = true;
+  const auto marked = pdfdiff::FindChanges(sheet, sheet, kPpp, 200, {}, {unit}, {unit}).regions;
+  REQUIRE(marked.size() == 1);
 }
 
 TEST_CASE("Write changes as markups: one annotation per region, right kind and box, sources untouched", "[issue732][req393]") {

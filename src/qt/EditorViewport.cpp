@@ -975,9 +975,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
     std::vector<PdfAttachment> pdfForRender;
     const std::vector<PdfAttachment>* pdfAttachments = &m_State.drawing.pdfAttachments;
     const auto* pdfSess = m_State.sessionAs<stepengine::PdfAttachSession>();
-    const bool placingPdf = pdfSess &&
-        pdfSess->phase == stepengine::PdfAttachPhase::WaitInsertPoint &&
-        m_State.pdfAttachPreviewReady;
+    const bool placingPdf = pdfSess && pdfSess->placing() && m_State.pdfAttachPreviewReady;
     const bool modifyingPdf = (m_State.active == AppCommandState::Kind::Move ||
         m_State.active == AppCommandState::Kind::Copy || m_State.active == AppCommandState::Kind::Scale ||
         m_State.active == AppCommandState::Kind::Rotate || m_State.active == AppCommandState::Kind::Array ||
@@ -991,10 +989,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         pdfForRender.push_back(PdfRenderCopy(attachment));
       if (placingPdf) {
         PdfAttachment ghost = PdfRenderCopy(m_State.pdfAttachPreview);
-        ghost.insertX = m_Cursor.x;
-        ghost.insertY = m_Cursor.y;
-        ghost.scale = m_State.pdfAttachScale;
-        ghost.rotationDeg = m_State.pdfAttachRotDeg;
+        PdfAttachPlaceAtCursor(m_State, m_Cursor.x, m_Cursor.y, ghost);
         pdfForRender.push_back(std::move(ghost));
       }
       AppendModifyPdfGhostPreviews(m_State, m_Cursor.x, m_Cursor.y,
@@ -1644,7 +1639,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
   }
   if (!m_Ready) painter.drawText(rect(), Qt::AlignCenter, m_Error);
   painter.setPen(QColor("#7593ad"));
-  if (!paperSpace) painter.drawText(18, height() - 20, "WCS");
+  if (!paperSpace) painter.drawText(18, height() - 20, CadUcsIsWorld(m_State) ? "WCS" : "UCS");
   const viewcube::Scene cube = CubeScene();
   if (!paperSpace) PaintViewCube(painter, cube, m_PointerInside ? viewcube::HitTest(cube, m_Last.x(), m_Last.y()) : viewcube::Hit{});
   // PAN and ORBIT show their own native cursor (RefreshCommandCursor); painting the crosshair too would
@@ -1820,12 +1815,6 @@ void EditorViewport::leaveEvent(QEvent* event) {
   m_State.viewportHoverSurveyPointIndex = -1;
   update();
   QOpenGLWidget::leaveEvent(event);
-}
-
-bool EditorViewport::WorldPoint(QPointF point, ray3d::Vec3& world) const {
-  const auto ray = CadViewCamera(m_State).ScreenRay(point.x(),
-      point.y(), width(), height());
-  return ray3d::RayPlaneIntersect(ray, CadActiveWorkPlane(m_State), &world);
 }
 
 QRectF EditorViewport::ViewportScreenRect(const Viewport& viewport) const {
@@ -2008,6 +1997,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     }
     m_State.viewportSnapPickValid = m_Snap.valid;
     if (m_Snap.valid) m_State.viewportSnapPickKind = static_cast<int>(m_Snap.kind);
+    m_State.viewportSnapPickNearest = OnSolidNearest();
     m_State.viewportSnapPickLocalX = m_Cursor.x;
     m_State.viewportSnapPickLocalY = m_Cursor.y;
     m_State.viewportSnapPickLocalZ = m_Cursor.z;
@@ -2016,6 +2006,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     m_State.uiCursorWorldX = CadCoord::WorldXFromLocal(m_State, m_Cursor.x);
     m_State.uiCursorWorldY = CadCoord::WorldYFromLocal(m_State, m_Cursor.y);
     m_State.uiCursorWorldZ = m_Cursor.z;
+    CadResolveSolidCursor(m_State, m_Cursor, CadViewIsPlan(m_State) ? nullptr : &ray);
     m_State.alignmentCursorReadout = AlignmentCursorReadout(m_State, m_Cursor.x, m_Cursor.y, camera.orthoHalfH * 0.1);
     if (cursorChanged) cursorChanged(m_Cursor.x, m_Cursor.y, m_Cursor.z);
     if (midCmdUsesSnap) {  // a pick spends the tracking points; the next point starts clean
@@ -2072,6 +2063,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       event->accept();
       return;
     }
+    if (m_State.active == AppCommandState::Kind::ExtractCenterline) UpdateExtractCenterlineHover(m_State, ray);
     bool overlayHandled = false;
     if (route == ViewportClickRoute::SubObjectFacePick &&
         m_State.active == AppCommandState::Kind::SectionPlane) {
@@ -2090,6 +2082,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     if (!overlayHandled && (route == ViewportClickRoute::IdleSelection ||
                             route == ViewportClickRoute::GizmoHandlePick) &&
         (m_State.gizmoDragActive || !(event->modifiers() & Qt::ControlModifier))) {
+      m_SelectionPress = m_Last;
       overlayHandled = SubmitGizmoClick(m_State, ray,
           static_cast<double>(CadSnap::WorldToleranceFromPixels(
               height(), camera.orthoHalfH, kGizmoHandleGrabPx)), m_Log);
@@ -2658,7 +2651,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     ExtendDragPath(m_Last);
     TryStartLasso(LeftHeldMs(*event));
   }
-  ClearTransientInput();
+  ForgetCursorSnap();
   if (WorldPoint(m_Last, m_Cursor)) {
     const Camera camera = CadViewCamera(m_State);
     const bool paperTrimHover = m_State.active == AppCommandState::Kind::Trim &&
@@ -2675,6 +2668,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     }
     auto ray = camera.ScreenRay(m_Last.x(), m_Last.y(),
         width(), height());
+    if (m_State.active == AppCommandState::Kind::ExtractCenterline) UpdateExtractCenterlineHover(m_State, ray);
     const bool sectionGripDrag = m_State.sectionPlaneGripDrag >= 0;
     const auto overrideKind = static_cast<CadSnap::Kind>(m_State.objectSnapKindOverrideKind);
     const auto* onlyKind = m_State.objectSnapKindOverrideValid ? &overrideKind : nullptr;
@@ -2794,9 +2788,11 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     m_State.viewportSnapPickLocalY = m_Cursor.y;
     m_State.viewportSnapPickLocalZ = m_Cursor.z;
     if (m_Snap.valid) m_State.viewportSnapPickKind = static_cast<int>(m_Snap.kind);
+    m_State.viewportSnapPickNearest = OnSolidNearest();
     m_State.uiCursorWorldX = CadCoord::WorldXFromLocal(m_State, m_Cursor.x);
     m_State.uiCursorWorldY = CadCoord::WorldYFromLocal(m_State, m_Cursor.y);
     m_State.uiCursorWorldZ = m_Cursor.z;
+    CadResolveSolidCursor(m_State, m_Cursor, CadViewIsPlan(m_State) ? nullptr : &ray);
     SyncSelectionBoxAnchor();
     RefreshSelectionBoxPreview();
     const auto route = ViewportClickRouteFor(m_State);

@@ -826,7 +826,8 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
         height(), camera.orthoHalfH, kGizmoHandleGrabPx);
     if (m_State.sectionPlaneGripDrag >= 0)
       (void)SubmitSectionPlaneClick(m_State, ray, tol, m_Log);
-    else if (m_State.gizmoDragActive)
+    // A click on a handle only takes hold of it, for a typed distance or a second click; a drag ends here.
+    else if (m_State.gizmoDragActive && PressWasDrag(*event))
       (void)SubmitGizmoClick(m_State, ray, tol, m_Log);
     if (changed) changed();
     update();

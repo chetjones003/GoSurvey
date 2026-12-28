@@ -127,6 +127,11 @@ enum class CadCommandKind : std::uint8_t {
   AddLineLabels,
   PointCloudClip,
   PointCloudClass,
+  SurfaceLabelPick,
+  SurfaceLegendPick,
+  SurfaceVisibilityPick,
+  VolumeTablePick,
+  DrapePick,
 };
 
 namespace stepengine {

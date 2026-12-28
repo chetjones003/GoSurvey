@@ -36,7 +36,7 @@ All transparent commands start with a leading apostrophe (**`'`**, e.g. `'BD`, `
 |---|---|---|
 | `'NE` | Northing / Easting | Enter `Northing, Easting` (surveyor N,E order) |
 | `'GN` | Grid Northing / Easting | Grid coordinates with active drawing Combined Scale Factor (CSF) |
-| `'LL` | Latitude / Longitude | Geographic coordinates (when a coordinate system / zone is configured) |
+| `'LL` | Latitude / Longitude | Geographic coordinates (when a coordinate system / zone is configured). `39.7555 -105.2211` or `39.7555N 105.2211W` |
 | `'SE` | Station & Elevation | Set Z elevation from a station/elevation pair |
 | `'GR` | Grade & Distance | Enter grade `%` (or `H:V` slope) and horizontal distance to compute the next 3D point |
 
@@ -88,6 +88,8 @@ GoSurvey accepts all standard surveying angle formats anywhere an angle or beari
 `end` (Endpoint) · `mid` (Midpoint) · `cen` (Center) · `int` (Intersection) · `per` (Perpendicular) · `qua` (Quadrant) · `srv` (Survey Point) · `nea` (Nearest) · `nod` (Node) · `geo` (Geometric Center) · `app` (Apparent Intersection) · `srf` (Surface) · `sta` (Station) · `cur` (Any Point)
 
 ### Supported Functions & Vectors
+- **Feet and inches, and angles, inside an expression**: `(2'6" + 4) / 2`, `100*sin(45d30'30")`
+- **Elevation**: a snapped point keeps its own elevation, so `end + [0, 0, 4]` is four feet above that corner
 - **3D vectors**: `[dx, dy, dz]` or `[dx, dy]` (e.g. `[0, 1, 0]`, `end + [10, 0, 0]`)
 - **Trig (degrees)**: `sin(x)`, `cos(x)`, `tan(x)`, `asin(x)`, `acos(x)`, `atan(x)`, `atan2(y, x)`
 - **Math**: `sqrt(x)`, `sqr(x)`, `abs(x)`, `ln(x)`, `log(x)`, `exp(x)`, `round(x)`, `floor(x)`, `ceil(x)`, `dms(DD.MMSS)`, `pi`, `e`

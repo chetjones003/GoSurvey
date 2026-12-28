@@ -7,13 +7,16 @@
 #include "QtTheme.hpp"
 
 #include <QColor>
+#include <QAbstractItemView>
 #include <QComboBox>
 #include <QDialog>
+#include <QHeaderView>
 #include <QIcon>
 #include <QLabel>
 #include <QPixmap>
 #include <QPalette>
 #include <QString>
+#include <QTableWidget>
 #include <QVBoxLayout>
 
 #include <string>
@@ -92,6 +95,19 @@ inline QLabel* AddBanner(QVBoxLayout* root, QWidget* parent, const QString& titl
 inline void StyleDialog(QDialog* dialog) {
   const bool dark = dialog->palette().color(QPalette::Window).lightness() < 128;
   dialog->setStyleSheet("QLabel#surfaceBanner { " + QtCardRules(dark) + " padding:8px 12px; }");
+}
+
+/// An empty read-only list, one row picked at a time.
+inline QTableWidget* ListTable(QWidget* parent, const char* name, const QStringList& headers) {
+  auto* table = new QTableWidget(0, static_cast<int>(headers.size()), parent);
+  table->setObjectName(name);
+  table->setHorizontalHeaderLabels(headers);
+  table->verticalHeader()->setVisible(false);
+  table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+  table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  table->setSelectionBehavior(QAbstractItemView::SelectRows);
+  table->setSelectionMode(QAbstractItemView::SingleSelection);
+  return table;
 }
 
 }  // namespace surfaceui

@@ -14,7 +14,7 @@ snaps like any other polyline.
 RECT — pick the first corner (or type X,Y):
 ```
 
-1. **First corner** — click or type `X,Y`.
+1. **First corner** — click or type `X,Y`. The rectangle lies at this corner's elevation.
 2. **Opposite corner** — click, type a size, or type a point:
    - **Length and Width.** The boxes beside the cursor open on **Length** and **Width** and show the
      size as you move. Type the length, press `Tab`, type the width, press `Enter`. The preview draws

@@ -641,7 +641,8 @@ void EditorWindow::RefreshProperties() {
     static const QHash<QString, QString> kIcons = {
         {"propertiesGeneral", "layers"},           {"propertiesAnnotationScale", "scale-list"},
         {"propertiesGeometry", "param-xy"},        {"propertiesDerived", "measure-distance"},
-        {"propertiesObjectDetails", "properties"}, {"propertiesSectionPlane", "section-plane"},
+        {"propertiesObjectDetails", "properties"}, {"propertiesPipe", "pipe-network"},
+        {"propertiesSectionPlane", "section-plane"},
         {"propertiesGrading", "grading"},          {"propertiesSurface", "surface-tin"},
         {"propertiesSpline", "draw-spline"},       {"propertiesAlignment", "alignment"},
         {"propertiesFieldToFinish", "layers"},
@@ -1303,6 +1304,14 @@ void EditorWindow::RefreshProperties() {
     hint->setWordWrap(true);
     geometryRows->addWidget(hint);
   }
+  if (!effectiveSelection.empty() && std::all_of(effectiveSelection.begin(), effectiveSelection.end(), [](const auto& e) {
+        return e.type == SelectedEntity::Type::PipeRun;
+      })) {
+    std::vector<int> runs;
+    for (const auto& e : effectiveSelection) runs.push_back(e.index);
+    auto* pipeRows = section("Pipe", "propertiesPipe");
+    AddPipeRunProperties(runs, body, [&](const QString& label, QWidget* field) { addRow(pipeRows, label, field); });
+  }
   if (nOther > 0) {
     auto* details = section("Object details", "propertiesObjectDetails");
     QMap<QString, int> counts;
@@ -1409,15 +1418,12 @@ void EditorWindow::RefreshProperties() {
       } else if (e.type == SelectedEntity::Type::PipeRun && valid(st.drawing.cadPipeRuns.size())) {
         const auto& p = st.drawing.cadPipeRuns[static_cast<size_t>(i)];
         readOnly(details, "Name", Text(p.name), "propPipeRunName");
-        readOnly(details, "Nominal size", Text(p.nominalSize), "propPipeRunSize");
         readOnly(details, "Route vertices", QString::number(p.vertsXyz.size() / 3), "propPipeRunVertices");
         double routeLength = 0.0;
         for (size_t v = 3; v + 2 < p.vertsXyz.size(); v += 3)
           routeLength += std::hypot(std::hypot(p.vertsXyz[v] - p.vertsXyz[v - 3], p.vertsXyz[v + 1] - p.vertsXyz[v - 2]),
                                     p.vertsXyz[v + 2] - p.vertsXyz[v - 1]);
         readOnly(details, "Route length", fmt(routeLength), "propPipeRunLength");
-        readOnly(details, "Pressure class", p.pressureClassTag.empty() ? QString("Unspecified") : Text(p.pressureClassTag), "propPipeRunClass");
-        if (p.wallThicknessIn > 0.0) readOnly(details, "Wall thickness (in)", fmt(p.wallThicknessIn), "propPipeRunWall");
       } else if (e.type == SelectedEntity::Type::Point && valid(st.drawing.cadPoints.size())) {
         const auto& p = st.drawing.cadPoints[static_cast<size_t>(i)];
         readOnly(details, "Position", fmt(p.x + ox) + ", " + fmt(p.y + oy) + ", " + fmt(p.z), "propCadPointPosition");
@@ -1481,7 +1487,7 @@ void EditorWindow::RefreshProperties() {
         readOnly(details, "Page", QString::number(pdf.pageIndex + 1), "propPdfPage");
         readOnly(details, "Insertion", fmt(pdf.insertX + ox) + ", " + fmt(pdf.insertY + oy), "propPdfInsertion");
         // AutoCAD shows a mirrored underlay as a negative X scale (issue #1700).
-        readOnly(details, "Scale", pdf.mirrored ? fmt(-pdf.scale) + " (X), " + fmt(pdf.scale) + " (Y)" : fmt(pdf.scale),
+        readOnly(details, "Scale", pdf.mirrored ? fmt(-pdf.scale * 72.0) + " (X), " + fmt(pdf.scale * 72.0) + " (Y)" : fmt(pdf.scale * 72.0),
                  "propPdfScale");
         readOnly(details, "Rotation", fmt(pdf.rotationDeg) + "°", "propPdfRotation");
         readOnly(details, "Page size", fmt(pdf.pageWidthPts * pdf.scale) + " × " + fmt(pdf.pageHeightPts * pdf.scale), "propPdfDimensions");

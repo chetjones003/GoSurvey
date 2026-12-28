@@ -19,6 +19,11 @@ Points snap to the faces of solids, pipe runs and block fittings, and to a fitti
 point is taken as it is; the compass only guides a free cursor. Shift+right-click → **Center of face**
 snaps once to the middle of a face.
 
+The compass is a flat dial at the height of the last point. It stops at every 45° and at the
+[[POLAR|Drafting Aids]] angles. While it is on, merely being over a solid's face does not snap the next
+point; end points, centers and connection points still do. It does not point up: type a riser as
+`@0,0,4`. A point the pipe cannot turn to is refused and the route is kept.
+
 Run alone, `PIPERUN` opens a dialog with the size, pressure class and wall in drop-downs. Give them on
 the command line to skip it: `PIPERUN 4in` (then asks the wall), `PIPERUN 4in CS150 SCH40` or
 `PIPERUN 4in 0.237`. The run is drawn live from the second

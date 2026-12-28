@@ -143,20 +143,33 @@
     }
   };
 
-  /// The Volume Dashboard's own state (REQ-073 amendment). **UI/session-only** — never in
-  /// \ref DrawingGeometrySnapshot, never in \ref DrawingDocument, never in `internal document payload` — the amendment's
-  /// own rule, matching REQ-075's Surface Manager for the same reason: this is a VIEW onto document
-  /// state (which two surfaces, and their last computed comparison), not document state itself.
-  struct VolumeDashboardState {
-    bool open = false;
-    bool showMap = false;
-
+  /// What the Volume Dashboard compares and the results kept from it: the part that belongs to one drawing.
+  struct VolumeComparison {
     /// 0 = none picked. By stable entity id (REQ-076), never by index or name — the same reason
     /// \ref SurfaceRebuildAsync keys on id rather than a name that a rename could orphan.
     std::uint64_t baseSurfaceId = 0;
     std::uint64_t comparisonSurfaceId = 0;
     /// 0 = no clip (full overlap). Otherwise a closed polyline's entity id (REQ-131).
     std::uint64_t clipEntityId = 0;
+
+    struct AnalysisRow {
+      std::string label;
+      std::uint64_t baseSurfaceId = 0;
+      std::uint64_t comparisonSurfaceId = 0;
+      std::uint64_t clipEntityId = 0;
+      SurfaceVolumeResult result;
+      bool hasResult = false;
+    };
+    std::vector<AnalysisRow> rows;
+  };
+
+  /// The Volume Dashboard's own state (REQ-073 amendment). **UI/session-only** — never in
+  /// \ref DrawingGeometrySnapshot, never in \ref DrawingDocument, never in `internal document payload` — the amendment's
+  /// own rule, matching REQ-075's Surface Manager for the same reason: this is a VIEW onto document
+  /// state (which two surfaces, and their last computed comparison), not document state itself.
+  struct VolumeDashboardState : VolumeComparison {
+    bool open = false;
+    bool showMap = false;
 
     /// The last landed result, and what it was computed FOR — a revision plus the two ids, so a
     /// change to EITHER a surface's triangulation OR the panel's own pick is detected as staleness by
@@ -173,19 +186,11 @@
     std::vector<float> mapCutTrianglesXyz;
     std::vector<float> mapFillTrianglesXyz;
 
-    struct AnalysisRow {
-      std::string label;
-      std::uint64_t baseSurfaceId = 0;
-      std::uint64_t comparisonSurfaceId = 0;
-      std::uint64_t clipEntityId = 0;
-      SurfaceVolumeResult result;
-      bool hasResult = false;
-    };
-    std::vector<AnalysisRow> rows;
-
     std::unique_ptr<VolumeDashboardAsync> job;  ///< null when nothing is in flight
   };
   VolumeDashboardState volumeDashboard;
+  /// What each open drawing compares and has kept, by tab, while another one is showing.
+  std::map<std::uint32_t, VolumeComparison> parkedVolumeDashboards;
   std::string lastVolumeReportText;  ///< Last successful VOLUMES / dashboard numbers for VOLREPORT.
   bool hasLastVolumeResult = false;
   SurfaceVolumeResult lastVolumeResult;

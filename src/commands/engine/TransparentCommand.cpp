@@ -1232,15 +1232,16 @@ class CoordEntrySession final : public TransparentSession {
     out.handled = true;
     if (mode_ == Mode::LatLon) {
       double lat = 0.0, lon = 0.0;
-      const std::size_t sep = line.find_first_of(", \t");
+      const std::size_t comma = line.find(',');
+      const std::size_t sep = comma != std::string::npos ? comma : line.find_first_of(" \t");
       if (!haveFirst_ && sep != std::string::npos) {
-        if (stmath::ParseAngleDeg(line.substr(0, sep), false, &lat) &&
-            stmath::ParseAngleDeg(line.substr(sep + 1), false, &lon)) {
+        if (stmath::ParseLatLonDeg(line.substr(0, sep), true, &lat) &&
+            stmath::ParseLatLonDeg(line.substr(sep + 1), false, &lon)) {
           return CommitLatLon(st, lat, lon, log);
         }
       }
       double v = 0.0;
-      if (stmath::ParseAngleDeg(line, false, &v)) {
+      if (stmath::ParseLatLonDeg(line, !haveFirst_, &v)) {
         if (!haveFirst_) { firstVal_ = v; haveFirst_ = true; return out; }
         haveFirst_ = false;
         return CommitLatLon(st, firstVal_, v, log);

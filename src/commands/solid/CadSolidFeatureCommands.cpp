@@ -153,26 +153,14 @@ void CadResolveExtrudePick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane
   if (!es)
     return;
   es->heightPickValid = false;
-  if (es->phase != stepengine::ExtrudePhase::WaitHeight || es->profiles.empty())
+  if (es->phase != stepengine::ExtrudePhase::WaitHeight || es->profiles.empty()) {
+    es->heightFrom.reset();
     return;
+  }
 
-  (void)cursorOnPlane;
-  if (!ray || !ray->valid())
-    return;
   const ucs::Ucs& plane = es->profiles.front().plane;
-  const ray3d::Vec3 axisDir = plane.zAxis;
-  const ray3d::Vec3 w0 = ray3d::Sub(plane.origin, ray->origin);
-  const double b = ray3d::Dot(axisDir, ray->dir);
-  const double den = 1.0 - b * b;
-  if (!(den > 1e-9))
-    return;
-  const double dv = ray3d::Dot(axisDir, w0);
-  const double ev = ray3d::Dot(ray->dir, w0);
-  const double h = (b * ev - dv) / den;
-  if (!std::isfinite(h) || std::fabs(h) <= 1e-9)
-    return;
-  es->heightPick = h;
-  es->heightPickValid = true;
+  const ray3d::Vec3 from = CadSolidDragFrom(es->heightFrom, plane.origin, plane.zAxis, ray);
+  es->heightPickValid = CadSolidAxisPick(st, from, plane.zAxis, cursorOnPlane, ray, &es->heightPick);
 }
 
 static void CommitExtrude(AppCommandState& st, double height, std::vector<std::string>& log) {
@@ -223,7 +211,7 @@ bool HandleExtrudeTextInput(const std::string& lineIn, AppCommandState& st, std:
     log.push_back("EXTRUDE — \"" + line + "\" is not a height. Type a non-zero number, or ESC.");
     return true;
   }
-  const double signedH = es->heightPickValid ? std::copysign(h, es->heightPick) : h;
+  const double signedH = CadTypedAlongPick(h, es->heightPickValid, es->heightPick);
   CommitExtrude(st, signedH, log);
   return true;
 }
