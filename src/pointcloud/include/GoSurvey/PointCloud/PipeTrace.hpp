@@ -1,8 +1,9 @@
 #pragma once
 
+#include "GoSurvey/PointCloud/PointsNear.hpp"
+
 #include <GoSurvey/Math/ray3d.hpp>
 
-#include <functional>
 #include <vector>
 
 /// Follows a scanned pipe from one point on it, both ways, through its bends (issue #1953). Knows nothing of caches or
@@ -11,8 +12,7 @@ namespace pipetrace {
 
 using ray3d::Vec3;
 
-/// Appends x,y,z of every scan point within \p radius of \p centre to \p xyz. False stops the trace.
-using PointsNear = std::function<bool(const Vec3& centre, double radius, std::vector<double>* xyz)>;
+using pointcloud::PointsNear;
 
 /// Lengths are in the units of the points.
 struct Settings {

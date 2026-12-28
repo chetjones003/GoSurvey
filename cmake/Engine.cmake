@@ -86,6 +86,7 @@ gosurvey_enable_unity(gosurvey_geometry BATCH_SIZE 8)
 # --- Domain -------------------------------------------------------------------------------------
 gosurvey_library(gosurvey_document GoSurvey::Document INCLUDE src/document/include
   SOURCES src/document/src/MtextRichFormat.cpp src/document/src/MtextStrokeLayout.cpp
+          src/document/src/StandardSteelShapes.cpp
   DEPS GoSurvey::Geometry GoSurvey::Math GoSurvey::Core GoSurvey::Events)
 
 gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
@@ -215,6 +216,10 @@ endif()
 gosurvey_library(gosurvey_pointcloud GoSurvey::PointCloud INCLUDE src/pointcloud/include
   SOURCES src/pointcloud/src/Octree.cpp src/pointcloud/src/Cache.cpp src/pointcloud/src/CylinderFit.cpp src/pointcloud/src/PipeTrace.cpp src/pointcloud/src/Slice.cpp
           src/pointcloud/src/PipeSquare.cpp
+    src/pointcloud/src/PlaneFit.cpp
+    src/pointcloud/src/FlatFace.cpp
+    src/pointcloud/src/SteelFinder.cpp
+    src/pointcloud/src/EdgeFinder.cpp
     src/pointcloud/src/GroundFinder.cpp
     src/pointcloud/src/ScanView.cpp
     src/pointcloud/src/StrayPoints.cpp
