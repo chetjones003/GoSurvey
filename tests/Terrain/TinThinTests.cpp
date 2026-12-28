@@ -25,6 +25,16 @@ double Waves(int x, int y) { return 100.0 + 3.0 * std::sin(x / 9.0) * std::cos(y
 
 }  // namespace
 
+TEST_CASE("The grid sampler gives one of two points a hair apart across a cell's edge", "[tinthin]") {
+  PlanGridSampler grid(0.0, 0.0, 4.0, 4.0, 1.0);
+  const double at[][3] = {{0.999, 0.5, 5.0}, {1.001, 0.5, 6.0}, {2.5, 1.999, 5.0}, {2.5, 2.001, 5.0}, {3.5, 3.5, 5.0}};
+  for (const auto& p : at)
+    grid.measure(p[0], p[1], p[2]);
+  for (const auto& p : at)
+    grid.pick(p[0], p[1], p[2]);
+  CHECK(grid.points().size() == 3);
+}
+
 TEST_CASE("ThinForTin keeps every point left out within the tolerance", "[terrain][tinthin]") {
   for (const double tolerance : {0.5, 0.1}) {
     const std::vector<TinInputPoint> all = Grid(100, Waves);

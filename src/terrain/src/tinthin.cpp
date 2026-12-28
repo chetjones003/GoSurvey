@@ -79,10 +79,25 @@ std::size_t PlanGridSampler::filledCells() const {
 }
 
 std::vector<TinInputPoint> PlanGridSampler::points() const {
+  // Two either side of a cell's edge can be so near each other that a TIN takes them for the same place: one is enough.
+  std::vector<char> used(cells_.size(), 0);
+  const auto repeats = [&](const Cell& c, int col, int row) {
+    if (col < 0 || row < 0 || col >= cols_)
+      return false;
+    const std::size_t i = static_cast<std::size_t>(row) * static_cast<std::size_t>(cols_) + static_cast<std::size_t>(col);
+    return used[i] && std::fabs(cells_[i].x - c.x) <= kTinPlanEpsilon && std::fabs(cells_[i].y - c.y) <= kTinPlanEpsilon;
+  };
   std::vector<TinInputPoint> out;
-  for (const Cell& c : cells_)
-    if (c.picked)
+  std::size_t i = 0;
+  for (int row = 0; row < rows_; ++row)
+    for (int col = 0; col < cols_; ++col, ++i) {
+      const Cell& c = cells_[i];
+      if (!c.picked || repeats(c, col - 1, row) || repeats(c, col - 1, row - 1) || repeats(c, col, row - 1) ||
+          repeats(c, col + 1, row - 1))
+        continue;
+      used[i] = 1;
       out.push_back({c.x, c.y, c.z});
+    }
   return out;
 }
 

@@ -246,8 +246,8 @@ void EditorWindow::ShowPointCloudSurface(int surfaceIndex) {
 }
 
 void EditorWindow::ShowPointCloudPoint() {
-  if (m_ModalOpen || !PointCloudToolReady("Scan Points")) return;
-  ToolDialog dialog(this, "pointCloudPointDialog", "Scan Points", "Pick Points");
+  if (m_ModalOpen || !PointCloudToolReady("Pick Points")) return;
+  ToolDialog dialog(this, "pointCloudPointDialog", "Pick Points", "Start Picking");
   auto* code = CodeField(&dialog, m_State, "pointCloudPointCode");
   dialog.form->addRow("Code", code);
   dialog.note->setText("Click scan points in the drawing. Each becomes a numbered survey point with this code. Press Enter to finish.");
