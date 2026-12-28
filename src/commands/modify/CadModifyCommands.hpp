@@ -48,7 +48,8 @@ bool HandleFilletText(AppCommandState& st, const std::string& lineIn, std::vecto
 void StartChamferCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Model-space + floating-model-space viewport-pick handler for CHAMFER. Non-static for the same
 /// anonymous-namespace/global-scope reason `HandleFilletViewportPick` is.
-void HandleChamferViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
+void HandleChamferViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log,
+                               const ray3d::Ray* pickRay = nullptr);
 /// Typed command-line handling for CHAMFER's D(istance)/A(ngle)/T(rim) sub-commands (REQ-103 step
 /// 6b) — same shape as `HandleFilletText`, **including what its return value means**: true when the
 /// input was understood (a refused distance included), false only when it was not.

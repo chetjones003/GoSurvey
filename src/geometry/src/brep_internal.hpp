@@ -245,6 +245,7 @@ std::vector<int> FaceVertexSet(const Solid& s, const Face& f);
 void CompactUnused(Solid* s);
 EdgeUseTable BuildEdgeUseTable(const Solid& s);
 BlendFit BlendsFit(const std::vector<BlendSpan>& spans);
+bool LineTurnedRound(const Solid& before, const Edge& was, const Solid& after, const Edge& now);
 bool ConicalBetween(const Vec3& centreA, double rA, const Vec3& centreB, double rB, Conical* out);
 void StampConicalRecipe(Solid* s, const Conical& c);
 bool WeldPlanarSolid(const std::vector<PolyFace>& polys, double scale, Problem complexReason, Solid* out, Problem* outWhy);

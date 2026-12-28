@@ -1189,16 +1189,15 @@ const char* ProblemText(Problem p) {
     return "This edge is too short to round at both of its corners — the two fillets would meet "
            "before either finished.";
   case Problem::FilletEndFaceUnsupported:
-    return "A face at one end of this edge is curved or not square to it, so the fillet cannot "
-           "close there.";
+    return "A face at one end of this edge is curved, so the fillet cannot close there.";
   case Problem::FilletVertexNotSimple:
     return "More than three edges meet at one end of this edge, so it cannot be filleted alone.";
   case Problem::FilletCornerPartial:
-    return "Some of the edges that share a corner are selected and some are not; select all three, "
-           "or none of them.";
+    return "Two of the three edges at a corner are selected, and the faces beside them lean on the face "
+           "between them at different angles, so the two fillets do not meet on the third edge.";
   case Problem::FilletCornerNotOrthogonal:
-    return "The three faces at that corner are not square to each other, which this fillet does not "
-           "yet round.";
+    return "All three edges at a corner are selected, and none of its faces is square to the other two, "
+           "which this fillet does not yet round.";
   case Problem::FilletResultInvalid:
     return "That fillet would leave the solid invalid, so it was not applied.";
   case Problem::ChamferDistanceNotPositive:
@@ -1222,16 +1221,15 @@ const char* ProblemText(Problem p) {
     return "This edge is too short to bevel at both of its corners — the two chamfers would meet "
            "before either finished.";
   case Problem::ChamferEndFaceUnsupported:
-    return "A face at one end of this edge is curved or not square to it, so the bevel cannot close "
-           "there.";
+    return "A face at one end of this edge is curved, so the bevel cannot close there.";
   case Problem::ChamferVertexNotSimple:
     return "More than three edges meet at one end of this edge, so it cannot be chamfered alone.";
   case Problem::ChamferCornerPartial:
-    return "Some of the edges that share a corner are selected and some are not; select all three, "
-           "or none of them.";
-  case Problem::ChamferCornerNotOrthogonal:
-    return "The three faces at that corner are not square to each other, which this chamfer does "
-           "not yet bevel.";
+    return "Two of the three edges at a corner are selected, and the faces beside them lean on the face "
+           "between them at different angles, so the two bevels do not meet on the third edge.";
+  case Problem::ChamferCornerTooSkewed:
+    return "The three faces at that corner lean so differently that the three bevels do not meet at one "
+           "point inside it.";
   case Problem::ChamferResultInvalid:
     return "That chamfer would leave the solid invalid, so it was not applied.";
   case Problem::RotateAxisNotUnit:
