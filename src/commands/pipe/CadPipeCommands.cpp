@@ -2059,18 +2059,19 @@ void HandlePipeJoinCommand(AppCommandState& st, std::vector<std::string>& log) {
   // PIPESPLIT both established for their own surviving index.
   const int keepIdx = std::min(picked[0], picked[1]);
   const int dropIdx = std::max(picked[0], picked[1]);
+  std::string joined = "PIPEJOIN - runs merged into one.";
+  if (ra.exactBends != rb.exactBends || std::fabs(ra.measuredOdIn - rb.measuredOdIn) > 0.005) {
+    double od = 0.0;
+    (void)CadPipeRunOdFeet(mergedRun, &od);
+    joined += " They were measured differently on a scan, or one was not: all of it is now drawn " + FormatLinear(12.0 * od, 2) +
+              " in across, with the bends as scanned.";
+  }
   PushUndoSnapshot(st, "Join Pipe Runs");
   st.drawing.cadPipeRuns[static_cast<size_t>(keepIdx)] = std::move(mergedRun);
   EraseOnePipeRunReindexed(st, dropIdx);
   st.selection.clear();
   BumpCadGpuCache(st);
-  double mergedOd = 0.0;
-  (void)CadPipeRunOdFeet(mergedRun, &mergedOd);
-  if (ra.exactBends != rb.exactBends || std::fabs(ra.measuredOdIn - rb.measuredOdIn) > 0.005)
-    log.push_back("PIPEJOIN - runs merged into one. They were measured differently on a scan, or one was not: all of it is now drawn " +
-                  FormatLinear(12.0 * mergedOd, 2) + " in across, with the bends as scanned.");
-  else
-    log.push_back("PIPEJOIN - runs merged into one.");
+  log.push_back(joined);
 }
 
 void HandlePipePropCommand(const std::string& args, AppCommandState& st, std::vector<std::string>& log) {

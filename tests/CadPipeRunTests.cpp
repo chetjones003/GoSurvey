@@ -400,3 +400,25 @@ TEST_CASE("Choosing another size for a pipe from a scan gives it that size", "[p
   CHECK(st.drawing.cadPipeRuns[0].bendRadiusFt == 0.0);
   CHECK(st.drawing.cadPipeRuns[0].exactBends);  // its route is still the scan's
 }
+
+TEST_CASE("Joining a pipe from a scan to a routed one says what it is drawn as", "[piperun][pointcloudpipe]") {
+  for (const bool scannedFirst : {true, false}) {
+    INFO(scannedFirst);
+    AppCommandState st;
+    std::vector<std::string> log;
+    CadPipeRun scanned, routed;
+    scanned.nominalSize = routed.nominalSize = "4in";
+    scanned.exactBends = true;
+    scanned.measuredOdIn = 4.62;
+    scanned.vertsXyz = {0, 0, 0, 10, 0, 0};
+    routed.vertsXyz = {10, 0, 0, 20, 0, 0};
+    st.drawing.cadPipeRuns = scannedFirst ? std::vector<CadPipeRun>{scanned, routed} : std::vector<CadPipeRun>{routed, scanned};
+    st.drawing.cadPipeRunAttrs.assign(2, {});
+    st.selection = {{SelectedEntity::Type::PipeRun, 0}, {SelectedEntity::Type::PipeRun, 1}};
+    char line[64] = "PIPEJOIN";
+    ProcessCommandLineSubmit(line, sizeof line, st, log);
+    REQUIRE(st.drawing.cadPipeRuns.size() == 1);
+    CHECK(st.drawing.cadPipeRuns[0].measuredOdIn == 4.62);
+    CHECK(log.back().find("drawn 4.62 in across") != std::string::npos);
+  }
+}

@@ -432,7 +432,8 @@ static void ReadExtractCenterlineNeighborhood(const pointcloudcache::OpenCache& 
 }
 
 /// Gives \p use every visible scan point in the leaves nearest \p ray 's line, those within \p radius of it among
-/// them, at the scan's full density; a cloud without a cache gives its preview. False when a cache failed to open.
+/// them, at the scan's full density; a cloud without a cache gives its preview. This is for what the cursor is on, so only
+/// a slice's own points while there is one; what is then fitted is read without it. False when a cache failed to open.
 static bool ForEachScanPointNear(AppCommandState& st, const ray3d::Ray& ray, double radius,
                                  const std::function<void(int cloud, const ray3d::Vec3&)>& use) {
   constexpr int kMaxLeaves = 24;

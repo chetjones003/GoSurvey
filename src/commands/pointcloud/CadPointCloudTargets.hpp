@@ -86,7 +86,8 @@ struct PlanExtent {
 /// the file with its classes is lost: what is shown is then not known.
 [[nodiscard]] bool OpenShown(const CadPointCloud& pc, pointcloudcache::OpenCache* cache, std::string* error);
 
-/// The drawing still shows the points of every one of \p clouds where it did when a worker got them. Their previews may
+/// The drawing still shows the points of every one of \p clouds where it did when a worker got them: none was changed,
+/// moved, hidden or deleted. Their previews may
 /// have been read again meanwhile.
 [[nodiscard]] bool StillShown(const AppCommandState& st, const std::vector<std::shared_ptr<const CadPointCloud>>& clouds);
 

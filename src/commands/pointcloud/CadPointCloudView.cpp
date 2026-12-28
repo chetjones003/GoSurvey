@@ -153,9 +153,11 @@ bool OpenShown(const CadPointCloud& pc, pointcloudcache::OpenCache* cache, std::
 bool StillShown(const AppCommandState& st, const std::vector<std::shared_ptr<const CadPointCloud>>& clouds) {
   const auto& shown = st.drawing.cadPointClouds;
   return std::all_of(clouds.begin(), clouds.end(), [&](const auto& pc) {
-    return std::any_of(shown.begin(), shown.end(), [&](const auto& now) {
-      return now->cloudCachePath == pc->cloudCachePath && now->view == pc->view && now->placement == pc->placement;
-    });
+    for (std::size_t i = 0; i < shown.size(); ++i)
+      if (const auto& now = shown[i]; now && now->cloudCachePath == pc->cloudCachePath && now->view == pc->view &&
+                                      now->placement == pc->placement && PointCloudVisible(st, i))
+        return true;
+    return false;
   });
 }
 

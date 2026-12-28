@@ -315,6 +315,15 @@ TEST_CASE("Pipe is not read from a scan that cannot be used", "[pointcloud][poin
     CHECK(d.logged("was changed meanwhile"));
     CHECK_FALSE(PointCloudPipeInReview(d.st));
   }
+  SECTION("hidden while it was followed") {
+    d.type("POINTCLOUDPIPE");
+    d.click(kOnFirstLeg);
+    REQUIRE(d.st.pointCloudPipeAsync);
+    d.st.hiddenEntityIds = {ScanDrawing::kCloudId};
+    d.wait();
+    CHECK(d.logged("was changed meanwhile"));
+    CHECK_FALSE(PointCloudPipeInReview(d.st));
+  }
   SECTION("and stops when the command does") {
     d.type("POINTCLOUDPIPE");
     d.click(kOnFirstLeg);
@@ -324,6 +333,28 @@ TEST_CASE("Pipe is not read from a scan that cannot be used", "[pointcloud][poin
     CHECK(d.st.active == CadCommandKind::None);
     CHECK(d.pipes().empty());
   }
+}
+
+TEST_CASE("Extraction fits the whole pipe, also while a slice shows a strip of it", "[pointcloud][pointcloudslice]") {
+  PipeDrawing d("pc-slice-extract.las");
+  d.type("EXTRACTCENTERLINE");
+  const ray3d::Ray ray{{3.0, 0.0, 50.0}, {0.0, 0.0, -1.0}};
+  const auto radius = [&] {
+    UpdateExtractCenterlineHover(d.st, ray);
+    const auto* session = d.st.sessionAs<stepengine::ExtractCenterlineSession>();
+    REQUIRE(session);
+    INFO(session->hoverDiag);
+    REQUIRE(session->hoverValid);
+    return session->radius;
+  };
+  CHECK(radius() == Approx(kFourInch).margin(0.01));
+  CancelActiveCommand(d.st, d.log);
+  d.type("POINTCLOUDSLICE THICKNESS 0.05");
+  d.type("POINTCLOUDSLICE LEVEL");
+  d.type("5.19");
+  REQUIRE(d.st.pointCloudDisplay.slice.on);
+  d.type("EXTRACTCENTERLINE");
+  CHECK(radius() == Approx(kFourInch).margin(0.01));
 }
 
 TEST_CASE("Points hidden by a crop are no part of a pipe", "[pointcloud][pointcloudpipe]") {
