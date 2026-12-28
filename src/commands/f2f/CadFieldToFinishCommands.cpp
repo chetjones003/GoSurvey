@@ -327,6 +327,7 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     if (!pa.fullDescription.empty()) {
       const auto prevIt = autoExpanded.find(pt.id);
       const bool uneditedByUser = pt.description.empty() || pt.description == pt.rawDescription ||
+                                  pt.description == pa.fullDescription ||  // expanded in another drawing of the project
                                   (prevIt != autoExpanded.end() && pt.description == prevIt->second);
       if (uneditedByUser) {
         if (pt.description != pa.fullDescription) {

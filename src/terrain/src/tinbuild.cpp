@@ -905,11 +905,10 @@ TinBuildResult BuildTin(const std::vector<TinInputPoint>& points, const std::vec
 
   r.status = TinBuildStatus::Ok;
   if (r.duplicatesDropped > 0) {
-    r.message = "Dropped " + std::to_string(r.duplicatesDropped) +
-                " point(s) sharing a plan position with an earlier point (first occurrence kept).";
+    r.message = std::to_string(r.duplicatesDropped) + " repeated point(s) used once.";
     if (r.conflictingDuplicates > 0)
       r.message += " " + std::to_string(r.conflictingDuplicates) +
-                  " of those disagreed on elevation by more than the tolerance.";
+                  " of those disagreed on elevation; the first one was kept.";
   }
   if (r.constraintsUnresolved > 0)
     r.message += (r.message.empty() ? "" : " ") + std::to_string(r.constraintsUnresolved) +

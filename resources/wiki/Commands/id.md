@@ -5,7 +5,7 @@
 **Command:** `ID`
 **Category overview:** [[Survey Points]]
 
-**Ribbon:** Inquiry → ID Point **Command:** `ID`
+**Ribbon:** Survey → Analyze → Point Coordinates **Command:** `ID`
 
 ```
 ID — specify point (click in drawing or type X,Y). UCS = World. ESC cancels.

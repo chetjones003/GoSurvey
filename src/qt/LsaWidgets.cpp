@@ -16,7 +16,7 @@
 
 namespace {
 constexpr int kDashboardHeight = 86;
-constexpr int kToastHeight = 38;
+constexpr int kToastHeight = 24;
 
 QFont Sized(QFont font, double points, QFont::Weight weight = QFont::Normal) {
   font.setPointSizeF(points);
@@ -380,7 +380,7 @@ LsaToast::LsaToast(QWidget* parent)
   setObjectName("adjustmentToast");
   setAttribute(Qt::WA_StyledBackground, true);
   auto* row = new QHBoxLayout(this);
-  row->setContentsMargins(14, 4, 8, 4);
+  row->setContentsMargins(12, 0, 4, 0);
   row->setSpacing(10);
   row->addWidget(m_Text);
   row->addWidget(m_Undo);
@@ -407,9 +407,9 @@ LsaToast::LsaToast(QWidget* parent)
 
 void LsaToast::Restyle() {
   setStyleSheet(QtApplyTheme(R"(
-    QWidget#adjustmentToast { background:@n5/1@; border:1px solid @n7/5@; border-radius:8px; }
+    QWidget#adjustmentToast { background:@n5/1@; border:1px solid @n7/5@; border-radius:6px; }
     QWidget#adjustmentToast QLabel { color:@n19@; background:transparent; font-size:12px; }
-    QPushButton#adjustmentToastUndo { color:@link@; background:transparent; border:0; border-radius:4px; font-size:12px; font-weight:700; padding:4px 10px; }
+    QPushButton#adjustmentToastUndo { color:@link@; background:transparent; border:0; border-radius:4px; font-size:12px; font-weight:700; padding:1px 10px; }
     QPushButton#adjustmentToastUndo:hover { background:@selection@; }
   )", LsaInk::Current().dark));
 }
@@ -443,9 +443,9 @@ bool LsaToast::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void LsaToast::Place() {
+  // Over the empty right end of the status bar, so it never covers the tables or the plan.
   const QWidget* host = parentWidget();
-  move(std::max(0, (host->width() - width()) / 2),
-       host->height() - static_cast<int>(m_Rise * (height() + 40)));
+  move(std::max(0, host->width() - width() - 24), host->height() - static_cast<int>(m_Rise * (height() + 1)));
 }
 
 // ---------------------------------------------------------------- shot table
@@ -484,7 +484,8 @@ void PaintHeading(QPainter* painter, const QStyleOptionViewItem& option, const Q
   painter->setBrush(ink.cardBottom);
   painter->drawRoundedRect(QRectF(button).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
   painter->setPen(ink.soft);
-  painter->drawText(button, Qt::AlignCenter, QString("Select %1 shots").arg(index.data(LsaShotCountRole).toInt()));
+  painter->drawText(button, Qt::AlignCenter, index.data(LsaShotCountRole).toInt() == 1 ? QString("Select shot")
+                                                                : QString("Select %1 shots").arg(index.data(LsaShotCountRole).toInt()));
 }
 }  // namespace
 

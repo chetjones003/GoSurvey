@@ -119,6 +119,20 @@ bool IdInRanges(const std::vector<PointIdRange>& ranges, int id) {
   return false;
 }
 
+/// A criterion can list several patterns, "EG*, GS*"; one is enough. A description can hold a comma itself, so the
+/// whole text is tried as one pattern first.
+static bool MatchesAnyPattern(const std::string& patterns, const std::string& text) {
+  if (WildcardMatchCI(patterns, text))
+    return true;
+  for (size_t pos = 0; pos <= patterns.size();) {
+    const size_t comma = std::min(patterns.find(',', pos), patterns.size());
+    if (WildcardMatchCI(Trim(patterns.substr(pos, comma - pos)), text))
+      return true;
+    pos = comma + 1;
+  }
+  return false;
+}
+
 bool PointMatchesRule(const PointGroupRule& rule, const std::vector<PointIdRange>& parsedRanges,
                       int pointId, const std::string& description, const std::string& rawDescription) {
   // Union (OR): any one filled criterion is enough. Ordered cheapest-first — the id tests are
@@ -128,13 +142,13 @@ bool PointMatchesRule(const PointGroupRule& rule, const std::vector<PointIdRange
     return true;
   if (IdInRanges(parsedRanges, pointId))
     return true;
-  if (WildcardMatchCI(rule.descriptionMatch, description))
+  if (MatchesAnyPattern(rule.descriptionMatch, description))
     return true;
   // Falls back to `description` when the point predates REQ-066 and carries no raw code — so a
   // raw-description rule still finds points imported before the field existed, rather than
   // silently skipping every one of them.
   const std::string& raw = rawDescription.empty() ? description : rawDescription;
-  if (WildcardMatchCI(rule.rawDescriptionMatch, raw))
+  if (MatchesAnyPattern(rule.rawDescriptionMatch, raw))
     return true;
   return false;
 }

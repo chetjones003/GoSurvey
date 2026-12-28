@@ -248,3 +248,18 @@ TEST_CASE("TransparentCommand: 'CAL inline expression with END + CEN + INT + [0,
   REQUIRE(st.drawing.circleCount() == 1);
   CHECK(st.drawing.circle(0).r == Catch::Approx(100.0).margin(1e-6));
 }
+
+TEST_CASE("TransparentCommand: a 'CAL point keeps its own elevation over the snap it was picked with",
+          "[Commands][Transparent][Calc]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  SubmitLine(st, "LINE", log);
+  SubmitLine(st, "0,0", log);
+  SubmitLine(st, "'cal end + [0.5, 0.5, -1]", log);
+  st.viewportSnapPickValid = true;
+  st.viewportSnapPickLocalZ = 3.5;
+  SubmitViewportPick(st, 2.0, 2.0, log);
+  REQUIRE(st.drawing.lineCount() == 1);
+  CHECK(st.drawing.line(0).x1 == Catch::Approx(2.5));
+  CHECK(st.drawing.line(0).z1 == Catch::Approx(2.5));
+}

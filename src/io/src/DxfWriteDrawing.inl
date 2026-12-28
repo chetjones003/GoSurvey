@@ -1020,8 +1020,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(100, "AcDbSymbolTableRecord");
     emitPair(100, "AcDbLayerTableRecord");
     emitPair(2, lyr);
-    emitPair(70, "0");
-    emitPair(62, std::to_string(lac));
+    emitPair(70, std::to_string(row ? (row->frozen ? 1 : 0) | (row->locked ? 4 : 0) : 0));
+    emitPair(62, std::to_string(row && !row->on ? -lac : lac));  // negative = turned off
     emitPair(6, ltype6);
     emitPair(290, row && !row->plottable ? "0" : "1");
     emitPair(370, dxfLayerLineweight370Str(row));
@@ -1389,7 +1389,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       at = st.drawing.userLineAttrs[i];
     const uint32_t rgb =
         AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
+    const int entAci = DxfEntityAci(at, rgb);
 
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
     const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
@@ -1416,7 +1416,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       at = st.drawing.userCircleAttrs[ci];
     const uint32_t rgb =
         AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
+    const int entAci = DxfEntityAci(at, rgb);
     const CadCircleRecord circle = st.drawing.circle(ci);
     const double cx = circle.cx;
     const double cy = circle.cy;
@@ -1468,7 +1468,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     if (ai < st.drawing.userArcAttrs.size())
       at = st.drawing.userArcAttrs[ai];
     const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
+    const int entAci = DxfEntityAci(at, rgb);
 
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
     const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
@@ -1517,7 +1517,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     if (si < st.drawing.cadSplineAttrs.size()) at = st.drawing.cadSplineAttrs[si];
     const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
+    const int entAci = DxfEntityAci(at, rgb);
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
     const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
     emitPair(0, "SPLINE");
@@ -1549,7 +1549,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     if (pi < st.drawing.cadPointAttrs.size()) at = st.drawing.cadPointAttrs[pi];
     const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
+    const int entAci = DxfEntityAci(at, rgb);
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
     const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
     emitPair(0, "POINT");
@@ -1574,7 +1574,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     if (ei < st.drawing.userEllAttrs.size())
       at = st.drawing.userEllAttrs[ei];
     const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
+    const int entAci = DxfEntityAci(at, rgb);
 
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
     const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
@@ -1715,7 +1715,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.ownerHandleHex = hBrModel;
       rec.layer = layer8;
       rec.linetype = DxfExportEntityLtype6(at);
-      rec.colorAci = std::to_string(DxfNearestAciFromRgbPacked(rgb));
+      rec.colorAci = std::to_string(DxfEntityAci(at, rgb));
       rec.lineweight370 = dxfEntityLineweight370Str(at);
       rec.hasTransparency =
           dxfTransparency440Str(EffectiveEntityTransparency01(at, lyr), &rec.transparency440);
@@ -1762,7 +1762,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       const bool hasTransparency =
           dxfTransparency440Str(EffectiveEntityTransparency01(at, lyr), &transparency);
       const std::string ltype = DxfExportEntityLtype6(at);
-      const std::string aci = std::to_string(DxfNearestAciFromRgbPacked(rgb));
+      const std::string aci = std::to_string(DxfEntityAci(at, rgb));
       const std::string lw370 = dxfEntityLineweight370Str(at);
       char hb[24];
       std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
@@ -1847,7 +1847,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.ownerHandleHex = hBrModel;
       rec.layer = layer8;
       rec.linetype = DxfExportEntityLtype6(at);
-      rec.colorAci = std::to_string(DxfNearestAciFromRgbPacked(rgb));
+      rec.colorAci = std::to_string(DxfEntityAci(at, rgb));
       rec.lineweight370 = dxfEntityLineweight370Str(at);
       rec.hasTransparency =
           dxfTransparency440Str(EffectiveEntityTransparency01(at, lyr), &rec.transparency440);
@@ -1888,7 +1888,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       char hb[24];
       std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
       const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-      const int entAci = DxfNearestAciFromRgbPacked(rgb);
+      const int entAci = DxfEntityAci(at, rgb);
       const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
       const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
       const DxfArcAsWritten aw = DxfArcToWrite(arc);
@@ -2046,7 +2046,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     at.layer = p.layer.empty() ? std::string("0") : p.layer;
     at.color = "ByLayer";
     const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
+    const int entAci = DxfEntityAci(at, rgb);
     const std::string layer = at.layer;
     const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer);
 
@@ -2102,7 +2102,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       at = st.drawing.cadAnnotationAttrs[ai];
     const uint32_t rgb =
         AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
+    const int entAci = DxfEntityAci(at, rgb);
     const std::string layer = at.layer.empty() ? std::string("0") : at.layer;
     const CadLayerRow* annLyr = FindLayerRowDxfExport(st, layer);
 
@@ -2328,7 +2328,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     if (mi < st.drawing.cadPositionMarkerAttrs.size())
       at = st.drawing.cadPositionMarkerAttrs[mi];
-    const int entAci = DxfNearestAciFromRgbPacked(AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu);
+    const int entAci = DxfEntityAci(at, AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu);
     const std::string layer = at.layer.empty() ? std::string("0") : at.layer;
     const CadLayerRow* mLyr = FindLayerRowDxfExport(st, layer);
     const double r = static_cast<double>(PositionMarkerRadiusWorld(st));
@@ -2384,7 +2384,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     if (ti < st.drawing.cadTableAttrs.size())
       at = st.drawing.cadTableAttrs[ti];
     const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
+    const int entAci = DxfEntityAci(at, rgb);
     const std::string layer = at.layer.empty() ? std::string("0") : at.layer;
     const CadLayerRow* tblLyr = FindLayerRowDxfExport(st, layer);
     std::vector<CadTableCellRect> cells;
@@ -2438,7 +2438,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     if (fi < st.drawing.cadFilledRegionAttrs.size())
       at = st.drawing.cadFilledRegionAttrs[fi];
     const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
+    const int entAci = DxfEntityAci(at, rgb);
     const std::string layer = at.layer.empty() ? std::string("0") : at.layer;
     const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer);
     char hb[24];
@@ -2524,7 +2524,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     const EntityAttributes at = ri < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[ri] : EntityAttributes{};
     const std::string layer = at.layer.empty() ? std::string("0") : at.layer;
     const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer);
-    const int aci = DxfNearestAciFromRgbPacked(AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu);
+    const int aci = DxfEntityAci(at, AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu);
     char hb[24];
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
     emitPair(0, "INSERT");

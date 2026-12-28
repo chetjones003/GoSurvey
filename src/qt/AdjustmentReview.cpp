@@ -136,11 +136,6 @@ QString Counted(std::size_t count, const char* one, const char* many) {
   return QString("%1 %2").arg(count).arg(QLatin1String(count == 1 ? one : many));
 }
 
-bool HasNetwork(const TraverseData& data) {
-  return !data.networkAngles.empty() || !data.networkDists.empty() || !data.networkAzimuths.empty() ||
-         !data.networkElevDiffs.empty() || !data.networkZeniths.empty() || !data.networkDirections.empty();
-}
-
 bool IsShot(const QTableWidgetItem* key) { return key && key->data(Qt::UserRole).toInt() != kObsHeading; }
 }  // namespace
 
@@ -478,10 +473,20 @@ void AdjustmentWindow::RefreshRawObservations() {
   m_RawObservations->verticalScrollBar()->setValue(scrolled);
   m_RawObsFilter->SetCounts({counts.all, counts.leg, counts.backsight, counts.tie, counts.side, counts.omitted, counts.zOff, counts.suspect});
   m_ObservationPages->setCurrentIndex(HasShots(data) || !data.legs.empty() ? 1 : 0);
+  // A network has no setups to list here, so say where its measurements are instead of asking for a file.
+  const bool network = HasNetwork(data);
+  m_EmptyTitle->setText(network ? "This network has no setups to list" : "Drop raw files here");
+  m_EmptyHint->setText(network ? "Its measurements are on the Commands tab. Run the adjustment to see their residuals."
+                               : "Or type traverse commands in the Commands tab.");
   m_EnableAllObsButton->setVisible(counts.omitted > 0 || counts.zOff > 0);
   RefreshLegReductions();
   m_SyncingRawTable = false;
   UpdateShotActions();
+}
+
+bool AdjustmentWindow::HasNetwork(const TraverseData& data) {
+  return !data.networkAngles.empty() || !data.networkDists.empty() || !data.networkAzimuths.empty() ||
+         !data.networkElevDiffs.empty() || !data.networkZeniths.empty() || !data.networkDirections.empty();
 }
 
 bool AdjustmentWindow::HasShots(const TraverseData& data) {
@@ -537,7 +542,35 @@ void AdjustmentWindow::ShowSight(int fromId, int toId, int setIndex, bool isF2) 
     m_ResultPlan->SetHighlightedLeg(fromId, toId);
     return;
   }
+  if (ShowNetworkLine(fromId, toId)) return;
   statusBar()->showMessage(QString("%1 → %2 has no raw shots.").arg(FormatStationLabel(m_PreviewData, fromId), FormatStationLabel(m_PreviewData, toId)));
+}
+
+bool AdjustmentWindow::ShowNetworkLine(int fromId, int toId, const QString& measurement) {
+  // The residual table's name for a measurement, and the commands that can hold it.
+  static const std::map<QString, QStringList> kCommands = {
+      {"Angle", {"ANGLE"}}, {"Distance", {"DIST"}}, {"Zenith", {"ZENITH"}},
+      {"Vertical", {"EDIF", "LEVEL"}}, {"Direction", {"DIR", "AZIMUTH"}}};
+  const auto named = kCommands.find(measurement);
+  const QStringList commands = named != kCommands.end()
+      ? named->second : QStringList{"DIST", "ANGLE", "ZENITH", "EDIF", "LEVEL", "DIR", "AZIMUTH"};
+  for (const bool reversed : {false, true}) {
+    const int from = reversed ? toId : fromId, to = reversed ? fromId : toId;
+    for (QTextBlock block = m_Editor->document()->firstBlock(); block.isValid(); block = block.next()) {
+      const QStringList words = block.text().toUpper().split(' ', Qt::SkipEmptyParts);
+      if (words.size() < 3 || !commands.contains(words[0])) continue;
+      // ANGLE lists the backsight before the point it was turned to; DIR starts with its set number.
+      const qsizetype fromWord = words[0] == "DIR" ? 2 : 1, toWord = words[0] == "ANGLE" || words[0] == "DIR" ? 3 : 2;
+      if (words.size() <= toWord || words[fromWord].toInt() != from || words[toWord].toInt() != to) continue;
+      m_WorkspaceTabs->setCurrentWidget(m_CommandsPage);
+      m_Editor->setTextCursor(QTextCursor(block));
+      m_Editor->centerCursor();
+      m_Editor->setFocus();
+      m_ResultPlan->SetHighlightedLeg(fromId, toId);
+      return true;
+    }
+  }
+  return false;
 }
 
 void AdjustmentWindow::ShowStation(int stationId) {
@@ -737,7 +770,10 @@ void AdjustmentWindow::RefreshDashboard() {
   const auto count = [&](const std::vector<TraverseMeasSet>& round) { inUse += InUseCount(round); total += ShotCount(round); };
   for (const TraverseLeg& leg : data.legs) { count(leg.rawSets); count(leg.backsightRawSets); }
   for (const TraverseSideShot& shot : data.sideShots) count(shot.rawSets);
-  shown.modeDetail = Counted(data.legs.size(), "setup", "setups");
+  shown.modeDetail = network
+      ? Counted(data.networkAngles.size() + data.networkDists.size() + data.networkAzimuths.size() + data.networkElevDiffs.size() +
+                    data.networkZeniths.size() + data.networkDirections.size(), "measurement", "measurements")
+      : Counted(data.legs.size(), "setup", "setups");
   if (total > 0) shown.modeDetail += inUse == total ? QString("  ·  %1 shots").arg(total) : QString("  ·  %1 of %2 shots in use").arg(inUse).arg(total);
   if (data.closureValid) {
     shown.modeNote = data.closureLinear > 1e-6

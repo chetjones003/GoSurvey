@@ -104,6 +104,41 @@ TEST_CASE("FitCylinderAxisLeastSquares: recovers a tilted, off-origin cylinder",
   CHECK(r.radius == Approx(0.75).margin(0.002));
 }
 
+TEST_CASE("FitCylinderAxisLeastSquares: finds the true centre of a pipe scanned from one side", "[cylinderfit]") {
+  // A scanner standing to the east sees this much of the pipe, and nothing of its back.
+  const auto side = [](double seenDegrees) {
+    std::vector<double> pts;
+    const double half = seenDegrees * kTwoPi / 720.0;
+    for (int i = 0; i < 40; ++i)
+      for (int j = 0; j < 30; ++j) {
+        const double angle = -half + 2.0 * half * j / 29.0;
+        pts.insert(pts.end(), {10.0 + 0.276 * std::cos(angle), 20.0 + 0.276 * std::sin(angle), 0.05 * i});
+      }
+    return pts;
+  };
+  for (const double seen : {300.0, 220.0, 170.0}) {
+    INFO("degrees seen: " << seen);
+    const FitResult r = FitCylinderAxisLeastSquares(side(seen));
+    REQUIRE(r.ok);
+    CHECK(r.p0X == Approx(10.0).margin(1e-4));
+    CHECK(r.p0Y == Approx(20.0).margin(1e-4));
+    CHECK(r.radius == Approx(0.276).margin(1e-4));
+  }
+  CHECK_FALSE(FitCylinderAxisLeastSquares(side(60.0)).ok);  // too little of the pipe to trust
+
+  // A slanted cut of a short, one-sided piece pulls the eigenvector off the pipe; the axis must not follow.
+  std::vector<double> slanted;
+  for (int i = 0; i < 30; ++i)
+    for (int j = 0; j < 30; ++j) {
+      const double angle = -1.6 + 3.2 * j / 29.0;
+      slanted.insert(slanted.end(), {0.29 * std::cos(angle), 0.29 * std::sin(angle), 0.03 * i + 0.25 * std::sin(angle)});
+    }
+  const FitResult r = FitCylinderAxisLeastSquares(slanted);
+  REQUIRE(r.ok);
+  CHECK(std::fabs(r.axisZ) == Approx(1.0).margin(1e-6));
+  CHECK(r.radius == Approx(0.29).margin(1e-6));
+}
+
 TEST_CASE("FitCylinderAxisLeastSquares: tolerates modest radial noise", "[cylinderfit]") {
   const auto pts = SampleCylinder(0, 0, 0, 0, 0, 1, 1.0, 5.0, 30, 24, /*radialNoise=*/0.02);
   const FitResult r = FitCylinderAxisLeastSquares(pts);

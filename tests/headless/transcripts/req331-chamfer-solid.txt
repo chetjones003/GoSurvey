@@ -63,9 +63,9 @@ EXPECT SOLIDPROPS 0 1600 880 8 12 6
 # The selection survives every refusal: nothing happened, so there is nothing to re-pick.
 EXPECT SUBOBJECTEDGES 1
 
-# --- A PARTIAL corner is refused BY NAME ------------------------------------------------------------
-# With only two of a corner's three edges, the bevel would have to run off onto an edge staying
-# sharp — a setback blend, and its own construction. The refusal names which case it is.
+# --- Two edges of a square corner MITER, and the third stays sharp ------------------------------------
+# The prisms (20 and 40) share a pyramid of 8/3 at the corner: volume 1600 - 60 + 8/3. The two bevels are
+# trapezoids 2*sqrt(2) wide, 18*sqrt(2) and 38*sqrt(2); the flat faces left add up to 760.
 
 NEW
 VIEWANGLES 135 20
@@ -75,8 +75,8 @@ EXPECT SUBOBJECTEDGES 1
 SUBOBJECT 0 5 8 0.5 0.5
 EXPECT SUBOBJECTEDGES 2
 CMD CHAMFER 2
-EXPECT LOG "select all three"
-EXPECT SOLIDPROPS 0 1600 880 8 12 6
+EXPECT SOLIDPROPS 0 1542.6666667 839.1959595 11 17 8
+CHECK ALL
 
 # --- Two edges that share NOTHING are one operation --------------------------------------------------
 # The opposite top edges. Twice the prism comes off, and the topology delta applies twice:

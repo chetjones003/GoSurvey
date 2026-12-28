@@ -6,6 +6,8 @@ Open **LSA Editor** from the Survey ribbon or type `LSAEDITOR` or `LSA EDITOR`. 
 
 Use **Import** or drop field files onto the editor. Raw imports append to the working session. Opening a saved session replaces it after you have a chance to save your edits.
 
+After an import, a notice at the right end of the status bar names what came in and offers **Undo**.
+
 Import a STAR*NET network into an empty session. Stations need no approximate coordinates (see [Networks](#networks)). The editor reports an error if an import would combine network observations with an existing session.
 
 | Extension | Format |
@@ -135,7 +137,7 @@ Use **Save** or **Save As** to keep the observations, settings, and original imp
 
 ## Committing to the drawing
 
-After checking the result, select **Accept**, then **Commit to drawing**. The adjusted stations become survey points in the drawing. Use drawing Undo to reverse the commit.
+After checking the result, select **Accept**, then **Commit to drawing**. Each mark becomes one survey point, with its field name as the description. Use drawing Undo to reverse the commit.
 
 ## Reports
 

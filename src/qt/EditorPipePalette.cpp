@@ -389,15 +389,16 @@ void EditorWindow::ShowPipeFittingPalette() {
       dialog->restoreGeometry(saved);
   }
   applyPaletteStyle(dialog, dark);
-  if (!dialog->isVisible()) {
+  const bool opening = !dialog->isVisible();
+  if (opening) {
     m_State.pipeFittingLibraryCacheValid = false;  // re-read the library on every open
     dialog->setProperty("fingerprint", QString());
     dialog->show();
   }
-  RefreshPipeFittingPalette(dialog);
+  RefreshPipeFittingPalette(dialog, opening);
 }
 
-void EditorWindow::RefreshPipeFittingPalette(QDialog* dialog) {
+void EditorWindow::RefreshPipeFittingPalette(QDialog* dialog, bool opening) {
   if (dialog == nullptr || m_Viewport == nullptr) return;
   const std::string& size = m_State.pipeRunNominalSize;
   const CadPipePressureClass runClass = ParseCadPipePressureClass(m_State.pipeRunPressureClassTag);
@@ -418,9 +419,18 @@ void EditorWindow::RefreshPipeFittingPalette(QDialog* dialog) {
     m_State.pipeFittingLibraryCacheValid = true;
   }
 
-  const CadPipePaletteCategory category = ActiveCategory(m_State);
+  CadPipePaletteCategory category = ActiveCategory(m_State);
   std::vector<CadBlockLibraryEntry> rows;
   CadPipePaletteCollectRows(m_State.pipeFittingLibraryCache, size, runClass, category, &rows);
+  // Open on a tab that has parts for this size rather than on an empty one.
+  if (opening) {
+    for (int i = 0; rows.empty() && i < kCadPipePaletteCategoryCount; ++i) {
+      CadPipePaletteCollectRows(m_State.pipeFittingLibraryCache, size, runClass, static_cast<CadPipePaletteCategory>(i), &rows);
+      if (rows.empty()) continue;
+      category = static_cast<CadPipePaletteCategory>(i);
+      m_State.pipeFittingPaletteTab = i;
+    }
+  }
 
   // Rebuild only when something the palette shows has changed — Refresh() runs on every command.
   const PartThumbnailImages& images = m_Viewport->PartThumbnails();

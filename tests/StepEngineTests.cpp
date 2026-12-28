@@ -6,6 +6,8 @@
 
 #include "CadCommands.hpp"
 #include "CadDynInput.hpp"
+#include "CadSurfaceEdit.hpp"
+#include "SurfaceStyle.hpp"
 #include "ViewportPickPolicy.hpp"
 #include "engine/CommandRegistry.hpp"
 #include "engine/StepEngine.hpp"
@@ -532,6 +534,61 @@ TEST_CASE("Session ownership: UCS, PLAN, 3DMOVE, CHPROP, MATCHPROP, BCONNECT, PD
   CHECK_FALSE(st.pdfAttachDialogOpen);
 }
 
+TEST_CASE("PDFATTACH places a sheet at units per sheet inch, and asks for scale and rotation on screen",
+          "[stepengine][sessions][pdfattach]") {
+  const auto placing = [](AppCommandState& st, std::vector<std::string>& log) {
+    SubmitLine(st, "pdfattach", log);
+    st.pdfAttachPreview = PdfAttachment{};
+    st.pdfAttachPreview.pageWidthPts = 1728.f;   // 24 x 18 in
+    st.pdfAttachPreview.pageHeightPts = 1296.f;
+    st.pdfAttachPreviewReady = true;
+    st.sessionAs<stepengine::PdfAttachSession>()->phase = stepengine::PdfAttachPhase::WaitInsertPoint;
+  };
+  AppCommandState st;
+  std::vector<std::string> log;
+  double x = 0.0, y = 0.0;
+
+  // 1 in = 40 ft: a 24 in sheet is 960 ft wide.
+  placing(st, log);
+  st.pdfAttachScale = 40.0;
+  SubmitLine(st, "100,200", log);
+  REQUIRE(st.drawing.pdfAttachments.size() == 1);
+  CHECK(st.activeSession == nullptr);
+  PdfPageToWorld(st.drawing.pdfAttachments[0], 1728.0, 1296.0, &x, &y);
+  CHECK(x == Catch::Approx(1060.0));
+  CHECK(y == Catch::Approx(920.0));
+
+  // On screen: a width click, then a rotation click.
+  placing(st, log);
+  st.pdfAttachSpecifyScale = st.pdfAttachSpecifyRot = true;
+  SubmitPdfAttachInsertPoint(st, 0.0, 0.0, log);
+  SubmitPdfAttachInsertPoint(st, 480.0, 0.0, log);
+  SubmitPdfAttachInsertPoint(st, 0.0, 50.0, log);
+  REQUIRE(st.drawing.pdfAttachments.size() == 2);
+  PdfPageToWorld(st.drawing.pdfAttachments[1], 1728.0, 0.0, &x, &y);
+  CHECK(x == Catch::Approx(0.0).margin(1e-9));
+  CHECK(y == Catch::Approx(480.0));
+
+  // Typed instead of clicked, and Enter keeps what the dialog said.
+  placing(st, log);
+  st.pdfAttachRotDeg = 0.0;
+  SubmitLine(st, "0,0", log);
+  SubmitLine(st, "20", log);
+  SubmitLine(st, "", log);
+  REQUIRE(st.drawing.pdfAttachments.size() == 3);
+  CHECK(st.drawing.pdfAttachments[2].scale * 72.0 == Catch::Approx(20.0));
+  CHECK(st.drawing.pdfAttachments[2].rotationDeg == Catch::Approx(0.0));
+
+  // A unit typed with the number is converted to the drawing's own: 1 ft is 304.8 mm.
+  placing(st, log);
+  st.drawing.drawingInsUnits = 4;
+  SubmitLine(st, "0,0", log);
+  SubmitLine(st, "1'", log);
+  SubmitLine(st, "", log);
+  REQUIRE(st.drawing.pdfAttachments.size() == 4);
+  CHECK(st.drawing.pdfAttachments[3].scale * 72.0 == Catch::Approx(304.8));
+}
+
 TEST_CASE("Session ownership: OFFSET hover, HATCH pick, EXTRACTCENTERLINE, Gizmo base, and MapCapture",
           "[stepengine][sessions]") {
   AppCommandState st;
@@ -634,4 +691,111 @@ TEST_CASE("Session ownership: OFFSET hover, HATCH pick, EXTRACTCENTERLINE, Gizmo
   CancelActiveCommand(st, log);
   CHECK(st.activeSession == nullptr);
   CHECK(st.active == CadCommandKind::None);
+}
+
+TEST_CASE("Adding or moving a surface point asks for its elevation instead of using the work plane",
+          "[stepengine][surface]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  for (const char* line : {"SURFACECREATE EG", "SURFACEADDPOINT EG, 0, 0, 100", "SURFACEADDPOINT EG, 100, 0, 100",
+                           "SURFACEADDPOINT EG, 100, 100, 100", "SURFACEADDPOINT EG, 0, 100, 100", "SURFACEREBUILD EG"})
+    SubmitLine(st, line, log);
+  REQUIRE(st.drawing.cadSurfaces.size() == 1);
+  const auto added = [&] { return st.drawing.cadSurfaces[0].addedPointXyz; };
+  REQUIRE(added().size() == 12);
+
+  SECTION("Enter keeps the ground elevation at the pick") {
+    SubmitLine(st, "SURFACEADDPOINT EG", log);
+    SubmitLine(st, "40,30", log);
+    REQUIRE(ActiveCommandPromptHint(st).find("Elevation <100") != std::string::npos);
+    SubmitLine(st, "", log);
+    REQUIRE(st.active == AppCommandState::Kind::None);
+    REQUIRE(added().size() == 15);
+    REQUIRE(added().back() == Catch::Approx(100.0));
+  }
+  SECTION("a typed elevation is used, and text is asked for again") {
+    SubmitLine(st, "SURFACEADDPOINT EG", log);
+    SubmitLine(st, "40,30", log);
+    SubmitLine(st, "abc", log);
+    REQUIRE(added().size() == 12);
+    SubmitLine(st, "101.5", log);
+    REQUIRE(added().back() == Catch::Approx(101.5));
+  }
+  SECTION("X,Y,Z on one line needs no second prompt") {
+    SubmitLine(st, "SURFACEADDPOINT EG", log);
+    SubmitLine(st, "40,30,102", log);
+    REQUIRE(st.active == AppCommandState::Kind::None);
+    REQUIRE(added().back() == Catch::Approx(102.0));
+  }
+  SECTION("Esc at the elevation adds nothing") {
+    SubmitLine(st, "SURFACEADDPOINT EG", log);
+    SubmitLine(st, "40,30", log);
+    CancelActiveCommand(st, log);
+    REQUIRE(added().size() == 12);
+  }
+  SECTION("a moved point keeps its elevation") {
+    SubmitLine(st, "SURFACEMOVEPOINT EG", log);
+    SubmitLine(st, "100,100", log);
+    SubmitLine(st, "110,105", log);
+    SubmitLine(st, "", log);
+    REQUIRE(st.drawing.cadSurfaces[0].movedPoints.size() == 1);
+    REQUIRE(st.drawing.cadSurfaces[0].movedPoints[0].toZ == Catch::Approx(100.0));
+  }
+}
+
+TEST_CASE("Water drop, catchment and quick profile use the selected surface when none is named", "[stepengine][surface]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  for (const char* name : {"EG", "FG"})
+    for (const std::string line : {std::string("SURFACECREATE ") + name, std::string("SURFACEADDPOINT ") + name + ", 0, 0, 100",
+                                   std::string("SURFACEADDPOINT ") + name + ", 100, 0, 100",
+                                   std::string("SURFACEADDPOINT ") + name + ", 0, 100, 101",
+                                   std::string("SURFACEREBUILD ") + name})
+      SubmitLine(st, line, log);
+  REQUIRE(st.drawing.cadSurfaces.size() == 2);
+  for (const char* command : {"WATERDROP", "CATCHMENT", "QUICKPROFILE"}) {
+    INFO(command);
+    st.selection.clear();
+    SubmitLine(st, command, log);
+    CHECK(st.active == AppCommandState::Kind::None);  // two surfaces, neither meant
+    st.selection.push_back({SelectedEntity::Type::Surface, 1});
+    log.clear();
+    SubmitLine(st, command, log);
+    CHECK(st.active != AppCommandState::Kind::None);
+    CHECK(log.back().find("FG") != std::string::npos);
+    CancelActiveCommand(st, log);
+  }
+}
+
+TEST_CASE("Running a surface analysis makes ranges for the chosen quantity", "[surface]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  // A surface that names no style draws with Standard. Its elevations are 100 to 130; no slope reaches 100%.
+  for (const char* line : {"SURFACECREATE EG", "SURFACEADDPOINT EG, 0, 0, 100", "SURFACEADDPOINT EG, 100, 0, 101",
+                           "SURFACEADDPOINT EG, 100, 100, 102", "SURFACEADDPOINT EG, 0, 100, 101", "SURFACEADDPOINT EG, 110, 50, 130",
+                           "SURFACEREBUILD EG"})
+    SubmitLine(st, line, log);
+  st.drawing.cadSurfaces[0].styleName.clear();
+  const auto style = [&]() -> const SurfaceStyle& {
+    return *SurfaceStyles::Resolve(st.drawing.surfaceStyles, st.drawing.cadSurfaces[0].styleName);
+  };
+
+  surfedit::RunAnalysisBands(st, 0, 3, log);
+  CHECK(style().analysisMode == SurfaceAnalysisMode::Elevation);
+  REQUIRE(style().bands.size() == 3);
+  CHECK(style().bands[0].upperBound == Catch::Approx(110.0));
+  CHECK(style().bands[2].upperBound == Catch::Approx(130.0));
+
+  surfedit::SetAnalysisMode(st, 0, SurfaceAnalysisMode::Slope, log);
+  surfedit::RunAnalysisBands(st, 0, 3, log);
+  CHECK(style().analysisMode == SurfaceAnalysisMode::Slope);
+  REQUIRE(style().bands.size() >= 2);
+  CHECK(style().bands.back().upperBound < 100.0);
+  for (size_t i = 1; i < style().bands.size(); ++i)
+    CHECK(style().bands[i].upperBound > style().bands[i - 1].upperBound);
+
+  surfedit::SetAnalysisMode(st, 0, SurfaceAnalysisMode::Direction, log);
+  surfedit::RunAnalysisBands(st, 0, 4, log);
+  REQUIRE(style().bands.size() == 4);
+  CHECK(style().bands[0].upperBound == Catch::Approx(90.0));
 }

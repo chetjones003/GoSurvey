@@ -113,7 +113,10 @@ std::string BuildReportText(const TraverseData& td, const LsaWeights& w, const L
             if (!worst || std::abs(r.stdResidual) > std::abs(worst->stdResidual)) worst = &r;
         }
         const TraverseBracedInfo braced = AnalyzeBracedTraverse(td);
-        const char* modeDesc = td.isClosedLoop ? "Closed Loop"
+        const bool network = !td.networkAngles.empty() || !td.networkDists.empty() || !td.networkAzimuths.empty() ||
+                             !td.networkElevDiffs.empty() || !td.networkZeniths.empty() || !td.networkDirections.empty();
+        const char* modeDesc = network         ? "Network Adjustment"
+                             : td.isClosedLoop ? "Closed Loop"
                              : td.hasEndCoordinates ? "Linked Open Traverse"
                              : braced.canAdjustAsNetwork ? "Braced Network Traverse"
                              : "Network Adjustment";

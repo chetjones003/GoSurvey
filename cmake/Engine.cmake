@@ -299,6 +299,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/solid/CadSolidModule.cpp
   src/commands/pipe/CadPipeSiteModule.cpp
   src/commands/surface/CadSurfaceModule.cpp
+  src/commands/surface/CadSurfacePickCommands.cpp
   src/commands/alignment/CadAlignmentModule.cpp
   src/commands/ucs/CadUcsViewModule.cpp
   src/commands/gizmo/CadGizmoGeoPropModule.cpp
@@ -513,6 +514,7 @@ set_source_files_properties(
   src/commands/surface/CadSurfaceDrapeCommands.cpp
   src/commands/surface/CadSurfaceManageCommands.cpp
   src/commands/surface/CadSurfaceModule.cpp
+  src/commands/surface/CadSurfacePickCommands.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 gosurvey_enable_unity(gosurvey_domain BATCH_SIZE 16)
 target_compile_definitions(gosurvey_domain PRIVATE NOMINMAX)

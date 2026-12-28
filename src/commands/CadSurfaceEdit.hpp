@@ -121,8 +121,9 @@ bool MoveDefinitionRow(AppCommandState& cmd, int si, const std::vector<Definitio
 /// Sets the analysis mode on this surface's style, first copying the style when others share it.
 void SetAnalysisMode(AppCommandState& cmd, int si, SurfaceAnalysisMode mode, std::vector<std::string>& log);
 
-/// Run: replaces the range table with \p count equal elevation bands (1..64) and selects Elevation.
-void RunElevationBands(AppCommandState& cmd, int si, int count, std::vector<std::string>& log);
+/// Run: replaces the range table with up to \p count bands (1..64) for the chosen analysis, or for Elevation when none is.
+/// Elevation and direction get equal steps; slopes get steps holding about the same number of triangles.
+void RunAnalysisBands(AppCommandState& cmd, int si, int count, std::vector<std::string>& log);
 
 // --- Surface styles (Surface Style editor) ---------------------------------------------------------
 

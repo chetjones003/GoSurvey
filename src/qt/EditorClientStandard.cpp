@@ -107,7 +107,7 @@ void EditorWindow::ShowClientStandardWindow() {
   keepDetachedRadio->setObjectName("clientStandardKeepDetached");
   keepDetachedRadio->setChecked(true);
 
-  auto* relinkAllRadio = new QRadioButton("Reset & rebuild all geometry to target standard", optsGroup);
+  auto* relinkAllRadio = new QRadioButton("Reset && rebuild all geometry to target standard", optsGroup);
   relinkAllRadio->setObjectName("clientStandardRelinkAll");
 
   auto* keepAliasesCheck = new QCheckBox("Keep remembered typo fixes", optsGroup);
