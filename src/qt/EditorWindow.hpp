@@ -317,6 +317,9 @@ private:
   void ShowClientStandardWindow();
   void ShowRawObservationsWindow(int focusPointId = 0);
   void PromptImportRw5RawObservations();
+  void ShowFieldPhotosDialog();
+  void ShowFieldPhotoViewer(int pointId, const std::string& initialPhotoId = {});
+  static QPixmap LoadFieldPhotoThumbnailPixmap(const QString& absPath, QSize maxSize = QSize(220, 150));
   QString BundledFieldCodeTemplatesDir() const;
   void SeedFieldToFinishLibraryForActiveDrawing(std::uint32_t projectUid);
   bool SaveFieldToFinishLibraryToUserDefault(const GoSurvey::Survey::f2f::FieldCodeLibrary& lib, std::string* err);

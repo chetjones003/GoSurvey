@@ -393,11 +393,61 @@ static const SurveyPoint& PreviewSurveyPoint(const SurveyPoint& source, const Su
   return moved;
 }
 
+namespace {
+
+QRectF FieldPhotoBadgeScreenRect(double ptX, double ptY, double markerHalfPx, int photoCount) {
+  const double offset = std::clamp(markerHalfPx, 5.0, 14.0);
+  const double w = photoCount > 1 ? 26.0 : 18.0;
+  const double h = 14.0;
+  return QRectF(ptX - offset - w - 3.0, ptY - offset - h * 0.55, w, h);
+}
+
+void DrawFieldPhotoBadge(QPainter& painter, const QRectF& r, int photoCount, bool active) {
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing);
+  painter.setPen(QPen(active ? QColor("#fbbf24") : QColor("#38bdf8"), active ? 1.5 : 1.1));
+  painter.setBrush(QColor(15, 23, 34, 228));
+  painter.drawRoundedRect(r, 3.5, 3.5);
+
+  // Miniature vector camera icon on the left side of the pill.
+  const double cx = r.left() + 4.0;
+  const double cy = r.top() + 4.2;
+  painter.setPen(QPen(active ? QColor("#fde68a") : QColor("#e0f2fe"), 1.0));
+  painter.setBrush(Qt::NoBrush);
+  painter.drawRoundedRect(QRectF(cx, cy, 10.0, 6.8), 1.3, 1.3);
+  // Top viewfinder bump
+  painter.drawLine(QPointF(cx + 2.6, cy), QPointF(cx + 3.4, cy - 1.5));
+  painter.drawLine(QPointF(cx + 3.4, cy - 1.5), QPointF(cx + 6.6, cy - 1.5));
+  painter.drawLine(QPointF(cx + 6.6, cy - 1.5), QPointF(cx + 7.4, cy));
+  // Lens circle
+  painter.drawEllipse(QPointF(cx + 5.0, cy + 3.5), 1.9, 1.9);
+
+  if (photoCount > 1) {
+    QFont f = painter.font();
+    f.setPixelSize(9);
+    f.setBold(true);
+    painter.setFont(f);
+    painter.setPen(active ? QColor("#fde68a") : QColor("#7dd3fc"));
+    painter.drawText(QRectF(r.left() + 14.5, r.top(), r.width() - 16.0, r.height()),
+                     Qt::AlignCenter, QString::number(std::min(photoCount, 99)));
+  }
+  painter.restore();
+}
+
+}  // namespace
+
 void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, double width, double height,
                         const SurveyPointMovePreview* preview) {
   const auto camera = CadViewCamera(state);
   const auto* viewport = CadFloatingViewport(state);
   const auto right = camera.RightWorld();
+  std::unordered_map<int, int> photoCounts;
+  if (!state.drawing.fieldPhotos.empty()) {
+    photoCounts.reserve(state.drawing.fieldPhotos.size());
+    for (const auto& ph : state.drawing.fieldPhotos) {
+      if (ph.pointId > 0) ++photoCounts[ph.pointId];
+    }
+  }
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing);
   for (std::size_t i = 0; i < state.drawing.surveyPoints.size(); ++i) {
@@ -507,8 +557,52 @@ void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, double 
         painter.restore();
       }
     }
+    if (!photoCounts.empty() && markerVisible) {
+      if (const auto pit = photoCounts.find(point.id); pit != photoCounts.end() && pit->second > 0) {
+        const QRectF badge = FieldPhotoBadgeScreenRect(x, y, half, pit->second);
+        DrawFieldPhotoBadge(painter, badge, pit->second, selected || hovered);
+      }
+    }
   }
   painter.restore();
+}
+
+int HitTestFieldPhotoBadge(const AppCommandState& state, double width, double height, const QPointF& pos) {
+  if (state.drawing.fieldPhotos.empty() || width <= 0.0 || height <= 0.0) return 0;
+  std::unordered_map<int, int> photoCounts;
+  photoCounts.reserve(state.drawing.fieldPhotos.size());
+  for (const auto& ph : state.drawing.fieldPhotos) {
+    if (ph.pointId > 0) ++photoCounts[ph.pointId];
+  }
+  if (photoCounts.empty()) return 0;
+
+  const auto camera = CadViewCamera(state);
+  const auto* viewport = CadFloatingViewport(state);
+  const auto right = camera.RightWorld();
+  for (std::size_t i = 0; i < state.drawing.surveyPoints.size(); ++i) {
+    const SurveyPoint& point = state.drawing.surveyPoints[i];
+    const auto pit = photoCounts.find(point.id);
+    if (pit == photoCounts.end() || pit->second <= 0) continue;
+    if (viewport && IsLayerFrozenInViewport(*viewport, point.layer)) continue;
+    const auto layer = std::find_if(state.drawing.drawingLayerTable.begin(), state.drawing.drawingLayerTable.end(),
+        [&point](const auto& row) { return row.name == point.layer; });
+    if (layer != state.drawing.drawingLayerTable.end() && (!layer->on || layer->frozen)) continue;
+    const SurveyPointStyleDefinition* pointStyle = FindSurveyPointStyle(state.drawing.surveyPointStyles, point.styleName);
+    const double pointMup = ModelObjectUnitsPerPlottedInch(pointStyle == nullptr || pointStyle->annotative,
+        state.activeSpaceIndex == kModelSpaceIndex, state.drawing.modelUnitsPerPlottedInch, state.drawing.annotationScales,
+        state.currentAnnotationScaleIndex);
+    double arm = SurveyPointMarkerHalfWorld(pointStyle, state.drawing.display.surveyPointCrossSpanPlottedInches,
+                                            static_cast<float>(pointMup), camera.orthoHalfH);
+    float x = 0, y = 0, ex = 0, ey = 0;
+    camera.WorldToScreen(point.easting, point.northing, point.elevation, width, height, &x, &y);
+    camera.WorldToScreen(point.easting + right.x * arm, point.northing + right.y * arm,
+                         point.elevation + right.z * arm, width, height, &ex, &ey);
+    double half = std::hypot(ex - x, ey - y);
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(half)) continue;
+    const QRectF badge = FieldPhotoBadgeScreenRect(x, y, half, pit->second).adjusted(-3.0, -3.0, 3.0, 3.0);
+    if (badge.contains(pos)) return point.id;
+  }
+  return 0;
 }
 
 namespace {

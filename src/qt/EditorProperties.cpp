@@ -296,6 +296,7 @@ void EditorWindow::RefreshProperties() {
   }
   mix(st.drawing.surveyPointStyles.size());
   mix(st.drawing.surveyPointLabelStyles.size());
+  mix(st.drawing.fieldPhotos.size());
   for (int i : st.selectedViewports) mix(static_cast<std::uint64_t>(i) + 4099);
   for (const PaperEntityRef& r : st.selectedPaperEntities) {
     mix(static_cast<std::uint64_t>(r.type) + 8191); mix(static_cast<std::uint64_t>(r.index));
@@ -2205,6 +2206,52 @@ void EditorWindow::RefreshProperties() {
         linksLay->addWidget(reviewBtn, 1);
         linksLay->addWidget(libBtn, 1);
         f2fRows->addWidget(linksRow);
+
+        // Field Photos card (#1868): preview thumbnails and quick lightbox/manager access for this survey point.
+        auto* photoRows = section("Field Photos", "propertiesFieldPhotos");
+        const auto ptPhotos = FieldPhotosForPoint(st, point.id);
+        if (ptPhotos.empty()) {
+          readOnly(photoRows, "Attached", "None", "propPointPhotoCount");
+        } else {
+          readOnly(photoRows, "Attached",
+                   ptPhotos.size() == 1 ? QStringLiteral("1 photo")
+                                        : QStringLiteral("%1 photos").arg(ptPhotos.size()),
+                   "propPointPhotoCount");
+          const auto& firstPh = ptPhotos.front();
+          const QString absPath = QString::fromUtf8(ResolveFieldPhotoAbsolutePath(st, firstPh).c_str());
+          const QPixmap thumb = EditorWindow::LoadFieldPhotoThumbnailPixmap(absPath, QSize(180, 110));
+          if (!thumb.isNull()) {
+            auto* thumbBtn = new QPushButton(body);
+            thumbBtn->setObjectName("propPointPhotoThumb");
+            thumbBtn->setIcon(QIcon(thumb));
+            thumbBtn->setIconSize(thumb.size());
+            thumbBtn->setFlat(true);
+            thumbBtn->setCursor(Qt::PointingHandCursor);
+            thumbBtn->setToolTip(QStringLiteral("Click to view %1").arg(Text(firstPh.fileName)));
+            const int pid = point.id;
+            const std::string fid = firstPh.id;
+            connect(thumbBtn, &QPushButton::clicked, thumbBtn, [this, pid, fid] { ShowFieldPhotoViewer(pid, fid); });
+            photoRows->addWidget(thumbBtn);
+          }
+        }
+        auto* photoBtns = new QWidget(body);
+        auto* photoBtnLay = new QHBoxLayout(photoBtns);
+        photoBtnLay->setContentsMargins(0, 2, 0, 0);
+        photoBtnLay->setSpacing(6);
+        if (!ptPhotos.empty()) {
+          auto* viewPhBtn = new QPushButton("View Photos\u2026", photoBtns);
+          viewPhBtn->setObjectName("propPointPhotoView");
+          viewPhBtn->setCursor(Qt::PointingHandCursor);
+          const int pid = point.id;
+          connect(viewPhBtn, &QPushButton::clicked, viewPhBtn, [this, pid] { ShowFieldPhotoViewer(pid); });
+          photoBtnLay->addWidget(viewPhBtn, 1);
+        }
+        auto* managePhBtn = new QPushButton(ptPhotos.empty() ? "Attach Photos\u2026" : "Manage\u2026", photoBtns);
+        managePhBtn->setObjectName("propPointPhotoManage");
+        managePhBtn->setCursor(Qt::PointingHandCursor);
+        connect(managePhBtn, &QPushButton::clicked, managePhBtn, [this] { Submit("FIELDPHOTOS"); });
+        photoBtnLay->addWidget(managePhBtn, 1);
+        photoRows->addWidget(photoBtns);
       }
     } else {
       readOnly(rows, "Selected points", QString::number(st.selectedSurveyPointIndices.size()), "propSurveyPointCount");

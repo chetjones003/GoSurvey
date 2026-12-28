@@ -4,6 +4,7 @@
 #include "CadCommands.hpp"
 #include "CadPropertyEdit.hpp"
 #include "GsIo.hpp"
+#include "f2f/CadFieldPhotosCommands.hpp"
 #include "f2f/CadFieldToFinishTrees.hpp"
 #include "f2f/CadFieldToFinishUtilities.hpp"
 #include "modify/CadModifyInternal.hpp"
@@ -1818,4 +1819,133 @@ TEST_CASE("F2F Issue #1867: treeFeature, treeSpecies, and treeCanopyRatio round-
     std::error_code ec;
     std::filesystem::remove(file, ec);
   }
+}
+
+TEST_CASE("Issue #1868: field photos folder match, Photos/ copy dedup, JSON save/reopen, and point renumbering",
+          "[f2f][workflow][photos]") {
+  namespace fs = std::filesystem;
+  namespace gs_photos = GoSurvey::Survey;
+
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const fs::path root = fs::temp_directory_path() / ("gosurvey_photos_1868_" + std::to_string(stamp));
+  const fs::path srcDir = root / "crew_camera";
+  const fs::path jobDir = root / "job_drawing";
+  std::error_code ec;
+  fs::create_directories(srcDir, ec);
+  fs::create_directories(jobDir, ec);
+
+  auto writeTinyJpeg = [](const fs::path& p, std::uint8_t tagByte) {
+    std::ofstream out(p, std::ios::binary);
+    const std::uint8_t bytes[] = {0xFF, 0xD8, 0xFF, 0xFE, 0x00, 0x04, 'G', tagByte, 0xFF, 0xD9};
+    out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+  };
+  writeTinyJpeg(srcDir / "214.jpg", 'A');
+  writeTinyJpeg(srcDir / "PT214_2.jpg", 'B');
+  writeTinyJpeg(srcDir / "note_unmatched.jpg", 'C');
+
+  AppCommandState st;
+  std::vector<std::string> log;
+  st.activeDocFilePath = (jobDir / "site.gs").generic_u8string();
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(214, 100.0, 200.0, 50.0, "MH"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(215, 140.0, 210.0, 51.0, "CB"));
+
+  const std::vector<std::string> scanned = ScanFieldPhotoFolder(srcDir.generic_u8string());
+  REQUIRE(scanned.size() == 3);
+
+  const gs_photos::PhotoMatchReport report = MatchFieldPhotoFiles(st, scanned, 25.0);
+  CHECK(report.matchedCount == 2);
+  CHECK(report.unmatchedCount == 1);
+
+  std::vector<FieldPhotoAssignRequest> reqs;
+  for (const auto& e : report.entries) {
+    if (e.status == gs_photos::PhotoMatchStatus::Matched) {
+      FieldPhotoAssignRequest r;
+      r.sourcePath = e.input.sourcePath;
+      r.pointId = e.matchedPointId;
+      r.matchSource = e.source;
+      r.exif = e.input.exif;
+      reqs.push_back(std::move(r));
+    }
+  }
+
+  REQUIRE(AttachFieldPhotos(st, reqs, log) == 2);
+  REQUIRE(st.drawing.fieldPhotos.size() == 2);
+  CHECK(st.drawing.fieldPhotos[0].relativePath.rfind("Photos/", 0) == 0);
+  CHECK(fs::exists(jobDir / fs::u8path(st.drawing.fieldPhotos[0].relativePath)));
+  CHECK_FALSE(ResolveFieldPhotoAbsolutePath(st, st.drawing.fieldPhotos[0]).empty());
+
+  // Re-attaching the exact same photo to Pt 214 deduplicates cleanly (0 added).
+  CHECK(AttachFieldPhotos(st, {reqs[0]}, log) == 0);
+  CHECK(st.drawing.fieldPhotos.size() == 2);
+
+  // Caption edit & JSON save/reopen preserve relative paths and metadata.
+  const std::string linkId = st.drawing.fieldPhotos[0].id;
+  REQUIRE(UpdateFieldPhotoCaption(st, linkId, "North rim lid", log));
+
+  AppCommandState loaded;
+  loaded.activeDocFilePath = st.activeDocFilePath;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, SerializeGoSurveyJson(st), log));
+  REQUIRE(loaded.drawing.fieldPhotos.size() == 2);
+  CHECK(loaded.drawing.fieldPhotos[0].pointId == 214);
+  CHECK(loaded.drawing.fieldPhotos[0].relativePath == st.drawing.fieldPhotos[0].relativePath);
+  CHECK(loaded.drawing.fieldPhotos[0].caption == "North rim lid");
+  CHECK_FALSE(ResolveFieldPhotoAbsolutePath(loaded, loaded.drawing.fieldPhotos[0]).empty());
+
+  // Reassign, point renumbering migration, and removal work cleanly.
+  REQUIRE(ReassignFieldPhoto(loaded, linkId, 215, log));
+  CHECK(FieldPhotosForPoint(loaded, 215).size() == 1);
+  CHECK(FieldPhotosForPoint(loaded, 214).size() == 1);
+  MigrateFieldToFinishPointId(loaded, 215, 299);
+  CHECK(FieldPhotosForPoint(loaded, 299).size() == 1);
+  REQUIRE(RemoveFieldPhoto(loaded, linkId, log));
+  CHECK(loaded.drawing.fieldPhotos.size() == 1);
+
+  // Save-As to a different directory copies existing relative Photos/ files into `<newDir>/Photos/`.
+  const fs::path saveAsDir = root / "save_as_copy";
+  fs::create_directories(saveAsDir, ec);
+  MaterializePendingFieldPhotosForSave(st, (saveAsDir / "site_copy.gs").generic_u8string(), &log);
+  CHECK(st.drawing.fieldPhotos[0].relativePath.rfind("Photos/", 0) == 0);
+  CHECK(fs::exists(saveAsDir / fs::u8path(st.drawing.fieldPhotos[0].relativePath)));
+
+  // Unsaved drawing materializes pending absolute paths into `<savedDir>/Photos/` on save.
+  const fs::path unsavedJob = root / "saved_later";
+  fs::create_directories(unsavedJob, ec);
+  AppCommandState unsaved;
+  unsaved.drawing.surveyPoints.push_back(MakeSurveyPt(214, 0.0, 0.0, 0.0, "MH"));
+  REQUIRE(AttachFieldPhotos(unsaved, {reqs[0]}, log) == 1);
+  CHECK(fs::u8path(unsaved.drawing.fieldPhotos[0].relativePath).is_absolute());
+  MaterializePendingFieldPhotosForSave(unsaved, (unsavedJob / "topo.gs").generic_u8string(), &log);
+  CHECK(unsaved.drawing.fieldPhotos[0].relativePath.rfind("Photos/", 0) == 0);
+  CHECK(fs::exists(unsavedJob / fs::u8path(unsaved.drawing.fieldPhotos[0].relativePath)));
+
+  // PNG with an eXIf chunk placed AFTER >300 KB of IDAT data is still parsed cleanly via streaming seekg.
+  {
+    const fs::path pngPath = root / "late_exif.png";
+    std::vector<std::uint8_t> png = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    auto appendChunk = [&](const char type[4], const std::vector<std::uint8_t>& payload) {
+      const auto n = static_cast<std::uint32_t>(payload.size());
+      png.push_back(static_cast<std::uint8_t>((n >> 24) & 0xFF));
+      png.push_back(static_cast<std::uint8_t>((n >> 16) & 0xFF));
+      png.push_back(static_cast<std::uint8_t>((n >> 8) & 0xFF));
+      png.push_back(static_cast<std::uint8_t>(n & 0xFF));
+      png.insert(png.end(), type, type + 4);
+      png.insert(png.end(), payload.begin(), payload.end());
+      png.insert(png.end(), {0, 0, 0, 0});  // CRC placeholder
+    };
+    appendChunk("IDAT", std::vector<std::uint8_t>(300000, 0x42));
+    // Minimal little-endian TIFF header + IFD0 with DateTime = "2026:12:28 11:22:33"
+    std::vector<std::uint8_t> tiff = {'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x32, 0x01, 2, 0, 20, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0};
+    const char dt[] = "2026:12:28 11:22:33";
+    tiff.insert(tiff.end(), dt, dt + sizeof(dt));
+    appendChunk("eXIf", tiff);
+    appendChunk("IEND", {});
+    std::ofstream out(pngPath, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    out.close();
+    const auto exif = ReadFieldPhotoExifFromFile(pngPath.generic_u8string());
+    CHECK(exif.hasExif);
+    CHECK(exif.dateTimeOriginal == "2026-12-28 11:22:33");
+  }
+
+  fs::remove_all(root, ec);
 }

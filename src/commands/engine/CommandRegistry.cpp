@@ -120,6 +120,7 @@ void RegisterUcsViewCommands(CommandRegistry& reg);
 void RegisterGizmoGeoPropCommands(CommandRegistry& reg);
 void RegisterBlocksCommands(CommandRegistry& reg);
 void RegisterFieldToFinishCommands(CommandRegistry& reg);
+void RegisterFieldPhotosCommands(CommandRegistry& reg);
 void RegisterRawObsCommands(CommandRegistry& reg);
 void RegisterMiscCommands(CommandRegistry& reg);
 
@@ -137,6 +138,7 @@ void RegisterAllCommandModules(CommandRegistry& reg) {
   RegisterGizmoGeoPropCommands(reg);
   RegisterBlocksCommands(reg);
   RegisterFieldToFinishCommands(reg);
+  RegisterFieldPhotosCommands(reg);
   RegisterRawObsCommands(reg);
   RegisterMiscCommands(reg);
 }

@@ -266,9 +266,12 @@ bool WritePack(const gsproj::Project& p, const PackPlan& plan, const PackOptions
 
   std::vector<ZipSource> entries;
   entries.push_back({{}, kManifestName, manifestText});
-  // A point cloud and a PDF are already dense; the fast level keeps packing a big scan quick.
-  for (const PackFile* f : keep)
-    entries.push_back({f->abs, f->rel, {}, f->sizeBytes, f->pointCloud || f->turnover || EndsWith(f->rel, ".pdf")});
+  // A point cloud, PDF, or photo is already compressed; the fast level keeps packing quick.
+  for (const PackFile* f : keep) {
+    const bool dense = f->pointCloud || f->turnover || EndsWith(f->rel, ".pdf") || EndsWith(f->rel, ".jpg") ||
+                       EndsWith(f->rel, ".jpeg") || EndsWith(f->rel, ".png") || EndsWith(f->rel, ".webp");
+    entries.push_back({f->abs, f->rel, {}, f->sizeBytes, dense});
+  }
   return WriteZip(entries, "pack", 0, out,
                   [&](std::size_t i) {
                     if (progress && i > 0)  // the first is the manifest
