@@ -2,6 +2,7 @@
 
 #include "FieldArcFit.hpp"
 #include "FieldBuildingSquare.hpp"
+#include "FieldTreesInternal.hpp"
 #include "FieldUtilityNetworkInternal.hpp"
 
 #include <algorithm>
@@ -762,14 +763,17 @@ FieldCodeLibrary DefaultFieldCodeLibrary() {
   pt("BM", "Benchmark", "V-CTRL-BNCH", "Cyan");
 
   // Road edges curve; buildings, fences and grade breaks keep their corners unless the user asks (issue #1864).
-  // Buildings square up near-90° corners by default (issue #1865); MH and CB are utility structures (issue #1866).
+  // Buildings square up near-90° corners by default (issue #1865); MH and CB are utility structures (issue #1866);
+  // TREE scales symbols, canopies, labels and tree tables from attributes (issue #1867).
   for (FieldCodeEntry& e : lib.entries) {
     for (const char* code : {"EP", "TBC", "BC", "TC", "FL", "GUT", "CL", "DWY", "SW"})
       if (e.code == code) e.arcFit = ArcFit::HardEdge;
     if (e.code == "SHLD") e.arcFit = ArcFit::SoftEdge;
     if (e.code == "BLDG") e.squareCorners = true;
     if (e.code == "MH" || e.code == "CB") e.utilityStructure = true;
+    if (e.code == "TREE") e.treeFeature = true;
   }
+  lib.treeSpecies = DefaultTreeSpecies();
 
   return lib;
 }
@@ -851,6 +855,28 @@ ParsedFieldToFinishKey ParseFieldToFinishKey(std::string_view key) {
   if (parseUtilPipeSpan("UTILARROW:", false, true, false)) return out;
   if (parseUtilPipeSpan("UTILLBL:", false, false, true)) return out;
 
+  // Tree keys (issue #1867): "TREESYM:<ptId>:<CODE>", "TREECAN:<ptId>:<CODE>", "TREELBL:<ptId>:<CODE>".
+  auto parseTreeKey = [&](std::string_view prefix, bool isSym, bool isCanopy, bool isLabel) -> bool {
+    if (key.size() <= prefix.size() || key.substr(0, prefix.size()) != prefix) return false;
+    out.isSymbol = isSym;
+    out.isTreeSymbol = isSym;
+    out.isTreeCanopy = isCanopy;
+    out.isTreeLabel = isLabel;
+    const std::string_view rest = key.substr(prefix.size());
+    const std::size_t colon = rest.find(':');
+    if (colon != std::string_view::npos) {
+      out.anchorPointId = parseCheckedPositiveInt(rest.substr(0, colon));
+      out.code = std::string(rest.substr(colon + 1));
+    } else {
+      out.code = std::string(rest);
+    }
+    out.displayName = out.code + (out.anchorPointId > 0 ? "-" + std::to_string(out.anchorPointId) : "");
+    return true;
+  };
+  if (parseTreeKey("TREESYM:", true, false, false)) return out;
+  if (parseTreeKey("TREECAN:", false, true, false)) return out;
+  if (parseTreeKey("TREELBL:", false, false, true)) return out;
+
   // Symbol key format: "SYM:<pointId>:<CODE>" (no '@' anchor; line keys always use '@' for start point).
   if (key.size() > 4 && key.substr(0, 4) == "SYM:" && key.find('@') == std::string_view::npos) {
     out.isSymbol = true;
@@ -920,7 +946,8 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
                                        const std::map<int, std::string>& pointCodeOverrides,
                                        const ArcFitOptions& arcOptions,
                                        const BuildingSquareOptions& squareOptions,
-                                       const std::vector<ManualUtilityPipeLink>& manualPipeLinks) {
+                                       const std::vector<ManualUtilityPipeLink>& manualPipeLinks,
+                                       const TreeOptions& treeOptions) {
   FieldToFinishResult out;
   if (points.empty()) return out;
 
@@ -1018,6 +1045,26 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
         isUtilityShot = entry->utilityStructure || uAttrs.hasExplicitRim || !uAttrs.inverts.empty();
       }
 
+      // Parse tree attributes up front so custom-block tree symbols also scale from DBH (#1867).
+      bool hasTree = false;
+      GeneratedTree builtTree;
+      if (entry->treeFeature) {
+        detail::TreeShotInput ts;
+        ts.pointId = pt.id;
+        ts.code = canonCode;
+        ts.layer = resolvedLayer;
+        ts.color = entry->color.empty() ? "ByLayer" : entry->color;
+        ts.blockName = entry->blockName;
+        ts.blockScale = entry->blockScale;
+        ts.x = pt.easting;
+        ts.y = pt.northing;
+        ts.z = pt.elevation;
+        ts.connect3d = entry->connect3d;
+        ts.attrs = ParseTreeAttributes(act.notes, library.treeSpecies, treeOptions.metricDefault);
+        builtTree = detail::BuildGeneratedTree(ts, library.treeCanopyRatio, treeOptions);
+        hasTree = true;
+      }
+
       if (!entry->blockName.empty() && emittedSymbolCodes.insert(canonCode).second) {
         GeneratedSymbol sym;
         sym.symbolKey = "SYM:" + std::to_string(pt.id) + ":" + canonCode;
@@ -1030,10 +1077,15 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
         sym.y = pt.northing;
         const double symElev = (isUtilityShot && uAttrs.hasExplicitRim) ? uAttrs.rimElevation : pt.elevation;
         sym.z = entry->connect3d ? symElev : 0.0;
-        sym.scale = (std::isfinite(entry->blockScale) && entry->blockScale > 0.0) ? entry->blockScale : 1.0;
+        sym.scale = hasTree ? builtTree.symbolScale
+                            : ((std::isfinite(entry->blockScale) && entry->blockScale > 0.0) ? entry->blockScale : 1.0);
         if (detachedKeys.find(sym.symbolKey) == detachedKeys.end()) {
           out.symbols.push_back(std::move(sym));
         }
+      }
+
+      if (hasTree) {
+        out.trees.push_back(std::move(builtTree));
       }
 
       if (isUtilityShot) {
@@ -1340,7 +1392,7 @@ StandardSwitchPreview PreviewStandardSwitch(const std::vector<SurveyPoint>& poin
         (fe->kind != te->kind || fe->color != te->color || std::abs(fe->blockScale - te->blockScale) > 1e-9 ||
          fe->breakline != te->breakline || fe->connect3d != te->connect3d ||
          fe->arcFit != te->arcFit || fe->squareCorners != te->squareCorners ||
-         fe->utilityStructure != te->utilityStructure ||
+         fe->utilityStructure != te->utilityStructure || fe->treeFeature != te->treeFeature ||
          (!te->pointStyleName.empty() && fe->pointStyleName != te->pointStyleName) ||
          fe->fullDescription != te->fullDescription);
     const bool codeRemapped = (!bCode.empty() && !aCode.empty() && bCode != aCode) || (fe == nullptr && te != nullptr);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <GoSurvey/Survey/FieldTrees.hpp>
 #include <GoSurvey/Survey/FieldUtilityNetwork.hpp>
 #include <GoSurvey/Survey/SurveyPointRecords.hpp>
 
@@ -40,6 +41,7 @@ struct FieldCodeEntry {
   ArcFit arcFit = ArcFit::Off;        ///< Line codes: draw shots that lie on a circle as arcs (issue #1864).
   bool squareCorners = false;         ///< Line codes: square near-90° corners by least squares (issue #1865).
   bool utilityStructure = false;      ///< Structure codes: rim/invert utility structure (e.g. MH, CB; issue #1866).
+  bool treeFeature = false;           ///< Tree codes: scaled symbol, canopy circle, label & tree table (issue #1867).
   std::string pointStyleName;         ///< Optional SurveyPointStyleDefinition name; empty leaves point style alone.
   std::string labelStyleName;         ///< Optional SurveyPointLabelStyleDefinition name; empty leaves label style alone.
   std::string blockName;              ///< Optional CAD block definition name for a managed INSERT symbol.
@@ -49,8 +51,8 @@ struct FieldCodeEntry {
     return code == o.code && fullDescription == o.fullDescription && layer == o.layer && color == o.color &&
            linetype == o.linetype && kind == o.kind && breakline == o.breakline && connect3d == o.connect3d &&
            arcFit == o.arcFit && squareCorners == o.squareCorners && utilityStructure == o.utilityStructure &&
-           pointStyleName == o.pointStyleName && labelStyleName == o.labelStyleName && blockName == o.blockName &&
-           blockScale == o.blockScale;
+           treeFeature == o.treeFeature && pointStyleName == o.pointStyleName && labelStyleName == o.labelStyleName &&
+           blockName == o.blockName && blockScale == o.blockScale;
   }
   [[nodiscard]] bool operator!=(const FieldCodeEntry& o) const { return !(*this == o); }
 };
@@ -70,7 +72,9 @@ struct FieldCodeAlias {
 struct FieldCodeLibrary {
   std::string name = "GoSurvey Default";
   std::vector<FieldCodeEntry> entries;
-  std::vector<FieldCodeAlias> aliases;  ///< Remembered typo mappings applied automatically on rebuild/import.
+  std::vector<FieldCodeAlias> aliases;        ///< Remembered typo mappings applied automatically on rebuild/import.
+  std::vector<TreeSpeciesEntry> treeSpecies;  ///< Editable tree species abbreviations (issue #1867).
+  double treeCanopyRatio = 1.0;               ///< Canopy radius (ft) per 1" DBH (0 disables ratio fallback; issue #1867).
 
   /// Case-insensitive lookup by base feature code. Returns nullptr when not present.
   [[nodiscard]] const FieldCodeEntry* Find(std::string_view code) const;
@@ -90,7 +94,8 @@ struct FieldCodeLibrary {
   bool RemoveAlias(std::string_view fromCode);
 
   [[nodiscard]] bool operator==(const FieldCodeLibrary& o) const {
-    return name == o.name && entries == o.entries && aliases == o.aliases;
+    return name == o.name && entries == o.entries && aliases == o.aliases && treeSpecies == o.treeSpecies &&
+           treeCanopyRatio == o.treeCanopyRatio;
   }
   [[nodiscard]] bool operator!=(const FieldCodeLibrary& o) const { return !(*this == o); }
 };
@@ -281,22 +286,25 @@ struct FieldToFinishResult {
   std::vector<int> unmatchedPointIds;       ///< Points with non-empty code matching no library entry or alias.
   std::vector<AppliedCodeMapping> appliedMappings;  ///< Auto-applied remembered aliases & non-destructive overrides.
   UtilityNetwork utilityNetwork;            ///< Surveyed utility structures & gravity pipes (issue #1866).
+  std::vector<GeneratedTree> trees;         ///< Surveyed trees with scaled symbols, canopies, and labels (issue #1867).
 };
 
-/// Builds live strings, arc bulges, symbols, utility networks, and point styling assignments from survey points.
+/// Builds live strings, arc bulges, symbols, utility networks, trees, and point styling assignments from survey points.
 /// Points are connected in ascending SurveyPoint::id order.
 /// Any stringKey or symbolKey present in \p detachedKeys is omitted from \c strings / \c symbols.
 /// Optional \p pointCodeOverrides maps SurveyPoint::id -> effective raw description without mutating rawDescription.
 /// \p arcOptions sets how shots of codes with an \ref ArcFit become arcs; segments inside PC..PT are never refitted.
 /// \p squareOptions sets how codes with \ref FieldCodeEntry::squareCorners square near-90° corners (issue #1865).
 /// \p manualPipeLinks adds persisted user-picked utility pipe connections (F2FCONNECTPIPE; issue #1866).
+/// \p treeOptions sets drawing linear units for tree DBH and canopy radius computation (issue #1867).
 [[nodiscard]] FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
                                                      const FieldCodeLibrary& library,
                                                      const std::unordered_set<std::string>& detachedKeys = {},
                                                      const std::map<int, std::string>& pointCodeOverrides = {},
                                                      const ArcFitOptions& arcOptions = {},
                                                      const BuildingSquareOptions& squareOptions = {},
-                                                     const std::vector<ManualUtilityPipeLink>& manualPipeLinks = {});
+                                                     const std::vector<ManualUtilityPipeLink>& manualPipeLinks = {},
+                                                     const TreeOptions& treeOptions = {});
 
 /// The provenance key of the label on a fitted curve: "CURVE <stringKey> <fromPointId>-<toPointId>". The space
 /// cannot occur in a field code, so it never matches a string's or a symbol's key.
@@ -318,6 +326,9 @@ struct ParsedFieldToFinishKey {
   bool isUtilityPipe = false;
   bool isUtilityArrow = false;
   bool isUtilityLabel = false;
+  bool isTreeSymbol = false;
+  bool isTreeCanopy = false;
+  bool isTreeLabel = false;
   std::string code;          ///< Base feature code (e.g. "FNC", "MH").
   std::string stringNumber;  ///< String number for line keys (e.g. "1"); empty when unnumbered.
   int anchorPointId = 0;     ///< Starting shot ID (line) or host point ID (symbol), 0 if unavailable.

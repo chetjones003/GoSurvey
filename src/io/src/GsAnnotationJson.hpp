@@ -302,6 +302,7 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
     o["surfaceLegendKind"] = t.surfaceLegendKind;
   }
   if (t.utilityStructureTable) o["utilityStructureTable"] = true;
+  if (t.treeTable) o["treeTable"] = true;
 }
 
 [[nodiscard]] inline CadTable CadTableFromJson(const nlohmann::json& o) {
@@ -355,5 +356,6 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   t.surfaceLegendForId = o.value("surfaceLegendForId", t.surfaceLegendForId);
   t.surfaceLegendKind = o.value("surfaceLegendKind", t.surfaceLegendKind);
   t.utilityStructureTable = o.value("utilityStructureTable", false);
+  t.treeTable = o.value("treeTable", false);
   return t;
 }

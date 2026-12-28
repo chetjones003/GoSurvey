@@ -4,6 +4,7 @@
 #include "CadCommands.hpp"
 #include "CadPropertyEdit.hpp"
 #include "GsIo.hpp"
+#include "f2f/CadFieldToFinishTrees.hpp"
 #include "f2f/CadFieldToFinishUtilities.hpp"
 #include "modify/CadModifyInternal.hpp"
 
@@ -1633,6 +1634,124 @@ TEST_CASE("F2F Issue #1866: utilityStructure round-trips across JSON/CSV/XLSX an
     CHECK(res.library.Find("MH")->utilityStructure);
     CHECK(res.library.Find("CB")->utilityStructure);
     CHECK_FALSE(res.library.Find("HYD")->utilityStructure);
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+  }
+}
+
+TEST_CASE("F2F Issue #1867: scaled tree symbols, canopy circles, MTEXT labels, live F2FTREETABLE, and detach",
+          "[f2f][workflow]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(301, 0.0, 0.0, 100.0, "TREE 18 LO GOOD"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(302, 60.0, 0.0, 101.0, "TREE 12+10 PN D22 DEAD"));
+  st.drawing.surveyPoints.push_back(MakeSurveyPt(303, 120.0, 0.0, 102.0, "TREE 24 RareOak"));
+
+  const FieldToFinishRebuildSummary sum = RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(sum.treesBuilt == 3);
+
+  // Auto-created F2F_TREE (deciduous) and F2F_TREE_CONIFER (pine) symbols scaled to trunk DBH.
+  REQUIRE(st.drawing.cadBlockRefs.size() == 3);
+  CHECK(st.drawing.cadBlockRefs[0].defName == "F2F_TREE");
+  CHECK(st.drawing.cadBlockRefs[1].defName == "F2F_TREE_CONIFER");
+  CHECK(st.drawing.cadBlockRefs[2].defName == "F2F_TREE");
+  CHECK(st.drawing.cadBlockRefs[2].xf.sx == Catch::Approx(24.0 / 18.0 * st.drawing.cadBlockRefs[0].xf.sx));
+  CHECK(f2f::ParseFieldToFinishKey(st.drawing.cadBlockRefAttrs[0].fieldToFinishKey).isTreeSymbol);
+
+  // Managed canopy circles: ratio fallback (18', 24') and explicit dripline (22').
+  REQUIRE(st.drawing.circleCount() == 3);
+  CHECK(st.drawing.circle(0).r == Catch::Approx(18.0));
+  CHECK(st.drawing.circle(1).r == Catch::Approx(22.0));
+  CHECK(st.drawing.circle(2).r == Catch::Approx(24.0));
+  CHECK(f2f::ParseFieldToFinishKey(st.drawing.userCircleAttrs[0].fieldToFinishKey).isTreeCanopy);
+
+  // Managed upright MTEXT tree labels (beside any survey-point label MTEXTs).
+  std::vector<std::string> treeLabels;
+  for (std::size_t i = 0; i < st.drawing.cadAnnotations.size(); ++i) {
+    if (f2f::ParseFieldToFinishKey(st.drawing.cadAnnotationAttrs[i].fieldToFinishKey).isTreeLabel) {
+      treeLabels.push_back(st.drawing.cadAnnotations[i].text);
+    }
+  }
+  REQUIRE(treeLabels.size() == 3);
+  CHECK(treeLabels[0] == "18\" Live Oak (Good)");
+  CHECK(treeLabels[1] == "12\"+10\" Pine (Dead)");
+  CHECK(treeLabels[2] == "24\" RareOak");
+
+  // F2FTREETABLE places a live CadTable that auto-refreshes when a shot changes, persists in JSON, and undoes cleanly.
+  REQUIRE(PlaceTreeTable(st, "200 100", log));
+  REQUIRE(st.drawing.cadTables.size() == 1);
+  CHECK(st.drawing.cadTables[0].treeTable);
+  CHECK(st.drawing.cadTables[0].cols == 5);
+  const auto tableHas = [](const CadTable& t, const char* needle) {
+    for (const std::string& cell : t.cells)
+      if (cell.find(needle) != std::string::npos) return true;
+    return false;
+  };
+  CHECK(tableHas(st.drawing.cadTables[0], "Live Oak"));
+  CHECK(tableHas(st.drawing.cadTables[0], "15.6\" eq"));
+  CHECK(tableHas(st.drawing.cadTables[0], "RareOak"));
+
+  // Edit Pt 301 to 30" White Oak and rebuild -> live tree table updates automatically.
+  st.drawing.surveyPoints[0].rawDescription = "TREE 30 WO PROTECTED";
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(tableHas(st.drawing.cadTables[0], "White Oak"));
+  CHECK(tableHas(st.drawing.cadTables[0], "Protected"));
+  CHECK_FALSE(tableHas(st.drawing.cadTables[0], "Live Oak"));
+
+  // JSON round-trip preserves treeTable, custom treeSpecies, and treeCanopyRatio.
+  st.drawing.fieldToFinish.library.treeCanopyRatio = 1.5;
+  st.drawing.fieldToFinish.library.treeSpecies.push_back({"ROK", "Rare Custom Oak", false});
+  AppCommandState loaded;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, SerializeGoSurveyJson(st), log));
+  REQUIRE(loaded.drawing.cadTables.size() == 1);
+  CHECK(loaded.drawing.cadTables[0].treeTable);
+  CHECK(loaded.drawing.fieldToFinish.library.treeCanopyRatio == Catch::Approx(1.5));
+  bool foundCustomSpecies = false;
+  for (const auto& sp : loaded.drawing.fieldToFinish.library.treeSpecies)
+    if (sp.code == "ROK" && sp.fullName == "Rare Custom Oak") foundCustomSpecies = true;
+  CHECK(foundCustomSpecies);
+
+  // Detaching a tree symbol detaches its canopy circle and label together (3 entities) so rebuild doesn't duplicate them.
+  const std::size_t annBeforeDetach = loaded.drawing.cadAnnotations.size();
+  loaded.selection = {{SelectedEntity::Type::BlockRef, 0}};
+  CHECK(DetachSelectedFieldToFinishEntities(loaded, &log) == 3);
+  RebuildFieldToFinish(loaded, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(loaded.drawing.cadBlockRefs.size() == 3);  // 1 detached + 2 live, no duplicate!
+  CHECK(loaded.drawing.circleCount() == 3);
+  CHECK(loaded.drawing.cadAnnotations.size() == annBeforeDetach);
+
+  // F2FRELINK clears detached keys and restores live managed symbols for all 3 trees.
+  RelinkAndRebuildFieldToFinish(loaded, &log);
+  CHECK(loaded.drawing.fieldToFinish.detachedKeys.empty());
+  int liveTreeSyms = 0;
+  for (const EntityAttributes& a : loaded.drawing.cadBlockRefAttrs)
+    if (f2f::ParseFieldToFinishKey(a.fieldToFinishKey).isTreeSymbol) ++liveTreeSyms;
+  CHECK(liveTreeSyms == 3);
+}
+
+TEST_CASE("F2F Issue #1867: treeFeature, treeSpecies, and treeCanopyRatio round-trip across JSON/CSV/XLSX",
+          "[f2f][io]") {
+  f2f::FieldCodeLibrary lib = f2f::DefaultFieldCodeLibrary();
+  lib.treeCanopyRatio = 1.25;
+  std::string err;
+  f2f::FieldCodeLibrary back;
+  REQUIRE(f2fio::LibraryFromJsonString(f2fio::LibraryToJsonString(lib), &back, &err));
+  CHECK(back == lib);
+  REQUIRE(f2fio::LibraryFromJsonString(R"({"entries":[{"code":"TREE","kind":"Point"}]})", &back, &err));
+  CHECK_FALSE(back.Find("TREE")->treeFeature);
+  CHECK(back.treeCanopyRatio == Catch::Approx(1.0));
+
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path base =
+      std::filesystem::temp_directory_path() / ("gosurvey_f2f_tree_" + std::to_string(stamp));
+  for (const char* ext : {".csv", ".xlsx"}) {
+    const std::filesystem::path file = base.string() + ext;
+    REQUIRE((std::string(ext) == ".csv" ? f2fio::ExportLibraryToCsvFile(file, lib, &err)
+                                         : f2fio::ExportLibraryToXlsxFile(file, lib, &err)));
+    f2fio::CodeLibraryImportResult res;
+    REQUIRE(f2fio::ImportCodeLibraryFile(file, &res, &err));
+    CHECK(res.library.Find("TREE")->treeFeature);
+    CHECK_FALSE(res.library.Find("MH")->treeFeature);
     std::error_code ec;
     std::filesystem::remove(file, ec);
   }

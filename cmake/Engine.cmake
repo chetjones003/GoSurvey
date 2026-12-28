@@ -114,6 +114,7 @@ gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
     src/survey/src/PointGroupRule.cpp
     src/survey/src/FieldArcFit.cpp
     src/survey/src/FieldBuildingSquare.cpp
+    src/survey/src/FieldTrees.cpp
     src/survey/src/FieldUtilityNetwork.cpp
     src/survey/src/FieldToFinish.cpp
     src/survey/src/FieldReview.cpp
@@ -427,6 +428,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/update/UpdateCheck.cpp
   src/commands/f2f/CadFieldToFinishCommands.cpp
   src/commands/f2f/CadFieldToFinishCurveLabels.cpp
+  src/commands/f2f/CadFieldToFinishTrees.cpp
   src/commands/f2f/CadFieldToFinishUtilities.cpp
   src/commands/f2f/CadRawObsCommands.cpp)
 set_source_files_properties(src/commands/f2f/CadFieldToFinishCommands.cpp src/commands/f2f/CadRawObsCommands.cpp

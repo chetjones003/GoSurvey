@@ -147,7 +147,7 @@ void RescaleFieldToFinishCurveLabels(AppCommandState& st) {
     const std::string& key = d.cadAnnotationAttrs[i].fieldToFinishKey;
     if (key.empty()) continue;
     const f2f::ParsedFieldToFinishKey parsed = f2f::ParseFieldToFinishKey(key);
-    if (!parsed.isCurveLabel && !parsed.isUtilityLabel) continue;
+    if (!parsed.isCurveLabel && !parsed.isUtilityLabel && !parsed.isTreeLabel) continue;
     CadAnnotation& label = d.cadAnnotations[i];
     const double lines = 1.0 + static_cast<double>(std::count(label.text.begin(), label.text.end(), '\n'));
     const double oldHeight = std::fabs(label.boxMaxY - label.boxMinY) / (kLineFrame * lines);

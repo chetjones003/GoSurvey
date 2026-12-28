@@ -159,6 +159,7 @@ QString FlagsSummary(const f2f::FieldCodeEntry& e) {
   if (e.kind == f2f::FeatureKind::Line && e.arcFit != f2f::ArcFit::Off) parts << "Arcs";
   if (e.kind == f2f::FeatureKind::Line && e.squareCorners) parts << "Square";
   if (e.utilityStructure) parts << "Utility";
+  if (e.treeFeature) parts << "Tree";
   parts << (e.connect3d ? "3D" : "2D");
   if (!e.blockName.empty()) parts << "Block";
   return parts.join(" · ");
@@ -590,10 +591,13 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   chkSquareCorners->setObjectName("f2fTemplateSquareCorners");
   auto* chkUtilityStruct = new QCheckBox("Utility structure (rim/invert attributes, pipes, structure table)", inspectorBody);
   chkUtilityStruct->setObjectName("f2fTemplateUtilityStructure");
+  auto* chkTreeFeature = new QCheckBox("Tree symbol (DBH-scaled symbol, canopy circle, label & tree table)", inspectorBody);
+  chkTreeFeature->setObjectName("f2fTemplateTreeFeature");
   inspLayout->addWidget(chk3d);
   inspLayout->addWidget(chkBreakline);
   inspLayout->addWidget(chkSquareCorners);
   inspLayout->addWidget(chkUtilityStruct);
+  inspLayout->addWidget(chkTreeFeature);
   auto* arcForm = new QFormLayout;
   arcForm->setHorizontalSpacing(12);
   auto* edArcFit = new QComboBox(inspectorBody);
@@ -1008,6 +1012,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
       chkBreakline->setChecked(false);
       chkSquareCorners->setChecked(false);
       chkUtilityStruct->setChecked(false);
+      chkTreeFeature->setChecked(false);
       edArcFit->setCurrentIndex(0);
       edPointStyle->setCurrentText("");
       edBlock->setCurrentText("");
@@ -1033,6 +1038,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     chkSquareCorners->setEnabled(e.kind == f2f::FeatureKind::Line);
     chkSquareCorners->setChecked(e.kind == f2f::FeatureKind::Line && e.squareCorners);
     chkUtilityStruct->setChecked(e.utilityStructure);
+    chkTreeFeature->setChecked(e.treeFeature);
     edArcFit->setEnabled(e.kind == f2f::FeatureKind::Line);
     edArcFit->setCurrentIndex(
         edArcFit->findData(static_cast<int>(e.kind == f2f::FeatureKind::Line ? e.arcFit : f2f::ArcFit::Off)));
@@ -1146,6 +1152,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
       e.squareCorners = chkSquareCorners->isChecked();
     }
     e.utilityStructure = chkUtilityStruct->isChecked();
+    e.treeFeature = chkTreeFeature->isChecked();
     edArcFit->setEnabled(e.kind == f2f::FeatureKind::Line);
     if (e.kind != f2f::FeatureKind::Line) {
       const QSignalBlocker b(edArcFit);
@@ -1169,6 +1176,8 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     out.name = ToUtf8(nameEdit->text().trimmed());
     if (out.name.empty()) out.name = "Custom Template";
     out.aliases = working.aliases;
+    out.treeSpecies = working.treeSpecies;
+    out.treeCanopyRatio = working.treeCanopyRatio;
     for (f2f::FieldCodeEntry e : working.entries) {
       e.code = f2f::UpperAscii(e.code);
       if (e.code.empty()) continue;
@@ -1207,6 +1216,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   connect(chkBreakline, &QCheckBox::toggled, &dialog, commitInspectorToModel);
   connect(chkSquareCorners, &QCheckBox::toggled, &dialog, commitInspectorToModel);
   connect(chkUtilityStruct, &QCheckBox::toggled, &dialog, commitInspectorToModel);
+  connect(chkTreeFeature, &QCheckBox::toggled, &dialog, commitInspectorToModel);
   connect(edPointStyle, &QComboBox::currentTextChanged, &dialog, commitInspectorToModel);
   connect(edBlock, &QComboBox::currentTextChanged, &dialog, commitInspectorToModel);
   connect(edScale, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, commitInspectorToModel);

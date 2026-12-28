@@ -7,6 +7,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -15,6 +16,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QVBoxLayout>
 
@@ -45,6 +47,7 @@ enum Col {
   ColArcFit,
   ColSquareCorners,
   ColUtilityStruct,
+  ColTreeFeature,
   ColCount
 };
 
@@ -94,18 +97,25 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   topBar->addWidget(curveLabelCombo);
   root->addLayout(topBar);
 
-  auto* filterEdit = new QLineEdit(&dialog);
+  auto* tabs = new QTabWidget(&dialog);
+  tabs->setObjectName("f2fLibraryTabs");
+  auto* codesTab = new QWidget(tabs);
+  auto* codesLayout = new QVBoxLayout(codesTab);
+  codesLayout->setContentsMargins(6, 8, 6, 6);
+  codesLayout->setSpacing(8);
+
+  auto* filterEdit = new QLineEdit(codesTab);
   filterEdit->setObjectName("f2fLibraryFilter");
   filterEdit->setPlaceholderText("Filter codes by code, layer, or description...");
   filterEdit->setClearButtonEnabled(true);
-  root->addWidget(filterEdit);
+  codesLayout->addWidget(filterEdit);
 
-  auto* table = new QTableWidget(&dialog);
+  auto* table = new QTableWidget(codesTab);
   table->setObjectName("f2fLibraryTable");
   table->setColumnCount(ColCount);
   table->setHorizontalHeaderLabels({"Code", "Kind", "Layer", "Color", "Linetype", "Full description",
                                     "Breakline", "3D", "Point style", "Block symbol", "Block scale", "Auto arc",
-                                    "Square", "Utility"});
+                                    "Square", "Utility", "Tree"});
   table->horizontalHeaderItem(ColArcFit)->setToolTip(
       "Draw shots that lie on a circle as arcs, without PC/PT codes.\n"
       "Hard edge: curb, pavement. Soft edge: shoulder, gravel (3 times the tolerance).");
@@ -113,6 +123,8 @@ void EditorWindow::ShowFieldToFinishLibrary() {
       "Square near-90° corners by least squares (building codes). Out-of-tolerance corners are flagged in Field Review.");
   table->horizontalHeaderItem(ColUtilityStruct)->setToolTip(
       "Treat shots as gravity utility structures (rim/invert attributes, pipes, flow arrows, F2FSTRUCTTABLE).");
+  table->horizontalHeaderItem(ColTreeFeature)->setToolTip(
+      "Treat shots as trees (DBH-scaled symbol, canopy dripline circle, label, F2FTREETABLE).");
   table->verticalHeader()->hide();
   table->verticalHeader()->setDefaultSectionSize(28);
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -121,7 +133,94 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
   table->horizontalHeader()->setSectionResizeMode(ColFullDesc, QHeaderView::Stretch);
   table->horizontalHeader()->setStretchLastSection(false);
-  root->addWidget(table, 1);
+  codesLayout->addWidget(table, 1);
+
+  // Tree Species & Canopy tab (issue #1867)
+  auto* speciesTab = new QWidget(tabs);
+  auto* speciesLayout = new QVBoxLayout(speciesTab);
+  speciesLayout->setContentsMargins(6, 8, 6, 6);
+  speciesLayout->setSpacing(8);
+
+  auto* canopyBar = new QHBoxLayout;
+  canopyBar->addWidget(new QLabel("Canopy radius / DBH ratio:", speciesTab));
+  auto* canopyRatioSpin = new QDoubleSpinBox(speciesTab);
+  canopyRatioSpin->setObjectName("f2fTreeCanopyRatio");
+  canopyRatioSpin->setRange(0.0, 20.0);
+  canopyRatioSpin->setSingleStep(0.25);
+  canopyRatioSpin->setDecimals(2);
+  canopyRatioSpin->setSuffix(" ft/in  (0 = explicit dripline only)");
+  canopyRatioSpin->setToolTip(
+      "Fallback canopy circle radius per inch of DBH (1.0 = 1 ft radius per 1\" DBH, or 0.12 m per 1 cm in metric).\n"
+      "Set to 0 to draw canopy circles only when D/DRIP/CAN attributes are shot.");
+  canopyRatioSpin->setEnabled(!readOnly);
+  canopyBar->addWidget(canopyRatioSpin);
+  canopyBar->addStretch();
+  speciesLayout->addLayout(canopyBar);
+
+  auto* speciesTable = new QTableWidget(speciesTab);
+  speciesTable->setObjectName("f2fTreeSpeciesTable");
+  speciesTable->setColumnCount(3);
+  speciesTable->setHorizontalHeaderLabels({"Abbreviation", "Species name", "Conifer"});
+  speciesTable->verticalHeader()->hide();
+  speciesTable->verticalHeader()->setDefaultSectionSize(26);
+  speciesTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+  speciesTable->setSelectionMode(QAbstractItemView::SingleSelection);
+  speciesTable->setAlternatingRowColors(true);
+  speciesTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+  speciesTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+  speciesTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+  speciesLayout->addWidget(speciesTable, 1);
+
+  auto* speciesBtns = new QHBoxLayout;
+  auto* addSpBtn = new QPushButton("Add species", speciesTab);
+  auto* delSpBtn = new QPushButton("Remove species", speciesTab);
+  auto* resetSpBtn = new QPushButton("Reset default species", speciesTab);
+  addSpBtn->setEnabled(!readOnly);
+  delSpBtn->setEnabled(!readOnly);
+  resetSpBtn->setEnabled(!readOnly);
+  speciesBtns->addWidget(addSpBtn);
+  speciesBtns->addWidget(delSpBtn);
+  speciesBtns->addWidget(resetSpBtn);
+  speciesBtns->addStretch();
+  speciesLayout->addLayout(speciesBtns);
+
+  tabs->addTab(codesTab, "Field Codes");
+  tabs->addTab(speciesTab, "Tree Species && Canopy");
+  root->addWidget(tabs, 1);
+
+  auto addSpeciesRow = [&](const f2f::TreeSpeciesEntry& sp) {
+    const int r = speciesTable->rowCount();
+    speciesTable->insertRow(r);
+    auto* cCode = new QTableWidgetItem(Utf8(sp.code));
+    auto* cName = new QTableWidgetItem(Utf8(sp.fullName));
+    auto* cCon = new QTableWidgetItem;
+    cCon->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | (readOnly ? Qt::NoItemFlags : Qt::ItemIsUserCheckable));
+    cCon->setCheckState(sp.conifer ? Qt::Checked : Qt::Unchecked);
+    if (readOnly) {
+      cCode->setFlags(cCode->flags() & ~Qt::ItemIsEditable);
+      cName->setFlags(cName->flags() & ~Qt::ItemIsEditable);
+    }
+    speciesTable->setItem(r, 0, cCode);
+    speciesTable->setItem(r, 1, cName);
+    speciesTable->setItem(r, 2, cCon);
+  };
+
+  connect(addSpBtn, &QPushButton::clicked, &dialog, [&] {
+    addSpeciesRow({"NEW", "New Species", false});
+    const int r = speciesTable->rowCount() - 1;
+    speciesTable->selectRow(r);
+    speciesTable->scrollToItem(speciesTable->item(r, 0));
+    speciesTable->editItem(speciesTable->item(r, 0));
+  });
+  connect(delSpBtn, &QPushButton::clicked, &dialog, [&] {
+    const int r = speciesTable->currentRow();
+    if (r >= 0) speciesTable->removeRow(r);
+  });
+  connect(resetSpBtn, &QPushButton::clicked, &dialog, [&] {
+    const QSignalBlocker sb(speciesTable);
+    speciesTable->setRowCount(0);
+    for (const f2f::TreeSpeciesEntry& sp : f2f::DefaultTreeSpecies()) addSpeciesRow(sp);
+  });
 
   auto addEntryRow = [&](const f2f::FieldCodeEntry& e) {
     const int row = table->rowCount();
@@ -167,6 +266,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     table->setCellWidget(row, ColArcFit, arcCombo);
     makeCheck(ColSquareCorners, e.kind == f2f::FeatureKind::Line && e.squareCorners);
     makeCheck(ColUtilityStruct, e.utilityStructure);
+    makeCheck(ColTreeFeature, e.treeFeature);
     auto* sqItem = table->item(row, ColSquareCorners);
     if (sqItem && e.kind != f2f::FeatureKind::Line) {
       sqItem->setFlags(sqItem->flags() & ~Qt::ItemIsEnabled);
@@ -204,6 +304,12 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     table->setColumnWidth(ColArcFit, 140);
     table->setColumnWidth(ColSquareCorners, 64);
     table->setColumnWidth(ColUtilityStruct, 60);
+    table->setColumnWidth(ColTreeFeature, 52);
+    const QSignalBlocker spBlock(speciesTable);
+    speciesTable->setRowCount(0);
+    const auto& species = lib.treeSpecies.empty() ? f2f::DefaultTreeSpecies() : lib.treeSpecies;
+    for (const f2f::TreeSpeciesEntry& sp : species) addSpeciesRow(sp);
+    canopyRatioSpin->setValue((std::isfinite(lib.treeCanopyRatio) && lib.treeCanopyRatio >= 0.0) ? lib.treeCanopyRatio : 1.0);
   };
 
   auto readRowFromUi = [&](int row, bool allowBlankCode) -> std::optional<f2f::FieldCodeEntry> {
@@ -239,6 +345,8 @@ void EditorWindow::ShowFieldToFinishLibrary() {
                       table->item(row, ColSquareCorners)->checkState() == Qt::Checked;
     e.utilityStructure = table->item(row, ColUtilityStruct) &&
                          table->item(row, ColUtilityStruct)->checkState() == Qt::Checked;
+    e.treeFeature = table->item(row, ColTreeFeature) &&
+                    table->item(row, ColTreeFeature)->checkState() == Qt::Checked;
     return e;
   };
 
@@ -250,6 +358,17 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     for (int row = 0; row < table->rowCount(); ++row) {
       if (auto entry = readRowFromUi(row, /*allowBlankCode=*/false)) {
         lib.entries.push_back(std::move(*entry));
+      }
+    }
+    lib.treeCanopyRatio = canopyRatioSpin->value();
+    for (int row = 0; row < speciesTable->rowCount(); ++row) {
+      auto* cCode = speciesTable->item(row, 0);
+      auto* cName = speciesTable->item(row, 1);
+      auto* cCon = speciesTable->item(row, 2);
+      const std::string code = cCode ? f2f::UpperAscii(ToUtf8(cCode->text().trimmed())) : std::string();
+      const std::string full = cName ? ToUtf8(cName->text().trimmed()) : std::string();
+      if (!code.empty() && !full.empty()) {
+        lib.treeSpecies.push_back({code, full, cCon && cCon->checkState() == Qt::Checked});
       }
     }
     return lib;
@@ -398,6 +517,17 @@ void EditorWindow::ShowFieldToFinishLibrary() {
         if (!updated) merged.entries.push_back(incoming);
       }
       for (const f2f::FieldCodeAlias& a : imported.aliases) merged.SetAlias(a.fromCode, a.toCode);
+      for (const f2f::TreeSpeciesEntry& sp : imported.treeSpecies) {
+        bool updated = false;
+        for (f2f::TreeSpeciesEntry& ex : merged.treeSpecies) {
+          if (f2f::CodeEqualsIgnoreCase(ex.code, sp.code)) {
+            ex = sp;
+            updated = true;
+            break;
+          }
+        }
+        if (!updated) merged.treeSpecies.push_back(sp);
+      }
       populateTable(merged);
       applyFilter();
     } else if (modeBox.clickedButton() == replaceBtn) {

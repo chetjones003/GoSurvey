@@ -92,6 +92,7 @@ json BuildRoot(const AppCommandState& st) {
       if (e.arcFit != GoSurvey::Survey::f2f::ArcFit::Off) eo["arcFit"] = f2fio::ArcFitName(e.arcFit);
       if (e.squareCorners) eo["squareCorners"] = true;
       if (e.utilityStructure) eo["utilityStructure"] = true;
+      if (e.treeFeature) eo["treeFeature"] = true;
       if (!e.pointStyleName.empty()) eo["pointStyleName"] = e.pointStyleName;
       if (!e.labelStyleName.empty()) eo["labelStyleName"] = e.labelStyleName;
       if (!e.blockName.empty()) eo["blockName"] = e.blockName;
@@ -109,6 +110,20 @@ json BuildRoot(const AppCommandState& st) {
         aliasArr.push_back(std::move(ao));
       }
       if (!aliasArr.empty()) libObj["aliases"] = std::move(aliasArr);
+    }
+    if (!f2fState.library.treeSpecies.empty()) {
+      json spArr = json::array();
+      for (const auto& sp : f2fState.library.treeSpecies) {
+        if (sp.code.empty() || sp.fullName.empty()) continue;
+        json so = {{"code", sp.code}, {"name", sp.fullName}};
+        if (sp.conifer) so["conifer"] = true;
+        spArr.push_back(std::move(so));
+      }
+      if (!spArr.empty()) libObj["treeSpecies"] = std::move(spArr);
+    }
+    if (std::isfinite(f2fState.library.treeCanopyRatio) && f2fState.library.treeCanopyRatio >= 0.0 &&
+        f2fState.library.treeCanopyRatio != 1.0) {
+      libObj["treeCanopyRatio"] = std::min(f2fState.library.treeCanopyRatio, 20.0);
     }
     f2fObj["library"] = std::move(libObj);
     if (!f2fState.pointCodeOverrides.empty()) {
