@@ -94,10 +94,7 @@ presets
 | **DATAEXTRACTION into a drawing table** | Output goes to a `.xlsx` or `.csv` file only |
 | **Linked spreadsheets (`DATALINK`)** | Not available |
 | **Point table layout** | The `NameNEZD` column list has not yet been checked against Civil 3D |
-| **Point cloud clipping, and a surface from a point cloud** | Not present. Isolate or hide the cloud instead, and build surfaces from points, linework, LandXML or DEM data |
-| **Return shots and ties in a closed loop** | A closed loop or a linked traverse is adjusted from its averaged legs. Return shots and ties add checks only to an open traverse. See [[Traverse Editor]] |
-| **Coordinates for a STAR\*NET network** | Every network point needs approximate coordinates; GoSurvey does not work them out |
-| **Fillets on every solid corner** | `FILLET` refuses a corner where only two of its three edges are rounded, and the corners of an upright polyline |
+| **Return shots and ties together with GPS vectors** | A loop or linked traverse with usable GPS vectors is adjusted from its averaged legs; the result names the checks left out. See [[Traverse Editor]] |
 | **Associative dimensions in standard DXF exports** | Other CAD applications see lines plus text. GoSurvey restores editable dimensions from the exported definition data. |
 
 ---

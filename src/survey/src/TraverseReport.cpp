@@ -121,6 +121,8 @@ std::string BuildReportText(const TraverseData& td, const LsaWeights& w, const L
                              : braced.canAdjustAsNetwork ? "Braced Network Traverse"
                              : "Network Adjustment";
         out << "Summary: " << modeDesc << " (" << (hasElevs ? "3D H+V" : "2D Horiz") << ") | ";
+        if (braced.canAdjustAsNetwork)
+            out << "Checks: " << TraverseCheckSummary(braced) << " | ";
         if (result.chiSquare.evaluated)
             out << "Chi-Square " << (result.chiSquare.passed ? "PASS" : "CHECK") << " | ";
         out << flaggedCount << " flagged (> 3 sigma)";

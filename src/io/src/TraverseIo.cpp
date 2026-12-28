@@ -265,6 +265,7 @@ bool Save(const std::string& path, const TraverseData& td, const LsaWeights& wei
       sj["backsightCircleDeg"] = shot.backsightCircleDeg;
       sj["hasBacksightCircle"] = true;
     }
+    if (shot.backsightStationId != 0) sj["backsightStationId"] = shot.backsightStationId;
     if (!shot.rawSets.empty()) {
       json sets = json::array();
       for (const TraverseMeasSet& s : shot.rawSets) sets.push_back(SetToJson(s));
@@ -443,6 +444,7 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       shot.prismConstant = shot.hasPrismConstant ? sj["prismConstant"].get<double>() : 0.0;
       shot.backsightCircleDeg = sj.value("backsightCircleDeg", 0.0);
       shot.hasBacksightCircle = sj.value("hasBacksightCircle", false);
+      shot.backsightStationId = sj.value("backsightStationId", 0);
       shot.description = sj.value("description", std::string());
       shot.code = sj.value("code", std::string());
       shot.sourceOrder = sj.value("sourceOrder", 0);

@@ -94,6 +94,7 @@ Press `F2` for the full command log and scroll back — most of the answers belo
 | Vertical angles reduce wrongly | The **Zenith°** checkbox does not match the instrument | Checked = zenith (90° level); unchecked = elevation angle (0° level) |
 | A slope distance is ignored | No vertical angle to reduce it with | Enter the vertical angle |
 | `Least squares unavailable` | Not enough redundancy, or degenerate geometry | Add observations; check for a duplicated station |
+| `No position could be worked out for station …` | Nothing in the network ties that station to the control | Add a measurement to it, or give it approximate coordinates with `CTRL` |
 | Std dev of unit weight is far from 1 | The a-priori standard errors do not describe the observations | Adjust **Angle σ**, **Dist σ**, **Dist ppm** |
 | One residual is far larger than the rest | A blunder in that observation | Go back and check it — do not adjust it away |
 | ALIGN left the drawing slightly the wrong size | Scale was applied when it should not have been | Undo; re-apply with **Apply Scale** unticked |

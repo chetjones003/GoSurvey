@@ -529,7 +529,7 @@ void TraverseAppendImported(TraverseData& into, TraverseData&& imported) {
         if (leg.backsightStationId > 0) maxUsedId = std::max(maxUsedId, leg.backsightStationId);
     }
     for (const TraverseSideShot& shot : into.sideShots)
-        maxUsedId = std::max({maxUsedId, shot.atStationId, shot.stationId});
+        maxUsedId = std::max({maxUsedId, shot.atStationId, shot.stationId, shot.backsightStationId});
     for (const TraverseGpsVector& vector : into.gpsVectors)
         maxUsedId = std::max({maxUsedId, vector.fromStationId, vector.toStationId});
     for (const auto& sn : into.stationNames)
@@ -583,6 +583,7 @@ void TraverseAppendImported(TraverseData& into, TraverseData&& imported) {
     for (TraverseSideShot& shot : imported.sideShots) {
         shot.atStationId = mapId(shot.atStationId);
         shot.stationId = mapId(shot.stationId);
+        if (shot.backsightStationId > 0) shot.backsightStationId = mapId(shot.backsightStationId);
         if (shot.sourceOrder > 0) shot.sourceOrder += sourceOrderOffset;
         offsetSource(shot.rawSets);
     }
@@ -662,9 +663,11 @@ void ComputeTraverse(TraverseData& td) {
 
     // Per-occupied-station position + effective backsight bearing, captured as
     // each leg resolves, for the side-shot/check-shot pass below (REQ-409).
-    struct StationSetup { double e = 0.0, n = 0.0, z = 0.0, backBearingDeg = 0.0; bool valid = false; };
+    struct StationSetup { double e = 0.0, n = 0.0, z = 0.0, backBearingDeg = 0.0; bool valid = false; int backsightId = 0; };
     std::unordered_map<int, StationSetup> setups;
-    setups[td.startStationId] = {td.startEasting, td.startNorthing, td.startElevation, td.startBearingDeg, true};
+    setups[td.startStationId] = {td.startEasting, td.startNorthing, td.startElevation, td.startBearingDeg, true,
+                                  td.legs.empty() ? 0 : td.legs.front().backsightStationId};
+    int occupiedId = td.startStationId;
 
     for (auto& leg : td.legs) {
         leg.computed = false;
@@ -793,7 +796,8 @@ void ComputeTraverse(TraverseData& td) {
         // A station keeps its first setup: the leg that closes a loop must not re-orient the start station,
         // whose side shots were turned from the starting backsight.
         setups.emplace(leg.stationId, StationSetup{leg.computedEasting, leg.computedNorthing, leg.computedElevation,
-                                                   TraverseNormBearing(fwdBearing + 180.0), true});
+                                                   TraverseNormBearing(fwdBearing + 180.0), true, occupiedId});
+        occupiedId = leg.stationId;
 
         curE = leg.computedEasting;
         curN = leg.computedNorthing;
@@ -860,7 +864,14 @@ void ComputeTraverse(TraverseData& td) {
         if (hasVA) dz += RawHeightCorrection(ss.rawSets, ss.hasInstrumentHeight, ss.instrumentHeight,
                                              ss.hasTargetHeight, ss.targetHeight);
 
-        const double fwdBearing = TraverseNormBearing(it->second.backBearingDeg + ss.horizAngleDeg);
+        // A later setup on the same station can have another backsight; its line comes from the two stations.
+        double backBearing = it->second.backBearingDeg;
+        if (ss.backsightStationId != 0 && ss.backsightStationId != it->second.backsightId) {
+            const auto back = setups.find(ss.backsightStationId);
+            if (back != setups.end() && std::hypot(back->second.e - it->second.e, back->second.n - it->second.n) > 1e-6)
+                backBearing = std::atan2(back->second.e - it->second.e, back->second.n - it->second.n) / kDeg2Rad;
+        }
+        const double fwdBearing = TraverseNormBearing(backBearing + ss.horizAngleDeg);
         const double bearingRad = fwdBearing * kDeg2Rad;
         const double gridHd = td.applyScaleFactor ? hd * td.scaleFactor : hd;
 

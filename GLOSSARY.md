@@ -155,3 +155,13 @@ See ADR 0017.
 
 **Theme token**: A `@name@` placeholder in a Qt stylesheet, such as `@n5@`, `@n5/3@` (dark step /
 light step) or `@selection@`, resolved by `QtApplyTheme`.
+
+## Traverse adjustment
+
+**Check** (of a traverse): A measurement beyond the bare chain of legs, which the least-squares
+adjustment can test the rest against. The kinds are: a _return shot_ (a backsight distance back along
+the leg before), a _tie point_ (a point off the traverse shot from two or more setups), a _cross tie_
+(a side shot onto another station of the traverse) and a _closing backsight_ (a first backsight that is
+itself a station of the traverse). A traverse with checks is adjusted as a network of its raw readings;
+one without is adjusted from each leg's average.
+_Avoid_: check shot (that is a side shot compared with known coordinates).

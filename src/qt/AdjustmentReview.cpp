@@ -779,13 +779,11 @@ void AdjustmentWindow::RefreshDashboard() {
     shown.modeNote = data.closureLinear > 1e-6
         ? QString("Closes %1 %2  ·  1:%3").arg(FormatTableNumber(data.closureLinear, 4), UnitSuffix(), FormatTableNumber(data.closurePrecision, 0))
         : QString("Closes exactly");
-  } else if (braced.canAdjustAsNetwork) {
-    QStringList checks;
-    if (braced.braceStationCount > 0) checks << Counted(static_cast<std::size_t>(braced.braceStationCount), "tie point", "tie points");
-    if (braced.reciprocalBacksightCount > 0)
-      checks << Counted(static_cast<std::size_t>(braced.reciprocalBacksightCount), "return shot", "return shots");
-    shown.modeNote = checks.join("  ·  ");
-  } else if (!network) {
+  }
+  if (braced.canAdjustAsNetwork) {
+    if (!shown.modeNote.isEmpty()) shown.modeNote += "  ·  ";
+    shown.modeNote += QString::fromStdString(TraverseCheckSummary(braced));
+  } else if (!network && !data.closureValid) {
     shown.modeNote = data.legs.empty() ? "Import a raw file to begin" : "Nothing to close on";
   }
 

@@ -203,6 +203,21 @@ const char* LsaMeasKindName(LsaMeasKind kind);
 /// Returns 0 when the inputs cannot describe a critical value.
 double LsaChiSquareCritical(double probability, int degreesOfFreedom);
 
+/// Measurements a traverse has beyond its leg chain, each one a check in the adjustment.
+struct TraverseBracedInfo {
+    bool canAdjustAsNetwork = false;
+    int  braceStationCount = 0;         ///< Points off the traverse shot from two or more setups.
+    int  crossTieCount = 0;             ///< Side shots onto another station of the traverse.
+    int  reciprocalBacksightCount = 0;  ///< Backsight distances measured back along the leg before.
+    bool closesOnFirstBacksight = false; ///< The first backsight is itself a station of the traverse.
+    bool leftOutForGps = false;         ///< The checks cannot be used, because usable GPS vectors are.
+};
+
+TraverseBracedInfo AnalyzeBracedTraverse(const TraverseData& td);
+
+/// The checks in words, such as "2 tie points, 6 return shots". Empty when there are none.
+std::string TraverseCheckSummary(const TraverseBracedInfo& info);
+
 /// Adjust a closed-loop OR open traverse by weighted least squares, optionally
 /// folding in GPS vectors (REQ-417, ADR-065; open-traverse support — issue
 /// #848 follow-up).
@@ -229,15 +244,8 @@ double LsaChiSquareCritical(double probability, int degreesOfFreedom);
 ///
 /// Never throws and never emits NaN; on any degenerate input it returns a
 /// well-formed failed result.
-/// Summary of internal network redundancy detected on an open traverse
-/// (common brace/tie points shot from >= 2 setups and reciprocal backsight rounds).
-struct TraverseBracedInfo {
-    bool canAdjustAsNetwork = false;
-    int  braceStationCount = 0;
-    int  reciprocalBacksightCount = 0;
-};
-
-TraverseBracedInfo AnalyzeBracedTraverse(const TraverseData& td);
-
+///
+/// A traverse whose raw readings measure more than the leg chain (see TraverseBracedInfo) is
+/// adjusted as a network of those readings, whether it is open, a loop, or tied to an end point.
 LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& weights,
                                       const std::atomic<bool>* cancelRequested = nullptr);
