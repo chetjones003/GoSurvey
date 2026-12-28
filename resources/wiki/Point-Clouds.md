@@ -37,12 +37,13 @@ visible one when none is selected.
 ## What hiding means
 
 A hidden point does not exist for the drawing. It is not drawn or snapped to, extraction does not use it,
-and exports leave it out. Properties shows how many points are left, to about the nearest percent.
+and exports leave it out. Properties shows about how many points are left.
 
 Nothing here changes the scan. Clips, classes and thinning are saved with the drawing, each change is one
 undo step, and all of them move with the scan. Classes found by a command are kept in a small `.gsclass`
 file beside the scan's `.gscloud` index. Keep the two together. When a `.gsclass` file is missing, the
-drawing still opens with the classes the scan came with, and the command line says so.
+drawing still opens, with the classes the scan came with and the ones you painted, and the command line
+says so. Stray points then have to be found again.
 
 ---
 

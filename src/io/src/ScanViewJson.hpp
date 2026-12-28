@@ -42,19 +42,24 @@ using nlohmann::json;
   return out;
 }
 
+[[nodiscard]] inline json ScanClassEditsToJson(const std::vector<pointcloud::ClassEdit>& edits) {
+  json out = json::array();
+  for (const pointcloud::ClassEdit& e : edits)
+    out.push_back({{"region", ScanRegionToJson(e.region)},
+                   {"class", e.toClass},
+                   {"clips", ScanClipsToJson(e.clips)},
+                   {"hiddenClasses", ScanClassSetToJson(e.hiddenClasses)}});
+  return out;
+}
+
 [[nodiscard]] inline json ScanViewToJson(const pointcloud::ScanView& v) {
   json o = json::object();
   if (!v.clips.empty())
     o["clips"] = ScanClipsToJson(v.clips);
-  if (!v.classEdits.empty()) {
-    json edits = json::array();
-    for (const pointcloud::ClassEdit& e : v.classEdits)
-      edits.push_back({{"region", ScanRegionToJson(e.region)},
-                       {"class", e.toClass},
-                       {"clips", ScanClipsToJson(e.clips)},
-                       {"hiddenClasses", ScanClassSetToJson(e.hiddenClasses)}});
-    o["classEdits"] = std::move(edits);
-  }
+  if (!v.classEdits.empty())
+    o["classEdits"] = ScanClassEditsToJson(v.classEdits);
+  if (!v.layerEdits.empty())
+    o["layerEdits"] = ScanClassEditsToJson(v.layerEdits);
   if (v.hiddenClasses.any())
     o["hiddenClasses"] = ScanClassSetToJson(v.hiddenClasses);
   if (v.spacing > 0.0)
@@ -108,20 +113,27 @@ using nlohmann::json;
   return true;
 }
 
+[[nodiscard]] inline bool ScanClassEditsFromJson(const json& a, std::vector<pointcloud::ClassEdit>* edits) {
+  for (const json& j : a) {
+    pointcloud::ClassEdit e;
+    if (!ScanRegionFromJson(j.at("region"), &e.region) || !ScanClassFromJson(j.at("class"), &e.toClass) ||
+        !ScanClipsFromJson(j.at("clips"), &e.clips) || !ScanClassSetFromJson(j.at("hiddenClasses"), &e.hiddenClasses))
+      return false;
+    edits->push_back(std::move(e));
+  }
+  return true;
+}
+
 [[nodiscard]] inline bool ScanViewFromJson(const json& o, pointcloud::ScanView* v) {
   if (!o.is_object())
     return false;
   try {
     if (const auto it = o.find("clips"); it != o.end() && !ScanClipsFromJson(*it, &v->clips))
       return false;
-    if (const auto it = o.find("classEdits"); it != o.end())
-      for (const json& j : *it) {
-        pointcloud::ClassEdit e;
-        if (!ScanRegionFromJson(j.at("region"), &e.region) || !ScanClassFromJson(j.at("class"), &e.toClass) ||
-            !ScanClipsFromJson(j.at("clips"), &e.clips) || !ScanClassSetFromJson(j.at("hiddenClasses"), &e.hiddenClasses))
-          return false;
-        v->classEdits.push_back(std::move(e));
-      }
+    if (const auto it = o.find("classEdits"); it != o.end() && !ScanClassEditsFromJson(*it, &v->classEdits))
+      return false;
+    if (const auto it = o.find("layerEdits"); it != o.end() && !ScanClassEditsFromJson(*it, &v->layerEdits))
+      return false;
     if (const auto it = o.find("hiddenClasses"); it != o.end() && !ScanClassSetFromJson(*it, &v->hiddenClasses))
       return false;
     v->spacing = o.value("spacing", 0.0);
@@ -133,7 +145,7 @@ using nlohmann::json;
   const bool plainName = v->classLayer.size() <= 64 && std::all_of(v->classLayer.begin(), v->classLayer.end(), [](char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
   });
-  return plainName && std::isfinite(v->spacing) && v->spacing >= 0.0;
+  return plainName && std::isfinite(v->spacing) && (v->spacing == 0.0 || v->spacing >= pointcloud::ScanView::kMinSpacing);
 }
 
 }  // namespace gsio

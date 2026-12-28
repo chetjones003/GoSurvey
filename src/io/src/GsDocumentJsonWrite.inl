@@ -1254,6 +1254,10 @@ json BuildRoot(const AppCommandState& st) {
         c["classes"] = pc->classes;
       if (pc->view)
         c["view"] = gsio::ScanViewToJson(*pc->view);
+      if (pc->shownPointCount > 0)
+        c["shownPointCount"] = pc->shownPointCount;
+      if (pc->previewFromLeaves)
+        c["previewFromLeaves"] = true;
       if (const pointcloud::PointSet& hidden = pc->hiddenPreview; !hidden.xyz.empty())
         c["hidden"] = {{"points", hidden.xyz},
                        {"colors", hidden.colorsRgb},

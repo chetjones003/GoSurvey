@@ -1561,6 +1561,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           continue;
         }
         pc->view = std::move(view);
+        pc->shownPointCount = el.value("shownPointCount", std::int64_t{0});
+        pc->previewFromLeaves = el.value("previewFromLeaves", false);
       }
       if (el.contains("source"))
         pc->sourcePath = el["source"].get<std::string>();
@@ -1573,10 +1575,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         const pointcloudcache::OpenResult reopened = pointcloudcache::Open(pc->cloudCachePath, pc->view);
         if (reopened.ok) {
           pc->octree = reopened.cache.octree;
-          if (pc->view && !pc->view->classLayer.empty() && !reopened.cache.classLayerOk)
-            log.push_back("Point cloud " + std::to_string(cloudIdx) + " - the file with its worked-out classes (" +
-                          pointcloudcache::ClassFilePath(pc->cloudCachePath, pc->view->classLayer) +
-                          ") is missing or belongs to another scan; the scan's own classes are used.");
+          if (const std::string lost = pointcloudcache::MissingClassLayer(reopened.cache); !lost.empty())
+            log.push_back("Point cloud " + std::to_string(cloudIdx) + " - " + lost);
         } else {
           log.push_back("Point cloud " + std::to_string(cloudIdx) + " — .gscloud cache unavailable (" +
                         reopened.errorMessage + "); showing preview sample only until re-imported.");

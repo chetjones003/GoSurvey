@@ -80,6 +80,9 @@ struct OpenResult {
 /// without their hidden points.
 [[nodiscard]] OpenResult Open(const std::string &cachePath, std::shared_ptr<const pointcloud::ScanView> view);
 
+/// What to tell the user when the view's class file is missing or belongs to another scan; empty when all is well.
+[[nodiscard]] std::string MissingClassLayer(const OpenCache &cache);
+
 /// Reads one leaf's visible points, with every channel the cache has. False as for \ref ReadLeafPoints.
 [[nodiscard]] bool ReadLeaf(const OpenCache &cache, int leafNodeIndex, pointcloud::PointSet *out);
 

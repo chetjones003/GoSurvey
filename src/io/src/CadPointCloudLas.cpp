@@ -407,8 +407,7 @@ WriteResult WriteLasFile(const std::string &pathUtf8, const std::vector<double> 
           std::clamp(std::lround(static_cast<double>(intenF) * 65535.0), 0L, 65535L));
       std::memcpy(rec + 12, &intenU16, 2);
       if (!classes.empty()) {  // five bits here; a class they cannot hold is written as unclassified
-        const std::uint8_t cls = classes[static_cast<std::size_t>(srcIdx)];
-        rec[15] = cls <= 31 ? cls : std::uint8_t{1};
+        rec[15] = pointcloud::LasClass(classes[static_cast<std::size_t>(srcIdx)]);
       }
       if (hasColor) {
         const auto toU16 = [](float v) -> std::uint16_t {

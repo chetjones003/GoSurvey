@@ -47,10 +47,12 @@ struct PointCloudExportPlan {
 /// The clouds the Point Cloud tab's commands work on: the selected ones, or every visible one when none is selected.
 [[nodiscard]] std::vector<std::shared_ptr<const CadPointCloud>> PointCloudsWorkedOn(const AppCommandState& st);
 
-/// The Point Cloud tab's Classes window: how much of ef PointCloudsWorkedOn each class makes up, and which are hidden.
+/// The Point Cloud tab's Classes window: how much of \ref PointCloudsWorkedOn each class makes up, and which are hidden.
 struct PointCloudClassUse {
   std::array<double, 256> share{};  ///< of the points no clip hides, 0 to 1, worked out from the preview
   std::bitset<256> hidden;          ///< hidden in every one of them
+  bool anyHidden = false;           ///< a class is hidden in one of them
+  bool unread = false;              ///< one is a LAS or LAZ scan indexed before GoSurvey read classes
   int cloudCount = 0;
 };
 [[nodiscard]] PointCloudClassUse PointCloudClassesInUse(const AppCommandState& st);

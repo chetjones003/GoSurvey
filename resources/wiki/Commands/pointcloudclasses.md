@@ -12,7 +12,12 @@ hides all the others, **Show All** brings everything back, and **Color by class*
 **Command line:** `POINTCLOUDCLASSES HIDE <classes>`, `SHOW <classes>`, `SHOW ALL` or `ONLY <classes>`.
 Separate several classes with commas. `POINTCLOUDCLASSES` alone opens the window.
 
-Classes come from LAS and LAZ files. Other formats have none, so all their points start as class 0,
+The shares are worked out from a sample of the scan. A class too rare for the sample is not listed until
+it is hidden, but **Show Only This** hides it like any other.
+
+Classes come from LAS and LAZ files. A drawing with a LAS or LAZ scan attached before GoSurvey read
+classes shows them all as class 0: attach the scan again, and the copy already in the drawing gets its
+classes too. Other formats have none, so all their points start as class 0,
 Never classified. Use [[Commands/pointcloudclass]] to give points a class by hand and
 [[Commands/pointcloudstray]] to find stray ones.
 

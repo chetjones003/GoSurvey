@@ -9,7 +9,7 @@ Thins a scan evenly: one point is kept in each cube of the size you give.
 turns thinning off.
 **Command line:** `POINTCLOUDTHIN <spacing>` or `POINTCLOUDTHIN OFF`
 
-The size is in drawing units. Thinning again replaces the last setting, and nothing is lost: the scan
+The size is in drawing units, 0.001 or more. Thinning again replaces the last setting, and nothing is lost: the scan
 file is not changed.
 
 ---

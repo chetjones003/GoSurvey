@@ -43,7 +43,9 @@ class PointCloudRegionSession final : public CommandSession {
   void onCancel(AppCommandState& st, std::vector<std::string>& log) override;
 
   /// The edges to rubber-band, two points a segment, with the cursor as the next pick.
-  [[nodiscard]] std::vector<ray3d::Vec3> previewSegments(const ray3d::Vec3& cursor) const;
+  /// \p cursorHasHeight is false when the cursor is on no object: a click then takes a box's height from the scan, which
+  /// is not known before it is made.
+  [[nodiscard]] std::vector<ray3d::Vec3> previewSegments(const ray3d::Vec3& cursor, bool cursorHasHeight) const;
 
  private:
   /// The plane the outline is drawn in: the screen for a rectangle or polygon, the UCS for a box.

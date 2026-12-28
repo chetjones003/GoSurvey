@@ -17,6 +17,11 @@ namespace pointcloud {
 inline constexpr std::uint8_t kClassUnclassified = 1;
 inline constexpr std::uint8_t kClassGround = 2;
 inline constexpr std::uint8_t kClassNoise = 7;
+/// The highest class the LAS and LAZ files GoSurvey writes can hold; \ref LasClass gives what a higher one becomes.
+inline constexpr std::uint8_t kMaxLasClass = 31;
+[[nodiscard]] constexpr std::uint8_t LasClass(std::uint8_t cls) {
+  return cls <= kMaxLasClass ? cls : kClassUnclassified;
+}
 /// The classes the LAS standard names: 0 to 18.
 inline constexpr int kNamedClassCount = 19;
 /// "Ground", or "Class 40" for one the standard leaves to the user.
@@ -52,7 +57,8 @@ struct Clip {
 struct ClassEdit {
   Region region;
   std::uint8_t toClass = kClassUnclassified;
-  /// What was hidden when it was painted: a point nobody could see is not reclassified.
+  /// What was hidden when it was painted: a point behind a clip or of a hidden class is not reclassified. One that
+  /// only thinning left out is, or a painted area would come back speckled when the thinning is turned off.
   std::vector<Clip> clips;
   std::bitset<256> hiddenClasses;
 };
@@ -75,11 +81,16 @@ struct ScanView {
   std::vector<Clip> clips;            ///< a point must pass every one
   std::vector<ClassEdit> classEdits;  ///< in the order they were painted
   std::bitset<256> hiddenClasses;
-  /// Thinning: one point is kept in each cube of this size, in cache units. 0 keeps every point.
+  /// Thinning: one point is kept in each cube of this size, in cache units. 0 keeps every point; anything else is at
+  /// least \ref kMinSpacing, or the cubes could not be counted.
+  static constexpr double kMinSpacing = 1e-6;
   double spacing = 0.0;
   /// Names the class file beside the cache (see pointcloudcache::ClassFilePath) that holds classes a command worked
   /// out, used in place of the ones the scan came with. Empty: the scan's own.
   std::string classLayer;
+  /// The regions painted before \ref classLayer was written, which has them in it already. Used only when its file is
+  /// missing, so painting is not lost with it.
+  std::vector<ClassEdit> layerEdits;
 
   /// True when it changes nothing.
   [[nodiscard]] bool empty() const;

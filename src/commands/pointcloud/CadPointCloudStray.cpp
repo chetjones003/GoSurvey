@@ -7,8 +7,10 @@
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
+#include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -30,14 +32,13 @@ void DiscardClassFile(const StrayRun::Target& t) {
     std::filesystem::remove(ClassFileOf(t), ec);
 }
 
-/// A name for a new class file beside \p cachePath. Never one in use: undo, or another drawing, may still need it.
-std::string NewClassLayer(const std::string& cachePath) {
-  for (int n = 1;; ++n) {
-    std::string layer = "classes-" + std::to_string(n);
-    std::error_code ec;
-    if (!std::filesystem::exists(std::filesystem::u8path(pointcloudcache::ClassFilePath(cachePath, layer)), ec))
-      return layer;
-  }
+/// A name for a new class file. Unlike any other, in this folder or a project the scan is copied to: undo, or another
+/// drawing, may still need an older one.
+std::string NewClassLayer() {
+  std::random_device random;
+  char name[32];
+  std::snprintf(name, sizeof(name), "classes-%08x%08x", random(), random());
+  return name;
 }
 
 /// Works out one cloud's stray points and writes its class file. Runs on the worker.
@@ -50,6 +51,7 @@ void FindStrayPoints(StrayRun* run, StrayRun::Target* target) {
   auto classesOnly = std::make_shared<ScanView>();
   classesOnly->classEdits = view.classEdits;
   classesOnly->classLayer = view.classLayer;
+  classesOnly->layerEdits = view.layerEdits;
   const pointcloudcache::OpenResult opened = pointcloudcache::Open(pc.cloudCachePath, classesOnly);
   if (!opened.ok || opened.cache.octree.nodes.empty()) {
     target->error = "the scan's cache could not be opened (" + opened.errorMessage + ").";
@@ -95,7 +97,7 @@ void FindStrayPoints(StrayRun* run, StrayRun::Target* target) {
     *cls = pointcloud::kClassNoise;
     return true;
   };
-  const std::string layer = NewClassLayer(pc.cloudCachePath);
+  const std::string layer = NewClassLayer();
   const bool wrote = pointcloudcache::WriteClassFile(cache, layer, [&](pointcloud::PointSet* points) {
     for (std::size_t p = 0; p < points->count(); ++p)
       target->strayCount += classify(&points->xyz[p * 3], &points->classes[p]) ? 1 : 0;
@@ -134,8 +136,8 @@ void RunPointCloudStray(AppCommandState& st, const std::string& args, std::vecto
   const bool automatic = StringUtil::toLowerAsciiCopy(first) == "auto";
   if (automatic)
     distance = 0.0;
-  if ((!first.empty() && !automatic && (!ParseNumber(first, &distance) || distance < 0.0)) ||
-      (!second.empty() && (!ParseNumber(second, &neighbours) || neighbours < 1.0 || neighbours > 1000.0)) || !extra.empty()) {
+  if ((!first.empty() && !automatic && (!ParseFiniteNumber(first, &distance) || distance < 0.0)) ||
+      (!second.empty() && (!ParseFiniteNumber(second, &neighbours) || neighbours < 1.0 || neighbours > 1000.0)) || !extra.empty()) {
     log.push_back("POINTCLOUDSTRAY - use POINTCLOUDSTRAY [<distance>|AUTO] [<neighbours, 1 to 1000>].");
     return;
   }
@@ -192,6 +194,7 @@ void TickPointCloudStray(AppCommandState& st, std::vector<std::string>& log) {
       classed.sourceClasses = t.previewClasses;
       classed.hiddenPreview.classes = t.hiddenPreviewClasses;
       ScanView view = now->view ? *now->view : ScanView{};
+      view.layerEdits.insert(view.layerEdits.end(), view.classEdits.begin(), view.classEdits.end());
       view.classEdits.clear();  // the file has them in it
       view.classLayer = t.layer;
       view.hiddenClasses.set(pointcloud::kClassNoise);

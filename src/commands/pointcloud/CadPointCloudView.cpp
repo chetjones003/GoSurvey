@@ -22,13 +22,6 @@ using ray3d::Vec3;
 
 namespace pointcloudcmd {
 
-bool ParseNumber(const std::string& text, double* out) {
-  const std::string t = StringUtil::trimCopy(text);
-  char* end = nullptr;
-  *out = std::strtod(t.c_str(), &end);
-  return !t.empty() && end == t.c_str() + t.size() && std::isfinite(*out);
-}
-
 int IndexOfCloud(const AppCommandState& st, std::uint64_t id) {
   const auto& attrs = st.drawing.cadPointCloudAttrs;
   for (std::size_t i = 0; i < std::min(st.drawing.cadPointClouds.size(), attrs.size()); ++i)
@@ -130,6 +123,60 @@ std::string PercentText(double share) {
   return buf;
 }
 
+/// All the points of the scan, hidden or not.
+std::int64_t WholeCount(const CadPointCloud& pc) {
+  const std::int64_t sample =
+      (pc.previewFromLeaves ? 0 : pc.pointCount()) + static_cast<std::int64_t>(pc.hiddenPreview.count());
+  return pc.totalPointCount > 0 ? pc.totalPointCount : sample;
+}
+
+/// The leaves of \p tree that have points.
+std::vector<int> LeavesOf(const pointcloud::Octree& tree) {
+  std::vector<int> leaves;
+  for (std::size_t i = 0; i < tree.nodes.size(); ++i)
+    if (tree.nodes[i].isLeaf() && tree.nodes[i].pointCount > 0)
+      leaves.push_back(static_cast<int>(i));
+  return leaves;
+}
+
+/// The share of points that thinning leaves, measured on a few full leaves spread over the scan: the preview is far
+/// too sparse to tell. \p unthinned is the cache open with everything of the view but its thinning.
+double ThinnedShare(const pointcloudcache::OpenCache& unthinned, double spacing) {
+  constexpr std::size_t kLeaves = 12;
+  const std::vector<int> leaves = LeavesOf(unthinned.octree);
+  ScanView thin;
+  thin.spacing = spacing;
+  std::size_t before = 0, after = 0;
+  pointcloud::PointSet points;
+  const std::size_t tried = std::min(kLeaves, leaves.size());
+  for (std::size_t i = 0; i < tried; ++i) {
+    const int leaf = leaves[i * leaves.size() / tried];
+    if (!pointcloudcache::ReadLeaf(unthinned, leaf, &points))
+      continue;
+    before += points.count();
+    thin.apply(unthinned.octree.nodes[static_cast<std::size_t>(leaf)].bounds, &points);
+    after += points.count();
+  }
+  return before > 0 ? static_cast<double>(after) / static_cast<double>(before) : 1.0;
+}
+
+/// The points \p cache shows, from its first leaves that have any, for a view too narrow for the preview to have a
+/// single one. \p wholeCount is about how many there are.
+pointcloud::PointSet PointsFromLeaves(const pointcloudcache::OpenCache& cache, std::int64_t* wholeCount) {
+  constexpr std::size_t kLeaves = 400, kEnough = 200000;
+  const std::vector<int> leaves = LeavesOf(cache.octree);
+  pointcloud::PointSet found, leaf;
+  std::size_t read = 0;
+  for (; read < std::min(kLeaves, leaves.size()) && found.count() < kEnough; ++read)
+    if (pointcloudcache::ReadLeaf(cache, leaves[read], &leaf))
+      for (std::size_t p = 0; p < leaf.count(); ++p)
+        found.append(leaf, p);
+  if (read > 0)
+    *wholeCount = std::llround(static_cast<double>(found.count()) * static_cast<double>(leaves.size()) /
+                               static_cast<double>(read));
+  return found;
+}
+
 /// Replaces the view of each of \p ids as one undo step. \p change edits a copy of the cloud's view and returns false
 /// when it leaves it as it was.
 void ChangeViews(AppCommandState& st, const std::vector<std::uint64_t>& ids, const std::string& verb,
@@ -153,8 +200,8 @@ void ChangeViews(AppCommandState& st, const std::vector<std::uint64_t>& ids, con
       refused = true;
       continue;
     }
-    shown += next->pointCount();
-    total += next->pointCount() + static_cast<std::int64_t>(next->hiddenPreview.count());
+    shown += PointCloudShownCount(*next);
+    total += WholeCount(*next);
     changed.emplace_back(static_cast<std::size_t>(index), std::move(next));
   }
   if (changed.empty()) {
@@ -293,8 +340,8 @@ void RunPointCloudThin(AppCommandState& st, const std::string& args, std::vector
   double spacing = st.pointCloudThinSpacing;
   if (StringUtil::toLowerAsciiCopy(args) == "off")
     spacing = 0.0;
-  else if (!args.empty() && (!ParseNumber(args, &spacing) || spacing < 0.0)) {
-    log.push_back("POINTCLOUDTHIN - use POINTCLOUDTHIN <spacing>, or POINTCLOUDTHIN OFF for every point.");
+  else if (!args.empty() && (!ParseFiniteNumber(args, &spacing) || (spacing != 0.0 && spacing < 0.001))) {
+    log.push_back("POINTCLOUDTHIN - use POINTCLOUDTHIN <spacing, 0.001 or more>, or POINTCLOUDTHIN OFF for every point.");
     return;
   }
   const std::vector<std::uint64_t> ids = StartOn(st, "POINTCLOUDTHIN", log);
@@ -303,7 +350,7 @@ void RunPointCloudThin(AppCommandState& st, const std::string& args, std::vector
   if (spacing > 0.0)
     st.pointCloudThinSpacing = spacing;
   const auto thin = [spacing](const CadPointCloud& pc, ScanView* view) {
-    const double inCache = spacing / pc.placement.scale();
+    const double inCache = spacing > 0.0 ? std::max(ScanView::kMinSpacing, spacing / pc.placement.scale()) : 0.0;
     return std::exchange(view->spacing, inCache) != inCache;
   };
   ChangeViews(st, ids, "POINTCLOUDTHIN",
@@ -350,9 +397,11 @@ std::shared_ptr<const CadPointCloud> PointCloudWithView(const CadPointCloud& pc,
   }
   auto out = std::make_shared<CadPointCloud>(pc);
 
-  // Everything the preview has, as it came.
-  pointcloud::PointSet points{std::move(out->pointsXyz), std::move(out->colorsRgb), std::move(out->intensity),
-                              std::move(out->sourceClasses)};
+  // The whole sample of the scan, as it came.
+  pointcloud::PointSet points;
+  if (!pc.previewFromLeaves)
+    points = {std::move(out->pointsXyz), std::move(out->colorsRgb), std::move(out->intensity),
+              std::move(out->sourceClasses)};
   const auto addHidden = [](auto& to, const auto& hidden) { to.insert(to.end(), hidden.begin(), hidden.end()); };
   addHidden(points.xyz, pc.hiddenPreview.xyz);
   addHidden(points.colorsRgb, pc.hiddenPreview.colorsRgb);
@@ -362,11 +411,40 @@ std::shared_ptr<const CadPointCloud> PointCloudWithView(const CadPointCloud& pc,
     *why = "the point cloud has no points to work on.";
     return nullptr;
   }
+  const auto sampled = static_cast<double>(points.count());
 
   out->sourceClasses.clear();
   out->hiddenPreview.clear();
+  out->previewFromLeaves = false;
+  out->view = view.empty() ? nullptr : std::make_shared<const ScanView>(view);
+  pointcloudcache::OpenResult opened;
+  if (pc.hasOutOfCoreCache()) {
+    opened = pointcloudcache::Open(pc.cloudCachePath, out->view);
+    out->octree = opened.ok ? opened.cache.octree : pointcloud::Octree{};
+  }
   MapToCache(pc.placement, &points.xyz);
-  view.apply(BoundsOf(points.xyz), &points, &out->hiddenPreview, &out->sourceClasses);
+  const pointcloud::Bounds box = BoundsOf(points.xyz);
+  double share = 1.0;
+  if (opened.ok && view.spacing > 0.0) {
+    ScanView unthinned = view;
+    unthinned.spacing = 0.0;
+    pointcloud::PointSet all = points;
+    unthinned.apply(box, &all);
+    share = static_cast<double>(all.count()) / sampled;
+    pointcloudcache::OpenCache cache = opened.cache;
+    cache.view = std::make_shared<const ScanView>(std::move(unthinned));
+    share *= ThinnedShare(cache, view.spacing);
+    view.apply(box, &points, &out->hiddenPreview, &out->sourceClasses);
+  } else {
+    view.apply(box, &points, &out->hiddenPreview, &out->sourceClasses);
+    share = static_cast<double>(points.count()) / sampled;
+  }
+  out->shownPointCount = out->view ? std::max<std::int64_t>(1, std::llround(static_cast<double>(WholeCount(pc)) * share)) : 0;
+  if (points.xyz.empty() && opened.ok) {
+    points = PointsFromLeaves(opened.cache, &out->shownPointCount);
+    out->previewFromLeaves = true;
+    out->sourceClasses = points.classes;
+  }
   if (points.xyz.empty()) {
     *why = "that would leave no points, or next to none, of " +
            std::filesystem::u8path(pc.sourcePath).filename().u8string() + ".";
@@ -378,20 +456,13 @@ std::shared_ptr<const CadPointCloud> PointCloudWithView(const CadPointCloud& pc,
   out->colorsRgb = std::move(points.colorsRgb);
   out->intensity = std::move(points.intensity);
   out->classes = std::move(points.classes);
-  out->view = view.empty() ? nullptr : std::make_shared<const ScanView>(std::move(view));
-  if (pc.hasOutOfCoreCache()) {
-    pointcloudcache::OpenResult opened = pointcloudcache::Open(pc.cloudCachePath, out->view);
-    out->octree = opened.ok ? std::move(opened.cache.octree) : pointcloud::Octree{};
-  }
   return out;
 }
 
 std::int64_t PointCloudShownCount(const CadPointCloud& pc) {
-  const std::int64_t shown = pc.pointCount();
-  if (!pc.view)
-    return pc.totalPointCount > 0 ? pc.totalPointCount : shown;
-  const double sampled = static_cast<double>(shown) + static_cast<double>(pc.hiddenPreview.count());
-  return std::llround(static_cast<double>(pc.totalPointCount) * static_cast<double>(shown) / std::max(1.0, sampled));
+  if (pc.view && pc.shownPointCount > 0)
+    return pc.shownPointCount;
+  return pc.view ? pc.pointCount() : WholeCount(pc);
 }
 
 std::vector<std::shared_ptr<const CadPointCloud>> PointCloudsWorkedOn(const AppCommandState& st) {
@@ -404,25 +475,35 @@ std::vector<std::shared_ptr<const CadPointCloud>> PointCloudsWorkedOn(const AppC
 
 std::vector<Vec3> PointCloudRegionPreview(const AppCommandState& st, const Vec3& cursor) {
   const auto* region = st.sessionAs<stepengine::PointCloudRegionSession>();
-  return region ? region->previewSegments(cursor) : std::vector<Vec3>{};
+  return region ? region->previewSegments(cursor, st.viewportSnapPickValid) : std::vector<Vec3>{};
 }
 
 PointCloudClassUse PointCloudClassesInUse(const AppCommandState& st) {
   PointCloudClassUse use;
   use.hidden.set();
-  std::array<std::int64_t, 256> counts{};
-  std::int64_t total = 0;
+  std::array<double, 256> counts{};
+  double total = 0.0;
   for (const auto& cloud : PointCloudsWorkedOn(st)) {
     const CadPointCloud& pc = *cloud;
     ++use.cloudCount;
+    std::string extension = std::filesystem::u8path(pc.sourcePath).extension().u8string();
+    extension = StringUtil::toLowerAsciiCopy(extension);
+    use.unread = use.unread || ((extension == ".las" || extension == ".laz") && pc.sourceClasses.empty() &&
+                                pc.hiddenPreview.classes.empty());
+    // One preview point stands for so many of the scan. Points read from the leaves are not part of the sample.
+    const double shown = static_cast<double>(PointCloudShownCount(pc)) / std::max(1, pc.pointCount());
+    const double sampled =
+        static_cast<double>(pc.hiddenPreview.count()) + (pc.previewFromLeaves ? 0.0 : static_cast<double>(pc.pointCount()));
+    const double hidden = static_cast<double>(WholeCount(pc)) / std::max(1.0, sampled);
     for (std::size_t i = 0; i < pc.pointsXyz.size() / 3; ++i)
-      ++counts[pc.classes.empty() ? 0 : pc.classes[i]];
-    total += pc.pointCount();
+      counts[pc.classes.empty() ? 0 : pc.classes[i]] += shown;
+    total += shown * pc.pointCount();
     if (!pc.view) {
       use.hidden.reset();
       continue;
     }
     use.hidden &= pc.view->hiddenClasses;
+    use.anyHidden = use.anyHidden || pc.view->hiddenClasses.any();
     // Points only their class hides still count, or a hidden class could never be found again.
     ScanView clipsOnly;
     clipsOnly.clips = pc.view->clips;
@@ -431,16 +512,17 @@ PointCloudClassUse PointCloudClassesInUse(const AppCommandState& st) {
     for (std::size_t i = 0; i < xyz.size() / 3; ++i) {
       const double* p = &xyz[i * 3];
       const std::uint8_t source = pc.hiddenPreview.classes.empty() ? std::uint8_t{0} : pc.hiddenPreview.classes[i];
-      if (!clipsOnly.shows(p[0], p[1], p[2], source))
-        continue;
-      ++counts[pc.view->classOf(p[0], p[1], p[2], source)];
-      ++total;
+      const std::uint8_t cls = pc.view->classOf(p[0], p[1], p[2], source);
+      if (!clipsOnly.shows(p[0], p[1], p[2], cls) || (pc.view->spacing > 0.0 && !pc.view->hiddenClasses[cls]))
+        continue;  // clipped away, or one that thinning left out
+      counts[cls] += hidden;
+      total += hidden;
     }
   }
   if (use.cloudCount == 0)
     use.hidden.reset();
   for (std::size_t c = 0; c < counts.size(); ++c)
-    use.share[c] = total > 0 ? static_cast<double>(counts[c]) / static_cast<double>(total) : 0.0;
+    use.share[c] = total > 0.0 ? counts[c] / total : 0.0;
   return use;
 }
 
@@ -450,9 +532,9 @@ StepDescriptor PointCloudRegionSession::currentStep(const AppCommandState& st) c
   std::string prompt = std::string(verb()) + ": ";
   StepDynInputSpec dyn;
   if (!heights_.empty())
-    prompt += "Top of the box - pick a point at that height, or type an elevation";
+    prompt += "Top of the box - click the scan at that height, or type an elevation";
   else if (shape_ == PointCloudShape::Box && outline_.size() == 2)
-    prompt += "Bottom of the box - pick a point at that height, type an elevation or bottom,top, or Enter for no limit";
+    prompt += "Bottom of the box - click the scan at that height, type an elevation or bottom,top, or Enter for no limit";
   else if (outline_.empty())
     prompt += shape_ == PointCloudShape::Polygon ? "First corner" : "First corner of the rectangle";
   else if (shape_ != PointCloudShape::Polygon)
@@ -488,7 +570,7 @@ std::vector<Vec3> PointCloudRegionSession::corners(const Vec3* cursor) const {
   return {pts[0], ray3d::Add(pts[0], du), ray3d::Add(ray3d::Add(pts[0], du), dv), ray3d::Add(pts[0], dv)};
 }
 
-std::vector<Vec3> PointCloudRegionSession::previewSegments(const Vec3& cursor) const {
+std::vector<Vec3> PointCloudRegionSession::previewSegments(const Vec3& cursor, bool cursorHasHeight) const {
   std::vector<Vec3> segments;
   if (outline_.empty())
     return segments;
@@ -502,6 +584,10 @@ std::vector<Vec3> PointCloudRegionSession::previewSegments(const Vec3& cursor) c
   };
   if (shape_ != PointCloudShape::Box || outline_.size() < 2) {
     addRing(0.0);
+    return segments;
+  }
+  if (!cursorHasHeight) {
+    addRing(heights_.empty() ? 0.0 : heights_.front());
     return segments;
   }
   const double cursorHeight = heightOf(cursor);
@@ -534,10 +620,12 @@ bool PointCloudRegionSession::addPoint(AppCommandState& st, const Vec3& p, std::
   if (shape_ == PointCloudShape::Box && outline_.size() == 2) {
     const double height = heightOf(p);
     if (!heights_.empty() && std::fabs(height - heights_.front()) < 1e-9) {
-      log.push_back(std::string(verb()) + " - the top is at the bottom's height; pick a point at another height.");
+      log.push_back(std::string(verb()) + " - the top is at the bottom's height; click the scan at another height.");
       return false;
     }
     heights_.push_back(height);
+    log.push_back(std::string(verb()) + " - " + (heights_.size() == 1 ? "bottom" : "top") + " at " +
+                  FormatLinear(height - datum_, st.displayLinearPrecision) + ".");
     if (heights_.size() == 2)
       return apply(st, log);
   } else {
@@ -624,10 +712,10 @@ StepSubmitResult PointCloudRegionSession::onText(AppCommandState& st, const std:
   if (shape_ == PointCloudShape::Box && outline_.size() == 2) {
     const std::size_t comma = trimmedLine.find(',');
     double a = 0.0, b = 0.0;
-    if (comma == std::string::npos && ParseNumber(trimmedLine, &a))
+    if (comma == std::string::npos && ParseFiniteNumber(trimmedLine, &a))
       return result(addPoint(st, ray3d::Add(outline_.front(), ray3d::Scale(frame_.n, a + datum_)), log));
-    if (heights_.empty() && comma != std::string::npos && ParseNumber(trimmedLine.substr(0, comma), &a) &&
-        ParseNumber(trimmedLine.substr(comma + 1), &b) && a != b) {
+    if (heights_.empty() && comma != std::string::npos && ParseFiniteNumber(trimmedLine.substr(0, comma), &a) &&
+        ParseFiniteNumber(trimmedLine.substr(comma + 1), &b) && a != b) {
       heights_ = {a + datum_, b + datum_};
       return result(apply(st, log));
     }
@@ -659,7 +747,14 @@ StepSubmitResult PointCloudRegionSession::onBlankEnter(AppCommandState& st, std:
 
 void PointCloudRegionSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                              std::vector<std::string>& log) {
-  if (addPoint(st, {pick.localX, pick.localY, CadCommitElevation(st)}, log))
+  Vec3 at{pick.localX, pick.localY, CadCommitElevation(st)};
+  if (shape_ == PointCloudShape::Box && outline_.size() == 2 && !st.viewportSnapPickValid && pick.pickRay &&
+      !ScanPointUnder(st, *pick.pickRay, &at)) {
+    log.push_back(std::string(verb()) + " - there is no scan point there. Click the scan at the height you want, or "
+                  "type an elevation.");
+    return;
+  }
+  if (addPoint(st, at, log))
     EndSession(st);
 }
 

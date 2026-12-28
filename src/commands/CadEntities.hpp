@@ -1703,6 +1703,11 @@ struct CadPointCloud {
   /// The preview points the view hides, placed as \ref pointsXyz is and with the classes they came with. Kept only to
   /// bring them back: no reader of the cloud looks here.
   pointcloud::PointSet hiddenPreview;
+  /// About how many points of the scan the \ref view shows; 0 without a view, or when it was not worked out.
+  std::int64_t shownPointCount = 0;
+  /// The view shows too little for the sample to have any of it, so \ref pointsXyz was read from the cache instead. The
+  /// sample is then all in \ref hiddenPreview.
+  bool previewFromLeaves = false;
   /// Absolute path to the source scan file (E57/LAS/LAZ/PTS/PTX), for the Properties panel and log.
   std::string sourcePath;
   /// Absolute path to the `.gscloud` sidecar cache (ADR-060) this cloud was built from — empty for

@@ -301,12 +301,13 @@ class PointCloudClassesWindow final : public QDialog {
     const QSignalBlocker block(m_List);
     const int current = m_List->currentItem() ? ClassOf(m_List->currentItem()) : -1;
     m_List->clear();
-    bool anyHidden = false;
+    // A hidden class too rare for the sample is listed as well, or it could not be shown again from here. Not after Show
+    // Only This, which hides every class there could be: Show All brings those back.
+    const bool listHidden = use.hidden.count() <= pointcloud::kNamedClassCount;
     for (int c = 0; c < 256; ++c) {
       const double share = use.share[static_cast<std::size_t>(c)];
-      if (!(share > 0.0)) continue;
       const bool hidden = use.hidden[static_cast<std::size_t>(c)];
-      anyHidden = anyHidden || hidden;
+      if (!(share > 0.0) && !(hidden && listHidden)) continue;
       auto* item = new QTreeWidgetItem(m_List, {ClassLabel(c), share < 0.001 ? QString("under 0.1 %") : QString("%1 %").arg(share * 100.0, 0, 'f', 1)});
       item->setData(0, Qt::UserRole, c);
       item->setIcon(0, ClassSwatch(c));
@@ -315,10 +316,12 @@ class PointCloudClassesWindow final : public QDialog {
       if (c == current) m_List->setCurrentItem(item);
     }
     findChild<QPushButton*>("pointCloudClassesOnly")->setEnabled(m_List->currentItem());
-    m_ShowAll->setEnabled(anyHidden);
+    m_ShowAll->setEnabled(use.anyHidden);
     m_Summary->setText(use.cloudCount == 0 ? QString("The drawing has no point clouds to show.")
                        : use.cloudCount == 1 ? QString("Classes in the point cloud.")
                                              : QString("Classes in %1 point clouds together.").arg(use.cloudCount));
+    if (use.unread)
+      m_Summary->setText(m_Summary->text() + " A LAS or LAZ scan here was indexed before GoSurvey read classes. Attach it again to read them.");
   }
 
   /// After the list is done with the click: the command refills it.

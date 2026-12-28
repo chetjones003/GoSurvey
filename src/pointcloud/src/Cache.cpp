@@ -599,8 +599,20 @@ OpenResult Open(const std::string &cachePath, std::shared_ptr<const pointcloud::
                          stamp.sizeBytes == cache.stamp.sizeBytes && stamp.mtimeTicks == cache.stamp.mtimeTicks &&
                          count == cache.totalPointCount && size == kClassHeaderSize + count;
   }
+  if (!view->classLayer.empty() && !cache.classLayerOk && !view->layerEdits.empty()) {
+    auto fallback = std::make_shared<pointcloud::ScanView>(*view);
+    fallback->classEdits.insert(fallback->classEdits.begin(), view->layerEdits.begin(), view->layerEdits.end());
+    view = std::move(fallback);
+  }
   cache.view = std::move(view);
   return res;
+}
+
+std::string MissingClassLayer(const OpenCache &cache) {
+  if (!cache.view || cache.view->classLayer.empty() || cache.classLayerOk) return {};
+  return "the file with its worked-out classes (" + ClassFilePath(cache.cachePath, cache.view->classLayer) +
+         ") is missing or belongs to another scan. The classes the scan came with are used, with the ones painted by "
+         "hand.";
 }
 
 bool ReadLeaf(const OpenCache &cache, int leafNodeIndex, pointcloud::PointSet *out) {

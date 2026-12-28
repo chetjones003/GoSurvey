@@ -332,8 +332,7 @@ WriteResult WriteLazFile(const std::string &pathUtf8, const std::vector<double> 
     point->intensity = static_cast<laszip_U16>(
         std::clamp(std::lround(static_cast<double>(intenF) * 65535.0), 0L, 65535L));
     if (!classes.empty()) {  // five bits here; a class they cannot hold is written as unclassified
-      const std::uint8_t cls = classes[static_cast<std::size_t>(i)];
-      point->classification = cls <= 31 ? cls : 1;
+      point->classification = pointcloud::LasClass(classes[static_cast<std::size_t>(i)]);
     }
     if (hasColor) {
       const auto toU16 = [](float v) -> laszip_U16 {

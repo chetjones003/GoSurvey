@@ -14,7 +14,7 @@ panel set how near (**Within**) and how many (**Fewer than**). *Auto* works the 
 dense the scan is. The command line reports the distance used.
 
 It reads the whole scan in the background, with a window that shows progress and has a **Cancel** button.
-To see what was found, open **Classes** and tick Noise. **Undo** puts everything back. The scan file is
+To see what was found, open **Classes** and check Noise. **Undo** puts everything back. The scan file is
 not changed.
 
 ---

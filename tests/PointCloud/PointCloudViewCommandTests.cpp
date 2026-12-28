@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
@@ -48,6 +49,27 @@ struct Drawing {
     char buf[256]{};
     std::memcpy(buf, line.c_str(), line.size());
     ProcessCommandLineSubmit(buf, static_cast<int>(sizeof(buf)), st, log);
+  }
+  /// Keeps one point in \p every of the preview, as for a scan far larger than its preview.
+  void sparse(std::size_t every) {
+    auto pc = std::make_shared<CadPointCloud>(cloud());
+    const pointcloud::PointSet all{pc->pointsXyz, {}, pc->intensity, pc->classes};
+    pointcloud::PointSet few;
+    for (std::size_t i = 0; i < all.count(); i += every)
+      few.append(all, i);
+    pc->pointsXyz = few.xyz;
+    pc->intensity = few.intensity;
+    pc->classes = pc->sourceClasses = few.classes;
+    st.drawing.cadPointClouds.front() = pc;
+  }
+  void findStrayPoints(const std::string& line) {
+    type(line);
+    REQUIRE(st.pointCloudStrayAsync);
+    for (int i = 0; i < 1000 && st.pointCloudStrayAsync; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      TickPointCloudStray(st, log);
+    }
+    REQUIRE_FALSE(st.pointCloudStrayAsync);
   }
   const CadPointCloud& cloud() const { return *st.drawing.cadPointClouds.front(); }
   /// What a reader of the full scan gets.
@@ -163,13 +185,7 @@ TEST_CASE("POINTCLOUDTHIN thins and brings every point back", "[pointcloud][scan
 TEST_CASE("POINTCLOUDSTRAY hides points with too few others near them", "[pointcloud][scanview]") {
   Drawing d("gosurvey_viewcmd_stray.las");
   // Cubes 1.5 wide: a corner of the block has 27 points near it, the rest more.
-  d.type("POINTCLOUDSTRAY 1.5 30");
-  REQUIRE(d.st.pointCloudStrayAsync);
-  for (int i = 0; i < 1000 && d.st.pointCloudStrayAsync; ++i) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    TickPointCloudStray(d.st, d.log);
-  }
-  REQUIRE_FALSE(d.st.pointCloudStrayAsync);
+  d.findStrayPoints("POINTCLOUDSTRAY 1.5 30");
   INFO(d.log.back());
   REQUIRE(d.cloud().view);
   CHECK(d.cloud().view->hiddenClasses[pointcloud::kClassNoise]);
@@ -179,6 +195,128 @@ TEST_CASE("POINTCLOUDSTRAY hides points with too few others near them", "[pointc
   CHECK(static_cast<std::size_t>(d.cloud().pointCount()) == shown);  // the preview agrees with the scan
   d.type("POINTCLOUDCLASSES SHOW ALL");
   CHECK(d.scanCount() == kAll);
+}
+
+TEST_CASE("Counts after thinning come from the scan, not the sparse preview", "[pointcloud][scanview]") {
+  Drawing d("gosurvey_viewcmd_thincount.las");
+  d.sparse(700);  // so far apart that thinning drops next to none of them
+  d.type("POINTCLOUDTHIN 2");
+  const double kept = static_cast<double>(d.scanCount());
+  REQUIRE(kept < kAll / 6.0);
+  CHECK(static_cast<double>(PointCloudShownCount(d.cloud())) == Approx(kept).epsilon(0.02));
+  d.type("POINTCLOUDTHIN 0.0001");
+  CHECK(d.log.back().find("0.001 or more") != std::string::npos);
+}
+
+TEST_CASE("A view the preview has nothing of is filled from the scan", "[pointcloud][scanview]") {
+  Drawing d("gosurvey_viewcmd_narrow.las");
+  d.sparse(7000);
+  const std::vector<double> sample = d.cloud().pointsXyz;
+  d.type("POINTCLOUDCLIP BOX INSIDE");
+  d.type("30,30");
+  d.type("32,32");
+  d.type("5,7");
+  REQUIRE(d.cloud().view);
+  CHECK(d.cloud().previewFromLeaves);
+  CHECK(d.scanCount() == 8u);
+  CHECK(d.cloud().pointCount() == 8);
+  CHECK(d.cloud().hiddenPreview.xyz == sample);
+
+  AppCommandState back;
+  std::vector<std::string> log;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(back, SerializeGoSurveyJson(d.st), log));
+  CHECK(back.drawing.cadPointClouds.front()->previewFromLeaves);
+
+  d.type("POINTCLOUDUNCLIP");
+  CHECK(d.cloud().pointsXyz == sample);
+  CHECK_FALSE(d.cloud().previewFromLeaves);
+}
+
+TEST_CASE("A hidden class the preview has none of can be found again", "[pointcloud][scanview]") {
+  Drawing d("gosurvey_viewcmd_rare.las");
+  d.type("POINTCLOUDCLASSES HIDE 9");
+  const PointCloudClassUse use = PointCloudClassesInUse(d.st);
+  CHECK(use.anyHidden);
+  CHECK(use.hidden[9]);
+  CHECK(use.share[9] == 0.0);
+}
+
+TEST_CASE("A box takes its heights from clicks on the scan", "[pointcloud][scanview]") {
+  Drawing d("gosurvey_viewcmd_heights.las");
+  d.st.viewportLastSurveyLayoutHeightPx = 800;
+  d.st.viewportLastSurveyLayoutOrthoHalfH = 10.f;
+  d.type("POINTCLOUDCLIP BOX INSIDE");
+  d.type("0,0");
+  d.type("10,10");
+  const auto click = [&](const ray3d::Ray& ray) { SubmitViewportPick(d.st, ray.origin.x, ray.origin.y, d.log, false, false, &ray); };
+  click({{-50.0, 500.0, 5.25}, {1.0, 0.0, 0.0}});  // beside the scan
+  CHECK(d.log.back().find("no scan point") != std::string::npos);
+  click({{-50.0, 12.25, 5.25}, {1.0, 0.0, 0.0}});
+  click({{12.25, 12.25, 90.0}, {0.0, 0.0, -1.0}});  // the top of the scan is nearest the eye
+  CHECK(d.st.active == CadCommandKind::None);
+  REQUIRE(d.cloud().view);
+  CHECK(d.cloud().view->clips.front().region.minN == Approx(5.25));
+  CHECK(d.cloud().view->clips.front().region.maxN == Approx(19.25));
+}
+
+TEST_CASE("Painted classes outlive a lost class file", "[pointcloud][scanview]") {
+  Drawing d("gosurvey_viewcmd_lost.las");
+  d.type("POINTCLOUDCLASS 6 RECTANGLE");
+  d.type("0,0");
+  d.type("10,10");
+  d.type("");
+  d.findStrayPoints("POINTCLOUDSTRAY 1.5 30");
+  REQUIRE(d.cloud().view);
+  REQUIRE_FALSE(d.cloud().view->classLayer.empty());
+  CHECK(d.cloud().view->classEdits.empty());
+  std::filesystem::remove(pointcloudcache::ClassFilePath(d.scan.cache.string(), d.cloud().view->classLayer));
+
+  AppCommandState back;
+  std::vector<std::string> log;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(back, SerializeGoSurveyJson(d.st), log));
+  CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.find("is missing") != std::string::npos; }));
+  const pointcloud::PointSet all = d.scan.read(*back.drawing.cadPointClouds.front()->view);
+  CHECK(std::count(all.classes.begin(), all.classes.end(), std::uint8_t{6}) == 10 * 10 * 20);
+}
+
+TEST_CASE("Attaching a scan again gives an older attachment its classes", "[pointcloud][scanview]") {
+  ScanFixture files("gosurvey_viewcmd_again.las");  // removes the files when done
+  std::vector<double> xyz;
+  std::vector<std::uint8_t> classes;
+  for (int i = 0; i < 200; ++i) {
+    xyz.insert(xyz.end(), {i * 1.0, i % 7 * 1.0, 0.5});
+    classes.push_back(i < 50 ? 2 : 5);
+  }
+  REQUIRE(pointcloud_las::WriteLasFile(files.source.string(), xyz, {}, {}, classes).ok);
+  AppCommandState st;
+  std::vector<std::string> log;
+  const auto attach = [&] {
+    REQUIRE(StartPointCloudImportAsync(st, files.source.string(), log));
+    for (int i = 0; i < 1000 && st.pointCloudImportAsync; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      TickPointCloudImport(st, log);
+    }
+    REQUIRE_FALSE(st.pointCloudImportAsync);
+  };
+  attach();
+  // As a drawing from before scans had classes, with one of them hidden since.
+  auto old = std::make_shared<CadPointCloud>(*st.drawing.cadPointClouds.front());
+  old->classes.clear();
+  old->sourceClasses.clear();
+  auto view = std::make_shared<pointcloud::ScanView>();
+  view->hiddenClasses.set(2);
+  old->view = view;
+  old->placement.origin[0] = 100.0;
+  st.drawing.cadPointClouds.front() = old;
+  CHECK(PointCloudClassesInUse(st).unread);
+  std::filesystem::remove(files.cache);
+  attach();
+  REQUIRE(st.drawing.cadPointClouds.size() == 2);
+  const CadPointCloud& first = *st.drawing.cadPointClouds.front();
+  CHECK(first.pointCount() == 150);
+  CHECK(first.pointsXyz.front() >= 150.0);  // still where it was moved to
+  CHECK(st.drawing.cadPointClouds.back()->pointCount() == 200);
+  CHECK_FALSE(PointCloudClassesInUse(st).unread);
 }
 
 TEST_CASE("A cloud on a locked layer is left alone", "[pointcloud][scanview]") {

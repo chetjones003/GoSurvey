@@ -19,12 +19,17 @@ scan. Snaps, extraction, surfaces and exports must all agree on which points are
    a changed view as a changed pointer.
 4. **Classes a command works out go in a class layer**: a `.gsclass` file beside the cache, one byte for each point. The
    drawing saves only its name. A file is written once under a new name and never changed, because undo and other
-   drawings may still use the old one. Hand-painted classes stay in the drawing as regions, in the order painted.
+   drawings may still use the old one. Its name is random, so files of the same scan from two folders never clash.
+5. **Hand-painted classes stay in the drawing** as regions, in the order painted. A class layer written later has them
+   in it; the drawing keeps the regions (`layerEdits`) for when that file is missing.
+6. **Counts are measured where the preview cannot tell.** The preview is a sample of about two million points. It gives
+   the share a clip or class leaves, but thinning is measured on a few full leaves, and a view too narrow for the
+   sample gets its preview from the leaves.
 
 ## Consequences
 
 - A clip costs nothing up front, whatever the size of the scan. Each leaf read costs a little more with every rule.
 - Unused `.gsclass` files stay on disk: no drawing can know that another has stopped using one.
-- A missing `.gsclass` file falls back to the classes the scan came with, and the drawing says so when it opens.
+- A missing `.gsclass` file falls back to the classes the scan came with and the painted regions, and the drawing says so when it opens.
 - Thinning is worked out leaf by leaf, so two points either side of a leaf boundary can be closer than the spacing.
 - A LAS or LAZ cache built before this change has no classes and is rebuilt when the scan is next attached.
