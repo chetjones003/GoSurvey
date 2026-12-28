@@ -674,6 +674,9 @@ void EditorViewport::CommitPendingIdleSelectionClick(Qt::KeyboardModifiers modif
   if (hit.family == ViewportPickFamily::SurveyPoint && hit.surveyPointIndex >= 0 &&
       static_cast<std::size_t>(hit.surveyPointIndex) < m_State.drawing.surveyPoints.size()) {
     const int spIndex = hit.surveyPointIndex;
+    if (m_State.fieldReplay.active) {
+      m_State.fieldReplay.pendingJumpToPointId = m_State.drawing.surveyPoints[static_cast<std::size_t>(spIndex)].id;
+    }
     if (modifiers & Qt::ShiftModifier) {
       ApplySurveyPointClickSelection(m_State, spIndex, true, &m_Log);
       SyncSurveyPointLinkedMtextSelection(m_State, spIndex);
@@ -699,6 +702,9 @@ void EditorViewport::CommitPendingIdleSelectionClick(Qt::KeyboardModifiers modif
              static_cast<std::size_t>(hit.entity.index) < m_State.drawing.cadAnnotations.size()) {
     const CadAnnotation& annotation = m_State.drawing.cadAnnotations[static_cast<std::size_t>(hit.entity.index)];
     const bool linked = annotation.kind == CadAnnotation::Kind::Mtext && annotation.surveyPointLabelForId >= 0;
+    if (linked && m_State.fieldReplay.active && annotation.surveyPointLabelForId > 0) {
+      m_State.fieldReplay.pendingJumpToPointId = annotation.surveyPointLabelForId;
+    }
     if (modifiers & Qt::ShiftModifier) {
       auto it = std::find_if(m_State.selection.begin(), m_State.selection.end(), [&](const SelectedEntity& entry) {
         return entry.type == hit.entity.type && entry.index == hit.entity.index;

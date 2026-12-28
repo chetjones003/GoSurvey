@@ -11,8 +11,11 @@
 
 #include <GoSurvey/Document/EntityKindOps.hpp>
 #include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
+#include <GoSurvey/IO/JobXmlImportPublic.hpp>
 #include <GoSurvey/IO/SurveyCsv.hpp>
+#include <GoSurvey/Survey/FieldReplay.hpp>
 #include <GoSurvey/Survey/FieldToFinish.hpp>
+#include "TraverseActions.hpp"
 #include <GoSurvey/Terrain/surfacequery.hpp>
 
 #include <chrono>
@@ -1946,6 +1949,171 @@ TEST_CASE("Issue #1868: field photos folder match, Photos/ copy dedup, JSON save
     CHECK(exif.hasExif);
     CHECK(exif.dateTimeOriginal == "2026-12-28 11:22:33");
   }
+
+  fs::remove_all(root, ec);
+}
+
+TEST_CASE("Field Day Replay preserves RW5, CSV, and JobXML timestamps across save/reopen (#1869)",
+          "[f2f][replay][workflow]") {
+  namespace fs = std::filesystem;
+  const fs::path root =
+      fs::temp_directory_path() / ("gosurvey_replay_1869_" +
+                                   std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::error_code ec;
+  fs::create_directories(root, ec);
+
+  // 1. RW5 import with JB date, inline TM fields, --Time comment, G0 GNSS timestamp, and out-of-sequence Pt 103.
+  const fs::path rw5Path = root / "field_day.rw5";
+  {
+    std::ofstream out(rw5Path, std::ios::binary);
+    out << "JB,NMREPLAY_1869,DT05-14-2026,TM08:00:00\n"
+        << "MO,AD0,UN0,SF1.00000000,EC0,EO0.0,AU0\n"
+        << "SP,PN1,N 1000.000,E 2000.000,EL100.000,--CTRL\n"
+        << "SP,PN2,N 1100.000,E 2000.000,EL100.000,--BS\n"
+        << "OC,OP1,N 1000.000,E 2000.000,EL100.000,TM08:05:00,--OCC\n"
+        << "LS,HI5.000,HR5.000\n"
+        << "BK,OP1,BP2,BS0.0000,BC0.0000\n"
+        << "SS,OP1,FP101,AR45.0000,ZE90.0000,SD50.000,TM08:10:00,--EP1 BEG\n"
+        << "--Time: 08:12:30\n"
+        << "SS,OP1,FP105,AR60.0000,ZE90.0000,SD60.000,--EP1\n"
+        << "SS,OP1,FP103,AR75.0000,ZE90.0000,SD65.000,TM08:15:00,--MH\n"
+        << "TR,OP1,FP200,AR90.0000,ZE90.0000,SD100.000,TM08:20:00,--TRAV\n"
+        << "OC,OP200,TM09:10:00,--SETUP2\n"
+        << "BK,OP200,BP1,BS270.0000,BC0.0000\n"
+        << "SS,OP200,FP201,AR90.0000,ZE90.0000,SD40.000,TM09:15:00,--EP1 END\n"
+        << "G0,05/14/2026 09:20:00,GNSS\n"
+        << "GS,PN300,N 1050.000,E 2120.000,EL101.500,--TREE 18 OAK\n";
+  }
+
+  AppCommandState st;
+  std::vector<std::string> log;
+  std::string err;
+  REQUIRE(ImportRw5RawObservations(st, rw5Path.generic_u8string(), /*runAutoF2f=*/true, &log, &err));
+
+  auto findPt = [](const AppCommandState& s, int id) -> const SurveyPoint* {
+    for (const auto& p : s.drawing.surveyPoints) {
+      if (p.id == id) return &p;
+    }
+    return nullptr;
+  };
+  REQUIRE(findPt(st, 101) != nullptr);
+  CHECK(findPt(st, 101)->capturedAtIso == "2026-05-14 08:10:00");
+  CHECK(findPt(st, 101)->setupNumber == 1);
+  REQUIRE(findPt(st, 105) != nullptr);
+  CHECK(findPt(st, 105)->capturedAtIso == "2026-05-14 08:12:30");
+  REQUIRE(findPt(st, 103) != nullptr);
+  CHECK(findPt(st, 103)->capturedAtIso == "2026-05-14 08:15:00");
+  REQUIRE(findPt(st, 201) != nullptr);
+  CHECK(findPt(st, 201)->capturedAtIso == "2026-05-14 09:15:00");
+  CHECK(findPt(st, 201)->setupNumber == 2);
+  REQUIRE(findPt(st, 300) != nullptr);
+  CHECK(findPt(st, 300)->capturedAtIso == "2026-05-14 09:20:00");
+  CHECK(findPt(st, 300)->setupNumber == 0);
+
+  // Save/reopen JSON round-trip must preserve timestamps, shotOrder, and setupNumber on points & raw book.
+  const std::string savedJson = SerializeGoSurveyJson(st);
+  AppCommandState reopened;
+  std::vector<std::string> loadLog;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(reopened, savedJson, loadLog));
+  REQUIRE(findPt(reopened, 101) != nullptr);
+  CHECK(findPt(reopened, 101)->capturedAtIso == "2026-05-14 08:10:00");
+  CHECK(findPt(reopened, 101)->shotOrder == findPt(st, 101)->shotOrder);
+  CHECK(findPt(reopened, 101)->setupNumber == 1);
+  REQUIRE(findPt(reopened, 105) != nullptr);
+  CHECK(findPt(reopened, 105)->capturedAtIso == "2026-05-14 08:12:30");
+  REQUIRE(findPt(reopened, 201) != nullptr);
+  CHECK(findPt(reopened, 201)->setupNumber == 2);
+  REQUIRE(findPt(reopened, 300) != nullptr);
+  CHECK(findPt(reopened, 300)->capturedAtIso == "2026-05-14 09:20:00");
+
+  // Reopened timeline matches raw file order: 101 -> 105 -> 103 (out-of-seq) -> 200 -> [55m gap] -> 201 -> 300.
+  const auto tl = GoSurvey::Survey::BuildFieldReplayTimeline(
+      reopened.drawing.surveyPoints, &reopened.drawing.fieldToFinish.rawObservations);
+  REQUIRE(tl.hasRealTimestamps);
+  const int idx101 = GoSurvey::Survey::FindFieldReplayShotByPointId(tl, 101);
+  const int idx105 = GoSurvey::Survey::FindFieldReplayShotByPointId(tl, 105);
+  const int idx103 = GoSurvey::Survey::FindFieldReplayShotByPointId(tl, 103);
+  const int idx201 = GoSurvey::Survey::FindFieldReplayShotByPointId(tl, 201);
+  const int idx300 = GoSurvey::Survey::FindFieldReplayShotByPointId(tl, 300);
+  REQUIRE(idx101 >= 0);
+  REQUIRE(idx105 > idx101);
+  REQUIRE(idx103 > idx105);
+  REQUIRE(idx201 > idx103);
+  REQUIRE(idx300 > idx201);
+  CHECK(tl.shots[static_cast<std::size_t>(idx103)].isOutOfSequence);
+  CHECK(tl.gaps.size() >= 1);
+
+  // 2. CSV import with optional Timestamp header preserves timestamps & capture order.
+  const fs::path csvPath = root / "timed_points.csv";
+  {
+    std::ofstream out(csvPath, std::ios::binary);
+    out << "P,N,E,Z,D,Timestamp\n"
+        << "501,100.0,200.0,50.0,EP1,2026-05-14 10:00:00\n"
+        << "502,110.0,200.0,50.5,EP1,2026-05-14 10:02:15\n";
+  }
+  std::vector<SurveyPoint> csvPts;
+  int skipped = 0;
+  std::string csvErr;
+  REQUIRE(SurveyCsvReadPoints(csvPath.generic_u8string().c_str(), SurveyCsvLayout::PENZD_PN, true,
+                              &csvPts, &skipped, &csvErr));
+  REQUIRE(csvPts.size() == 2);
+  CHECK(csvPts[0].capturedAtIso == "2026-05-14 10:00:00");
+  CHECK(csvPts[0].shotOrder == 1);
+  CHECK(csvPts[1].capturedAtIso == "2026-05-14 10:02:15");
+  CHECK(csvPts[1].shotOrder == 2);
+
+  // 2b. CSV without optional Description column (P,N,E,Z,Timestamp) still parses timestamps cleanly.
+  const fs::path csvNoDescPath = root / "timed_no_desc.csv";
+  {
+    std::ofstream out(csvNoDescPath, std::ios::binary);
+    out << "P,N,E,Z,Timestamp\n"
+        << "601,100.0,200.0,50.0,2026-05-14 10:30:00\n";
+  }
+  std::vector<SurveyPoint> csvNoDescPts;
+  REQUIRE(SurveyCsvReadPoints(csvNoDescPath.generic_u8string().c_str(), SurveyCsvLayout::PENZD_PN, true,
+                              &csvNoDescPts, &skipped, &csvErr));
+  REQUIRE(csvNoDescPts.size() == 1);
+  CHECK(csvNoDescPts[0].capturedAtIso == "2026-05-14 10:30:00");
+  CHECK(csvNoDescPts[0].description.empty());
+
+  // 3. Trimble JobXML import carries TimeStamp attributes through to TraverseLeg / TraverseSideShot.
+  const fs::path jxlPath = root / "field_day.jxl";
+  {
+    std::ofstream out(jxlPath, std::ios::binary);
+    out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        << "<JOBFile>\n"
+        << "  <Reductions>\n"
+        << "    <Point><Name>1</Name><Grid><North>100.0</North><East>200.0</East><Elevation>10.0</Elevation></Grid></Point>\n"
+        << "    <Point><Name>2</Name><Grid><North>200.0</North><East>200.0</East><Elevation>10.0</Elevation></Grid></Point>\n"
+        << "  </Reductions>\n"
+        << "  <FieldBook>\n"
+        << "    <StationRecord ID=\"S1\" TimeStamp=\"2026-05-14T11:00:00\"><StationName>1</StationName><TheodoliteHeight>1.5</TheodoliteHeight></StationRecord>\n"
+        << "    <BackBearingRecord ID=\"BB1\"><StationID>S1</StationID><BackSight>2</BackSight><Face1HorizontalCircle>0.0</Face1HorizontalCircle></BackBearingRecord>\n"
+        << "    <PointRecord ID=\"P1\" TimeStamp=\"2026-05-14T11:05:10\"><Name>10</Name><Code>EP</Code><StationID>S1</StationID><BackBearingID>BB1</BackBearingID><Circle><HorizontalCircle>45.0</HorizontalCircle><VerticalCircle>90.0</VerticalCircle><EDMDistance>30.0</EDMDistance></Circle></PointRecord>\n"
+        << "    <PointRecord ID=\"P2\" TimeStamp=\"2026-05-14T11:08:25\"><Name>3</Name><Code>TRAV</Code><StationID>S1</StationID><BackBearingID>BB1</BackBearingID><Circle><HorizontalCircle>90.0</HorizontalCircle><VerticalCircle>90.0</VerticalCircle><EDMDistance>50.0</EDMDistance></Circle></PointRecord>\n"
+        << "    <StationRecord ID=\"S2\" TimeStamp=\"2026-05-14T11:25:00\"><StationName>3</StationName><TheodoliteHeight>1.5</TheodoliteHeight></StationRecord>\n"
+        << "    <BackBearingRecord ID=\"BB2\"><StationID>S2</StationID><BackSight>1</BackSight><Face1HorizontalCircle>0.0</Face1HorizontalCircle></BackBearingRecord>\n"
+        << "    <PointRecord ID=\"P3\" TimeStamp=\"2026-05-14T11:30:00\"><Name>11</Name><Code>MH</Code><StationID>S2</StationID><BackBearingID>BB2</BackBearingID><Circle><HorizontalCircle>180.0</HorizontalCircle><VerticalCircle>90.0</VerticalCircle><EDMDistance>25.0</EDMDistance></Circle></PointRecord>\n"
+        << "  </FieldBook>\n"
+        << "</JOBFile>\n";
+  }
+  TraverseData jxlTd;
+  std::string jxlErr;
+  REQUIRE(JobXmlImport(jxlPath.generic_u8string().c_str(), jxlTd, jxlErr));
+  REQUIRE(jxlTd.legs.size() == 1);
+  CHECK(jxlTd.legs[0].timestampIso == "2026-05-14 11:08:25");
+  CHECK(jxlTd.legs[0].setupNumber == 1);
+  REQUIRE(jxlTd.sideShots.size() == 2);
+  CHECK(jxlTd.sideShots[0].timestampIso == "2026-05-14 11:05:10");
+  CHECK(jxlTd.sideShots[0].setupNumber == 1);
+  CHECK(jxlTd.sideShots[1].timestampIso == "2026-05-14 11:30:00");
+  CHECK(jxlTd.sideShots[1].setupNumber == 2);
+
+  // 4. FIELDREPLAY / REPLAY command activates the dock flag.
+  CHECK_FALSE(reopened.showFieldReplayDock);
+  char replayCmd[32] = "REPLAY";
+  ProcessCommandLineSubmit(replayCmd, sizeof(replayCmd), reopened, log);
+  CHECK(reopened.showFieldReplayDock);
 
   fs::remove_all(root, ec);
 }

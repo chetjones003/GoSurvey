@@ -213,7 +213,7 @@ json BuildRoot(const AppCommandState& st) {
         for (const auto& kp : raw.knownPoints) {
           arr.push_back({{"name", kp.name}, {"pointId", kp.pointId}, {"e", kp.easting}, {"n", kp.northing},
                          {"z", kp.elevation}, {"hasZ", kp.hasElevation}, {"rawCode", kp.rawCode},
-                         {"line", kp.sourceLine}});
+                         {"line", kp.sourceLine}, {"ts", kp.timestampIso}});
         }
         rawObj["knownPoints"] = std::move(arr);
       }
@@ -226,7 +226,8 @@ json BuildRoot(const AppCommandState& st) {
                          {"hasZ", s.hasExplicitElevation}, {"backsightName", s.backsightName},
                          {"hasBsAz", s.hasBacksightAzimuth}, {"bsAz", s.backsightAzimuthDeg},
                          {"bsCircle", s.backsightCircleDeg}, {"origHi", s.origInstrumentHeight},
-                         {"hi", s.instrumentHeight}, {"hasHi", s.hasInstrumentHeight}, {"line", s.sourceLine}});
+                         {"hi", s.instrumentHeight}, {"hasHi", s.hasInstrumentHeight}, {"line", s.sourceLine},
+                         {"ts", s.timestampIso}});
         }
         rawObj["setups"] = std::move(arr);
       }
@@ -235,6 +236,7 @@ json BuildRoot(const AppCommandState& st) {
         for (const auto& sh : raw.shots) {
           arr.push_back({{"pointId", sh.pointId}, {"pointName", sh.pointName}, {"rawCode", sh.rawCode},
                          {"kind", static_cast<int>(sh.kind)}, {"setupIndex", sh.setupIndex}, {"line", sh.sourceLine},
+                         {"order", sh.shotOrder}, {"ts", sh.timestampIso},
                          {"hz", sh.horizAngleDeg}, {"hasHz", sh.hasHorizAngle}, {"va", sh.vertAngleDeg},
                          {"isZenith", sh.isZenithAngle}, {"hasVa", sh.hasVertAngle}, {"sd", sh.slopeDist},
                          {"hasSd", sh.hasSlopeDist}, {"hd", sh.horizDist}, {"hasHd", sh.hasHorizDist},
@@ -1909,6 +1911,9 @@ json BuildRoot(const AppCommandState& st) {
     o["labelStyleName"] = p.labelStyleName;
     o["labelSuppressed"] = p.labelSuppressed;
     o["labelMtextAnnId"] = p.labelMtextAnnId;  // annotation entity id since REQ-076, not an index
+    if (!p.capturedAtIso.empty()) o["capturedAtIso"] = p.capturedAtIso;
+    if (p.shotOrder > 0) o["shotOrder"] = p.shotOrder;
+    if (p.setupNumber > 0) o["setupNumber"] = p.setupNumber;
     survey.push_back(std::move(o));
   }
   doc["surveyPoints"] = std::move(survey);

@@ -120,6 +120,10 @@ int PickCadAnnotationAt(double wxIn, double wyIn, const AppCommandState& cmd, fl
         continue;
     }
     const CadAnnotation& a = cmd.drawing.cadAnnotations[static_cast<size_t>(i)];
+    if (cmd.fieldReplay.active && a.surveyPointLabelForId > 0 &&
+        cmd.fieldReplay.visiblePointIds.find(a.surveyPointLabelForId) == cmd.fieldReplay.visiblePointIds.end()) {
+      continue;
+    }
     double wx = wxIn;
     double wy = wyIn;
     if (CadAnnotationTilted(a)) {

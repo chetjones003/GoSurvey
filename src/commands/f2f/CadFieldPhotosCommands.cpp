@@ -350,6 +350,13 @@ gs_photos::PhotoMatchReport MatchFieldPhotoFiles(const AppCommandState& st, cons
       (std::isfinite(metersPerUnit) && metersPerUnit > 1e-9) ? (0.9144 / metersPerUnit) : 3.0;
   opts.ambiguityMinDelta = std::min(opts.maxGpsDistance * 0.15, physicalAmbiguityInDrawingUnits);
 
+  // Feed persisted SurveyPoint timestamps (#1869) into EXIF GPS timestamp tie-breaking (#1868).
+  for (const SurveyPoint& pt : st.drawing.surveyPoints) {
+    if (pt.id > 0 && !pt.capturedAtIso.empty()) {
+      opts.pointTimestampsIso[pt.id] = pt.capturedAtIso;
+    }
+  }
+
   DrawingWgs84Frame frame;
   std::string frameErr;
   if (!opts.coordinateSystemCode.empty() && frame.Open(st, &frameErr)) {
@@ -568,6 +575,16 @@ void RegisterFieldPhotosCommands(CommandRegistry& reg) {
   reg.Add({"pointphotos", "attachphotos",
            "Attach and review field photos linked to survey points (filename or EXIF GPS match)",
            CadCommandKind::None, false, true, openPhotos});
+  auto openReplay = [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
+    st.showFieldReplayDock = true;
+    log.push_back("FIELDREPLAY — Field Day Replay timeline opened.");
+  };
+  reg.Add({"fieldreplay", "replay",
+           "Play back the field day timeline: animate survey shots in capture order with crew trail and gap markers",
+           CadCommandKind::None, false, true, openReplay});
+  reg.Add({"dayreplay", "",
+           "Play back the field day timeline: animate survey shots in capture order with crew trail and gap markers",
+           CadCommandKind::None, false, true, openReplay});
 }
 
 }  // namespace stepengine

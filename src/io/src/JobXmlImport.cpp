@@ -1,4 +1,5 @@
 #include <GoSurvey/IO/JobXmlImportPublic.hpp>
+#include <GoSurvey/Survey/FieldReplay.hpp>
 
 #include <pugixml.hpp>
 
@@ -74,7 +75,8 @@ struct BackBearingRec { std::string backSight; double face1Hz = 0.0; bool hasFac
 // the same (stationIdAttr, name) — e.g. a Face1 + Face2 + MTA trio for one
 // physical sight — and are merged by ShotGroup below.
 struct ShotObs {
-    std::string name, stationIdAttr, backBearingIdAttr, face, code;
+    std::string name, stationIdAttr, backBearingIdAttr, face, code, timestampIso;
+    int sourceOrder = 0;
     double hz = 0.0, va = 90.0, sd = 0.0;
     double targetHeight = 0.0;
     double prismConstant = 0.0;
@@ -90,7 +92,9 @@ struct ShotObs {
 // the raw Circle readings exactly as FbkImport reduces F1/F2 sets.
 // Raw sets and MTA lengths are stored in feet.
 struct ShotGroup {
-    std::string stationIdAttr, name, backBearingIdAttr, code;
+    std::string stationIdAttr, name, backBearingIdAttr, code, timestampIso;
+    int sourceOrder = 0;
+    int setupNumber = 0;
     bool hasMta = false;
     double mtaHz = 0.0, mtaVa = 90.0, mtaSdFt = 0.0;
     double mtaTargetHeightFt = 0.0, mtaPrismConstantFt = 0.0;
@@ -167,6 +171,9 @@ bool PopulateLegFromGroup(const ShotGroup& g, const std::unordered_map<std::stri
     leg.stationId = stationId;
     leg.description = displayName;
     leg.code = g.code;
+    leg.sourceOrder = g.sourceOrder;
+    leg.setupNumber = g.setupNumber;
+    leg.timestampIso = g.timestampIso;
     leg.isZenithAngle = true;
     leg.backsightCircleDeg = bbIt->second.face1Hz;
     leg.hasBacksightCircle = true;
@@ -260,9 +267,11 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
     // ---------- FieldBook walk: collect raw shots, one setup (StationRecord) at
     // a time, in document order (the order the crew actually worked) -----------
     std::unordered_map<std::string, std::string> stationNames;       // StationRecord ID -> name
+    std::unordered_map<std::string, int> stationSetupNums;           // StationRecord ID -> 1-based setup #
     std::unordered_map<std::string, BackBearingRec> backBearings;    // BackBearingRecord ID -> rec
     std::vector<std::pair<std::string, std::string>> stationSeq;     // (StationRecord ID, name), in order.
     std::vector<ShotObs> shots;
+    int nextShotOrder = 0;
     std::vector<std::string> sourceNotes;
     std::unordered_map<std::string, double> atmospherePpm;           // AtmosphereRecord ID -> ppm still to apply
     std::unordered_map<std::string, StationRec> stationRecs;         // StationRecord ID -> height, ppm
@@ -312,6 +321,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
             if (name.empty()) return fail("missing StationName");
             stationNames[idAttr] = name;
             stationSeq.emplace_back(idAttr, name);
+            stationSetupNums[idAttr] = static_cast<int>(stationSeq.size());
             StationRec rec;
             rec.hasHeight = ChildDouble(child, "TheodoliteHeight", &rec.height);
             if (const auto it = atmospherePpm.find(ChildText(child, "AtmosphereID")); it != atmospherePpm.end())
@@ -386,6 +396,17 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
             obs.stationIdAttr = stationId;
             obs.backBearingIdAttr = backBearingId;
             obs.code = ChildText(child, "Code");
+            {
+                std::string rawTs = child.attribute("TimeStamp").as_string();
+                if (rawTs.empty()) rawTs = ChildText(child, "TimeStamp");
+                if (!rawTs.empty()) {
+                    std::string normTs;
+                    if (GoSurvey::Survey::ParseFieldTimestampIso(rawTs, {}, &normTs)) {
+                        obs.timestampIso = std::move(normTs);
+                    }
+                }
+            }
+            obs.sourceOrder = ++nextShotOrder;
             obs.isBackSight = isBackSight;
             obs.hz = hz;
             if (const auto it = targets.find(ChildText(child, "TargetID")); it != targets.end()) {
@@ -479,6 +500,11 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
             g.stationIdAttr = s.stationIdAttr;
             g.name = s.name;
             g.code = s.code;
+            g.timestampIso = s.timestampIso;
+            g.sourceOrder = s.sourceOrder;
+            if (const auto sNumIt = stationSetupNums.find(s.stationIdAttr); sNumIt != stationSetupNums.end()) {
+                g.setupNumber = sNumIt->second;
+            }
             g.backBearingIdAttr = s.backBearingIdAttr;  // first member's orientation context wins.
             groups.push_back(std::move(g));
             idx = groups.size() - 1;
@@ -486,6 +512,7 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
         } else {
             idx = it->second;
             if (groups[idx].code.empty() && !s.code.empty()) groups[idx].code = s.code;
+            if (groups[idx].timestampIso.empty() && !s.timestampIso.empty()) groups[idx].timestampIso = s.timestampIso;
         }
         ShotGroup& g = groups[idx];
         if (s.isMta) {
@@ -651,6 +678,9 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
         idToName.emplace_back(ss.stationId, g.name);
         ss.description = displayName;
         ss.code = g.code;
+        ss.sourceOrder = g.sourceOrder;
+        ss.setupNumber = g.setupNumber;
+        ss.timestampIso = g.timestampIso;
         ss.isZenithAngle = true;
         const auto bbIt = backBearings.find(g.backBearingIdAttr);
         if (bbIt != backBearings.end()) {

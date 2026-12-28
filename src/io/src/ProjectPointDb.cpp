@@ -37,6 +37,9 @@ json PointToJson(const Entry& e) {
   o["color"] = p.color;
   o["labelStyle"] = static_cast<int>(p.labelStyle);
   o["labelSuppressed"] = p.labelSuppressed;
+  if (!p.capturedAtIso.empty()) o["capturedAtIso"] = p.capturedAtIso;
+  if (p.shotOrder > 0) o["shotOrder"] = p.shotOrder;
+  if (p.setupNumber > 0) o["setupNumber"] = p.setupNumber;
   o["sourceDrawing"] = e.sourceDrawing;
   return o;
 }
@@ -62,6 +65,10 @@ bool PointFromJson(const json& o, Entry* e, std::string* err) {
   if (ls >= 0 && ls <= static_cast<int>(SurveyPointLabelStyle::ElevDesc))
     p.labelStyle = static_cast<SurveyPointLabelStyle>(ls);
   p.labelSuppressed = o.value("labelSuppressed", false);
+  if (o.contains("capturedAtIso") && o["capturedAtIso"].is_string())
+    p.capturedAtIso = o["capturedAtIso"].get<std::string>();
+  p.shotOrder = o.value("shotOrder", 0);
+  p.setupNumber = o.value("setupNumber", 0);
   e->sourceDrawing.clear();
   if (o.contains("sourceDrawing") && o["sourceDrawing"].is_string())
     e->sourceDrawing = o["sourceDrawing"].get<std::string>();
@@ -146,7 +153,9 @@ bool SamePoint(const SurveyPoint& a, const SurveyPoint& b) {
   return a.id == b.id && NearlyEqual(a.easting, b.easting) && NearlyEqual(a.northing, b.northing) &&
          NearlyEqual(a.elevation, b.elevation) && a.description == b.description &&
          a.rawDescription == b.rawDescription && a.layer == b.layer && a.color == b.color &&
-         a.labelStyle == b.labelStyle && a.labelSuppressed == b.labelSuppressed;
+         a.labelStyle == b.labelStyle && a.labelSuppressed == b.labelSuppressed &&
+         a.capturedAtIso == b.capturedAtIso && a.shotOrder == b.shotOrder &&
+         a.setupNumber == b.setupNumber;
 }
 
 bool EqualsWorld(const std::vector<SurveyPoint>& local, double ox, double oy, const std::vector<SurveyPoint>& baseWorld) {

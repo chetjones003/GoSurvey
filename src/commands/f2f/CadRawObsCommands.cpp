@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -272,7 +273,9 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
     ptIdxById[st.drawing.surveyPoints[i].id] = i;
   }
 
-  auto upsertPoint = [&](int id, double e, double n, double z, const std::string& rawCode) -> std::size_t {
+  auto upsertPoint = [&](int id, double e, double n, double z, const std::string& rawCode,
+                         const std::string& capturedAtIso = {}, int shotOrder = 0,
+                         int setupNumber = 0) -> std::size_t {
     if (const auto it = ptIdxById.find(id); it != ptIdxById.end()) {
       SurveyPoint& pt = st.drawing.surveyPoints[it->second];
       pt.easting = e;
@@ -282,6 +285,9 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
         pt.rawDescription = rawCode;
         if (pt.description.empty()) pt.description = rawCode;
       }
+      pt.capturedAtIso = capturedAtIso;
+      pt.shotOrder = shotOrder;
+      pt.setupNumber = setupNumber;
       EnsureSurveyPointLabelMtext(st, it->second, nullptr);
       return it->second;
     }
@@ -294,6 +300,9 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
     pt.description = rawCode;
     pt.layer = "0";
     pt.styleName = "Standard";
+    pt.capturedAtIso = capturedAtIso;
+    pt.shotOrder = shotOrder;
+    pt.setupNumber = setupNumber;
     pt.labelStyle = ResolveSurveyPointLabelStyle(pt, st.drawing.surveyPointStyles,
                                                  st.drawing.surveyPointLabelStyles);
     const std::size_t idx = st.drawing.surveyPoints.size();
@@ -306,7 +315,10 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
   // Preserve any previously imported RW5 raw observations and audit trail by appending cleanly.
   auto& dstBook = st.drawing.fieldToFinish.rawObservations;
   const std::size_t setupOffset = dstBook.setups.size();
-  const int setupNumOffset = static_cast<int>(dstBook.setups.size());
+  int maxSetupNum = 0;
+  for (const auto& s : dstBook.setups) maxSetupNum = std::max(maxSetupNum, s.setupNumber);
+  for (const auto& pt : st.drawing.surveyPoints) maxSetupNum = std::max(maxSetupNum, pt.setupNumber);
+  const int setupNumOffset = std::min(maxSetupNum, std::numeric_limits<int>::max() / 2);
   if (dstBook.empty() && dstBook.auditTrail.empty()) {
     dstBook.sourceFileName = imported.sourceFileName;
     dstBook.metersPerUnit = imported.metersPerUnit;
@@ -320,30 +332,49 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
   std::size_t importedPoints = 0;
   std::unordered_set<int> addedControlIds;
 
+  int maxShotOrder = 0;
+  for (const auto& pt : st.drawing.surveyPoints) maxShotOrder = std::max(maxShotOrder, pt.shotOrder);
+  for (const auto& sh : dstBook.shots) maxShotOrder = std::max(maxShotOrder, sh.shotOrder);
+  if (maxShotOrder > std::numeric_limits<int>::max() - static_cast<int>(imported.shots.size()) - 1024) {
+    maxShotOrder = 0;
+    for (auto& pt : st.drawing.surveyPoints) {
+      if (pt.shotOrder > 0) pt.shotOrder = ++maxShotOrder;
+    }
+    for (auto& sh : dstBook.shots) {
+      if (sh.shotOrder > 0) sh.shotOrder = ++maxShotOrder;
+    }
+  }
+  const int shotOrderOffset = maxShotOrder;
+
   // 1. Add known control points (SP) and setups with explicit coordinates.
   for (const rawobs::RawKnownPoint& kp : imported.knownPoints) {
     dstBook.knownPoints.push_back(kp);
     if (kp.pointId <= 0) continue;
-    upsertPoint(kp.pointId, kp.easting, kp.northing, kp.elevation, kp.rawCode);
+    upsertPoint(kp.pointId, kp.easting, kp.northing, kp.elevation, kp.rawCode, kp.timestampIso, 0, 0);
     addedControlIds.insert(kp.pointId);
     ++importedPoints;
   }
   for (rawobs::RawSetup setup : imported.setups) {
-    setup.setupNumber += setupNumOffset;
+    if (setup.setupNumber <= std::numeric_limits<int>::max() - setupNumOffset) {
+      setup.setupNumber += setupNumOffset;
+    }
     if (setup.hasExplicitCoords && setup.occupiedPointId > 0 &&
         addedControlIds.find(setup.occupiedPointId) == addedControlIds.end()) {
       upsertPoint(setup.occupiedPointId, setup.explicitEasting, setup.explicitNorthing,
-                  setup.explicitElevation, "CTRL");
+                  setup.explicitElevation, "CTRL", setup.timestampIso, 0, setup.setupNumber);
       addedControlIds.insert(setup.occupiedPointId);
       ++importedPoints;
     }
     dstBook.setups.push_back(std::move(setup));
   }
 
-  // 2. Append shots (offsetting setupIndex), resolve latest position per pointId, and record point-level baseline.
+  // 2. Append shots (offsetting setupIndex and shotOrder), resolve latest position per pointId, and record baseline.
   const std::size_t firstNewShot = dstBook.shots.size();
   for (rawobs::RawShot sh : imported.shots) {
     if (sh.setupIndex >= 0) sh.setupIndex += static_cast<int>(setupOffset);
+    if (sh.shotOrder > 0 && sh.shotOrder <= std::numeric_limits<int>::max() - shotOrderOffset) {
+      sh.shotOrder += shotOrderOffset;
+    }
     dstBook.shots.push_back(std::move(sh));
   }
   rawobs::ReduceRawObservations(dstBook);
@@ -358,7 +389,11 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
     const auto it = latestByPt.find(pid);
     if (it == latestByPt.end()) continue;
     const rawobs::RawShot& sh = dstBook.shots[it->second.shotIndex];
-    upsertPoint(pid, it->second.e, it->second.n, it->second.z, sh.rawCode);
+    int setupNum = 0;
+    if (sh.setupIndex >= 0 && static_cast<std::size_t>(sh.setupIndex) < dstBook.setups.size()) {
+      setupNum = dstBook.setups[static_cast<std::size_t>(sh.setupIndex)].setupNumber;
+    }
+    upsertPoint(pid, it->second.e, it->second.n, it->second.z, sh.rawCode, sh.timestampIso, sh.shotOrder, setupNum);
     dstBook.lastAppliedByPointId[pid] = rawobs::RawPointBaseline{it->second.e, it->second.n, it->second.z};
     ++importedPoints;
   }

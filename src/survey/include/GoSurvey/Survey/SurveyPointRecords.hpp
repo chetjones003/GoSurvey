@@ -182,6 +182,12 @@ struct SurveyPoint {
   std::string color = "ByLayer";
   /// Civil 3D can hide an individual label while keeping its style assigned.
   bool labelSuppressed = false;
+  /// Field capture timestamp normalized to "YYYY-MM-DD HH:MM:SS" when available from raw/CSV import (#1869).
+  std::string capturedAtIso;
+  /// 1-based capture sequence order from raw/CSV import (0 when unassigned) (#1869).
+  int shotOrder = 0;
+  /// 1-based instrument setup number from raw import (0 for GNSS / control / unassigned) (#1869).
+  int setupNumber = 0;
 };
 
 inline bool SurveyPointMarkerVisible(const SurveyPoint& point,

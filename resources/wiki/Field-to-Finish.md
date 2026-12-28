@@ -233,6 +233,7 @@ Run **`F2FSTANDARD`** (`F2FSWITCH`, `CLIENTSTANDARD`) — or click **Survey → 
 | `F2FCONNECTPIPE` | `CONNECTPIPE`, `F2FPIPE` | Connect or disconnect a gravity utility pipe between two surveyed structures |
 | `F2FTREETABLE` | `TREETABLE`, `F2FTREES` | Place a live model-space tree inventory table (point, species, DBH/trunks, canopy, condition) |
 | `FIELDPHOTOS` | `PHOTOS`, `POINTPHOTOS`, `ATTACHPHOTOS` | Link field photos to survey points by filename or EXIF GPS, preview on hover, and view full-res images |
+| `FIELDREPLAY` | `REPLAY`, `DAYREPLAY` | Open the dockable Field Day Replay timeline to animate shots in capture order with crew trail and gap markers |
 | `FIELDREVIEW` | `F2FREVIEW` | Toggle the dockable Field Review QA panel |
 | `IMPORTRW5` | `RW5IMPORT` | Import RW5 raw observations into the drawing with live HI/HR recompute |
 | `RAWDATA` | `RAWOBS`, `RAWEDITOR`, `F2FRAW` | Open the Raw Observations Editor and HI/HR audit trail |

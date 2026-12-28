@@ -298,6 +298,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           kp.hasElevation = boolOr(o, "hasZ", false);
           kp.rawCode = strOr(o, "rawCode", "");
           kp.sourceLine = intOr(o, "line", 0);
+          kp.timestampIso = strOr(o, "ts", "");
           raw.knownPoints.push_back(std::move(kp));
         }
       }
@@ -321,6 +322,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           s.instrumentHeight = numOr(o, "hi", 0.0);
           s.hasInstrumentHeight = boolOr(o, "hasHi", false);
           s.sourceLine = intOr(o, "line", 0);
+          s.timestampIso = strOr(o, "ts", "");
           raw.setups.push_back(std::move(s));
         }
       }
@@ -336,6 +338,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
                                        : GoSurvey::Survey::rawobs::RawRecordKind::SideShot;
           sh.setupIndex = intOr(o, "setupIndex", -1);
           sh.sourceLine = intOr(o, "line", 0);
+          sh.shotOrder = intOr(o, "order", 0);
+          sh.timestampIso = strOr(o, "ts", "");
           sh.horizAngleDeg = numOr(o, "hz", 0.0);
           sh.hasHorizAngle = boolOr(o, "hasHz", false);
           sh.vertAngleDeg = numOr(o, "va", 90.0);
@@ -2636,6 +2640,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       // rebuilt from the annotation side alone (see ReconcileSurveyLabelLinks), which needs one
       // direction, not two that could disagree.
       p.labelMtextAnnId = o.value("labelMtextAnnId", static_cast<std::uint64_t>(0));
+      if (o.contains("capturedAtIso") && o["capturedAtIso"].is_string()) p.capturedAtIso = o["capturedAtIso"].get<std::string>();
+      if (o.contains("shotOrder") && o["shotOrder"].is_number_integer()) p.shotOrder = std::max(0, o["shotOrder"].get<int>());
+      if (o.contains("setupNumber") && o["setupNumber"].is_number_integer()) p.setupNumber = std::max(0, o["setupNumber"].get<int>());
       st.drawing.surveyPoints.push_back(std::move(p));
     }
   }
