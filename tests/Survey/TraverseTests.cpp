@@ -421,7 +421,21 @@ TEST_CASE("FBK import detects a re-observed closed loop", "[fbk][REQ-015]") {
     LsaResult r = ComputeTraverseLeastSquares(td, LsaWeights{});
     INFO(r.message);
     REQUIRE(r.ok);
-    CHECK(r.redundancy == 2);           // simple loop fixed at the start.
+    // Every reading counts: two loop stations, the backsight mark and three circle orientations leave 9 unknowns.
+    CHECK(r.unknowns == 9);
+    CHECK(r.redundancy == 64);
+    // The averaged legs alone land within a few hundredths of the same place.
+    TraverseData legsOnly = td;
+    for (TraverseLeg& leg : legsOnly.legs) leg.backsightRawSets.clear();
+    const LsaResult averaged = ComputeTraverseLeastSquares(legsOnly, LsaWeights{});
+    REQUIRE(averaged.ok);
+    CHECK(averaged.redundancy == 2);
+    for (size_t i = 0; i < averaged.stationIds.size(); ++i)
+        for (size_t j = 0; j < r.stationIds.size(); ++j) {
+            if (r.stationIds[j] != averaged.stationIds[i]) continue;
+            CHECK(r.adjEasting[j] == Approx(averaged.adjEasting[i]).margin(0.03));
+            CHECK(r.adjNorthing[j] == Approx(averaged.adjNorthing[i]).margin(0.03));
+        }
     CHECK(r.adjClosureLinear < 1e-3);   // adjustment closes the loop.
     CHECK(std::isfinite(r.refStdDev));
 

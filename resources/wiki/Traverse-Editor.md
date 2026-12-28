@@ -6,7 +6,7 @@ Open **LSA Editor** from the Survey ribbon or type `LSAEDITOR` or `LSA EDITOR`. 
 
 Use **Import** or drop field files onto the editor. Raw imports append to the working session. Opening a saved session replaces it after you have a chance to save your edits.
 
-Import a STAR*NET network into an empty session. The editor reports an error if an import would combine network observations with an existing session.
+Import a STAR*NET network into an empty session. Stations need no approximate coordinates (see [Networks](#networks)). The editor reports an error if an import would combine network observations with an existing session.
 
 | Extension | Format |
 |---|---|
@@ -33,6 +33,29 @@ For JobXML, the adjustment uses face readings when they are available, so edits 
 2. Select **Run adjustment** or press **F5**. **Auto-adjust** can rerun the calculation after edits once you have run an adjustment.
 3. Review the fit and residuals. Double-click a residual to jump to its observations. The fit gauge compares the result with the expected range when there are enough independent measurements for the statistical test.
 4. Use the plan to inspect sights and stations. **Ellipses** shows horizontal uncertainty and **Shifts** shows how far the adjustment moved each station. The plan labels any magnification of these graphics. **Replay** shows the station movement again.
+
+### What counts as a check
+
+Every measurement beyond the bare chain of legs is a check, on an open traverse, a closed loop, or a traverse tied to a
+known end point:
+
+- **Return shots**: backsight distances measured back along the leg before.
+- **Tie points**: a point off the traverse shot from two or more setups under the same station name.
+- **Cross ties**: a side shot onto another station of the traverse.
+- **A closing backsight**: a first backsight that is itself a station of the traverse, such as the last station of a loop.
+
+The dashboard and the report list the checks found. With any of them present, the adjustment uses each reading on its own
+and shows its residual, so a bust in a single return shot is flagged. With none, each leg is adjusted from its averaged
+angle and distance. When a loop or linked traverse also has GPS vectors, return shots and ties are left out and the
+result says so.
+
+### Networks
+
+A network needs control and measurements, but not coordinates for every station. Stations without coordinates get a
+starting position from the angles, distances, azimuths and directions that reach them, and a starting elevation from
+zenith angles and elevation differences. If nothing ties a station to the control, the adjustment stops and names it. Give
+such a station approximate coordinates, or add a measurement to it. Two distances alone leave two possible positions, so
+they also need an angle or a third distance.
 
 ## Command Text editor
 

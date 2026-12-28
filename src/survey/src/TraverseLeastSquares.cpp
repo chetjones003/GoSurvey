@@ -1,10 +1,12 @@
 #include "GoSurvey/Survey/TraverseLeastSquares.hpp"
 #include "GoSurvey/Survey/TraverseCalc.hpp"
 #include "GoSurvey/Survey/EcefTransform.hpp"
+#include "NetworkApproximation.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -336,6 +338,58 @@ double ComputedZenithRefracted(const NetSt& from, const NetSt& to, double refrac
 }
 
 
+// "A, B and C", cut short when there are many.
+std::string StationList(const TraverseData& td, const std::vector<int>& ids) {
+    constexpr size_t kMost = 8;
+    const size_t shown = std::min(ids.size(), kMost);
+    std::string out;
+    for (size_t i = 0; i < shown; ++i) {
+        const std::string* name = TraverseStationName(td, ids[i]);
+        if (i > 0) out += i + 1 == ids.size() ? " and " : ", ";
+        out += "station " + (name && !name->empty() ? *name : std::to_string(ids[i]));
+    }
+    if (ids.size() > kMost) out += " and " + std::to_string(ids.size() - kMost) + " more";
+    return out;
+}
+
+// Gives every station in the vertical measurements a starting elevation, working out from \p hasUp.
+// Returns the stations no vertical measurement ties to a held or weighted elevation, in id order.
+std::vector<int> CarryElevations(const TraverseData& td, std::unordered_map<int, NetSt>& stations,
+                                 std::set<int>& hasUp, double refractionCoefficient, double earthRadius) {
+    struct Rise { int from, to; double up; };
+    std::vector<Rise> rises;
+    for (const NetworkElevDiffObs& diff : td.networkElevDiffs)
+        if (stations.count(diff.fromId) && stations.count(diff.toId)) rises.push_back({diff.fromId, diff.toId, diff.deltaZ});
+    for (const NetworkZenithObs& zenith : td.networkZeniths) {
+        if (!stations.count(zenith.fromId) || !stations.count(zenith.toId)) continue;
+        const double horiz = HorizDistFt(stations[zenith.fromId], stations[zenith.toId]);
+        const double angle = zenith.zenithDeg * kDeg2Rad - CurvatureRefractionCorrectionRad(horiz, refractionCoefficient, earthRadius);
+        const double sine = std::sin(angle);
+        rises.push_back({zenith.fromId, zenith.toId, std::abs(sine) > 1e-6 ? horiz * std::cos(angle) / sine : 0.0});
+    }
+    std::set<int> tied;
+    for (const auto& entry : stations)
+        if (entry.second.upFixed) tied.insert(entry.first);
+    for (const NetworkStation& station : td.networkStations)
+        if (station.elevation.present && station.elevation.fix == NetworkFix::Weighted) tied.insert(station.id);
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (const Rise& rise : rises) {
+            const bool fromTied = tied.count(rise.from) > 0, toTied = tied.count(rise.to) > 0;
+            if (fromTied == toTied) continue;
+            const int known = fromTied ? rise.from : rise.to, next = fromTied ? rise.to : rise.from;
+            tied.insert(next);
+            grew = true;
+            if (hasUp.insert(next).second) stations[next].up = stations[known].up + (fromTied ? rise.up : -rise.up);
+        }
+    }
+    std::vector<int> untied;
+    for (const auto& entry : stations)
+        if (!tied.count(entry.first)) untied.push_back(entry.first);
+    std::sort(untied.begin(), untied.end());
+    return untied;
+}
+
 LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
                         const std::atomic<bool>* cancelRequested) {
     LsaResult result;
@@ -441,6 +495,33 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
         }
     }
 
+    {
+        std::unordered_map<int, NetworkPlanPoint> placed;
+        for (const auto& entry : stations) placed[entry.first] = {entry.second.e, entry.second.n};
+        const std::vector<int> unreached = PlaceNetworkStations({angles, dists, azimuths, directions}, placed);
+        if (!unreached.empty()) {
+            result.message = "No position could be worked out for " + StationList(td, unreached) +
+                             ". Add control or measurements that tie to it, or give approximate coordinates.";
+            return result;
+        }
+        for (const auto& entry : placed) {
+            if (stations.count(entry.first)) continue;
+            NetSt st;
+            st.e = entry.second.e;
+            st.n = entry.second.n;
+            st.eFixed = st.nFixed = st.upFixed = false;
+            stations[entry.first] = st;
+        }
+    }
+
+    std::set<int> hasUp;  // stations whose elevation is given or came from the leg chain
+    for (const NetworkStation& station : td.networkStations)
+        if (station.elevation.present) hasUp.insert(station.id);
+    if (!td.legs.empty()) {
+        hasUp.insert(td.startStationId);
+        for (const TraverseLeg& leg : td.legs) hasUp.insert(leg.stationId);
+    }
+
     if (solveUp) {
         bool anyHeld = false;
         for (auto& entry : stations) {
@@ -455,6 +536,13 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
             for (const auto& entry : stations)
                 if (entry.first < holdId) holdId = entry.first;
             stations[holdId].upFixed = true;
+            hasUp.insert(holdId);
+        }
+        const std::vector<int> unreached = CarryElevations(td, stations, hasUp, w.refractionCoefficient, earthRadius);
+        if (!unreached.empty()) {
+            result.message = "No elevation could be worked out for " + StationList(td, unreached) +
+                             ". Add a zenith angle or elevation difference that ties to it.";
+            return result;
         }
     }
 
@@ -501,21 +589,6 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
     const int unknowns = static_cast<int>(columnStation.size());
 
     auto missing = [&](int id) { return stations.find(id) == stations.end(); };
-    for (const NetworkAngleObs& angle : angles)
-        if (missing(angle.atId) || missing(angle.fromId) || missing(angle.toId)) {
-            result.message = "A network angle names a station with no coordinates.";
-            return result;
-        }
-    for (const NetworkDistObs& dist : dists)
-        if (missing(dist.fromId) || missing(dist.toId)) {
-            result.message = "A network distance names a station with no coordinates.";
-            return result;
-        }
-    for (const NetworkAzimuthObs& azimuth : azimuths)
-        if (missing(azimuth.fromId) || missing(azimuth.toId)) {
-            result.message = "A network azimuth names a station with no coordinates.";
-            return result;
-        }
     for (const NetworkElevDiffObs& diff : elevDiffs)
         if (missing(diff.fromId) || missing(diff.toId)) {
             result.message = "An elevation difference names a station with no coordinates.";
@@ -526,12 +599,6 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
             result.message = "A zenith angle names a station with no coordinates.";
             return result;
         }
-    for (const NetworkDirectionObs& dir : directions)
-        if (missing(dir.atId) || missing(dir.toId)) {
-            result.message = "A direction names a station with no coordinates.";
-            return result;
-        }
-
     int weightedControl = 0;
     for (const NetworkStation& station : td.networkStations) {
         if (station.easting.present && station.easting.fix == NetworkFix::Weighted) ++weightedControl;
@@ -883,32 +950,46 @@ double LsaChiSquareCritical(double probability, int degreesOfFreedom) {
 
 namespace {
 
-std::string CanonicalStationBaseName(const TraverseData& td, int stationId, const std::string& fallbackDesc) {
+/// What makes two shots the same station: its name, or its id when it has none. Never the description, which many
+/// points share.
+std::string StationIdentity(const TraverseData& td, int stationId) {
     const std::string* named = TraverseStationName(td, stationId);
-    return (named && !named->empty()) ? *named : fallbackDesc;
+    return (named && !named->empty()) ? *named : "#" + std::to_string(stationId);
 }
 
+/// False when the surveyor set aside the zenith of any shot on the leg.
+bool LegUsesEveryZenith(const TraverseLeg& leg) {
+    return std::none_of(leg.rawSets.begin(), leg.rawSets.end(), [](const TraverseMeasSet& s) {
+        return (s.hasF1 && s.f1Enabled && (!s.f1UseZ || !s.f1HasZenith)) ||
+               (s.hasF2 && s.f2Enabled && (!s.f2UseZ || !s.f2HasZenith));
+    });
+}
+
+/// Turns a traverse that measures more than its leg chain (return shots, ties, a closing backsight) into a network of
+/// its raw readings. False when the chain already holds every measurement, or cannot be laid out as a network.
 bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseData& net,
                         TraverseBracedInfo& info) {
     info = TraverseBracedInfo{};
-    if (HasNetworkObservations(td) || td.isClosedLoop || td.hasEndCoordinates ||
-        td.legs.empty() || !td.hasStartBearing)
+    if (HasNetworkObservations(td) || td.legs.empty() || !td.hasStartBearing)
         return false;
     for (const TraverseLeg& leg : td.legs) {
         if (!leg.computed) return false;
     }
+    const bool closes = td.isClosedLoop || td.hasEndCoordinates;
+    const int lastId = td.legs.back().stationId;
+    if (td.isClosedLoop && lastId != td.startStationId) return false;
+    if (!td.isClosedLoop && td.hasEndCoordinates && lastId == td.startStationId) return false;
 
     // Identify backbone stations (occupied or foresight) and their canonical base names.
     std::unordered_map<int, std::array<double, 3>> backbonePos;
     std::unordered_map<std::string, int> baseNameToStationId;
-    auto registerBackbone = [&](int id, double e, double n, double z, const std::string& desc) {
-        if (!backbonePos.count(id)) backbonePos[id] = {e, n, z};
-        const std::string base = CanonicalStationBaseName(td, id, desc);
-        if (!base.empty() && !baseNameToStationId.count(base)) baseNameToStationId[base] = id;
+    auto registerBackbone = [&](int id, double e, double n, double z) {
+        backbonePos.insert({id, {e, n, z}});
+        baseNameToStationId.insert({StationIdentity(td, id), id});
     };
-    registerBackbone(td.startStationId, td.startEasting, td.startNorthing, td.startElevation, {});
+    registerBackbone(td.startStationId, td.startEasting, td.startNorthing, td.startElevation);
     for (const TraverseLeg& leg : td.legs)
-        registerBackbone(leg.stationId, leg.computedEasting, leg.computedNorthing, leg.computedElevation, leg.description);
+        registerBackbone(leg.stationId, leg.computedEasting, leg.computedNorthing, leg.computedElevation);
 
     // Group side shots by canonical base name to detect common brace/tie stations observed from >= 2 setups.
     struct BraceGroup {
@@ -920,13 +1001,13 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
     for (size_t si = 0; si < td.sideShots.size(); ++si) {
         const TraverseSideShot& ss = td.sideShots[si];
         if (!ss.computed) continue;
-        const std::string base = CanonicalStationBaseName(td, ss.stationId, ss.description);
-        if (base.empty()) continue;
+        const std::string base = StationIdentity(td, ss.stationId);
         BraceGroup& bg = braceGroups[base];
         if (bg.canonicalId == 0) {
             const auto bbIt = baseNameToStationId.find(base);
             bg.canonicalId = (bbIt != baseNameToStationId.end()) ? bbIt->second : ss.stationId;
         }
+        if (bg.canonicalId == ss.atStationId) continue;
         bg.atStations.insert(ss.atStationId);
         bg.shotIndices.push_back(si);
     }
@@ -937,6 +1018,7 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
         const bool tiesToBackbone = backbonePos.count(bg.canonicalId) > 0;
         if (!tiesToBackbone && bg.atStations.size() < 2) continue;
         if (!tiesToBackbone) ++info.braceStationCount;
+        else info.crossTieCount += static_cast<int>(bg.shotIndices.size());
         double sumE = 0.0, sumN = 0.0, sumZ = 0.0;
         for (size_t si : bg.shotIndices) {
             sideShotTargetId[si] = bg.canonicalId;
@@ -958,7 +1040,21 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
         }
     }
 
-    if (info.braceStationCount == 0 && info.reciprocalBacksightCount == 0)
+    // A first backsight on another station of the traverse checks the angle there: the start bearing already holds
+    // that line, so the leg chain leaves the check out.
+    int closingBacksightId = 0;
+    if (td.legs[0].backsightStationId != 0) {
+        int id = td.legs[0].backsightStationId;
+        if (!backbonePos.count(id)) {
+            const auto named = baseNameToStationId.find(StationIdentity(td, id));
+            if (named != baseNameToStationId.end()) id = named->second;
+        }
+        if (backbonePos.count(id) && id != td.startStationId) closingBacksightId = id;
+    }
+    info.closesOnFirstBacksight = closingBacksightId != 0;
+
+    if (info.braceStationCount == 0 && info.crossTieCount == 0 && info.reciprocalBacksightCount == 0 &&
+        !info.closesOnFirstBacksight)
         return false;
 
     info.canAdjustAsNetwork = true;
@@ -988,6 +1084,10 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
     std::set<int> addedStations = {td.startStationId};
     for (const TraverseLeg& leg : td.legs) {
         if (!addedStations.insert(leg.stationId).second) continue;
+        if (!td.isClosedLoop && td.hasEndCoordinates && leg.stationId == lastId) {
+            addStation(lastId, td.endEasting, td.endNorthing, td.endElevation, true, true);
+            continue;
+        }
         addStation(leg.stationId, leg.computedEasting, leg.computedNorthing, leg.computedElevation, false, false);
     }
     for (const auto& [bid, pos] : bracePos) {
@@ -996,8 +1096,8 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
     }
 
     // Optional first-setup backsight monument if it has raw backsight observations with distance.
-    int bs0Id = 0;
-    {
+    int bs0Id = closingBacksightId;
+    if (bs0Id == 0) {
         const TraverseLeg& leg0 = td.legs[0];
         if (leg0.backsightStationId != 0 && !addedStations.count(leg0.backsightStationId) && !leg0.backsightRawSets.empty()) {
             double hdSum = 0.0, dzSum = 0.0;
@@ -1037,7 +1137,11 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
             az.toId = td.legs[0].stationId;
             az.azimuthDeg = TraverseNormBearing(td.startBearingDeg + td.legs[0].computedHorizAngleDeg);
         }
+        // With no backsight mark to turn from, the azimuth carries the first angle. A traverse that closes checks that
+        // angle, so it keeps its own standard error; otherwise nothing does and it only sets the direction of north.
         az.stdErrorSec = 0.001;
+        if (bs0Id == 0 && closes)
+            az.stdErrorSec = td.legs[0].hasTsWeights ? td.legs[0].tsWeights.sigmaAngleSec : w.sigmaAngleSec;
         net.networkAzimuths.push_back(az);
     }
 
@@ -1049,8 +1153,14 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
         bool hasDist = false;
         double markZenithDeg = 90.0;
         bool hasZenith = false;
+        double dirSigmaSec = 0.0;  ///< 0 uses the project weight.
+        double distSigma = 0.0;    ///< 0 uses the project weight.
     };
-    std::unordered_map<int, std::vector<SetupObs>> setupObsByAt;
+    // Keyed by station and by which occupation of it, since the circle is set again each time.
+    std::map<std::pair<int, size_t>, std::vector<SetupObs>> setupObsByAt;
+    std::unordered_map<int, std::vector<size_t>> occupations;
+    for (size_t k = 0; k < td.legs.size(); ++k)
+        occupations[k == 0 ? td.startStationId : td.legs[k - 1].stationId].push_back(k);
 
     const auto hasPerShotPrism = [](const std::vector<TraverseMeasSet>& sets) {
         return std::any_of(sets.begin(), sets.end(), [](const TraverseMeasSet& set) {
@@ -1058,10 +1168,9 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
                    (set.hasF2 && set.f2Enabled && set.hasF2PrismConstant);
         });
     };
-    auto emitRawSets = [&](int atId, int targetId, const std::vector<TraverseMeasSet>& sets,
+    auto emitRawSets = [&](std::vector<SetupObs>& list, int targetId, const std::vector<TraverseMeasSet>& sets,
                            bool hasHi, double hi, double fallbackPc, bool hasFallbackPc) {
         hasFallbackPc = hasFallbackPc && !hasPerShotPrism(sets);
-        auto& list = setupObsByAt[atId];
         for (const TraverseMeasSet& ms : sets) {
             auto pushFace = [&](bool has, bool en, bool useZ, double hzF1, double sd, double vaF1, bool hasZenith,
                                 bool hasShotHi, double shotHi, bool hasHt, double ht, bool hasPc, double pc) {
@@ -1100,35 +1209,64 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
         const TraverseLeg& leg = td.legs[k];
         const int atId = (k == 0) ? td.startStationId : td.legs[k - 1].stationId;
         const int bsId = (k == 0) ? bs0Id : ((k == 1) ? td.startStationId : td.legs[k - 2].stationId);
+        std::vector<SetupObs>& list = setupObsByAt[{atId, k}];
         if (bsId != 0 && addedStations.count(bsId) && !leg.backsightRawSets.empty()) {
-            emitRawSets(atId, bsId, leg.backsightRawSets, leg.hasInstrumentHeight, leg.instrumentHeight,
+            emitRawSets(list, bsId, leg.backsightRawSets, leg.hasInstrumentHeight, leg.instrumentHeight,
                         0.0, false);
         }
-        if (k > 0 && std::none_of(setupObsByAt[atId].begin(), setupObsByAt[atId].end(),
-                                 [bsId](const SetupObs& obs) { return obs.targetId == bsId; })) {
+        if (bsId != 0 && list.empty()) {
             SetupObs orientation;
             orientation.targetId = bsId;
             orientation.dirDeg = leg.hasBacksightCircle ? leg.backsightCircleDeg : 0.0;
-            setupObsByAt[atId].push_back(orientation);
+            list.push_back(orientation);
         }
-        if (!leg.rawSets.empty()) {
-            emitRawSets(atId, leg.stationId, leg.rawSets, leg.hasInstrumentHeight, leg.instrumentHeight,
-                        leg.prismConstant, leg.hasPrismConstant);
-        } else {
+        const size_t firstForesight = list.size();
+        emitRawSets(list, leg.stationId, leg.rawSets, leg.hasInstrumentHeight, leg.instrumentHeight,
+                    leg.prismConstant, leg.hasPrismConstant);
+        if (list.size() == firstForesight) {
             SetupObs o;
             o.targetId = leg.stationId;
             o.dirDeg = TraverseNormBearing((leg.hasBacksightCircle ? leg.backsightCircleDeg : 0.0) + leg.computedHorizAngleDeg);
-            o.horizDist = leg.computedHorizDist;
-            o.hasDist = o.horizDist > 0.0;
-            setupObsByAt[atId].push_back(o);
+            list.push_back(o);
+        }
+        if (std::none_of(list.begin() + static_cast<std::ptrdiff_t>(firstForesight), list.end(),
+                         [](const SetupObs& o) { return o.hasDist; })) {
+            list[firstForesight].horizDist = leg.computedHorizDist;
+            list[firstForesight].hasDist = leg.computedHorizDist > 0.0;
+        }
+        // A leg typed in, or shot without heights, still has the rise the traverse carries through it.
+        if (use3D && closes && leg.hasVertAngle && list.size() > firstForesight && LegUsesEveryZenith(leg) &&
+            std::none_of(list.begin() + static_cast<std::ptrdiff_t>(firstForesight), list.end(),
+                         [](const SetupObs& o) { return o.hasZenith; })) {
+            list[firstForesight].markZenithDeg = std::atan2(leg.computedHorizDist, leg.computedDeltaZ) * (180.0 / kPi);
+            list[firstForesight].hasZenith = true;
+        }
+        if (leg.hasTsWeights || leg.hasPrismError || leg.hasPoleError) {
+            for (SetupObs& o : list) {
+                if (leg.hasTsWeights) o.dirSigmaSec = leg.tsWeights.sigmaAngleSec;
+                // AdjustNetwork adds the project's centering errors to every distance; the leg's own total has them already.
+                const double total = LegDistSigma(leg, w, o.horizDist);
+                o.distSigma = std::sqrt(std::max(1e-12, total * total - w.centeringInstrumentFt * w.centeringInstrumentFt -
+                                                            w.centeringTargetFt * w.centeringTargetFt));
+            }
         }
     }
 
     for (const auto& [si, targetId] : sideShotTargetId) {
         const TraverseSideShot& ss = td.sideShots[si];
         if (!addedStations.count(ss.atStationId) || !addedStations.count(targetId)) continue;
+        // The occupation it was shot from is the one with the same backsight reading.
+        size_t occupation = 0;
+        double nearest = 1e9;
+        const auto setups = occupations.find(ss.atStationId);
+        if (setups != occupations.end()) for (const size_t k : setups->second) {
+            const double off = std::abs(std::remainder((ss.hasBacksightCircle ? ss.backsightCircleDeg : 0.0) -
+                                                           (td.legs[k].hasBacksightCircle ? td.legs[k].backsightCircleDeg : 0.0), 360.0));
+            if (off < nearest) { nearest = off; occupation = k; }
+        }
+        std::vector<SetupObs>& list = setupObsByAt[{ss.atStationId, occupation}];
         if (!ss.rawSets.empty()) {
-            emitRawSets(ss.atStationId, targetId, ss.rawSets, ss.hasInstrumentHeight, ss.instrumentHeight,
+            emitRawSets(list, targetId, ss.rawSets, ss.hasInstrumentHeight, ss.instrumentHeight,
                         ss.prismConstant, ss.hasPrismConstant);
         } else {
             SetupObs o;
@@ -1137,12 +1275,13 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
             o.horizDist = ss.hasHorizDist ? ss.horizDist * scale
                                           : (ss.hasSlopeDist ? ss.slopeDist * std::sin((ss.hasVertAngle ? ss.vertAngleDeg : 90.0) * kDeg2Rad) * scale : 0.0);
             o.hasDist = o.horizDist > 0.0;
-            setupObsByAt[ss.atStationId].push_back(o);
+            list.push_back(o);
         }
     }
 
     int nextSetId = 1;
-    for (const auto& [atId, list] : setupObsByAt) {
+    for (const auto& [setup, list] : setupObsByAt) {
+        const int atId = setup.first;
         std::set<int> distinctTargets;
         for (const SetupObs& o : list) distinctTargets.insert(o.targetId);
         const bool emitDirs = distinctTargets.size() >= 2;
@@ -1154,6 +1293,7 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
                 dir.atId = atId;
                 dir.toId = o.targetId;
                 dir.directionDeg = o.dirDeg;
+                dir.stdErrorSec = o.dirSigmaSec;
                 net.networkDirections.push_back(dir);
             }
             if (o.hasDist) {
@@ -1161,6 +1301,7 @@ bool BuildBracedNetwork(const TraverseData& td, const LsaWeights& w, TraverseDat
                 dist.fromId = atId;
                 dist.toId = o.targetId;
                 dist.distance = o.horizDist;
+                dist.stdError = o.distSigma;
                 net.networkDists.push_back(dist);
             }
             if (o.hasZenith) {
@@ -1196,24 +1337,44 @@ TraverseBracedInfo AnalyzeBracedTraverse(const TraverseData& td) {
     return info;
 }
 
+std::string TraverseCheckSummary(const TraverseBracedInfo& info) {
+    std::string out;
+    const auto add = [&out](const std::string& text) { out += (out.empty() ? "" : ", ") + text; };
+    const auto count = [&](int n, const char* one, const char* many) {
+        if (n > 0) add(std::to_string(n) + " " + (n == 1 ? one : many));
+    };
+    count(info.braceStationCount, "tie point", "tie points");
+    count(info.crossTieCount, "cross tie", "cross ties");
+    count(info.reciprocalBacksightCount, "return shot", "return shots");
+    if (info.closesOnFirstBacksight) add("a closing backsight");
+    return out;
+}
+
 LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& w,
                                       const std::atomic<bool>* cancelRequested) {
     if (IsCancelled(cancelRequested)) return CancelledResult();
     if (HasNetworkObservations(td))
         return AdjustNetwork(td, w, cancelRequested);
-    if (!td.isClosedLoop && !td.hasEndCoordinates) {
-        TraverseData bracedNet;
-        TraverseBracedInfo bracedInfo;
-        if (BuildBracedNetwork(td, w, bracedNet, bracedInfo)) {
-            if (std::any_of(td.gpsVectors.begin(), td.gpsVectors.end(), [](const TraverseGpsVector& vector) {
-                    return vector.computed && vector.hasCovariance;
-                })) {
-                LsaResult result;
-                result.message = "A braced open traverse with GPS vectors requires a closed loop or known endpoint.";
-                return result;
-            }
-            return AdjustNetwork(bracedNet, w, cancelRequested);
+    TraverseData bracedNet;
+    TraverseBracedInfo bracedInfo;
+    const bool closes = td.isClosedLoop || td.hasEndCoordinates;
+    bool extrasLeftOut = false;
+    if (BuildBracedNetwork(td, w, bracedNet, bracedInfo)) {
+        const bool gps = std::any_of(td.gpsVectors.begin(), td.gpsVectors.end(), [](const TraverseGpsVector& vector) {
+            return vector.computed && vector.hasCovariance;
+        });
+        if (!gps) {
+            // The readings were already corrected for curvature and refraction, if the traverse asks for it.
+            LsaWeights reduced = w;
+            reduced.refractionCoefficient = 1.0;
+            return AdjustNetwork(bracedNet, reduced, cancelRequested);
         }
+        if (!closes) {
+            LsaResult result;
+            result.message = "A braced open traverse with GPS vectors requires a closed loop or known endpoint.";
+            return result;
+        }
+        extrasLeftOut = true;
     }
     LsaResult r;
 
@@ -1328,11 +1489,7 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
         const TraverseLeg& leg = td.legs[k];
         obsVert[k] = leg.computedDeltaZ;
         hasVert[k] = leg.hasVertAngle;
-        const bool hasExcludedZenith = std::any_of(leg.rawSets.begin(), leg.rawSets.end(), [](const TraverseMeasSet& s) {
-            return (s.hasF1 && s.f1Enabled && (!s.f1UseZ || !s.f1HasZenith)) ||
-                   (s.hasF2 && s.f2Enabled && (!s.f2UseZ || !s.f2HasZenith));
-        });
-        if (hasExcludedZenith && leg.hasVertAngle) {
+        if (!LegUsesEveryZenith(leg) && leg.hasVertAngle) {
             double sum = 0.0;
             int count = 0;
             const bool hasShotHt = std::any_of(leg.rawSets.begin(), leg.rawSets.end(), [](const TraverseMeasSet& s) {
@@ -1766,5 +1923,7 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
     if (r.usedGpsVectors)
         r.message += " (" + std::to_string(r.gpsVectorsUsed) + " GPS vector(s) folded in"
                    + (r.gpsVectorsSkipped > 0 ? ", " + std::to_string(r.gpsVectorsSkipped) + " skipped)" : ")");
+    if (extrasLeftOut)
+        r.message += " Return shots and ties were left out: they cannot be combined with GPS vectors yet.";
     return r;
 }

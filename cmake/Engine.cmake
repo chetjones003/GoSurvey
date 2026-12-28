@@ -105,6 +105,7 @@ gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
     src/survey/src/DrawingConversion.cpp
     src/survey/src/LocalGridTransform.cpp
     src/survey/src/EcefTransform.cpp
+    src/survey/src/NetworkApproximation.cpp
     src/survey/src/TraverseCalc.cpp
     src/survey/src/TraverseLeastSquares.cpp
     src/survey/src/TraverseReport.cpp
@@ -130,7 +131,7 @@ set_source_files_properties(
   src/survey/src/AlignmentTables.cpp src/survey/src/AlignmentDesign.cpp
   src/survey/src/AlignmentLabels.cpp src/survey/src/AlignmentReport.cpp
   src/survey/src/AlignmentEdit.cpp src/survey/src/AlignmentLayout.cpp
-  src/survey/src/TraverseLeastSquares.cpp
+  src/survey/src/TraverseLeastSquares.cpp src/survey/src/NetworkApproximation.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 gosurvey_enable_unity(gosurvey_survey BATCH_SIZE 16)
 

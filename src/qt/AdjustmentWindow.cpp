@@ -986,11 +986,10 @@ void AdjustmentWindow::RefreshFilesAndSummary() {
     lines << QString("Misclosure: %1").arg(QString::fromStdString(FormatLinear(data.closureLinear, 4)));
     lines << (data.closureLinear > 1e-6 ? QString("Precision: 1:%1").arg(QString::fromStdString(FormatLinear(data.closurePrecision, 0)))
                                         : QString("Precision: perfect"));
-  } else if (braced.canAdjustAsNetwork) {
-    lines << QString("Braced traverse (%1 backsight readings along prior legs)").arg(braced.reciprocalBacksightCount);
-  } else {
+  } else if (!braced.canAdjustAsNetwork) {
     lines << "Open traverse (no closure or brace ties).";
   }
+  if (braced.canAdjustAsNetwork) lines << "Checks: " + QString::fromStdString(TraverseCheckSummary(braced));
   const auto& result = m_State.traverseLsaResult;
   if (m_State.traverseLsaComputed && result.ok) {
     lines << QString("Std dev of unit weight: %1").arg(QString::fromStdString(FormatLinear(result.refStdDev, 4)));
@@ -1521,7 +1520,9 @@ void AdjustmentWindow::RefreshStationsTable() {
   // Include first-setup backsight monument when it has measured backsight observations.
   if (!m_PreviewData.legs.empty()) {
     const TraverseLeg& leg0 = m_PreviewData.legs.front();
-    if (leg0.backsightStationId != 0 && !listed.count(leg0.backsightStationId) && !leg0.backsightRawSets.empty() && m_PreviewData.hasStartBearing) {
+    const bool onTraverse = std::any_of(m_PreviewData.legs.begin(), m_PreviewData.legs.end(),
+        [&](const TraverseLeg& leg) { return leg.stationId == leg0.backsightStationId; });
+    if (!onTraverse && leg0.backsightStationId != 0 && !listed.count(leg0.backsightStationId) && !leg0.backsightRawSets.empty() && m_PreviewData.hasStartBearing) {
       double hdSum = 0.0, dzSum = 0.0; int cnt = 0;
       const double sc = m_PreviewData.applyScaleFactor ? m_PreviewData.scaleFactor : 1.0;
       for (const TraverseMeasSet& ms : leg0.backsightRawSets) {
