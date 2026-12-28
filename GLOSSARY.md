@@ -69,6 +69,11 @@ angle or move tolerance are flagged as **out-of-square corners** rather than for
 **Shape code** (`RECT`): A Field-to-Finish control code that builds a closed 4-corner rectangle from
 2 shots plus a signed/sided width (`BLDG1 RECT 40`, `RECT -40`, `RECT L 40`) or 3 shots (`BLDG1 RECT`).
 
+**Utility structure** (setting: "Utility structure"): A surveyed drainage or sewer structure (`MH`, `CB`,
+or any point shot with `RIM`/`INV`/`DIP` attributes) that feeds the live Field-to-Finish utility network,
+generating structure symbols, 3D invert-to-invert gravity pipes, downhill flow arrows, slope/size/material
+labels, and live structure tables (`F2FSTRUCTTABLE`). Independent of ASME industrial `CadPipeRun`.
+
 ## Piping
 
 **Standard part**: A pipe fitting, olet or nozzle GoSurvey makes itself from a table of published

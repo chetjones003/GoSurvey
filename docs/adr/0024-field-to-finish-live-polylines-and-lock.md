@@ -34,3 +34,9 @@ Field-to-Finish (#1860) makes the drawing a live result of survey point codes: f
 - A line code with `squareCorners` enabled (default on for `BLDG`) adjusts near-90° corners to exact 90° on the generated polyline via a global orthogonal least-squares fit, leaving raw `SurveyPoint` coordinates untouched. Corners in the out-of-tolerance band or exceeding the max corner move cap are flagged in Field Review rather than forced.
 - A user's choice to keep a building unsquared (`UnsquaredBuilding`) is stored by code, string number and point IDs, mirroring `StraightSpan` so it survives rebuilds, renumbering and the loss of a shot.
 - The `RECT` control code builds a closed 4-corner rectangle from 2 shots plus a width (right/left of travel) or 3 shots on any line code; synthetic corners carry `pointId = 0` on `GeneratedString` and never create synthetic `SurveyPoint` records.
+
+## Amendment: utility structures, gravity pipes, and structure tables (#1866, 2026-12-28)
+
+- Survey owns the gravity utility network model (`UtilityStructure`, `UtilityPipe`, `UtilityNetwork`), rim/invert/dip attribute parser, compass-bearing invert matching, slope/invert QA checks, and table row formatter (`FieldUtilityNetwork.hpp/.cpp`).
+- Commands materializes managed, edit-locked ADR-0024 CAD entities independent of ASME industrial `CadPipeRun`: auto-created structure block symbols (`UTILSYM:...`), 3D invert-to-invert pipe polylines (`UTILPIPE:...`), downhill flow arrows (`UTILARROW:...`), pipe labels (`UTILLBL:...`), and live-refreshing model-space `CadTable` structure tables (`CadTable::utilityStructureTable`, placed via `F2FSTRUCTTABLE`).
+- Manual structure-to-structure links created via `F2FCONNECTPIPE` are stored non-destructively in `DrawingContent::fieldToFinish.utilityPipeLinks` so they survive rebuilds, undo/redo, and point renumbering without mutating `SurveyPoint::rawDescription`.

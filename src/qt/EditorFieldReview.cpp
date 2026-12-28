@@ -61,6 +61,8 @@ QColor CategoryTint(f2f::ReviewIssueKind kind, bool dark) {
   case f2f::ReviewIssueKind::FittedArc: return QColor(dark ? "#2dd4bf" : "#0f766e");
   case f2f::ReviewIssueKind::SquaredBuilding: return QColor(dark ? "#60a5fa" : "#1d4ed8");
   case f2f::ReviewIssueKind::OutOfSquareCorner: return QColor(dark ? "#fbbf24" : "#b45309");
+  case f2f::ReviewIssueKind::UtilityInvertAboveRim: return QColor(dark ? "#f87171" : "#dc2626");
+  case f2f::ReviewIssueKind::UtilityPipeSlope: return QColor(dark ? "#f59e0b" : "#b45309");
   }
   return QColor(QtNeutral(dark, 15));
 }
@@ -364,6 +366,8 @@ void EditorWindow::ShowFieldReviewDock() {
   categoryCombo->addItem("Fitted arc", static_cast<int>(f2f::ReviewIssueKind::FittedArc));
   categoryCombo->addItem("Squared building", static_cast<int>(f2f::ReviewIssueKind::SquaredBuilding));
   categoryCombo->addItem("Out-of-square corner", static_cast<int>(f2f::ReviewIssueKind::OutOfSquareCorner));
+  categoryCombo->addItem("Invert above rim", static_cast<int>(f2f::ReviewIssueKind::UtilityInvertAboveRim));
+  categoryCombo->addItem("Utility pipe slope", static_cast<int>(f2f::ReviewIssueKind::UtilityPipeSlope));
   categoryCombo->setMaximumWidth(145);
 
   filterRow->addWidget(filterEdit, 1);

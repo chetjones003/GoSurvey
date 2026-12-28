@@ -1567,6 +1567,14 @@ void EditorWindow::RefreshProperties() {
         QString ruleText;
         if (parsed.isCurveLabel) {
           ruleText = "Arc label";
+        } else if (parsed.isUtilityPipe) {
+          ruleText = "Utility pipe";
+        } else if (parsed.isUtilityArrow) {
+          ruleText = "Utility flow arrow";
+        } else if (parsed.isUtilityLabel) {
+          ruleText = "Utility pipe label";
+        } else if (parsed.isUtilitySymbol) {
+          ruleText = "Utility structure symbol";
         } else if (parsed.isSymbol) {
           ruleText = "Point symbol";
         } else if (entry) {

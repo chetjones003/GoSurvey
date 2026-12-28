@@ -68,6 +68,19 @@ Building shots rarely land on exact 90° angles, and crews often cannot reach al
   - Negative width or `L` offsets **left of travel** (`BLDG1 RECT -40`, `BLDG1 RECT L 40`, `BLDG1 RECT 40L`, or `RECT L 40 BLDG1`).
 - **3-shot rectangle (`RECT`):** Shoot two corners of one wall and a third shot on the opposite side with bare `RECT` (`BLDG1 BEG` → `BLDG1` → `BLDG1 RECT`); GoSurvey projects the perpendicular depth and closes all four exact-90° corners.
 
+### Utility structures, gravity pipes, and structure tables
+
+Turn manhole and catch-basin shots with rim and invert attributes into a drafted gravity utility network without typing `=` on a data collector (`=` is still accepted if pasted or imported).
+
+- **Structure attributes:** Codes marked **Utility structure** (`MH` and `CB` by default; editable in `F2FLIBRARY` / `F2FTEMPLATE`) — or any point shot with explicit `RIM`, `INV`, or `DIP` attributes — create a utility structure:
+  - **Rim:** uses the shot's surveyed Z by default, or `RIM 812.4` to override.
+  - **Inverts:** `INV N 804.2 18RCP`, `INVN 804.2`, `INV1 804.2 N`, or measure-down from rim `DIP N 8.2 18RCP` (`rim - 8.2`). Compass directions (`N`, `NE`, `E`, `SE`, `S`, `SW`, `W`, `NW`) match each invert to the right connecting pipe automatically.
+  - **Size & material:** `18RCP`, `12PVC`, `24CMP`, `15HDPE`, `18 RCP`, or `SIZE 18 MAT RCP`.
+- **Connecting pipes:** Connect structures in the field by sharing a utility line string (`MH INV S 804.0 18RCP / STM1` → `CB INV N 803.2 / STM1`), numbering structures (`MH1` → `MH1`), adding `TO <pt#>` (`MH INV S 804.0 TO 102`), or in CAD via **`F2FCONNECTPIPE`** (`F2FCONNECTPIPE 101 102 18RCP` / `F2FCONNECTPIPE REMOVE 101 102`).
+- **Drafted geometry & labels:** Each rebuild generates managed structure symbols (circular manhole / square catch basin unless your code specifies its own block), 3D invert-to-invert pipe polylines, downhill flow arrows, and slope/length/size/material MTEXT labels (`18" RCP · 125.4' @ 0.64%`). Detaching a pipe with `F2FDETACH` frees its arrow and label with it.
+- **Live structure table (`F2FSTRUCTTABLE`):** Run `F2FSTRUCTTABLE [x y]` to place a model-space `CadTable` listing every structure, point #, rim, depth, inverts with compass direction & size/material, and outgoing pipe slopes. Editing any shot refreshes the table automatically.
+- **Field Review checks:** `FIELDREVIEW` flags **Invert above rim**, **Reverse-slope pipe** (adverse grade, with one-click **Reverse pipe direction** on `F2FCONNECTPIPE` links), **Flat pipe** (0.00% slope), and **Missing invert** pipes.
+
 ---
 
 ## Live edit lock, detaching, and re-linking
@@ -112,6 +125,8 @@ Run **`FIELDREVIEW`** (`F2FREVIEW`) to open the dockable **Field Review** QA pan
 | **Fitted arc** | Arcs drawn without `PC` / `PT`, with the radius and the farthest shot from the circle, to accept or keep straight |
 | **Squared building** | Buildings squared to exact 90° by least squares, with largest corner move and per-corner residuals, to accept or keep as surveyed |
 | **Out-of-square corner** | Near-90° building corners outside the angle or max-move tolerance, flagged and left at their surveyed position |
+| **Invert above rim** | Utility structure invert recorded higher than the structure's rim elevation |
+| **Utility pipe slope** | Gravity utility pipe with a reverse (adverse) slope, flat 0.00% slope, or missing invert elevation |
 
 ### Typo-tolerant codes & remembered fixes
 
@@ -153,7 +168,7 @@ Run **`F2FTEMPLATE`** (`F2FTEMPLATES`, `CODETEMPLATE`) — or click **Template C
 
 GoSurvey ships ready-to-edit spreadsheet templates in `resources/field-code-templates/` (open it directly from `F2FTEMPLATE → Open Templates Folder`):
 
-- **`GoSurvey-Field-Code-Template.xlsx`** — Microsoft Excel workbook with `Field Codes` (frozen headers, filters, and dropdown validation for `Kind`, `Breakline`, `3D`, `Auto Arc`, and `Square Corners`), `Instructions`, and `More Code Ideas`.
+- **`GoSurvey-Field-Code-Template.xlsx`** — Microsoft Excel workbook with `Field Codes` (frozen headers, filters, and dropdown validation for `Kind`, `Breakline`, `3D`, `Auto Arc`, `Square Corners`, and `Utility Structure`), `Instructions`, and `More Code Ideas`.
 - **`GoSurvey-Field-Code-Template-Google-Sheets.xlsx`** — Google Sheets edition (`File → Import → Upload` in Google Sheets, then `File → Download → Microsoft Excel (.xlsx)` or `Comma Separated Values (.csv)`).
 - **`GoSurvey-Field-Code-Template-Google-Sheets.csv`** — Direct UTF-8 CSV template for quick import into Google Sheets or GoSurvey.
 
@@ -202,6 +217,8 @@ Run **`F2FSTANDARD`** (`F2FSWITCH`, `CLIENTSTANDARD`) — or click **Survey → 
 | `F2FDETACH` | — | Detach selected managed polylines/symbols into ordinary editable geometry |
 | `F2FRELINK` | — | Clear detached keys and rebuild all managed Field-to-Finish geometry |
 | `F2FSURFACE` | `F2FGROUND` | Create or link a live TIN surface driven by Field-to-Finish breaklines & ground points |
+| `F2FSTRUCTTABLE` | `STRUCTTABLE`, `UTILITYTABLE` | Place a live model-space utility structure table (rim, depth, inverts, pipe slopes) |
+| `F2FCONNECTPIPE` | `CONNECTPIPE`, `F2FPIPE` | Connect or disconnect a gravity utility pipe between two surveyed structures |
 | `FIELDREVIEW` | `F2FREVIEW` | Toggle the dockable Field Review QA panel |
 | `IMPORTRW5` | `RW5IMPORT` | Import RW5 raw observations into the drawing with live HI/HR recompute |
 | `RAWDATA` | `RAWOBS`, `RAWEDITOR`, `F2FRAW` | Open the Raw Observations Editor and HI/HR audit trail |

@@ -3,6 +3,7 @@
 #include "CadCommandsInternal.hpp"
 #include "ProjectPoints.hpp"
 #include "f2f/CadFieldToFinishCurveLabels.hpp"
+#include "f2f/CadFieldToFinishUtilities.hpp"
 #include "ZoomFraming.hpp"
 #include "engine/CommandRegistry.hpp"
 
@@ -205,6 +206,13 @@ void PruneStraightSpans(AppCommandState& st, const std::unordered_set<int>& live
   f.unsquaredBuildings.erase(std::remove_if(f.unsquaredBuildings.begin(), f.unsquaredBuildings.end(),
                                             [](const f2f::UnsquaredBuilding& b) { return b.pointIds.size() < 2; }),
                              f.unsquaredBuildings.end());
+
+  f.utilityPipeLinks.erase(
+      std::remove_if(f.utilityPipeLinks.begin(), f.utilityPipeLinks.end(),
+                     [&](const f2f::ManualUtilityPipeLink& l) {
+                       return liveIds.count(l.fromPointId) == 0 || liveIds.count(l.toPointId) == 0;
+                     }),
+      f.utilityPipeLinks.end());
 }
 
 /// The live strings, symbols and arcs of the drawing's points, by its own library and settings.
@@ -221,7 +229,8 @@ f2f::FieldToFinishResult BuildDrawingFieldToFinish(const AppCommandState& st) {
   sq.maxCornerMove = t.buildingSquareMaxMove;
   sq.unsquaredBuildings = f.unsquaredBuildings;
   const std::unordered_set<std::string> detached(f.detachedKeys.begin(), f.detachedKeys.end());
-  return f2f::BuildFieldToFinish(st.drawing.surveyPoints, f.library, detached, f.pointCodeOverrides, arcs, sq);
+  return f2f::BuildFieldToFinish(st.drawing.surveyPoints, f.library, detached, f.pointCodeOverrides, arcs, sq,
+                                 f.utilityPipeLinks);
 }
 
 }  // namespace
@@ -356,6 +365,7 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
   }
 
   SyncFieldToFinishCurveLabels(st, built);
+  SyncFieldToFinishUtilities(st, built, oldPolyIds, oldBlockIds, syncLayerStyles, &summary);
 
   // Apply code-driven layer, point style, and description expansion to matching survey points.
   auto& autoExpanded = st.drawing.fieldToFinish.autoExpandedDescriptions;
@@ -434,7 +444,8 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
   // Prune auto-expanded description, code-override, kept-straight and kept-unsquared records for deleted points.
   auto& codeOverrides = st.drawing.fieldToFinish.pointCodeOverrides;
   if (!autoExpanded.empty() || !codeOverrides.empty() || !st.drawing.fieldToFinish.straightSpans.empty() ||
-      !st.drawing.fieldToFinish.unsquaredBuildings.empty()) {
+      !st.drawing.fieldToFinish.unsquaredBuildings.empty() ||
+      !st.drawing.fieldToFinish.utilityPipeLinks.empty()) {
     std::unordered_set<int> liveIds;
     liveIds.reserve(st.drawing.surveyPoints.size());
     for (const SurveyPoint& pt : st.drawing.surveyPoints) liveIds.insert(pt.id);
@@ -471,6 +482,10 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     if (summary.buildingsSquared > 0) {
       msg += ", squared " + std::to_string(summary.buildingsSquared) + " building(s) (listed in FIELDREVIEW)";
     }
+    if (summary.utilityStructures > 0) {
+      msg += ", " + std::to_string(summary.utilityStructures) + " utility structure(s), " +
+             std::to_string(summary.utilityPipes) + " pipe(s)";
+    }
     msg += ".";
     log->push_back(std::move(msg));
   }
@@ -499,15 +514,21 @@ std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector
     if (log) log->push_back("F2FDETACH — select one or more Field-to-Finish polylines, symbols or arc labels first.");
     return 0;
   }
-  // A detached line keeps the labels on its curves, so they are detached with it.
+  // A detached line keeps the labels on its curves (and a utility pipe keeps its flow arrow and label).
   const std::size_t selectedCount = targets.size();
   for (std::size_t t = 0; t < selectedCount; ++t) {
     if (targets[t].kind != EntityKind::Polyline) continue;
     const std::string stringKey =
         st.drawing.userPolylineAttrs[static_cast<std::size_t>(targets[t].index)].fieldToFinishKey;
-    for (std::size_t i = 0; i < st.drawing.cadAnnotationAttrs.size(); ++i)
-      if (f2f::IsCurveLabelKeyOf(st.drawing.cadAnnotationAttrs[i].fieldToFinishKey, stringKey))
+    for (std::size_t i = 0; i < st.drawing.cadAnnotationAttrs.size(); ++i) {
+      const std::string& ak = st.drawing.cadAnnotationAttrs[i].fieldToFinishKey;
+      if (f2f::IsCurveLabelKeyOf(ak, stringKey) || f2f::IsUtilityPipeAuxKeyOf(ak, stringKey))
         targets.push_back(EntityRef{EntityKind::Annotation, static_cast<int>(i)});
+    }
+    for (std::size_t i = 0; i < st.drawing.userPolylineAttrs.size(); ++i) {
+      if (f2f::IsUtilityPipeAuxKeyOf(st.drawing.userPolylineAttrs[i].fieldToFinishKey, stringKey))
+        targets.push_back(EntityRef{EntityKind::Polyline, static_cast<int>(i)});
+    }
   }
 
   PushUndoSnapshot(st, "Detach Field-to-Finish object");
@@ -542,6 +563,10 @@ void RenumberArcShots(AppCommandState& st, const std::function<int(int)>& renumb
     for (int& id : s.pointIds) id = renumbered(id);
   for (f2f::UnsquaredBuilding& b : f.unsquaredBuildings)
     for (int& id : b.pointIds) id = renumbered(id);
+  for (f2f::ManualUtilityPipeLink& l : f.utilityPipeLinks) {
+    l.fromPointId = renumbered(l.fromPointId);
+    l.toPointId = renumbered(l.toPointId);
+  }
   const auto renumberKey = [&](std::string& key) {
     const std::size_t shots = key.find_last_of(": ");
     const std::size_t dash = key.rfind('-');
@@ -553,17 +578,36 @@ void RenumberArcShots(AppCommandState& st, const std::function<int(int)>& renumb
   };
   for (std::string& key : f.dismissedReviewKeys) {
     if (key.rfind("ARC:", 0) == 0 || key.rfind("STRAIGHT:", 0) == 0 ||
-        key.rfind("SQUARE:", 0) == 0 || key.rfind("UNSQUARED:", 0) == 0) {
+        key.rfind("SQUARE:", 0) == 0 || key.rfind("UNSQUARED:", 0) == 0 ||
+        key.rfind("UTILREV:", 0) == 0 || key.rfind("UTILFLAT:", 0) == 0 || key.rfind("UTILNOINV:", 0) == 0) {
       renumberKey(key);
     } else if (key.rfind("SQCORNER:", 0) == 0) {
       const std::size_t colon = key.rfind(':');
       if (colon != std::string::npos && colon + 1 < key.size()) {
         key = key.substr(0, colon + 1) + std::to_string(renumbered(std::atoi(key.substr(colon + 1).c_str())));
       }
+    } else if (key.rfind("UTILINV:", 0) == 0) {
+      const std::size_t c1 = key.find(':');
+      const std::size_t c2 = key.find(':', c1 + 1);
+      if (c1 != std::string::npos && c2 != std::string::npos && c2 > c1 + 1) {
+        const int oldId = std::atoi(key.substr(c1 + 1, c2 - c1 - 1).c_str());
+        key = key.substr(0, c1 + 1) + std::to_string(renumbered(oldId)) + key.substr(c2);
+      }
     }
   }
-  for (std::string& key : f.detachedKeys)
-    if (f2f::ParseFieldToFinishKey(key).isCurveLabel) renumberKey(key);
+  for (std::string& key : f.detachedKeys) {
+    const f2f::ParsedFieldToFinishKey pk = f2f::ParseFieldToFinishKey(key);
+    if (pk.isCurveLabel || pk.isUtilityPipe || pk.isUtilityArrow || pk.isUtilityLabel) {
+      renumberKey(key);
+    } else if (pk.isUtilitySymbol) {
+      const std::size_t c1 = key.find(':');
+      const std::size_t c2 = key.find(':', c1 + 1);
+      if (c1 != std::string::npos && c2 != std::string::npos && c2 > c1 + 1) {
+        const int oldId = std::atoi(key.substr(c1 + 1, c2 - c1 - 1).c_str());
+        key = key.substr(0, c1 + 1) + std::to_string(renumbered(oldId)) + key.substr(c2);
+      }
+    }
+  }
 }
 
 }  // namespace
@@ -798,7 +842,8 @@ bool FocusFieldReviewItem(AppCommandState& st, const f2f::FieldReviewItem& item,
       expandBox(cx + 22.0, cy + 22.0);
     }
   } else if ((item.kind == f2f::ReviewIssueKind::ZigZag || item.kind == f2f::ReviewIssueKind::FittedArc ||
-              item.kind == f2f::ReviewIssueKind::SquaredBuilding) &&
+              item.kind == f2f::ReviewIssueKind::SquaredBuilding ||
+              item.kind == f2f::ReviewIssueKind::UtilityPipeSlope) &&
              !item.relatedPointIds.empty()) {
     // Frame the full reversal span (prev -> cur -> next), or every shot of the arc, with comfortable surrounding context.
     for (int pid : item.relatedPointIds) {
@@ -1096,6 +1141,17 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
     if (!st.drawing.fieldToFinish.library.FindAlias(res.newRawCode)) return false;
     PushUndoSnapshot(st, "Field Review: " + res.label);
     st.drawing.fieldToFinish.library.RemoveAlias(res.newRawCode);
+    break;
+  }
+
+  case f2f::ReviewResolutionAction::FlipManualUtilityPipe: {
+    auto& links = st.drawing.fieldToFinish.utilityPipeLinks;
+    const auto it = std::find_if(links.begin(), links.end(), [&](const f2f::ManualUtilityPipeLink& l) {
+      return l.fromPointId == res.pointIdA && l.toPointId == res.pointIdB;
+    });
+    if (it == links.end()) return false;
+    PushUndoSnapshot(st, "Field Review: " + res.label);
+    std::swap(it->fromPointId, it->toPointId);
     break;
   }
   }
@@ -1418,6 +1474,20 @@ void RegisterFieldToFinishCommands(CommandRegistry& reg) {
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              CreateOrLinkFieldToFinishSurface(st, args, &log);
+           }});
+
+  reg.Add({"f2fstructtable", "structtable,utilitytable",
+           "Place a live utility structure table (rim, depth, inverts, connected pipe slopes) in model space",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             PlaceUtilityStructureTable(st, args, log);
+           }});
+
+  reg.Add({"f2fconnectpipe", "connectpipe,f2fpipe",
+           "Connect or disconnect a gravity utility pipe between two surveyed structures",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             ConnectUtilityPipeCommand(st, args, log);
            }});
 
   reg.Add({"fieldreview", "f2freview",

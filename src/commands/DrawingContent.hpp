@@ -191,6 +191,8 @@ struct DrawingContent : CadDrawingEntityStore {
     std::vector<GoSurvey::Survey::f2f::StraightSpan> straightSpans;
     /// Buildings the user keeps at raw surveyed corners instead of squaring (issue #1865).
     std::vector<GoSurvey::Survey::f2f::UnsquaredBuilding> unsquaredBuildings;
+    /// User-picked utility pipe connections created via F2FCONNECTPIPE (issue #1866).
+    std::vector<GoSurvey::Survey::f2f::ManualUtilityPipeLink> utilityPipeLinks;
     /// Preserved raw field observations from RW5 import + HI/HR audit trail (issue #1861).
     GoSurvey::Survey::rawobs::RawObservationBook rawObservations;
   };

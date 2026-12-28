@@ -2,6 +2,7 @@
 
 #include "FieldArcFit.hpp"
 #include "FieldBuildingSquare.hpp"
+#include "FieldUtilityNetworkInternal.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -741,6 +742,8 @@ FieldCodeLibrary DefaultFieldCodeLibrary() {
   line("FNC", "Fence", "V-SITE-FENC", "Magenta", "DASHED", false);
   line("OHW", "Overhead Wire", "V-POWR-OHLN", "Red", "DASHED", false, false);
   line("UG", "Underground Utility", "V-UTIL-UGLN", "#FACC15", "DASHED", false, false);
+  line("STM", "Storm Drain Pipe", "V-STRM-PIPE", "Green", "ByLayer", false, true);
+  line("SAN", "Sanitary Sewer Pipe", "V-SSWR-PIPE", "#22C55E", "ByLayer", false, true);
 
   // Topo ground shots & point features
   pt("EG", "Existing Ground", "V-NODE-TOPO", "Gray");
@@ -759,12 +762,13 @@ FieldCodeLibrary DefaultFieldCodeLibrary() {
   pt("BM", "Benchmark", "V-CTRL-BNCH", "Cyan");
 
   // Road edges curve; buildings, fences and grade breaks keep their corners unless the user asks (issue #1864).
-  // Buildings square up near-90° corners by default (issue #1865).
+  // Buildings square up near-90° corners by default (issue #1865); MH and CB are utility structures (issue #1866).
   for (FieldCodeEntry& e : lib.entries) {
     for (const char* code : {"EP", "TBC", "BC", "TC", "FL", "GUT", "CL", "DWY", "SW"})
       if (e.code == code) e.arcFit = ArcFit::HardEdge;
     if (e.code == "SHLD") e.arcFit = ArcFit::SoftEdge;
     if (e.code == "BLDG") e.squareCorners = true;
+    if (e.code == "MH" || e.code == "CB") e.utilityStructure = true;
   }
 
   return lib;
@@ -814,6 +818,38 @@ ParsedFieldToFinishKey ParseFieldToFinishKey(std::string_view key) {
     }
     return out;
   }
+
+  // Utility keys (issue #1866): "UTILSYM:<ptId>:<CODE>", "UTILPIPE:<from>-<to>", "UTILARROW:<from>-<to>", "UTILLBL:<from>-<to>".
+  if (key.size() > 8 && key.substr(0, 8) == "UTILSYM:") {
+    out.isSymbol = true;
+    out.isUtilitySymbol = true;
+    const std::string_view rest = key.substr(8);
+    const std::size_t colon = rest.find(':');
+    if (colon != std::string_view::npos) {
+      out.anchorPointId = parseCheckedPositiveInt(rest.substr(0, colon));
+      out.code = std::string(rest.substr(colon + 1));
+    } else {
+      out.code = std::string(rest);
+    }
+    out.displayName = out.code + (out.anchorPointId > 0 ? "-" + std::to_string(out.anchorPointId) : "");
+    return out;
+  }
+  auto parseUtilPipeSpan = [&](std::string_view prefix, bool isPipe, bool isArrow, bool isLabel) -> bool {
+    if (key.size() <= prefix.size() || key.substr(0, prefix.size()) != prefix) return false;
+    out.isUtilityPipe = isPipe;
+    out.isUtilityArrow = isArrow;
+    out.isUtilityLabel = isLabel;
+    const std::string_view span = key.substr(prefix.size());
+    const std::size_t dash = span.find('-');
+    out.curveFromPointId = parseCheckedPositiveInt(span.substr(0, dash));
+    if (dash != std::string_view::npos) out.curveToPointId = parseCheckedPositiveInt(span.substr(dash + 1));
+    out.anchorPointId = out.curveFromPointId;
+    out.displayName = "Pipe " + std::to_string(out.curveFromPointId) + "-" + std::to_string(out.curveToPointId);
+    return true;
+  };
+  if (parseUtilPipeSpan("UTILPIPE:", true, false, false)) return out;
+  if (parseUtilPipeSpan("UTILARROW:", false, true, false)) return out;
+  if (parseUtilPipeSpan("UTILLBL:", false, false, true)) return out;
 
   // Symbol key format: "SYM:<pointId>:<CODE>" (no '@' anchor; line keys always use '@' for start point).
   if (key.size() > 4 && key.substr(0, 4) == "SYM:" && key.find('@') == std::string_view::npos) {
@@ -883,7 +919,8 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
                                        const std::unordered_set<std::string>& detachedKeys,
                                        const std::map<int, std::string>& pointCodeOverrides,
                                        const ArcFitOptions& arcOptions,
-                                       const BuildingSquareOptions& squareOptions) {
+                                       const BuildingSquareOptions& squareOptions,
+                                       const std::vector<ManualUtilityPipeLink>& manualPipeLinks) {
   FieldToFinishResult out;
   if (points.empty()) return out;
 
@@ -895,6 +932,7 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
   });
 
   std::vector<WorkingString> working;
+  std::vector<detail::UtilityShotInput> utilityShots;
   // Base key ("CODE:STRNUM") -> index in working of currently open string.
   std::unordered_map<std::string, std::size_t> activeByBaseKey;
   // Anchor key ("CODE:STRNUM@<startPointId>") -> count of strings started at that exact shot.
@@ -989,6 +1027,28 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
         }
       }
 
+      // Utility structures: flagged codes (MH, CB) or any non-line shot carrying explicit RIM/INV/DIP attributes (#1866).
+      if (entry->utilityStructure || (entry->kind == FeatureKind::Point && !act.notes.empty())) {
+        const ParsedUtilityAttributes uAttrs = ParseUtilityStructureAttributes(act.notes, pt.elevation);
+        if (entry->utilityStructure || uAttrs.hasExplicitRim || !uAttrs.inverts.empty()) {
+          detail::UtilityShotInput us;
+          us.pointId = pt.id;
+          us.code = canonCode;
+          us.stringNumber = act.stringNumber;
+          us.layer = resolvedLayer;
+          us.color = entry->color.empty() ? "ByLayer" : entry->color;
+          us.blockName = entry->blockName;
+          us.x = pt.easting;
+          us.y = pt.northing;
+          us.z = pt.elevation;
+          us.explicitBegin = act.begin;
+          us.explicitEnd = act.end;
+          us.explicitClose = act.close;
+          us.attrs = uAttrs;
+          utilityShots.push_back(std::move(us));
+        }
+      }
+
       if (entry->kind != FeatureKind::Line) continue;
 
       const std::string baseKey = canonCode + ":" + act.stringNumber;
@@ -1060,13 +1120,21 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
   }
 
   out.allStrings.reserve(working.size());
-  out.strings.reserve(working.size());
   for (const WorkingString& ws : working) {
-    GeneratedString gs = FinalizeWorkingString(ws, arcOptions, squareOptions);
+    out.allStrings.push_back(FinalizeWorkingString(ws, arcOptions, squareOptions));
+  }
+
+  std::vector<char> consumedByUtilityPipes;
+  out.utilityNetwork = detail::BuildUtilityNetwork(utilityShots, out.allStrings, manualPipeLinks,
+                                                   &consumedByUtilityPipes);
+
+  out.strings.reserve(out.allStrings.size());
+  for (std::size_t si = 0; si < out.allStrings.size(); ++si) {
+    const GeneratedString& gs = out.allStrings[si];
+    if (si < consumedByUtilityPipes.size() && consumedByUtilityPipes[si] != 0) continue;
     if (gs.vertexCount() >= 2 && detachedKeys.find(gs.stringKey) == detachedKeys.end()) {
       out.strings.push_back(gs);
     }
-    out.allStrings.push_back(std::move(gs));
   }
 
   return out;
@@ -1267,6 +1335,7 @@ StandardSwitchPreview PreviewStandardSwitch(const std::vector<SurveyPoint>& poin
         (fe->kind != te->kind || fe->color != te->color || std::abs(fe->blockScale - te->blockScale) > 1e-9 ||
          fe->breakline != te->breakline || fe->connect3d != te->connect3d ||
          fe->arcFit != te->arcFit || fe->squareCorners != te->squareCorners ||
+         fe->utilityStructure != te->utilityStructure ||
          (!te->pointStyleName.empty() && fe->pointStyleName != te->pointStyleName) ||
          fe->fullDescription != te->fullDescription);
     const bool codeRemapped = (!bCode.empty() && !aCode.empty() && bCode != aCode) || (fe == nullptr && te != nullptr);

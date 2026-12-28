@@ -128,6 +128,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           e.connect3d = boolOr(eo, "connect3d", true);
           e.arcFit = f2fio::ArcFitFromName(strOr(eo, "arcFit", ""));
           e.squareCorners = boolOr(eo, "squareCorners", false);
+          e.utilityStructure = boolOr(eo, "utilityStructure", false);
           e.pointStyleName = strOr(eo, "pointStyleName", "");
           e.labelStyleName = strOr(eo, "labelStyleName", "");
           e.blockName = strOr(eo, "blockName", "");
@@ -234,6 +235,19 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         for (const auto& id : b["points"])
           if (id.is_number_integer()) ub.pointIds.push_back(id.get<int>());
         st.drawing.fieldToFinish.unsquaredBuildings.push_back(std::move(ub));
+      }
+    }
+    if (f2fObj.contains("utilityPipeLinks") && f2fObj["utilityPipeLinks"].is_array()) {
+      for (const auto& l : f2fObj["utilityPipeLinks"]) {
+        if (!l.is_object()) continue;
+        GoSurvey::Survey::f2f::ManualUtilityPipeLink link;
+        link.fromPointId = intOr(l, "from", 0);
+        link.toPointId = intOr(l, "to", 0);
+        link.sizeInches = numOr(l, "sizeInches", 0.0);
+        link.material = strOr(l, "material", "");
+        if (link.fromPointId > 0 && link.toPointId > 0 && link.fromPointId != link.toPointId) {
+          st.drawing.fieldToFinish.utilityPipeLinks.push_back(std::move(link));
+        }
       }
     }
     if (f2fObj.contains("dismissedReviewKeys") && f2fObj["dismissedReviewKeys"].is_array()) {

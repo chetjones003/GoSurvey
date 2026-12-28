@@ -24,8 +24,10 @@ enum class ReviewIssueKind : std::uint8_t {
   UnknownCode = 6,
   AutoMappedCode = 7,
   FittedArc = 8,         ///< An arc fitted without PC/PT codes, to accept or keep straight (issue #1864).
-  SquaredBuilding = 9,   ///< A building squared by least squares, with residuals (issue #1865).
-  OutOfSquareCorner = 10,///< A near-90° building corner outside squaring tolerances, left alone (issue #1865).
+  SquaredBuilding = 9,        ///< A building squared by least squares, with residuals (issue #1865).
+  OutOfSquareCorner = 10,     ///< A near-90° building corner outside squaring tolerances, left alone (issue #1865).
+  UtilityInvertAboveRim = 11, ///< A utility structure invert lies above its rim elevation (issue #1866).
+  UtilityPipeSlope = 12,      ///< A gravity utility pipe has a reverse, flat, or missing-invert slope (issue #1866).
 };
 
 /// Human-readable category label for UI grouping and command reports.
@@ -176,6 +178,7 @@ enum class ReviewResolutionAction : std::uint8_t {
   AcceptSquaredBuilding = 10, ///< Keep the squared building and stop listing it (itemKey).
   KeepUnsquared = 11,         ///< Keep the building's surveyed corners unsquared (pointIds).
   RestoreSquaring = 12,       ///< Undo KeepUnsquared for the same building.
+  FlipManualUtilityPipe = 13, ///< Swap fromPointId <-> toPointId on a manual F2FCONNECTPIPE link (issue #1866).
 };
 
 /// One concrete, ready-to-apply conflict resolution suggestion for a Field Review finding.

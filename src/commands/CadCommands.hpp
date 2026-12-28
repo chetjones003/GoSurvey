@@ -1707,8 +1707,10 @@ struct FieldToFinishRebuildSummary {
   std::size_t symbolsBuilt = 0;
   std::size_t pointsStyled = 0;
   std::size_t unmatchedPoints = 0;
-  std::size_t curvesFitted = 0;      ///< Arcs fitted without PC/PT codes (issue #1864).
-  std::size_t buildingsSquared = 0;  ///< Buildings squared to exact 90° by least squares (issue #1865).
+  std::size_t curvesFitted = 0;       ///< Arcs fitted without PC/PT codes (issue #1864).
+  std::size_t buildingsSquared = 0;   ///< Buildings squared to exact 90° by least squares (issue #1865).
+  std::size_t utilityStructures = 0;  ///< Utility structures built from rim/invert shots (issue #1866).
+  std::size_t utilityPipes = 0;       ///< Gravity utility pipes built between structures (issue #1866).
 };
 FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log = nullptr,
                                                  bool forceEvenIfAutoOff = false, bool syncLayerStyles = false);
