@@ -322,7 +322,7 @@ StepSubmitResult PointCloudPipeSession::onBlankEnter(AppCommandState& st, std::v
   if (!MayAddPipe(st, verb(), log))
     return StepSubmitResult::Handled;
   std::string why = review_.why;
-  if (!why.empty() || !CadPipePlaceFlangedRun(st, placed_, part_ ? "Flange from a point cloud" : "Pipe from a point cloud", &why)) {
+  if (!why.empty() || !CadPipePlaceFittedRun(st, placed_, part_ ? "Flange from a point cloud" : "Pipe from a point cloud", &why)) {
     log.push_back(std::string(verb()) + " - " + why + "; nothing was placed.");
     return StepSubmitResult::Handled;
   }
@@ -416,6 +416,15 @@ void PointCloudPipeSession::makeReview(const AppCommandState& st) {
   for (const CadPipeRun& pipe : placed_.pipes)
     if (!CadBuildPipeRunSolids(pipe, &solids) && review_.why.empty())
       review_.why = "two bends are too close together to draw at this size";
+  for (const CadPipeElbowSpot& elbow : placed_.elbows) {
+    CadPipeRun bend;  // outlined as pipe bent the same way
+    bend.exactBends = true;
+    bend.nominalSize = review_.nominalSize;
+    bend.bendRadiusFt = elbow.takeout / std::tan(0.5 * std::acos(std::clamp(Dot(elbow.in, elbow.out), -1.0, 1.0)));
+    for (const Vec3& p : {Sub(elbow.corner, Scale(elbow.in, elbow.takeout)), elbow.corner, Add(elbow.corner, Scale(elbow.out, elbow.takeout))})
+      bend.vertsXyz.insert(bend.vertsXyz.end(), {p.x, p.y, p.z});
+    (void)CadBuildPipeRunSolids(bend, &solids);
+  }
   for (const CadSolidPtr& solid : solids)
     AddEdges(solid, &preview_);
   for (const CadPipeFlangeSpot& spot : placed_.flanges) {
@@ -553,19 +562,26 @@ void PointCloudPipeSession::reviewRun(const AppCommandState& st) {
   const bool standardSize = st.pointCloudPipeSquare && (!size_.empty() || std::fabs(measured - standard) <= 0.08 * standard);
   if (!standardSize)
     run.measuredOdIn = 12.0 * measured;
-  if (!st.pointCloudPipeSquare && trace_.bendRadius > 0.0)
+  // A 90's centre to end is its radius. Under 1", that is more than one and a half times the size.
+  const double longRadius = StandardElbow(run.nominalSize, CadPipePartType::Elbow90).centreToEnd;
+  if (st.pointCloudPipeSquare)
+    run.bendRadiusFt = longRadius;
+  else if (trace_.bendRadius > 0.0)
     run.bendRadiusFt = std::max(trace_.bendRadius, 1.1 * trace_.radius);
-  placed_ = CadPipeCutForFlanges(run, found.spots);
-  if (placed_.pipes.empty())
+  // Elbows turn exactly 45 or 90 degrees and have the standard diameter.
+  const bool elbows = squared && standardSize;
+  placed_ = CadPipeCutForFittings(run, found.spots, elbows);
+  if (placed_.pipes.empty() && placed_.elbows.empty())
     review_.why = "the flanges leave no pipe between them; turn them off";
 
-  const int bends = static_cast<int>(route.size()) - 2, flanges = static_cast<int>(placed_.flanges.size());
+  const int elbowCount = static_cast<int>(placed_.elbows.size()), bends = static_cast<int>(route.size()) - 2 - elbowCount;
+  const int flanges = static_cast<int>(placed_.flanges.size());
   double length = 0.0;
-  (void)CadPipeRunLength(run, &length);
+  (void)CadPipeRunLength(placed_.whole, &length);
   review_.title = "a " + run.nominalSize + " pipe " + FormatLinear(length, st.displayLinearPrecision) + " long";
-  if (bends + flanges > 0)
-    review_.title += ", with " + Listed({{bends, "bend", "bends"}, {flanges, "flange", "flanges"}});
-  addFitRow(st, run, trace_.onPipe);
+  if (elbowCount + bends + flanges > 0)
+    review_.title += ", with " + Listed({{elbowCount, "elbow", "elbows"}, {bends, "bend", "bends"}, {flanges, "flange", "flanges"}});
+  addFitRow(st, placed_.whole, trace_.onPipe);
   const pipesquare::OffSquare off = pipesquare::MeasureOffSquare(trace_.route, tolerance);
   const auto worst = [&](const char* what, const pipesquare::OffSquare::Worst& w, const char* one, const char* many) {
     if (w.count > 0)
@@ -583,12 +599,27 @@ void PointCloudPipeSession::reviewRun(const AppCommandState& st) {
     addRow("Square up", "not possible, as a straight is too short; the route is as scanned");
   if (trace_.bendRadius > 0.0)
     addRow("Bend radius", Text("%.1f in measured, %.1f in for a long-radius elbow", 12.0 * trace_.bendRadius,
-                            12.0 * CadPipeFilletRadiusFeet(CadPipeNpsFind(run.nominalSize)->nps)));
+                            12.0 * longRadius));
+  if (elbowCount > 0)
+    addRow("Elbows", std::to_string(elbowCount) + " long radius, butt weld");
+  if (placed_.closedJoints > 0)
+    addRow("Closed up", Counted(placed_.closedJoints, "joint", "joints") + " at an elbow, " +
+                            FormatLinear(placed_.mostClosed, st.displayLinearPrecision) + " at most");
+  if (elbows) {
+    // Two straights that both slope can turn by a little more or less than the standard angle.
+    const int unevenBends = pipesquare::MeasureOffSquare(route, tolerance).bends.count - elbowCount - placed_.bendsWithoutRoom;
+    if (const std::string bent = Listed({{placed_.bendsWithoutRoom, "bend without room for an elbow", "bends without room for an elbow"},
+                                         {unevenBends, "bend not exactly 45 or 90 degrees", "bends not exactly 45 or 90 degrees"}});
+        !bent.empty())
+      addRow("Left as bent pipe", bent);
+  } else if (squared && off.bends.count > 0) {
+    addRow("Left as bent pipe", "all bends, as the pipe is not of standard diameter");
+  }
   if (flanges > 0)
     addRow("Flanges", std::to_string(flanges) + " of class " + (review_.pressureClass == CadPipePressureClass::CS300 ? "300" : "150"));
   if (const std::string left = Listed({{found.noFit, "collar as wide as no standard flange", "collars as wide as no standard flange"},
                                        {found.otherClass, "flange of another class", "flanges of another class"},
-                                       {placed_.noRoom, "flange without room", "flanges without room"}});
+                                       {placed_.flangesWithoutRoom, "flange without room", "flanges without room"}});
       !left.empty())
     addRow("Left out", left);
 }

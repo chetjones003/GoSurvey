@@ -2,7 +2,7 @@
 
 #include "CadCommands.hpp"
 #include "engine/CommandSession.hpp"
-#include "pipe/CadPipeFlangedRun.hpp"
+#include "pipe/CadPipeFittedRun.hpp"
 
 #include <string>
 #include <vector>
@@ -55,7 +55,7 @@ class PointCloudPipeSession final : public CommandSession {
   ray3d::Vec3 clicked_;
   std::string size_;  ///< chosen instead of the nearest; empty for that
   CadPipePressureClass class_ = CadPipePressureClass::None;  ///< likewise
-  CadPipeFlangedRun placed_;
+  CadPipeFittedRun placed_;
   ScannedPipeReview review_;
   std::vector<double> preview_;
 };

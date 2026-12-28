@@ -360,6 +360,8 @@ class EntryList {
   }
 };
 
+constexpr const char *kElbow90 = "ELBOW_90_LR", *kElbow45 = "ELBOW_45_LR";
+
 constexpr double kQuarterTurn = 0.5 * kPi;
 constexpr double kEighthTurn = 0.25 * kPi;
 
@@ -371,12 +373,12 @@ const pipeparts::ButtWeldRow& ButtWeldOf(double nps) {
 void AddButtWeld(EntryList* list) {
   using T = CadPipePartType;
   for (const pipeparts::ButtWeldRow& r : pipeparts::kButtWeld) {
-    list->Add({"ELBOW_90_LR", "90 elbow, long radius, butt weld", T::Elbow90, true}, r.nps, 0,
+    list->Add({kElbow90, "90 elbow, long radius, butt weld", T::Elbow90, true}, r.nps, 0,
               ButtWeldElbow(r.nps, kQuarterTurn, r.elbow90 * kInch));
     if (r.elbow90Short > 0.0)
       list->Add({"ELBOW_90_SR", "90 elbow, short radius, butt weld", T::Elbow90}, r.nps, 0,
                 ButtWeldElbow(r.nps, kQuarterTurn, r.elbow90Short * kInch));
-    list->Add({"ELBOW_45_LR", "45 elbow, long radius, butt weld", T::Elbow45, true}, r.nps, 0,
+    list->Add({kElbow45, "45 elbow, long radius, butt weld", T::Elbow45, true}, r.nps, 0,
               ButtWeldElbow(r.nps, kEighthTurn, r.elbow45 * kInch));
     list->Add({"TEE", "Equal tee, butt weld", T::Tee, true}, r.nps, 0,
               ButtWeldTee(r.nps, r.nps, r.tee * kInch, r.tee * kInch));
@@ -532,6 +534,15 @@ StandardFlangeSize StandardFlange(std::string_view nominalSize, CadPipePressureC
   case CadPipePressureClass::CS300: return in(pipeparts::kClass300, kFlange300, kNozzle300);
   default: return {};
   }
+}
+
+StandardElbowSize StandardElbow(std::string_view nominalSize, CadPipePartType type) {
+  const CadPipeNpsEntry* size = CadPipeNpsFind(nominalSize);
+  if (!size || (type != CadPipePartType::Elbow90 && type != CadPipePartType::Elbow45))
+    return {};
+  const bool quarter = type == CadPipePartType::Elbow90;
+  const pipeparts::ButtWeldRow& row = ButtWeldOf(size->nps);
+  return {CadPipeNpsLabel(size->nps) + "_" + (quarter ? kElbow90 : kElbow45), (quarter ? row.elbow90 : row.elbow45) * kInch};
 }
 
 const StandardPipePart* FindStandardPipePart(std::string_view name) {

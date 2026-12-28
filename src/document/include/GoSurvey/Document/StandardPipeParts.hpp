@@ -34,6 +34,14 @@ struct StandardFlangeSize {
 };
 [[nodiscard]] StandardFlangeSize StandardFlange(std::string_view nominalSize, CadPipePressureClass pressureClass);
 
+/// The standard long-radius butt-weld elbow of a size.
+struct StandardElbowSize {
+  std::string part;          ///< its name in \ref StandardPipeParts; empty for a size without one
+  double centreToEnd = 0.0;  ///< in feet
+};
+/// \p type: `Elbow90` or `Elbow45`.
+[[nodiscard]] StandardElbowSize StandardElbow(std::string_view nominalSize, CadPipePartType type);
+
 /// Builds \p part's block: one hollow solid in feet and its connection points. False with \p why when its
 /// geometry fails to build.
 [[nodiscard]] bool BuildStandardPipePart(const StandardPipePart& part, CadBlockDefinition* out, std::string* why);
