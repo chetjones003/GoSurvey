@@ -10,6 +10,12 @@
   pointcloud::GroundSettings pointCloudGroundFeet{0.0, 0.0, 0.0};  ///< read with \ref PointCloudGroundSettings
   CadSurfaceScan pointCloudSurfaceFeet;    ///< settings only, read with \ref PointCloudSurfaceSettings
   double pointCloudGridSpacingFeet = 0.0;  ///< read with \ref PointCloudGridSpacing
+  double pointCloudSliceThicknessFeet = 0.0;  ///< used last; 0 for the default
+  ucs::Ucs pointCloudUcsBeforeSlice;          ///< to go back to when `PointCloudDisplaySettings::slice` ends
+  bool pointCloudPipeSquare = false;       ///< pipes from a scan are squared up instead of drawn as scanned
+  double pointCloudPipeTolerance = 3.0;    ///< degrees off that squaring up still puts right
+  bool pointCloudPipeFlanges = true;       ///< pipes from a scan get the flanges found on them
+  bool pointCloudFlangeNozzle = false;     ///< POINTCLOUDFLANGE makes nozzles
 
   /// A one-shot worker reading a scan, as \ref PointCloudImportAsync is. It touches only its own struct, and a Tick
   /// function reaps it.
@@ -87,6 +93,19 @@
     ~PointCloudGridAsync() { finishWorker(); }
   };
   std::unique_ptr<PointCloudGridAsync> pointCloudGridAsync;
+
+  /// A pipe being followed through the scan for POINTCLOUDPIPE or POINTCLOUDFLANGE, reaped by \ref TickPointCloudPipe.
+  struct PointCloudPipeAsync : PointCloudJob {
+    std::vector<std::shared_ptr<const CadPointCloud>> clouds;
+    ray3d::Vec3 at;  ///< the scan point clicked, drawing coordinates
+    pipetrace::Settings settings;
+    // Results.
+    pipetrace::Trace trace;
+    std::string error;
+
+    ~PointCloudPipeAsync() { finishWorker(); }
+  };
+  std::unique_ptr<PointCloudPipeAsync> pointCloudPipeAsync;
 
   /// Previews being read again from their scans (`CadPointCloud::sampleStale`), started and reaped by
   /// \ref TickPointCloudRefresh.

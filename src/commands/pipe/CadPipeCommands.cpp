@@ -115,6 +115,14 @@ std::string CadPipeRunPromptText(const AppCommandState& st) {
          " | [END] finish | ESC cancel";
 }
 
+EntityAttributes MakeNewPipeRunAttrs(AppCommandState& st, std::string_view nominalSize) {
+  EntityAttributes a = MakeNewObjectAttrs(st, ObjectLayerKind::PipeRun, {});  // REQ-361
+  std::string hex;
+  if (CadPipeNominalSizeColor(nominalSize, &hex))
+    a.color = hex;
+  return a;
+}
+
 namespace {
 
 // --- Auto-fitting elbow insertion at bends (issue #486 increment B5 / REQ-345) -------------------
@@ -668,6 +676,8 @@ bool CutRun(const CadPipeRun& run, const RunCut& cut, CadPipeRun* first, CadPipe
   second->vertsXyz.insert(second->vertsXyz.end(), run.vertsXyz.begin() + split, run.vertsXyz.end());
   if (!cut.afterSize.empty()) {
     second->nominalSize = cut.afterSize;
+    second->measuredOdIn = 0.0;  // they were the first size's
+    second->bendRadiusFt = 0.0;
     if (!CadPipeStandardWallThicknessInches(cut.afterSize, &second->wallThicknessIn))
       return false;
   }
@@ -737,7 +747,7 @@ int FindRunUnderEnd(const AppCommandState& st, const ray3d::Vec3& node, const ra
     const CadPipeRun& run = st.drawing.cadPipeRuns[i];
     RunStation on;
     double od = 0.0;
-    if (!CadPipeNominalOdFeet(run.nominalSize, &od) || !StationOnRun(run, node, &on))
+    if (!CadPipeRunOdFeet(run, &od) || !StationOnRun(run, node, &on))
       continue;
     const ray3d::Vec3 off = ray3d::Sub(node, on.at);
     const double dist = ray3d::Length(off);
@@ -879,17 +889,6 @@ void TryApplyBranchAtEndpoint(AppCommandState& st, std::vector<ray3d::Vec3>& pie
   else
     piece.back() = plan.newRunCut;
   branchFits.push_back(std::move(plan));
-}
-
-/// A new pipe run's attributes: the ordinary new-entity ones (current layer), coloured by its size
-/// from the size palette (REQ-353, `kCadPipeNpsTable`). A size the table does not carry keeps
-/// `ByLayer` — unreachable through PIPERUN's size prompt, which refuses such a size.
-EntityAttributes MakeNewPipeRunAttrs(AppCommandState& st, std::string_view nominalSize) {
-  EntityAttributes a = MakeNewObjectAttrs(st, ObjectLayerKind::PipeRun, {});  // REQ-361
-  std::string hex;
-  if (CadPipeNominalSizeColor(nominalSize, &hex))
-    a.color = hex;
-  return a;
 }
 
 /// Attributes for a new part of run \p runIdx: its layer and colour, not the current ones.
@@ -1623,7 +1622,7 @@ bool PlanPipeFit(const AppCommandState& st, int runIdx, const std::string& block
   const CadPipeRun& run = st.drawing.cadPipeRuns[static_cast<size_t>(runIdx)];
   RunStation on;
   double od = 0.0;
-  if (!StationOnRun(run, pick, &on) || !CadPipeNominalOdFeet(run.nominalSize, &od)) {
+  if (!StationOnRun(run, pick, &on) || !CadPipeRunOdFeet(run, &od)) {
     *why = "the selected run no longer has a valid path there";
     return false;
   }
@@ -1773,7 +1772,7 @@ bool CadPipeRunUnderPick(const AppCommandState& st, const ray3d::Vec3& pick, int
     if (!NearestPointOnPipeRun(run, pick, &seg, &station))
       continue;
     double odFeet = 0.0;
-    if (!CadPipeNominalOdFeet(run.nominalSize, &odFeet))
+    if (!CadPipeRunOdFeet(run, &odFeet))
       continue;  // a run whose size does not resolve draws no pipe to click on
     const double dist = ray3d::Length(ray3d::Sub(pick, station));
     if (dist > odFeet * 0.5 * kCadPipeRunPickRadiusSlack)
@@ -1792,7 +1791,7 @@ bool CadPipeRunEndUnderPick(const AppCommandState& st, int runIdx, const ray3d::
   const CadPipeRun& run = st.drawing.cadPipeRuns[static_cast<size_t>(runIdx)];
   CadPipeRunEndPort start, end;
   double odFeet = 0.0;
-  if (!CadPipeNominalOdFeet(run.nominalSize, &odFeet) || !CadPipeRunEndPorts(run, &start, &end))
+  if (!CadPipeRunOdFeet(run, &odFeet) || !CadPipeRunEndPorts(run, &start, &end))
     return false;
   // The centre of the end, or a point on its rim.
   const double reach = odFeet * 0.5 * kCadPipeRunPickRadiusSlack;
@@ -2045,6 +2044,9 @@ void HandlePipeJoinCommand(AppCommandState& st, std::vector<std::string>& log) {
   mergedRun.nominalSize = ra.nominalSize;
   mergedRun.wallThicknessIn = ra.wallThicknessIn;
   mergedRun.pressureClassTag = ra.pressureClassTag;
+  mergedRun.exactBends = ra.exactBends || rb.exactBends;
+  mergedRun.measuredOdIn = ra.measuredOdIn > 0.0 ? ra.measuredOdIn : rb.measuredOdIn;
+  mergedRun.bendRadiusFt = ra.bendRadiusFt > 0.0 ? ra.bendRadiusFt : rb.bendRadiusFt;
   std::vector<CadSolidPtr> preview;
   if (!CadBuildPipeRunSolids(mergedRun, &preview)) {
     log.push_back("PIPEJOIN - could not build a pipe solid for the merged run — the new joint may "
@@ -2057,12 +2059,19 @@ void HandlePipeJoinCommand(AppCommandState& st, std::vector<std::string>& log) {
   // PIPESPLIT both established for their own surviving index.
   const int keepIdx = std::min(picked[0], picked[1]);
   const int dropIdx = std::max(picked[0], picked[1]);
+  std::string joined = "PIPEJOIN - runs merged into one.";
+  if (ra.exactBends != rb.exactBends || std::fabs(ra.measuredOdIn - rb.measuredOdIn) > 0.005) {
+    double od = 0.0;
+    (void)CadPipeRunOdFeet(mergedRun, &od);
+    joined += " They were measured differently on a scan, or one was not: all of it is now drawn " + FormatLinear(12.0 * od, 2) +
+              " in across, with the bends as scanned.";
+  }
   PushUndoSnapshot(st, "Join Pipe Runs");
   st.drawing.cadPipeRuns[static_cast<size_t>(keepIdx)] = std::move(mergedRun);
   EraseOnePipeRunReindexed(st, dropIdx);
   st.selection.clear();
   BumpCadGpuCache(st);
-  log.push_back("PIPEJOIN - runs merged into one.");
+  log.push_back(joined);
 }
 
 void HandlePipePropCommand(const std::string& args, AppCommandState& st, std::vector<std::string>& log) {
@@ -2126,6 +2135,10 @@ void HandlePipePropCommand(const std::string& args, AppCommandState& st, std::ve
     // A schedule 40 wall stays schedule 40 at the new size; only a wall the user chose is kept as a number.
     const CadPipeNpsEntry* was = CadPipeNpsFind(candidate.nominalSize);
     if (was && std::fabs(candidate.wallThicknessIn - was->sch40WallIn) < 1e-6) candidate.wallThicknessIn = 0.0;
+    if (was != CadPipeNpsFind(sizeTok)) {  // what was measured was the old size
+      candidate.measuredOdIn = 0.0;
+      candidate.bendRadiusFt = 0.0;
+    }
     candidate.nominalSize = sizeTok;
     candidate.pressureClassTag = classTag;
     if (wallGiven)

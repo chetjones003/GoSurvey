@@ -4,6 +4,7 @@
 #include "EditorWindow.hpp"
 
 #include <QComboBox>
+#include <QLabel>
 #include <QLineEdit>
 #include <QTimer>
 
@@ -91,6 +92,18 @@ void EditorWindow::AddPipeRunProperties(const std::vector<int>& runs, QWidget* b
     run({"PIPEPROP " + size + classArg(cls) + " " + typed});
   });
   addRow("Wall thickness (in)", wallEdit);
+
+  // What a scan gave (issue #1953). Choosing a size above drops it.
+  QStringList measured;
+  for (int i : runs)
+    if (const double od = drawing.cadPipeRuns[static_cast<size_t>(i)].measuredOdIn; od > 0.0) measured << Q(FormatLinear(od, 2));
+  if (measured.size() == static_cast<qsizetype>(runs.size())) {
+    auto* od = new QLabel(Shared(measured), body);
+    od->setObjectName("propPipeRunMeasured");
+    od->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    od->setToolTip("The outside diameter measured on the scan, which it is drawn at. Choosing another nominal size draws it at that size instead.");
+    addRow("Measured OD (in)", od);
+  }
 
   // Pick a system, or type the name of a new one.
   QStringList names{kNoSystem};

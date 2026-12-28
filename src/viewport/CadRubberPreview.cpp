@@ -947,6 +947,13 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     PushRubberSegViewRel(rubberLines, region[i].x, region[i].y, region[i + 1].x, region[i + 1].y, 0., 0., region[i].z,
                          region[i + 1].z);
 
+  // POINTCLOUDPIPE / POINTCLOUDFLANGE (issue #1953): what was found, before it is placed.
+  if (const std::vector<double>* found = PointCloudPipePreview(cmd))
+    for (std::size_t i = 0; i + 5 < found->size(); i += 6) {
+      const double* s = found->data() + i;
+      PushRubberSegViewRel(rubberLines, s[0], s[1], s[3], s[4], 0., 0., s[2], s[5]);
+    }
+
   // EXTRACTCENTERLINE (REQ-347): the preview is exactly the hover's already-computed fit — no
   // cursor-driven construction, unlike every command above it, so this is the one branch that reads
   // no local pick state at all.

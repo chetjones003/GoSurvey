@@ -63,9 +63,13 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec4 aColor;
 uniform mat4 uMVP;
 uniform vec4 uClipPlane;
+uniform vec4 uSlice;       // the middle of a point cloud slice, in the space of aPos
+uniform float uSliceHalf;  // half its thickness; 0 draws everything
 out vec4 vColor;
 void main() {
   gl_Position = uMVP * vec4(aPos, 1.0);
+  if (uSliceHalf > 0.0 && abs(dot(uSlice.xyz, aPos) + uSlice.w) > uSliceHalf)
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   gl_ClipDistance[0] = dot(uClipPlane.xyz, aPos) + uClipPlane.w;
   vColor = aColor;
 }

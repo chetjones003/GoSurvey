@@ -203,6 +203,14 @@ _Avoid_: outlier (used for far-off drawing objects).
 **Linked surface**: A surface made from the points some point clouds show. It keeps the points it took, is marked out of
 date when the clouds show something else, and reads them again only when a rebuild is asked for. See ADR 0027.
 
+**Scanned pipe**: A pipe run traced from a scan. It has the measured diameter and the real angles, or standard ones where
+it was **squared up**. See ADR 0028.
+
+**Square up**: Turn what is nearly level, plumb or at 45 or 90 degrees to exactly that, within a tolerance.
+
+**Slice**: A thin flat piece of a scan, shown and clicked by itself while something is drawn on it. Not a clip: it is not
+saved, and extraction, surfaces and exports take no notice of it.
+
 **Tolerance** (of a linked surface): The most the scan points sampled for it may be above or below the surface.
 
 ## Qt appearance

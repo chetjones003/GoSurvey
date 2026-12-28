@@ -432,10 +432,12 @@ static void ReadExtractCenterlineNeighborhood(const pointcloudcache::OpenCache& 
 }
 
 /// Gives \p use every visible scan point in the leaves nearest \p ray 's line, those within \p radius of it among
-/// them, at the scan's full density; a cloud without a cache gives its preview. False when a cache failed to open.
+/// them, at the scan's full density; a cloud without a cache gives its preview. This is for what the cursor is on, so only
+/// a slice's own points while there is one; what is then fitted is read without it. False when a cache failed to open.
 static bool ForEachScanPointNear(AppCommandState& st, const ray3d::Ray& ray, double radius,
                                  const std::function<void(int cloud, const ray3d::Vec3&)>& use) {
   constexpr int kMaxLeaves = 24;
+  const pointcloud::Slice& slice = st.pointCloudDisplay.slice;
   bool allOpened = true;
   for (size_t pci = 0; pci < st.drawing.cadPointClouds.size(); ++pci) {
     const std::shared_ptr<const CadPointCloud> pc = st.drawing.cadPointClouds[pci];
@@ -444,7 +446,8 @@ static bool ForEachScanPointNear(AppCommandState& st, const ray3d::Ray& ray, dou
     const int cloud = static_cast<int>(pci);
     const auto useAll = [&](const std::vector<double>& xyz) {
       for (size_t i = 0; i + 2 < xyz.size(); i += 3)
-        use(cloud, {xyz[i], xyz[i + 1], xyz[i + 2]});
+        if (const ray3d::Vec3 p{xyz[i], xyz[i + 1], xyz[i + 2]}; slice.shows(p))
+          use(cloud, p);
     };
     const pointcloudcache::OpenCache* cache = pc->hasOutOfCoreCache() ? GetOrOpenPointCloudCache(st, cloud) : nullptr;
     if (!cache) {
@@ -467,8 +470,8 @@ static bool ForEachScanPointNear(AppCommandState& st, const ray3d::Ray& ray, dou
     }
     std::vector<double> xyz;
     std::vector<float> colors, intensity;
-    for (const pointcloud::CylinderLodLeaf& leaf : pointcloud::SelectLodLeavesInCylinder(
-             cache->octree, o[0], o[1], o[2], d[0], d[1], d[2], cacheRadius, kMaxLeaves)) {
+    for (const pointcloud::CylinderLodLeaf& leaf : pointcloud::SelectLeavesInSlice(
+             cache->octree, pc->placement, slice, o, d, cacheRadius, kMaxLeaves)) {
       if (!pointcloudcache::ReadLeafPoints(*cache, leaf.leafNodeIndex, xyz, colors, intensity))
         continue;
       pc->placement.mapToDrawing(xyz);

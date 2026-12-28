@@ -5,6 +5,8 @@
 #include "engine/CommandRegistry.hpp"
 #include "engine/StepEngine.hpp"
 #include "pointcloud/CadPointCloudClassify.hpp"
+#include "pointcloud/CadPointCloudPipes.hpp"
+#include "pointcloud/CadPointCloudSlice.hpp"
 #include "pointcloud/CadPointCloudPoints.hpp"
 #include "pointcloud/CadPointCloudSurface.hpp"
 #include "pointcloud/CadPointCloudTargets.hpp"
@@ -77,7 +79,7 @@ std::vector<std::uint64_t> Changeable(const AppCommandState& st, const char* ver
 }
 
 bool NoScanJobRunning(const AppCommandState& st, const char* verb, std::vector<std::string>& log) {
-  if (!st.pointCloudClassifyAsync && !st.pointCloudSurfaceAsync && !st.pointCloudGridAsync)
+  if (!st.pointCloudClassifyAsync && !st.pointCloudSurfaceAsync && !st.pointCloudGridAsync && !st.pointCloudPipeAsync)
     return true;
   log.push_back(std::string(verb) + " - wait for the scan being read to finish, or cancel it.");
   return false;
@@ -146,6 +148,17 @@ bool OpenShown(const CadPointCloud& pc, pointcloudcache::OpenCache* cache, std::
   else
     *cache = std::move(opened.cache);
   return error->empty();
+}
+
+bool StillShown(const AppCommandState& st, const std::vector<std::shared_ptr<const CadPointCloud>>& clouds) {
+  const auto& shown = st.drawing.cadPointClouds;
+  return std::all_of(clouds.begin(), clouds.end(), [&](const auto& pc) {
+    for (std::size_t i = 0; i < shown.size(); ++i)
+      if (const auto& now = shown[i]; now && now->cloudCachePath == pc->cloudCachePath && now->view == pc->view &&
+                                      now->placement == pc->placement && PointCloudVisible(st, i))
+        return true;
+    return false;
+  });
 }
 
 void MapToCache(const pointcloud::Placement& place, std::vector<double>* xyz) {
@@ -971,6 +984,13 @@ void RegisterPointCloudViewCommands(CommandRegistry& reg) {
   reg.Add({"pointcloudgrid", "pcgrid",
            "Place survey points on a point cloud at the crossings of a grid: POINTCLOUDGRID <spacing> [GROUND|ALL] [<code>]",
            CadCommandKind::None, false, true, RunPointCloudGrid});
+  reg.Add({"pointcloudpipe", "pcpipe", "Draw the pipe clicked on a scan, with its bends and flanges: POINTCLOUDPIPE",
+           CadCommandKind::PointCloudPipe, true, true, RunPointCloudPipe});
+  reg.Add({"pointcloudslice", "pcslice",
+           "Show a thin slice of a point cloud to draw over: POINTCLOUDSLICE LEVEL|VERTICAL|UCS|MOVE <distance>|THICKNESS <thickness>|OFF",
+           CadCommandKind::PointCloudSlice, true, true, RunPointCloudSlice});
+  reg.Add({"pointcloudflange", "pcflange", "Put a standard flange or nozzle where the scan has one: POINTCLOUDFLANGE [FLANGE|NOZZLE]",
+           CadCommandKind::PointCloudFlange, true, true, RunPointCloudFlange});
 }
 
 }  // namespace stepengine

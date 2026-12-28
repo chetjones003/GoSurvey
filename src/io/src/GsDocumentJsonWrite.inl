@@ -1363,6 +1363,12 @@ json BuildRoot(const AppCommandState& st) {
       // unaffected (ADR-020 (d), additive).
       if (r.wallThicknessIn > 0.0)
         o["wallThicknessIn"] = r.wallThicknessIn;
+      if (r.exactBends)  // issue #1953, likewise only when they say something
+        o["exactBends"] = true;
+      if (r.measuredOdIn > 0.0)
+        o["measuredOdIn"] = r.measuredOdIn;
+      if (r.bendRadiusFt > 0.0)
+        o["bendRadiusFt"] = r.bendRadiusFt;
       if (!r.pressureClassTag.empty())
         o["pressureClassTag"] = r.pressureClassTag;
       pipeRuns.push_back(std::move(o));
@@ -2014,7 +2020,7 @@ json BuildRoot(const AppCommandState& st) {
   auto writeUcs = [](const ucs::Ucs& u) { return UcsFrameToJson(u); };
   // REQ-155: while floating model space is entered, st.activeUcs is a VIEWPORT's frame — the
   // drawing's own UCS is parked in the stash. Persist the drawing-scoped one.
-  const ucs::Ucs& drawUcs = CadDrawingScopedUcs(st);
+  const ucs::Ucs& drawUcs = CadUcsToSave(st);
   if (!ucs::IsWorld(drawUcs)) {
     view["ucs"] = writeUcs(drawUcs);
     // A pure elevation change — world axes, origin only in Z — is exactly what the old key meant,
