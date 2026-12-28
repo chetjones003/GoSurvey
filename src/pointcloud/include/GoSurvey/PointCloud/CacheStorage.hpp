@@ -83,6 +83,10 @@ struct OpenResult {
 /// without their hidden points.
 [[nodiscard]] OpenResult Open(const std::string &cachePath, std::shared_ptr<const pointcloud::ScanView> view);
 
+/// Tells one version of a scan file from another by what the cache says of it, never 0. Any change to the file gives
+/// another number, and so does a cache that has classes where the one before had none.
+[[nodiscard]] std::uint64_t ScanVersion(const OpenCache &cache);
+
 /// What to tell the user when the view's class file is missing or belongs to another scan; empty when all is well.
 [[nodiscard]] std::string MissingClassLayer(const OpenCache &cache);
 

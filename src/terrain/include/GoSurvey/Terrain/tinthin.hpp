@@ -36,8 +36,9 @@ class PlanGridSampler {
 
 struct TinThinResult {
   std::vector<TinInputPoint> points;
-  double worst = 0.0;        ///< the farthest a point left out is from the surface of the kept ones, in height
-  bool hitMaxPoints = false;  ///< stopped at the most points allowed, before every point was within the tolerance
+  double worst = 0.0;         ///< the farthest a point left out is from the surface of the kept ones, in height
+  bool hitMaxPoints = false;  ///< stopped at the most points allowed, before every point was within the tolerance or on the
+                              ///< surface at all
 };
 
 /// The points of \p candidates whose triangulation passes within \p tolerance, in height, of all the others, or the best

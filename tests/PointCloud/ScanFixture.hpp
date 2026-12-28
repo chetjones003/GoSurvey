@@ -36,7 +36,11 @@ struct ScanFixture {
   explicit ScanFixture(const char* name, bool classes = true) : ScanFixture(name, Block(classes)) {}
   ScanFixture(const char* name, const pointcloud::PointSet& points)
       : source(std::filesystem::temp_directory_path() / name), cache(source.string() + ".gscloud") {
-    std::ofstream(source) << "scan";
+    build(points, "scan");
+  }
+  /// Writes the cache, for a source file with \p text in it.
+  void build(const pointcloud::PointSet& points, const char* text) {
+    std::ofstream(source) << text;
     std::vector<std::string> log;
     std::string err;
     const bool ok = pointcloudcache::BuildFromStreamedSource(

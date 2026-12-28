@@ -154,8 +154,19 @@ TinThinResult ThinForTin(const std::vector<TinInputPoint>& candidates, double to
       if (off > worst[tri].off)
         worst[tri] = {off, i};
     }
-    if (out.worst <= tolerance)
-      return out;
+    if (out.worst <= tolerance) {
+      // Points beyond a hull that was only partly kept were not measured: the rest of it goes in as far as there is room.
+      const std::size_t before = out.points.size();
+      for (const std::size_t i : hull)
+        if (out.points.size() < maxPoints)
+          keep(i);
+        else
+          out.hitMaxPoints = out.hitMaxPoints || !kept[i];
+      if (out.points.size() == before)
+        return out;
+      out.hitMaxPoints = false;
+      continue;
+    }
     if (out.points.size() >= maxPoints) {
       out.hitMaxPoints = true;
       return out;

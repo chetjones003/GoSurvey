@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <thread>
@@ -256,16 +257,61 @@ TEST_CASE("Hiding a class the surface does not use is nothing to it, though noth
 TEST_CASE("Rebuilding every surface is one step to undo", "[pointcloud][surface]") {
   Drawing d("gosurvey_surface_all.las");
   d.surfaceFrom("POINTCLOUDSURFACE A, ALL");
+  d.type("SURFACECREATE Other");  // has no scan to wait for
   d.settle();
   d.type("POINTCLOUDCLIP RECTANGLE INSIDE");
   d.type("0,0");
   d.type("60,60");
-  const std::size_t steps = d.st.documents[static_cast<std::size_t>(d.st.activeDrawingIdx)].undoStack.size();
+  const std::size_t steps = CadActiveUndoStackSize(d.st);
   d.type("SURFACEREBUILD");
+  CHECK(CadActiveUndoStackSize(d.st) == steps);
   d.readSurfaces();
-  CHECK(d.st.documents[static_cast<std::size_t>(d.st.activeDrawingIdx)].undoStack.size() == steps + 1);
+  CHECK(CadActiveUndoStackSize(d.st) == steps + 1);
   d.settle();
   CHECK(SurfaceRebuildStateOf(d.st, 0) == SurfaceState::Current);
+}
+
+TEST_CASE("A scan replaced by one with as many points marks its surface", "[pointcloud][surface]") {
+  Drawing d("gosurvey_surface_replaced.las");
+  d.surfaceFrom("POINTCLOUDSURFACE A, ALL");
+  d.settle();
+  const std::string saved = SerializeGoSurveyJson(d.st);
+  auto replaced = std::make_shared<CadPointCloud>(d.cloud());
+  ++replaced->scanVersion;
+  d.st.drawing.cadPointClouds.front() = replaced;
+  d.settle();
+  CHECK(SurfaceRebuildStateOf(d.st, 0) == SurfaceState::ScanChanged);
+
+  // Also when it was replaced while the drawing was closed.
+  std::filesystem::remove(d.scan.cache);
+  AppCommandState without;
+  std::vector<std::string> log;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(without, saved, log));
+  CHECK_FALSE(SurfaceScanChanged(without, without.drawing.cadSurfaces.front()));  // a scan that is not there has not changed
+  pointcloud::PointSet higher = Site();
+  higher.xyz[2] += 5.0;
+  d.scan.build(higher, "another scan");
+  AppCommandState with;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(with, saved, log));
+  CHECK(SurfaceScanChanged(with, with.drawing.cadSurfaces.front()));
+  CHECK(with.drawing.cadPointClouds.front()->sampleStale);
+}
+
+TEST_CASE("A read-only surface or project keeps its link to the scan", "[pointcloud][surface]") {
+  Drawing d("gosurvey_surface_readonly.las");
+  d.surfaceFrom("POINTCLOUDSURFACE A, ALL");
+  d.settle();
+  const std::size_t steps = CadActiveUndoStackSize(d.st);
+  d.st.drawing.cadSurfaces.front().dataShortcutReadOnly = true;
+  CHECK_FALSE(surfedit::RemoveDefinitionItem(d.st, 0, surfedit::DefinitionKind::Scan, 0, d.log));
+  d.type("POINTCLOUDSURFACE A, EVERY 10");
+  CHECK_FALSE(d.st.pointCloudSurfaceAsync);
+  CHECK(d.logged("read-only"));
+  CHECK(d.surface().scan.linked());
+  CHECK(CadActiveUndoStackSize(d.st) == steps);
+  d.st.drawing.cadSurfaces.front().dataShortcutReadOnly = false;
+  CHECK(surfedit::RemoveDefinitionItem(d.st, 0, surfedit::DefinitionKind::Scan, 0, d.log));
+  CHECK_FALSE(d.surface().scan.linked());
 }
 
 TEST_CASE("The document origin may move while a scan is read", "[pointcloud][surface]") {

@@ -16,7 +16,7 @@ stays linked to its scan, is marked out of date when the scan, a clip or a setti
    and all of it is saved with the drawing. The points join point groups, breaklines and boundaries as one more source, so
    those still rebuild the surface by themselves, without the scan.
 2. **A fingerprint tells when it is out of date.** `SurfaceScanFingerprint` is a hash of what the clouds show the surface:
-   the scan's name and size, placement, clips, thinning and, as far as they matter, classes. It is compared, not notified,
+   the scan's name, size and file version, placement, clips, thinning and, as far as they matter, classes. It is compared, not notified,
    so undo, redo and opening a drawing need no code of their own. A change that cannot reach the surface does not mark it.
 3. **Only the user starts a read.** `SurfaceState::ScanChanged` is shown and logged once; Rebuild reads the scan in the
    background and replaces the points in one undo step.

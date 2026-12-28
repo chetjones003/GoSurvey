@@ -2,6 +2,7 @@
 
 #include <GoSurvey/Core/StringUtil.hpp>
 #include "SurfaceStyle.hpp"
+#include "alignment/CadAlignmentCommands.hpp"  // ActiveProjectPointsReadOnly
 #include <GoSurvey/Terrain/surfaceanalysis.hpp>
 #include <GoSurvey/Terrain/surfacestats.hpp>
 
@@ -18,6 +19,17 @@ const char* kBandPalette[] = {"#3148F5", "#31A2F5", "#31F5C8", "#7CF531", "#F5E6
 
 bool ValidIndex(const AppCommandState& cmd, int si) {
   return si >= 0 && si < static_cast<int>(cmd.drawing.cadSurfaces.size());
+}
+
+/// Whether the definition of surface \p si may be changed. Says why not in \p log, if there is one.
+bool DefinitionEditable(const AppCommandState& cmd, int si, std::vector<std::string>* log) {
+  if (!ValidIndex(cmd, si))
+    return false;
+  const CadSurface& s = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
+  const bool project = ActiveProjectPointsReadOnly(cmd);
+  if (log && (project || s.dataShortcutReadOnly))
+    log->push_back(project ? "The project is read-only; nothing was changed." : "Surface reference \"" + s.name + "\" is read-only.");
+  return !project && !s.dataShortcutReadOnly;
 }
 
 void SubmitLine(AppCommandState& cmd, std::vector<std::string>& log, const std::string& line) {
@@ -266,7 +278,7 @@ int CreateVolumeFromParents(AppCommandState& cmd, const std::string& name, const
 
 bool RemoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, size_t index,
                           std::vector<std::string>& log) {
-  if (!ValidIndex(cmd, si))
+  if (!DefinitionEditable(cmd, si, &log))
     return false;
   CadSurface& s = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
   const char* what = "point group";
@@ -314,7 +326,7 @@ bool RemoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, siz
 
 bool MoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, size_t index, int delta,
                         std::vector<std::string>& log) {
-  if (!ValidIndex(cmd, si) || delta == 0)
+  if (!DefinitionEditable(cmd, si, &log) || delta == 0)
     return false;
   CadSurface& s = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
   const long long j = static_cast<long long>(index) + delta;
@@ -337,7 +349,7 @@ bool MoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, size_
 }
 
 bool AddPointGroup(AppCommandState& cmd, int si, const std::string& groupName, std::vector<std::string>& log) {
-  if (!ValidIndex(cmd, si))
+  if (!DefinitionEditable(cmd, si, &log))
     return false;
   CadSurface& s = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
   if (std::find(s.sourcePointGroups.begin(), s.sourcePointGroups.end(), groupName) != s.sourcePointGroups.end())
@@ -351,7 +363,7 @@ bool AddPointGroup(AppCommandState& cmd, int si, const std::string& groupName, s
 
 void AddPointFile(AppCommandState& cmd, int si, const std::string& path, const std::string& layoutName,
                   bool firstRowIsHeader, std::vector<std::string>& log) {
-  if (!ValidIndex(cmd, si))
+  if (!DefinitionEditable(cmd, si, &log))
     return;
   // Straight through the command line, so the window and SURFACEADDFILE cannot disagree about what
   // linking means — including refusing a path that cannot be read, and the undo snapshot.
@@ -362,7 +374,7 @@ void AddPointFile(AppCommandState& cmd, int si, const std::string& path, const s
 }
 
 void ImportPointFile(AppCommandState& cmd, int si, size_t fileIndex, std::vector<std::string>& log) {
-  if (!ValidIndex(cmd, si))
+  if (!DefinitionEditable(cmd, si, &log))
     return;
   // REQ-086's break-the-link, routed through the command so the window and SURFACEIMPORTFILE share
   // one definition of what it does — including refusing to drop the link when nothing imported.
@@ -408,7 +420,7 @@ bool CanMoveDefinitionRow(const std::vector<DefinitionRow>& rows, int sel, int d
 }
 
 bool MoveDefinitionRow(AppCommandState& cmd, int si, const std::vector<DefinitionRow>& rows, int sel, int delta) {
-  if (!ValidIndex(cmd, si) || !CanMoveDefinitionRow(rows, sel, delta))
+  if (!DefinitionEditable(cmd, si, nullptr) || !CanMoveDefinitionRow(rows, sel, delta))
     return false;
   CadSurface& s = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
   const DefinitionRow& r = rows[static_cast<size_t>(sel)];

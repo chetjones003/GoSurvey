@@ -95,6 +95,7 @@
     bool cacheRebuilt = false;
     pointcloud::Octree octree;
     std::int64_t totalPointCount = 0;
+    std::uint64_t scanVersion = 0;
 
     /// Same reasoning as `SurfaceRebuildAsync`'s own destructor: without this, destroying a job
     /// whose thread is still running calls `std::terminate` (closing the app mid-import would

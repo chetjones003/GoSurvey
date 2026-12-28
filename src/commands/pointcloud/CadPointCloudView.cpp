@@ -595,6 +595,7 @@ std::shared_ptr<const CadPointCloud> PointCloudReadAgain(const CadPointCloud& pc
   fresh.prioritySample = true;
   fresh.previewFromLeaves = false;
   fresh.totalPointCount = opened.cache.totalPointCount;
+  fresh.scanVersion = pointcloudcache::ScanVersion(opened.cache);
   fresh.hiddenPreview.clear();
   pc.placement.mapToDrawing(sample.xyz);
   fresh.pointsXyz = std::move(sample.xyz);

@@ -65,6 +65,7 @@
       std::string error;   ///< empty when it worked
     };
     std::vector<Target> targets;
+    std::vector<std::uint64_t> rebuildToo;  ///< other surfaces to build again after these, in the same undo step
     double originX = 0.0, originY = 0.0;  ///< the document origin the points are relative to
 
     ~PointCloudSurfaceAsync() { finishWorker(); }

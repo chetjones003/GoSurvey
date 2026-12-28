@@ -26,6 +26,7 @@ struct ScanDrawing {
     cloud->cloudCachePath = scan.cache.string();
     cloud->octree = opened.cache.octree;
     cloud->totalPointCount = opened.cache.totalPointCount;
+    cloud->scanVersion = pointcloudcache::ScanVersion(opened.cache);
     cloud->pointsXyz = all.xyz;
     cloud->intensity = all.intensity;
     cloud->classes = cloud->sourceClasses = all.classes;

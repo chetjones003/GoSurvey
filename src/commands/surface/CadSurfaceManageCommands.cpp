@@ -577,7 +577,9 @@ void RunSurfaceRebuild(AppCommandState& st, const std::string& name, std::vector
     }
     std::vector<size_t> all(st.drawing.cadSurfaces.size());
     std::iota(all.begin(), all.end(), size_t{0});
-    RereadChangedSurfaceScans(st, all, log);
+    // When a scan has to be read first, all of them wait for it, so that it is one step to undo and a surface made from
+    // another is built after it.
+    const bool reading = RereadChangedSurfaceScans(st, all, log);
     bool undoPushed = false;
     for (size_t i = 0; i < st.drawing.cadSurfaces.size(); ++i) {
       if (SurfaceScanBeingRead(st, SurfaceIdAt(st, i)))
@@ -586,11 +588,17 @@ void RunSurfaceRebuild(AppCommandState& st, const std::string& name, std::vector
         log.push_back("SURFACEREBUILD — reference \"" + st.drawing.cadSurfaces[i].name + "\" skipped; it is refreshed from its project source.");
         continue;
       }
+      if (reading) {
+        st.pointCloudSurfaceAsync->rebuildToo.push_back(SurfaceIdAt(st, i));
+        continue;
+      }
       if (!undoPushed)
         PushUndoSnapshot(st, "Rebuild surfaces");
       undoPushed = true;
       RebuildSurfaceFromSources(st, i, log);
     }
+    if (reading && !st.pointCloudSurfaceAsync->rebuildToo.empty())
+      log.push_back("SURFACEREBUILD — the other surfaces are rebuilt when the scan has been read.");
     if (undoPushed)
       BumpCadGpuCache(st);
     return;
@@ -605,7 +613,7 @@ void RunSurfaceRebuild(AppCommandState& st, const std::string& name, std::vector
     return;
   }
   const size_t index = static_cast<size_t>(si);
-  RereadChangedSurfaceScans(st, {index}, log);
+  (void)RereadChangedSurfaceScans(st, {index}, log);
   if (SurfaceScanBeingRead(st, SurfaceIdAt(st, index)))
     return;  // rebuilt when that is done
   PushUndoSnapshot(st, "Rebuild surface");

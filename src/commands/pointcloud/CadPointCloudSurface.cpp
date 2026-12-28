@@ -55,7 +55,7 @@ void HashClasses(ContentHash* hash, const std::bitset<256>& classes) {
 
 /// What a surface reads of \p pc. A class that has no part in it may be hidden and shown without a word.
 void HashCloud(ContentHash* hash, const CadPointCloud& pc, bool groundOnly) {
-  hash->add(std::filesystem::u8path(pc.sourcePath).filename().u8string()).add(pc.totalPointCount);
+  hash->add(std::filesystem::u8path(pc.sourcePath).filename().u8string()).add(pc.totalPointCount).add(pc.scanVersion);
   for (const auto* v : {&pc.placement.origin, &pc.placement.xAxis, &pc.placement.yAxis, &pc.placement.zAxis})
     for (const double d : *v)
       hash->add(d);
@@ -175,9 +175,11 @@ void ReadSurfacePoints(SurfaceRun* run, SurfaceRun::Target* target, int precisio
   } else {
     TinThinResult thin = ThinForTin(points, scan.tolerance, scan.maxPoints, [run] { return run->stopped(); });
     points = std::move(thin.points);
-    if (thin.hitMaxPoints)
+    if (thin.hitMaxPoints && thin.worst > scan.tolerance)
       note = " It stopped at the most points allowed, before every point was within " +
              FormatLinear(scan.tolerance, precision) + "; the farthest is " + FormatLinear(thin.worst, precision) + " off.";
+    else if (thin.hitMaxPoints)
+      note = " It stopped at the most points allowed, before the surface reached the whole edge of the scan.";
   }
   if (run->stopped())
     return;
@@ -281,13 +283,13 @@ CadSurfaceScan PointCloudSurfaceSettings(const AppCommandState& st) {
   return scan;
 }
 
-void RereadChangedSurfaceScans(AppCommandState& st, const std::vector<std::size_t>& surfaces, std::vector<std::string>& log) {
+bool RereadChangedSurfaceScans(AppCommandState& st, const std::vector<std::size_t>& surfaces, std::vector<std::string>& log) {
   std::vector<std::size_t> changed;
   for (const std::size_t i : surfaces)
-    if (SurfaceScanChanged(st, st.drawing.cadSurfaces[i]))
+    if (!st.drawing.cadSurfaces[i].dataShortcutReadOnly && SurfaceScanChanged(st, st.drawing.cadSurfaces[i]))
       changed.push_back(i);
   if (changed.empty() || !ReadyToRead(st, log))
-    return;
+    return false;
   EnsureEntityIds(st);
   std::vector<SurfaceRun::Target> targets;
   for (const std::size_t i : changed) {
@@ -299,9 +301,10 @@ void RereadChangedSurfaceScans(AppCommandState& st, const std::vector<std::size_
       targets.push_back(std::move(t));
   }
   if (targets.empty())
-    return;
+    return false;
   log.push_back(std::string(kVerb) + " - reading the scan again...");
   StartReading(st, std::move(targets));
+  return true;
 }
 
 void RunPointCloudSurface(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
@@ -322,6 +325,10 @@ void RunPointCloudSurface(AppCommandState& st, const std::string& args, std::vec
   }
   if (existing >= 0 && !linked) {
     log.push_back(std::string(kVerb) + " - a surface named \"" + t.name + "\" already exists.");
+    return;
+  }
+  if (linked && st.drawing.cadSurfaces[static_cast<std::size_t>(existing)].dataShortcutReadOnly) {
+    log.push_back(std::string(kVerb) + " - surface reference \"" + t.name + "\" is read-only.");
     return;
   }
   if (!ReadyToRead(st, log))
@@ -382,7 +389,16 @@ void TickPointCloudSurfaces(AppCommandState& st, std::vector<std::string>& log) 
     log.push_back(std::string(kVerb) + " - the project is read-only; nothing was changed.");
     return;
   }
-  bool undoPushed = false;
+  // One step to undo, whatever is rebuilt. The revision goes up before, so that what is built is up to date, as in
+  // AddSurface.
+  bool begun = false;
+  const auto begin = [&](const char* step) {
+    if (begun)
+      return;
+    begun = true;
+    PushUndoSnapshot(st, step);
+    BumpCadGpuCache(st);
+  };
   for (SurfaceRun::Target& t : run->targets) {
     const int index = t.surfaceId != 0 ? FindSurfaceIndexById(st, t.surfaceId) : FindSurfaceIndex(st, t.name);
     std::string why = t.error;
@@ -399,19 +415,21 @@ void TickPointCloudSurfaces(AppCommandState& st, std::vector<std::string>& log) 
     const double dx = run->originX - st.drawing.worldDocumentOriginX, dy = run->originY - st.drawing.worldDocumentOriginY;
     if (dx != 0.0 || dy != 0.0)
       t.scan.points = ShiftedInPlan(t.scan.points, dx, dy);
-    if (!undoPushed)
-      PushUndoSnapshot(st, t.surfaceId != 0 ? "Rebuild surface" : "Surface from a point cloud");
-    undoPushed = true;
+    begin(t.surfaceId == 0 ? "Surface from a point cloud" : run->rebuildToo.empty() ? "Rebuild surface" : "Rebuild surfaces");
     if (t.surfaceId == 0) {
       CadSurface surface;
       surface.name = t.name;
       surface.scan = std::move(t.scan);
       (void)AddSurface(st, std::move(surface), log);
     } else {
-      BumpCadGpuCache(st);  // before, so that what is built is up to date, as in AddSurface
       st.drawing.cadSurfaces[static_cast<std::size_t>(index)].scan = std::move(t.scan);
       RebuildSurfaceFromSources(st, static_cast<std::size_t>(index), log);
     }
     log.push_back(std::string(kVerb) + " - \"" + t.name + "\": " + t.report);
   }
+  for (const std::uint64_t id : run->rebuildToo)
+    if (const int index = FindSurfaceIndexById(st, id); index >= 0) {
+      begin("Rebuild surfaces");
+      RebuildSurfaceFromSources(st, static_cast<std::size_t>(index), log);
+    }
 }

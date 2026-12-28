@@ -1728,6 +1728,8 @@ struct CadPointCloud {
   /// Total point count in the source scan (from the cache header) — may exceed
   /// `pointsXyz.size() / 3`, which is only the preview sample's count.
   std::int64_t totalPointCount = 0;
+  /// `pointcloudcache::ScanVersion` of the cache; 0 when it is not known, as in a drawing from before this was kept.
+  std::uint64_t scanVersion = 0;
   /// Where the cache's coordinates sit in the drawing (issue #1700; AutoCAD POINTCLOUDEX groups 12
   /// and 210/211/212). MOVE, ROTATE, ROTATE3D and SCALE change this and \ref pointsXyz, never the
   /// cache: every reader of the cache maps its points through it. Identity for a new cloud.

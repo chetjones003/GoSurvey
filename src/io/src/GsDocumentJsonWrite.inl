@@ -1272,6 +1272,8 @@ json BuildRoot(const AppCommandState& st) {
       if (!pc->cloudCachePath.empty())
         c["cloudCache"] = pc->cloudCachePath;
       c["totalPointCount"] = pc->totalPointCount;
+      if (pc->scanVersion != 0)
+        c["scanVersion"] = pc->scanVersion;
       if (!pc->placement.isIdentity()) {  // omitted for an unplaced cloud, so its file is unchanged (issue #1700)
         const pointcloud::Placement& pl = pc->placement;
         c["placement"] = {{"origin", {pl.origin[0], pl.origin[1], pl.origin[2]}},

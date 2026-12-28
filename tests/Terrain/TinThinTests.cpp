@@ -77,6 +77,26 @@ TEST_CASE("ThinForTin keeps to the most points when the edge alone has more", "[
   CHECK(thin.hitMaxPoints);
 }
 
+TEST_CASE("ThinForTin does not call it done while the edge is cut short", "[terrain][tinthin]") {
+  // Flat, so only the edge needs points.
+  const auto disc = [](int around) {
+    std::vector<TinInputPoint> out;
+    for (int i = 0; i < around; ++i)
+      for (const double r : {100.0, 50.0}) {
+        const double a = i * 2.0 * 3.14159265358979323846 / around;
+        out.push_back({r * std::cos(a), r * std::sin(a), 5.0});
+      }
+    return out;
+  };
+  const TinThinResult some = ThinForTin(disc(1000), 0.1, 200);
+  CHECK(some.points.size() == 200);
+  CHECK(some.hitMaxPoints);
+  const std::vector<TinInputPoint> all = disc(130);  // more than half of the most allowed, but there is room
+  const TinThinResult whole = ThinForTin(all, 0.1, 200);
+  CHECK_FALSE(whole.hitMaxPoints);
+  CHECK(TinFitOf(whole.points, all).count >= all.size() - 2);
+}
+
 TEST_CASE("ThinForTin copes with too few points and points in a line", "[terrain][tinthin]") {
   CHECK(ThinForTin({}, 0.1, 100).points.empty());
   CHECK(ThinForTin({{0, 0, 1}, {1, 0, 2}}, 0.1, 100).points.size() == 2);

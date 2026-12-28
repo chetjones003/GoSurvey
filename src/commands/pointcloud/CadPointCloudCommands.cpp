@@ -121,6 +121,7 @@ void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job) {
 
   job->octree = opened.cache.octree;
   job->totalPointCount = opened.cache.totalPointCount;
+  job->scanVersion = pointcloudcache::ScanVersion(opened.cache);
   pointcloudcmd::ReadSample(opened.cache, pointcloudcmd::kPreviewCap, &job->preview, &job->previewLeavesRead,
                             &job->previewTotalLeaves);
   job->ok = !job->preview.xyz.empty();
@@ -148,6 +149,7 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
   cloud->cloudCachePath = job.cachePath;
   cloud->octree = std::move(job.octree);
   cloud->totalPointCount = job.totalPointCount;
+  cloud->scanVersion = job.scanVersion;
   cloud->pointsXyz = std::move(job.preview.xyz);
   cloud->colorsRgb = std::move(job.preview.colorsRgb);
   cloud->intensity = std::move(job.preview.intensity);
@@ -170,6 +172,8 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
       continue;
     auto stale = std::make_shared<CadPointCloud>(*other);
     stale->sampleStale = true;
+    stale->totalPointCount = cloud->totalPointCount;
+    stale->scanVersion = cloud->scanVersion;
     other = std::move(stale);
   }
 

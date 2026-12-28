@@ -1568,6 +1568,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       pc->sampleStale = el.value("sampleStale", false);
       if (el.contains("source"))
         pc->sourcePath = el["source"].get<std::string>();
+      pc->scanVersion = el.value("scanVersion", std::uint64_t{0});
       if (el.contains("cloudCache")) {
         pc->cloudCachePath = el["cloudCache"].get<std::string>();
         // Reopen the .gscloud cache to repopulate the octree the LOD renderer needs. A missing or
@@ -1577,6 +1578,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         const pointcloudcache::OpenResult reopened = pointcloudcache::Open(pc->cloudCachePath, pc->view);
         if (reopened.ok) {
           pc->octree = reopened.cache.octree;
+          // The scan was replaced since the drawing was saved: what was kept of it no longer fits.
+          const std::uint64_t version = pointcloudcache::ScanVersion(reopened.cache);
+          if (pc->scanVersion != 0 && pc->scanVersion != version)
+            pc->sampleStale = true;
+          pc->scanVersion = version;
           if (const std::string lost = pointcloudcache::MissingClassLayer(reopened.cache); !lost.empty()) {
             log.push_back("Point cloud " + std::to_string(cloudIdx) + " - " + lost);
             pc->view = reopened.cache.view;

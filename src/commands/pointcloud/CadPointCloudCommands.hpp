@@ -88,8 +88,9 @@ bool TickPointCloudClassify(AppCommandState& st, std::vector<std::string>& log);
 /// The scan is being read again for the surface with entity id \p surfaceId.
 [[nodiscard]] bool SurfaceScanBeingRead(const AppCommandState& st, std::uint64_t surfaceId);
 /// Starts reading the scans again of the ones of \p surfaces whose scan has changed: \ref SurfaceScanBeingRead then tells
-/// which. They are rebuilt when it is done. A surface whose clouds are gone keeps its points.
-void RereadChangedSurfaceScans(AppCommandState& st, const std::vector<std::size_t>& surfaces, std::vector<std::string>& log);
+/// which. They are rebuilt when it is done. A surface whose clouds are gone keeps its points. False when nothing was
+/// started.
+bool RereadChangedSurfaceScans(AppCommandState& st, const std::vector<std::size_t>& surfaces, std::vector<std::string>& log);
 /// Reports surfaces whose scan has changed, and makes or rebuilds the surfaces whose scans have been read. Call every
 /// service tick.
 void TickPointCloudSurfaces(AppCommandState& st, std::vector<std::string>& log);
