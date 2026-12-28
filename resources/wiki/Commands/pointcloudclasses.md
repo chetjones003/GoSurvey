@@ -17,7 +17,7 @@ it is hidden, but **Show Only This** hides it like any other.
 
 Classes come from LAS and LAZ files. A drawing with a LAS or LAZ scan attached before GoSurvey read
 classes shows them all as class 0: attach the scan again, and the copy already in the drawing gets its
-classes too. Other formats have none, so all their points start as class 0,
+classes too, unless it is on a locked layer. Other formats have none, so all their points start as class 0,
 Never classified. Use [[Commands/pointcloudclass]] to give points a class by hand and
 [[Commands/pointcloudstray]] to find stray ones.
 

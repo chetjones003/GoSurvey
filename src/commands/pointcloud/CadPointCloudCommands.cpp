@@ -41,25 +41,12 @@
 #include <utility>
 #include <vector>
 
-/// the LOD renderer pages real detail from the `.gscloud` cache directly. Keeping this bounded is
-/// what keeps the *entity itself* (and every undo snapshot sharing its pointer) cheap regardless of
-/// source scan size.
-constexpr std::int64_t kPointCloudPreviewCap = 2'000'000;
+namespace pointcloudcmd {
 
-/// Reads a spatially-representative subset of `cache`'s points, at most `previewCap` of them, by
-/// taking every `stride`-th point from EVERY leaf (stride chosen so the total lands near the cap)
-/// — sampling per leaf rather than only the first N leaves is what keeps the preview covering the
-/// whole cloud instead of just whatever octree region happened to be visited first.
-///
-/// This is a full read-back of the cache (every leaf, even though only a fraction of each is
-/// kept) — a real pass with a real cost, so `leavesReadOut`/`totalLeavesOut` (both optional) exist
-/// to report it: earlier this phase had NO progress signal at all, which read as "stuck at 100%"
-/// while the worker was genuinely still working (TASK-270 log).
-void BuildPreviewFromCache(const pointcloudcache::OpenCache& cache, std::int64_t previewCap, pointcloud::PointSet* out,
-                           std::atomic<std::int64_t>* leavesReadOut = nullptr,
-                           std::atomic<std::int64_t>* totalLeavesOut = nullptr) {
-  const std::size_t stride = static_cast<std::size_t>(
-      std::max<std::int64_t>(1, cache.totalPointCount / std::max<std::int64_t>(1, previewCap)));
+void ReadSample(const pointcloudcache::OpenCache& cache, std::int64_t previewCap, pointcloud::PointSet* out,
+                std::atomic<std::int64_t>* leavesReadOut, std::atomic<std::int64_t>* totalLeavesOut,
+                const std::atomic<bool>* cancel) {
+  const std::int64_t every = cache.totalPointCount / std::max<std::int64_t>(1, previewCap);
   if (totalLeavesOut) {
     std::int64_t leafCount = 0;
     for (const auto& n : cache.octree.nodes)
@@ -69,12 +56,16 @@ void BuildPreviewFromCache(const pointcloudcache::OpenCache& cache, std::int64_t
   pointcloud::PointSet leaf;
   for (int i = 0; i < static_cast<int>(cache.octree.nodes.size()); ++i) {
     if (!cache.octree.nodes[static_cast<size_t>(i)].isLeaf()) continue;
+    if (cancel && cancel->load(std::memory_order_acquire)) return;
     if (pointcloudcache::ReadLeaf(cache, i, &leaf))
-      for (std::size_t p = 0; p < leaf.count(); p += stride)
-        out->append(leaf, p);
+      for (std::size_t p = 0; p < leaf.count(); ++p)
+        if (pointcloud::InSample(leaf.xyz[p * 3], leaf.xyz[p * 3 + 1], leaf.xyz[p * 3 + 2], every))
+          out->append(leaf, p);
     if (leavesReadOut) leavesReadOut->fetch_add(1, std::memory_order_relaxed);
   }
 }
+
+}  // namespace pointcloudcmd
 
 /// The background half of `StartPointCloudImportAsync` (REQ-172 / ADR-060, D-2026-09-17-d — E57
 /// delivered first). Touches ONLY `*job`'s own fields plus the read-only source/cache paths —
@@ -130,7 +121,8 @@ void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job) {
 
   job->octree = opened.cache.octree;
   job->totalPointCount = opened.cache.totalPointCount;
-  BuildPreviewFromCache(opened.cache, kPointCloudPreviewCap, &job->preview, &job->previewLeavesRead, &job->previewTotalLeaves);
+  pointcloudcmd::ReadSample(opened.cache, pointcloudcmd::kPreviewCap, &job->preview, &job->previewLeavesRead,
+                            &job->previewTotalLeaves);
   job->ok = !job->preview.xyz.empty();
   if (!job->ok) job->errorMessage = "internal error: preview sample came back empty";
   job->done.store(true, std::memory_order_release);
@@ -161,30 +153,26 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
   cloud->intensity = std::move(job.preview.intensity);
   cloud->classes = job.preview.classes;
   cloud->sourceClasses = std::move(job.preview.classes);
-
-  if (job.cacheRebuilt) {
-    // Another attachment of the same scan reads the new cache too: what it kept of the old one no longer fits.
-    st.pointCloudOpenCaches.clear();
-    for (auto& other : st.drawing.cadPointClouds) {
-      if (!other || other->cloudCachePath != job.cachePath)
-        continue;
-      auto fresh = std::make_shared<CadPointCloud>(*cloud);
-      fresh->placement = other->placement;
-      fresh->placement.mapToDrawing(fresh->pointsXyz);
-      std::shared_ptr<const CadPointCloud> next = fresh;
-      if (other->view) {
-        std::string why;
-        next = PointCloudWithView(*fresh, *other->view, &why);
-        if (!next) {
-          log.push_back("POINTCLOUDATTACH - the clips and classes of another copy of this scan were taken off: " + why);
-          next = std::move(fresh);
-        }
-      }
-      other = std::move(next);
-    }
-  }
+  cloud->prioritySample = true;
 
   PushUndoSnapshot(st, "Import point cloud");
+  if (job.cacheRebuilt)
+    st.pointCloudOpenCaches.clear();
+  for (std::size_t i = 0; i < st.drawing.cadPointClouds.size(); ++i) {
+    auto& other = st.drawing.cadPointClouds[i];
+    if (!other || other->cloudCachePath != job.cachePath)
+      continue;
+    // Another attachment of the same scan. What it kept of a cache that has been replaced no longer fits, so it has to be
+    // read again even on a locked layer; one that only lacks the classes read since is left as it is there.
+    const bool lacksClasses =
+        !cloud->sourceClasses.empty() && other->sourceClasses.empty() && other->hiddenPreview.classes.empty();
+    if (!job.cacheRebuilt && (!lacksClasses || pointcloudcmd::LockedLayerOf(st, i)))
+      continue;
+    auto stale = std::make_shared<CadPointCloud>(*other);
+    stale->sampleStale = true;
+    other = std::move(stale);
+  }
+
   st.drawing.cadPointClouds.push_back(cloud);
   st.drawing.cadPointCloudAttrs.push_back(MakeNewEntityAttrs(st));
   BumpCadGpuCache(st);
@@ -287,7 +275,7 @@ static pointcloud::PointSet CollectPointCloudsForExport(const AppCommandState& s
     if (cloud.hasOutOfCoreCache()) {
       const pointcloudcache::OpenResult opened = pointcloudcache::Open(cloud.cloudCachePath, cloud.view);
       if (opened.ok) {
-        BuildPreviewFromCache(opened.cache, opened.cache.totalPointCount, &own);  // a cap of everything: every point
+        pointcloudcmd::ReadSample(opened.cache, opened.cache.totalPointCount, &own);  // a cap of everything: every point
         cloud.placement.mapToDrawing(own.xyz);  // where the cloud is placed (issue #1700)
       }
     }

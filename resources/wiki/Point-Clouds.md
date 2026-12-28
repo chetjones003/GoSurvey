@@ -45,6 +45,10 @@ file beside the scan's `.gscloud` index. Keep the two together. When a `.gsclass
 drawing still opens, with the classes the scan came with and the ones you painted, and the command line
 says so. Stray points then have to be found again.
 
+Now and then the command line says that GoSurvey is *reading the scan again to bring its preview up to
+date*. It does this in the background after a `.gsclass` file was lost, or when a large scan from an older
+drawing is thinned. You can keep working meanwhile.
+
 ---
 
 ## Related

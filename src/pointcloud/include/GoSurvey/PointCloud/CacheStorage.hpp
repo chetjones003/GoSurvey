@@ -60,10 +60,13 @@ struct OpenCache {
   bool hasClasses = false;
   std::int64_t totalPointCount = 0;
   SourceStamp stamp;
-  /// Which points exist for the drawing. Every read of the cache goes through it, so a hidden point reaches nobody.
+  /// Which points exist for the drawing. Every read of the cache goes through it, so a hidden point reaches nobody. When
+  /// the class file it names is lost, this is the view without it: its painted regions are back in `classEdits`.
   std::shared_ptr<const pointcloud::ScanView> view;
-  /// The view's class file is there and belongs to this cache; without it the scan's own classes are used.
+  /// The view's class file is there and belongs to this cache.
   bool classLayerOk = false;
+  /// The class file the view named, when it is missing or belongs to another scan. The scan's own classes are used.
+  std::string lostClassFile;
 };
 
 /// Reads a cache's header + octree structure (not point data) from `cachePath`. `ok` is false and

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <memory>
 #include <random>
+#include <utility>
 
 namespace pointcloudcache {
 
@@ -599,9 +600,12 @@ OpenResult Open(const std::string &cachePath, std::shared_ptr<const pointcloud::
                          stamp.sizeBytes == cache.stamp.sizeBytes && stamp.mtimeTicks == cache.stamp.mtimeTicks &&
                          count == cache.totalPointCount && size == kClassHeaderSize + count;
   }
-  if (!view->classLayer.empty() && !cache.classLayerOk && !view->layerEdits.empty()) {
+  if (!view->classLayer.empty() && !cache.classLayerOk) {
+    cache.lostClassFile = ClassFilePath(cachePath, view->classLayer);
     auto fallback = std::make_shared<pointcloud::ScanView>(*view);
-    fallback->classEdits.insert(fallback->classEdits.begin(), view->layerEdits.begin(), view->layerEdits.end());
+    fallback->classLayer.clear();
+    fallback->classEdits = std::exchange(fallback->layerEdits, {});
+    fallback->classEdits.insert(fallback->classEdits.end(), view->classEdits.begin(), view->classEdits.end());
     view = std::move(fallback);
   }
   cache.view = std::move(view);
@@ -609,8 +613,8 @@ OpenResult Open(const std::string &cachePath, std::shared_ptr<const pointcloud::
 }
 
 std::string MissingClassLayer(const OpenCache &cache) {
-  if (!cache.view || cache.view->classLayer.empty() || cache.classLayerOk) return {};
-  return "the file with its worked-out classes (" + ClassFilePath(cache.cachePath, cache.view->classLayer) +
+  if (cache.lostClassFile.empty()) return {};
+  return "the file with its worked-out classes (" + cache.lostClassFile +
          ") is missing or belongs to another scan. The classes the scan came with are used, with the ones painted by "
          "hand.";
 }

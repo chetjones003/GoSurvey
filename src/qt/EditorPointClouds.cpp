@@ -246,7 +246,7 @@ class PointCloudClassesWindow final : public QDialog {
     classRow->addWidget(new QLabel("Change points to", this));
     m_PaintClass = new QComboBox(this);
     m_PaintClass->setObjectName("pointCloudClassesPaint");
-    for (int c = 0; c < pointcloud::kNamedClassCount; ++c) m_PaintClass->addItem(ClassSwatch(c), ClassLabel(c), c);
+    for (int c = 0; c < 256; ++c) m_PaintClass->addItem(ClassSwatch(c), ClassLabel(c), c);
     classRow->addWidget(m_PaintClass, 1);
     connect(m_PaintClass, &QComboBox::activated, this,
             [this] { m_State.pointCloudPaintClass = m_PaintClass->currentData().toInt(); });
@@ -270,14 +270,8 @@ class PointCloudClassesWindow final : public QDialog {
   void Sync() {
     const QSignalBlocker blockColor(m_ColorByClass);
     m_ColorByClass->setChecked(m_State.pointCloudDisplay.colorScheme == PointCloudColorScheme::Classification);
-    if (m_PaintClass->currentData().toInt() != m_State.pointCloudPaintClass && !m_PaintClass->view()->isVisible()) {
-      int row = m_PaintClass->findData(m_State.pointCloudPaintClass);
-      if (row < 0) {  // one of the classes the standard does not name, set from the command line
-        row = m_PaintClass->count();
-        m_PaintClass->addItem(ClassSwatch(m_State.pointCloudPaintClass), ClassLabel(m_State.pointCloudPaintClass), m_State.pointCloudPaintClass);
-      }
-      m_PaintClass->setCurrentIndex(row);
-    }
+    if (m_PaintClass->currentIndex() != m_State.pointCloudPaintClass && !m_PaintClass->view()->isVisible())
+      m_PaintClass->setCurrentIndex(m_State.pointCloudPaintClass);  // a row for each class, in order
 
     const auto workedOn = PointCloudsWorkedOn(m_State);
     Clouds clouds(workedOn.begin(), workedOn.end());
@@ -631,6 +625,7 @@ void EditorWindow::ShowPointCloudClasses() {
 // keeps the Classes window up to date.
 void EditorWindow::ServicePointCloudTools() {
   TickPointCloudStray(m_State, m_Log);
+  TickPointCloudRefresh(m_State, m_Log);
   auto* progressDialog = findChild<QDialog*>("pointCloudStrayProgress");
   const auto* run = m_State.pointCloudStrayAsync.get();
   if (!run) {

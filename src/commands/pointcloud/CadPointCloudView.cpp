@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <sstream>
 
 using pointcloud::ScanView;
@@ -44,31 +45,43 @@ std::vector<std::uint64_t> TargetClouds(const AppCommandState& st) {
   return ids;
 }
 
-std::vector<std::uint64_t> StartOn(AppCommandState& st, const char* verb, std::vector<std::string>& log) {
+const CadLayerRow* LockedLayerOf(const AppCommandState& st, std::size_t index) {
+  if (index >= st.drawing.cadPointCloudAttrs.size())
+    return nullptr;
+  const std::string& name = st.drawing.cadPointCloudAttrs[index].layer;
+  const CadLayerRow* layer = FindDrawingLayerRowCi(st, name.empty() ? "0" : name);
+  return layer && layer->locked ? layer : nullptr;
+}
+
+std::vector<std::uint64_t> Changeable(const AppCommandState& st, const char* verb, const std::vector<std::uint64_t>& ids,
+                                      std::vector<std::string>& log) {
   if (ActiveProjectPointsReadOnly(st)) {
     log.push_back(std::string(verb) + " - the project is read-only; nothing was changed.");
     return {};
   }
+  std::vector<std::uint64_t> may;
+  for (const std::uint64_t id : ids) {
+    const int index = IndexOfCloud(st, id);
+    if (index < 0)
+      log.push_back(std::string(verb) + " - the point cloud is no longer in the drawing.");
+    else if (const CadLayerRow* layer = LockedLayerOf(st, static_cast<std::size_t>(index)))
+      log.push_back(std::string(verb) + " - the point cloud is on locked layer \"" + layer->name +
+                    "\"; unlock the layer to change it.");
+    else
+      may.push_back(id);
+  }
+  return may;
+}
+
+std::vector<std::uint64_t> StartOn(AppCommandState& st, const char* verb, std::vector<std::string>& log) {
   if (st.pointCloudStrayAsync) {
     log.push_back(std::string(verb) + " - wait for the search for stray points to finish, or cancel it.");
     return {};
   }
-  std::vector<std::uint64_t> ids;
-  bool locked = false;
-  for (const std::uint64_t id : TargetClouds(st)) {
-    const std::string& name = st.drawing.cadPointCloudAttrs[static_cast<std::size_t>(IndexOfCloud(st, id))].layer;
-    const CadLayerRow* layer = FindDrawingLayerRowCi(st, name.empty() ? "0" : name);
-    if (!layer || !layer->locked) {
-      ids.push_back(id);
-      continue;
-    }
-    locked = true;
-    log.push_back(std::string(verb) + " - the point cloud is on locked layer \"" + layer->name +
-                  "\"; unlock the layer to change it.");
-  }
-  if (ids.empty() && !locked)
+  const std::vector<std::uint64_t> ids = TargetClouds(st);
+  if (ids.empty())
     log.push_back(std::string(verb) + " - there is no visible point cloud in this drawing.");
-  return ids;
+  return Changeable(st, verb, ids, log);
 }
 
 void MapToCache(const pointcloud::Placement& place, std::vector<double>* xyz) {
@@ -160,41 +173,55 @@ double ThinnedShare(const pointcloudcache::OpenCache& unthinned, double spacing)
   return before > 0 ? static_cast<double>(after) / static_cast<double>(before) : 1.0;
 }
 
-/// The points \p cache shows, from its first leaves that have any, for a view too narrow for the preview to have a
-/// single one. \p wholeCount is about how many there are.
-pointcloud::PointSet PointsFromLeaves(const pointcloudcache::OpenCache& cache, std::int64_t* wholeCount) {
-  constexpr std::size_t kLeaves = 400, kEnough = 200000;
+/// How far to look in the scan for points a view shows when the sample has none of them.
+struct Search {
+  std::size_t maxLeaves = 100;  ///< about what the user can wait for
+  const std::atomic<bool>* cancel = nullptr;
+};
+
+/// The points \p cache shows, from its first leaves that have any. \p wholeCount is about how many there are, and
+/// \p searchedAll whether the search came to an end.
+pointcloud::PointSet PointsFromLeaves(const pointcloudcache::OpenCache& cache, const Search& search,
+                                      std::int64_t* wholeCount, bool* searchedAll) {
+  constexpr std::size_t kEnough = 200000;
   const std::vector<int> leaves = LeavesOf(cache.octree);
   pointcloud::PointSet found, leaf;
   std::size_t read = 0;
-  for (; read < std::min(kLeaves, leaves.size()) && found.count() < kEnough; ++read)
+  for (; read < std::min(search.maxLeaves, leaves.size()) && found.count() < kEnough; ++read) {
+    if (search.cancel && search.cancel->load(std::memory_order_acquire))
+      break;
     if (pointcloudcache::ReadLeaf(cache, leaves[read], &leaf))
       for (std::size_t p = 0; p < leaf.count(); ++p)
         found.append(leaf, p);
-  if (read > 0)
-    *wholeCount = std::llround(static_cast<double>(found.count()) * static_cast<double>(leaves.size()) /
-                               static_cast<double>(read));
+  }
+  *searchedAll = read == leaves.size();
+  *wholeCount = read == 0 ? 0
+                          : std::llround(static_cast<double>(found.count()) * static_cast<double>(leaves.size()) /
+                                         static_cast<double>(read));
   return found;
 }
 
 /// Replaces the view of each of \p ids as one undo step. \p change edits a copy of the cloud's view and returns false
-/// when it leaves it as it was.
+/// when it leaves it as it was. With \p mustShow, a cloud that would have no points left is not changed.
 void ChangeViews(AppCommandState& st, const std::vector<std::uint64_t>& ids, const std::string& verb,
                  const std::string& what, const std::function<bool(const CadPointCloud&, ScanView*)>& change,
-                 std::vector<std::string>& log) {
+                 std::vector<std::string>& log, bool mustShow = false) {
   std::vector<std::pair<std::size_t, std::shared_ptr<const CadPointCloud>>> changed;
-  bool refused = false;
+  const std::vector<std::uint64_t> may = Changeable(st, verb.c_str(), ids, log);
+  bool refused = may.empty();
   std::int64_t shown = 0, total = 0;
-  for (const std::uint64_t id : ids) {
-    const int index = IndexOfCloud(st, id);
-    if (index < 0)
-      continue;
-    const CadPointCloud& pc = *st.drawing.cadPointClouds[static_cast<std::size_t>(index)];
+  for (const std::uint64_t id : may) {
+    const auto index = static_cast<std::size_t>(IndexOfCloud(st, id));
+    const CadPointCloud& pc = *st.drawing.cadPointClouds[index];
     ScanView view = pc.view ? *pc.view : ScanView{};
     if (!change(pc, &view))
       continue;
     std::string why;
     std::shared_ptr<const CadPointCloud> next = PointCloudWithView(pc, std::move(view), &why);
+    if (next && mustShow && next->pointsXyz.empty() && !next->sampleStale) {
+      next = nullptr;
+      why = "that would leave no points of " + std::filesystem::u8path(pc.sourcePath).filename().u8string() + ".";
+    }
     if (!next) {
       log.push_back(verb + " - " + why);
       refused = true;
@@ -202,7 +229,7 @@ void ChangeViews(AppCommandState& st, const std::vector<std::uint64_t>& ids, con
     }
     shown += PointCloudShownCount(*next);
     total += WholeCount(*next);
-    changed.emplace_back(static_cast<std::size_t>(index), std::move(next));
+    changed.emplace_back(index, std::move(next));
   }
   if (changed.empty()) {
     if (!refused)
@@ -213,7 +240,8 @@ void ChangeViews(AppCommandState& st, const std::vector<std::uint64_t>& ids, con
   for (auto& [index, next] : changed)
     st.drawing.cadPointClouds[index] = std::move(next);
   BumpCadGpuCache(st);
-  log.push_back(verb + " - " + what + ": about " + PercentText(static_cast<double>(shown) / static_cast<double>(total)) +
+  log.push_back(verb + " - " + what + ": " +
+                (shown > 0 ? "about " + PercentText(static_cast<double>(shown) / static_cast<double>(total)) : "nothing") +
                 " of the scan is shown.");
 }
 
@@ -388,9 +416,9 @@ void RunPointCloudClasses(AppCommandState& st, const std::string& args, std::vec
   ChangeViews(st, ids, "POINTCLOUDCLASSES", "classes shown changed", showHide, log);
 }
 
-}  // namespace
-
-std::shared_ptr<const CadPointCloud> PointCloudWithView(const CadPointCloud& pc, ScanView view, std::string* why) {
+/// See \ref PointCloudWithView.
+std::shared_ptr<const CadPointCloud> SeenThrough(const CadPointCloud& pc, ScanView view, const Search& search,
+                                                 std::string* why) {
   if (!pc.placement.isSimilarity()) {
     *why = "the point cloud's placement cannot be used.";
     return nullptr;
@@ -416,12 +444,18 @@ std::shared_ptr<const CadPointCloud> PointCloudWithView(const CadPointCloud& pc,
   out->sourceClasses.clear();
   out->hiddenPreview.clear();
   out->previewFromLeaves = false;
-  out->view = view.empty() ? nullptr : std::make_shared<const ScanView>(view);
   pointcloudcache::OpenResult opened;
   if (pc.hasOutOfCoreCache()) {
-    opened = pointcloudcache::Open(pc.cloudCachePath, out->view);
+    opened = pointcloudcache::Open(pc.cloudCachePath, std::make_shared<const ScanView>(view));
     out->octree = opened.ok ? opened.cache.octree : pointcloud::Octree{};
   }
+  if (!pointcloudcache::MissingClassLayer(opened.cache).empty()) {
+    view = *opened.cache.view;
+    out->sampleStale = true;  // its classes came from that file
+  }
+  if (opened.ok && view.spacing > 0.0 && !pc.prioritySample && static_cast<std::int64_t>(points.count()) < pc.totalPointCount)
+    out->sampleStale = true;  // thinning this sample does not leave the points that thinning the scan does
+  out->view = view.empty() ? nullptr : std::make_shared<const ScanView>(view);
   MapToCache(pc.placement, &points.xyz);
   const pointcloud::Bounds box = BoundsOf(points.xyz);
   double share = 1.0;
@@ -439,16 +473,17 @@ std::shared_ptr<const CadPointCloud> PointCloudWithView(const CadPointCloud& pc,
     view.apply(box, &points, &out->hiddenPreview, &out->sourceClasses);
     share = static_cast<double>(points.count()) / sampled;
   }
-  out->shownPointCount = out->view ? std::max<std::int64_t>(1, std::llround(static_cast<double>(WholeCount(pc)) * share)) : 0;
-  if (points.xyz.empty() && opened.ok) {
-    points = PointsFromLeaves(opened.cache, &out->shownPointCount);
-    out->previewFromLeaves = true;
+  out->shownPointCount = 0;
+  if (!points.xyz.empty()) {
+    if (out->view)
+      out->shownPointCount = std::max<std::int64_t>(1, std::llround(static_cast<double>(WholeCount(pc)) * share));
+  } else if (opened.ok) {
+    bool searchedAll = false;
+    points = PointsFromLeaves(opened.cache, search, &out->shownPointCount, &searchedAll);
+    out->previewFromLeaves = !points.xyz.empty();
     out->sourceClasses = points.classes;
-  }
-  if (points.xyz.empty()) {
-    *why = "that would leave no points, or next to none, of " +
-           std::filesystem::u8path(pc.sourcePath).filename().u8string() + ".";
-    return nullptr;
+    if (points.xyz.empty() && !searchedAll)
+      out->sampleStale = true;  // there may be some further on
   }
   pc.placement.mapToDrawing(points.xyz);
   pc.placement.mapToDrawing(out->hiddenPreview.xyz);
@@ -457,6 +492,52 @@ std::shared_ptr<const CadPointCloud> PointCloudWithView(const CadPointCloud& pc,
   out->intensity = std::move(points.intensity);
   out->classes = std::move(points.classes);
   return out;
+}
+
+}  // namespace
+
+std::shared_ptr<const CadPointCloud> PointCloudWithView(const CadPointCloud& pc, ScanView view, std::string* why) {
+  return SeenThrough(pc, std::move(view), {}, why);
+}
+
+std::shared_ptr<const CadPointCloud> PointCloudReadAgain(const CadPointCloud& pc, const std::atomic<bool>& cancel,
+                                                         std::string* note) {
+  // The sample is taken with the classes of the view's class file, as they are what its regions are painted over.
+  const auto open = [&](ScanView view) {
+    return pointcloudcache::Open(pc.cloudCachePath, std::make_shared<const ScanView>(std::move(view)));
+  };
+  ScanView view = pc.view ? *pc.view : ScanView{};
+  ScanView classesOnly;
+  classesOnly.classLayer = view.classLayer;
+  pointcloudcache::OpenResult opened = open(classesOnly);
+  if (opened.ok && !opened.cache.lostClassFile.empty()) {
+    *note = pointcloudcache::MissingClassLayer(opened.cache);
+    opened = open(view);
+    view = *opened.cache.view;
+    opened = open({});
+  }
+  if (!opened.ok) {
+    *note = opened.errorMessage;
+    return nullptr;
+  }
+  pointcloud::PointSet sample;
+  ReadSample(opened.cache, kPreviewCap, &sample, nullptr, nullptr, &cancel);
+  if (cancel.load(std::memory_order_acquire) || sample.xyz.empty()) {
+    *note = "its points could not be read.";
+    return nullptr;
+  }
+  CadPointCloud fresh = pc;
+  fresh.sampleStale = false;
+  fresh.prioritySample = true;
+  fresh.previewFromLeaves = false;
+  fresh.totalPointCount = opened.cache.totalPointCount;
+  fresh.hiddenPreview.clear();
+  pc.placement.mapToDrawing(sample.xyz);
+  fresh.pointsXyz = std::move(sample.xyz);
+  fresh.colorsRgb = std::move(sample.colorsRgb);
+  fresh.intensity = std::move(sample.intensity);
+  fresh.sourceClasses = std::move(sample.classes);
+  return SeenThrough(fresh, std::move(view), {std::numeric_limits<std::size_t>::max(), &cancel}, note);
 }
 
 std::int64_t PointCloudShownCount(const CadPointCloud& pc) {
@@ -678,7 +759,7 @@ bool PointCloudRegionSession::apply(AppCommandState& st, std::vector<std::string
               !clip    ? "painted " + pointcloud::ClassName(toClass)
               : inside ? "clipped to the inside"
                        : "clipped to the outside",
-              addRegion, log);
+              addRegion, log, clip);
   outline_.clear();
   heights_.clear();
   if (!clip)

@@ -22,6 +22,13 @@ inline constexpr std::uint8_t kMaxLasClass = 31;
 [[nodiscard]] constexpr std::uint8_t LasClass(std::uint8_t cls) {
   return cls <= kMaxLasClass ? cls : kClassUnclassified;
 }
+/// A number for a point that depends on where it is and nothing else, spread evenly over all 64-bit values. A sample is
+/// the points with the lowest ones, and thinning keeps the lowest in each cube: so thinning a sample never leaves a
+/// point that thinning the whole scan does not. \p x, \p y, \p z are cache coordinates.
+[[nodiscard]] std::uint64_t PointPriority(double x, double y, double z);
+/// Whether a sample of about one point in \p every has this one.
+[[nodiscard]] bool InSample(double x, double y, double z, std::int64_t every);
+
 /// The classes the LAS standard names: 0 to 18.
 inline constexpr int kNamedClassCount = 19;
 /// "Ground", or "Class 40" for one the standard leaves to the user.

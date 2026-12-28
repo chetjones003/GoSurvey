@@ -1708,6 +1708,12 @@ struct CadPointCloud {
   /// The view shows too little for the sample to have any of it, so \ref pointsXyz was read from the cache instead. The
   /// sample is then all in \ref hiddenPreview.
   bool previewFromLeaves = false;
+  /// The sample is the points `pointcloud::InSample` picks, so thinning it agrees with thinning the scan. False in
+  /// drawings from before that.
+  bool prioritySample = false;
+  /// The preview does not match what the cache gives through \ref view, and is to be read again: see
+  /// \ref TickPointCloudRefresh.
+  bool sampleStale = false;
   /// Absolute path to the source scan file (E57/LAS/LAZ/PTS/PTX), for the Properties panel and log.
   std::string sourcePath;
   /// Absolute path to the `.gscloud` sidecar cache (ADR-060) this cloud was built from — empty for

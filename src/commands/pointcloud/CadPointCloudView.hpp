@@ -5,6 +5,7 @@
 
 #include <GoSurvey/Math/ray3d.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -15,10 +16,16 @@
 /// the scan or its cache. Each change replaces the immutable cloud with one holding another `pointcloud::ScanView`, so it
 /// is one undo step, and everything that reads the cloud follows by itself.
 
-/// \p pc seen through \p view: preview, octree and classes brought up to date. Null with \p why set when the view cannot
-/// be used or would leave next to nothing.
+/// \p pc seen through \p view: preview, octree and classes brought up to date. It may show nothing at all. Null with \p why
+/// set when the view cannot be used. What takes too long to find out here is left to \ref TickPointCloudRefresh.
 [[nodiscard]] std::shared_ptr<const CadPointCloud> PointCloudWithView(const CadPointCloud& pc, pointcloud::ScanView view,
                                                                       std::string* why);
+
+/// \p pc with its preview read again from the scan. Takes as long as reading the whole scan: for a worker. Null when it
+/// could not be read or \p cancel was set; \p note is what to tell the user, if anything.
+[[nodiscard]] std::shared_ptr<const CadPointCloud> PointCloudReadAgain(const CadPointCloud& pc,
+                                                                       const std::atomic<bool>& cancel,
+                                                                       std::string* note);
 
 enum class PointCloudShape : std::uint8_t { Rectangle, Polygon, Box };
 

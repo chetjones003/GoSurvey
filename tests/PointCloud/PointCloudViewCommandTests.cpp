@@ -3,12 +3,15 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -22,6 +25,18 @@
 using Catch::Approx;
 
 namespace {
+
+/// Lets the previews that are out of date be read again.
+void Refresh(AppCommandState& st, std::vector<std::string>& log) {
+  TickPointCloudRefresh(st, log);
+  for (int i = 0; i < 1000 && st.pointCloudRefreshAsync; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    TickPointCloudRefresh(st, log);
+  }
+  REQUIRE_FALSE(st.pointCloudRefreshAsync);
+  for (const auto& pc : st.drawing.cadPointClouds)
+    CHECK_FALSE(pc->sampleStale);
+}
 
 struct Drawing {
   ScanFixture scan;
@@ -174,7 +189,7 @@ TEST_CASE("POINTCLOUDTHIN thins and brings every point back", "[pointcloud][scan
   Drawing d("gosurvey_viewcmd_thin.las");
   d.type("POINTCLOUDTHIN 10");
   CHECK(d.scanCount() < kAll / 100u);
-  CHECK(d.cloud().pointCount() == 6 * 6 * 2);
+  CHECK(d.cloud().pointCount() == 7 * 7 * 3);
   d.type("POINTCLOUDTHIN OFF");
   CHECK_FALSE(d.cloud().view);
   CHECK(d.cloud().pointCount() == ScanFixture::kCount);
@@ -202,8 +217,21 @@ TEST_CASE("Counts after thinning come from the scan, not the sparse preview", "[
   d.sparse(700);  // so far apart that thinning drops next to none of them
   d.type("POINTCLOUDTHIN 2");
   const double kept = static_cast<double>(d.scanCount());
-  REQUIRE(kept < kAll / 6.0);
+  REQUIRE(kept < kAll / 5.0);
   CHECK(static_cast<double>(PointCloudShownCount(d.cloud())) == Approx(kept).epsilon(0.02));
+  // Every so-many-th point is no sample thinning can agree on: it is taken again.
+  CHECK(d.cloud().sampleStale);
+  Refresh(d.st, d.log);
+  CHECK(d.cloud().prioritySample);
+  const pointcloud::PointSet scan = d.scan.read(*d.cloud().view);
+  std::set<std::array<double, 3>> left;
+  for (std::size_t i = 0; i < scan.count(); ++i)
+    left.insert({scan.xyz[i * 3], scan.xyz[i * 3 + 1], scan.xyz[i * 3 + 2]});
+  const std::vector<double>& p = d.cloud().pointsXyz;
+  std::size_t strangers = 0;
+  for (std::size_t i = 0; i < p.size(); i += 3)
+    strangers += left.count({p[i], p[i + 1], p[i + 2]}) == 0 ? 1 : 0;
+  CHECK(strangers == 0u);
   d.type("POINTCLOUDTHIN 0.0001");
   CHECK(d.log.back().find("0.001 or more") != std::string::npos);
 }
@@ -230,6 +258,59 @@ TEST_CASE("A view the preview has nothing of is filled from the scan", "[pointcl
   d.type("POINTCLOUDUNCLIP");
   CHECK(d.cloud().pointsXyz == sample);
   CHECK_FALSE(d.cloud().previewFromLeaves);
+}
+
+TEST_CASE("Every class can be hidden, and shown again", "[pointcloud][scanview]") {
+  Drawing d("gosurvey_viewcmd_allhidden.las");
+  d.type("POINTCLOUDCLASSES ONLY 9");  // it has none
+  REQUIRE(d.cloud().view);
+  CHECK(d.cloud().pointCount() == 0);
+  CHECK_FALSE(d.cloud().sampleStale);  // small enough to be sure
+  CHECK(PointCloudShownCount(d.cloud()) == 0);
+  CHECK(d.scanCount() == 0u);
+  const PointCloudClassUse use = PointCloudClassesInUse(d.st);
+  CHECK(use.share[2] == Approx(0.05));
+  CHECK(use.share[5] == Approx(0.95));
+
+  AppCommandState back;
+  std::vector<std::string> log;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(back, SerializeGoSurveyJson(d.st), log));
+  REQUIRE(back.drawing.cadPointClouds.size() == 1);
+  CHECK(back.drawing.cadPointClouds.front()->hiddenPreview.count() == kAll);
+
+  d.type("POINTCLOUDCLASSES SHOW 2");
+  CHECK(d.scanCount() == 3600u);
+  d.type("POINTCLOUDCLASSES SHOW ALL");
+  CHECK(d.cloud().pointCount() == ScanFixture::kCount);
+}
+
+TEST_CASE("A cloud locked while a region is drawn is left alone", "[pointcloud][scanview]") {
+  Drawing d("gosurvey_viewcmd_lockedlater.las");
+  CadLayerRow layer;
+  layer.name = "SCAN";
+  d.st.drawing.drawingLayerTable.push_back(layer);
+  d.st.drawing.cadPointCloudAttrs.front().layer = "SCAN";
+  d.type("POINTCLOUDCLASS 6 RECTANGLE");
+  d.type("0,0");
+  d.st.drawing.drawingLayerTable.back().locked = true;
+  d.type("10,10");
+  d.type("");
+  CHECK_FALSE(d.cloud().view);
+  d.st.drawing.drawingLayerTable.back().locked = false;
+  d.type("POINTCLOUDSTRAY 1.5 30");
+  REQUIRE(d.st.pointCloudStrayAsync);
+  d.st.drawing.drawingLayerTable.back().locked = true;
+  for (int i = 0; i < 1000 && d.st.pointCloudStrayAsync; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    TickPointCloudStray(d.st, d.log);
+  }
+  CHECK_FALSE(d.cloud().view);
+  CHECK(d.log.back().find("locked") != std::string::npos);
+  CHECK(std::none_of(std::filesystem::directory_iterator(d.scan.source.parent_path()), std::filesystem::directory_iterator(),
+                     [&](const auto& e) {
+                       return e.path().extension() == ".gsclass" &&
+                              e.path().filename().string().rfind(d.scan.source.filename().string(), 0) == 0;
+                     }));
 }
 
 TEST_CASE("A hidden class the preview has none of can be found again", "[pointcloud][scanview]") {
@@ -277,6 +358,19 @@ TEST_CASE("Painted classes outlive a lost class file", "[pointcloud][scanview]")
   CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.find("is missing") != std::string::npos; }));
   const pointcloud::PointSet all = d.scan.read(*back.drawing.cadPointClouds.front()->view);
   CHECK(std::count(all.classes.begin(), all.classes.end(), std::uint8_t{6}) == 10 * 10 * 20);
+  // The preview still has the lost file's classes until it is read again.
+  REQUIRE(back.drawing.cadPointClouds.front()->sampleStale);
+  Refresh(back, log);
+  const CadPointCloud& mended = *back.drawing.cadPointClouds.front();
+  CHECK(mended.pointsXyz == all.xyz);
+  CHECK(mended.classes == all.classes);
+  CHECK(mended.view->classLayer.empty());
+
+  // Lost while the drawing is open, found out by the next change.
+  d.type("POINTCLOUDCLASSES SHOW ALL");
+  CHECK(d.cloud().sampleStale);
+  Refresh(d.st, d.log);
+  CHECK(d.cloud().classes == d.scan.read(*d.cloud().view).classes);
 }
 
 TEST_CASE("Attaching a scan again gives an older attachment its classes", "[pointcloud][scanview]") {
@@ -309,14 +403,29 @@ TEST_CASE("Attaching a scan again gives an older attachment its classes", "[poin
   old->placement.origin[0] = 100.0;
   st.drawing.cadPointClouds.front() = old;
   CHECK(PointCloudClassesInUse(st).unread);
-  std::filesystem::remove(files.cache);
+  const bool rebuilt = GENERATE(true, false);  // false: another drawing has brought the cache up to date already
+  if (rebuilt)
+    std::filesystem::remove(files.cache);
   attach();
+  Refresh(st, log);
   REQUIRE(st.drawing.cadPointClouds.size() == 2);
   const CadPointCloud& first = *st.drawing.cadPointClouds.front();
   CHECK(first.pointCount() == 150);
   CHECK(first.pointsXyz.front() >= 150.0);  // still where it was moved to
   CHECK(st.drawing.cadPointClouds.back()->pointCount() == 200);
   CHECK_FALSE(PointCloudClassesInUse(st).unread);
+  REQUIRE(DoUndo(st, log));
+  REQUIRE(st.drawing.cadPointClouds.size() == 1);
+  CHECK(st.drawing.cadPointClouds.front() == old);
+
+  // On a locked layer it is read again only when it has to be.
+  CadLayerRow layer;
+  layer.name = "SCAN";
+  layer.locked = true;
+  st.drawing.drawingLayerTable.push_back(layer);
+  st.drawing.cadPointCloudAttrs.front().layer = "SCAN";
+  attach();
+  CHECK(st.drawing.cadPointClouds.front() == old);
 }
 
 TEST_CASE("A cloud on a locked layer is left alone", "[pointcloud][scanview]") {

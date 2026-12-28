@@ -58,8 +58,11 @@ std::shared_ptr<const CadPointCloud> PointCloudAt(const CadPointCloud& pc, const
   const pointcloudcache::OpenResult opened = pointcloudcache::Open(moved->cloudCachePath, moved->view);
   if (opened.ok) {
     moved->octree = opened.cache.octree;
-    if (const std::string lost = pointcloudcache::MissingClassLayer(opened.cache); !lost.empty())
+    if (const std::string lost = pointcloudcache::MissingClassLayer(opened.cache); !lost.empty()) {
       log.push_back("Point cloud " + fs::u8path(file).filename().u8string() + " - " + lost);
+      moved->view = opened.cache.view;
+      moved->sampleStale = true;  // its classes came from that file
+    }
   } else
     log.push_back("Point cloud " + fs::u8path(file).filename().u8string() + " - .gscloud cache unavailable (" +
                   opened.errorMessage + "); showing preview sample only until re-imported.");

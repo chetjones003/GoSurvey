@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <unordered_set>
+#include <cstring>
+#include <limits>
+#include <unordered_map>
 
 namespace pointcloud {
 namespace {
@@ -56,6 +58,25 @@ struct CellHash {
 };
 
 }  // namespace
+
+std::uint64_t PointPriority(double x, double y, double z) {
+  std::uint64_t h = 0;
+  for (const double v : {x, y, z}) {
+    // Rounded, so that moving a scan and working its cache coordinates out again gives the same number.
+    const double rounded = std::round(v * 1.0e4) + 0.0;  // + 0.0: no negative zero
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &rounded, sizeof(bits));
+    h += bits + 0x9e3779b97f4a7c15ull;  // splitmix64
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull;
+    h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
+    h ^= h >> 31;
+  }
+  return h;
+}
+
+bool InSample(double x, double y, double z, std::int64_t every) {
+  return every <= 1 || PointPriority(x, y, z) < std::numeric_limits<std::uint64_t>::max() / static_cast<std::uint64_t>(every);
+}
 
 std::string ClassName(std::uint8_t cls) {
   static constexpr const char* kNames[kNamedClassCount] = {
@@ -188,34 +209,54 @@ void ScanView::apply(const Bounds& box, PointSet* points, PointSet* removed,
     if (e.region.overlap(box) != Region::Overlap::None)
       here.classEdits.push_back(e);
 
-  std::unordered_set<std::array<std::int64_t, 3>, CellHash> cells;
+  std::vector<std::uint8_t> classes(n);
+  std::vector<bool> keep(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    const double* p = &points->xyz[i * 3];
+    classes[i] = here.classOf(p[0], p[1], p[2], points->classes.empty() ? std::uint8_t{0} : points->classes[i]);
+    keep[i] = !hidden && here.shows(p[0], p[1], p[2], classes[i]);
+  }
+  if (spacing > 0.0) {
+    struct Best {
+      std::uint64_t priority;
+      std::size_t point;
+    };
+    // The cubes start off to the side: scans are often on round numbers, and a point on a cube's face could fall either
+    // way once the cloud is moved.
+    const auto cell = [this](double v) { return static_cast<std::int64_t>(std::floor(v / spacing + 0.381966)); };
+    std::unordered_map<std::array<std::int64_t, 3>, Best, CellHash> cells;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (!keep[i])
+        continue;
+      const double* p = &points->xyz[i * 3];
+      const Best mine{PointPriority(p[0], p[1], p[2]), i};
+      const auto [it, first] = cells.insert({{cell(p[0]), cell(p[1]), cell(p[2])}, mine});
+      if (first)
+        continue;
+      const bool better = mine.priority < it->second.priority;
+      keep[better ? it->second.point : i] = false;
+      if (better)
+        it->second = mine;
+    }
+  }
+
   PointSet kept;
   std::vector<std::uint8_t> keptSource;
   const bool writeClasses = !points->classes.empty() || !classEdits.empty();
   for (std::size_t i = 0; i < n; ++i) {
-    const double x = points->xyz[i * 3], y = points->xyz[i * 3 + 1], z = points->xyz[i * 3 + 2];
-    const std::uint8_t source = points->classes.empty() ? std::uint8_t{0} : points->classes[i];
-    const std::uint8_t cls = here.classOf(x, y, z, source);
-    bool keep = !hidden && here.shows(x, y, z, cls);
-    if (keep && spacing > 0.0)
-      keep = cells
-                 .insert({static_cast<std::int64_t>(std::floor(x / spacing)),
-                          static_cast<std::int64_t>(std::floor(y / spacing)),
-                          static_cast<std::int64_t>(std::floor(z / spacing))})
-                 .second;
-    if (!keep) {
+    if (!keep[i]) {
       if (removed)
         removed->append(*points, i);
       continue;
     }
     if (keptSourceClasses && !points->classes.empty())
-      keptSource.push_back(source);
+      keptSource.push_back(points->classes[i]);
     kept.append(*points, i);
     if (writeClasses) {
       if (points->classes.empty())
-        kept.classes.push_back(cls);
+        kept.classes.push_back(classes[i]);
       else
-        kept.classes.back() = cls;
+        kept.classes.back() = classes[i];
     }
   }
   *points = std::move(kept);

@@ -2,10 +2,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -173,6 +175,34 @@ TEST_CASE("Thinning: at most one point to a cube in each leaf, and every channel
   for (std::size_t i = 0; i < p.count(); ++i)
     if (p.intensity[i] != static_cast<float>(p.xyz[i * 3] - 0.25))
       FAIL("a channel lost its point");
+}
+
+TEST_CASE("Thinning a sample leaves only points that thinning the scan leaves", "[pointcloud][scanview]") {
+  PointSet all;
+  for (int i = 0; i < 20000; ++i)  // on round numbers, as scans often are
+    all.xyz.insert(all.xyz.end(), {(i * 7919 % 1000) * 0.01, (i * 104729 % 1000) * 0.01, (i * 31 % 50) * 0.01});
+  PointSet sample;
+  for (std::size_t i = 0; i < all.count(); ++i)
+    if (pointcloud::InSample(all.xyz[i * 3], all.xyz[i * 3 + 1], all.xyz[i * 3 + 2], 20))
+      sample.append(all, i);
+  CHECK(sample.count() > 700u);
+  CHECK(sample.count() < 1300u);
+
+  ScanView view;
+  view.spacing = 0.5;
+  const pointcloud::Bounds box{0.0, 0.0, 0.0, 10.0, 10.0, 1.0};
+  const std::size_t sampled = sample.count();
+  view.apply(box, &all);
+  view.apply(box, &sample);
+  REQUIRE(sample.count() > 0u);
+  REQUIRE(sample.count() < sampled);
+  std::set<std::array<double, 3>> kept;
+  for (std::size_t i = 0; i < all.count(); ++i)
+    kept.insert({all.xyz[i * 3], all.xyz[i * 3 + 1], all.xyz[i * 3 + 2]});
+  std::size_t strangers = 0;
+  for (std::size_t i = 0; i < sample.count(); ++i)
+    strangers += kept.count({sample.xyz[i * 3], sample.xyz[i * 3 + 1], sample.xyz[i * 3 + 2]}) == 0 ? 1 : 0;
+  CHECK(strangers == 0u);
 }
 
 TEST_CASE("Stray points: found alone, not inside the scan nor in a dense cluster", "[pointcloud][scanview]") {

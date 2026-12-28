@@ -65,7 +65,7 @@
     /// Points that have landed in a completed octree leaf during the recursive split (phase 2) —
     /// reaches \ref totalPointsEstimate exactly when the build finishes.
     std::atomic<std::int64_t> pointsFinalized{0};
-    /// Leaves read back while assembling the preview sample (phase 3 — `BuildPreviewFromCache`).
+    /// Leaves read back while assembling the preview sample (phase 3 — `pointcloudcmd::ReadSample`).
     /// This phase reads the WHOLE cache back off disk (every leaf, to subsample it), a full pass
     /// with its own real cost that earlier had no progress reporting at all — the exact cause of
     /// a bar stuck at 100% while the worker was still genuinely working (TASK-270 log).

@@ -57,6 +57,7 @@ void FindStrayPoints(StrayRun* run, StrayRun::Target* target) {
     target->error = "the scan's cache could not be opened (" + opened.errorMessage + ").";
     return;
   }
+  target->classesLost = !opened.cache.lostClassFile.empty();
   const pointcloudcache::OpenCache& cache = opened.cache;
   const double scale = pc.placement.scale();
   const bool automatic = !(run->distance > 0.0);
@@ -187,12 +188,17 @@ void TickPointCloudStray(AppCommandState& st, std::vector<std::string>& log) {
     if (why.empty() && (!now || now->view != t.cloud->view || now->cloudCachePath != t.cloud->cloudCachePath ||
                         now->pointsXyz.size() != t.cloud->pointsXyz.size()))
       why = "the point cloud was changed meanwhile; run it again.";
+    if (why.empty() && Changeable(st, "POINTCLOUDSTRAY", {t.entityId}, log).empty()) {
+      DiscardClassFile(t);
+      continue;
+    }
     if (why.empty() && t.strayCount == 0)
       why = "no stray points found.";
     if (why.empty()) {
       CadPointCloud classed = *now;
       classed.sourceClasses = t.previewClasses;
       classed.hiddenPreview.classes = t.hiddenPreviewClasses;
+      classed.sampleStale = classed.sampleStale || t.classesLost;
       ScanView view = now->view ? *now->view : ScanView{};
       view.layerEdits.insert(view.layerEdits.end(), view.classEdits.begin(), view.classEdits.end());
       view.classEdits.clear();  // the file has them in it

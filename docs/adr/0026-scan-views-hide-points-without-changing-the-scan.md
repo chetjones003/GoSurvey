@@ -25,11 +25,19 @@ scan. Snaps, extraction, surfaces and exports must all agree on which points are
 6. **Counts are measured where the preview cannot tell.** The preview is a sample of about two million points. It gives
    the share a clip or class leaves, but thinning is measured on a few full leaves, and a view too narrow for the
    sample gets its preview from the leaves.
+7. **A sample and the scan agree on thinning.** Each point has a number worked out from its coordinates alone
+   (`pointcloud::PointPriority`). The preview samples the points with the lowest numbers, and thinning keeps the lowest
+   in each cube, so a point that thinning leaves in the preview is always one it leaves in the scan.
+8. **A preview that no longer fits is read again in the background** (`CadPointCloud::sampleStale`): after its class file
+   was lost, its cache rebuilt, a sample from before point 7 thinned, or a search for the few points left of a very
+   large scan cut short. It is not an undo step, and it happens on a locked layer too: it corrects what is drawn and
+   edits nothing.
 
 ## Consequences
 
 - A clip costs nothing up front, whatever the size of the scan. Each leaf read costs a little more with every rule.
 - Unused `.gsclass` files stay on disk: no drawing can know that another has stopped using one.
-- A missing `.gsclass` file falls back to the classes the scan came with and the painted regions, and the drawing says so when it opens.
+- A missing `.gsclass` file falls back to the classes the scan came with and the painted regions, for good, and the drawing says so when it opens.
+- Every class can be hidden, which leaves a cloud with nothing to draw. A clip that would leave nothing is refused.
 - Thinning is worked out leaf by leaf, so two points either side of a leaf boundary can be closer than the spacing.
 - A LAS or LAZ cache built before this change has no classes and is rebuilt when the scan is next attached.

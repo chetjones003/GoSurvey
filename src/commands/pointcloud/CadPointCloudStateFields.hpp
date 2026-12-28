@@ -17,6 +17,7 @@
       std::string layer;  ///< the class file written
       std::vector<std::uint8_t> previewClasses, hiddenPreviewClasses;
       std::int64_t strayCount = 0;
+      bool classesLost = false;  ///< the class file the cloud had was gone, so the preview's classes are not the scan's
       double distance = 0.0;  ///< used, drawing units
       std::string error;      ///< empty when it worked
     };
@@ -35,3 +36,23 @@
     }
   };
   std::unique_ptr<PointCloudStrayAsync> pointCloudStrayAsync;
+
+  /// Previews being read again from their scans (`CadPointCloud::sampleStale`): a one-shot worker like the one above,
+  /// started and reaped by \ref TickPointCloudRefresh.
+  struct PointCloudRefreshAsync {
+    struct Target {
+      std::shared_ptr<const CadPointCloud> was;
+      std::shared_ptr<const CadPointCloud> now;  ///< null when the scan could not be read
+      std::string note;                          ///< for the log
+    };
+    std::vector<Target> targets;
+    std::atomic<bool> cancelRequested{false};
+    std::atomic<bool> done{false};
+    std::thread thread;
+
+    ~PointCloudRefreshAsync() {
+      cancelRequested.store(true, std::memory_order_release);
+      if (thread.joinable()) thread.join();
+    }
+  };
+  std::unique_ptr<PointCloudRefreshAsync> pointCloudRefreshAsync;

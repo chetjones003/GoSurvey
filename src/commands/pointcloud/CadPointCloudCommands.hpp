@@ -60,6 +60,10 @@ struct PointCloudClassUse {
 /// Reaps a finished POINTCLOUDSTRAY run: one undo step, or a logged reason. Call every service tick.
 void TickPointCloudStray(AppCommandState& st, std::vector<std::string>& log);
 
+/// Reads the preview of every cloud marked `sampleStale` again in the background, and swaps it in when done. The user did
+/// not ask for it and what the drawing shows of the scan stays the same, so it is no undo step. Call every service tick.
+void TickPointCloudRefresh(AppCommandState& st, std::vector<std::string>& log);
+
 /// What POINTCLOUDCLIP and POINTCLOUDCLASS rubber-band with the cursor as the next pick, two points a segment. Empty
 /// while neither is active.
 [[nodiscard]] std::vector<ray3d::Vec3> PointCloudRegionPreview(const AppCommandState& st, const ray3d::Vec3& cursor);
