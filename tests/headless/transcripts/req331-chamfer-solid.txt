@@ -63,9 +63,11 @@ EXPECT SOLIDPROPS 0 1600 880 8 12 6
 # The selection survives every refusal: nothing happened, so there is nothing to re-pick.
 EXPECT SUBOBJECTEDGES 1
 
-# --- Two edges of a square corner MITER, and the third stays sharp ------------------------------------
-# The prisms (20 and 40) share a pyramid of 8/3 at the corner: volume 1600 - 60 + 8/3. The two bevels are
-# trapezoids 2*sqrt(2) wide, 18*sqrt(2) and 38*sqrt(2); the flat faces left add up to 760.
+# --- Two of a corner's three edges --------------------------------------------------------------------
+# The two bevels meet in a mitre, on the plane midway between them, and the third edge stays sharp but shorter.
+# Volume 1600 - 30*4/2 + 8/3. Area: the flat faces keep 764 less two end triangles of 2, and the bevels are
+# 60*sqrt(2) less 2*sqrt(2) each for the mitre.
+# Topology: the corner becomes two vertices and each far end two, so V+3; one face per edge, so F+2.
 
 NEW
 VIEWANGLES 135 20
@@ -75,7 +77,8 @@ EXPECT SUBOBJECTEDGES 1
 SUBOBJECT 0 5 8 0.5 0.5
 EXPECT SUBOBJECTEDGES 2
 CMD CHAMFER 2
-EXPECT SOLIDPROPS 0 1542.6666667 839.1959595 11 17 8
+EXPECT LOG "bevelled at distance"
+EXPECT SOLIDPROPS 0 1542.6666666667 839.1959594929 11 17 8
 CHECK ALL
 
 # --- Two edges that share NOTHING are one operation --------------------------------------------------

@@ -351,6 +351,107 @@ TEST_CASE("Corners of sloped lines match AutoCAD and stay on the lines", "[handm
   CHECK(std::fabs(b.z0 - 6.485562705) < 1e-9);
 }
 
+TEST_CASE("A polyline's corner is cut in the plane its two sides share", "[handmath][corners][issue1952]") {
+  const auto draw = [](const std::vector<ray3d::Vec3>& corners) {
+    Table t(false);
+    std::vector<Corner> plan;
+    for (const ray3d::Vec3& c : corners) plan.push_back({c.x, c.y, 0.0});
+    t.Draw(plan, false);
+    for (size_t i = 0; i < corners.size(); ++i) t.st.drawing.userPolylineVerts[i * 3 + 2] = corners[i].z;
+    return t;
+  };
+  const auto at = [](const Table& t, size_t v) {
+    const std::vector<double>& xyz = t.st.drawing.userPolylineVerts;
+    return ray3d::Vec3{xyz[v * 3], xyz[v * 3 + 1], xyz[v * 3 + 2]};
+  };
+  const auto near = [](const ray3d::Vec3& p, const ray3d::Vec3& q) { return ray3d::Length(ray3d::Sub(p, q)) < 1e-8; };
+  // The middle of the arc that leaves corner v, from the bulge and its plane.
+  const auto middle = [&](const Table& t, size_t v) {
+    const CadDrawingEntityStore& d = t.st.drawing;
+    const ray3d::Vec3 a = at(t, v), b = at(t, v + 1);
+    const ray3d::Vec3 normal{d.userPolylineVertsNormal[v * 3], d.userPolylineVertsNormal[v * 3 + 1], d.userPolylineVertsNormal[v * 3 + 2]};
+    const ray3d::Vec3 half = ray3d::Scale(ray3d::Sub(b, a), 0.5);
+    return ray3d::Add(ray3d::Add(a, half), ray3d::Scale(ray3d::Cross(half, normal), d.userPolylineVertsBulge[v]));
+  };
+
+  // The sloped corner AutoCAD rounded above, drawn as one polyline.
+  Table sloped = draw({{-10, 0, 0}, {0, 0, 5}, {0, -10, 9}});
+  sloped.Settings("F", 3, 0);
+  sloped.Pick(-5, 0);
+  sloped.Pick(0, -5);
+  REQUIRE(sloped.st.drawing.userPolylineVerts.size() == 12);
+  CHECK(near(at(sloped, 1), {-2.269129986, 0, 3.865435007}));
+  CHECK(near(at(sloped, 2), {0, -2.355512357, 5.942204943}));
+
+  // Upright, seen from the front, turning up and turning down. Its two sides are one line in plan.
+  const double diagonal = 2.0 - std::sqrt(2.0);
+  for (const double up : {1.0, -1.0}) {
+    const auto seen = [&](Table& t, const char* op, bool trim) {
+      t.st.cornerTrimMode = trim ? 1 : 0;
+      t.Settings(op, 2, 2);
+      for (const ray3d::Vec3 to : {ray3d::Vec3{5, 0, 0}, ray3d::Vec3{10, 0, 4 * up}}) {
+        const ray3d::Ray ray{{to.x, -50, to.z}, {0, 1, 0}};
+        SubmitViewportPick(t.st, to.x, 0, t.log, false, false, &ray);
+      }
+    };
+    const std::vector<ray3d::Vec3> corner = {{0, 0, 0}, {10, 0, 0}, {10, 0, 8 * up}};
+    Table t = draw(corner);
+    seen(t, "F", true);
+    REQUIRE(t.st.drawing.userPolylineVerts.size() == 12);
+    CHECK(near(at(t, 1), {8, 0, 0}));
+    CHECK(near(at(t, 2), {10, 0, 2 * up}));
+    CHECK(near(middle(t, 1), {10 - diagonal, 0, diagonal * up}));
+
+    Table beveled = draw(corner);
+    seen(beveled, "D", true);
+    REQUIRE(beveled.st.drawing.userPolylineVerts.size() == 12);
+    CHECK(near(at(beveled, 1), {8, 0, 0}));
+    CHECK(near(at(beveled, 2), {10, 0, 2 * up}));
+
+    Table loose = draw(corner);
+    seen(loose, "F", false);
+    CHECK(loose.st.drawing.userPolylineVerts.size() == 9);
+    REQUIRE(loose.st.drawing.userArcs.size() == 1);
+    const CadArc& arc = loose.st.drawing.userArcs[0];
+    CHECK(near(CurvePointAt(CurvePlane(arc), arc.r, arc.startRad + 0.5 * arc.sweepRad), {10 - diagonal, 0, diagonal * up}));
+  }
+
+  // An arc under the camera ray is refused as an arc, not taken for the straight side beyond its chord.
+  Table curved = draw({{0, 0, 0}, {10, 0, 0}, {10, 0, 1}, {0, 0, 1}});
+  curved.st.drawing.userPolylineVertsBulge = {1.0, 0.0, 0.0, 0.0};
+  curved.st.drawing.userPolylineVertsNormal = {0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+  curved.Settings("F", 1, 0);
+  const ray3d::Vec3 top = middle(curved, 0);
+  CHECK(near(top, {5, 0, 5}));
+  const ray3d::Ray onArc{{top.x, -50, top.z}, {0, 1, 0}};
+  SubmitViewportPick(curved.st, top.x, 0, curved.log, false, false, &onArc);
+  CHECK(curved.Said("is an arc"));
+
+  // On a big arc too, with a straight side half a foot outside it where it is picked.
+  const double turn = 0.5 * 3.14159265358979323846 + 0.5 * 3.14159265358979323846 / 32.0;
+  const ray3d::Vec3 out{std::cos(turn), 0, std::sin(turn)}, side{-out.z, 0, out.x}, centre{1000, 0, 0};
+  const auto from = [&](double away, double along) {
+    return ray3d::Add(centre, ray3d::Add(ray3d::Scale(out, away), ray3d::Scale(side, along)));
+  };
+  Table big = draw({{0, 0, 0}, {2000, 0, 0}, from(1000.5, -500), from(1000.5, 500)});
+  big.st.drawing.userPolylineVertsBulge = {1.0, 0.0, 0.0, 0.0};
+  big.st.drawing.userPolylineVertsNormal = {0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+  big.Settings("F", 1, 0);
+  const ray3d::Vec3 picked = from(1000, 0);
+  const ray3d::Ray onBigArc{{picked.x, -50, picked.z}, {0, 1, 0}};
+  SubmitViewportPick(big.st, picked.x, 0, big.log, false, false, &onBigArc);
+  CHECK(big.Said("is an arc"));
+
+  Table inLine = draw({{0, 0, 0}, {0, 0, 5}, {0, 0, 9}});
+  inLine.Settings("F", 1, 0);
+  for (const double z : {2.0, 7.0}) {
+    const ray3d::Ray ray{{0, -50, z}, {0, 1, 0}};
+    SubmitViewportPick(inLine.st, 0, 0, inLine.log, false, false, &ray);
+  }
+  CHECK(inLine.Said("no corner to cut"));
+  CHECK(inLine.st.drawing.userPolylineVerts.size() == 9);
+}
+
 TEST_CASE("Parallel lines are capped on the outside, and corners can be left untrimmed", "[handmath][corners][issue1908]") {
   for (const bool paper : {false, true}) {
     Table cap(paper);
