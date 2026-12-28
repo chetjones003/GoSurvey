@@ -59,9 +59,9 @@ void HashCloud(ContentHash* hash, const CadPointCloud& pc, bool groundOnly) {
   for (const auto* v : {&pc.placement.origin, &pc.placement.xAxis, &pc.placement.yAxis, &pc.placement.zAxis})
     for (const double d : *v)
       hash->add(d);
-  if (!pc.view)
-    return;
-  const pointcloud::ScanView& view = *pc.view;
+  // No view is the same as one that hides nothing, and hashes the same.
+  static const pointcloud::ScanView kWhole;
+  const pointcloud::ScanView& view = pc.view ? *pc.view : kWhole;
   HashClips(hash, view.clips);
   hash->add(view.spacing);
   if (groundOnly)
@@ -107,26 +107,12 @@ struct OpenScan {
   pointcloud::Placement placement;
 };
 
-/// Gives \p use every point the surface uses, in drawing and in cache coordinates. False when stopped or \p error was
-/// set.
+/// \ref ReadScanPoints of every one of \p scans.
 template <class Use>
 bool ForEachPoint(SurfaceRun* run, const std::vector<OpenScan>& scans, bool groundOnly, std::string* error, Use use) {
-  for (const OpenScan& scan : scans) {
-    const bool read = ReadScan(scan.cache, run, error, [&](const pointcloud::PointSet& leaf) {
-      for (std::size_t i = 0; i < leaf.count(); ++i) {
-        if (groundOnly && ClassAt(leaf, i) != pointcloud::kClassGround)
-          continue;
-        const double* p = &leaf.xyz[i * 3];
-        double at[3];
-        scan.placement.toDrawing(p[0], p[1], p[2], at);
-        use(at, p);
-      }
-      return true;
-    });
-    if (!read)
-      return false;
-  }
-  return true;
+  return std::all_of(scans.begin(), scans.end(), [&](const OpenScan& scan) {
+    return ReadScanPoints(scan.cache, scan.placement, groundOnly, run, error, use);
+  });
 }
 
 /// Reads and thins the points for one surface. Runs on the worker.
@@ -149,10 +135,15 @@ void ReadSurfacePoints(SurfaceRun* run, SurfaceRun::Target* target, int precisio
   const double area = (extent.maxX - extent.minX) * (extent.maxY - extent.minY);
   double cell = std::max(even ? scan.spacing : std::max(spacing, std::sqrt(area / kMaxThinningCells)), 2.0 * kTinPlanEpsilon);
   std::unique_ptr<PlanGridSampler> grid;
+  std::int64_t used = 0;
   for (;;) {
     grid = std::make_unique<PlanGridSampler>(extent.minX, extent.minY, extent.maxX, extent.maxY, cell);
+    used = 0;
     if (!ForEachPoint(run, scans, scan.groundOnly, &target->error,
-                      [&](const double* at, const double*) { grid->measure(at[0], at[1], at[2]); }))
+                      [&](const double* at, const double*) {
+                        grid->measure(at[0], at[1], at[2]);
+                        ++used;
+                      }))
       return;
     const std::size_t filled = grid->filledCells();
     if (!even || filled <= scan.maxPoints)
@@ -162,11 +153,9 @@ void ReadSurfacePoints(SurfaceRun* run, SurfaceRun::Target* target, int precisio
     run->pointsToRead += total;
   }
   std::vector<TinInputPoint> checks;
-  const std::int64_t every = std::max<std::int64_t>(1, total / kCheckPoints);
-  std::size_t used = 0;
+  const std::int64_t every = std::max<std::int64_t>(1, used / kCheckPoints);
   if (!ForEachPoint(run, scans, scan.groundOnly, &target->error, [&](const double* at, const double* p) {
         grid->pick(at[0], at[1], at[2]);
-        ++used;
         if (pointcloud::InSample(p[0], p[1], p[2], every))
           checks.push_back({at[0], at[1], at[2]});
       }))
@@ -192,11 +181,13 @@ void ReadSurfacePoints(SurfaceRun* run, SurfaceRun::Target* target, int precisio
   }
   if (run->stopped())
     return;
-  const TinFitReport fit = TinFitOf(points, checks);
+  const TinFitReport fit = TinFitOf(points, checks, [run] { return run->stopped(); });
   target->report = std::to_string(points.size()) + " of " + std::to_string(used) +
-                   (scan.groundOnly ? " ground points" : " points") + " used. The scan is " +
-                   FormatLinear(fit.average, precision) + " from the surface on average, " +
-                   FormatLinear(fit.worst, precision) + " at worst." + note;
+                   (scan.groundOnly ? " ground points" : " points") + " used. " +
+                   (fit.count == 0 ? std::string("How far the scan is from the surface could not be checked.")
+                                   : "The scan is " + FormatLinear(fit.average, precision) + " from the surface on average, " +
+                                         FormatLinear(fit.worst, precision) + " at worst.") +
+                   note;
   auto xyz = std::make_shared<std::vector<double>>();
   xyz->reserve(points.size() * 3);
   for (const TinInputPoint& p : points)
@@ -227,12 +218,8 @@ void StartReading(AppCommandState& st, std::vector<SurfaceRun::Target> targets) 
 bool ReadyToRead(const AppCommandState& st, std::vector<std::string>& log) {
   if (ActiveProjectPointsReadOnly(st))
     log.push_back(std::string(kVerb) + " - the project is read-only; nothing was changed.");
-  else if (st.pointCloudSurfaceAsync)
-    log.push_back(std::string(kVerb) + " - wait for the scan being read to finish, or cancel it.");
-  else if (st.pointCloudClassifyAsync)
-    log.push_back(std::string(kVerb) + " - wait for the search of the scan to finish, or cancel it.");
   else
-    return true;
+    return NoScanJobRunning(st, kVerb, log);
   return false;
 }
 
@@ -288,11 +275,9 @@ bool SurfaceScanBeingRead(const AppCommandState& st, std::uint64_t surfaceId) {
 }
 
 CadSurfaceScan PointCloudSurfaceSettings(const AppCommandState& st) {
-  CadSurfaceScan scan = st.pointCloudSurface;
-  if (!(scan.tolerance > 0.0))
-    scan.tolerance = RoundLengthFromFeet(st, 0.1);
-  if (!(scan.spacing > 0.0))
-    scan.spacing = RoundLengthFromFeet(st, 5.0);
+  CadSurfaceScan scan = st.pointCloudSurfaceFeet;
+  scan.tolerance = scan.tolerance > 0.0 ? scan.tolerance / FeetPerUnit(st) : RoundLengthFromFeet(st, 0.1);
+  scan.spacing = scan.spacing > 0.0 ? scan.spacing / FeetPerUnit(st) : RoundLengthFromFeet(st, 5.0);
   return scan;
 }
 
@@ -320,10 +305,7 @@ void RereadChangedSurfaceScans(AppCommandState& st, const std::vector<std::size_
 }
 
 void RunPointCloudSurface(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
-  std::vector<std::string> parts;
-  std::istringstream in(args);
-  for (std::string part; std::getline(in, part, ',');)
-    parts.push_back(StringUtil::trimCopy(part));
+  const std::vector<std::string> parts = StringUtil::splitCommaFields(args);
   SurfaceRun::Target t;
   t.name = parts.empty() ? std::string() : parts.front();
   const int existing = t.name.empty() ? -1 : FindSurfaceIndex(st, t.name);
@@ -357,13 +339,25 @@ void RunPointCloudSurface(AppCommandState& st, const std::string& args, std::vec
   t.clouds = ReadableClouds(st, t.scan, log);
   if (t.clouds.empty())
     return;
-  st.pointCloudSurface = t.scan;
-  st.pointCloudSurface.cloudIds.clear();
-  st.pointCloudSurface.points.reset();
+  st.pointCloudSurfaceFeet = t.scan;
+  st.pointCloudSurfaceFeet.cloudIds.clear();
+  st.pointCloudSurfaceFeet.points.reset();
+  st.pointCloudSurfaceFeet.tolerance *= FeetPerUnit(st);
+  st.pointCloudSurfaceFeet.spacing *= FeetPerUnit(st);
   log.push_back(std::string(kVerb) + " - reading the scan for surface \"" + t.name + "\"...");
   std::vector<SurfaceRun::Target> targets;
   targets.push_back(std::move(t));
   StartReading(st, std::move(targets));
+}
+
+void CancelScanJobs(AppCommandState& st) {
+  const auto cancel = [](const auto& job) {
+    if (job)
+      job->cancelRequested.store(true, std::memory_order_release);
+  };
+  cancel(st.pointCloudClassifyAsync);
+  cancel(st.pointCloudSurfaceAsync);
+  cancel(st.pointCloudGridAsync);
 }
 
 void TickPointCloudSurfaces(AppCommandState& st, std::vector<std::string>& log) {
@@ -392,9 +386,9 @@ void TickPointCloudSurfaces(AppCommandState& st, std::vector<std::string>& log) 
   for (SurfaceRun::Target& t : run->targets) {
     const int index = t.surfaceId != 0 ? FindSurfaceIndexById(st, t.surfaceId) : FindSurfaceIndex(st, t.name);
     std::string why = t.error;
-    // A scan clipped or moved meanwhile gives a surface that is marked out of date. One that is gone means another drawing.
+    // A scan clipped or moved meanwhile gives a surface that is marked out of date.
     if (why.empty() && (CloudsOf(st, t.scan).size() < t.scan.cloudIds.size() || (t.surfaceId != 0 && index < 0)))
-      why = "the drawing it was for was changed or closed meanwhile; run it again.";
+      why = "it, or a point cloud it is made from, was deleted meanwhile.";
     if (why.empty() && t.surfaceId == 0 && index >= 0)
       why = "a surface named \"" + t.name + "\" was made meanwhile.";
     if (!why.empty()) {

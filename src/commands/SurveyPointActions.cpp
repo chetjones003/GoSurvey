@@ -234,6 +234,21 @@ std::string CreatePointsLayer(AppCommandState& st) {
   return EnsureDrawingLayer(st, typed);
 }
 
+/// Adds the point and its label. What the user typed is the raw code too (REQ-066); they diverge only when the description
+/// is edited later.
+static void AppendNewSurveyPoint(AppCommandState& st, int id, double easting, double northing, double elevation,
+                                 const std::string& layer, const std::string& description, std::vector<std::string>* log) {
+  SurveyPoint p{};
+  p.id = id;
+  p.easting = easting;
+  p.northing = northing;
+  p.elevation = elevation;
+  p.layer = layer;
+  p.description = p.rawDescription = description;
+  st.drawing.surveyPoints.push_back(std::move(p));
+  EnsureSurveyPointLabelMtext(st, st.drawing.surveyPoints.size() - 1, log);
+}
+
 std::string PlaceNewSurveyPoints(AppCommandState& st, const std::vector<double>& xyz, const std::string& description) {
   std::unordered_set<int> used;
   for (const SurveyPoint& p : st.drawing.surveyPoints)
@@ -246,20 +261,13 @@ std::string PlaceNewSurveyPoints(AppCommandState& st, const std::vector<double>&
   for (size_t i = 0; i + 2 < xyz.size(); i += 3) {
     while (!used.insert(id).second)
       id += step;
-    SurveyPoint p{};
-    p.id = id;
-    p.easting = xyz[i];
-    p.northing = xyz[i + 1];
-    p.elevation = xyz[i + 2];
-    p.layer = layer;
-    p.description = p.rawDescription = description;
-    st.drawing.surveyPoints.push_back(std::move(p));
-    EnsureSurveyPointLabelMtext(st, st.drawing.surveyPoints.size() - 1, nullptr);
+    AppendNewSurveyPoint(st, id, xyz[i], xyz[i + 1], xyz[i + 2], layer, description, nullptr);
     if (i == 0)
       first = id;
     last = id;
   }
-  st.drawing.createPointsNextId = last + step;
+  if (st.drawing.createPointsOpts.sequentialNumbering)
+    st.drawing.createPointsNextId = last + step;
   RebuildFieldToFinish(st, nullptr);
   return "numbers " + std::to_string(first) + " to " + std::to_string(last);
 }
@@ -279,23 +287,12 @@ bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, d
     // One undo step: the point, its label and any Object Layers layer they create (REQ-361).
     if (pushUndo)
       PushUndoSnapshot(st, "Create point");
-    SurveyPoint p{};
-    p.id = id;
-    p.easting = easting;
-    p.northing = northing;
-    p.elevation = elevation;
-    p.layer = CreatePointsLayer(st);
-    p.description = opts.defaultDescription;
-    // A point created here carries what the user typed, so the raw code is the same string
-    // (REQ-066). They diverge only when the description is later edited.
-    p.rawDescription = opts.defaultDescription;
-    st.drawing.surveyPoints.push_back(std::move(p));
     log.push_back("Survey point " + std::to_string(id) + " — E " +
                   FormatLinear(easting + st.drawing.worldDocumentOriginX, st.surveyPointDisplayPrecision) + " N " +
                   FormatLinear(northing + st.drawing.worldDocumentOriginY, st.surveyPointDisplayPrecision) + " Z " +
                   FormatLinear(elevation, st.surveyPointDisplayPrecision));
     advanceSequential(id);
-    EnsureSurveyPointLabelMtext(st, st.drawing.surveyPoints.size() - 1, &log);
+    AppendNewSurveyPoint(st, id, easting, northing, elevation, CreatePointsLayer(st), opts.defaultDescription, &log);
     RebuildFieldToFinish(st, nullptr);
   };
 

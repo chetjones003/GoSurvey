@@ -99,13 +99,13 @@ void AddPointFile(AppCommandState& cmd, int si, const std::string& path, const s
 /// Breaks the link of point file \p fileIndex and imports its points (SURFACEIMPORTFILE).
 void ImportPointFile(AppCommandState& cmd, int si, size_t fileIndex, std::vector<std::string>& log);
 
-/// One row of the Surface Properties ▸ Definition operations list. \c kind groups rows that may be
-/// reordered among themselves (0 group, 1 file, 2 breakline, 3 contour, 4 boundary, 5 swap, 6 added
-/// point, 7 deleted point).
+/// One row of the Surface Properties ▸ Definition operations list. Rows of one \c kind may be
+/// reordered among themselves.
 struct DefinitionRow {
+  enum class Kind : std::uint8_t { PointGroup, PointFile, Breakline, Contour, Boundary, EdgeSwap, AddedPoint, DeletedPoint, Scan };
   const char* type = "";
   std::string param;
-  int kind = 0;
+  Kind kind = Kind::PointGroup;
   size_t index = 0;
 };
 [[nodiscard]] std::vector<DefinitionRow> DefinitionRows(const CadSurface& s);

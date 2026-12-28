@@ -29,9 +29,13 @@ is marked **out of date** in the **Surfaces** window and the command line says s
 itself. Press **Rebuild**, or use `SURFACEREBUILD`, to read the scan again. A change that makes no difference
 to the surface, such as hiding a class it does not use, does not mark it.
 
+Hiding the scan, or freezing its layer, makes no difference either: the surface still uses it. To leave
+points out, clip them or hide their class.
+
 To change the settings, open **Surfaces**, pick the **Point Cloud** row of the surface and press **Point cloud
-settings...**, or run `POINTCLOUDSURFACE` with the surface's name. **Remove link** takes the scan's points out
-of the surface.
+settings...**, or run `POINTCLOUDSURFACE` with the surface's name. **Remove link** cuts the
+surface loose from the scan. If it has other sources, such as point groups, it is rebuilt from those alone.
+If the scan was all it had, it keeps its shape.
 
 The points used are saved with the drawing, so the surface is there when the scan is not.
 

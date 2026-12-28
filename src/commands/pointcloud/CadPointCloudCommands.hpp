@@ -56,11 +56,24 @@ struct PointCloudClassUse {
   int cloudCount = 0;
 };
 [[nodiscard]] PointCloudClassUse PointCloudClassesInUse(const AppCommandState& st);
+[[nodiscard]] PointCloudClassUse PointCloudClassesIn(const std::vector<std::shared_ptr<const CadPointCloud>>& clouds);
 
+/// Which of \ref PointCloudsWorkedOn have ground points, class 2.
+struct PointCloudGroundUse {
+  double share = 0.0;  ///< of all their points no clip hides, 0 to 1
+  std::vector<std::shared_ptr<const CadPointCloud>> without;  ///< the ones with none
+};
+[[nodiscard]] PointCloudGroundUse PointCloudGroundInUse(const AppCommandState& st);
+
+/// Feet in one drawing unit. Lengths a command remembers for the session are in feet: the next drawing may have other units.
+[[nodiscard]] double FeetPerUnit(const AppCommandState& st);
 /// \p feet in drawing units, to two figures: 60 feet is 18 in a drawing in meters. For the defaults of lengths.
 [[nodiscard]] double RoundLengthFromFeet(const AppCommandState& st, double feet);
 /// What POINTCLOUDGROUND uses when it is given nothing: what it used last, or the defaults for the drawing's units.
 [[nodiscard]] pointcloud::GroundSettings PointCloudGroundSettings(const AppCommandState& st);
+
+/// The spacing POINTCLOUDGRID used last, or the default.
+[[nodiscard]] double PointCloudGridSpacing(const AppCommandState& st);
 
 /// Reaps a finished POINTCLOUDSTRAY or POINTCLOUDGROUND run: one undo step, or a logged reason. True when it found ground,
 /// which the user is then to check. Call every service tick.
@@ -80,6 +93,9 @@ void RereadChangedSurfaceScans(AppCommandState& st, const std::vector<std::size_
 /// Reports surfaces whose scan has changed, and makes or rebuilds the surfaces whose scans have been read. Call every
 /// service tick.
 void TickPointCloudSurfaces(AppCommandState& st, std::vector<std::string>& log);
+/// Stops the scans being read for a command. For when another drawing comes to the front: entity ids are only unique
+/// within one, so what was found could land on the wrong object.
+void CancelScanJobs(AppCommandState& st);
 /// Adds the survey points of a finished POINTCLOUDGRID run. Call every service tick.
 void TickPointCloudGrid(AppCommandState& st, std::vector<std::string>& log);
 

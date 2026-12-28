@@ -180,13 +180,16 @@ void ClassifyScan(ClassifyRun* run, ClassifyRun::Target* target) {
   target->layer = layer;
 }
 
-/// Starts \p run on the clouds the tab works on. False after a logged refusal.
-bool Start(AppCommandState& st, std::unique_ptr<ClassifyRun> run, std::vector<std::string>& log) {
+/// Starts \p run on the clouds the tab works on, without those in \p skip. False after a logged refusal.
+bool Start(AppCommandState& st, std::unique_ptr<ClassifyRun> run, std::vector<std::string>& log,
+           const std::vector<std::shared_ptr<const CadPointCloud>>& skip = {}) {
   const std::string verb = VerbOf(*run);
   for (const std::uint64_t id : StartOn(st, verb.c_str(), log)) {
     ClassifyRun::Target t;
     t.entityId = id;
     t.cloud = st.drawing.cadPointClouds[static_cast<std::size_t>(IndexOfCloud(st, id))];
+    if (std::find(skip.begin(), skip.end(), t.cloud) != skip.end())
+      continue;
     if (!t.cloud->hasOutOfCoreCache()) {
       log.push_back(verb + " - a cloud without its .gscloud cache was skipped; attach the scan again.");
       continue;
@@ -260,21 +263,31 @@ void RunPointCloudGround(AppCommandState& st, const std::string& args, std::vect
     return;
   }
   settings.slope = percent / 100.0;
-  const double ground = PointCloudClassesInUse(st).share[pointcloud::kClassGround];
-  if (ground > 0.0 && !redo) {
-    st.pointCloudDisplay.colorScheme = PointCloudColorScheme::Classification;
-    char share[32];
-    std::snprintf(share, sizeof(share), "%.1f", ground * 100.0);
-    log.push_back("POINTCLOUDGROUND - the scan has its ground already (class 2, about " + std::string(share) +
-                  " percent of the points), so it is used as it is. POINTCLOUDGROUND REDO finds it again.");
-    return;
+  std::vector<std::shared_ptr<const CadPointCloud>> keep;  // the scans whose ground is used as it is
+  if (!redo) {
+    const PointCloudGroundUse ground = PointCloudGroundInUse(st);
+    for (const auto& cloud : PointCloudsWorkedOn(st))
+      if (std::find(ground.without.begin(), ground.without.end(), cloud) == ground.without.end())
+        keep.push_back(cloud);
+    if (!keep.empty()) {
+      st.pointCloudDisplay.colorScheme = PointCloudColorScheme::Classification;
+      char share[32];
+      std::snprintf(share, sizeof(share), "%.1f", ground.share * 100.0);
+      log.push_back("POINTCLOUDGROUND - " +
+                    (ground.without.empty() ? std::string("the scan has its ground already")
+                                            : std::to_string(keep.size()) + " of the scans have their ground already") +
+                    " (class 2, about " + share + " percent of the points), so it is used as it is. POINTCLOUDGROUND REDO " +
+                    "finds it again.");
+    }
+    if (!keep.empty() && ground.without.empty())
+      return;
   }
   auto run = std::make_unique<ClassifyRun>();
   run->kind = ClassifyRun::Kind::Ground;
   run->ground = settings;
-  if (!Start(st, std::move(run), log))
+  if (!Start(st, std::move(run), log, keep))
     return;
-  st.pointCloudGround = settings;
+  st.pointCloudGroundFeet = {settings.objectSize * FeetPerUnit(st), settings.slope, settings.height * FeetPerUnit(st)};
   log.push_back("POINTCLOUDGROUND - looking for the ground...");
 }
 

@@ -9,6 +9,8 @@
 namespace {
 
 constexpr double kMaxSamplerCells = 4'000'000.0;
+/// How many points are looked at between two questions whether to stop.
+constexpr std::size_t kStopEvery = 65'536;
 
 /// The convex hull in plan: with it in, every other point is on the surface.
 std::vector<std::size_t> PlanHull(const std::vector<TinInputPoint>& p) {
@@ -39,30 +41,16 @@ std::vector<std::size_t> PlanHull(const std::vector<TinInputPoint>& p) {
 }  // namespace
 
 PlanGridSampler::PlanGridSampler(double minX, double minY, double maxX, double maxY, double cell)
-    : minX_(minX), minY_(minY) {
-  const double width = std::max(0.0, maxX - minX), depth = std::max(0.0, maxY - minY);
-  cell_ = std::max({cell, std::sqrt(width * depth / kMaxSamplerCells), std::max(width, depth) / kMaxSamplerCells});
-  if (!(cell_ > 0.0) || !std::isfinite(cell_))
-    cell_ = 1.0;
-  cols_ = static_cast<int>(width / cell_) + 1;
-  rows_ = static_cast<int>(depth / cell_) + 1;
-  cells_.resize(static_cast<std::size_t>(cols_) * static_cast<std::size_t>(rows_));
-}
-
-PlanGridSampler::Cell& PlanGridSampler::cellAt(double x, double y) {
-  const int c = std::clamp(static_cast<int>((x - minX_) / cell_), 0, cols_ - 1);
-  const int r = std::clamp(static_cast<int>((y - minY_) / cell_), 0, rows_ - 1);
-  return cells_[static_cast<std::size_t>(r) * static_cast<std::size_t>(cols_) + static_cast<std::size_t>(c)];
-}
+    : grid_(minX, minY, maxX, maxY, cell, kMaxSamplerCells), cells_(grid_.size()) {}
 
 void PlanGridSampler::measure(double x, double y, double z) {
-  Cell& c = cellAt(x, y);
+  Cell& c = cells_[grid_.cellOf(x, y)];
   c.sum += z;
   ++c.count;
 }
 
 void PlanGridSampler::pick(double x, double y, double z) {
-  Cell& c = cellAt(x, y);
+  Cell& c = cells_[grid_.cellOf(x, y)];
   if (c.count == 0)
     return;
   const double middle = c.sum / c.count;
@@ -82,15 +70,15 @@ std::vector<TinInputPoint> PlanGridSampler::points() const {
   // Two either side of a cell's edge can be so near each other that a TIN takes them for the same place: one is enough.
   std::vector<char> used(cells_.size(), 0);
   const auto repeats = [&](const Cell& c, int col, int row) {
-    if (col < 0 || row < 0 || col >= cols_)
+    if (col < 0 || row < 0 || col >= grid_.cols)
       return false;
-    const std::size_t i = static_cast<std::size_t>(row) * static_cast<std::size_t>(cols_) + static_cast<std::size_t>(col);
+    const std::size_t i = grid_.at(col, row);
     return used[i] && std::fabs(cells_[i].x - c.x) <= kTinPlanEpsilon && std::fabs(cells_[i].y - c.y) <= kTinPlanEpsilon;
   };
   std::vector<TinInputPoint> out;
   std::size_t i = 0;
-  for (int row = 0; row < rows_; ++row)
-    for (int col = 0; col < cols_; ++col, ++i) {
+  for (int row = 0; row < grid_.rows; ++row)
+    for (int col = 0; col < grid_.cols; ++col, ++i) {
       const Cell& c = cells_[i];
       if (!c.picked || repeats(c, col - 1, row) || repeats(c, col - 1, row - 1) || repeats(c, col, row - 1) ||
           repeats(c, col + 1, row - 1))
@@ -115,8 +103,11 @@ TinThinResult ThinForTin(const std::vector<TinInputPoint>& candidates, double to
       out.points.push_back(candidates[i]);
     }
   };
-  for (const std::size_t i : PlanHull(candidates))
-    keep(i);
+  // The hull, so that every other point is on the surface. Of a round scan with few points allowed, part of it.
+  const std::vector<std::size_t> hull = PlanHull(candidates);
+  const std::size_t hullStep = hull.size() / std::max<std::size_t>(3, maxPoints / 2) + 1;
+  for (std::size_t i = 0; i < hull.size(); i += hullStep)
+    keep(hull[i]);
   // A coarse even cover to start from, so no first triangle spans more ground than one point can mend.
   const std::size_t start = std::clamp<std::size_t>(maxPoints / 4, 1, 1000);
   double minX = candidates[0].x, maxX = minX, minY = candidates[0].y, maxY = minY;
@@ -132,7 +123,7 @@ TinThinResult ThinForTin(const std::vector<TinInputPoint>& candidates, double to
   for (std::size_t i = 0; i < candidates.size(); ++i) {
     char& cell = covered[static_cast<std::size_t>((candidates[i].y - minY) / wide) * (across + 1) +
                          static_cast<std::size_t>((candidates[i].x - minX) / wide)];
-    if (!cell)
+    if (!cell && out.points.size() < maxPoints)
       keep(i);
     cell = 1;
   }
@@ -150,6 +141,8 @@ TinThinResult ThinForTin(const std::vector<TinInputPoint>& candidates, double to
     const TinSpatialIndex index = BuildTinSpatialIndex(tin.vertsXyz, tin.indices);
     out.worst = 0.0;
     for (std::size_t i = 0; i < candidates.size(); ++i) {
+      if (i % kStopEvery == 0 && stopped && stopped())
+        return out;
       if (kept[i])
         continue;
       double z = 0.0;
@@ -179,14 +172,18 @@ TinThinResult ThinForTin(const std::vector<TinInputPoint>& candidates, double to
   }
 }
 
-TinFitReport TinFitOf(const std::vector<TinInputPoint>& points, const std::vector<TinInputPoint>& check) {
+TinFitReport TinFitOf(const std::vector<TinInputPoint>& points, const std::vector<TinInputPoint>& check,
+                      const std::function<bool()>& stopped) {
   TinFitReport report;
   const TinBuildResult tin = BuildTin(points);
   if (!tin.ok())
     return report;
   const TinSpatialIndex index = BuildTinSpatialIndex(tin.vertsXyz, tin.indices);
   double sum = 0.0;
-  for (const TinInputPoint& p : check) {
+  for (std::size_t i = 0; i < check.size(); ++i) {
+    if (i % kStopEvery == 0 && stopped && stopped())
+      break;
+    const TinInputPoint& p = check[i];
     double z = 0.0;
     if (!TinElevationAtIndexed(tin.vertsXyz, tin.indices, index, p.x, p.y, &z))
       continue;

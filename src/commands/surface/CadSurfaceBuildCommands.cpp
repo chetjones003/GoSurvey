@@ -1136,6 +1136,7 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
 
     std::vector<std::string> resolveLog;
     SurfaceBuildInputs inputs;
+    std::uint64_t inputsHash = 0;
     if (surface.isVolumeSurface()) {
       std::string why;
       if (!FillVolumeSurfaceInputs(st, surface, /*waitForParentsCurrent=*/true, &inputs, &why)) {
@@ -1169,7 +1170,8 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
       surface.lastBuildMessage = "Not rebuilt: " + inputs.incompleteReason + ".";
       continue;
     }
-    if (surface.scan.linked() && surface.tin && surface.builtInputs == HashOfInputs(surface, inputs)) {
+    inputsHash = HashOfInputs(surface, inputs);
+    if (surface.scan.linked() && surface.tin && surface.builtInputs == inputsHash) {
       keepTriangulation();
       surface.lastBuildIncomplete = false;
       continue;
@@ -1181,7 +1183,7 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
     job->generation = st.cadGpuRevision;
     job->originX = st.drawing.worldDocumentOriginX;
     job->originY = st.drawing.worldDocumentOriginY;
-    job->inputs = HashOfInputs(surface, inputs);
+    job->inputs = inputsHash;
     SurfaceJob* jobPtr = job.get();
     jobPtr->thread = std::thread([jobPtr, in = std::move(inputs)]() {
       if (jobPtr->cancel.load(std::memory_order_acquire)) {

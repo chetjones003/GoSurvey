@@ -48,22 +48,15 @@ void ReadGrid(GridRun* run) {
     pointcloudcache::OpenCache cache;
     if (!OpenShown(*pc, &cache, &run->error))
       return;
-    const bool read = ReadScan(cache, run, &run->error, [&](const pointcloud::PointSet& leaf) {
-      for (std::size_t i = 0; i < leaf.count(); ++i) {
-        if (run->groundOnly && ClassAt(leaf, i) != pointcloud::kClassGround)
-          continue;
-        double at[3];
-        pc->placement.toDrawing(leaf.xyz[i * 3], leaf.xyz[i * 3 + 1], leaf.xyz[i * 3 + 2], at);
-        const double u = (at[0] + run->originX) / s - firstCol, v = (at[1] + run->originY) / s - firstRow;
-        const double col = std::floor(u + 0.5), row = std::floor(v + 0.5);
-        if (col < 0.0 || row < 0.0 || col >= cols || row >= rows)
-          continue;
-        const double away = std::hypot(u - col, v - row) * s;
-        Nearest& nearest = grid[static_cast<std::size_t>(row * cols + col)];
-        if (away <= 0.5 * s && away < nearest.away)
-          nearest = {at[0], at[1], at[2], away};
-      }
-      return true;
+    const bool read = ReadScanPoints(cache, pc->placement, run->groundOnly, run, &run->error, [&](const double* at, const double*) {
+      const double u = (at[0] + run->originX) / s - firstCol, v = (at[1] + run->originY) / s - firstRow;
+      const double col = std::floor(u + 0.5), row = std::floor(v + 0.5);
+      if (col < 0.0 || row < 0.0 || col >= cols || row >= rows)
+        return;
+      const double away = std::hypot(u - col, v - row) * s;
+      Nearest& nearest = grid[static_cast<std::size_t>(row * cols + col)];
+      if (away <= 0.5 * s && away < nearest.away)
+        nearest = {at[0], at[1], at[2], away};
     });
     if (!read)
       return;
@@ -84,6 +77,11 @@ void ReadGrid(GridRun* run) {
                  ". Use a larger spacing.";
   else
     run->averageOff = sum / static_cast<double>(count);
+}
+
+/// Whether \p a shows the points of the scan \p b does, in the same place. Its preview may have been read again meanwhile.
+bool ShowsTheSame(const CadPointCloud& a, const CadPointCloud& b) {
+  return a.cloudCachePath == b.cloudCachePath && a.view == b.view && a.placement == b.placement;
 }
 
 bool MayAddPoints(const AppCommandState& st, const char* verb, std::vector<std::string>& log) {
@@ -124,10 +122,8 @@ void RunPointCloudGrid(AppCommandState& st, const std::string& args, std::vector
   run->description = rest;
   if (!MayAddPoints(st, "POINTCLOUDGRID", log))
     return;
-  if (st.pointCloudGridAsync || st.pointCloudClassifyAsync) {
-    log.push_back("POINTCLOUDGRID - wait for the scan being read to finish, or cancel it.");
+  if (!NoScanJobRunning(st, "POINTCLOUDGRID", log))
     return;
-  }
   for (const auto& pc : PointCloudsWorkedOn(st)) {
     if (!pc->hasOutOfCoreCache()) {
       log.push_back("POINTCLOUDGRID - a cloud without its .gscloud cache was skipped; attach the scan again.");
@@ -140,7 +136,7 @@ void RunPointCloudGrid(AppCommandState& st, const std::string& args, std::vector
     return;
   run->originX = st.drawing.worldDocumentOriginX;
   run->originY = st.drawing.worldDocumentOriginY;
-  st.pointCloudGridSpacing = run->spacing;
+  st.pointCloudGridSpacingFeet = run->spacing * FeetPerUnit(st);
   log.push_back(std::string("POINTCLOUDGRID - reading the ") + (run->groundOnly ? "ground points" : "points") + " of the scan...");
   run->thread = std::thread([job = run.get()] {
     ReadGrid(job);
@@ -162,7 +158,7 @@ void TickPointCloudGrid(AppCommandState& st, std::vector<std::string>& log) {
     why = "the project is read-only; nothing was changed.";
   else if (why.empty() && (run->originX != st.drawing.worldDocumentOriginX || run->originY != st.drawing.worldDocumentOriginY ||
                            !std::all_of(run->clouds.begin(), run->clouds.end(), [&](const auto& pc) {
-                             return std::find(clouds.begin(), clouds.end(), pc) != clouds.end();
+                             return std::any_of(clouds.begin(), clouds.end(), [&](const auto& now) { return ShowsTheSame(*now, *pc); });
                            })))
     why = "the point cloud was changed meanwhile; run it again.";
   if (!why.empty()) {

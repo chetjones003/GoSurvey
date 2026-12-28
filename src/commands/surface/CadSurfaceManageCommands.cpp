@@ -575,10 +575,10 @@ void RunSurfaceRebuild(AppCommandState& st, const std::string& name, std::vector
       log.push_back("SURFACEREBUILD — all surfaces are read-only project references.");
       return;
     }
-    PushUndoSnapshot(st, "Rebuild surfaces");
     std::vector<size_t> all(st.drawing.cadSurfaces.size());
     std::iota(all.begin(), all.end(), size_t{0});
     RereadChangedSurfaceScans(st, all, log);
+    bool undoPushed = false;
     for (size_t i = 0; i < st.drawing.cadSurfaces.size(); ++i) {
       if (SurfaceScanBeingRead(st, SurfaceIdAt(st, i)))
         continue;  // rebuilt when that is done
@@ -586,9 +586,13 @@ void RunSurfaceRebuild(AppCommandState& st, const std::string& name, std::vector
         log.push_back("SURFACEREBUILD — reference \"" + st.drawing.cadSurfaces[i].name + "\" skipped; it is refreshed from its project source.");
         continue;
       }
+      if (!undoPushed)
+        PushUndoSnapshot(st, "Rebuild surfaces");
+      undoPushed = true;
       RebuildSurfaceFromSources(st, i, log);
     }
-    BumpCadGpuCache(st);
+    if (undoPushed)
+      BumpCadGpuCache(st);
     return;
   }
   const int si = FindSurfaceIndex(st, name);

@@ -112,22 +112,13 @@ void FillGaps(std::vector<double>* z, int cols, int rows) {
 
 GroundFinder::GroundFinder(double minX, double minY, double maxX, double maxY, double pointSpacing,
                            const GroundSettings& settings)
-    : settings_(settings), minX_(minX), minY_(minY) {
-  const double width = std::max(0.0, maxX - minX), depth = std::max(0.0, maxY - minY);
-  // About forty cells across the widest object, more than one point to a cell, and a grid that fits in memory.
-  cell_ = std::max({settings.objectSize / 40.0, 2.0 * pointSpacing, std::sqrt(width * depth / kMaxCells),
-                    std::max(width, depth) / kMaxCells});
-  if (!(cell_ > 0.0) || !std::isfinite(cell_))
-    cell_ = 1.0;
-  cols_ = static_cast<int>(width / cell_) + 1;
-  rows_ = static_cast<int>(depth / cell_) + 1;
-  z_.assign(static_cast<std::size_t>(cols_) * static_cast<std::size_t>(rows_), kNone);
-}
+    // About forty cells across the widest object, more than one point to a cell, and a grid that fits in memory.
+    : settings_(settings),
+      grid_(minX, minY, maxX, maxY, std::max(settings.objectSize / 40.0, 2.0 * pointSpacing), kMaxCells),
+      z_(grid_.size(), kNone) {}
 
 void GroundFinder::add(double x, double y, double z) {
-  const int c = std::clamp(static_cast<int>((x - minX_) / cell_), 0, cols_ - 1);
-  const int r = std::clamp(static_cast<int>((y - minY_) / cell_), 0, rows_ - 1);
-  double& lowest = z_[at(c, r)];
+  double& lowest = z_[grid_.cellOf(x, y)];
   if (!(lowest <= z))  // true for NaN as well
     lowest = z;
 }
@@ -136,28 +127,28 @@ bool GroundFinder::finish(const std::function<bool()>& stopped) {
   const std::vector<double> lowest = z_;
   if (std::all_of(z_.begin(), z_.end(), [](double v) { return std::isnan(v); }))
     return false;
-  FillGaps(&z_, cols_, rows_);
+  FillGaps(&z_, grid_.cols, grid_.rows);
 
   // A shot far below everything around it would pull the ground down with it.
   std::vector<double> flipped(z_.size());
   std::transform(z_.begin(), z_.end(), flipped.begin(), [](double v) { return -v; });
-  const std::vector<double> pits = Opened(flipped, cols_, rows_, 1);
+  const std::vector<double> pits = Opened(flipped, grid_.cols, grid_.rows, 1);
   std::vector<char> notGround(z_.size(), 0);
   for (std::size_t i = 0; i < z_.size(); ++i)
-    if (flipped[i] - pits[i] > std::max(kLowOutlierSlope * cell_, 4.0 * settings_.height)) {
+    if (flipped[i] - pits[i] > std::max(kLowOutlierSlope * grid_.cell, 4.0 * settings_.height)) {
       notGround[i] = 1;
       z_[i] = kNone;
     }
-  FillGaps(&z_, cols_, rows_);
+  FillGaps(&z_, grid_.cols, grid_.rows);
 
-  const int widest = std::max(1, static_cast<int>(std::ceil(0.5 * settings_.objectSize / cell_)));
+  const int widest = std::max(1, static_cast<int>(std::ceil(0.5 * settings_.objectSize / grid_.cell)));
   std::vector<double> last = z_;
   for (int radius = 1; radius <= widest; ++radius) {
     if (stopped && stopped())
       return false;
-    std::vector<double> opened = Opened(last, cols_, rows_, radius);
+    std::vector<double> opened = Opened(last, grid_.cols, grid_.rows, radius);
     for (std::size_t i = 0; i < z_.size(); ++i)
-      if (last[i] - opened[i] > settings_.slope * radius * cell_)
+      if (last[i] - opened[i] > settings_.slope * radius * grid_.cell)
         notGround[i] = 1;
     last = std::move(opened);
   }
@@ -165,18 +156,18 @@ bool GroundFinder::finish(const std::function<bool()>& stopped) {
     z_[i] = notGround[i] ? kNone : lowest[i];
   if (std::all_of(z_.begin(), z_.end(), [](double v) { return std::isnan(v); }))
     return false;
-  FillGaps(&z_, cols_, rows_);
+  FillGaps(&z_, grid_.cols, grid_.rows);
   return true;
 }
 
 double GroundFinder::groundAt(double x, double y, double* steepness) const {
-  const double u = std::clamp((x - minX_) / cell_ - 0.5, 0.0, static_cast<double>(cols_ - 1));
-  const double v = std::clamp((y - minY_) / cell_ - 0.5, 0.0, static_cast<double>(rows_ - 1));
-  const int c = std::min(static_cast<int>(u), std::max(0, cols_ - 2)), r = std::min(static_cast<int>(v), std::max(0, rows_ - 2));
-  const int c1 = std::min(c + 1, cols_ - 1), r1 = std::min(r + 1, rows_ - 1);
+  const double u = std::clamp((x - grid_.minX) / grid_.cell - 0.5, 0.0, static_cast<double>(grid_.cols - 1));
+  const double v = std::clamp((y - grid_.minY) / grid_.cell - 0.5, 0.0, static_cast<double>(grid_.rows - 1));
+  const int c = std::min(static_cast<int>(u), std::max(0, grid_.cols - 2)), r = std::min(static_cast<int>(v), std::max(0, grid_.rows - 2));
+  const int c1 = std::min(c + 1, grid_.cols - 1), r1 = std::min(r + 1, grid_.rows - 1);
   const double fu = u - c, fv = v - r;
-  const double a = z_[at(c, r)], b = z_[at(c1, r)], d = z_[at(c, r1)], e = z_[at(c1, r1)];
-  *steepness = std::hypot(0.5 * ((b - a) + (e - d)), 0.5 * ((d - a) + (e - b))) / cell_;
+  const double a = z_[grid_.at(c, r)], b = z_[grid_.at(c1, r)], d = z_[grid_.at(c, r1)], e = z_[grid_.at(c1, r1)];
+  *steepness = std::hypot(0.5 * ((b - a) + (e - d)), 0.5 * ((d - a) + (e - b))) / grid_.cell;
   return (a * (1.0 - fu) + b * fu) * (1.0 - fv) + (d * (1.0 - fu) + e * fu) * fv;
 }
 
@@ -184,7 +175,7 @@ bool GroundFinder::isGround(double x, double y, double z) const {
   double steepness = 0.0;
   const double off = z - groundAt(x, y, &steepness);
   // The lowest point of a cell on a slope is below its middle, by up to half a cell's rise.
-  return std::fabs(off) <= settings_.height + steepness * cell_;
+  return std::fabs(off) <= settings_.height + steepness * grid_.cell;
 }
 
 }  // namespace pointcloud

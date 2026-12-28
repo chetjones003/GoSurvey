@@ -38,6 +38,7 @@ pointcloud::PointSet Site() {
 
 struct Drawing : ScanDrawing {
   explicit Drawing(const char* name) : ScanDrawing(name, Site()) {}
+  Drawing(const char* name, const pointcloud::PointSet& points) : ScanDrawing(name, points) {}
 
   template <class Tick, class Running>
   void wait(Tick tick, Running running) {
@@ -120,6 +121,34 @@ TEST_CASE("Lengths default to round ones in the drawing's units", "[pointcloud][
   st.drawing.drawingInsUnits = 6;
   CHECK(PointCloudGroundSettings(st).objectSize == Approx(18.0));
   CHECK(PointCloudGroundSettings(st).height == Approx(0.15));
+}
+
+TEST_CASE("Lengths used last are the same lengths in a drawing with other units", "[pointcloud][ground]") {
+  Drawing d("gosurvey_units.las");
+  d.st.drawing.drawingInsUnits = 2;
+  d.findGround("POINTCLOUDGROUND 40 25 1");
+  d.surfaceFrom("POINTCLOUDSURFACE EG, WITHIN 0.5");
+  d.grid("POINTCLOUDGRID 50");
+  d.st.drawing.drawingInsUnits = 6;
+  CHECK(PointCloudGroundSettings(d.st).objectSize == Approx(12.192).margin(1e-3));
+  CHECK(PointCloudGroundSettings(d.st).slope == Approx(0.25));
+  CHECK(PointCloudGroundSettings(d.st).height == Approx(0.3048).margin(1e-4));
+  CHECK(PointCloudSurfaceSettings(d.st).tolerance == Approx(0.1524).margin(1e-4));
+  CHECK(PointCloudGridSpacing(d.st) == Approx(15.24).margin(1e-3));
+}
+
+TEST_CASE("POINTCLOUDGROUND leaves a scan that has its ground alone while it does the other", "[pointcloud][ground]") {
+  Drawing d("gosurvey_ground_mixed.las");
+  ScanDrawing classed("gosurvey_ground_classed.las");
+  d.st.drawing.cadPointClouds.push_back(classed.st.drawing.cadPointClouds.front());
+  EntityAttributes attr;
+  attr.id = 78;
+  d.st.drawing.cadPointCloudAttrs.push_back(attr);
+  d.findGround();
+  CHECK(d.logged("1 of the scans have their ground already"));
+  CHECK(d.cloud().view);
+  CHECK(d.st.drawing.cadPointClouds.back() == classed.st.drawing.cadPointClouds.front());
+  CHECK(PointCloudGroundInUse(d.st).without.empty());
 }
 
 TEST_CASE("POINTCLOUDSURFACE builds within the tolerance, under a building and all", "[pointcloud][surface]") {
@@ -210,6 +239,67 @@ TEST_CASE("A surface waits for a rebuild when its scan changes", "[pointcloud][s
   CHECK(SurfaceSnapElevation(d.st, 90.0, 90.0, &z));
 }
 
+TEST_CASE("Hiding a class the surface does not use is nothing to it, though nothing was hidden before", "[pointcloud][surface]") {
+  Drawing d("gosurvey_surface_classed.las", ScanFixture::Block(true));
+  REQUIRE_FALSE(d.cloud().view);
+  d.surfaceFrom("POINTCLOUDSURFACE EG");
+  d.settle();
+  d.type("POINTCLOUDCLASSES HIDE 5");
+  REQUIRE(d.cloud().view);
+  d.settle();
+  CHECK(SurfaceRebuildStateOf(d.st, 0) == SurfaceState::Current);
+  d.type("POINTCLOUDCLASSES HIDE 2");
+  d.settle();
+  CHECK(SurfaceRebuildStateOf(d.st, 0) == SurfaceState::ScanChanged);
+}
+
+TEST_CASE("Rebuilding every surface is one step to undo", "[pointcloud][surface]") {
+  Drawing d("gosurvey_surface_all.las");
+  d.surfaceFrom("POINTCLOUDSURFACE A, ALL");
+  d.settle();
+  d.type("POINTCLOUDCLIP RECTANGLE INSIDE");
+  d.type("0,0");
+  d.type("60,60");
+  const std::size_t steps = d.st.documents[static_cast<std::size_t>(d.st.activeDrawingIdx)].undoStack.size();
+  d.type("SURFACEREBUILD");
+  d.readSurfaces();
+  CHECK(d.st.documents[static_cast<std::size_t>(d.st.activeDrawingIdx)].undoStack.size() == steps + 1);
+  d.settle();
+  CHECK(SurfaceRebuildStateOf(d.st, 0) == SurfaceState::Current);
+}
+
+TEST_CASE("The document origin may move while a scan is read", "[pointcloud][surface]") {
+  Drawing d("gosurvey_surface_moved.las");
+  d.type("POINTCLOUDSURFACE A, ALL, WITHIN 0.05");
+  REQUIRE(d.st.pointCloudSurfaceAsync);
+  CadCoord::ApplyDocumentOriginRebase(d.st, 5000.0, -3000.0, nullptr);
+  d.readSurfaces();
+  REQUIRE(d.st.drawing.cadSurfaces.size() == 1);
+  d.settle();
+  CHECK(SurfaceRebuildStateOf(d.st, 0) == SurfaceState::Current);
+  CHECK(d.at(20.0 - 5000.0, 30.0 + 3000.0) == Approx(Ground(20.0, 30.0)).margin(0.07));
+}
+
+TEST_CASE("Another drawing coming to the front stops the scans being read", "[pointcloud][surface]") {
+  Drawing d("gosurvey_surface_tab.las");
+  d.st.documents.resize(1);
+  SaveDocumentToSnapshot(d.st, 0);
+  d.type("POINTCLOUDSURFACE A, ALL");
+  REQUIRE(d.st.pointCloudSurfaceAsync);
+  RestoreDocumentFromSnapshot(d.st, 0);
+  REQUIRE(d.st.pointCloudSurfaceAsync);
+  CHECK(d.st.pointCloudSurfaceAsync->cancelRequested);
+  d.readSurfaces();
+  CHECK(d.st.drawing.cadSurfaces.empty());
+}
+
+TEST_CASE("A surface name in quotes may have a comma", "[pointcloud][surface]") {
+  Drawing d("gosurvey_surface_comma.las");
+  d.surfaceFrom("POINTCLOUDSURFACE \"EG, north\", ALL");
+  REQUIRE(d.st.drawing.cadSurfaces.size() == 1);
+  CHECK(d.surface().name == "EG, north");
+}
+
 TEST_CASE("A surface outlives its scan, a save and a moved origin", "[pointcloud][surface]") {
   Drawing d("gosurvey_surface_save.las");
   d.findGround();
@@ -282,6 +372,30 @@ TEST_CASE("POINTCLOUDGRID places numbered points of the scan itself", "[pointclo
 
   d.grid("POINTCLOUDGRID 2 ALL");
   CHECK(d.st.drawing.surveyPoints.size() > 1000u);
+}
+
+TEST_CASE("POINTCLOUDGRID minds a changed scan, not a changed preview", "[pointcloud][points]") {
+  Drawing d("gosurvey_grid_preview.las");
+  d.st.drawing.createPointsNextId = 7;
+  d.st.drawing.createPointsOpts.sequentialNumbering = false;
+  const auto finish = [&] {
+    d.wait([&] { TickPointCloudGrid(d.st, d.log); }, [&] { return static_cast<bool>(d.st.pointCloudGridAsync); });
+  };
+  d.type("POINTCLOUDGRID 20 ALL");
+  REQUIRE(d.st.pointCloudGridAsync);
+  auto moved = std::make_shared<CadPointCloud>(d.cloud());
+  moved->placement.origin[0] += 1.0;
+  const auto before = d.st.drawing.cadPointClouds.front();
+  d.st.drawing.cadPointClouds.front() = moved;
+  finish();
+  CHECK(d.st.drawing.surveyPoints.empty());
+
+  d.st.drawing.cadPointClouds.front() = before;
+  d.type("POINTCLOUDGRID 20 ALL");
+  d.st.drawing.cadPointClouds.front() = std::make_shared<CadPointCloud>(d.cloud());
+  finish();
+  CHECK_FALSE(d.st.drawing.surveyPoints.empty());
+  CHECK(d.st.drawing.createPointsNextId == 7);  // numbers are not taken in turn
 }
 
 TEST_CASE("POINTCLOUDGRID refuses what would swamp the drawing", "[pointcloud][points]") {

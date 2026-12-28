@@ -3,6 +3,7 @@
 #include "EditorSurfaceUi.hpp"
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
+#include <GoSurvey/Core/StringUtil.hpp>
 
 #include <QCompleter>
 #include <QDialogButtonBox>
@@ -85,8 +86,6 @@ constexpr double kSmallestLength = 0.001;
 
 QString Number(double value) { return QString::number(value, 'g', 12); }
 
-double GroundShare(const AppCommandState& st) { return PointCloudClassesInUse(st).share[pointcloud::kClassGround]; }
-
 QString PercentText(double share) { return share < 0.001 ? QString("under 0.1 %") : QString("%1 %").arg(share * 100.0, 0, 'f', 1); }
 
 QComboBox* PointsChoice(ToolDialog* dialog, const QString& name, bool groundOnly) {
@@ -99,7 +98,7 @@ const char* PointsWord(const QComboBox* choice) { return choice->currentIndex() 
 /// A free surface name taken from the scan's file.
 QString NameFromScan(const AppCommandState& st) {
   const auto clouds = PointCloudsWorkedOn(st);
-  QString base = clouds.empty() ? QString() : QFileInfo(Q(clouds.front()->sourcePath)).completeBaseName().replace(',', ' ').trimmed();
+  QString base = clouds.empty() ? QString() : QFileInfo(Q(clouds.front()->sourcePath)).completeBaseName().trimmed();
   if (base.isEmpty()) base = "Surface";
   QString name = base;
   for (int n = 2; FindSurfaceIndex(st, S(name)) >= 0; ++n) name = QString("%1 %2").arg(base).arg(n);
@@ -154,11 +153,14 @@ void EditorWindow::ShowPointCloudGround() {
   dialog.form->addRow("Steepest ground", slope);
   dialog.form->addRow("Height from ground", height);
   bool keep = false;
-  if (const double share = GroundShare(m_State); share > 0.0) {
-    dialog.note->setText(QString("The scan has ground points already: %1 of it. Use them as they are, or find them again.").arg(PercentText(share)));
+  if (const PointCloudGroundUse ground = PointCloudGroundInUse(m_State); ground.share > 0.0) {
+    dialog.note->setText(ground.without.empty()
+        ? QString("The scan has ground points already: %1 of it. Use them as they are, or find them again.").arg(PercentText(ground.share))
+        : QString("%1 of the scans have no ground points yet. Find the ground in those and use the rest as they are, or find it again in all of them.")
+              .arg(ground.without.size()));
     dialog.ok->setText("Find Again");
     dialog.ok->setDefault(false);
-    auto* use = dialog.buttons->addButton("Use These", QDialogButtonBox::AcceptRole);
+    auto* use = dialog.buttons->addButton(ground.without.empty() ? "Use These" : "Find Missing", QDialogButtonBox::AcceptRole);
     use->setObjectName("pointCloudGroundUse");
     use->setDefault(true);
     connect(use, &QPushButton::clicked, &dialog, [&keep] { keep = true; });
@@ -169,12 +171,10 @@ void EditorWindow::ShowPointCloudGround() {
   const int result = dialog.exec();
   m_ModalOpen = false;
   if (result != QDialog::Accepted) return;
-  if (keep) {
-    RunPointCloudTool("POINTCLOUDGROUND");
-    ShowPointCloudClasses();
-  } else {
-    RunPointCloudTool(QString("POINTCLOUDGROUND %1 %2 %3 REDO").arg(Number(size->value()), Number(slope->value()), Number(height->value())));
-  }
+  RunPointCloudTool(QString("POINTCLOUDGROUND %1 %2 %3%4")
+                        .arg(Number(size->value()), Number(slope->value()), Number(height->value()), keep ? "" : " REDO"));
+  // Nothing to find, so it is there to be checked now. Otherwise the window opens when the search is done.
+  if (keep && !m_State.pointCloudClassifyAsync) ShowPointCloudClasses();
 }
 
 void EditorWindow::ShowPointCloudSurface(int surfaceIndex) {
@@ -183,7 +183,7 @@ void EditorWindow::ShowPointCloudSurface(int surfaceIndex) {
   if (m_ModalOpen || (!existing && !PointCloudToolReady(title))) return;
   const CadSurface* surface = existing ? &m_State.drawing.cadSurfaces[static_cast<std::size_t>(surfaceIndex)] : nullptr;
   const CadSurfaceScan scan = surface ? surface->scan : PointCloudSurfaceSettings(m_State);
-  const double ground = existing ? 1.0 : GroundShare(m_State);
+  const double ground = existing ? 1.0 : PointCloudGroundInUse(m_State).share;
 
   ToolDialog dialog(this, "pointCloudSurfaceDialog", title, existing ? "Rebuild" : "Create Surface");
   auto* name = new QLineEdit(surface ? Q(surface->name) : NameFromScan(m_State), &dialog);
@@ -221,7 +221,6 @@ void EditorWindow::ShowPointCloudSurface(int surfaceIndex) {
     const QString typed = name->text().trimmed();
     QString why;
     if (typed.isEmpty()) why = "Give the surface a name.";
-    else if (typed.contains(',')) why = "A surface name cannot have a comma here.";
     else if (!existing && FindSurfaceIndex(m_State, S(typed)) >= 0) why = "A surface with that name already exists.";
     dialog.ok->setEnabled(why.isEmpty());
     if (why.isEmpty() && points->currentIndex() == 0 && !(ground > 0.0))
@@ -241,7 +240,7 @@ void EditorWindow::ShowPointCloudSurface(int surfaceIndex) {
   if (result != QDialog::Accepted) return;
   const bool even = thin->currentIndex() == 1;
   RunPointCloudTool(QString("POINTCLOUDSURFACE %1, %2, %3 %4, MAX %5")
-                        .arg(name->text().trimmed(), PointsWord(points), even ? "EVERY" : "WITHIN",
+                        .arg(Q(StringUtil::commaField(S(name->text().trimmed()))), PointsWord(points), even ? "EVERY" : "WITHIN",
                              Number((even ? spacing : tolerance)->value()), QString::number(most->value())));
 }
 
@@ -262,11 +261,10 @@ void EditorWindow::ShowPointCloudPoint() {
 void EditorWindow::ShowPointCloudGrid() {
   if (m_ModalOpen || !PointCloudToolReady("Point Grid")) return;
   ToolDialog dialog(this, "pointCloudGridDialog", "Point Grid", "Add Points");
-  auto* spacing = dialog.number("pointCloudGridSpacing",
-                                m_State.pointCloudGridSpacing > 0.0 ? m_State.pointCloudGridSpacing : RoundLengthFromFeet(m_State, 25.0),
-                                kSmallestLength, kLargestLength, "How far apart the grid lines are, in drawing units.");
+  auto* spacing = dialog.number("pointCloudGridSpacing", PointCloudGridSpacing(m_State), kSmallestLength, kLargestLength,
+                                "How far apart the grid lines are, in drawing units.");
   dialog.form->addRow("Spacing", spacing);
-  auto* points = PointsChoice(&dialog, "pointCloudGridPoints", GroundShare(m_State) > 0.0);
+  auto* points = PointsChoice(&dialog, "pointCloudGridPoints", PointCloudGroundInUse(m_State).share > 0.0);
   dialog.form->addRow("Points", points);
   auto* code = CodeField(&dialog, m_State, "pointCloudGridCode");
   dialog.form->addRow("Code", code);

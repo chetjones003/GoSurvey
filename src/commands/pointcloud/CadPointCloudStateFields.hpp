@@ -6,9 +6,10 @@
   double pointCloudStrayDistance = 0.0;
   int pointCloudStrayNeighbours = 10;    ///< a point with fewer others near it is stray
   double pointCloudThinSpacing = 0.1;    ///< last used by POINTCLOUDTHIN
-  pointcloud::GroundSettings pointCloudGround{0.0, 0.0, 0.0};  ///< read with \ref PointCloudGroundSettings
-  CadSurfaceScan pointCloudSurface;    ///< settings only, read with \ref PointCloudSurfaceSettings
-  double pointCloudGridSpacing = 0.0;  ///< last used by POINTCLOUDGRID
+  // Last used, in feet, as the next drawing may have other units.
+  pointcloud::GroundSettings pointCloudGroundFeet{0.0, 0.0, 0.0};  ///< read with \ref PointCloudGroundSettings
+  CadSurfaceScan pointCloudSurfaceFeet;    ///< settings only, read with \ref PointCloudSurfaceSettings
+  double pointCloudGridSpacingFeet = 0.0;  ///< read with \ref PointCloudGridSpacing
 
   /// A one-shot worker reading a scan, as \ref PointCloudImportAsync is. It touches only its own struct, and a Tick
   /// function reaps it.

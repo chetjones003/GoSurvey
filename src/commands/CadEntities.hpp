@@ -2079,14 +2079,6 @@ struct CadGradingOptimizeSettings {
   double drainageSmoothness = 0.5;   ///< 0 to 1: a smooth surface against less earthwork
 };
 
-/// A named TIN surface (REQ-068).
-///
-/// Small and copyable: the heavy triangulation hangs off a shared pointer, so copying a surface —
-/// which every undo snapshot does — is a couple of strings and a refcount bump.
-///
-/// Surfaces are **not written to DXF**; **DWG** writes a built TIN as `POLYLINE_PFACE` (issue #611).
-/// A surface without a triangulation stays in the export loss list (ADR-028 (f), REQ-201).
-/// Grading groups additionally own per-member baked strips.
 /// The point clouds a surface is made from (issue #1953, ADR 0027). The surface keeps the few points it took from them, so
 /// it is there without the scan; \ref readFrom tells when they no longer are what the scan shows.
 struct CadSurfaceScan {
@@ -2108,6 +2100,14 @@ struct CadSurfaceScan {
   [[nodiscard]] bool linked() const { return !cloudIds.empty(); }
 };
 
+/// A named TIN surface (REQ-068).
+///
+/// Small and copyable: the heavy triangulation hangs off a shared pointer, so copying a surface —
+/// which every undo snapshot does — is a couple of strings and a refcount bump.
+///
+/// Surfaces are **not written to DXF**; **DWG** writes a built TIN as `POLYLINE_PFACE` (issue #611).
+/// A surface without a triangulation stays in the export loss list (ADR-028 (f), REQ-201).
+/// Grading groups additionally own per-member baked strips.
 struct CadSurface {
   bool gradingGroup = false;
   /// REQ-514: a project data shortcut is a local read-only reference to another drawing's surface.

@@ -40,10 +40,16 @@ void WorldFromLocal(const AppCommandState& st, double lx, double ly, double* wx,
 void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
   // A surface made from a scan knows the scan by where it is, among other things. Both move, so one that was up to date
   // still is: it is told so at the end.
-  std::vector<size_t> readFromScan;
-  for (size_t i = 0; i < st.drawing.cadSurfaces.size(); ++i)
-    if (st.drawing.cadSurfaces[i].scan.linked() && !SurfaceScanChanged(st, st.drawing.cadSurfaces[i]))
-      readFromScan.push_back(i);
+  std::vector<CadSurfaceScan*> upToDate;
+  const auto note = [&](CadSurfaceScan& scan) {
+    if (scan.linked() && SurfaceScanFingerprint(st, scan) == scan.readFrom)
+      upToDate.push_back(&scan);
+  };
+  for (CadSurface& surface : st.drawing.cadSurfaces)
+    note(surface.scan);
+  if (st.pointCloudSurfaceAsync)  // the worker does not look at what is changed here
+    for (auto& target : st.pointCloudSurfaceAsync->targets)
+      note(target.scan);
   auto add2 = [&](auto* x, auto* y) {
     *x = static_cast<decltype(+*x)>(static_cast<double>(*x) + dx);
     *y = static_cast<decltype(+*y)>(static_cast<double>(*y) + dy);
@@ -230,10 +236,8 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     add2(&line.origin.x, &line.origin.y);
   for (CadDrain& drain : st.drawing.drains)
     add2(&drain.x, &drain.y);
-  for (const size_t i : readFromScan) {
-    CadSurfaceScan& scan = st.drawing.cadSurfaces[i].scan;
-    scan.readFrom = SurfaceScanFingerprint(st, scan);
-  }
+  for (CadSurfaceScan* scan : upToDate)
+    scan->readFrom = SurfaceScanFingerprint(st, *scan);
 }
 
 void ApplyDocumentOriginRebase(AppCommandState& st, double newOriginX, double newOriginY,

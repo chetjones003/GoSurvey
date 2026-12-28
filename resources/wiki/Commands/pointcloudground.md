@@ -20,7 +20,8 @@ a metric drawing. After that they are the ones you used last.
 
 A LAS or LAZ scan often comes with its ground already marked. The dialog then says so and offers
 **Use These**. On the command line, `POINTCLOUDGROUND` uses them and `POINTCLOUDGROUND REDO` finds the
-ground again.
+ground again. When only some of the scans in the drawing have their ground, the others are searched and
+those are left as they are.
 
 ## Check it before you build on it
 

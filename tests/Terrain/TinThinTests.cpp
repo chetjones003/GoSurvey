@@ -65,6 +65,18 @@ TEST_CASE("ThinForTin stops at the most points and says so", "[terrain][tinthin]
   CHECK(thin.worst > 0.001);
 }
 
+TEST_CASE("ThinForTin keeps to the most points when the edge alone has more", "[terrain][tinthin]") {
+  std::vector<TinInputPoint> round;
+  for (int i = 0; i < 2000; ++i)
+    for (const double r : {100.0, 60.0, 20.0}) {
+      const double a = i * 3.14159265358979323846 / 1000.0;
+      round.push_back({r * std::cos(a), r * std::sin(a), 0.1 * r * std::cos(3.0 * a)});
+    }
+  const TinThinResult thin = ThinForTin(round, 0.001, 100);
+  CHECK(thin.points.size() == 100);
+  CHECK(thin.hitMaxPoints);
+}
+
 TEST_CASE("ThinForTin copes with too few points and points in a line", "[terrain][tinthin]") {
   CHECK(ThinForTin({}, 0.1, 100).points.empty());
   CHECK(ThinForTin({{0, 0, 1}, {1, 0, 2}}, 0.1, 100).points.size() == 2);

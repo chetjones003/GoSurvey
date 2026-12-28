@@ -1,6 +1,7 @@
 #pragma once
 
-#include <cstddef>
+#include <GoSurvey/Math/plangrid.hpp>
+
 #include <functional>
 #include <vector>
 
@@ -29,17 +30,13 @@ class GroundFinder {
   [[nodiscard]] bool finish(const std::function<bool()>& stopped = {});
   /// Whether a point is on the ground. Only after \ref finish.
   [[nodiscard]] bool isGround(double x, double y, double z) const;
-  [[nodiscard]] double cellSize() const { return cell_; }
+  [[nodiscard]] double cellSize() const { return grid_.cell; }
 
  private:
-  [[nodiscard]] std::size_t at(int col, int row) const {
-    return static_cast<std::size_t>(row) * static_cast<std::size_t>(cols_) + static_cast<std::size_t>(col);
-  }
   [[nodiscard]] double groundAt(double x, double y, double* steepness) const;
 
   GroundSettings settings_;
-  double minX_, minY_, cell_ = 1.0;
-  int cols_ = 1, rows_ = 1;
+  PlanGrid grid_;
   std::vector<double> z_;  ///< the lowest point of each cell, NaN where there is none; after \ref finish, the ground
 };
 

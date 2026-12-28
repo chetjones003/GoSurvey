@@ -76,14 +76,16 @@ std::vector<std::uint64_t> Changeable(const AppCommandState& st, const char* ver
   return may;
 }
 
+bool NoScanJobRunning(const AppCommandState& st, const char* verb, std::vector<std::string>& log) {
+  if (!st.pointCloudClassifyAsync && !st.pointCloudSurfaceAsync && !st.pointCloudGridAsync)
+    return true;
+  log.push_back(std::string(verb) + " - wait for the scan being read to finish, or cancel it.");
+  return false;
+}
+
 std::vector<std::uint64_t> StartOn(AppCommandState& st, const char* verb, std::vector<std::string>& log) {
-  if (st.pointCloudClassifyAsync) {
-    log.push_back(std::string(verb) + " - wait for the search for " +
-                  (st.pointCloudClassifyAsync->kind == AppCommandState::PointCloudClassifyAsync::Kind::Stray ? "stray points"
-                                                                                                             : "the ground") +
-                  " to finish, or cancel it.");
+  if (!NoScanJobRunning(st, verb, log))
     return {};
-  }
   const std::vector<std::uint64_t> ids = TargetClouds(st);
   if (ids.empty())
     log.push_back(std::string(verb) + " - there is no visible point cloud in this drawing.");
@@ -621,27 +623,46 @@ std::vector<Vec3> PointCloudRegionPreview(const AppCommandState& st, const Vec3&
   return region ? region->previewSegments(cursor, st.viewportSnapPickValid) : std::vector<Vec3>{};
 }
 
-double RoundLengthFromFeet(const AppCommandState& st, double feet) {
+double FeetPerUnit(const AppCommandState& st) {
   const bool us = CadUsSurveyFoot(st);
   const double unit = GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits, us);
-  const double foot = GoSurvey::Core::MetersPerInsUnit(2, us);
-  const double exact = unit > 0.0 ? feet * foot / unit : feet;
+  return unit > 0.0 ? unit / GoSurvey::Core::MetersPerInsUnit(2, us) : 1.0;
+}
+
+double RoundLengthFromFeet(const AppCommandState& st, double feet) {
+  const double exact = feet / FeetPerUnit(st);
   const double step = std::pow(10.0, std::floor(std::log10(exact)) - 1.0);
   return std::round(exact / step) * step;
 }
 
 pointcloud::GroundSettings PointCloudGroundSettings(const AppCommandState& st) {
-  if (st.pointCloudGround.objectSize > 0.0)
-    return st.pointCloudGround;
+  if (const pointcloud::GroundSettings& used = st.pointCloudGroundFeet; used.objectSize > 0.0)
+    return {used.objectSize / FeetPerUnit(st), used.slope, used.height / FeetPerUnit(st)};
   return {RoundLengthFromFeet(st, 60.0), 0.2, RoundLengthFromFeet(st, 0.5)};
 }
 
-PointCloudClassUse PointCloudClassesInUse(const AppCommandState& st) {
+double PointCloudGridSpacing(const AppCommandState& st) {
+  return st.pointCloudGridSpacingFeet > 0.0 ? st.pointCloudGridSpacingFeet / FeetPerUnit(st) : RoundLengthFromFeet(st, 25.0);
+}
+
+PointCloudGroundUse PointCloudGroundInUse(const AppCommandState& st) {
+  PointCloudGroundUse use;
+  const auto clouds = PointCloudsWorkedOn(st);
+  use.share = PointCloudClassesIn(clouds).share[pointcloud::kClassGround];
+  for (const auto& cloud : clouds)
+    if (!(PointCloudClassesIn({cloud}).share[pointcloud::kClassGround] > 0.0))
+      use.without.push_back(cloud);
+  return use;
+}
+
+PointCloudClassUse PointCloudClassesInUse(const AppCommandState& st) { return PointCloudClassesIn(PointCloudsWorkedOn(st)); }
+
+PointCloudClassUse PointCloudClassesIn(const std::vector<std::shared_ptr<const CadPointCloud>>& clouds) {
   PointCloudClassUse use;
   use.hidden.set();
   std::array<double, 256> counts{};
   double total = 0.0;
-  for (const auto& cloud : PointCloudsWorkedOn(st)) {
+  for (const auto& cloud : clouds) {
     const CadPointCloud& pc = *cloud;
     ++use.cloudCount;
     std::string extension = std::filesystem::u8path(pc.sourcePath).extension().u8string();

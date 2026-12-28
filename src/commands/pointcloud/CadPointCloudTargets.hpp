@@ -28,8 +28,12 @@ namespace pointcloudcmd {
 [[nodiscard]] std::vector<std::uint64_t> Changeable(const AppCommandState& st, const char* verb,
                                                     const std::vector<std::uint64_t>& ids, std::vector<std::string>& log);
 
-/// \ref TargetClouds without the ones on locked layers. Empty after a logged refusal: a read-only project, a search for
-/// stray points or the ground still running, or no cloud.
+/// False after a logged refusal while a command is reading a scan in the background. One at a time: what one finds changes
+/// what the others read.
+[[nodiscard]] bool NoScanJobRunning(const AppCommandState& st, const char* verb, std::vector<std::string>& log);
+
+/// \ref TargetClouds without the ones on locked layers. Empty after a logged refusal: a read-only project, a scan still
+/// being read, or no cloud.
 [[nodiscard]] std::vector<std::uint64_t> StartOn(AppCommandState& st, const char* verb, std::vector<std::string>& log);
 
 /// The visible scan point under the cursor that is nearest the eye. False when there is none.
@@ -52,6 +56,24 @@ inline constexpr std::int64_t kPreviewCap = 2'000'000;
 /// stopped, or a leaf could not be read, which sets \p error.
 bool ReadScan(const pointcloudcache::OpenCache& cache, AppCommandState::PointCloudJob* job, std::string* error,
               const std::function<bool(const pointcloud::PointSet&)>& use);
+
+/// Gives \p use every point \p cache shows, or only those of class 2, in drawing coordinates and in cache coordinates.
+/// Otherwise as \ref ReadScan.
+template <class Use>
+bool ReadScanPoints(const pointcloudcache::OpenCache& cache, const pointcloud::Placement& placement, bool groundOnly,
+                    AppCommandState::PointCloudJob* job, std::string* error, Use use) {
+  return ReadScan(cache, job, error, [&](const pointcloud::PointSet& leaf) {
+    for (std::size_t i = 0; i < leaf.count(); ++i) {
+      if (groundOnly && ClassAt(leaf, i) != pointcloud::kClassGround)
+        continue;
+      const double* p = &leaf.xyz[i * 3];
+      double at[3];
+      placement.toDrawing(p[0], p[1], p[2], at);
+      use(at, p);
+    }
+    return true;
+  });
+}
 
 struct PlanExtent {
   double minX = 0.0, minY = 0.0, maxX = 0.0, maxY = 0.0;

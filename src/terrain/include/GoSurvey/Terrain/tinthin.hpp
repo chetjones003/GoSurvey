@@ -5,6 +5,8 @@
 #include <functional>
 #include <vector>
 
+#include <GoSurvey/Math/plangrid.hpp>
+
 #include "GoSurvey/Terrain/tinbuild.hpp"
 
 /// Picks the few points of a dense scan that make a good enough surface (issue #1953, ADR 0027).
@@ -18,7 +20,7 @@ class PlanGridSampler {
   void measure(double x, double y, double z);
   void pick(double x, double y, double z);
   [[nodiscard]] std::vector<TinInputPoint> points() const;
-  [[nodiscard]] double cell() const { return cell_; }
+  [[nodiscard]] double cell() const { return grid_.cell; }
   [[nodiscard]] std::size_t filledCells() const;
 
  private:
@@ -28,10 +30,7 @@ class PlanGridSampler {
     std::uint32_t count = 0;
     bool picked = false;
   };
-  [[nodiscard]] Cell& cellAt(double x, double y);
-
-  double minX_, minY_, cell_;
-  int cols_ = 1, rows_ = 1;
+  PlanGrid grid_;
   std::vector<Cell> cells_;
 };
 
@@ -47,10 +46,12 @@ struct TinThinResult {
 [[nodiscard]] TinThinResult ThinForTin(const std::vector<TinInputPoint>& candidates, double tolerance,
                                        std::size_t maxPoints, const std::function<bool()>& stopped = {});
 
-/// How far \p check is from the surface through \p points, in height. Points outside the surface are not counted.
+/// How far \p check is from the surface through \p points, in height. Points outside the surface are not counted, so
+/// \ref TinFitReport::count can be 0. \p stopped ends it early.
 struct TinFitReport {
   std::size_t count = 0;
   double average = 0.0;
   double worst = 0.0;
 };
-[[nodiscard]] TinFitReport TinFitOf(const std::vector<TinInputPoint>& points, const std::vector<TinInputPoint>& check);
+[[nodiscard]] TinFitReport TinFitOf(const std::vector<TinInputPoint>& points, const std::vector<TinInputPoint>& check,
+                                    const std::function<bool()>& stopped = {});

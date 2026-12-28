@@ -371,29 +371,30 @@ void ImportPointFile(AppCommandState& cmd, int si, size_t fileIndex, std::vector
 }
 
 std::vector<DefinitionRow> DefinitionRows(const CadSurface& s) {
+  using Kind = DefinitionRow::Kind;
   std::vector<DefinitionRow> rows;
   rows.reserve(s.sourcePointGroups.size() + s.sourcePointFiles.size() + s.breaklines.size() + s.contourSources.size() +
                s.boundaries.size() + s.swappedEdgePicks.size() + s.addedPointXyz.size() / 3 + s.deletedPointPicks.size());
   const auto numbered = [](const std::string& text, size_t i) { return text.empty() ? "#" + std::to_string(i + 1) : text; };
   for (size_t i = 0; i < s.sourcePointGroups.size(); ++i)
-    rows.push_back({"Point Group", s.sourcePointGroups[i], 0, i});
+    rows.push_back({"Point Group", s.sourcePointGroups[i], Kind::PointGroup, i});
   for (size_t i = 0; i < s.sourcePointFiles.size(); ++i)
-    rows.push_back({"Point File", s.sourcePointFiles[i].path, 1, i});
+    rows.push_back({"Point File", s.sourcePointFiles[i].path, Kind::PointFile, i});
   if (s.scan.linked())
-    rows.push_back({"Point Cloud", std::to_string(s.scan.cloudIds.size()) + " linked", 8, 0});
+    rows.push_back({"Point Cloud", std::to_string(s.scan.cloudIds.size()) + " linked", Kind::Scan, 0});
   for (size_t i = 0; i < s.breaklines.size(); ++i)
-    rows.push_back({"Breakline", numbered(s.breaklines[i].description, i), 2, i});
+    rows.push_back({"Breakline", numbered(s.breaklines[i].description, i), Kind::Breakline, i});
   for (size_t i = 0; i < s.contourSources.size(); ++i)
-    rows.push_back({"Contour", numbered(s.contourSources[i].description, i), 3, i});
+    rows.push_back({"Contour", numbered(s.contourSources[i].description, i), Kind::Contour, i});
   for (size_t i = 0; i < s.boundaries.size(); ++i)
     rows.push_back({s.boundaries[i].kind == CadBoundaryKind::Mask ? "Mask" : "Boundary",
-                    numbered(s.boundaries[i].name, i), 4, i});
+                    numbered(s.boundaries[i].name, i), Kind::Boundary, i});
   for (size_t i = 0; i < s.swappedEdgePicks.size(); ++i)
-    rows.push_back({"Edit", "Edge swap #" + std::to_string(i + 1), 5, i});
+    rows.push_back({"Edit", "Edge swap #" + std::to_string(i + 1), Kind::EdgeSwap, i});
   for (size_t i = 0; i < s.addedPointXyz.size() / 3; ++i)
-    rows.push_back({"Edit", "Added point #" + std::to_string(i + 1), 6, i});
+    rows.push_back({"Edit", "Added point #" + std::to_string(i + 1), Kind::AddedPoint, i});
   for (size_t i = 0; i < s.deletedPointPicks.size(); ++i)
-    rows.push_back({"Edit", "Deleted point #" + std::to_string(i + 1), 7, i});
+    rows.push_back({"Edit", "Deleted point #" + std::to_string(i + 1), Kind::DeletedPoint, i});
   return rows;
 }
 
@@ -412,15 +413,17 @@ bool MoveDefinitionRow(AppCommandState& cmd, int si, const std::vector<Definitio
   CadSurface& s = cmd.drawing.cadSurfaces[static_cast<size_t>(si)];
   const DefinitionRow& r = rows[static_cast<size_t>(sel)];
   PushUndoSnapshot(cmd, "Reorder surface definition");
+  using Kind = DefinitionRow::Kind;
   switch (r.kind) {
-  case 0: MoveInVector(s.sourcePointGroups, r.index, delta); break;
-  case 1: MoveInVector(s.sourcePointFiles, r.index, delta); break;
-  case 2: MoveInVector(s.breaklines, r.index, delta); break;
-  case 3: MoveInVector(s.contourSources, r.index, delta); break;
-  case 4: MoveInVector(s.boundaries, r.index, delta); break;
-  case 5: MoveInVector(s.swappedEdgePicks, r.index, delta); break;
-  case 6: MoveAddedPointTriple(s.addedPointXyz, r.index, delta); break;
-  default: MoveInVector(s.deletedPointPicks, r.index, delta); break;
+  case Kind::PointGroup: MoveInVector(s.sourcePointGroups, r.index, delta); break;
+  case Kind::PointFile: MoveInVector(s.sourcePointFiles, r.index, delta); break;
+  case Kind::Breakline: MoveInVector(s.breaklines, r.index, delta); break;
+  case Kind::Contour: MoveInVector(s.contourSources, r.index, delta); break;
+  case Kind::Boundary: MoveInVector(s.boundaries, r.index, delta); break;
+  case Kind::EdgeSwap: MoveInVector(s.swappedEdgePicks, r.index, delta); break;
+  case Kind::AddedPoint: MoveAddedPointTriple(s.addedPointXyz, r.index, delta); break;
+  case Kind::DeletedPoint: MoveInVector(s.deletedPointPicks, r.index, delta); break;
+  case Kind::Scan: break;  // there is one row of them
   }
   BumpCadGpuCache(cmd);
   return true;
