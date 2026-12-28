@@ -175,10 +175,16 @@ class ScanShapeWindow final : public ToolWindow {
       auto* item = new QTreeWidgetItem(m_Report, {Q(line.what), Q(line.found)});
       item->setToolTip(1, Q(line.found));
     }
+    WrapReport();
     if (table) {
       ShowTable(review->table);
       if (constexpr int kWithTable = 600; height() < kWithTable) resize(width(), kWithTable);
     }
+  }
+
+  void resizeEvent(QResizeEvent* event) override {
+    ToolWindow::resizeEvent(event);
+    if (m_Report) WrapReport();
   }
 
   void reject() override {
@@ -198,6 +204,18 @@ class ScanShapeWindow final : public ToolWindow {
     t->header()->setStretchLastSection(true);
     t->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     return t;
+  }
+
+  /// Makes each line of the report as high as its text needs: a tree does not do that by itself.
+  void WrapReport() {
+    constexpr int kMargins = 12;
+    m_Report->doItemsLayout();
+    const int width = m_Report->viewport()->width() - m_Report->columnWidth(0) - kMargins;
+    for (int i = 0; i < m_Report->topLevelItemCount(); ++i) {
+      QTreeWidgetItem* item = m_Report->topLevelItem(i);
+      const QRect text = m_Report->fontMetrics().boundingRect(QRect(0, 0, std::max(width, 40), 10000), Qt::TextWordWrap, item->text(1));
+      item->setSizeHint(1, QSize(0, text.height() + kMargins));
+    }
   }
 
   static void ShowOption(QWidget* field, const ScanShapeOption& o, bool found) {
@@ -250,7 +268,7 @@ class ScanShapeWindow final : public ToolWindow {
   std::function<void(const QString&)> m_Run;
   std::function<void()> m_Cancel;
   QLabel* m_Title;
-  QTreeWidget *m_Report, *m_Table;
+  QTreeWidget *m_Report = nullptr, *m_Table = nullptr;
   QCheckBox* m_Square;
   QDoubleSpinBox* m_Tolerance;
   std::vector<QWidget*> m_Fields;  ///< one for each option, in their order
