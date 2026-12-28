@@ -20,6 +20,7 @@ struct FlatFace {
   ray3d::Vec3 at, normal;
   std::vector<ray3d::Vec3> outline;  ///< its corners in order, on the plane; closed
   int holes = 0;                     ///< openings in it, which are not outlined
+  bool cutOff = false;               ///< it goes on beyond `FaceSettings::farthest`
   double spacing = 0.0;              ///< of its points, about; the outline is no finer
   std::vector<double> points;        ///< x,y,z of scan points on it, thinned evenly
 };

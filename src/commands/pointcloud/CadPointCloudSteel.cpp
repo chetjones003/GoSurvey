@@ -68,13 +68,16 @@ std::vector<ScanShapeOption> PointCloudSteelSession::options(const AppCommandSta
   ScanShapeOption type{"TYPE", "Type", "W: every I and H shape (W, M, S, HP). C: channels (C, MC). L: angles. HSS: square and rectangular tube.\nAuto takes the one that fits best.",
                        {"Auto"}, type_, true};
   type.choices.insert(type.choices.end(), kTypes.begin(), kTypes.end());
-  ScanShapeOption size{"SIZE", "Size", "The sizes that fit, the best first. Neighbours can differ by less than a scan shows, so check it against a tape or a drawing.\nIn the command bar any size can be typed.",
+  ScanShapeOption size{"SIZE", "Size", "The sizes that fit, the best first, then the others of its type. Neighbours can differ by less than a scan shows, so check it against a tape or a drawing.",
                        {"Auto"}, drawnSize_, true};
   for (const pointcloud::SteelFit& f : steel_.fits)
-    if (size.choices.size() < 40 && (type_ == "Auto" || kTypes[static_cast<std::size_t>(ShapeOf(f).family)] == type_))
+    if ((type_ == "Auto" || kTypes[static_cast<std::size_t>(ShapeOf(f).family)] == type_))
       size.choices.push_back(ShapeOf(f).name);
-  if (!drawnSize_.empty() && std::find(size.choices.begin(), size.choices.end(), drawnSize_) == size.choices.end())
-    size.choices.push_back(drawnSize_);
+  // Then the rest of its type, for when the drawings say so.
+  if (const StandardSteelShape* drawn = drawnSize_.empty() ? nullptr : FindStandardSteelShape(drawnSize_))
+    for (const StandardSteelShape& s : StandardSteelShapes())
+      if (s.family == drawn->family && std::find(size.choices.begin(), size.choices.end(), s.name) == size.choices.end())
+        size.choices.push_back(s.name);
   return {type, size};
 }
 
@@ -131,7 +134,7 @@ void PointCloudSteelSession::addSizeRow(const char* what, double standard, bool 
   std::vector<double> low, high;
   constexpr double kBeside = 0.03, kFromCorner = 0.01;
   for (std::size_t i = 0; i + 2 < steel_.points.size(); i += 3) {
-    const Vec3 d = Sub({steel_.points[i], steel_.points[i + 1], steel_.points[i + 2]}, place.from);
+    const Vec3 d = Sub(PointAt(steel_.points, i / 3), place.from);
     const Vec3 p{Dot(d, place.x), Dot(d, place.y), 0.0};
     // The side of the outline it is on. Others can be close to the outer ones, such as the inside of a flange.
     double off = kBeside, inside = 0.0;
@@ -141,7 +144,7 @@ void PointCloudSteelSession::addSizeRow(const char* what, double standard, bool 
       const Vec3 &from = shape.outline[k], &to = shape.outline[(k + 1) % shape.outline.size()];
       const Vec3 way = Normalize(Sub(to, from));
       const double along = Dot(Sub(p, from), way), length = Length(Sub(to, from));
-      const double gap = Length(Sub(p, ray3d::Add(from, Scale(way, std::clamp(along, 0.0, length)))));
+      const double gap = Length(Sub(p, NearestOn(from, to, p)));
       if (gap >= off)
         continue;
       off = gap;
@@ -187,7 +190,7 @@ void PointCloudSteelSession::makeReview(const AppCommandState& st) {
 
   std::vector<double> off;
   for (std::size_t i = 0; i + 2 < steel_.points.size(); i += 3)
-    off.push_back(pointcloud::DistanceToSteel(Sections()[fit->shape], drawn, {steel_.points[i], steel_.points[i + 1], steel_.points[i + 2]}));
+    off.push_back(pointcloud::DistanceToSteel(Sections()[fit->shape], drawn, PointAt(steel_.points, i / 3)));
   addRow("Off the scan", OffTheScan(st, off));
   addSizeRow("Depth", shape.depth, false, Sections()[fit->shape], scanned);
   addSizeRow("Width", shape.width, true, Sections()[fit->shape], scanned);
@@ -206,7 +209,7 @@ void PointCloudSteelSession::makeReview(const AppCommandState& st) {
   const Vec3 dir = Normalize(Sub(scanned.to, scanned.from));
   if (std::fabs(dir.z) < 0.999) {
     const Vec3 level = Normalize(ray3d::Cross({0, 0, 1}, dir));
-    const double turn = std::atan2(Dot(scanned.x, ray3d::Cross(dir, level)), Dot(scanned.x, level)) * 180.0 / 3.14159265358979323846;
+    const double turn = std::atan2(Dot(scanned.x, ray3d::Cross(dir, level)), Dot(scanned.x, level)) * 180.0 / kPi;
     addRow("Turned", Text("%.2f degrees from upright", std::fabs(turn - 90.0 * std::round(turn / 90.0))));
   }
   addRow("Bow", FormatLinear(steel_.bow, st.displayLinearPrecision) + " at most, off a straight between its ends");

@@ -54,7 +54,7 @@ For a surface of the ground: press **Find Ground**, check the colors, correct wh
 | [[Commands/extractcenterline]] | Place a centerline along a scanned pipe, pole or column |
 
 All but the centerline are drawn exactly as scanned, unless you turn on **Square up**. Either way a report tells how far
-it is from the scan, from level and plumb, from 45 and 90 degrees and from its standard size. Nothing is added to the
+it is from the scan, and from level, plumb, 45 and 90 degrees and standard sizes where it has them. Nothing is added to the
 drawing until you press **Place**.
 
 ---

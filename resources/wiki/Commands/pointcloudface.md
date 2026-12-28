@@ -26,17 +26,19 @@ While the command runs, `SQUARE`, `SCANNED`, `TOLERANCE 2`, `OUTLINE OFF` and `M
 |---|---|
 | **Off the scan** | How far the scan points are from the plane, on average and at worst |
 | **Level**, **Plumb**, **At 45 degrees**, **Kept sloping** | How the face lies, and by how much it misses |
+| **Corners** | How many are within the tolerance of 45 or 90 degrees, and the worst of them |
 | **Outline** | Its length, and how close the scan's points are. The edges cannot be surer than that |
 | **Outline moved** | The most a corner moved to square it up |
+| **Cut off** | The face goes on, but more than 150 feet from the click is not looked at. Click again farther on |
 | **Not drawn** | Openings and shadows inside the outline |
 | **Meets** | How many of the faces before it meets, and along what length |
 
 ## Good to know
 
-- The face ends where the scan does. Something that hides its edge is cut out of it.
+- The face ends where the scan does, or 150 feet from the click. Something that hides its edge is cut out of it.
 - Round shells are refused: use [[Commands/pointcloudtank]] or [[Commands/pointcloudpipe]].
 - Two faces meet when both come within about 3 inches of the line, so a fillet or caulk between them does no harm.
-- Each **Place** is one undo step. The drawing has to be in feet.
+- Each **Place** is one undo step. With the outline off, a face that meets none is only kept for the next one. The drawing has to be in feet.
 
 ---
 

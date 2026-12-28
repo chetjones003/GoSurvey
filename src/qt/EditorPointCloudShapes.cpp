@@ -110,7 +110,7 @@ class ScanShapeWindow final : public ToolWindow {
     form->addRow(m_Square, m_Tolerance);
     for (const ScanShapeOption& o : options) {
       const QString word = Q(o.word);
-      if (o.choices.size() == 2 && o.choices[0] == "ON") {
+      if (IsSwitch(o)) {
         auto* box = new QCheckBox(Q(o.label), this);
         connect(box, &QCheckBox::clicked, this, [this, word](bool on) { m_Run(word + (on ? " ON" : " OFF")); });
         form->addRow(box);

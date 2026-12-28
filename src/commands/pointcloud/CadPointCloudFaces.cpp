@@ -28,6 +28,36 @@ double LengthOf(const std::vector<Vec3>& line, bool closed) {
   return length;
 }
 
+/// False once the outline of \p face was undone, erased or moved.
+bool OutlineIsThere(const AppCommandState& st, const pointcloud::FlatFace& face) {
+  const auto& d = st.drawing;
+  const Vec3& p = face.outline.front();
+  for (std::size_t i = 0; i + 1 < d.userPolylineOffsets.size(); ++i)
+    if (const auto v = static_cast<std::size_t>(d.userPolylineOffsets[i]) * 3;
+        v + 2 < d.userPolylineVerts.size() && Length(Sub({d.userPolylineVerts[v], d.userPolylineVerts[v + 1], d.userPolylineVerts[v + 2]}, p)) < 1e-3)
+      return true;
+  return false;
+}
+
+/// How near the corners of \p face are to 45 and 90 degrees.
+std::string CornersOf(const pointcloud::FlatFace& face, double tolerance) {
+  int squares = 0, others = 0;
+  double worst = 0.0;
+  const std::size_t n = face.outline.size();
+  for (std::size_t i = 0; i < n; ++i) {
+    const Vec3 in = Sub(face.outline[i], face.outline[(i + n - 1) % n]), out = Sub(face.outline[(i + 1) % n], face.outline[i]);
+    const double turn = std::atan2(Length(ray3d::Cross(in, out)), Dot(in, out)) * 180.0 / kPi, off = std::fabs(turn - 45.0 * std::round(turn / 45.0));
+    if (off <= tolerance)
+      ++squares, worst = std::max(worst, off);
+    else
+      ++others;
+  }
+  std::string text = squares > 0 ? std::to_string(squares) + " at 45 or 90 degrees" + Text(", %.2f degrees off at worst", worst) : std::string();
+  if (others > 0)
+    text += (text.empty() ? "" : "; ") + std::to_string(others) + " at other angles";
+  return text;
+}
+
 }  // namespace
 
 void RunPointCloudFace(AppCommandState& st, const std::string&, std::vector<std::string>& log) {
@@ -80,7 +110,7 @@ void PointCloudFaceSession::makeReview(const AppCommandState& st) {
   review_.title = "a face of " + FormatLinear(area, 1) + " square feet with " + std::to_string(drawn_.outline.size()) + " sides";
   std::vector<double> off;
   for (std::size_t i = 0; i + 2 < scanned_.points.size(); i += 3)
-    off.push_back(std::fabs(Dot(Sub({scanned_.points[i], scanned_.points[i + 1], scanned_.points[i + 2]}, drawn_.at), drawn_.normal)));
+    off.push_back(std::fabs(Dot(Sub(PointAt(scanned_.points, i / 3), drawn_.at), drawn_.normal)));
   addRow("Off the scan", OffTheScan(st, off));
   // A face is level when what stands on it is plumb.
   ScanShapeReview::Row slope = SlopeRow(scanned_.normal, squared.tolerance);
@@ -89,6 +119,7 @@ void PointCloudFaceSession::makeReview(const AppCommandState& st) {
   else if (slope.what == "Plumb")
     slope.what = "Level";
   review_.report.push_back(std::move(slope));
+  addRow("Corners", CornersOf(scanned_, squared.tolerance));
   if (notSquared)
     addRow("Square up", "not possible, as its sides would no longer meet; the outline is as scanned");
   double moved = 0.0;
@@ -98,19 +129,22 @@ void PointCloudFaceSession::makeReview(const AppCommandState& st) {
     addRow("Outline moved", FormatLinear(moved, st.displayLinearPrecision) + " at most, to square it up");
   addRow("Outline", FormatLinear(LengthOf(drawn_.outline, true), st.displayLinearPrecision) + " round it. The scan has a point about every " +
                         FormatLinear(scanned_.spacing, st.displayLinearPrecision) + " there, and its corners are no surer than that");
+  if (scanned_.cutOff)
+    addRow("Cut off", Text("it goes on beyond %.0f feet from the click", pointcloud::FaceSettings{}.farthest));
   if (scanned_.holes > 0)
     addRow("Not drawn", Counted(scanned_.holes, "opening or shadow", "openings and shadows") + " in it");
 
   meets_.clear();
+  placed_.erase(std::remove_if(placed_.begin(), placed_.end(), [&](const Placed& p) { return p.outlined && !OutlineIsThere(st, p.face); }), placed_.end());
   if (st.pointCloudFaceMeet) {
     double length = 0.0;
-    for (const pointcloud::FlatFace& other : before_)
-      if (const auto line = pointcloud::WhereFacesMeet(drawn_, other, std::max(kFacesMeet, 3.0 * std::max(drawn_.spacing, other.spacing)))) {
+    for (const Placed& other : placed_)
+      if (const auto line = pointcloud::WhereFacesMeet(drawn_, other.face, std::max(kFacesMeet, 3.0 * std::max(drawn_.spacing, other.face.spacing)))) {
         meets_.push_back(*line);
         length += Length(Sub(line->second, line->first));
         AddLine({line->first, line->second}, false, &preview_);
       }
-    if (!before_.empty())
+    if (!placed_.empty())
       addRow("Meets", meets_.empty() ? std::string("none of the faces before")
                                      : Counted(static_cast<int>(meets_.size()), "face", "faces") + " along " + FormatLinear(length, st.displayLinearPrecision));
   }
@@ -118,8 +152,7 @@ void PointCloudFaceSession::makeReview(const AppCommandState& st) {
     AddLine(drawn_.outline, true, &preview_);
 }
 
-bool PointCloudFaceSession::place(AppCommandState& st, std::string*) {
-  // Without an outline the first face is only remembered, for the next to meet.
+bool PointCloudFaceSession::place(AppCommandState& st, std::string* note) {
   if (st.pointCloudFaceOutline || !meets_.empty()) {
     PushUndoSnapshot(st, "Face from a point cloud");
     if (st.pointCloudFaceOutline)
@@ -127,8 +160,10 @@ bool PointCloudFaceSession::place(AppCommandState& st, std::string*) {
     for (const auto& [from, to] : meets_)
       PlaceLine(st, from, to);
     BumpCadGpuCache(st);
+  } else {
+    *note = "nothing was drawn, but the face is kept for the next one to meet";
   }
-  before_.push_back(drawn_);
+  placed_.push_back({drawn_, st.pointCloudFaceOutline});
   return true;
 }
 
@@ -137,8 +172,9 @@ PointCloudEdgeSession::PointCloudEdgeSession()
                         "It is followed both ways, round its bends and corners.", "Following the edge"}) {}
 
 std::vector<ScanShapeOption> PointCloudEdgeSession::options(const AppCommandState& st) const {
+  const auto lines = st.pointCloudEdgeLines;
   return {{"LINES", "Lines", "Which lines of a curb to draw: the top of its face, the bottom, which is the flow line, or both.", {"Both", "Top", "Bottom"},
-           st.pointCloudEdgeLines}};
+           lines == AppCommandState::CurbLines::Both ? "Both" : lines == AppCommandState::CurbLines::Top ? "Top" : "Bottom"}};
 }
 
 ScanShapeSquare PointCloudEdgeSession::square(const AppCommandState& st) const {
@@ -160,7 +196,8 @@ void PointCloudEdgeSession::setSquare(AppCommandState& st, bool on, double toler
 bool PointCloudEdgeSession::setOption(AppCommandState& st, const std::string&, const std::string& value) {
   if (value != "both" && value != "top" && value != "bottom")
     return false;
-  st.pointCloudEdgeLines = value == "both" ? "Both" : value == "top" ? "Top" : "Bottom";
+  using Lines = AppCommandState::CurbLines;
+  st.pointCloudEdgeLines = value == "both" ? Lines::Both : value == "top" ? Lines::Top : Lines::Bottom;
   return true;
 }
 
@@ -193,15 +230,20 @@ void PointCloudEdgeSession::makeReview(const AppCommandState& st) {
     drawn_.push_back(std::move(line));
   };
   // A break in the ground has one line.
-  if (!edge_.step || st.pointCloudEdgeLines != "Bottom")
+  if (!edge_.step || st.pointCloudEdgeLines != AppCommandState::CurbLines::Bottom)
     draw(edge_.top);
-  if (edge_.step && st.pointCloudEdgeLines != "Top")
+  if (edge_.step && st.pointCloudEdgeLines != AppCommandState::CurbLines::Top)
     draw(edge_.bottom);
   const auto feet = [&](double v) { return FormatLinear(v, st.displayLinearPrecision); };
   review_.title = (edge_.step ? "a curb or step " + feet(edge_.height) + " high and " : std::string("a break in the ground ")) + feet(length) + " long";
-  addRow("Off the scan", OffTheScan(st, off));
+  addRow("Off the scan", OffTheScan(st, off, "places measured along it"));
   if (edge_.step)
     addRow("Height", feet(edge_.height) + ", from " + feet(edge_.lowest) + " to " + feet(edge_.highest));
+  double run = 0.0;
+  for (std::size_t i = 0; i + 1 < edge_.top.size(); ++i)
+    run += std::hypot(edge_.top[i + 1].x - edge_.top[i].x, edge_.top[i + 1].y - edge_.top[i].y);
+  if (const double rise = edge_.top.back().z - edge_.top.front().z; !edge_.closed && run > 0.0)
+    addRow("Grade", Text("%.2f%% from end to end", 100.0 * std::fabs(rise) / run) + ", " + feet(std::fabs(rise)) + " in all");
   addRow("Drawn", Counted(static_cast<int>(drawn_.size()), "3D polyline", "3D polylines") + " with " +
                       Counted(static_cast<int>(corners), "point", "points") + (edge_.closed ? ", closed" : ""));
   if (straighten.on)

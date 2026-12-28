@@ -27,6 +27,11 @@ std::string Text(const char* fmt, Args... args) {
   return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
+inline constexpr double kPi = 3.14159265358979323846;
+[[nodiscard]] inline ray3d::Vec3 PointAt(const std::vector<double>& xyz, std::size_t i) { return {xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2]}; }
+/// The place on the straight from \p a to \p b that is nearest \p p.
+[[nodiscard]] ray3d::Vec3 NearestOn(const ray3d::Vec3& a, const ray3d::Vec3& b, const ray3d::Vec3& p);
+
 /// Model space of a drawing in feet that may be changed and shows a scan. Otherwise false, after telling why.
 [[nodiscard]] bool MayAddShape(const AppCommandState& st, const char* verb, std::vector<std::string>& log);
 
@@ -44,7 +49,7 @@ void PlacePolyline(AppCommandState& st, const std::vector<ray3d::Vec3>& line, bo
 void PlaceLine(AppCommandState& st, const ray3d::Vec3& from, const ray3d::Vec3& to);
 
 /// "0.013 average, 0.052 worst, of 812 points", with how far each point is from what is drawn.
-[[nodiscard]] std::string OffTheScan(const AppCommandState& st, const std::vector<double>& off);
+[[nodiscard]] std::string OffTheScan(const AppCommandState& st, const std::vector<double>& off, const char* of = "points");
 
 /// How a straight lies: "Level", "Plumb", "At 45 degrees" or "Kept sloping", and by how much it misses.
 [[nodiscard]] ScanShapeReview::Row SlopeRow(const ray3d::Vec3& along, double toleranceDegrees);
@@ -84,8 +89,9 @@ class ScanShapeSession : public CommandSession {
   [[nodiscard]] virtual std::string take(const AppCommandState& st, std::any found, const ray3d::Vec3& clicked) = 0;
   /// Makes \ref review_, which is empty, \ref preview_ and what will be placed.
   virtual void makeReview(const AppCommandState& st) = 0;
-  /// Adds it to the drawing as one undo step. False with \p why.
-  [[nodiscard]] virtual bool place(AppCommandState& st, std::string* why) = 0;
+  /// Adds it to the drawing as one undo step. False when it could not, with why in \p note. Otherwise a note is said in place of
+  /// what was placed.
+  [[nodiscard]] virtual bool place(AppCommandState& st, std::string* note) = 0;
   /// Sets one of \ref options. \p value is in lower case; it is one of the choices, or anything else that was typed. False
   /// when it makes no sense.
   [[nodiscard]] virtual bool setOption(AppCommandState& st, const std::string& word, const std::string& value) = 0;

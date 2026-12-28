@@ -15,24 +15,24 @@ draws it as a solid, and lists its volume by height.
 
 | Setting | What it does |
 |---|---|
-| **Square up, within** | Off: drawn exactly as scanned, with its lean and its own radius at every height. On: made plumb or level when it is this close, with one diameter to a whole inch |
-| **Ends** | **Auto**: as scanned, and flat where an end was not seen. **Flat**, **Cone**, **2:1** (dished, half as deep as the radius) and **Hemi** (half a ball) are for an end the scanner could not see. A tank that stands gets it on top, a vessel that lies at both ends. A cone that was not scanned rises 3/4 inch a foot |
+| **Square up, within** | Off: drawn exactly as scanned, with its lean and its own radius at every height. On: made plumb, level or 45 degrees when it is this close, with one diameter to a whole inch |
+| **Bottom, or end 1**, **Top, or end 2** | **Auto**: as scanned, and flat when it was not seen. **Flat**, **Cone**, **2:1** (dished, half as deep as the radius) and **Hemi** (half a ball) are for an end the scanner could not see. A cone that was not scanned rises 3/4 inch a foot. The report says which end of a vessel is which |
 | **Volume every** | The step of the volume table, in feet. Any step from 0.1 to 50 can be typed |
 
-While the command runs, `SQUARE`, `SCANNED`, `TOLERANCE 2`, `HEADS CONE`, `HEADS AUTO` and `INTERVAL 0.5` do the same.
+While the command runs, `SQUARE`, `SCANNED`, `TOLERANCE 2`, `END2 CONE`, `END1 AUTO` and `INTERVAL 0.5` do the same.
 
 ## The report
 
 | Row | What it tells |
 |---|---|
 | **Off the scan** | How far the scan points are from the shell as it will be drawn, on average and at worst |
-| **Diameter** | Measured, the middle one of the whole shell, and what is drawn when squared up |
+| **Diameter** | Measured, the middle one of the whole shell, and to a whole inch, which is drawn when squared up |
 | **Shell height**, **Shell length** | Without the ends |
-| **Plumb**, **Level**, **Kept sloping** | How the axis lies, in degrees |
+| **Plumb**, **Level**, **At 45 degrees**, **Kept sloping** | How the axis lies, in degrees |
 | **Lean** | How far the top is from above the bottom, and which way |
-| **Out of round** | The difference between the least and the greatest radius where it is worst, and where that is |
+| **Out of round** | The difference between the least and the greatest radius where it is worst, and where that is. Measured from the middle of the shell at that height |
 | **Seen** | How much of the way round was scanned |
-| **Top**, **Bottom** or **One end**, **Other end** | Its shape and depth, and whether it was seen |
+| **Bottom**, **Top**, or **End 1**, **End 2** with where they point | Its shape and depth, whether it was seen, and how far it is from the scan |
 | **Volume** | Full, in cubic feet and US gallons |
 
 The table has the height above the lowest point, the elevation, and the volume below it.
@@ -45,7 +45,8 @@ The table has the height above the lowest point, the elevation, and the volume b
 - About a sixth of the way round must have been scanned. The more, the surer the roundness and the diameter.
 - Shells from about 1.4 to 400 feet across. Smaller ones are pipe: use [[Commands/pointcloudpipe]].
 - Gaps of up to 4 feet, behind platforms and pipes, are bridged.
-- Out of round is only measured on the part that was seen.
+- Out of round is only measured on the part that was seen. What is farther off than 2 percent of the radius and 0.1 ft is taken for
+  something fixed to the shell, so a deeper dent is not in the report.
 - Nozzles are placed by [[Commands/pointcloudflange]].
 - Each **Place** is one undo step. The drawing has to be in feet.
 

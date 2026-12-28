@@ -32,7 +32,11 @@ class PointCloudFaceSession final : public ScanShapeSession {
 
  private:
   pointcloud::FlatFace scanned_, drawn_;
-  std::vector<pointcloud::FlatFace> before_;  ///< the ones placed since the command began, as drawn
+  struct Placed {
+    pointcloud::FlatFace face;  ///< as drawn
+    bool outlined = false;
+  };
+  std::vector<Placed> placed_;  ///< since the command began
   std::vector<std::pair<ray3d::Vec3, ray3d::Vec3>> meets_;  ///< where the drawn one meets them
 };
 

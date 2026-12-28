@@ -85,6 +85,8 @@ ShapeScan Tank() {
 TEST_CASE("Steel is placed as scanned, or plumb when squared up", "[pointcloud][pointcloudshape][issue1953]") {
   ShapeDrawing d("pc-steel.las", Column().xyz);
   d.type("PCSTEEL");
+  d.type("TYPE C");  // would be forgotten at the click
+  CHECK(d.logged("TYPE is for what was found"));
   d.find({10.0, 19.5, 5.0});
   INFO(d.log[d.log.size() - 2]);
   CHECK(d.st.drawing.cadSolids.empty());
@@ -160,7 +162,7 @@ TEST_CASE("A tank is placed with its lean, and its volume is told by height", "[
   CHECK(d.row("Diameter").find("12.0") == 0);
   CHECK(d.row("Lean").find("azimuth 90") != std::string::npos);
   CHECK(d.row("Seen").find("100%") == 0);
-  CHECK(d.row("Top") == "flat");
+  CHECK(d.row("Top").find("flat, 0.0") == 0);
   CHECK(d.row("Bottom").find("not seen") != std::string::npos);
   const auto& table = ScanShapeInReview(d.st)->table;
   REQUIRE(table.size() >= 6);
@@ -178,7 +180,7 @@ TEST_CASE("A tank is placed with its lean, and its volume is told by height", "[
   d.type("SQUARE");
   for (const auto& [head, top] : std::vector<std::pair<const char*, double>>{{"FLAT", 0.0}, {"CONE", 6.0 / 16.0}, {"2:1", 3.0}, {"HEMI", 6.0}}) {
     INFO(head);
-    d.type(std::string("HEADS ") + head);
+    d.type(std::string("END2 ") + head);
     CHECK(ScanShapeInReview(d.st)->why.empty());
     d.type("");
     const auto [low, high] = Box(*d.st.drawing.cadSolids.back());
@@ -218,10 +220,20 @@ TEST_CASE("Faces are outlined, and a line is drawn where they meet", "[pointclou
   CHECK(std::fabs(drawing.userLinesFlat[3] - drawing.userLinesFlat[0]) == Approx(10.0).margin(0.2));
   CHECK(drawing.userLinesFlat[1] == Approx(8.0).margin(0.02));
   CHECK(drawing.userLinesFlat[2] == Approx(0.0).margin(0.02));
-  d.type("");
   REQUIRE(DoUndo(d.st, d.log));
   CHECK(drawing.userLinesFlat.empty());
   CHECK(drawing.userPolylineClosed.size() == 1);
+
+  // One whose outline was undone is not met any more, and one that was not drawn at all is.
+  REQUIRE(DoUndo(d.st, d.log));
+  CHECK(drawing.userPolylineClosed.empty());
+  d.type("PCFACE");
+  d.log.clear();
+  d.find({5, 3, 0});
+  d.type("");
+  CHECK(d.logged("nothing was drawn"));
+  d.find({5, 8, 3});
+  CHECK(d.row("Meets").find("1 face along") == 0);
 }
 
 TEST_CASE("The top and the flow line of a curb are drawn, or one of them", "[pointcloud][pointcloudshape][issue1953]") {

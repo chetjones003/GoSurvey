@@ -94,19 +94,19 @@ class Finder {
       if (std::fabs(from) > aside)
         continue;
       for (std::size_t e = s; e < s + widest && e + beside / 2 <= bins; ++e) {
-        double za = 0.0, sa = 0.0, la = 0.0, zb = 0.0, sb = 0.0, lb = 0.0;
+        double lowAt = 0.0, lowSlope = 0.0, lowRest = 0.0, highAt = 0.0, highSlope = 0.0, highRest = 0.0;
         const Sums low = upTo[s] - upTo[s > beside ? s - beside : 0], high = upTo[std::min(bins, e + beside)] - upTo[e];
-        if (!low.fit(&za, &sa, &la) || !high.fit(&zb, &sb, &lb))
+        if (!low.fit(&lowAt, &lowSlope, &lowRest) || !high.fit(&highAt, &highSlope, &highRest))
           continue;
         const double to = -reach + static_cast<double>(e) * bin;
-        const double rough = std::sqrt((la + lb) / (low.n + high.n));
+        const double rough = std::sqrt((lowRest + highRest) / (low.n + high.n));
         if (rough > 0.03 * scale_ + noise)
           continue;
-        const double right = za + sa * from, leftSide = zb + sb * to;
+        const double right = lowAt + lowSlope * from, leftSide = highAt + highSlope * to;
         if (asBreak) {
-          if (sa == sb || 4.0 * std::min(low.n, high.n) < 3.0 * static_cast<double>(beside))
+          if (lowSlope == highSlope || 4.0 * std::min(low.n, high.n) < 3.0 * static_cast<double>(beside))
             continue;
-          const double bend = std::atan(sb) - std::atan(sa), turn = std::fabs(bend), x = (za - zb) / (sb - sa);
+          const double bend = std::atan(highSlope) - std::atan(lowSlope), turn = std::fabs(bend), x = (lowAt - highAt) / (highSlope - lowSlope);
           if (turn < settings_.smallestBreak * kDegree || std::fabs(x - from) > 1.5 * bin)
             continue;
           const double score = turn - 8.0 * rough;
@@ -119,10 +119,10 @@ class Finder {
         const double height = leftSide - right;
         // Between two banks the step is steeper than both.
         const double face = std::max(to - from, bin), steep = std::fabs(height) / face;
-        if (std::fabs(height) < std::max(settings_.smallestStep, 6.0 * rough) || steep < 0.7 || steep < 4.0 * std::max(std::fabs(sa), std::fabs(sb)))
+        if (std::fabs(height) < std::max(settings_.smallestStep, 6.0 * rough) || steep < 0.7 || steep < 4.0 * std::max(std::fabs(lowSlope), std::fabs(highSlope)))
           continue;
         // Where the slope only breaks, the two sides are at one height somewhere here.
-        const auto apart = [&](double x) { return (zb + sb * x - za - sa * x) / height; };
+        const auto apart = [&](double x) { return (highAt + highSlope * x - lowAt - lowSlope * x) / height; };
         if (std::min(apart(from), apart(to)) < 0.6)
           continue;
         const double score = std::fabs(height) - 3.0 * rough - 0.15 * (to - from);
@@ -142,10 +142,10 @@ class Finder {
             const double x = (ax + k * z) / (1.0 - k * slope);
             return std::fabs(x - was) < 2.5 * bin ? x : was;
           };
-          xRight = meet(za, sa, from), xLeft = meet(zb, sb, to);
+          xRight = meet(lowAt, lowSlope, from), xLeft = meet(highAt, highSlope, to);
         }
-        const Vec3 r = Add(at, Add(Scale(left, xRight), Vec3{0, 0, za + sa * xRight}));
-        const Vec3 l = Add(at, Add(Scale(left, xLeft), Vec3{0, 0, zb + sb * xLeft}));
+        const Vec3 r = Add(at, Add(Scale(left, xRight), Vec3{0, 0, lowAt + lowSlope * xRight}));
+        const Vec3 l = Add(at, Add(Scale(left, xLeft), Vec3{0, 0, highAt + highSlope * xLeft}));
         best = height > 0.0 ? Look{l, r, height, 0.0, score} : Look{r, l, height, 0.0, score};
       }
     }
@@ -157,14 +157,14 @@ class Finder {
         for (const Flat& p : flat)
           if (const double off = p.x - breakAt; std::fabs(off) > 0.5 * bin && std::fabs(off) < 1.5 * scale_ * kBeside)
             (off < 0.0 ? low : high).add(p.x, p.z);
-        double za = 0.0, sa = 0.0, zb = 0.0, sb = 0.0, unused = 0.0;
-        if (!low.fit(&za, &sa, &unused) || !high.fit(&zb, &sb, &unused) || sa == sb)
+        double lowAt = 0.0, lowSlope = 0.0, highAt = 0.0, highSlope = 0.0, unused = 0.0;
+        if (!low.fit(&lowAt, &lowSlope, &unused) || !high.fit(&highAt, &highSlope, &unused) || lowSlope == highSlope)
           return std::nullopt;
-        const double x = (za - zb) / (sb - sa);
+        const double x = (lowAt - highAt) / (highSlope - lowSlope);
         if (std::fabs(x) > aside + 2.0 * bin)
           return std::nullopt;
         breakAt = x;
-        z = za + sa * x;
+        z = lowAt + lowSlope * x;
       }
       best->top = best->bottom = Add(at, Add(Scale(left, breakAt), Vec3{0, 0, z}));
     }

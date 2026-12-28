@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <exception>
 #include <sstream>
 #include <thread>
 #include <unordered_map>
@@ -113,7 +114,8 @@ std::string Upper(std::string s) {
   return s;
 }
 
-bool IsSwitch(const ScanShapeOption& o) { return o.choices == std::vector<std::string>{"ON", "OFF"}; }
+/// \p sentence with a small first letter, to go on after the name of the command.
+std::string GoingOn(const std::string& sentence) { return Lower(sentence.substr(0, 1)) + sentence.substr(1); }
 
 /// The option as a prompt shows it, by what would change it.
 std::string Offer(const ScanShapeOption& o) {
@@ -179,9 +181,14 @@ void AddEdges(const CadSolidPtr& solid, std::vector<double>* out) {
     out->insert(out->end(), segments.begin(), segments.end());
 }
 
+Vec3 NearestOn(const Vec3& a, const Vec3& b, const Vec3& p) {
+  const Vec3 ab = Sub(b, a);
+  const double size = ray3d::Dot(ab, ab);
+  return size > 0.0 ? Add(a, Scale(ab, std::clamp(ray3d::Dot(Sub(p, a), ab) / size, 0.0, 1.0))) : a;
+}
+
 void AddCircle(const Vec3& centre, const Vec3& axis, double radius, std::vector<double>* out) {
   constexpr int kSides = 48;
-  constexpr double kPi = 3.14159265358979323846;
   const Vec3 u = Normalize(ray3d::Cross(std::fabs(axis.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, axis)), v = ray3d::Cross(axis, u);
   std::vector<Vec3> round;
   for (int side = 0; side < kSides; ++side) {
@@ -204,18 +211,10 @@ void PlaceSolid(AppCommandState& st, CadSolidPtr solid) {
 }
 
 void PlacePolyline(AppCommandState& st, const std::vector<Vec3>& line, bool closed) {
-  if (line.size() < 2)
-    return;
-  auto& d = st.drawing;
-  if (d.userPolylineOffsets.empty())
-    d.userPolylineOffsets.push_back(0);
+  std::vector<double> xyz;
   for (const Vec3& p : line)
-    d.pushVertex(CadPolyVertex{p.x, p.y, p.z});
-  d.userPolylineOffsets.push_back(d.userPolylineOffsets.back() + static_cast<int>(line.size()));
-  SyncPolylineBulge(d.userPolylineVertsBulge, d.userPolylineVerts.size());
-  SyncPolylineNormal(d.userPolylineVertsNormal, d.userPolylineVerts.size());
-  d.userPolylineClosed.push_back(closed ? 1u : 0u);
-  d.userPolylineAttrs.push_back(MakeNewEntityAttrs(st));
+    xyz.insert(xyz.end(), {p.x, p.y, p.z});
+  (void)AppendXyzPathAsPolyline(st, xyz, closed);
 }
 
 void PlaceLine(AppCommandState& st, const Vec3& from, const Vec3& to) {
@@ -223,12 +222,12 @@ void PlaceLine(AppCommandState& st, const Vec3& from, const Vec3& to) {
   st.drawing.userLineAttrs.push_back(MakeNewEntityAttrs(st));
 }
 
-std::string OffTheScan(const AppCommandState& st, const std::vector<double>& off) {
+std::string OffTheScan(const AppCommandState& st, const std::vector<double>& off, const char* of) {
   double sum = 0.0, worst = 0.0;
   for (const double o : off)
     sum += o, worst = std::max(worst, o);
   return FormatLinear(off.empty() ? 0.0 : sum / static_cast<double>(off.size()), st.displayLinearPrecision) + " average, " +
-         FormatLinear(worst, st.displayLinearPrecision) + " worst, of " + std::to_string(off.size()) + " points";
+         FormatLinear(worst, st.displayLinearPrecision) + " worst, of " + std::to_string(off.size()) + " " + of;
 }
 
 ScanShapeReview::Row SlopeRow(const Vec3& along, double toleranceDegrees) {
@@ -277,12 +276,10 @@ void TickScanShape(AppCommandState& st, std::vector<std::string>& log) {
   const std::unique_ptr<ShapeJob> run = std::move(st.pointCloudShapeAsync);
   run->thread.join();
   auto* session = st.sessionAs<stepengine::ScanShapeSession>();
-  if (!session)
-    return;  // the command ended meanwhile
+  if (!session || run->stopped())
+    return;  // the command it was for ended meanwhile
   std::string why = run->error;
-  if (run->stopped())
-    why = "cancelled.";
-  else if (!StillShown(st, run->clouds))
+  if (why.empty() && !StillShown(st, run->clouds))
     why = "the point cloud was changed meanwhile; click it again.";
   if (!why.empty()) {
     log.push_back(std::string(session->verb()) + " - " + why);
@@ -307,8 +304,8 @@ void ScanShapeSession::setSquare(AppCommandState& st, bool on, double tolerance)
 
 StepDescriptor ScanShapeSession::currentStep(const AppCommandState& st) const {
   std::string prompt = std::string(verb()) + " - ";
-  if (st.pointCloudShapeAsync) {
-    prompt += Lower(tool_.working.substr(0, 1)) + tool_.working.substr(1) + "...";
+  if (st.pointCloudShapeAsync && !st.pointCloudShapeAsync->stopped()) {
+    prompt += GoingOn(tool_.working) + "...";
   } else if (!has_) {
     prompt += tool_.click + ", or Enter to finish:";
   } else {
@@ -339,6 +336,9 @@ StepSubmitResult ScanShapeSession::onText(AppCommandState& st, const std::string
         if (o.word.empty()) {
           const bool mine = std::any_of(o.choices.begin(), o.choices.end(), [&](const std::string& c) { return Lower(c) == word; });
           known = mine && value.empty() && setOption(st, "", word);
+        } else if (Lower(o.word) == word && o.afterFound && !has_) {
+          log.push_back(std::string(verb()) + " - " + o.word + " is for what was found; " + tool_.click + " first.");
+          return StepSubmitResult::Handled;
         } else if (Lower(o.word) == word) {
           known = !value.empty() && (!IsSwitch(o) || value == "on" || value == "off") && setOption(st, word, value);
         }
@@ -368,12 +368,12 @@ StepSubmitResult ScanShapeSession::onBlankEnter(AppCommandState& st, std::vector
   }
   if (!MayAddShape(st, verb(), log))
     return StepSubmitResult::Handled;
-  std::string why = review_.why;
-  if (!why.empty() || !place(st, &why)) {
-    log.push_back(std::string(verb()) + " - " + why + "; nothing was placed.");
+  std::string note = review_.why;
+  if (!note.empty() || !place(st, &note)) {
+    log.push_back(std::string(verb()) + " - " + note + "; nothing was placed.");
     return StepSubmitResult::Handled;
   }
-  log.push_back(std::string(verb()) + " - placed " + review_.title + ".");
+  log.push_back(std::string(verb()) + " - " + (note.empty() ? "placed " + review_.title : note) + ".");
   has_ = false;
   log.push_back(currentStep(st).prompt);
   return StepSubmitResult::Handled;
@@ -397,11 +397,15 @@ void ScanShapeSession::onViewportPick(AppCommandState& st, const StepPickInput& 
   if (run->clouds.empty())
     return;
   has_ = false;
-  log.push_back(std::string(verb()) + " - " + Lower(tool_.working.substr(0, 1)) + tool_.working.substr(1) + "...");
+  log.push_back(std::string(verb()) + " - " + GoingOn(tool_.working) + "...");
   run->thread = std::thread([job = run.get(), find = finder(st)] {
-    ScanNear scan(job);
-    if (scan.open())
-      job->found = find(job->at, std::ref(scan));
+    try {
+      ScanNear scan(job);
+      if (scan.open())
+        job->found = find(job->at, std::ref(scan));
+    } catch (const std::exception&) {  // out of memory
+      job->error = "there is not enough memory for that much of the scan. Clip or thin it first.";
+    }
     job->done.store(true, std::memory_order_release);
   });
   st.pointCloudShapeAsync = std::move(run);

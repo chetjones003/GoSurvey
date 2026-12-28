@@ -3,6 +3,7 @@
 #include "GoSurvey/PointCloud/TankFinder.hpp"
 #include "pointcloud/CadScanShapes.hpp"
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -26,11 +27,13 @@ class PointCloudTankSession final : public ScanShapeSession {
 
  private:
   [[nodiscard]] pointcloud::ScannedTank drawnTank(const AppCommandState& st) const;
+  [[nodiscard]] std::string nameOf(std::size_t end) const;
   void addShapeRows(const AppCommandState& st, const pointcloud::ScannedTank& drawn);
   void addVolumes(const AppCommandState& st, const pointcloud::ScannedTank& drawn);
 
   pointcloud::ScannedTank tank_;
-  std::string heads_ = "Auto";
+  enum class End : unsigned char { Auto, Flat, Cone, TwoToOne, Hemi };
+  std::array<End, 2> ends_{};  ///< as chosen; the lower one first
   CadSolidPtr solid_;
 };
 

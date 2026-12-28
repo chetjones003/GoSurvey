@@ -96,3 +96,19 @@ TEST_CASE("No flat face is found on a pipe, on loose points or on nothing", "[po
   CHECK_FALSE(pointcloud::FindFlatFace(leaves.nearest({0, 0, 0}), {}, leaves.reader()).ok);
   CHECK_FALSE(pointcloud::FindFlatFace({0, 0, 0}, {}, [](const Vec3&, double, std::vector<double>*) { return true; }).ok);
 }
+
+TEST_CASE("Squaring a face does not depend on where it was clicked", "[pointcloud][face][issue1953]") {
+  pointcloud::FlatFace face;
+  face.ok = true;
+  const double tilt = 0.03;  // a slab 100 long
+  const Vec3 along{std::cos(tilt), 0.0, std::sin(tilt)};
+  face.normal = {-std::sin(tilt), 0.0, std::cos(tilt)};
+  face.outline = {{0, 0, 0}, ray3d::Scale(along, 100.0), ray3d::Add(ray3d::Scale(along, 100.0), {0, 20, 0}), {0, 20, 0}};
+  for (const double click : {1.0, 99.0}) {
+    face.at = ray3d::Add(ray3d::Scale(along, click), {0, 3, 0});
+    const auto square = pointcloud::SquareFace(face, 3.0);
+    REQUIRE(square);
+    for (const Vec3& p : square->outline)
+      CHECK(p.z == Catch::Approx(50.0 * std::sin(tilt)));
+  }
+}

@@ -16,10 +16,9 @@ the AISC tables, follows the member to both ends and draws it as a solid.
 |---|---|
 | **Square up, within** | Off: drawn exactly as scanned. On: a member this close to level, plumb or 45 degrees is made exactly that, and turned upright when it nearly is |
 | **Type** | **Auto** takes what fits best. **W** is every I and H shape (W, M, S, HP), **C** channels (C, MC), **L** angles, **HSS** square and rectangular tube |
-| **Size** | The sizes that fit, the best first |
+| **Size** | The sizes that fit, the best first, then the others of the same type |
 
-While the command runs, `SQUARE`, `SCANNED`, `TOLERANCE 2`, `TYPE C`, `SIZE W12x26` and `SIZE AUTO` do the same. Any size
-of the tables can be typed, also one that is not in the list.
+While the command runs, `SQUARE`, `SCANNED`, `TOLERANCE 2`, `TYPE C`, `SIZE W12x26` and `SIZE AUTO` do the same.
 
 ## The report
 

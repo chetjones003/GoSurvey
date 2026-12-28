@@ -20,8 +20,9 @@
   bool pointCloudFaceMeet = true;          ///< and the lines where it meets the ones before it
   bool pointCloudEdgeStraight = false;     ///< POINTCLOUDEDGE draws long straights instead of every bend scanned
   double pointCloudEdgeWithin = 0.1;       ///< feet off that a straight may be
-  std::string pointCloudEdgeLines = "Both";       ///< TOP, BOTTOM or BOTH lines of a curb
-  std::string pointCloudTankInterval = "1";       ///< feet between the heights of a volume table
+  enum class CurbLines : unsigned char { Both, Top, Bottom };
+  CurbLines pointCloudEdgeLines = CurbLines::Both;  ///< which lines of a curb POINTCLOUDEDGE draws
+  double pointCloudTankInterval = 1.0;              ///< feet between the heights of a volume table
 
   /// A one-shot worker reading a scan, as \ref PointCloudImportAsync is. It touches only its own struct, and a Tick
   /// function reaps it.

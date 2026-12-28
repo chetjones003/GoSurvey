@@ -48,12 +48,6 @@ const CadPipeNpsEntry& NearestSize(double odIn) {
                            });
 }
 
-/// The place on the straight from \p a to \p b that is nearest \p p.
-Vec3 NearestOn(const Vec3& a, const Vec3& b, const Vec3& p) {
-  const Vec3 ab = Sub(b, a);
-  return Add(a, Scale(ab, std::clamp(Dot(Sub(p, a), ab) / Dot(ab, ab), 0.0, 1.0)));
-}
-
 double DistanceToPiece(const Vec3& p, const Vec3& a, const Vec3& b, const brep::SweepSegment& piece) {
   if (!piece.arc)
     return Length(Sub(p, NearestOn(a, b, p)));
@@ -232,7 +226,7 @@ void PointCloudPipeSession::addFitRow(const AppCommandState& st, const CadPipeRu
     return;
   std::vector<double> off;
   for (std::size_t i = 0; i + 2 < points.size(); i += 3) {
-    const Vec3 p{points[i], points[i + 1], points[i + 2]};
+    const Vec3 p = PointAt(points, i / 3);
     double nearest = std::numeric_limits<double>::infinity();
     for (std::size_t k = 0; k < path.segments.size(); ++k)
       nearest = std::min(nearest, DistanceToPiece(p, path.points[k], path.points[k + 1], path.segments[k]));
@@ -434,7 +428,7 @@ void PointCloudPipeSession::reviewPart(const AppCommandState& st) {
   neck.vertsXyz = {behind.x, behind.y, behind.z, face.x, face.y, face.z};
   std::vector<double> beside;
   for (std::size_t i = 0; i + 2 < trace_.onPipe.size(); i += 3) {
-    const Vec3 p{trace_.onPipe[i], trace_.onPipe[i + 1], trace_.onPipe[i + 2]};
+    const Vec3 p = PointAt(trace_.onPipe, i / 3);
     const double back = -Dot(Sub(p, face), facing);
     if (back >= 0.0 && back <= length && Length(Sub(p, NearestOn(behind, face, p))) < 1.5 * trace_.radius)
       beside.insert(beside.end(), {p.x, p.y, p.z});

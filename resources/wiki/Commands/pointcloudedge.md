@@ -26,11 +26,14 @@ the same.
 |---|---|
 | **Off the scan** | How far the places measured along the edge are from the lines as drawn |
 | **Height** | Of the step: the usual one, the least and the greatest |
+| **Grade** | From one end to the other |
 | **Drawn** | How many polylines and points |
 
 ## Good to know
 
 - A step has to be about 0.06 feet high. Without one, a change of slope of about 4 degrees is followed, with one line.
+- Pavement that is flush with the gravel or grass beside it has neither, and is not found. Draw that by the color of the points,
+  with the Point cloud snap on.
 - Gaps of up to 3 feet, behind a parked car or a post, are bridged. A driveway cut ends the curb: click the other side.
 - An edge that comes round to where it began, such as an island, is closed.
 - Run [[Commands/pointcloudground]] first and show only the ground if grass or cars get in the way.

@@ -7,8 +7,8 @@ namespace pointcloud::detail {
 
 /// Symmetric 3x3 eigen-decomposition via the cyclic Jacobi method. `m` is read/written in place as
 /// the rotation sweeps converge it toward diagonal; `eigenvectors` accumulates the rotations
-/// (columns are the eigenvectors, matching `m`'s final diagonal order). Small, fixed problem size —
-/// hand-written rather than a dependency, per REQ-300.
+/// (columns are the eigenvectors, matching `m`'s final diagonal order). Small, fixed problem size, so
+/// written by hand rather than taken from a library.
 inline void JacobiEigenSymmetric3x3(std::array<std::array<double, 3>, 3> &m,
                               std::array<std::array<double, 3>, 3> &eigenvectors) {
   eigenvectors = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};

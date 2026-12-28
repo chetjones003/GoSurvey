@@ -378,8 +378,10 @@ bool LookAtHead(const Shells& shells, double* end, double way, const PointsNear&
     if (off < 0.9 * best)
       best = off, moved = from, head->shape = shape, head->depth = depth;
   }
-  if (std::isfinite(best))
+  if (std::isfinite(best)) {
     *end += way * moved;
+    head->off = std::sqrt(best / static_cast<double>(seen.size()));
+  }
   return true;
 }
 
@@ -478,19 +480,24 @@ ScannedTank FindTank(const Vec3& at, const TankSettings& settings, const PointsN
 
   std::vector<double> radii;
   for (const auto& [t, ring] : rings) {
-    std::vector<double> r;
+    std::vector<double> r, own;
+    // How round it is, is seen from its own middle: a shell that bows is still round.
+    const auto circle = shells->circle(ring);
     for (int k = 0; k < kRound; ++k) {
       // The middle one of three in a row: a pipe or a ladder is on one alone.
       std::vector<double> three;
       for (const int j : {k - 1, k, k + 1})
         if (const double v = ring.radius[static_cast<std::size_t>((j + kRound) % kRound)]; v > 0.0)
           three.push_back(v);
-      if (ring.radius[static_cast<std::size_t>(k)] > 0.0 && three.size() == 3)
+      if (ring.radius[static_cast<std::size_t>(k)] > 0.0 && three.size() == 3) {
         r.push_back(Middle(three));
+        const double a = 2.0 * kPi * k / kRound;
+        own.push_back(circle ? std::hypot(r.back() * std::cos(a) - circle->u, r.back() * std::sin(a) - circle->v) : r.back());
+      }
     }
     if (r.size() < 3)
       continue;
-    tank.rings.push_back({t - ends[0], Middle(r), *std::min_element(r.begin(), r.end()), *std::max_element(r.begin(), r.end()),
+    tank.rings.push_back({t - ends[0], Middle(r), *std::min_element(own.begin(), own.end()), *std::max_element(own.begin(), own.end()),
                           static_cast<double>(ring.seen) / kRound});
     radii.push_back(tank.rings.back().radius);
   }
@@ -517,13 +524,15 @@ ScannedTank SquareTank(const ScannedTank& tank, double toleranceDegrees, double 
   const double length = LengthOf(tank);
   const Vec3 dir = Scale(Sub(tank.to, tank.from), 1.0 / length);
   const double up = std::asin(std::clamp(dir.z, -1.0, 1.0)) * 180.0 / kPi;
-  if (90.0 - up <= toleranceDegrees)
+  if (90.0 - up <= toleranceDegrees) {
     out.to = Add(tank.from, {0.0, 0.0, length});
-  else if (std::fabs(up) <= toleranceDegrees) {
+  } else if (const double step = std::round(up / 45.0) * 45.0; std::fabs(up - step) <= toleranceDegrees) {
     // About its middle: neither end of a level vessel is the one that is right.
-    const Vec3 mid = Scale(Add(tank.from, tank.to), 0.5), level = Scale(Normalize({dir.x, dir.y, 0.0}), 0.5 * length);
-    out.from = Sub(mid, level);
-    out.to = Add(mid, level);
+    const double a = step * kPi / 180.0;
+    const Vec3 flat = Normalize({dir.x, dir.y, 0.0}), mid = Scale(Add(tank.from, tank.to), 0.5);
+    const Vec3 half = Scale({flat.x * std::cos(a), flat.y * std::cos(a), std::sin(a)}, 0.5 * length);
+    out.from = Sub(mid, half);
+    out.to = Add(mid, half);
   }
   out.radius = radius;
   out.rings = {{0.0, radius, radius, radius, 1.0}};
@@ -552,32 +561,34 @@ double RadiusAt(const ScannedTank& tank, double along) {
 }
 
 double VolumeBelow(const ScannedTank& tank, double z) {
-  // Discs across the axis, each cut by the level.
   const double length = LengthOf(tank);
   const Vec3 dir = Scale(Sub(tank.to, tank.from), 1.0 / length);
   const double lean = std::hypot(dir.x, dir.y);
-  const auto disc = [&](double along) {
-    const double above = z - tank.from.z - along * dir.z;
-    // Of a tank that is plumb a disc is all below or all above.
-    const double radius = RadiusAt(tank, along);
-    return AreaBelow(radius, lean > 1e-9 ? above / lean : above >= 0.0 ? radius : -radius);
-  };
+  // Discs across the axis. The level cuts those between here and there; the ones before are all below it.
+  double widest = tank.radius;
+  for (const TankRing& r : tank.rings)
+    widest = std::max(widest, r.radius);
+  const double infinite = std::numeric_limits<double>::infinity(), above = z - tank.from.z, slack = widest * lean;
+  const double cutFrom = dir.z > 1e-12 ? (above - slack) / dir.z : -infinite, cutTo = dir.z > 1e-12 ? (above + slack) / dir.z : infinite;
   double volume = 0.0;
-  const auto add = [&](double from, double to) {
-    if (!(to > from))
-      return;
-    if (lean <= 1e-9)  // to the level, not to the disc nearest it
-      to = std::min(to, z - tank.from.z);
+  const auto add = [&](double from, double to, bool cut) {
     constexpr int kDiscs = 400;
     const double step = (to - from) / kDiscs;
     if (!(step > 0.0))
       return;
-    for (int i = 0; i < kDiscs; ++i)
-      volume += step * disc(from + (i + 0.5) * step);
+    for (int i = 0; i < kDiscs; ++i) {
+      const double along = from + (i + 0.5) * step, radius = RadiusAt(tank, along);
+      volume += step * AreaBelow(radius, cut ? (above - along * dir.z) / lean : radius);
+    }
   };
-  add(-tank.heads[0].depth, 0.0);
-  add(0.0, length);
-  add(length, length + tank.heads[1].depth);
+  const auto part = [&](double from, double to) {
+    add(from, std::min(to, cutFrom), false);
+    if (lean > 0.0)
+      add(std::max(from, cutFrom), std::min(to, cutTo), true);
+  };
+  part(-tank.heads[0].depth, 0.0);
+  part(0.0, length);
+  part(length, length + tank.heads[1].depth);
   return volume;
 }
 

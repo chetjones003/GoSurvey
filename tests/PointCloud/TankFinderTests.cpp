@@ -113,6 +113,37 @@ TEST_CASE("Volumes of simple tanks are right", "[pointcloud][tank][issue1953]") 
   CHECK(pointcloud::ReachOf(tank)[1] == Approx(12.0));
 }
 
+TEST_CASE("The volume of a tank that hardly leans is right at every height", "[pointcloud][tank][issue1953]") {
+  pointcloud::ScannedTank tank;
+  tank.radius = 25.0;
+  tank.rings = {{0.0, 25.0, 25.0, 25.0, 1.0}};
+  for (const double lean : {0.0, 1e-7, 0.0003, 0.01, 0.2}) {
+    tank.to = {48.0 * std::sin(lean), 0.0, 48.0 * std::cos(lean)};
+    INFO(lean);
+    // Cut through its whole width, a tank holds as much as a plumb one cut where its axis is.
+    for (const double z : {6.0, 13.37, 40.0})
+      CHECK(pointcloud::VolumeBelow(tank, z) == Approx(kPi * 625.0 * z / std::cos(lean)).epsilon(0.0005));
+    CHECK(pointcloud::VolumeBelow(tank, 100.0) == Approx(kPi * 625.0 * 48.0));
+  }
+}
+
+TEST_CASE("A shell that is off its axis is still round, and one at about 45 degrees is squared to it", "[pointcloud][tank][issue1953]") {
+  TankScan scan;  // two courses, the upper 0.08 to the side
+  scan.tank({0, 0, 0}, {0, 0, 8}, 5.0, {1, 0, 0}, kPi, TankEnd::Flat, -1.0, 0.06);
+  scan.tank({0.08, 0, 8}, {0.08, 0, 16}, 5.0, {1, 0, 0}, kPi, TankEnd::Flat, 0.0, 0.06);
+  const auto bowed = Find(scan, {5, 0, 6});
+  REQUIRE(bowed.ok);
+  for (const auto& ring : bowed.rings)
+    CHECK(ring.most - ring.least < 0.04);
+
+  pointcloud::ScannedTank tank;
+  tank.to = {10.0, 0.0, 10.2};
+  tank.radius = 2.0;
+  const auto square = pointcloud::SquareTank(tank, 3.0, 2.0);
+  CHECK(square.to.x - square.from.x == Approx(square.to.z - square.from.z));
+  CHECK(ray3d::Length(Sub(Add(square.from, square.to), Add(tank.from, tank.to))) < 1e-9);
+}
+
 TEST_CASE("A wall, a box and a pipe rack are not tanks", "[pointcloud][tank][issue1953]") {
   ShapeScan box;
   box.sheet({0, 0, 0}, {12, 0, 0}, {0, 0, 9}, 0.05);

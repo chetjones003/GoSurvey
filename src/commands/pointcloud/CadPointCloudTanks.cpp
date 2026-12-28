@@ -3,6 +3,7 @@
 #include "CadCommandsInternal.hpp"
 #include "GoSurvey/PointCloud/EdgeFinder.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
+#include <GoSurvey/Core/StringUtil.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -23,14 +24,19 @@ using ray3d::Vec3;
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
 constexpr double kGallons = 1728.0 / 231.0;  ///< US, in a cubic foot
 /// Straight bands a dished head is drawn with. The solid is this close to it: a hundredth of its radius.
 constexpr int kHeadBands = 8;
 
+/// What an end can be, in the order of `PointCloudTankSession::End`.
+const std::vector<std::string> kEnds{"Auto", "Flat", "Cone", "2:1", "Hemi"};
+
 double LengthOf(const ScannedTank& tank) { return Length(Sub(tank.to, tank.from)); }
 Vec3 AxisOf(const ScannedTank& tank) { return Normalize(Sub(tank.to, tank.from)); }
 bool Stands(const ScannedTank& tank) { return AxisOf(tank).z > 0.7; }
+
+/// The radius of the tank a whole number of inches across that is nearest.
+double WholeInch(double radius) { return std::max(1.0, std::floor(24.0 * radius + 0.5)) / 24.0; }
 
 /// Turned round its axis: its shell as scanned at every height, and its heads.
 CadSolidPtr SolidOf(const ScannedTank& tank) {
@@ -85,11 +91,12 @@ PointCloudTankSession::PointCloudTankSession()
                         "One that stands, lies or leans. A part of the way round is enough.", "Measuring the shell and its ends"}) {}
 
 std::vector<ScanShapeOption> PointCloudTankSession::options(const AppCommandState& st) const {
-  return {{"HEADS", "Ends", "Auto: as scanned, and flat where an end was not seen. The others are for an end the scanner could not see.\n"
-                            "A tank that stands gets it on top; a vessel that lies gets it at both ends.\n"
-                            "2:1: a dished head half as deep as the radius. Hemi: half a ball. Cone: as deep as scanned, else a roof that rises 3/4 inch a foot.",
-           {"Auto", "Flat", "Cone", "2:1", "Hemi"}, heads_, true},
-          {"INTERVAL", "Volume every", "The heights in the volume table, in feet.", {"0.1", "0.25", "0.5", "1", "2", "5"}, st.pointCloudTankInterval}};
+  const std::string tip =
+      "Auto: as scanned, and flat when it was not seen. The others are for an end the scanner could not see, or got wrong.\n"
+      "2:1: a dished head half as deep as the radius. Hemi: half a ball. Cone: as deep as scanned, else a roof that rises 3/4 inch a foot.";
+  return {{"END1", "Bottom, or end 1", tip, kEnds, kEnds[static_cast<std::size_t>(ends_[0])], true},
+          {"END2", "Top, or end 2", tip, kEnds, kEnds[static_cast<std::size_t>(ends_[1])], true},
+          {"INTERVAL", "Volume every", "The heights in the volume table, in feet.", {"0.1", "0.25", "0.5", "1", "2", "5"}, Text("%g", st.pointCloudTankInterval)}};
 }
 
 bool PointCloudTankSession::setOption(AppCommandState& st, const std::string& word, const std::string& value) {
@@ -97,12 +104,13 @@ bool PointCloudTankSession::setOption(AppCommandState& st, const std::string& wo
     double feet = 0.0;
     if (!ParseFiniteNumber(value, &feet) || feet < 0.1 || feet > 50.0)
       return false;
-    st.pointCloudTankInterval = value;
+    st.pointCloudTankInterval = feet;
     return true;
   }
-  if (value != "auto" && value != "flat" && value != "cone" && value != "2:1" && value != "hemi")
+  const auto end = std::find_if(kEnds.begin(), kEnds.end(), [&](const std::string& e) { return StringUtil::toLowerAsciiCopy(e) == value; });
+  if (end == kEnds.end())
     return false;
-  heads_ = value == "auto" ? "Auto" : value == "flat" ? "Flat" : value == "cone" ? "Cone" : value == "hemi" ? "Hemi" : "2:1";
+  ends_[word == "end1" ? 0 : 1] = static_cast<End>(end - kEnds.begin());
   return true;
 }
 
@@ -115,8 +123,18 @@ std::string PointCloudTankSession::take(const AppCommandState&, std::any found, 
   if (!tank.ok)
     return "no tank or vessel was found there. Click a clear part of its shell, where at least a sixth of the way round was scanned.";
   tank_ = std::move(tank);
-  heads_ = "Auto";
+  ends_ = {};
   return {};
+}
+
+/// How the report calls the lower end, 0, and the other.
+std::string PointCloudTankSession::nameOf(std::size_t end) const {
+  if (Stands(tank_))
+    return end == 0 ? "Bottom" : "Top";
+  static const char* const kWinds[] = {"north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"};
+  const Vec3 way = Scale(AxisOf(tank_), end == 0 ? -1.0 : 1.0);
+  const int wind = static_cast<int>(std::lround(std::atan2(way.x, way.y) / (0.25 * kPi)) + 8) % 8;
+  return "End " + std::to_string(end + 1) + ", " + kWinds[wind];
 }
 
 /// As scanned or squared up, with the ends that were chosen.
@@ -124,22 +142,20 @@ ScannedTank PointCloudTankSession::drawnTank(const AppCommandState& st) const {
   const ScanShapeSquare squared = square(st);
   ScannedTank tank = tank_;
   if (squared.on) {  // to a whole inch across
-    tank = pointcloud::SquareTank(tank_, squared.tolerance, std::max(1.0, std::floor(24.0 * tank_.radius + 0.5)) / 24.0);
+    tank = pointcloud::SquareTank(tank_, squared.tolerance, WholeInch(tank_.radius));
     for (TankHead& h : tank.heads)
       for (const double standard : {0.5 * tank.radius, tank.radius})
         if (h.shape == TankEnd::Elliptical && std::fabs(h.depth - standard) < 0.1 * standard)
           h.depth = standard;
   }
-  if (heads_ == "Auto")
-    return tank;
-  for (std::size_t end = Stands(tank) ? 1 : 0; end < 2; ++end) {
-    TankHead& h = tank.heads[end];
-    if (heads_ == "Flat")
-      h = {h.seen, TankEnd::Flat, 0.0};
-    else if (heads_ == "Cone")
-      h = {h.seen, TankEnd::Cone, h.depth > 0.0 ? h.depth : tank.radius / 16.0};
-    else
-      h = {h.seen, TankEnd::Elliptical, heads_ == "Hemi" ? tank.radius : 0.5 * tank.radius};
+  for (std::size_t i = 0; i < 2; ++i) {
+    TankHead& h = tank.heads[i];
+    if (ends_[i] == End::Flat)
+      h.shape = TankEnd::Flat, h.depth = 0.0;
+    else if (ends_[i] == End::Cone)
+      h.shape = TankEnd::Cone, h.depth = h.depth > 0.0 ? h.depth : tank.radius / 16.0;
+    else if (ends_[i] != End::Auto)
+      h.shape = TankEnd::Elliptical, h.depth = ends_[i] == End::Hemi ? tank.radius : 0.5 * tank.radius;
   }
   return tank;
 }
@@ -151,12 +167,12 @@ void PointCloudTankSession::addShapeRows(const AppCommandState& st, const Scanne
   std::vector<double> off;
   const Vec3 along = AxisOf(drawn);
   for (std::size_t i = 0; i + 2 < tank_.points.size(); i += 3) {
-    const Vec3 d = Sub({tank_.points[i], tank_.points[i + 1], tank_.points[i + 2]}, drawn.from);
+    const Vec3 d = Sub(PointAt(tank_.points, i / 3), drawn.from);
     const double t = Dot(d, along);
     off.push_back(std::fabs(Length(Sub(d, Scale(along, t))) - pointcloud::RadiusAt(drawn, std::clamp(t, 0.0, LengthOf(drawn)))));
   }
   addRow("Off the scan", OffTheScan(st, off));
-  addRow("Diameter", feet(2.0 * tank_.radius) + " measured" + (square(st).on ? ", " + feet(2.0 * drawn.radius) + " drawn, a whole inch" : ""));
+  addRow("Diameter", feet(2.0 * tank_.radius) + " measured, " + feet(2.0 * WholeInch(tank_.radius)) + " to a whole inch");
   addRow(Stands(tank_) ? "Shell height" : "Shell length", feet(length));
   review_.report.push_back(SlopeRow(Sub(tank_.to, tank_.from), square(st).tolerance));
   if (Stands(tank_)) {
@@ -182,10 +198,12 @@ void PointCloudTankSession::addShapeRows(const AppCommandState& st, const Scanne
     if (h.shape == TankEnd::Elliptical)
       text += "; 2:1 is " + feet(0.5 * drawn.radius);
     if (!scanned.seen)
-      text += heads_ == "Auto" || (end == 0 && Stands(tank_)) ? ", as it was not seen" : ", as chosen; it was not seen";
+      text += ends_[end] == End::Auto ? ", as it was not seen" : ", as chosen; it was not seen";
     else if (scanned.shape != h.shape || std::fabs(scanned.depth - h.depth) > 0.005)
       text += ", " + feet(scanned.depth) + " scanned";
-    addRow(Stands(tank_) ? (end == 0 ? "Bottom" : "Top") : (end == 0 ? "One end" : "Other end"), text);
+    else
+      text += ", " + feet(scanned.off) + " off the scan";
+    addRow(nameOf(end), text);
   }
 }
 
@@ -193,8 +211,7 @@ void PointCloudTankSession::addVolumes(const AppCommandState& st, const ScannedT
   const auto reach = pointcloud::ReachOf(drawn);
   const double full = pointcloud::VolumeBelow(drawn, reach[1]);
   addRow("Volume", FormatLinear(full, 1) + " cubic feet, " + FormatLinear(kGallons * full, 0) + " gallons, by its outside; the wall is not taken off");
-  double interval = 1.0;
-  (void)ParseFiniteNumber(st.pointCloudTankInterval, &interval);
+  const double interval = st.pointCloudTankInterval;
   review_.table.push_back({"Height", "Elevation", "Cubic feet", "Gallons"});
   const auto add = [&](double height, double volume) {
     review_.table.push_back({FormatLinear(height, 2), FormatLinear(reach[0] + height, 2), FormatLinear(volume, 1), FormatLinear(kGallons * volume, 0)});

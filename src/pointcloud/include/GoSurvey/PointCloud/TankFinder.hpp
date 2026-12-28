@@ -23,13 +23,14 @@ struct TankHead {
   bool seen = false;  ///< not seen it is taken as flat
   TankEnd shape = TankEnd::Flat;
   double depth = 0.0;  ///< beyond the shell, on the axis; 0 when it is flat
+  double off = 0.0;    ///< how far what was seen of it is from that shape: root mean square
 };
 
 /// The shell at one place along it.
 struct TankRing {
   double along = 0.0;   ///< the axis, from `ScannedTank::from`
-  double radius = 0.0;  ///< the middle one
-  double least = 0.0, most = 0.0;
+  double radius = 0.0;  ///< from the axis, the middle one
+  double least = 0.0, most = 0.0;  ///< from its own middle
   double seen = 0.0;    ///< share of the way round, 0 to 1
 };
 
@@ -45,8 +46,8 @@ struct ScannedTank {
 /// The tank or vessel with \p at on its shell. About a sixth of the way round has to be seen.
 [[nodiscard]] ScannedTank FindTank(const ray3d::Vec3& at, const TankSettings& settings, const PointsNear& pointsNear);
 
-/// \p tank made plumb or level when it is within \p toleranceDegrees of that, about its lower end, with the same radius
-/// \p radius all along.
+/// \p tank made plumb about its lower end, or level or 45 degrees up about its middle, when it is within \p toleranceDegrees of
+/// that, with the same radius \p radius all along.
 [[nodiscard]] ScannedTank SquareTank(const ScannedTank& tank, double toleranceDegrees, double radius);
 
 /// The radius of \p tank \p along its axis from `from`: of its rings, or of its heads, which are beyond 0 and its length.

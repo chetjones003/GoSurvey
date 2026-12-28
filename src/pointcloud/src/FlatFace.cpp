@@ -1,5 +1,6 @@
 #include "GoSurvey/PointCloud/FlatFace.hpp"
 
+#include "GoSurvey/PointCloud/EdgeFinder.hpp"
 #include "GoSurvey/PointCloud/PlaneFit.hpp"
 #include "PointMath.hpp"
 
@@ -280,45 +281,13 @@ std::vector<std::vector<Flat>> Borders(const std::set<Cell>& cells) {
   return loops;
 }
 
-/// Keeps the corners of \p loop between \p from and \p to that are farther than \p within from the straight between the
-/// ones kept.
-void KeepCorners(const std::vector<Flat>& loop, std::size_t from, std::size_t to, double within, std::vector<std::size_t>* kept) {
-  const Flat a = loop[from % loop.size()], d = loop[to % loop.size()] - a;
-  const double length = Size(d);
-  double worst = within;
-  std::size_t corner = from;
-  for (std::size_t i = from + 1; i < to; ++i) {
-    const Flat p = loop[i % loop.size()] - a;
-    const double off = length > 0.0 ? std::fabs(Turn(d, p)) / length : Size(p);
-    if (off > worst)
-      worst = off, corner = i;
-  }
-  if (corner == from)
-    return;
-  KeepCorners(loop, from, corner, within, kept);
-  kept->push_back(corner);
-  KeepCorners(loop, corner, to, within, kept);
-}
-
 std::vector<Flat> Simplified(const std::vector<Flat>& loop, double within) {
-  // Between two corners that are as far apart as any, so that neither lies on a straight.
-  const auto farthestFrom = [&](std::size_t from) {
-    std::size_t to = from;
-    for (std::size_t i = 0; i < loop.size(); ++i)
-      if (Size(loop[i] - loop[from]) > Size(loop[to] - loop[from]))
-        to = i;
-    return to;
-  };
-  std::size_t a = farthestFrom(0), b = farthestFrom(a);
-  if (a > b)
-    std::swap(a, b);
-  std::vector<std::size_t> kept{a};
-  KeepCorners(loop, a, b, within, &kept);
-  kept.push_back(b);
-  KeepCorners(loop, b, a + loop.size(), within, &kept);
+  std::vector<Vec3> line;
+  for (const Flat& f : loop)
+    line.push_back({f.u, f.v, 0.0});
   std::vector<Flat> out;
-  for (const std::size_t i : kept)
-    out.push_back(loop[i % loop.size()]);
+  for (const Vec3& p : SimplifyLine(line, true, within))
+    out.push_back({p.x, p.y});
   return out;
 }
 
@@ -484,6 +453,7 @@ FlatFace FindFlatFace(const Vec3& at, const FaceSettings& settings, const Points
   face.at = patch->plane().at;
   face.normal = patch->plane().normal;
   face.spacing = seed->spacing;
+  face.cutOff = patch->reachedLimit();
   face.ok = true;
   return face;
 }
@@ -501,10 +471,22 @@ std::optional<FlatFace> SquareFace(const FlatFace& face, double toleranceDegrees
     const Vec3 upright{0.0, 0.0, up};
     out.normal = steps == 0.0 ? upright : steps == 2.0 ? across : Normalize(Add(across, upright));
   }
+  // About the middle of its outline, wherever it was clicked.
+  Vec3 middle;
+  double weight = 0.0;
+  for (std::size_t i = 0; i < face.outline.size(); ++i) {
+    const Vec3 &a = face.outline[i], &b = face.outline[(i + 1) % face.outline.size()];
+    const double length = Length(Sub(b, a));
+    middle = Add(middle, Scale(Sub(Scale(Add(a, b), 0.5), face.at), length));
+    weight += length;
+  }
+  if (!(weight > 0.0))
+    return std::nullopt;
+  out.at = Add(face.at, Scale(middle, 1.0 / weight));
   const Frame axes(out.normal);  // u is level, unless the face is
   std::vector<Flat> loop;
   for (const Vec3& p : face.outline) {
-    const Vec3 d = Sub(p, face.at);
+    const Vec3 d = Sub(p, out.at);
     loop.push_back({ray3d::Dot(d, axes.u), ray3d::Dot(d, axes.v)});
   }
   std::vector<Side> sides;
@@ -532,7 +514,7 @@ std::optional<FlatFace> SquareFace(const FlatFace& face, double toleranceDegrees
   }
   out.outline.clear();
   for (const Flat& f : CornersOf(sides, loop, 0.1 * around))
-    out.outline.push_back(Add(face.at, Add(Scale(axes.u, f.u), Scale(axes.v, f.v))));
+    out.outline.push_back(Add(out.at, Add(Scale(axes.u, f.u), Scale(axes.v, f.v))));
   if (!(std::fabs(AreaOf(out) - AreaOf(face)) < 0.2 * AreaOf(face)))
     return std::nullopt;
   return out;
