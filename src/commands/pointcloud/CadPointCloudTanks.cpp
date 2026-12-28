@@ -209,7 +209,8 @@ void PointCloudTankSession::addShapeRows(const AppCommandState& st, const Scanne
 
 void PointCloudTankSession::addVolumes(const AppCommandState& st, const ScannedTank& drawn) {
   const auto reach = pointcloud::ReachOf(drawn);
-  const double full = pointcloud::VolumeBelow(drawn, reach[1]);
+  const pointcloud::TankVolume volumes(drawn);
+  const double full = volumes.below(reach[1]);
   addRow("Volume", FormatLinear(full, 1) + " cubic feet, " + FormatLinear(kGallons * full, 0) + " gallons, by its outside; the wall is not taken off");
   const double interval = st.pointCloudTankInterval;
   review_.table.push_back({"Height", "Elevation", "Cubic feet", "Gallons"});
@@ -218,7 +219,7 @@ void PointCloudTankSession::addVolumes(const AppCommandState& st, const ScannedT
   };
   const double height = reach[1] - reach[0];
   for (int i = 0; i * interval < height - 0.005; ++i)
-    add(i * interval, pointcloud::VolumeBelow(drawn, reach[0] + i * interval));
+    add(i * interval, volumes.below(reach[0] + i * interval));
   add(height, full);
 }
 

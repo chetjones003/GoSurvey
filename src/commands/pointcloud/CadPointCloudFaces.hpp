@@ -31,13 +31,19 @@ class PointCloudFaceSession final : public ScanShapeSession {
   [[nodiscard]] bool setOption(AppCommandState& st, const std::string& word, const std::string& value) override;
 
  private:
-  pointcloud::FlatFace scanned_, drawn_;
   struct Placed {
-    pointcloud::FlatFace face;  ///< as drawn
-    bool outlined = false;
+    pointcloud::FlatFace face;    ///< as drawn
+    std::vector<double> outline;  ///< x,y,z as they are in the drawing; empty when it was not outlined
+    std::vector<double> lines;    ///< likewise, two points for each line where it met others
   };
+  [[nodiscard]] static bool isThere(const AppCommandState& st, const Placed& placed);
+  /// Forgets the faces that are not in the drawing any more, and finds where the drawn one meets the rest.
+  void findMeets(const AppCommandState& st);
+
+  pointcloud::FlatFace scanned_, drawn_;
   std::vector<Placed> placed_;  ///< since the command began
   std::vector<std::pair<ray3d::Vec3, ray3d::Vec3>> meets_;  ///< where the drawn one meets them
+  int facesMet_ = 0;
 };
 
 class PointCloudEdgeSession final : public ScanShapeSession {

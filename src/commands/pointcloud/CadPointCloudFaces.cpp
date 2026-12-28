@@ -28,15 +28,16 @@ double LengthOf(const std::vector<Vec3>& line, bool closed) {
   return length;
 }
 
-/// False once the outline of \p face was undone, erased or moved.
-bool OutlineIsThere(const AppCommandState& st, const pointcloud::FlatFace& face) {
-  const auto& d = st.drawing;
-  const Vec3& p = face.outline.front();
-  for (std::size_t i = 0; i + 1 < d.userPolylineOffsets.size(); ++i)
-    if (const auto v = static_cast<std::size_t>(d.userPolylineOffsets[i]) * 3;
-        v + 2 < d.userPolylineVerts.size() && Length(Sub({d.userPolylineVerts[v], d.userPolylineVerts[v + 1], d.userPolylineVerts[v + 2]}, p)) < 1e-3)
-      return true;
-  return false;
+/// Whether the \p count coordinates from \p first of \p flat are those of \p was.
+template <class Flat>
+bool SamePlaces(const Flat& flat, std::size_t first, std::size_t count, const std::vector<double>& was, std::size_t wasFirst) {
+  constexpr double kSame = 1e-3;
+  if (first + count > flat.size())
+    return false;
+  for (std::size_t i = 0; i < count; ++i)
+    if (std::fabs(static_cast<double>(flat[first + i]) - was[wasFirst + i]) > kSame)
+      return false;
+  return true;
 }
 
 /// How near the corners of \p face are to 45 and 90 degrees.
@@ -96,6 +97,37 @@ std::string PointCloudFaceSession::take(const AppCommandState&, std::any found, 
   return {};
 }
 
+/// False once what was drawn of it was erased or changed. One of which nothing was drawn stays.
+bool PointCloudFaceSession::isThere(const AppCommandState& st, const Placed& placed) {
+  const auto& d = st.drawing;
+  if (!placed.outline.empty()) {
+    for (std::size_t i = 0; i + 1 < d.userPolylineOffsets.size(); ++i) {
+      const std::size_t from = static_cast<std::size_t>(d.userPolylineOffsets[i]) * 3, to = static_cast<std::size_t>(d.userPolylineOffsets[i + 1]) * 3;
+      if (to - from == placed.outline.size() && SamePlaces(d.userPolylineVerts, from, to - from, placed.outline, 0))
+        return true;
+    }
+    return false;
+  }
+  for (std::size_t line = 0; line < placed.lines.size(); line += 6)
+    for (std::size_t i = 0; i < d.userLinesFlat.size(); i += 6)
+      if (SamePlaces(d.userLinesFlat, i, 6, placed.lines, line))
+        return true;
+  return placed.lines.empty();
+}
+
+void PointCloudFaceSession::findMeets(const AppCommandState& st) {
+  meets_.clear();
+  facesMet_ = 0;
+  placed_.erase(std::remove_if(placed_.begin(), placed_.end(), [&](const Placed& p) { return !isThere(st, p); }), placed_.end());
+  if (!st.pointCloudFaceMeet)
+    return;
+  for (const Placed& other : placed_) {
+    const auto lines = pointcloud::WhereFacesMeet(drawn_, other.face, std::max(kFacesMeet, 3.0 * std::max(drawn_.spacing, other.face.spacing)));
+    facesMet_ += !lines.empty();
+    meets_.insert(meets_.end(), lines.begin(), lines.end());
+  }
+}
+
 void PointCloudFaceSession::makeReview(const AppCommandState& st) {
   const ScanShapeSquare squared = square(st);
   drawn_ = scanned_;
@@ -134,36 +166,39 @@ void PointCloudFaceSession::makeReview(const AppCommandState& st) {
   if (scanned_.holes > 0)
     addRow("Not drawn", Counted(scanned_.holes, "opening or shadow", "openings and shadows") + " in it");
 
-  meets_.clear();
-  placed_.erase(std::remove_if(placed_.begin(), placed_.end(), [&](const Placed& p) { return p.outlined && !OutlineIsThere(st, p.face); }), placed_.end());
-  if (st.pointCloudFaceMeet) {
-    double length = 0.0;
-    for (const Placed& other : placed_)
-      if (const auto line = pointcloud::WhereFacesMeet(drawn_, other.face, std::max(kFacesMeet, 3.0 * std::max(drawn_.spacing, other.face.spacing)))) {
-        meets_.push_back(*line);
-        length += Length(Sub(line->second, line->first));
-        AddLine({line->first, line->second}, false, &preview_);
-      }
-    if (!placed_.empty())
-      addRow("Meets", meets_.empty() ? std::string("none of the faces before")
-                                     : Counted(static_cast<int>(meets_.size()), "face", "faces") + " along " + FormatLinear(length, st.displayLinearPrecision));
+  findMeets(st);
+  double length = 0.0;
+  for (const auto& [from, to] : meets_) {
+    length += Length(Sub(to, from));
+    AddLine({from, to}, false, &preview_);
   }
+  if (st.pointCloudFaceMeet && !placed_.empty())
+    addRow("Meets", meets_.empty() ? std::string("none of the faces before")
+                                   : Counted(facesMet_, "face", "faces") + " along " + FormatLinear(length, st.displayLinearPrecision));
   if (st.pointCloudFaceOutline)
     AddLine(drawn_.outline, true, &preview_);
 }
 
 bool PointCloudFaceSession::place(AppCommandState& st, std::string* note) {
+  findMeets(st);  // a face before can have been erased or changed while this one was looked at
+  Placed placed{drawn_, {}, {}};
   if (st.pointCloudFaceOutline || !meets_.empty()) {
     PushUndoSnapshot(st, "Face from a point cloud");
-    if (st.pointCloudFaceOutline)
+    const auto& d = st.drawing;
+    if (st.pointCloudFaceOutline) {
+      const std::size_t before = d.userPolylineVerts.size();
       PlacePolyline(st, drawn_.outline, true);
+      placed.outline.assign(d.userPolylineVerts.begin() + static_cast<std::ptrdiff_t>(before), d.userPolylineVerts.end());
+    }
+    const std::size_t before = d.userLinesFlat.size();
     for (const auto& [from, to] : meets_)
       PlaceLine(st, from, to);
+    placed.lines.assign(d.userLinesFlat.begin() + static_cast<std::ptrdiff_t>(before), d.userLinesFlat.end());
     BumpCadGpuCache(st);
   } else {
     *note = "nothing was drawn, but the face is kept for the next one to meet";
   }
-  placed_.push_back({drawn_, st.pointCloudFaceOutline});
+  placed_.push_back(std::move(placed));
   return true;
 }
 

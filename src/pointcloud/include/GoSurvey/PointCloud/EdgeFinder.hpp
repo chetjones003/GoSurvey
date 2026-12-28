@@ -27,10 +27,12 @@ struct ScannedEdge {
 /// The edge nearest to \p at, followed both ways.
 [[nodiscard]] ScannedEdge FindEdge(const ray3d::Vec3& at, const EdgeSettings& settings, const PointsNear& pointsNear);
 
-/// \p line without the points that are within \p within of the straights between the others.
+/// \p line without the points that are within \p within of the straights between the others. A closed one keeps at least 3
+/// corners, however small it is.
 [[nodiscard]] std::vector<ray3d::Vec3> SimplifyLine(const std::vector<ray3d::Vec3>& line, bool closed, double within);
 
-/// Long straights that stay within \p within of \p line, each the best one for its points, up to where they meet.
+/// Long straights that pass every point of \p line within \p within, each the best one for its points where that one does, up
+/// to where they meet.
 [[nodiscard]] std::vector<ray3d::Vec3> StraightenLine(const std::vector<ray3d::Vec3>& line, bool closed, double within);
 
 /// From \p p to the nearest place on \p line.

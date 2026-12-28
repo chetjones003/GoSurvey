@@ -53,8 +53,26 @@ struct ScannedTank {
 /// The radius of \p tank \p along its axis from `from`: of its rings, or of its heads, which are beyond 0 and its length.
 [[nodiscard]] double RadiusAt(const ScannedTank& tank, double along);
 
-/// How much of \p tank is below the level \p z.
-[[nodiscard]] double VolumeBelow(const ScannedTank& tank, double z);
+/// How much a tank holds below a level. What takes long is done once, so many levels can be asked for.
+class TankVolume {
+ public:
+  explicit TankVolume(ScannedTank&&) = delete;
+  /// \p tank has to outlive it.
+  explicit TankVolume(const ScannedTank& tank);
+  [[nodiscard]] double below(double z) const;
+
+ private:
+  struct Knot {
+    double along, radius, volume;  ///< of the shell up to there
+  };
+  /// Of all that is before a place on the axis.
+  [[nodiscard]] double before(double along) const;
+
+  const ScannedTank& tank_;
+  double length_, widest_;
+  ray3d::Vec3 dir_;
+  std::vector<Knot> shell_;  ///< in order; between two the radius changes evenly
+};
 
 /// The lowest and the highest z of \p tank.
 [[nodiscard]] std::array<double, 2> ReachOf(const ScannedTank& tank);

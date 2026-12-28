@@ -6,6 +6,8 @@
 #include "GoSurvey/PointCloud/TankFinder.hpp"
 #include "PointCloud/ShapeScan.hpp"
 
+#include <chrono>
+
 namespace {
 
 using Catch::Approx;
@@ -61,9 +63,9 @@ TEST_CASE("A leaning tank with a cone roof is measured from one side", "[pointcl
   CHECK(tank.heads[1].depth == Approx(2.5).margin(0.15));
   CHECK_FALSE(tank.heads[0].seen);
   const double shell = kPi * 15.0 * 15.0 * 24.0;
-  CHECK(pointcloud::VolumeBelow(tank, 100.0) == Approx(shell + kPi * 225.0 * 2.5 / 3.0).epsilon(0.01));
-  CHECK(pointcloud::VolumeBelow(tank, 32.0) == Approx(0.5 * shell).epsilon(0.01));
-  CHECK(pointcloud::VolumeBelow(tank, 19.0) == 0.0);
+  CHECK(pointcloud::TankVolume(tank).below(100.0) == Approx(shell + kPi * 225.0 * 2.5 / 3.0).epsilon(0.01));
+  CHECK(pointcloud::TankVolume(tank).below(32.0) == Approx(0.5 * shell).epsilon(0.01));
+  CHECK(pointcloud::TankVolume(tank).below(19.0) == 0.0);
 }
 
 TEST_CASE("A horizontal vessel is found with its dished head", "[pointcloud][tank][issue1953]") {
@@ -78,7 +80,7 @@ TEST_CASE("A horizontal vessel is found with its dished head", "[pointcloud][tan
   CHECK(head.shape == TankEnd::Elliptical);
   CHECK(head.depth == Approx(1.5).margin(0.1));
   // Half full at the height of its axis.
-  CHECK(pointcloud::VolumeBelow(tank, 8.0) == Approx(0.5 * pointcloud::VolumeBelow(tank, 20.0)).epsilon(0.02));
+  CHECK(pointcloud::TankVolume(tank).below(8.0) == Approx(0.5 * pointcloud::TankVolume(tank).below(20.0)).epsilon(0.02));
   const auto square = pointcloud::SquareTank(tank, 3.0, 3.0);
   CHECK(square.from.z == Approx(square.to.z));
 }
@@ -102,14 +104,14 @@ TEST_CASE("Volumes of simple tanks are right", "[pointcloud][tank][issue1953]") 
   tank.to = {0, 0, 20};
   tank.radius = 2.0;
   tank.rings = {{0.0, 2.0, 2.0, 2.0, 1.0}};
-  CHECK(pointcloud::VolumeBelow(tank, 15.0) == Approx(20.0 * kPi));
-  CHECK(pointcloud::VolumeBelow(tank, 10.0) == 0.0);
+  CHECK(pointcloud::TankVolume(tank).below(15.0) == Approx(20.0 * kPi));
+  CHECK(pointcloud::TankVolume(tank).below(10.0) == 0.0);
   tank.heads[0] = {true, TankEnd::Elliptical, 2.0};  // half a ball
-  CHECK(pointcloud::VolumeBelow(tank, 10.0) == Approx(2.0 / 3.0 * kPi * 8.0).epsilon(0.001));
+  CHECK(pointcloud::TankVolume(tank).below(10.0) == Approx(2.0 / 3.0 * kPi * 8.0).epsilon(0.001));
   CHECK(pointcloud::ReachOf(tank)[0] == Approx(8.0));
   tank.to = {10, 0, 10};
   tank.heads[0] = {};
-  CHECK(pointcloud::VolumeBelow(tank, 10.0) == Approx(20.0 * kPi));
+  CHECK(pointcloud::TankVolume(tank).below(10.0) == Approx(20.0 * kPi));
   CHECK(pointcloud::ReachOf(tank)[1] == Approx(12.0));
 }
 
@@ -122,9 +124,47 @@ TEST_CASE("The volume of a tank that hardly leans is right at every height", "[p
     INFO(lean);
     // Cut through its whole width, a tank holds as much as a plumb one cut where its axis is.
     for (const double z : {6.0, 13.37, 40.0})
-      CHECK(pointcloud::VolumeBelow(tank, z) == Approx(kPi * 625.0 * z / std::cos(lean)).epsilon(0.0005));
-    CHECK(pointcloud::VolumeBelow(tank, 100.0) == Approx(kPi * 625.0 * 48.0));
+      CHECK(pointcloud::TankVolume(tank).below(z) == Approx(kPi * 625.0 * z / std::cos(lean)).epsilon(0.0005));
+    CHECK(pointcloud::TankVolume(tank).below(100.0) == Approx(kPi * 625.0 * 48.0));
   }
+}
+
+TEST_CASE("The volume of an uneven shell is right between its rings and in its heads", "[pointcloud][tank][issue1953]") {
+  pointcloud::ScannedTank tank;
+  tank.to = {0, 0, 10};
+  tank.radius = 3.0;
+  tank.rings = {{2.0, 3.0, 3.0, 3.0, 1.0}, {6.0, 5.0, 5.0, 5.0, 1.0}, {8.0, 5.0, 5.0, 5.0, 1.0}};
+  tank.heads = {pointcloud::TankHead{true, TankEnd::Cone, 1.0}, pointcloud::TankHead{true, TankEnd::Elliptical, 3.0}};
+  for (const double z : {-2.0, -0.6, 0.0, 1.0, 3.7, 6.0, 9.0, 10.0, 11.5, 13.0, 20.0}) {
+    // Against thin discs.
+    double sum = 0.0;
+    constexpr int kDiscs = 200000;
+    const double step = (std::min(z, 13.0) + 1.0) / kDiscs;
+    for (int i = 0; i < kDiscs && step > 0.0; ++i) {
+      const double r = pointcloud::RadiusAt(tank, -1.0 + (i + 0.5) * step);
+      sum += kPi * r * r * step;
+    }
+    INFO(z);
+    CHECK(pointcloud::TankVolume(tank).below(z) == Approx(sum).epsilon(1e-5).margin(1e-9));
+  }
+}
+
+TEST_CASE("The volumes of a very long shell are soon there", "[pointcloud][tank][issue1953]") {
+  pointcloud::ScannedTank tank;
+  tank.to = {6.0, 0, 600};
+  tank.radius = 2.0;
+  for (int i = 0; i <= 2400; ++i)
+    tank.rings.push_back({0.25 * i, 2.0 + 0.01 * (i % 3), 2.0, 2.0, 1.0});
+  const auto start = std::chrono::steady_clock::now();
+  const pointcloud::TankVolume volume(tank);
+  double last = -1.0;
+  for (int i = 1; i < 6000; ++i) {
+    const double v = volume.below(0.1 * i);
+    REQUIRE(v > last);
+    last = v;
+  }
+  // One by one from the start it took minutes.
+  CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < 5.0);
 }
 
 TEST_CASE("A shell that is off its axis is still round, and one at about 45 degrees is squared to it", "[pointcloud][tank][issue1953]") {

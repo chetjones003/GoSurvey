@@ -392,6 +392,41 @@ Side FitSide(const Patch& patch, const Flat& a, const Flat& b) {
   return {{a.u + at * out.u, a.v + at * out.v}, {dir.u / size, dir.v / size}, side.length};
 }
 
+struct Stretch {
+  double low = 0.0, high = 0.0;
+};
+
+/// The stretches of the line through \p on along \p dir, which is in the plane of \p face, where the face is: where the line
+/// crosses it, and where its outline runs no farther than \p reach from the line. In order, and apart from each other.
+std::vector<Stretch> AlongLine(const FlatFace& face, const Vec3& on, const Vec3& dir, double reach) {
+  const Vec3 side = Cross(face.normal, dir);
+  std::vector<Stretch> all;
+  std::vector<double> crossings;
+  for (std::size_t i = 0; i < face.outline.size(); ++i) {
+    const Vec3 p = Sub(face.outline[i], on), q = Sub(face.outline[(i + 1) % face.outline.size()], on);
+    const double tp = ray3d::Dot(p, dir), tq = ray3d::Dot(q, dir), op = ray3d::Dot(p, side), oq = ray3d::Dot(q, side);
+    const auto at = [&](double off) { return tp + (tq - tp) * std::clamp((off - op) / (oq - op), 0.0, 1.0); };
+    if ((op >= 0.0) != (oq >= 0.0))
+      crossings.push_back(at(0.0));
+    if (std::min(op, oq) > reach || std::max(op, oq) < -reach)
+      continue;
+    // The part of this side that is near the line.
+    const double t1 = std::fabs(op) <= reach ? tp : at(std::copysign(reach, op)), t2 = std::fabs(oq) <= reach ? tq : at(std::copysign(reach, oq));
+    all.push_back({std::min(t1, t2), std::max(t1, t2)});
+  }
+  std::sort(crossings.begin(), crossings.end());
+  for (std::size_t i = 0; i + 1 < crossings.size(); i += 2)
+    all.push_back({crossings[i], crossings[i + 1]});
+  std::sort(all.begin(), all.end(), [](const Stretch& a, const Stretch& b) { return a.low < b.low; });
+  std::vector<Stretch> out;
+  for (const Stretch& s : all)
+    if (!out.empty() && s.low <= out.back().high + 1e-6)
+      out.back().high = std::max(out.back().high, s.high);
+    else
+      out.push_back(s);
+  return out;
+}
+
 }  // namespace
 
 FlatFace FindFlatFace(const Vec3& at, const FaceSettings& settings, const PointsNear& pointsNear) {
@@ -520,39 +555,25 @@ std::optional<FlatFace> SquareFace(const FlatFace& face, double toleranceDegrees
   return out;
 }
 
-std::optional<std::pair<Vec3, Vec3>> WhereFacesMeet(const FlatFace& a, const FlatFace& b, double reach) {
+std::vector<std::pair<Vec3, Vec3>> WhereFacesMeet(const FlatFace& a, const FlatFace& b, double reach) {
   const Vec3 across = Cross(a.normal, b.normal);
   const double sine2 = ray3d::Dot(across, across);
   if (sine2 < 0.03)
-    return std::nullopt;  // under 10 degrees nothing says where the line is
+    return {};  // under 10 degrees nothing says where the line is
   // The place on both planes nearest the middle of the two.
   const Vec3 mid = Scale(Add(a.at, b.at), 0.5);
   const double da = ray3d::Dot(Sub(a.at, mid), a.normal), db = ray3d::Dot(Sub(b.at, mid), b.normal);
   const Vec3 on = Add(mid, Scale(Add(Scale(Cross(b.normal, across), da), Scale(Cross(across, a.normal), db)), 1.0 / sine2));
   const Vec3 dir = Normalize(across);
-  struct Stretch {
-    double low = std::numeric_limits<double>::infinity(), high = -std::numeric_limits<double>::infinity();
-  };
-  // Where along the line the outline of a face is near it.
-  const auto along = [&](const FlatFace& f) {
-    Stretch s;
-    for (std::size_t i = 0; i < f.outline.size(); ++i) {
-      const Vec3 p = f.outline[i], d = Sub(f.outline[(i + 1) % f.outline.size()], p);
-      const int steps = static_cast<int>(std::clamp(4.0 * Length(d) / reach, 1.0, 4000.0));
-      for (int k = 0; k <= steps; ++k) {
-        const Vec3 q = Sub(Add(p, Scale(d, static_cast<double>(k) / steps)), on);
-        const double t = ray3d::Dot(q, dir);
-        if (Length(Sub(q, Scale(dir, t))) <= reach)
-          s.low = std::min(s.low, t), s.high = std::max(s.high, t);
-      }
-    }
-    return s;
-  };
-  const Stretch sa = along(a), sb = along(b);
-  const double low = std::max(sa.low, sb.low), high = std::min(sa.high, sb.high);
-  if (!(high - low > 0.5 * reach))
-    return std::nullopt;
-  return std::pair{Add(on, Scale(dir, low)), Add(on, Scale(dir, high))};
+  const std::vector<Stretch> sa = AlongLine(a, on, dir, reach), sb = AlongLine(b, on, dir, reach);
+  std::vector<std::pair<Vec3, Vec3>> out;
+  for (std::size_t i = 0, k = 0; i < sa.size() && k < sb.size();) {
+    const double low = std::max(sa[i].low, sb[k].low), high = std::min(sa[i].high, sb[k].high);
+    if (high - low > 0.5 * reach)
+      out.push_back({Add(on, Scale(dir, low)), Add(on, Scale(dir, high))});
+    ++(sa[i].high < sb[k].high ? i : k);
+  }
+  return out;
 }
 
 double AreaOf(const FlatFace& face) {

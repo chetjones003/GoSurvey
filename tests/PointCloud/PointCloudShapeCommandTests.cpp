@@ -236,6 +236,68 @@ TEST_CASE("Faces are outlined, and a line is drawn where they meet", "[pointclou
   CHECK(d.row("Meets").find("1 face along") == 0);
 }
 
+TEST_CASE("A face is met only while what was drawn of it is there", "[pointcloud][pointcloudshape][issue1953]") {
+  ShapeScan scan;
+  scan.sheet({0, 0, 0}, {10, 0, 0}, {0, 8, 0}, 0.05);
+  scan.sheet({0, 8, 0}, {10, 0, 0}, {0, 0, 6}, 0.05);
+  scan.sheet({0, 0, 0}, {0, 8, 0}, {0, 0, 6}, 0.05);
+  ShapeDrawing d("pc-face-gone.las", scan.xyz);
+  auto& drawing = d.st.drawing;
+  d.type("PCFACE");
+  d.find({5, 3, 0});
+  d.type("");
+  // The floor is turned about its first corner while the wall is looked at.
+  d.find({5, 8, 3});
+  CHECK(d.row("Meets").find("1 face along") == 0);
+  for (std::size_t i = 3; i < drawing.userPolylineVerts.size(); i += 3)
+    drawing.userPolylineVerts[i + 1] += 1.0;
+  d.type("");
+  CHECK(drawing.userPolylineClosed.size() == 2);
+  CHECK(drawing.userLinesFlat.empty());
+
+  // Of the floor only its line with the wall is drawn, and then that is moved.
+  d.find({5, 3, 0});
+  d.type("OUTLINE OFF");
+  d.type("");
+  REQUIRE(drawing.userLinesFlat.size() == 6);
+  d.find({0, 4, 3}, {1.0, -0.2, 0.3});
+  CHECK(d.row("Meets").find("2 faces along 1") == 0);  // 8 and 6 feet
+  drawing.userLinesFlat[2] += 1.0;
+  d.type("");
+  CHECK(drawing.userLinesFlat.size() == 12);  // with the wall only
+  CHECK(std::fabs(drawing.userLinesFlat[11] - drawing.userLinesFlat[8]) == Approx(6.0).margin(0.2));
+}
+
+TEST_CASE("What was found is not placed once its points are hidden or moved", "[pointcloud][pointcloudshape][issue1953]") {
+  ShapeScan scan;
+  scan.sheet({0, 0, 0}, {10, 0, 0}, {0, 8, 0}, 0.05);
+  ShapeDrawing d("pc-face-stale.las", scan.xyz);
+  d.type("PCFACE");
+  for (const bool moved : {false, true}) {
+    INFO(moved);
+    d.find({5, 3, 0});
+    auto cloud = std::make_shared<CadPointCloud>(*d.st.drawing.cadPointClouds.front());
+    const auto was = d.st.drawing.cadPointClouds.front();
+    if (moved) {
+      cloud->placement.origin[0] += 5.0;
+    } else {
+      auto view = std::make_shared<pointcloud::ScanView>();
+      view->hiddenClasses.set(0);
+      cloud->view = std::move(view);
+    }
+    d.st.drawing.cadPointClouds.front() = cloud;
+    d.log.clear();
+    d.type("");
+    CHECK(d.logged("changed meanwhile"));
+    CHECK(d.st.drawing.userPolylineClosed.empty());
+    CHECK_FALSE(ScanShapeInReview(d.st));
+    d.st.drawing.cadPointClouds.front() = was;
+  }
+  d.find({5, 3, 0});
+  d.type("");
+  CHECK(d.st.drawing.userPolylineClosed.size() == 1);
+}
+
 TEST_CASE("The top and the flow line of a curb are drawn, or one of them", "[pointcloud][pointcloudshape][issue1953]") {
   ShapeScan scan;
   scan.sheet({0, 0, 0}, {30, 0, 0}, {0, 4, 0}, 0.05);

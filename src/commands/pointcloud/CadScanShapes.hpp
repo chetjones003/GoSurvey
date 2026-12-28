@@ -69,8 +69,9 @@ class ScanShapeSession : public CommandSession {
   void onCancel(AppCommandState& st, std::vector<std::string>& log) final;
   void onReset(AppCommandState& st) final;
 
-  /// The worker is done. \p found is what \ref finder returned.
-  void found(AppCommandState& st, std::any found, const ray3d::Vec3& clicked, std::vector<std::string>& log);
+  using Clouds = std::vector<std::shared_ptr<const CadPointCloud>>;
+  /// The worker is done. \p found is what \ref finder returned, from \p clouds.
+  void found(AppCommandState& st, std::any found, const ray3d::Vec3& clicked, Clouds clouds, std::vector<std::string>& log);
 
   [[nodiscard]] const ScanShapeTool& tool() const { return tool_; }
   [[nodiscard]] const char* verb() const { return tool_.verb.c_str(); }
@@ -107,6 +108,7 @@ class ScanShapeSession : public CommandSession {
 
   ScanShapeTool tool_;
   bool has_ = false;
+  Clouds from_;  ///< the clouds as they were when it was found in them
 };
 
 }  // namespace stepengine

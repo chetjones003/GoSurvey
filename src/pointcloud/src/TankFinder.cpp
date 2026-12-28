@@ -394,6 +394,9 @@ double AreaBelow(double radius, double above) {
   return radius * radius * (kPi - std::acos(above / radius)) + above * std::sqrt(radius * radius - above * above);
 }
 
+/// Of a length of shell whose radius goes evenly from \p a to \p b.
+double ConeVolume(double length, double a, double b) { return kPi * length * (a * a + a * b + b * b) / 3.0; }
+
 double LengthOf(const ScannedTank& tank) { return Length(Sub(tank.to, tank.from)); }
 
 }  // namespace
@@ -550,7 +553,7 @@ double RadiusAt(const ScannedTank& tank, double along) {
   }
   if (tank.rings.empty())
     return tank.radius;
-  const auto next = std::find_if(tank.rings.begin(), tank.rings.end(), [&](const TankRing& r) { return r.along >= along; });
+  const auto next = std::lower_bound(tank.rings.begin(), tank.rings.end(), along, [](const TankRing& r, double t) { return r.along < t; });
   if (next == tank.rings.begin())
     return next->radius;
   if (next == tank.rings.end())
@@ -560,35 +563,59 @@ double RadiusAt(const ScannedTank& tank, double along) {
   return a.radius + share * (b.radius - a.radius);
 }
 
-double VolumeBelow(const ScannedTank& tank, double z) {
-  const double length = LengthOf(tank);
-  const Vec3 dir = Scale(Sub(tank.to, tank.from), 1.0 / length);
-  const double lean = std::hypot(dir.x, dir.y);
+TankVolume::TankVolume(const ScannedTank& tank)
+    : tank_(tank), length_(LengthOf(tank)), widest_(tank.radius), dir_(Scale(Sub(tank.to, tank.from), 1.0 / length_)) {
+  const auto add = [&](double along) {
+    const double radius = RadiusAt(tank_, along);
+    const double volume = shell_.empty() ? 0.0 : shell_.back().volume + ConeVolume(along - shell_.back().along, shell_.back().radius, radius);
+    shell_.push_back({along, radius, volume});
+    widest_ = std::max(widest_, radius);
+  };
+  add(0.0);
+  for (const TankRing& r : tank_.rings)
+    if (r.along > shell_.back().along && r.along < length_)
+      add(r.along);
+  add(length_);
+}
+
+double TankVolume::before(double along) const {
+  // Of a head, from the shell out to a share \p q of its depth.
+  const auto head = [&](std::size_t end, double q) {
+    const TankHead& h = tank_.heads[end];
+    q = std::clamp(q, 0.0, 1.0);
+    const double disc = kPi * tank_.radius * tank_.radius * h.depth;
+    return h.shape == TankEnd::Cone ? disc * (1.0 - std::pow(1.0 - q, 3.0)) / 3.0 : h.shape == TankEnd::Elliptical ? disc * (q - q * q * q / 3.0) : 0.0;
+  };
+  const double first = head(0, 1.0);
+  if (along < 0.0)
+    return tank_.heads[0].depth > 0.0 ? first - head(0, -along / tank_.heads[0].depth) : 0.0;
+  if (along >= length_)
+    return first + shell_.back().volume + (tank_.heads[1].depth > 0.0 ? head(1, (along - length_) / tank_.heads[1].depth) : 0.0);
+  const Knot& k = *(std::upper_bound(shell_.begin(), shell_.end(), along, [](double t, const Knot& knot) { return t < knot.along; }) - 1);
+  return first + k.volume + ConeVolume(along - k.along, k.radius, RadiusAt(tank_, along));
+}
+
+double TankVolume::below(double z) const {
+  const double lean = std::hypot(dir_.x, dir_.y);
   // Discs across the axis. The level cuts those between here and there; the ones before are all below it.
-  double widest = tank.radius;
-  for (const TankRing& r : tank.rings)
-    widest = std::max(widest, r.radius);
-  const double infinite = std::numeric_limits<double>::infinity(), above = z - tank.from.z, slack = widest * lean;
-  const double cutFrom = dir.z > 1e-12 ? (above - slack) / dir.z : -infinite, cutTo = dir.z > 1e-12 ? (above + slack) / dir.z : infinite;
-  double volume = 0.0;
-  const auto add = [&](double from, double to, bool cut) {
-    constexpr int kDiscs = 400;
-    const double step = (to - from) / kDiscs;
-    if (!(step > 0.0))
+  const double infinite = std::numeric_limits<double>::infinity(), above = z - tank_.from.z, slack = widest_ * lean;
+  const double cutFrom = dir_.z > 1e-12 ? (above - slack) / dir_.z : -infinite, cutTo = dir_.z > 1e-12 ? (above + slack) / dir_.z : infinite;
+  double volume = cutFrom > -infinite ? before(cutFrom) : 0.0;
+  const auto cut = [&](double partFrom, double partTo) {
+    const double from = std::max(partFrom, cutFrom), to = std::min(partTo, cutTo);
+    if (!(lean > 0.0) || !(to > from))
       return;
-    for (int i = 0; i < kDiscs; ++i) {
-      const double along = from + (i + 0.5) * step, radius = RadiusAt(tank, along);
-      volume += step * AreaBelow(radius, cut ? (above - along * dir.z) / lean : radius);
+    constexpr double kDisc = 0.25;  // feet
+    const int discs = static_cast<int>(std::clamp((to - from) / kDisc, 64.0, 400.0));
+    const double step = (to - from) / discs;
+    for (int i = 0; i < discs; ++i) {
+      const double along = from + (i + 0.5) * step;
+      volume += step * AreaBelow(RadiusAt(tank_, along), (above - along * dir_.z) / lean);
     }
   };
-  const auto part = [&](double from, double to) {
-    add(from, std::min(to, cutFrom), false);
-    if (lean > 0.0)
-      add(std::max(from, cutFrom), std::min(to, cutTo), true);
-  };
-  part(-tank.heads[0].depth, 0.0);
-  part(0.0, length);
-  part(length, length + tank.heads[1].depth);
+  cut(-tank_.heads[0].depth, 0.0);
+  cut(0.0, length_);
+  cut(length_, length_ + tank_.heads[1].depth);
   return volume;
 }
 

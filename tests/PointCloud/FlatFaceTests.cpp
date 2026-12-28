@@ -53,14 +53,47 @@ TEST_CASE("A wall and the floor meet along the bottom of the wall", "[pointcloud
   REQUIRE(wall.ok);
   REQUIRE(floor.ok);
   CHECK(pointcloud::AreaOf(floor) == Approx(240.0).epsilon(0.01));
-  const auto line = pointcloud::WhereFacesMeet(wall, floor, 0.3);
-  REQUIRE(line.has_value());
-  for (const Vec3& p : {line->first, line->second}) {
-    CHECK(std::hypot(p.y, p.z) < 0.005);
-    CHECK(std::min(std::fabs(p.x), std::fabs(p.x - 20.0)) < 0.35);
-  }
+  // On both sides of the doorway, and not through it.
+  const auto lines = pointcloud::WhereFacesMeet(wall, floor, 0.3);
+  REQUIRE(lines.size() == 2);
+  std::vector<double> ends;
+  for (const auto& [from, to] : lines)
+    for (const Vec3& p : {from, to}) {
+      CHECK(std::hypot(p.y, p.z) < 0.005);
+      ends.push_back(p.x);
+    }
+  std::sort(ends.begin(), ends.end());
+  CHECK(ends[0] == Approx(0.0).margin(0.1));
+  CHECK(ends[1] == Approx(4.0).margin(0.1));
+  CHECK(ends[2] == Approx(7.0).margin(0.1));
+  CHECK(ends[3] == Approx(20.0).margin(0.1));
   // Two that are alike do not meet.
-  CHECK_FALSE(pointcloud::WhereFacesMeet(wall, wall, 0.3).has_value());
+  CHECK(pointcloud::WhereFacesMeet(wall, wall, 0.3).empty());
+}
+
+TEST_CASE("Faces meet where both are, across the middle of one too", "[pointcloud][face][issue1953]") {
+  const auto face = [](const Vec3& normal, std::vector<Vec3> outline) {
+    pointcloud::FlatFace f;
+    f.ok = true;
+    f.at = outline.front();
+    f.normal = normal;
+    f.outline = std::move(outline);
+    return f;
+  };
+  // A wall that stands in the middle of a floor, which has a notch in it.
+  const auto wall = face({0, 1, 0}, {{2, 0, 0.1}, {12, 0, 0.1}, {12, 0, 8}, {2, 0, 8}});
+  const auto floor = face({0, 0, 1}, {{0, -5, 0}, {6, -5, 0}, {6, 3, 0}, {8, 3, 0}, {8, -5, 0}, {20, -5, 0}, {20, 5, 0}, {0, 5, 0}});
+  for (const auto& lines : {pointcloud::WhereFacesMeet(wall, floor, 0.25), pointcloud::WhereFacesMeet(floor, wall, 0.25)}) {
+    REQUIRE(lines.size() == 2);
+    double length = 0.0;
+    for (const auto& [from, to] : lines) {
+      length += std::fabs(to.x - from.x);
+      CHECK_FALSE((std::min(from.x, to.x) < 7.0 && std::max(from.x, to.x) > 7.0));
+    }
+    CHECK(length == Approx(8.0).margin(1e-6));
+  }
+  // One that ends well above the floor does not meet it.
+  CHECK(pointcloud::WhereFacesMeet(face({0, 1, 0}, {{2, 0, 0.5}, {12, 0, 0.5}, {12, 0, 8}, {2, 0, 8}}), floor, 0.25).empty());
 }
 
 TEST_CASE("A face that leans a little is squared only within the tolerance", "[pointcloud][face][issue1953]") {

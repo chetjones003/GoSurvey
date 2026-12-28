@@ -32,9 +32,9 @@ struct FlatFace {
 /// 45 or 90 degrees to each other made so. None when its corners cannot be found again.
 [[nodiscard]] std::optional<FlatFace> SquareFace(const FlatFace& face, double toleranceDegrees);
 
-/// The line along which two faces meet: where the outlines of both come within \p reach of it. None when they do not.
-[[nodiscard]] std::optional<std::pair<ray3d::Vec3, ray3d::Vec3>> WhereFacesMeet(const FlatFace& a, const FlatFace& b,
-                                                                                double reach);
+/// Where two faces meet: the stretches of the line their planes share that both are on, or come within \p reach of. A wall
+/// with a doorway meets the floor in two.
+[[nodiscard]] std::vector<std::pair<ray3d::Vec3, ray3d::Vec3>> WhereFacesMeet(const FlatFace& a, const FlatFace& b, double reach);
 
 [[nodiscard]] double AreaOf(const FlatFace& face);
 

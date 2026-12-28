@@ -285,7 +285,7 @@ void TickScanShape(AppCommandState& st, std::vector<std::string>& log) {
     log.push_back(std::string(session->verb()) + " - " + why);
     return;
   }
-  session->found(st, std::move(run->found), run->at, log);
+  session->found(st, std::move(run->found), run->at, std::move(run->clouds), log);
 }
 
 namespace stepengine {
@@ -368,6 +368,11 @@ StepSubmitResult ScanShapeSession::onBlankEnter(AppCommandState& st, std::vector
   }
   if (!MayAddShape(st, verb(), log))
     return StepSubmitResult::Handled;
+  if (!StillShown(st, from_)) {  // clipped, hidden or moved since
+    has_ = false;
+    log.push_back(std::string(verb()) + " - the point cloud was changed meanwhile; nothing was placed. Click it again.");
+    return StepSubmitResult::Handled;
+  }
   std::string note = review_.why;
   if (!note.empty() || !place(st, &note)) {
     log.push_back(std::string(verb()) + " - " + note + "; nothing was placed.");
@@ -419,12 +424,13 @@ void ScanShapeSession::onReset(AppCommandState& st) {
     st.pointCloudShapeAsync->cancelRequested.store(true, std::memory_order_release);
 }
 
-void ScanShapeSession::found(AppCommandState& st, std::any found, const Vec3& clicked, std::vector<std::string>& log) {
+void ScanShapeSession::found(AppCommandState& st, std::any found, const Vec3& clicked, Clouds clouds, std::vector<std::string>& log) {
   if (const std::string why = take(st, std::move(found), clicked); !why.empty()) {
     log.push_back(std::string(verb()) + " - " + why);
     return;
   }
   has_ = true;
+  from_ = std::move(clouds);
   remake(st, log);
   log.push_back(currentStep(st).prompt);
 }

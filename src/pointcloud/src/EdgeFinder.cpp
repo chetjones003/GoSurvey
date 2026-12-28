@@ -360,6 +360,17 @@ std::vector<std::size_t> Kept(const std::vector<Vec3>& line, bool closed, double
     kept = {a, b, a + line.size()};
     KeepBetween(line, a, b, within, &kept);
     KeepBetween(line, b, a + line.size(), within, &kept);
+    // One that is smaller than that still goes round something: it keeps the places farthest out on both sides.
+    if (kept.size() == 3)
+      for (const auto& [from, to] : {std::pair{a, b}, std::pair{b, a + line.size()}}) {
+        double most = 1e-6;
+        std::size_t out = from;
+        for (std::size_t i = from + 1; i < to; ++i)
+          if (const double off = DistanceToPiece(line[i % line.size()], line[a], line[b]); off > most)
+            most = off, out = i;
+        if (out != from)
+          kept.push_back(out);
+      }
   } else {
     kept = {0, line.size() - 1};
     KeepBetween(line, 0, line.size() - 1, within, &kept);
@@ -392,21 +403,38 @@ std::vector<Vec3> StraightenLine(const std::vector<Vec3>& line, bool closed, dou
     const bool trim = kept[i + 1] - kept[i] >= 4;
     straights.push_back(LineThrough(line, kept[i] + trim, kept[i + 1] - trim));
   }
-  std::vector<Vec3> out;
-  const auto join = [&](const Line& a, const Line& b, const Vec3& was) {
+  const std::size_t corners = closed ? straights.size() : kept.size();
+  const auto cornerAt = [&](std::size_t i) {
+    const Vec3& was = line[kept[i] % line.size()];
+    if (!closed && (i == 0 || i == straights.size()))
+      return OnLine(i == 0 ? straights.front() : straights.back(), was);
+    const Line &a = straights[(i + straights.size() - 1) % straights.size()], &b = straights[i];
     if (const auto at = Meet(a, b); at && Length(Sub(*at, was)) <= 4.0 * within)
-      out.push_back(*at);
-    else
-      out.push_back(Scale(Add(OnLine(a, was), OnLine(b, was)), 0.5));
+      return *at;
+    return Scale(Add(OnLine(a, was), OnLine(b, was)), 0.5);
   };
-  if (!closed)
-    out.push_back(OnLine(straights.front(), line.front()));
-  else
-    join(straights.back(), straights.front(), line[kept.front() % line.size()]);
-  for (std::size_t i = 0; i + 1 < straights.size(); ++i)
-    join(straights[i], straights[i + 1], line[kept[i + 1] % line.size()]);
-  if (!closed)
-    out.push_back(OnLine(straights.back(), line.back()));
+  std::vector<Vec3> out;
+  for (std::size_t i = 0; i < corners; ++i)
+    out.push_back(cornerAt(i));
+  // The best straight for most points can pass one of them farther off than \p within. It then goes from scanned point to
+  // scanned point, which passes none that far off. That moves the straights beside it, so they are looked at again.
+  std::vector<char> scanned(corners, 0);
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (std::size_t s = 0; s < straights.size(); ++s) {
+      const std::size_t from = s, to = (s + 1) % corners;
+      if (scanned[from] && scanned[to])
+        continue;
+      bool stays = true;
+      for (std::size_t i = kept[s]; i <= kept[s + 1] && stays; ++i)
+        stays = DistanceToPiece(line[i % line.size()], out[from], out[to]) <= within;
+      if (stays)
+        continue;
+      for (const std::size_t corner : {from, to})
+        out[corner] = line[kept[corner] % line.size()], scanned[corner] = 1;
+      changed = true;
+    }
+  }
   return out;
 }
 

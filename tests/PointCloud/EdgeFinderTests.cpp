@@ -102,6 +102,52 @@ TEST_CASE("The curb of an island closes", "[pointcloud][edge][issue1953]") {
   CHECK(line.size() < edge.bottom.size());
 }
 
+TEST_CASE("A straightened line passes every point within the tolerance", "[pointcloud][edge][issue1953]") {
+  // The best straight for these is near y = 0.7 and passes the low one by 1.6.
+  std::vector<Vec3> dip;
+  for (int x = 0; x <= 10; ++x)
+    dip.push_back({static_cast<double>(x), x == 0 || x == 10 ? 0.0 : x == 5 ? -0.9 : 0.9, 0.0});
+  std::vector<Vec3> winding;
+  ShapeScan random;
+  std::uniform_real_distribution<double> off(-0.3, 0.3);
+  for (double x = 0; x < 200; x += 0.5)
+    winding.push_back({x, 8.0 * std::sin(0.1 * x) + off(random.rng), off(random.rng)});
+  std::vector<Vec3> loop;
+  for (double a = 0; a < 6.28; a += 0.02)
+    loop.push_back({30.0 * std::cos(a) + off(random.rng), 12.0 * std::sin(a) + off(random.rng), 0.0});
+  for (const auto& [line, closed] : std::vector<std::pair<std::vector<Vec3>, bool>>{{dip, false}, {winding, false}, {loop, true}})
+    for (const double within : {0.35, 0.5, 1.0, 2.0}) {
+      INFO(line.size() << " within " << within);
+      const auto straight = pointcloud::StraightenLine(line, closed, within);
+      CHECK(straight.size() <= pointcloud::SimplifyLine(line, closed, within).size());
+      double worst = 0.0;
+      for (const Vec3& p : line)
+        worst = std::max(worst, pointcloud::DistanceToLine(straight, closed, p));
+      CHECK(worst <= within + 1e-9);
+    }
+}
+
+TEST_CASE("A loop smaller than the tolerance still goes round", "[pointcloud][edge][issue1953]") {
+  std::vector<Vec3> square, triangle{{0, 0, 0}, {1, 0, 0}, {0.4, 0.5, 0}};
+  for (const auto& [from, way] : std::vector<std::pair<Vec3, Vec3>>{{{0, 0, 0}, {1, 0, 0}}, {{1, 0, 0}, {0, 1, 0}}, {{1, 1, 0}, {-1, 0, 0}}, {{0, 1, 0}, {0, -1, 0}}})
+    for (int i = 0; i < 4; ++i)
+      square.push_back({from.x + 0.25 * i * way.x, from.y + 0.25 * i * way.y, 0.0});
+  const auto area = [](const std::vector<Vec3>& loop) {
+    double twice = 0.0;
+    for (std::size_t i = 0; i < loop.size(); ++i)
+      twice += loop[i].x * loop[(i + 1) % loop.size()].y - loop[(i + 1) % loop.size()].x * loop[i].y;
+    return 0.5 * std::fabs(twice);
+  };
+  for (const auto& line : {pointcloud::SimplifyLine(square, true, 2.0), pointcloud::StraightenLine(square, true, 2.0)}) {
+    CHECK(line.size() == 4);
+    CHECK(area(line) == Approx(1.0).margin(0.1));
+  }
+  for (const auto& line : {pointcloud::SimplifyLine(triangle, true, 2.0), pointcloud::StraightenLine(triangle, true, 2.0)}) {
+    CHECK(line.size() == 3);
+    CHECK(area(line) == Approx(0.25).margin(0.01));
+  }
+}
+
 TEST_CASE("A break in the slope is an edge without a step, in a thin scan too", "[pointcloud][edge][issue1953]") {
   for (const double spacing : {0.05, 0.2}) {
     ShapeScan scan;

@@ -37,7 +37,9 @@ While the command runs, `SQUARE`, `SCANNED`, `TOLERANCE 2`, `OUTLINE OFF` and `M
 
 - The face ends where the scan does, or 150 feet from the click. Something that hides its edge is cut out of it.
 - Round shells are refused: use [[Commands/pointcloudtank]] or [[Commands/pointcloudpipe]].
-- Two faces meet when both come within about 3 inches of the line, so a fillet or caulk between them does no harm.
+- Two faces meet when both come within about 3 inches of the line, so a fillet or caulk between them does no harm. A
+  wall with a doorway gets a line on each side of it.
+- A face that was erased or changed is not met any more. An undo ends the command, and with it the faces before.
 - Each **Place** is one undo step. With the outline off, a face that meets none is only kept for the next one. The drawing has to be in feet.
 
 ---
