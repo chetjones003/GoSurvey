@@ -81,6 +81,18 @@ Turn manhole and catch-basin shots with rim and invert attributes into a drafted
 - **Live structure table (`F2FSTRUCTTABLE`):** Run `F2FSTRUCTTABLE [x y]` to place a model-space `CadTable` listing every structure, point #, rim, depth, inverts with compass direction & size/material, and outgoing pipe slopes. Editing any shot refreshes the table automatically.
 - **Field Review checks:** `FIELDREVIEW` flags **Invert above rim**, **Reverse-slope pipe** (adverse grade, with one-click **Reverse pipe direction** on `F2FCONNECTPIPE` links), **Flat pipe** (0.00% slope), and **Missing invert** pipes.
 
+### Trees from attribute codes, scaled symbols, and tree tables
+
+Turn tree shots with diameter, species, canopy, and condition notes into scaled CAD symbols, dripline circles, labels, and a live tree inventory table.
+
+- **Order-independent attributes:** Codes marked **Tree** (`TREE` by default; toggle in `F2FLIBRARY` / `F2FTEMPLATE`) parse attributes in any order — `TREE 18 OAK`, `TREE OAK 18`, `TREE 18" LO D20 GOOD`, `TREE 45CM PINE DEAD`, or multi-trunk `TREE 12+10+8 OAK` / `TREE 12/10 OAK`:
+  - **Trunk DBH & units:** Bare numbers default to inches in imperial drawings and centimeters in metric drawings (`45CM` or `18IN`/`18"` overrides anytime). Multi-trunk stems compute ISA equivalent DBH ($\sqrt{\sum d_i^2}$).
+  - **Species table:** Abbreviations (such as `LO` → `Live Oak`, `PN` → `Pine`, `CY` → `Cypress`) expand from the editable **Tree Species & Canopy** tab in `F2FLIBRARY` (saved with your library/project/user standard). Unknown species pass through unchanged.
+  - **Canopy / dripline circle:** Draws a managed dashed dripline circle from an explicit radius (`D20`, `DRIP 20`, `CAN 20`) or from the configurable **Canopy radius / DBH ratio** (default `1.0` ft radius per 1" DBH; set to `0` for explicit driplines only).
+  - **Condition tags:** Optional `GOOD`, `FAIR`, `POOR`, `DEAD`/`SNAG`, `DECLINING`, `PROTECTED`, `HERITAGE`, `REMOVE`, or `COND <note>`.
+- **Scaled symbols & labels:** Auto-creates deciduous (`F2F_TREE`) and conifer (`F2F_TREE_CONIFER`) symbols scaled linearly to trunk DBH (or scales your code's custom `blockName`) plus centered upright MTEXT labels (`18" Live Oak`, `12"+10" Oak (Dead)`). Main survey-point labels are hidden by default on tree shots to avoid overlap; toggle **Show tree labels** and **Show main point labels on tree shots** independently in `F2FLIBRARY` → **Tree Species & Canopy** to show either, both, or neither. Detaching a tree symbol with `F2FDETACH` frees its canopy circle and label together.
+- **Live tree table (`F2FTREETABLE`):** Run `F2FTREETABLE [x y]` (`TREETABLE`) to place a model-space `CadTable` listing Pt #, Species, DBH / Trunks (including ISA equivalent DBH for multi-trunk trees), Canopy, and Condition. Editing any shot refreshes the table automatically.
+
 ---
 
 ## Live edit lock, detaching, and re-linking
@@ -168,7 +180,7 @@ Run **`F2FTEMPLATE`** (`F2FTEMPLATES`, `CODETEMPLATE`) — or click **Template C
 
 GoSurvey ships ready-to-edit spreadsheet templates in `resources/field-code-templates/` (open it directly from `F2FTEMPLATE → Open Templates Folder`):
 
-- **`GoSurvey-Field-Code-Template.xlsx`** — Microsoft Excel workbook with `Field Codes` (frozen headers, filters, and dropdown validation for `Kind`, `Breakline`, `3D`, `Auto Arc`, `Square Corners`, and `Utility Structure`), `Instructions`, and `More Code Ideas`.
+- **`GoSurvey-Field-Code-Template.xlsx`** — Microsoft Excel workbook with `Field Codes` (frozen headers, filters, and dropdown validation for `Kind`, `Breakline`, `3D`, `Auto Arc`, `Square Corners`, `Utility Structure`, and `Tree`), `Instructions`, and `More Code Ideas`.
 - **`GoSurvey-Field-Code-Template-Google-Sheets.xlsx`** — Google Sheets edition (`File → Import → Upload` in Google Sheets, then `File → Download → Microsoft Excel (.xlsx)` or `Comma Separated Values (.csv)`).
 - **`GoSurvey-Field-Code-Template-Google-Sheets.csv`** — Direct UTF-8 CSV template for quick import into Google Sheets or GoSurvey.
 
@@ -219,6 +231,7 @@ Run **`F2FSTANDARD`** (`F2FSWITCH`, `CLIENTSTANDARD`) — or click **Survey → 
 | `F2FSURFACE` | `F2FGROUND` | Create or link a live TIN surface driven by Field-to-Finish breaklines & ground points |
 | `F2FSTRUCTTABLE` | `STRUCTTABLE`, `UTILITYTABLE` | Place a live model-space utility structure table (rim, depth, inverts, pipe slopes) |
 | `F2FCONNECTPIPE` | `CONNECTPIPE`, `F2FPIPE` | Connect or disconnect a gravity utility pipe between two surveyed structures |
+| `F2FTREETABLE` | `TREETABLE`, `F2FTREES` | Place a live model-space tree inventory table (point, species, DBH/trunks, canopy, condition) |
 | `FIELDREVIEW` | `F2FREVIEW` | Toggle the dockable Field Review QA panel |
 | `IMPORTRW5` | `RW5IMPORT` | Import RW5 raw observations into the drawing with live HI/HR recompute |
 | `RAWDATA` | `RAWOBS`, `RAWEDITOR`, `F2FRAW` | Open the Raw Observations Editor and HI/HR audit trail |

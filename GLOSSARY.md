@@ -74,6 +74,11 @@ or any point shot with `RIM`/`INV`/`DIP` attributes) that feeds the live Field-t
 generating structure symbols, 3D invert-to-invert gravity pipes, downhill flow arrows, slope/size/material
 labels, and live structure tables (`F2FSTRUCTTABLE`). Independent of ASME industrial `CadPipeRun`.
 
+**Tree feature** (setting: "Tree"): A surveyed tree code (`TREE` by default) whose attributes parse trunk DBH
+(single or multi-trunk, inches or cm), species abbreviations from the library's editable species table, canopy
+dripline radius (explicit or ratio-derived), and optional condition into DBH-scaled tree symbols, canopy circles,
+labels, and live tree inventory tables (`F2FTREETABLE`).
+
 ## Piping
 
 **Standard part**: A pipe fitting, olet or nozzle GoSurvey makes itself from a table of published

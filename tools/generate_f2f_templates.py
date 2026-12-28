@@ -32,6 +32,7 @@ HEADERS = [
     "Auto Arc",
     "Square Corners",
     "Utility Structure",
+    "Tree",
 ]
 
 # Road edges are drawn as arcs where their shots lie on a circle; every other code stays Off.
@@ -39,6 +40,7 @@ AUTO_ARC = {code: "Hard" for code in ("EP", "TBC", "BC", "TC", "FL", "GUT", "CL"
 AUTO_ARC["SHLD"] = "Soft"
 SQUARE_CORNERS = {"BLDG"}
 UTILITY_STRUCTURES = {"MH", "CB", "SSMH", "STMH"}
+TREE_CODES = {"TREE"}
 
 
 def with_auto_arc(row: tuple, code_column: int = 0) -> list:
@@ -48,6 +50,7 @@ def with_auto_arc(row: tuple, code_column: int = 0) -> list:
         AUTO_ARC.get(code, "Off"),
         "Yes" if code in SQUARE_CORNERS else "No",
         "Yes" if code in UTILITY_STRUCTURES else "No",
+        "Yes" if code in TREE_CODES else "No",
     ]
 
 
@@ -100,6 +103,7 @@ CONTROL_REFERENCE = [
     ("PT", "End circular arc at this shot ('EP1 PT')"),
     ("RECT [L|R] [width]", "Build a closed rectangle from 2 shots + width ('BLDG1 RECT 40', 'RECT -40', 'RECT L 40') or 3 shots ('BLDG1 RECT')"),
     ("INV / DIP / RIM / TO", "Utility structure attributes (no '=' needed): 'MH INV N 804.2 18RCP INV S 804.0 TO 102' or 'MH DIP N 8.2'"),
+    ("Tree attributes", "Order-independent DBH, species, canopy & condition: 'TREE 18 OAK', 'TREE 12+10 LO D22 GOOD', 'TREE 45CM PINE DEAD'"),
     ("String numbers", "Append digits to run parallel strings: EP1, EP2, EP01, EP-1, EP_2"),
     ("Multi-code shots", "Separate multiple features on one shot with '/' or spaces: 'EP1 END / TBC1 BEG'"),
     ("Trailing notes", "Extra text after a code stays attached to its expanded description: 'TREE 18 OAK'"),
@@ -172,7 +176,7 @@ def build_workbook(out_path: Path, google_sheets_mode: bool) -> None:
             cell.border = grid_border
             if fill is not None:
                 cell.fill = fill
-            if col_idx in (2, 7, 8, 12, 13, 14):
+            if col_idx in (2, 7, 8, 12, 13, 14, 15):
                 cell.alignment = Alignment(horizontal="center", vertical="center")
             elif col_idx == 11:
                 cell.alignment = Alignment(horizontal="right", vertical="center")
@@ -187,15 +191,15 @@ def build_workbook(out_path: Path, google_sheets_mode: bool) -> None:
     ws_codes.add_data_validation(dv_yesno)
     dv_kind.add("B2:B250")
     dv_yesno.add("G2:H250")
-    dv_yesno.add("M2:N250")
+    dv_yesno.add("M2:O250")
     dv_arc = DataValidation(type="list", formula1='"Off,Hard,Soft"', allow_blank=True)
     ws_codes.add_data_validation(dv_arc)
     dv_arc.add("L2:L250")
 
     ws_codes.freeze_panes = "A2"
-    ws_codes.auto_filter.ref = f"A1:N{len(STARTER_CODES) + 1}"
+    ws_codes.auto_filter.ref = f"A1:O{len(STARTER_CODES) + 1}"
 
-    col_widths = [12, 10, 18, 12, 14, 26, 12, 8, 16, 18, 13, 11, 15, 16]
+    col_widths = [12, 10, 18, 12, 14, 26, 12, 8, 16, 18, 13, 11, 15, 16, 10]
     for idx, width in enumerate(col_widths, start=1):
         ws_codes.column_dimensions[get_column_letter(idx)].width = width
 
@@ -272,6 +276,7 @@ def build_workbook(out_path: Path, google_sheets_mode: bool) -> None:
         ("Auto Arc", "Draw shots that lie on a circle as arcs without PC/PT: 'Hard' (curb, pavement), 'Soft' (shoulder, gravel) or 'Off'."),
         ("Square Corners", "'Yes' squares near-90° corners by least squares (e.g. BLDG); out-of-tolerance corners are flagged in Field Review."),
         ("Utility Structure", "'Yes' treats shots as utility structures (e.g. MH, CB) with rim/invert parsing, pipes, flow arrows, and F2FSTRUCTTABLE."),
+        ("Tree", "'Yes' scales tree symbols from trunk DBH, draws optional canopy circles & labels, and feeds F2FTREETABLE (e.g. TREE 18 OAK)."),
     ]
     for name, explanation in col_docs:
         ws_info.cell(row=r, column=1, value=name).font = bold_body

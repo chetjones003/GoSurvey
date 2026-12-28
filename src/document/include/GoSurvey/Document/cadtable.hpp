@@ -78,6 +78,8 @@ struct CadTable {
   std::string surfaceLegendKind;
   /// Live Field-to-Finish utility structure table (issue #1866). Rows refresh on F2F rebuilds.
   bool utilityStructureTable = false;
+  /// Live Field-to-Finish tree inventory table (issue #1867). Rows refresh on F2F rebuilds.
+  bool treeTable = false;
 };
 
 [[nodiscard]] inline bool CadTableIsDynamicPointTable(const CadTable& table) {

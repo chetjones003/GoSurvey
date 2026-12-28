@@ -129,6 +129,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           e.arcFit = f2fio::ArcFitFromName(strOr(eo, "arcFit", ""));
           e.squareCorners = boolOr(eo, "squareCorners", false);
           e.utilityStructure = boolOr(eo, "utilityStructure", false);
+          e.treeFeature = boolOr(eo, "treeFeature", false);
           e.pointStyleName = strOr(eo, "pointStyleName", "");
           e.labelStyleName = strOr(eo, "labelStyleName", "");
           e.blockName = strOr(eo, "blockName", "");
@@ -145,6 +146,21 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           if (!fromCode.empty() && !toCode.empty()) lib.SetAlias(fromCode, toCode);
         }
       }
+      if (libObj.contains("treeSpecies") && libObj["treeSpecies"].is_array()) {
+        for (const auto& so : libObj["treeSpecies"]) {
+          if (!so.is_object()) continue;
+          GoSurvey::Survey::f2f::TreeSpeciesEntry sp;
+          sp.code = GoSurvey::Survey::f2f::UpperAscii(strOr(so, "code", ""));
+          sp.fullName = strOr(so, "name", "");
+          sp.conifer = boolOr(so, "conifer", false);
+          if (!sp.code.empty() && !sp.fullName.empty()) lib.treeSpecies.push_back(std::move(sp));
+        }
+      }
+      const double canopyRatio = numOr(libObj, "treeCanopyRatio", 1.0);
+      lib.treeCanopyRatio =
+          (std::isfinite(canopyRatio) && canopyRatio >= 0.0 && canopyRatio <= 20.0) ? canopyRatio : 1.0;
+      lib.treeShowLabel = boolOr(libObj, "treeShowLabel", true);
+      lib.treeShowPointLabel = boolOr(libObj, "treeShowPointLabel", false);
       st.drawing.fieldToFinish.library = std::move(lib);
     }
     if (f2fObj.contains("pointCodeOverrides") && f2fObj["pointCodeOverrides"].is_object()) {
@@ -182,6 +198,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           st.drawing.fieldToFinish.autoExpandedDescriptions[id] = it.value().get<std::string>();
         } catch (...) {
         }
+      }
+    }
+    if (f2fObj.contains("autoSuppressedPointLabels") && f2fObj["autoSuppressedPointLabels"].is_array()) {
+      for (const auto& v : f2fObj["autoSuppressedPointLabels"]) {
+        if (v.is_number_integer()) st.drawing.fieldToFinish.autoSuppressedPointLabels.insert(v.get<int>());
       }
     }
     if (f2fObj.contains("reviewThresholds") && f2fObj["reviewThresholds"].is_object()) {

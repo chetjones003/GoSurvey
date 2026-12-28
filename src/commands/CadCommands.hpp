@@ -1719,6 +1719,7 @@ struct FieldToFinishRebuildSummary {
   std::size_t buildingsSquared = 0;   ///< Buildings squared to exact 90° by least squares (issue #1865).
   std::size_t utilityStructures = 0;  ///< Utility structures built from rim/invert shots (issue #1866).
   std::size_t utilityPipes = 0;       ///< Gravity utility pipes built between structures (issue #1866).
+  std::size_t treesBuilt = 0;         ///< Trees built with scaled symbols, canopies, and labels (issue #1867).
 };
 FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log = nullptr,
                                                  bool forceEvenIfAutoOff = false, bool syncLayerStyles = false);

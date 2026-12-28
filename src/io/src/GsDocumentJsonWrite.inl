@@ -92,6 +92,7 @@ json BuildRoot(const AppCommandState& st) {
       if (e.arcFit != GoSurvey::Survey::f2f::ArcFit::Off) eo["arcFit"] = f2fio::ArcFitName(e.arcFit);
       if (e.squareCorners) eo["squareCorners"] = true;
       if (e.utilityStructure) eo["utilityStructure"] = true;
+      if (e.treeFeature) eo["treeFeature"] = true;
       if (!e.pointStyleName.empty()) eo["pointStyleName"] = e.pointStyleName;
       if (!e.labelStyleName.empty()) eo["labelStyleName"] = e.labelStyleName;
       if (!e.blockName.empty()) eo["blockName"] = e.blockName;
@@ -110,6 +111,22 @@ json BuildRoot(const AppCommandState& st) {
       }
       if (!aliasArr.empty()) libObj["aliases"] = std::move(aliasArr);
     }
+    if (!f2fState.library.treeSpecies.empty()) {
+      json spArr = json::array();
+      for (const auto& sp : f2fState.library.treeSpecies) {
+        if (sp.code.empty() || sp.fullName.empty()) continue;
+        json so = {{"code", sp.code}, {"name", sp.fullName}};
+        if (sp.conifer) so["conifer"] = true;
+        spArr.push_back(std::move(so));
+      }
+      if (!spArr.empty()) libObj["treeSpecies"] = std::move(spArr);
+    }
+    if (std::isfinite(f2fState.library.treeCanopyRatio) && f2fState.library.treeCanopyRatio >= 0.0 &&
+        f2fState.library.treeCanopyRatio != 1.0) {
+      libObj["treeCanopyRatio"] = std::min(f2fState.library.treeCanopyRatio, 20.0);
+    }
+    if (!f2fState.library.treeShowLabel) libObj["treeShowLabel"] = false;
+    if (f2fState.library.treeShowPointLabel) libObj["treeShowPointLabel"] = true;
     f2fObj["library"] = std::move(libObj);
     if (!f2fState.pointCodeOverrides.empty()) {
       json ovObj = json::object();
@@ -125,6 +142,11 @@ json BuildRoot(const AppCommandState& st) {
       for (const auto& [ptId, desc] : f2fState.autoExpandedDescriptions)
         expObj[std::to_string(ptId)] = desc;
       f2fObj["autoExpandedDescriptions"] = std::move(expObj);
+    }
+    if (!f2fState.autoSuppressedPointLabels.empty()) {
+      json supArr = json::array();
+      for (int ptId : f2fState.autoSuppressedPointLabels) supArr.push_back(ptId);
+      f2fObj["autoSuppressedPointLabels"] = std::move(supArr);
     }
     if (f2fState.customReviewThresholds) {
       const auto& rt = f2fState.reviewThresholds;

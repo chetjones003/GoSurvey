@@ -1575,6 +1575,12 @@ void EditorWindow::RefreshProperties() {
           ruleText = "Utility pipe label";
         } else if (parsed.isUtilitySymbol) {
           ruleText = "Utility structure symbol";
+        } else if (parsed.isTreeSymbol) {
+          ruleText = "Tree symbol";
+        } else if (parsed.isTreeCanopy) {
+          ruleText = "Tree canopy circle";
+        } else if (parsed.isTreeLabel) {
+          ruleText = "Tree label";
         } else if (parsed.isSymbol) {
           ruleText = "Point symbol";
         } else if (entry) {

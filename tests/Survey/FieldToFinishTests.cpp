@@ -1550,3 +1550,145 @@ TEST_CASE("F2F utility structures, pipes, slopes, Field Review, and structure ta
     CHECK(rimBuilt.symbols[0].z == Catch::Approx(100.0));
   }
 }
+
+TEST_CASE("F2F trees from attribute codes, scaled symbols, canopies, species table, and tree table (#1867)",
+          "[f2f][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+
+  SECTION("order-independent attributes, multi-trunk ISA DBH, metric units, and verbatim unknown species") {
+    const ParsedTreeAttributes a = ParseTreeAttributes("18 OAK", lib.treeSpecies);
+    CHECK(a.hasDbh);
+    CHECK_FALSE(a.isMetricCm);
+    CHECK(a.trunks == std::vector<double>({18.0}));
+    CHECK(a.effectiveDbh == Catch::Approx(18.0));
+    CHECK(a.speciesCode == "OAK");
+    CHECK(a.speciesName == "Oak");
+    CHECK_FALSE(a.conifer);
+
+    // Order-independent: species first, diameter second, explicit canopy and condition.
+    const ParsedTreeAttributes b = ParseTreeAttributes("LO 24\" D28 GOOD", lib.treeSpecies);
+    CHECK(b.effectiveDbh == Catch::Approx(24.0));
+    CHECK(b.speciesCode == "LO");
+    CHECK(b.speciesName == "Live Oak");
+    CHECK(b.hasExplicitCanopy);
+    CHECK(b.canopyRadius == Catch::Approx(28.0));
+    CHECK(b.condition == "Good");
+
+    // Multi-trunk with '+' and '/' separators compute ISA equivalent DBH sqrt(sum d^2).
+    const ParsedTreeAttributes mtPlus = ParseTreeAttributes("12+10+8 OAK DEAD", lib.treeSpecies);
+    REQUIRE(mtPlus.trunks.size() == 3);
+    CHECK(mtPlus.effectiveDbh == Catch::Approx(std::sqrt(144.0 + 100.0 + 64.0)));
+    CHECK(mtPlus.condition == "Dead");
+
+    const ParsedTreeAttributes mtSlash = ParseTreeAttributes("12/10 PN DRIP 18", lib.treeSpecies);
+    REQUIRE(mtSlash.trunks.size() == 2);
+    CHECK(mtSlash.effectiveDbh == Catch::Approx(std::sqrt(144.0 + 100.0)));
+    CHECK(mtSlash.speciesName == "Pine");
+    CHECK(mtSlash.conifer);
+    CHECK(mtSlash.hasExplicitCanopy);
+    CHECK(mtSlash.canopyRadius == Catch::Approx(18.0));
+
+    // Metric drawing defaults bare numbers to cm; explicit CM / IN overrides either way.
+    const ParsedTreeAttributes met = ParseTreeAttributes("45 CY", lib.treeSpecies, /*defaultMetric=*/true);
+    CHECK(met.isMetricCm);
+    CHECK(met.effectiveDbh == Catch::Approx(45.0));
+    CHECK(met.speciesName == "Cypress");
+    CHECK(met.conifer);
+
+    const ParsedTreeAttributes cmOverride = ParseTreeAttributes("30CM OAK", lib.treeSpecies, /*defaultMetric=*/false);
+    CHECK(cmOverride.isMetricCm);
+    CHECK(cmOverride.effectiveDbh == Catch::Approx(30.0));
+
+    // Mixed explicit units in a single multi-trunk token convert consistently to the drawing default unit.
+    const ParsedTreeAttributes mixedImp = ParseTreeAttributes("12IN+30CM OAK", lib.treeSpecies, /*defaultMetric=*/false);
+    CHECK_FALSE(mixedImp.isMetricCm);
+    REQUIRE(mixedImp.trunks.size() == 2);
+    CHECK(mixedImp.trunks[0] == Catch::Approx(12.0));
+    CHECK(mixedImp.trunks[1] == Catch::Approx(30.0 / 2.54));
+    CHECK(mixedImp.effectiveDbh == Catch::Approx(std::hypot(12.0, 30.0 / 2.54)));
+
+    const ParsedTreeAttributes mixedMet = ParseTreeAttributes("12IN+30CM OAK", lib.treeSpecies, /*defaultMetric=*/true);
+    CHECK(mixedMet.isMetricCm);
+    REQUIRE(mixedMet.trunks.size() == 2);
+    CHECK(mixedMet.trunks[0] == Catch::Approx(12.0 * 2.54));
+    CHECK(mixedMet.trunks[1] == Catch::Approx(30.0));
+    CHECK(mixedMet.effectiveDbh == Catch::Approx(std::hypot(12.0 * 2.54, 30.0)));
+
+    // Unknown species pass through verbatim unchanged.
+    const ParsedTreeAttributes unk = ParseTreeAttributes("16 MysteriousTree", lib.treeSpecies);
+    CHECK(unk.speciesCode.empty());
+    CHECK(unk.speciesName == "MysteriousTree");
+    CHECK_FALSE(unk.conifer);
+
+    // Custom editable species table expands custom abbreviations.
+    const std::vector<TreeSpeciesEntry> customSpecies = {{"BSP", "Blue Spruce", true}};
+    const ParsedTreeAttributes cust = ParseTreeAttributes("20 BSP", customSpecies);
+    CHECK(cust.speciesCode == "BSP");
+    CHECK(cust.speciesName == "Blue Spruce");
+    CHECK(cust.conifer);
+  }
+
+  SECTION("BuildFieldToFinish scales tree symbols linearly by DBH, computes canopy circles, and formats tree table rows") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 100.0, "TREE 12 OAK"),
+        MakePoint(2, 50.0, 0.0, 100.0, "TREE 24 LO D30 GOOD"),
+        MakePoint(3, 100.0, 0.0, 100.0, "TREE 12+10+8 PN DEAD"),
+        MakePoint(4, 150.0, 0.0, 100.0, "TREE 16 UnknownSp"),
+    };
+    const FieldToFinishResult built = BuildFieldToFinish(pts, lib);
+    REQUIRE(built.trees.size() == 4);
+
+    // 24" tree has exact 2.0x symbol scale of 12" tree; ratio fallback canopy is 12' for 12" DBH, explicit D30 is 30'.
+    CHECK(built.trees[1].symbolScale == Catch::Approx(2.0 * built.trees[0].symbolScale));
+    CHECK(built.trees[0].hasCanopy);
+    CHECK_FALSE(built.trees[0].canopyFromAttribute);
+    CHECK(built.trees[0].canopyRadius == Catch::Approx(12.0));
+    CHECK(built.trees[1].canopyFromAttribute);
+    CHECK(built.trees[1].canopyRadius == Catch::Approx(30.0));
+    CHECK(built.trees[0].labelText == "12\" Oak");
+    CHECK(built.trees[1].labelText == "24\" Live Oak (Good)");
+    CHECK(built.trees[2].labelText == "12\"+10\"+8\" Pine (Dead)");
+    CHECK(built.trees[2].conifer);
+    CHECK(built.trees[3].labelText == "16\" UnknownSp");
+
+    // Setting treeCanopyRatio = 0 disables ratio fallback while keeping explicit dripline D30.
+    FieldCodeLibrary noRatioLib = lib;
+    noRatioLib.treeCanopyRatio = 0.0;
+    const FieldToFinishResult noRatioBuilt = BuildFieldToFinish(pts, noRatioLib);
+    CHECK_FALSE(noRatioBuilt.trees[0].hasCanopy);
+    CHECK(noRatioBuilt.trees[1].hasCanopy);
+    CHECK(noRatioBuilt.trees[1].canopyRadius == Catch::Approx(30.0));
+
+    // Metric drawing: 30 cm DBH -> 0.30 m trunk -> 3.60 m fallback canopy radius (12x trunk diameter).
+    const std::vector<SurveyPoint> metricPts = {MakePoint(10, 0.0, 0.0, 10.0, "TREE 30 OAK")};
+    const FieldToFinishResult metricBuilt =
+        BuildFieldToFinish(metricPts, lib, {}, {}, {}, {}, {}, TreeOptions{true, 1.0});
+    REQUIRE(metricBuilt.trees.size() == 1);
+    CHECK(metricBuilt.trees[0].isMetricCm);
+    CHECK(metricBuilt.trees[0].canopyRadius == Catch::Approx(3.6));
+
+    // Custom blockName also scales linearly with DBH (12" -> 1.0x, 24" -> 2.0x).
+    FieldCodeLibrary customBlkLib = lib;
+    for (FieldCodeEntry& e : customBlkLib.entries)
+      if (e.code == "TREE") e.blockName = "CUSTOM_TREE";
+    const FieldToFinishResult blkBuilt = BuildFieldToFinish(pts, customBlkLib);
+    REQUIRE(blkBuilt.symbols.size() == 4);
+    CHECK(blkBuilt.symbols[0].scale == Catch::Approx(1.0));
+    CHECK(blkBuilt.symbols[1].scale == Catch::Approx(2.0));
+
+    // Tree table rows format single-stem, multi-trunk ISA equivalent DBH, canopy, and condition.
+    const auto rows = BuildTreeTableRows(built.trees, 1, "'");
+    REQUIRE(rows.size() == 4);
+    CHECK(rows[0].pointIdText == "1");
+    CHECK(rows[0].speciesText == "Oak");
+    CHECK(rows[0].dbhText == "12\"");
+    CHECK(rows[0].canopyText == "12.0' rad");
+    CHECK(rows[0].conditionText == "—");
+    CHECK(rows[1].speciesText == "Live Oak");
+    CHECK(rows[1].canopyText == "30.0' rad");
+    CHECK(rows[1].conditionText == "Good");
+    CHECK(rows[2].dbhText.find("12\"+10\"+8\"") != std::string::npos);
+    CHECK(rows[2].dbhText.find("17.5\" eq") != std::string::npos);
+    CHECK(rows[3].speciesText == "UnknownSp");
+  }
+}

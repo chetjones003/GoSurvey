@@ -3,6 +3,7 @@
 #include "CadCommandsInternal.hpp"
 #include "ProjectPoints.hpp"
 #include "f2f/CadFieldToFinishCurveLabels.hpp"
+#include "f2f/CadFieldToFinishTrees.hpp"
 #include "f2f/CadFieldToFinishUtilities.hpp"
 #include "ZoomFraming.hpp"
 #include "engine/CommandRegistry.hpp"
@@ -124,6 +125,12 @@ void EraseDetachedFieldToFinishEntities(AppCommandState& st) {
         doomed.push_back(EntityRef{EntityKind::BlockRef, static_cast<int>(i)});
       }
     }
+    for (std::size_t i = 0; i < st.drawing.circleCount() && i < st.drawing.userCircleAttrs.size(); ++i) {
+      const EntityAttributes& a = st.drawing.userCircleAttrs[i];
+      if (a.id != 0 && a.fieldToFinishKey.empty() && doomedIds.find(a.id) != doomedIds.end()) {
+        doomed.push_back(EntityRef{EntityKind::Circle, static_cast<int>(i)});
+      }
+    }
     for (std::size_t i = std::min(st.drawing.cadAnnotations.size(), st.drawing.cadAnnotationAttrs.size()); i-- > 0;) {
       const EntityAttributes& a = st.drawing.cadAnnotationAttrs[i];
       if (a.id != 0 && a.fieldToFinishKey.empty() && doomedIds.count(a.id) != 0) EraseCadAnnotationAtIndex(st, i);
@@ -132,7 +139,8 @@ void EraseDetachedFieldToFinishEntities(AppCommandState& st) {
       if (!st.selection.empty()) {
         st.selection.erase(
             std::remove_if(st.selection.begin(), st.selection.end(), [](const SelectedEntity& sel) {
-              return sel.type == SelectedEntity::Type::Polyline || sel.type == SelectedEntity::Type::BlockRef;
+              return sel.type == SelectedEntity::Type::Polyline || sel.type == SelectedEntity::Type::BlockRef ||
+                     sel.type == SelectedEntity::Type::Circle;
             }),
             st.selection.end());
       }
@@ -230,7 +238,7 @@ f2f::FieldToFinishResult BuildDrawingFieldToFinish(const AppCommandState& st) {
   sq.unsquaredBuildings = f.unsquaredBuildings;
   const std::unordered_set<std::string> detached(f.detachedKeys.begin(), f.detachedKeys.end());
   return f2f::BuildFieldToFinish(st.drawing.surveyPoints, f.library, detached, f.pointCodeOverrides, arcs, sq,
-                                 f.utilityPipeLinks);
+                                 f.utilityPipeLinks, FieldToFinishTreeOptions(st.drawing.drawingInsUnits));
 }
 
 }  // namespace
@@ -265,6 +273,7 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
   // Preserve stable entity IDs across rebuilds so surface breaklines, line labels, etc. stay linked.
   std::unordered_map<std::string, std::uint64_t> oldPolyIds;
   std::unordered_map<std::string, std::uint64_t> oldBlockIds;
+  std::unordered_map<std::string, std::uint64_t> oldCircleIds;
   std::vector<EntityRef> doomed;
 
   const std::size_t polyCount =
@@ -283,12 +292,20 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
       doomed.push_back(EntityRef{EntityKind::BlockRef, static_cast<int>(i)});
     }
   }
+  for (std::size_t i = 0; i < st.drawing.circleCount() && i < st.drawing.userCircleAttrs.size(); ++i) {
+    const EntityAttributes& a = st.drawing.userCircleAttrs[i];
+    if (!a.fieldToFinishKey.empty()) {
+      if (a.id != 0) oldCircleIds.emplace(a.fieldToFinishKey, a.id);
+      doomed.push_back(EntityRef{EntityKind::Circle, static_cast<int>(i)});
+    }
+  }
 
   // Drop stale selection entries for entities we are about to replace/compact.
   if (!doomed.empty() && !st.selection.empty()) {
     st.selection.erase(
         std::remove_if(st.selection.begin(), st.selection.end(), [&](const SelectedEntity& sel) {
-          return sel.type == SelectedEntity::Type::Polyline || sel.type == SelectedEntity::Type::BlockRef;
+          return sel.type == SelectedEntity::Type::Polyline || sel.type == SelectedEntity::Type::BlockRef ||
+                 sel.type == SelectedEntity::Type::Circle;
         }),
         st.selection.end());
   }
@@ -366,6 +383,7 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
 
   SyncFieldToFinishCurveLabels(st, built);
   SyncFieldToFinishUtilities(st, built, oldPolyIds, oldBlockIds, syncLayerStyles, &summary);
+  SyncFieldToFinishTrees(st, built, oldCircleIds, oldBlockIds, syncLayerStyles, &summary);
 
   // Apply code-driven layer, point style, and description expansion to matching survey points.
   auto& autoExpanded = st.drawing.fieldToFinish.autoExpandedDescriptions;
@@ -441,9 +459,44 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     }
   }
 
-  // Prune auto-expanded description, code-override, kept-straight and kept-unsquared records for deleted points.
+  // Tree codes hide the main survey-point label by default unless library.treeShowPointLabel is enabled (#1867).
+  // Track points hidden by F2F so toggling the option on or re-coding a point restores only F2F-hidden labels.
+  auto& autoSuppressed = st.drawing.fieldToFinish.autoSuppressedPointLabels;
+  {
+    const std::unordered_set<std::string> detachedSet(st.drawing.fieldToFinish.detachedKeys.begin(),
+                                                      st.drawing.fieldToFinish.detachedKeys.end());
+    std::unordered_set<int> activeTreePointIds;
+    std::unordered_set<int> detachedTreePointIds;
+    for (const f2f::GeneratedTree& t : built.trees) {
+      const bool symDet = detachedSet.count(f2f::TreeSymbolKey(t.pointId, t.code)) != 0 ||
+                          detachedSet.count("SYM:" + std::to_string(t.pointId) + ":" + t.code) != 0;
+      if (symDet) detachedTreePointIds.insert(t.pointId);
+      else activeTreePointIds.insert(t.pointId);
+    }
+    const bool hideTreePointLabels = !st.drawing.fieldToFinish.library.treeShowPointLabel;
+    for (std::size_t idx = 0; idx < st.drawing.surveyPoints.size(); ++idx) {
+      SurveyPoint& pt = st.drawing.surveyPoints[idx];
+      if (detachedTreePointIds.count(pt.id) != 0 && activeTreePointIds.count(pt.id) == 0) continue;
+      const bool wantSuppress = hideTreePointLabels && (activeTreePointIds.count(pt.id) != 0);
+      if (wantSuppress) {
+        if (!pt.labelSuppressed) {
+          pt.labelSuppressed = true;
+          autoSuppressed.insert(pt.id);
+          EnsureSurveyPointLabelMtext(st, idx, nullptr);
+        } else if (autoSuppressed.count(pt.id) != 0 && FindSurveyLabelAnnIndex(st, pt) >= 0) {
+          EnsureSurveyPointLabelMtext(st, idx, nullptr);
+        }
+      } else if (autoSuppressed.erase(pt.id) > 0 && pt.labelSuppressed) {
+        pt.labelSuppressed = false;
+        EnsureSurveyPointLabelMtext(st, idx, nullptr);
+      }
+    }
+  }
+
+  // Prune auto-expanded description, auto-suppressed label, code-override, kept-straight and kept-unsquared records for deleted points.
   auto& codeOverrides = st.drawing.fieldToFinish.pointCodeOverrides;
-  if (!autoExpanded.empty() || !codeOverrides.empty() || !st.drawing.fieldToFinish.straightSpans.empty() ||
+  if (!autoExpanded.empty() || !autoSuppressed.empty() || !codeOverrides.empty() ||
+      !st.drawing.fieldToFinish.straightSpans.empty() ||
       !st.drawing.fieldToFinish.unsquaredBuildings.empty() ||
       !st.drawing.fieldToFinish.utilityPipeLinks.empty()) {
     std::unordered_set<int> liveIds;
@@ -452,6 +505,12 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
     for (auto it = autoExpanded.begin(); it != autoExpanded.end();) {
       if (liveIds.find(it->first) == liveIds.end())
         it = autoExpanded.erase(it);
+      else
+        ++it;
+    }
+    for (auto it = autoSuppressed.begin(); it != autoSuppressed.end();) {
+      if (liveIds.find(*it) == liveIds.end())
+        it = autoSuppressed.erase(it);
       else
         ++it;
     }
@@ -486,6 +545,9 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
       msg += ", " + std::to_string(summary.utilityStructures) + " utility structure(s), " +
              std::to_string(summary.utilityPipes) + " pipe(s)";
     }
+    if (summary.treesBuilt > 0) {
+      msg += ", " + std::to_string(summary.treesBuilt) + " tree(s)";
+    }
     msg += ".";
     log->push_back(std::move(msg));
   }
@@ -514,20 +576,32 @@ std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector
     if (log) log->push_back("F2FDETACH — select one or more Field-to-Finish polylines, symbols or arc labels first.");
     return 0;
   }
-  // A detached line keeps the labels on its curves (and a utility pipe keeps its flow arrow and label).
+  // A detached line keeps the labels on its curves (a utility pipe keeps its arrow/label; a tree keeps its canopy/label).
   const std::size_t selectedCount = targets.size();
   for (std::size_t t = 0; t < selectedCount; ++t) {
-    if (targets[t].kind != EntityKind::Polyline) continue;
-    const std::string stringKey =
-        st.drawing.userPolylineAttrs[static_cast<std::size_t>(targets[t].index)].fieldToFinishKey;
-    for (std::size_t i = 0; i < st.drawing.cadAnnotationAttrs.size(); ++i) {
-      const std::string& ak = st.drawing.cadAnnotationAttrs[i].fieldToFinishKey;
-      if (f2f::IsCurveLabelKeyOf(ak, stringKey) || f2f::IsUtilityPipeAuxKeyOf(ak, stringKey))
-        targets.push_back(EntityRef{EntityKind::Annotation, static_cast<int>(i)});
-    }
-    for (std::size_t i = 0; i < st.drawing.userPolylineAttrs.size(); ++i) {
-      if (f2f::IsUtilityPipeAuxKeyOf(st.drawing.userPolylineAttrs[i].fieldToFinishKey, stringKey))
-        targets.push_back(EntityRef{EntityKind::Polyline, static_cast<int>(i)});
+    if (targets[t].kind == EntityKind::Polyline) {
+      const std::string stringKey =
+          st.drawing.userPolylineAttrs[static_cast<std::size_t>(targets[t].index)].fieldToFinishKey;
+      for (std::size_t i = 0; i < st.drawing.cadAnnotationAttrs.size(); ++i) {
+        const std::string& ak = st.drawing.cadAnnotationAttrs[i].fieldToFinishKey;
+        if (f2f::IsCurveLabelKeyOf(ak, stringKey) || f2f::IsUtilityPipeAuxKeyOf(ak, stringKey))
+          targets.push_back(EntityRef{EntityKind::Annotation, static_cast<int>(i)});
+      }
+      for (std::size_t i = 0; i < st.drawing.userPolylineAttrs.size(); ++i) {
+        if (f2f::IsUtilityPipeAuxKeyOf(st.drawing.userPolylineAttrs[i].fieldToFinishKey, stringKey))
+          targets.push_back(EntityRef{EntityKind::Polyline, static_cast<int>(i)});
+      }
+    } else if (targets[t].kind == EntityKind::BlockRef) {
+      const std::string symKey =
+          st.drawing.cadBlockRefAttrs[static_cast<std::size_t>(targets[t].index)].fieldToFinishKey;
+      for (std::size_t i = 0; i < st.drawing.userCircleAttrs.size(); ++i) {
+        if (f2f::IsTreeAuxKeyOf(st.drawing.userCircleAttrs[i].fieldToFinishKey, symKey))
+          targets.push_back(EntityRef{EntityKind::Circle, static_cast<int>(i)});
+      }
+      for (std::size_t i = 0; i < st.drawing.cadAnnotationAttrs.size(); ++i) {
+        if (f2f::IsTreeAuxKeyOf(st.drawing.cadAnnotationAttrs[i].fieldToFinishKey, symKey))
+          targets.push_back(EntityRef{EntityKind::Annotation, static_cast<int>(i)});
+      }
     }
   }
 
@@ -600,7 +674,7 @@ void RenumberArcShots(AppCommandState& st, const std::function<int(int)>& renumb
     const f2f::ParsedFieldToFinishKey pk = f2f::ParseFieldToFinishKey(key);
     if (pk.isCurveLabel || pk.isUtilityPipe || pk.isUtilityArrow || pk.isUtilityLabel) {
       renumberKey(key);
-    } else if (pk.isUtilitySymbol) {
+    } else if (pk.isUtilitySymbol || pk.isTreeSymbol || pk.isTreeCanopy || pk.isTreeLabel) {
       const std::size_t c1 = key.find(':');
       const std::size_t c2 = key.find(':', c1 + 1);
       if (c1 != std::string::npos && c2 != std::string::npos && c2 > c1 + 1) {
@@ -1005,6 +1079,13 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
     };
     swapMapEntries(st.drawing.fieldToFinish.autoExpandedDescriptions);
     swapMapEntries(st.drawing.fieldToFinish.pointCodeOverrides);
+    {
+      auto& sup = st.drawing.fieldToFinish.autoSuppressedPointLabels;
+      const bool hasA = sup.erase(idA) > 0;
+      const bool hasB = sup.erase(idB) > 0;
+      if (hasA) sup.insert(idB);
+      if (hasB) sup.insert(idA);
+    }
     RenumberArcShots(st, [&](int id) { return id == idA ? idB : id == idB ? idA : id; });
 
     EnsureSurveyPointLabelMtext(st, static_cast<std::size_t>(idxA), nullptr);
@@ -1482,6 +1563,13 @@ void RegisterFieldToFinishCommands(CommandRegistry& reg) {
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              PlaceUtilityStructureTable(st, args, log);
+           }});
+
+  reg.Add({"f2ftreetable", "treetable,f2ftrees",
+           "Place a live tree inventory table (point, species, DBH/trunks, canopy, condition) in model space",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             PlaceTreeTable(st, args, log);
            }});
 
   reg.Add({"f2fconnectpipe", "connectpipe,f2fpipe",

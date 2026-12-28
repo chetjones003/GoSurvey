@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "CadEntities.hpp"
@@ -181,6 +182,8 @@ struct DrawingContent : CadDrawingEntityStore {
     /// Stable entity IDs of detached F2F polylines/block refs so RelinkAll can replace them without duplicates (#1863).
     std::vector<std::uint64_t> detachedEntityIds;
     std::map<int, std::string> autoExpandedDescriptions;
+    /// SurveyPoint::id values whose main point label was hidden automatically by F2F (e.g. tree codes, #1867).
+    std::set<int> autoSuppressedPointLabels;
     /// Non-destructive per-point code overrides (SurveyPoint::id -> effective raw code); preserves rawDescription (#1862).
     std::map<int, std::string> pointCodeOverrides;
     bool customReviewThresholds = false;

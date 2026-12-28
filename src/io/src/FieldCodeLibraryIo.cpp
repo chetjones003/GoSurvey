@@ -52,6 +52,7 @@ json EntryToJson(const f2f::FieldCodeEntry& e) {
   if (e.arcFit != f2f::ArcFit::Off) o["arcFit"] = ArcFitName(e.arcFit);
   if (e.squareCorners) o["squareCorners"] = true;
   if (e.utilityStructure) o["utilityStructure"] = true;
+  if (e.treeFeature) o["treeFeature"] = true;
   if (!e.pointStyleName.empty()) o["pointStyleName"] = e.pointStyleName;
   if (!e.labelStyleName.empty()) o["labelStyleName"] = e.labelStyleName;
   if (!e.blockName.empty()) o["blockName"] = e.blockName;
@@ -103,6 +104,7 @@ bool EntryFromJson(const json& o, f2f::FieldCodeEntry* out) {
       !ReadBoolField(o, "connect3d", &e.connect3d, true) || !ReadStringField(o, "arcFit", &arcFit) ||
       !ReadBoolField(o, "squareCorners", &e.squareCorners, false) ||
       !ReadBoolField(o, "utilityStructure", &e.utilityStructure, false) ||
+      !ReadBoolField(o, "treeFeature", &e.treeFeature, false) ||
       !ReadStringField(o, "pointStyleName", &e.pointStyleName) ||
       !ReadStringField(o, "labelStyleName", &e.labelStyleName) || !ReadStringField(o, "blockName", &e.blockName) ||
       !ReadDoubleField(o, "blockScale", &e.blockScale, 1.0)) {
@@ -134,6 +136,21 @@ json LibraryToJsonObject(const f2f::FieldCodeLibrary& lib) {
     }
     if (!aliasArr.empty()) o["aliases"] = std::move(aliasArr);
   }
+  if (!lib.treeSpecies.empty()) {
+    json spArr = json::array();
+    for (const f2f::TreeSpeciesEntry& sp : lib.treeSpecies) {
+      if (sp.code.empty() || sp.fullName.empty()) continue;
+      json so = {{"code", sp.code}, {"name", sp.fullName}};
+      if (sp.conifer) so["conifer"] = true;
+      spArr.push_back(std::move(so));
+    }
+    if (!spArr.empty()) o["treeSpecies"] = std::move(spArr);
+  }
+  if (std::isfinite(lib.treeCanopyRatio) && lib.treeCanopyRatio >= 0.0 && lib.treeCanopyRatio != 1.0) {
+    o["treeCanopyRatio"] = std::min(lib.treeCanopyRatio, 20.0);
+  }
+  if (!lib.treeShowLabel) o["treeShowLabel"] = false;
+  if (lib.treeShowPointLabel) o["treeShowPointLabel"] = true;
   return o;
 }
 
@@ -160,6 +177,27 @@ bool LibraryFromJsonObject(const json& o, f2f::FieldCodeLibrary* out) {
       if (!fromCode.empty() && !toCode.empty()) lib.SetAlias(fromCode, toCode);
     }
   }
+  const auto spIt = o.find("treeSpecies");
+  if (spIt != o.end() && !spIt->is_null()) {
+    if (!spIt->is_array()) return false;
+    for (const auto& item : *spIt) {
+      if (!item.is_object()) return false;
+      f2f::TreeSpeciesEntry sp;
+      if (!ReadStringField(item, "code", &sp.code) || !ReadStringField(item, "name", &sp.fullName) ||
+          !ReadBoolField(item, "conifer", &sp.conifer, false)) {
+        return false;
+      }
+      if (!sp.code.empty() && !sp.fullName.empty()) {
+        sp.code = f2f::UpperAscii(sp.code);
+        lib.treeSpecies.push_back(std::move(sp));
+      }
+    }
+  }
+  double ratio = 1.0;
+  if (!ReadDoubleField(o, "treeCanopyRatio", &ratio, 1.0)) return false;
+  lib.treeCanopyRatio = (std::isfinite(ratio) && ratio >= 0.0 && ratio <= 20.0) ? ratio : 1.0;
+  if (!ReadBoolField(o, "treeShowLabel", &lib.treeShowLabel, true)) return false;
+  if (!ReadBoolField(o, "treeShowPointLabel", &lib.treeShowPointLabel, false)) return false;
   *out = std::move(lib);
   return true;
 }
