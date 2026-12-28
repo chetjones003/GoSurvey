@@ -126,6 +126,9 @@ plan area and slope statistics.*
 Because groups are rules, importing more points that match a group and then pressing **Rebuild** is
 all it takes to bring a surface up to date. Nothing needs re-selecting.
 
+A surface made from a scan is marked **out of date** when the scan changes, and **Rebuild** reads the scan
+again. See [[Commands/pointcloudsurface]].
+
 ### Renaming and deleting
 
 **Rename surface** and **Delete surface** are on the right of the panel. Both are confirmed in the

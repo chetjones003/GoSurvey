@@ -108,6 +108,7 @@ CadSurface MakeLocalSurfaceReference(const CadSurface& source, const AppCommandS
   reference.name = name;
   reference.sourcePointGroups.clear();
   reference.sourcePointFiles.clear();
+  reference.scan = {};
   reference.addedPointXyz.clear();
   reference.deletedPointPicks.clear();
   reference.movedPoints.clear();

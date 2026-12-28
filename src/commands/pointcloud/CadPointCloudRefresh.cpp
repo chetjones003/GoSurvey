@@ -32,7 +32,7 @@ void Start(AppCommandState& st, std::vector<std::string>& log) {
 }  // namespace
 
 void TickPointCloudRefresh(AppCommandState& st, std::vector<std::string>& log) {
-  if (st.pointCloudStrayAsync)
+  if (st.pointCloudClassifyAsync)
     return;  // it works on the preview as it is
   if (!st.pointCloudRefreshAsync) {
     Start(st, log);

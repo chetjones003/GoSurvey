@@ -19,24 +19,34 @@ struct ScanFixture {
   static constexpr int kNx = 60, kNy = 60, kNz = 20, kCount = kNx * kNy * kNz;
   std::filesystem::path source, cache;
 
-  explicit ScanFixture(const char* name, bool classes = true)
+  /// The points of the block described above.
+  static pointcloud::PointSet Block(bool classes) {
+    pointcloud::PointSet p;
+    for (int z = 0; z < kNz; ++z)
+      for (int y = 0; y < kNy; ++y)
+        for (int x = 0; x < kNx; ++x) {
+          p.xyz.insert(p.xyz.end(), {x + 0.25, y + 0.25, z + 0.25});
+          p.intensity.push_back(static_cast<float>(x));
+          if (classes)
+            p.classes.push_back(z < 1 ? 2 : 5);
+        }
+    return p;
+  }
+
+  explicit ScanFixture(const char* name, bool classes = true) : ScanFixture(name, Block(classes)) {}
+  ScanFixture(const char* name, const pointcloud::PointSet& points)
       : source(std::filesystem::temp_directory_path() / name), cache(source.string() + ".gscloud") {
-    std::ofstream(source) << "scan";
+    build(points, "scan");
+  }
+  /// Writes the cache, for a source file with \p text in it.
+  void build(const pointcloud::PointSet& points, const char* text) {
+    std::ofstream(source) << text;
     std::vector<std::string> log;
     std::string err;
     const bool ok = pointcloudcache::BuildFromStreamedSource(
         source.string(), cache.string(), log, &err, nullptr, nullptr, nullptr,
-        [classes](const std::string&, std::int64_t, const pointcloud::StreamedChunkCallback& onChunk, std::string*) {
-          pointcloud::PointSet p;
-          for (int z = 0; z < kNz; ++z)
-            for (int y = 0; y < kNy; ++y)
-              for (int x = 0; x < kNx; ++x) {
-                p.xyz.insert(p.xyz.end(), {x + 0.25, y + 0.25, z + 0.25});
-                p.intensity.push_back(static_cast<float>(x));
-                if (classes)
-                  p.classes.push_back(z < 1 ? 2 : 5);
-              }
-          return onChunk({p.xyz, p.colorsRgb, p.intensity, p.classes});
+        [&points](const std::string&, std::int64_t, const pointcloud::StreamedChunkCallback& onChunk, std::string*) {
+          return onChunk({points.xyz, points.colorsRgb, points.intensity, points.classes});
         },
         "no points");
     INFO(err);

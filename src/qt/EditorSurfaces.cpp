@@ -444,6 +444,7 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
     summary->setItem(1, 0, ReadOnlyItem("Data operations"));
     QString dataText = QString("%1 group(s), %2 file(s), %3 breakline(s)")
                            .arg(s.sourcePointGroups.size()).arg(s.sourcePointFiles.size()).arg(s.breaklines.size());
+    if (s.scan.linked()) dataText += " + point cloud";
     if (s.fieldToFinishBreaklines || s.fieldToFinishPoints) dataText += " + Field-to-Finish (live)";
     summary->setItem(1, 1, ReadOnlyItem(dataText));
     const bool f2fEligible = !ActiveDrawingReadOnly() && !m_State.blockEditActive && !s.dataShortcutReadOnly &&

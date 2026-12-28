@@ -156,6 +156,7 @@ gosurvey_library(gosurvey_terrain GoSurvey::Terrain INCLUDE src/terrain/include
     src/terrain/src/surfacestats.cpp
     src/terrain/src/surfacevolume.cpp
     src/terrain/src/tinbuild.cpp
+    src/terrain/src/tinthin.cpp
     src/terrain/src/tinvolume.cpp
     src/terrain/src/waterflow.cpp
     src/terrain/src/watershed.cpp
@@ -210,6 +211,7 @@ endif()
 
 gosurvey_library(gosurvey_pointcloud GoSurvey::PointCloud INCLUDE src/pointcloud/include
   SOURCES src/pointcloud/src/Octree.cpp src/pointcloud/src/Cache.cpp src/pointcloud/src/CylinderFit.cpp
+    src/pointcloud/src/GroundFinder.cpp
     src/pointcloud/src/ScanView.cpp
     src/pointcloud/src/StrayPoints.cpp
   PRIVATE_INCLUDES src
@@ -337,8 +339,10 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/grading/CadGradingSearch.cpp
   src/commands/solid/CadSolidDisplay.cpp
   src/commands/pointcloud/CadPointCloudCommands.cpp
+  src/commands/pointcloud/CadPointCloudPoints.cpp
   src/commands/pointcloud/CadPointCloudRefresh.cpp
-  src/commands/pointcloud/CadPointCloudStray.cpp
+  src/commands/pointcloud/CadPointCloudSurface.cpp
+  src/commands/pointcloud/CadPointCloudClassify.cpp
   src/commands/pointcloud/CadPointCloudView.cpp
   src/commands/pdf/CadPdfAttachCommands.cpp
   src/commands/layers/CadLayerStyleCommands.cpp

@@ -1589,6 +1589,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       pc->sampleStale = el.value("sampleStale", false);
       if (el.contains("source"))
         pc->sourcePath = el["source"].get<std::string>();
+      pc->scanVersion = el.value("scanVersion", std::uint64_t{0});
       if (el.contains("cloudCache")) {
         pc->cloudCachePath = el["cloudCache"].get<std::string>();
         // Reopen the .gscloud cache to repopulate the octree the LOD renderer needs. A missing or
@@ -1598,6 +1599,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         const pointcloudcache::OpenResult reopened = pointcloudcache::Open(pc->cloudCachePath, pc->view);
         if (reopened.ok) {
           pc->octree = reopened.cache.octree;
+          // The scan was replaced since the drawing was saved: what was kept of it no longer fits.
+          const std::uint64_t version = pointcloudcache::ScanVersion(reopened.cache);
+          if (pc->scanVersion != 0 && pc->scanVersion != version)
+            pc->sampleStale = true;
+          pc->scanVersion = version;
           if (const std::string lost = pointcloudcache::MissingClassLayer(reopened.cache); !lost.empty()) {
             log.push_back("Point cloud " + std::to_string(cloudIdx) + " - " + lost);
             pc->view = reopened.cache.view;
@@ -2305,6 +2311,10 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           pf.skipFirstRow = pfo.value("skipFirstRow", false);
           s.sourcePointFiles.push_back(std::move(pf));
         }
+      if (const auto scanIt = el.find("scan"); scanIt != el.end() && !gsio::SurfaceScanFromJson(*scanIt, &s.scan)) {
+        s.scan = {};
+        log.push_back("Surface \"" + s.name + "\" - its link to a point cloud is malformed and was dropped.");
+      }
       //
       // Breaklines are read in BOTH forms. `breaklines` is the current one, objects carrying the
       // REQ-075 description; `breaklineIds` is what REQ-069 originally wrote, a bare id array. A

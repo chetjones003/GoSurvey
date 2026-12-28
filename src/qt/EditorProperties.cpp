@@ -1706,7 +1706,8 @@ void EditorWindow::RefreshProperties() {
     }
     readOnly(rows, "Definition", QString("%1 group(s), %2 file(s), %3 breakline(s), %4 boundary(ies)")
                                      .arg(surface.sourcePointGroups.size()).arg(surface.sourcePointFiles.size())
-                                     .arg(surface.breaklines.size()).arg(surface.boundaries.size()), "propSurfaceDefinition");
+                                     .arg(surface.breaklines.size()).arg(surface.boundaries.size()) +
+                                     (surface.scan.linked() ? QString(", point cloud") : QString()), "propSurfaceDefinition");
     if (surface.fieldToFinishBreaklines || surface.fieldToFinishPoints) {
       QString f2fFeed = (surface.fieldToFinishBreaklines && surface.fieldToFinishPoints)
                             ? "Breaklines & ground points (live)"

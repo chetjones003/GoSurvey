@@ -1,6 +1,7 @@
 #include "CadCommandsInternal.hpp"
 #include "surface/CadSurfaceInternal.hpp"
 #include "CadCoordinateFrame.hpp"
+#include "ContentHash.hpp"
 #include <GoSurvey/Terrain/gridsurface.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
 #include <GoSurvey/Terrain/surfacestats.hpp>
@@ -684,6 +685,34 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
   return changed;
 }
 
+/// What a surface linked to a scan is built from, as `CadSurface::builtInputs`. 0 for any other: those are small enough
+/// to be built again whenever the drawing changes.
+static std::uint64_t HashOfInputs(const CadSurface& surface, const SurfaceBuildInputs& in) {
+  if (!surface.scan.linked())
+    return 0;
+  ContentHash hash;
+  hash.add(in.pts.size()).add(in.constraints.size());
+  for (const TinInputPoint& p : in.pts)
+    hash.add(p.x).add(p.y).add(p.z);
+  for (const TinConstraint& c : in.constraints)
+    hash.add(c.ax).add(c.ay).add(c.az).add(c.bx).add(c.by).add(c.bz);
+  const auto addPairs = [&hash](const std::vector<std::pair<double, double>>& pairs) {
+    hash.add(pairs.size());
+    for (const auto& p : pairs)
+      hash.add(p.first).add(p.second);
+  };
+  for (const TinBoundaryLoop& loop : in.cullLoops) {
+    hash.add(loop.kind);
+    addPairs(loop.ring);
+  }
+  hash.add(in.flatRings.size());
+  for (const auto& ring : in.flatRings)
+    addPairs(ring);
+  addPairs(surface.swappedEdgePicks);
+  addPairs(surface.deletedEdgePicks);
+  return hash.value();
+}
+
 static bool BuildSurfaceFromSourcesImpl(AppCommandState& st, CadSurface& surface, std::vector<std::string>& log) {
   if (surface.gradingGroup && surface.gradingMembers.empty()) {
     surface.tin.reset();
@@ -768,6 +797,7 @@ static bool BuildSurfaceFromSourcesImpl(AppCommandState& st, CadSurface& surface
 
   // Replace the pointer, never write through it (architecture §11.5).
   surface.tin = std::move(tin);
+  surface.builtInputs = HashOfInputs(surface, in);
   ApplyDefinitionEdgeSwaps(surface);
   surface.lastBuildMessage = r.message;
 
@@ -789,6 +819,15 @@ bool BuildSurfaceFromSources(AppCommandState& st, CadSurface& surface, std::vect
   const bool built = BuildSurfaceFromSourcesImpl(st, surface, log);
   if (built) { RefreshSurfaceLabelValues(st, surface); RefreshSurfaceProfilesForSurface(st, surface); }
   return built;
+}
+
+void RebuildSurfaceFromSources(AppCommandState& st, size_t index, std::vector<std::string>& log) {
+  BuildSurfaceFromSources(st, st.drawing.cadSurfaces[index], log);
+  ReDrapeLinkedToSurface(st, index, log);  // ADR-069 (b)
+}
+
+std::uint64_t SurfaceIdAt(const AppCommandState& st, size_t index) {
+  return index < st.drawing.cadSurfaceAttrs.size() ? st.drawing.cadSurfaceAttrs[index].id : 0;
 }
 
 void RefreshSurfaceLegendTablesForStyle(AppCommandState& st, const std::string& styleName) {
@@ -826,6 +865,25 @@ void RefreshSurfaceProfilesForAlignment(AppCommandState& st, std::uint64_t align
   }
 }
 
+int AddSurface(AppCommandState& st, CadSurface s, std::vector<std::string>& log) {
+  // Bumped before the build (not after, as every other surface-mutating call site here does) so the
+  // freshly built surface's builtAtRevision already matches the revision this creation settles at —
+  // otherwise the very next TickSurfaceRebuilds tick would see it one revision stale and redispatch
+  // a redundant rebuild of a surface that was just built moments ago.
+  BumpCadGpuCache(st);
+  const bool built = BuildSurfaceFromSources(st, s, log);
+  if (!built && s.lastBuildMessage.empty())
+    s.lastBuildMessage = "Not built.";
+  if (!s.hasDefinition() && !s.tin)
+    log.push_back("Surface \"" + s.name + "\" created (empty — add points, breaklines or files, then rebuild).");
+
+  st.drawing.cadSurfaces.push_back(std::move(s));
+  AppendNewObjectAttrs(st, st.drawing.cadSurfaceAttrs, st.drawing.cadSurfaces.size(), ObjectLayerKind::Surface,
+                       st.drawing.cadSurfaces.back().name);  // REQ-361
+  EnsureAttrCounts(st);  // owns attribute-array growth for every entity type, surfaces included
+  return static_cast<int>(st.drawing.cadSurfaces.size()) - 1;
+}
+
 int CreateSurfaceFromPointGroups(AppCommandState& st, const std::string& name,
                                  const std::vector<std::string>& groupNames,
                                  std::vector<std::string>& log) {
@@ -837,25 +895,10 @@ int CreateSurfaceFromPointGroups(AppCommandState& st, const std::string& name,
     log.push_back("A surface named \"" + name + "\" already exists.");
     return -1;
   }
-  // Bumped before the build (not after, as every other surface-mutating call site here does) so the
-  // freshly built surface's builtAtRevision already matches the revision this creation settles at —
-  // otherwise the very next TickSurfaceRebuilds tick would see it one revision stale and redispatch
-  // a redundant rebuild of a surface that was just built moments ago.
-  BumpCadGpuCache(st);
   CadSurface s;
   s.name = name;
   s.sourcePointGroups = groupNames;
-  const bool built = BuildSurfaceFromSources(st, s, log);
-  if (!built && s.lastBuildMessage.empty())
-    s.lastBuildMessage = "Not built.";
-  if (groupNames.empty() && !s.tin)
-    log.push_back("Surface \"" + name + "\" created (empty — add points, breaklines or files, then rebuild).");
-
-  st.drawing.cadSurfaces.push_back(std::move(s));
-  AppendNewObjectAttrs(st, st.drawing.cadSurfaceAttrs, st.drawing.cadSurfaces.size(), ObjectLayerKind::Surface,
-                       st.drawing.cadSurfaces.back().name);  // REQ-361
-  EnsureAttrCounts(st);  // owns attribute-array growth for every entity type, surfaces included
-  return static_cast<int>(st.drawing.cadSurfaces.size()) - 1;
+  return AddSurface(st, std::move(s), log);
 }
 
 int CreateSurfaceFromVolumeParents(AppCommandState& st, const std::string& name, const std::string& baseName,
@@ -1012,6 +1055,7 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
       std::shared_ptr<CadTin> tin = ToLocalTin(r, job.originX, job.originY);
       if (tin) {
         surface.tin = std::move(tin);  // replace the pointer, never write through it (§11.5)
+        surface.builtInputs = job.inputs;
         ApplyDefinitionEdgeSwaps(surface);
         surface.lastBuildMessage = r.message;
         std::string msg = "Surface \"" + surface.name + "\": " + std::to_string(surface.vertexCount()) +
@@ -1079,19 +1123,20 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
 
     // A fixed triangulation (a TIN imported from a Civil 3D DWG) has no sources to rebuild from, so a
     // revision change must leave it alone rather than "rebuild" it from nothing.
-    if (surface.tin && !surface.isVolumeSurface() && surface.sourcePointGroups.empty() &&
-        surface.sourcePointFiles.empty() && surface.addedPointXyz.empty() && surface.breaklines.empty() &&
-        surface.contourSources.empty() && surface.boundaries.empty() && surface.movedPoints.empty() &&
-        surface.corridorFeatureLines.empty() && !surface.fieldToFinishBreaklines && !surface.fieldToFinishPoints) {
+    const auto keepTriangulation = [&] {
       const bool refreshedLabels = RefreshSurfaceLabelValues(st, surface, false);
       const bool refreshedProfiles = RefreshSurfaceProfilesForSurface(st, surface, false);
       if (refreshedLabels || refreshedProfiles) BumpCadGpuCacheOnly(st);
       surface.builtAtRevision = st.cadGpuRevision;
+    };
+    if (surface.tin && !surface.isVolumeSurface() && !surface.hasDefinition()) {
+      keepTriangulation();
       continue;
     }
 
     std::vector<std::string> resolveLog;
     SurfaceBuildInputs inputs;
+    std::uint64_t inputsHash = 0;
     if (surface.isVolumeSurface()) {
       std::string why;
       if (!FillVolumeSurfaceInputs(st, surface, /*waitForParentsCurrent=*/true, &inputs, &why)) {
@@ -1125,6 +1170,12 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
       surface.lastBuildMessage = "Not rebuilt: " + inputs.incompleteReason + ".";
       continue;
     }
+    inputsHash = HashOfInputs(surface, inputs);
+    if (surface.scan.linked() && surface.tin && surface.builtInputs == inputsHash) {
+      keepTriangulation();
+      surface.lastBuildIncomplete = false;
+      continue;
+    }
     }
 
     auto job = std::make_unique<SurfaceJob>();
@@ -1132,6 +1183,7 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
     job->generation = st.cadGpuRevision;
     job->originX = st.drawing.worldDocumentOriginX;
     job->originY = st.drawing.worldDocumentOriginY;
+    job->inputs = inputsHash;
     SurfaceJob* jobPtr = job.get();
     jobPtr->thread = std::thread([jobPtr, in = std::move(inputs)]() {
       if (jobPtr->cancel.load(std::memory_order_acquire)) {
@@ -1534,6 +1586,12 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
     for (const SurveyFilePoint& p : filePts)
       in.pts.push_back({p.easting, p.northing, p.elevation});
   }
+
+  if (surface.scan.points)
+    for (size_t i = 0; i + 2 < surface.scan.points->size(); i += 3) {
+      const double* p = surface.scan.points->data() + i;
+      in.pts.push_back({p[0] + in.originX, p[1] + in.originY, p[2]});
+    }
 
   if (surface.fieldToFinishPoints) {
     namespace f2f = GoSurvey::Survey::f2f;

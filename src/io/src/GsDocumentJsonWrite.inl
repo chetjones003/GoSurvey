@@ -1283,6 +1283,8 @@ json BuildRoot(const AppCommandState& st) {
       if (!pc->cloudCachePath.empty())
         c["cloudCache"] = pc->cloudCachePath;
       c["totalPointCount"] = pc->totalPointCount;
+      if (pc->scanVersion != 0)
+        c["scanVersion"] = pc->scanVersion;
       if (!pc->placement.isIdentity()) {  // omitted for an unplaced cloud, so its file is unchanged (issue #1700)
         const pointcloud::Placement& pl = pc->placement;
         c["placement"] = {{"origin", {pl.origin[0], pl.origin[1], pl.origin[2]}},
@@ -1666,6 +1668,8 @@ json BuildRoot(const AppCommandState& st) {
         pointFiles.push_back(std::move(pfo));
       }
       o["sourcePointFiles"] = std::move(pointFiles);
+      if (s.scan.linked())
+        o["scan"] = gsio::SurfaceScanToJson(s.scan);
       // REQ-069: breaklines/boundaries are stored by stable entity id (REQ-076), never index —
       // the same rule every other cross-object reference in this file follows.
       //

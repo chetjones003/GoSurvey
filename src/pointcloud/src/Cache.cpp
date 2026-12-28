@@ -612,6 +612,14 @@ OpenResult Open(const std::string &cachePath, std::shared_ptr<const pointcloud::
   return res;
 }
 
+std::uint64_t ScanVersion(const OpenCache &cache) {
+  std::uint64_t h = 14695981039346656037ull;  // FNV-1a, by the word
+  for (const std::uint64_t v : {cache.stamp.sizeBytes, static_cast<std::uint64_t>(cache.stamp.mtimeTicks),
+                                static_cast<std::uint64_t>(cache.hasClasses)})
+    h = (h ^ v) * 1099511628211ull;
+  return h == 0 ? 1 : h;
+}
+
 std::string MissingClassLayer(const OpenCache &cache) {
   if (cache.lostClassFile.empty()) return {};
   return "the file with its worked-out classes (" + cache.lostClassFile +

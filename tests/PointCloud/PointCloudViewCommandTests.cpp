@@ -18,7 +18,7 @@
 
 #include "CadCommands.hpp"
 #include "GsIoTestSupport.hpp"
-#include "PointCloud/ScanFixture.hpp"
+#include "PointCloud/ScanDrawing.hpp"
 #include "io/src/CadPointCloudLas.hpp"
 #include "pointcloud/CadPointCloudView.hpp"
 
@@ -38,33 +38,9 @@ void Refresh(AppCommandState& st, std::vector<std::string>& log) {
     CHECK_FALSE(pc->sampleStale);
 }
 
-struct Drawing {
-  ScanFixture scan;
-  AppCommandState st;
-  std::vector<std::string> log;
+struct Drawing : ScanDrawing {
+  using ScanDrawing::ScanDrawing;
 
-  explicit Drawing(const char* name) : scan(name) {
-    auto cloud = std::make_shared<CadPointCloud>();
-    const pointcloudcache::OpenResult opened = pointcloudcache::Open(scan.cache.string());
-    pointcloud::PointSet all = scan.read({});
-    cloud->sourcePath = scan.source.string();
-    cloud->cloudCachePath = scan.cache.string();
-    cloud->octree = opened.cache.octree;
-    cloud->totalPointCount = opened.cache.totalPointCount;
-    cloud->pointsXyz = all.xyz;
-    cloud->intensity = all.intensity;
-    cloud->classes = cloud->sourceClasses = all.classes;
-    st.drawing.cadPointClouds.push_back(cloud);
-    EntityAttributes attr;
-    attr.id = 77;
-    st.drawing.cadPointCloudAttrs.push_back(attr);
-  }
-
-  void type(const std::string& line) {
-    char buf[256]{};
-    std::memcpy(buf, line.c_str(), line.size());
-    ProcessCommandLineSubmit(buf, static_cast<int>(sizeof(buf)), st, log);
-  }
   /// Keeps one point in \p every of the preview, as for a scan far larger than its preview.
   void sparse(std::size_t every) {
     auto pc = std::make_shared<CadPointCloud>(cloud());
@@ -79,14 +55,13 @@ struct Drawing {
   }
   void findStrayPoints(const std::string& line) {
     type(line);
-    REQUIRE(st.pointCloudStrayAsync);
-    for (int i = 0; i < 1000 && st.pointCloudStrayAsync; ++i) {
+    REQUIRE(st.pointCloudClassifyAsync);
+    for (int i = 0; i < 1000 && st.pointCloudClassifyAsync; ++i) {
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
-      TickPointCloudStray(st, log);
+      TickPointCloudClassify(st, log);
     }
-    REQUIRE_FALSE(st.pointCloudStrayAsync);
+    REQUIRE_FALSE(st.pointCloudClassifyAsync);
   }
-  const CadPointCloud& cloud() const { return *st.drawing.cadPointClouds.front(); }
   /// What a reader of the full scan gets.
   std::size_t scanCount() const { return cloud().view ? scan.read(*cloud().view).count() : scan.read({}).count(); }
 };
@@ -298,11 +273,11 @@ TEST_CASE("A cloud locked while a region is drawn is left alone", "[pointcloud][
   CHECK_FALSE(d.cloud().view);
   d.st.drawing.drawingLayerTable.back().locked = false;
   d.type("POINTCLOUDSTRAY 1.5 30");
-  REQUIRE(d.st.pointCloudStrayAsync);
+  REQUIRE(d.st.pointCloudClassifyAsync);
   d.st.drawing.drawingLayerTable.back().locked = true;
-  for (int i = 0; i < 1000 && d.st.pointCloudStrayAsync; ++i) {
+  for (int i = 0; i < 1000 && d.st.pointCloudClassifyAsync; ++i) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    TickPointCloudStray(d.st, d.log);
+    TickPointCloudClassify(d.st, d.log);
   }
   CHECK_FALSE(d.cloud().view);
   CHECK(d.log.back().find("locked") != std::string::npos);

@@ -6,6 +6,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -26,8 +28,12 @@ namespace pointcloudcmd {
 [[nodiscard]] std::vector<std::uint64_t> Changeable(const AppCommandState& st, const char* verb,
                                                     const std::vector<std::uint64_t>& ids, std::vector<std::string>& log);
 
-/// \ref TargetClouds without the ones on locked layers. Empty after a logged refusal: a read-only project, a search for
-/// stray points still running, or no cloud.
+/// False after a logged refusal while a command is reading a scan in the background. One at a time: what one finds changes
+/// what the others read.
+[[nodiscard]] bool NoScanJobRunning(const AppCommandState& st, const char* verb, std::vector<std::string>& log);
+
+/// \ref TargetClouds without the ones on locked layers. Empty after a logged refusal: a read-only project, a scan still
+/// being read, or no cloud.
 [[nodiscard]] std::vector<std::uint64_t> StartOn(AppCommandState& st, const char* verb, std::vector<std::string>& log);
 
 /// The visible scan point under the cursor that is nearest the eye. False when there is none.
@@ -40,6 +46,45 @@ void ReadSample(const pointcloudcache::OpenCache& cache, std::int64_t previewCap
                 const std::atomic<bool>* cancel = nullptr);
 /// About the most points a preview has.
 inline constexpr std::int64_t kPreviewCap = 2'000'000;
+
+/// The class of point \p i, 0 where the scan has none.
+[[nodiscard]] inline std::uint8_t ClassAt(const pointcloud::PointSet& points, std::size_t i) {
+  return points.classes.empty() ? std::uint8_t{0} : points.classes[i];
+}
+
+/// Reads every leaf of \p cache on a worker, telling \p job how far it is. False when \p use returned false, the job was
+/// stopped, or a leaf could not be read, which sets \p error.
+bool ReadScan(const pointcloudcache::OpenCache& cache, AppCommandState::PointCloudJob* job, std::string* error,
+              const std::function<bool(const pointcloud::PointSet&)>& use);
+
+/// Gives \p use every point \p cache shows, or only those of class 2, in drawing coordinates and in cache coordinates.
+/// Otherwise as \ref ReadScan.
+template <class Use>
+bool ReadScanPoints(const pointcloudcache::OpenCache& cache, const pointcloud::Placement& placement, bool groundOnly,
+                    AppCommandState::PointCloudJob* job, std::string* error, Use use) {
+  return ReadScan(cache, job, error, [&](const pointcloud::PointSet& leaf) {
+    for (std::size_t i = 0; i < leaf.count(); ++i) {
+      if (groundOnly && ClassAt(leaf, i) != pointcloud::kClassGround)
+        continue;
+      const double* p = &leaf.xyz[i * 3];
+      double at[3];
+      placement.toDrawing(p[0], p[1], p[2], at);
+      use(at, p);
+    }
+    return true;
+  });
+}
+
+struct PlanExtent {
+  double minX = 0.0, minY = 0.0, maxX = 0.0, maxY = 0.0;
+};
+/// About how far the points \p clouds show reach in the drawing's plan. From the preview, or the boxes of the octree's
+/// leaves when that is not a sample of what is shown.
+[[nodiscard]] PlanExtent ShownPlanExtent(const std::vector<std::shared_ptr<const CadPointCloud>>& clouds);
+
+/// Opens the cache of \p pc on a worker, seen as the drawing shows it. False with \p error set when it cannot be, or when
+/// the file with its classes is lost: what is shown is then not known.
+[[nodiscard]] bool OpenShown(const CadPointCloud& pc, pointcloudcache::OpenCache* cache, std::string* error);
 
 /// Points of a placed cloud, back in cache coordinates.
 void MapToCache(const pointcloud::Placement& place, std::vector<double>* xyz);

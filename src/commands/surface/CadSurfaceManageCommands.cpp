@@ -75,6 +75,9 @@ void ReportSurfaces(const AppCommandState& st, std::vector<std::string>& log) {
             std::to_string(s.contourSources.size()) + " contour source(s), " +
             std::to_string(s.boundaries.size()) + " boundary(ies), " +
             std::to_string(s.sourcePointFiles.size()) + " point file(s).";
+    if (s.scan.linked())
+      line += " Linked to " + std::to_string(s.scan.cloudIds.size()) + " point cloud(s)" +
+              (SurfaceScanChanged(st, s) ? ", changed since they were read." : ".");
     line += " Stable surface ID: " + std::to_string(id) + ".";
     log.push_back(line);
 
@@ -572,16 +575,32 @@ void RunSurfaceRebuild(AppCommandState& st, const std::string& name, std::vector
       log.push_back("SURFACEREBUILD — all surfaces are read-only project references.");
       return;
     }
-    PushUndoSnapshot(st, "Rebuild surfaces");
+    std::vector<size_t> all(st.drawing.cadSurfaces.size());
+    std::iota(all.begin(), all.end(), size_t{0});
+    // When a scan has to be read first, all of them wait for it, so that it is one step to undo and a surface made from
+    // another is built after it.
+    const bool reading = RereadChangedSurfaceScans(st, all, log);
+    bool undoPushed = false;
     for (size_t i = 0; i < st.drawing.cadSurfaces.size(); ++i) {
+      if (SurfaceScanBeingRead(st, SurfaceIdAt(st, i)))
+        continue;  // rebuilt when that is done
       if (st.drawing.cadSurfaces[i].dataShortcutReadOnly) {
         log.push_back("SURFACEREBUILD — reference \"" + st.drawing.cadSurfaces[i].name + "\" skipped; it is refreshed from its project source.");
         continue;
       }
-      BuildSurfaceFromSources(st, st.drawing.cadSurfaces[i], log);
-      ReDrapeLinkedToSurface(st, i, log);  // ADR-069 (b)
+      if (reading) {
+        st.pointCloudSurfaceAsync->rebuildToo.push_back(SurfaceIdAt(st, i));
+        continue;
+      }
+      if (!undoPushed)
+        PushUndoSnapshot(st, "Rebuild surfaces");
+      undoPushed = true;
+      RebuildSurfaceFromSources(st, i, log);
     }
-    BumpCadGpuCache(st);
+    if (reading && !st.pointCloudSurfaceAsync->rebuildToo.empty())
+      log.push_back("SURFACEREBUILD — the other surfaces are rebuilt when the scan has been read.");
+    if (undoPushed)
+      BumpCadGpuCache(st);
     return;
   }
   const int si = FindSurfaceIndex(st, name);
@@ -593,9 +612,12 @@ void RunSurfaceRebuild(AppCommandState& st, const std::string& name, std::vector
     log.push_back("SURFACEREBUILD — surface reference \"" + name + "\" is read-only; refresh it from the project source.");
     return;
   }
+  const size_t index = static_cast<size_t>(si);
+  (void)RereadChangedSurfaceScans(st, {index}, log);
+  if (SurfaceScanBeingRead(st, SurfaceIdAt(st, index)))
+    return;  // rebuilt when that is done
   PushUndoSnapshot(st, "Rebuild surface");
-  BuildSurfaceFromSources(st, st.drawing.cadSurfaces[static_cast<size_t>(si)], log);
-  ReDrapeLinkedToSurface(st, static_cast<size_t>(si), log);  // ADR-069 (b)
+  RebuildSurfaceFromSources(st, index, log);
   BumpCadGpuCache(st);
 }
 
@@ -2246,8 +2268,7 @@ void StartSurfDelPointCommand(AppCommandState& st, const std::string& surfaceNam
   const CadSurface& s = st.drawing.cadSurfaces[static_cast<size_t>(si)];
   if (SurfaceRefusesPointEdits(s, "SURFACEDELPOINT", log))
     return;
-  const bool hasInputs = !s.sourcePointGroups.empty() || !s.sourcePointFiles.empty() || !s.addedPointXyz.empty();
-  if (!hasInputs) {
+  if (!s.hasDefinitionPoints()) {
     log.push_back("SURFACEDELPOINT — \"" + s.name + "\" has no definition points to delete.");
     return;
   }

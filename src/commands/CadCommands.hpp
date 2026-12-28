@@ -46,6 +46,7 @@
 // ADR-060 .gscloud out-of-core cache: EXTRACTCENTERLINE (REQ-347) keeps one open cache handle
 // across hover frames rather than re-opening it every frame.
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
+#include "GoSurvey/PointCloud/GroundFinder.hpp"
 #include "DwgIo.hpp"
 #include "GoSurvey/Pdf/PdfAttach.hpp"
 #include "ProjectPointRules.hpp"  // projpts::Db + projpts::Rules (REQ-376, REQ-377)
@@ -1014,6 +1015,7 @@ struct AppCommandState {
     case Kind::ExtractCenterline:  return "EXTRACTCENTERLINE";
     case Kind::PointCloudClip:     return "POINTCLOUDCLIP";
     case Kind::PointCloudClass:    return "POINTCLOUDCLASS";
+    case Kind::PointCloudPoint:    return "POINTCLOUDPOINT";
     case Kind::Move3d:             return "3DMOVE";
     case Kind::Rotate3d:           return "3DROTATE";
     case Kind::Scale3d:            return "3DSCALE";
