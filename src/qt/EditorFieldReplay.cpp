@@ -431,7 +431,8 @@ struct FieldReplayDockController final : public QObject {
       for (int i = 0; i <= cur; ++i) {
         const auto& sh = timeline.shots[static_cast<std::size_t>(i)];
         r.visiblePointIds.insert(sh.pointId);
-        r.trail.push_back({sh.easting, sh.northing, sh.elevation, sh.pointId, sh.startsNewSegment, sh.isGapAfterPrev});
+        r.trail.push_back({sh.easting, sh.northing, sh.elevation, sh.pointId, sh.startsNewSegment,
+                           sh.isGapAfterPrev, sh.isSetupChangeAfterPrev});
       }
       const auto& curShot = timeline.shots[static_cast<std::size_t>(cur)];
       r.currentPointId = curShot.pointId;

@@ -453,11 +453,13 @@ void DrawFieldReplayTrail(QPainter& painter, const AppCommandState& state, const
     if (segLen < 0.5) continue;
 
     if (b.startsNewSegment) {
-      // Gap or setup move: draw a subtle dashed connector so the jump is readable without pretending continuous walk.
-      QColor gapColor = b.isGapBreak ? QColor(245, 158, 11, 130) : QColor(148, 163, 184, 115);
-      QPen dashPen(gapColor, 1.4, Qt::DashLine, Qt::RoundCap);
-      painter.setPen(dashPen);
-      painter.drawLine(QPointF(ax, ay), QPointF(bx, by));
+      // Gap or setup move: draw a subtle dashed connector; omit connectors to untimestamped appendix points.
+      if (b.isGapBreak || b.isSetupBreak) {
+        QColor gapColor = b.isGapBreak ? QColor(245, 158, 11, 130) : QColor(148, 163, 184, 115);
+        QPen dashPen(gapColor, 1.4, Qt::DashLine, Qt::RoundCap);
+        painter.setPen(dashPen);
+        painter.drawLine(QPointF(ax, ay), QPointF(bx, by));
+      }
       continue;
     }
 

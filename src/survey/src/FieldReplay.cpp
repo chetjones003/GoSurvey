@@ -523,8 +523,9 @@ FieldReplayTimeline BuildFieldReplayTimeline(
       if (sh.setupNumber != prev.setupNumber && (sh.setupNumber > 0 || prev.setupNumber > 0)) {
         sh.isSetupChangeAfterPrev = true;
       }
-      sh.startsNewSegment = sh.isGapAfterPrev || sh.isSetupChangeAfterPrev;
-      if (sh.pointId > 0 && prev.pointId > 0 && sh.pointId < prev.pointId) {
+      const bool timedToUntimed = (prev.hasTimestamp && !sh.hasTimestamp);
+      sh.startsNewSegment = sh.isGapAfterPrev || sh.isSetupChangeAfterPrev || timedToUntimed;
+      if (sh.hasTimestamp == prev.hasTimestamp && sh.pointId > 0 && prev.pointId > 0 && sh.pointId < prev.pointId) {
         sh.isOutOfSequence = true;
         ++tl.outOfSequenceCount;
         tl.outOfSequenceShotIndices.push_back(static_cast<int>(i));

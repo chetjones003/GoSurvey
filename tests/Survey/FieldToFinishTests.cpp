@@ -2060,6 +2060,16 @@ TEST_CASE("Field Day Replay parses timestamps and builds chronological timeline 
     REQUIRE(tlS2.shots.size() == 1);
     CHECK(tlS2.shots[0].pointId == 107);
     CHECK(tlS2.setups.size() == 3);  // Setup 1, Setup 2, GNSS
+
+    // Appended untimestamped control point breaks trail segment and is not falsely flagged out-of-sequence.
+    addPt(2, -10.0, 0.0, "BS", "", 0, 0);
+    const FieldReplayTimeline tlMixed = BuildFieldReplayTimeline(pts);
+    REQUIRE(tlMixed.shots.size() == 8);
+    CHECK(tlMixed.shots.back().pointId == 2);
+    CHECK_FALSE(tlMixed.shots.back().hasTimestamp);
+    CHECK(tlMixed.shots.back().startsNewSegment);
+    CHECK_FALSE(tlMixed.shots.back().isOutOfSequence);
+    CHECK(tlMixed.outOfSequenceCount == 1);
   }
 
   SECTION("Untimestamped drawings fall back cleanly to capture order") {

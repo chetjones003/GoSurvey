@@ -31,6 +31,7 @@
 #include <QPushButton>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDockWidget>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -200,6 +201,10 @@ LockChoice AskLockedProject(QWidget* parent, const QString& projectName, const g
 }
 
 EditorWindow::~EditorWindow() {
+  if (auto* replayDock = findChild<QDockWidget*>("fieldReplayDock")) {
+    replayDock->disconnect();
+    delete replayDock;
+  }
   if (qApp) qApp->removeEventFilter(this);
   for (auto& session : m_State.openProjects) {
     FlushProjectPointDb(session, m_Log);

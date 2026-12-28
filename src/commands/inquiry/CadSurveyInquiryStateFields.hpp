@@ -106,6 +106,7 @@
       int pointId = 0;
       bool startsNewSegment = false;
       bool isGapBreak = false;
+      bool isSetupBreak = false;
     };
     std::vector<TrailPoint> trail;
     std::string hudTitle;
