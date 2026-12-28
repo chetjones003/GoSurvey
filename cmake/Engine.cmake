@@ -315,7 +315,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/blocks/CadBlocksModule.cpp
   src/commands/misc/CadMiscModule.cpp
   src/commands/pipe/CadPipeCommands.cpp
-  src/commands/pipe/CadPipeFlangedRun.cpp
+  src/commands/pipe/CadPipeFittedRun.cpp
   src/commands/surface/CadSurfaceCommands.cpp
   src/commands/connect/CadBlockConnectCommands.cpp
   src/commands/blocks/CadBlockCreateCommands.cpp

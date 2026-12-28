@@ -106,7 +106,7 @@ class ScannedPipeWindow final : public ToolWindow {
     m_Square = new QCheckBox("Square up, within", this);
     m_Square->setObjectName("pointCloudPipeSquare");
     m_Square->setToolTip("Off: drawn exactly as scanned.\nOn: straights this close to level or plumb, and bends this close to 45 or 90\n"
-                         "degrees, are drawn as if they were, at the standard size. The rest stays as scanned.");
+                         "degrees, are drawn as if they were, at the standard size and with standard elbows. The rest stays as scanned.");
     connect(m_Square, &QCheckBox::clicked, this, [this](bool on) { m_Run(on ? "SQUARE" : "SCANNED"); });
     m_Tolerance = number("pointCloudPipeTolerance", 0.05, 20.0, "How far off a straight or a bend may be to be squared up, and to count as level, plumb, 45 or 90 in the report.");
     m_Tolerance->setDecimals(2);

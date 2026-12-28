@@ -130,23 +130,66 @@ TEST_CASE("Squared up, a pipe is level, plumb and of standard size", "[pointclou
   d.type("FLANGES OFF");
   d.find(kOnFirstLeg);
   d.type("");
-  REQUIRE(d.pipes().size() == 1);
-  const CadPipeRun& run = d.pipes().front();
-  REQUIRE(run.vertsXyz.size() == 9);
-  const Vec3 a = Corner(run, 0), b = Corner(run, 1), c = Corner(run, 2);
-  const bool levelFirst = std::fabs(a.z - b.z) < 1.0;
-  const Vec3 level = ray3d::Normalize(levelFirst ? ray3d::Sub(b, a) : ray3d::Sub(c, b));
-  const Vec3 plumb = ray3d::Normalize(levelFirst ? ray3d::Sub(c, b) : ray3d::Sub(b, a));
-  CHECK(level.z == Approx(0.0).margin(1e-9));
-  CHECK(std::fabs(plumb.z) == Approx(1.0).margin(1e-12));
-  CHECK(run.measuredOdIn == 0.0);
-  CHECK(run.bendRadiusFt == 0.0);
+  // Its bend is an elbow of the library, with a straight welded to either end.
+  REQUIRE(d.pipes().size() == 2);
+  REQUIRE(d.parts().size() == 1);
+  CHECK(d.parts().front().defName == "4in_ELBOW_90_LR");
+  int level = 0, plumb = 0;
+  for (const CadPipeRun& run : d.pipes()) {
+    REQUIRE(run.vertsXyz.size() == 6);
+    const Vec3 way = ray3d::Normalize(ray3d::Sub(Corner(run, 1), Corner(run, 0)));
+    level += std::fabs(way.z) < 1e-9;
+    plumb += std::fabs(way.z) > 1.0 - 1e-12;
+    CHECK(run.measuredOdIn == 0.0);
+    CHECK(run.bendRadiusFt == 0.0);
+  }
+  CHECK(level == 1);
+  CHECK(plumb == 1);
 
   // Out of tolerance, it stays as it is and says so.
   d.type("TOLERANCE 0.2");
   d.find(kOnFirstLeg);
   CHECK(d.row("Kept sloping").find("2 straights, up to") == 0);
   CHECK(d.row("Level").empty());
+
+  // In one undo step with the pipe, and not in a pipe drawn as scanned.
+  d.type("TOLERANCE 2");
+  CHECK(d.row("Elbows") == "1 long radius, butt weld");
+  d.type("SCANNED");
+  CHECK(d.row("Elbows").empty());
+  d.type("");
+  CHECK(d.pipes().size() == 3);
+  CHECK(d.parts().size() == 1);
+  d.type("");
+  REQUIRE(DoUndo(d.st, d.log));
+  REQUIRE(DoUndo(d.st, d.log));
+  CHECK(d.pipes().empty());
+  CHECK(d.parts().empty());
+}
+
+TEST_CASE("A squared-up pipe of no standard diameter keeps its bends as pipe", "[pointcloud][pointcloudpipe]") {
+  PipeScan scan;
+  scan.pipe({{0, 0, 5}, {12, 0, 5}, {12, 0, 13}}, 5.0 / 24.0, 0.6);  // halfway between 4" and 5"
+  PipeDrawing d("pc-pipe-odd-size.las", scan);
+  d.type("POINTCLOUDPIPE");
+  d.type("SQUARE");
+  d.find({3.0, -0.1, 5.2});
+  CHECK(d.row("Elbows").empty());
+  CHECK(d.row("Left as bent pipe") == "all bends, as the pipe is not of standard diameter");
+  d.type("");
+  CHECK(d.pipes().size() == 1);
+  CHECK(d.parts().empty());
+}
+
+TEST_CASE("A bend between two sloping straights that no elbow fits is reported", "[pointcloud][pointcloudpipe]") {
+  PipeScan scan;
+  scan.pipe({{0, 0, 5}, {8, 0, 4.3}, {8, 8, 3.6}}, kFourInch, 0.5);  // 5 degrees down, and turns 89.56
+  PipeDrawing d("pc-pipe-sloped-bend.las", scan);
+  d.type("POINTCLOUDPIPE");
+  d.type("SQUARE");
+  d.find({3.0, -0.1, 4.95});
+  CHECK(d.row("Elbows").empty());
+  CHECK(d.row("Left as bent pipe") == "1 bend not exactly 45 or 90 degrees");
 }
 
 TEST_CASE("The flanges on a pipe come with it and take the pipe's place", "[pointcloud][pointcloudpipe]") {
