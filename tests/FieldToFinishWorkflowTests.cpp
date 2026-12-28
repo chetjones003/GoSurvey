@@ -1588,6 +1588,27 @@ TEST_CASE("F2F Issue #1866: utility structures, 3D pipes, arrows, labels, live t
   // F2FCONNECTPIPE REMOVE removes the manual pipe link.
   REQUIRE(ConnectUtilityPipeCommand(st, "REMOVE 104 102", log));
   CHECK(st.drawing.fieldToFinish.utilityPipeLinks.empty());
+
+  // Non-feet drawing units (e.g. km=7, unitless=0) format structure table cleanly without false foot marks.
+  st.drawing.drawingInsUnits = 7;  // kilometers
+  RebuildFieldToFinish(st, &log, /*forceEvenIfAutoOff=*/true);
+  CHECK(tableHasText(st.drawing.cadTables[0], " km"));
+  CHECK_FALSE(tableHasText(st.drawing.cadTables[0], "'"));
+
+  // Out-of-range sizeInches loaded from JSON is clamped/rejected safely to 0.
+  AppCommandState clamped;
+  st.drawing.fieldToFinish.utilityPipeLinks.push_back({101, 102, 18.0, "RCP"});
+  std::string badJson = SerializeGoSurveyJson(st);
+  const std::size_t keyPos = badJson.find("\"sizeInches\"");
+  REQUIRE(keyPos != std::string::npos);
+  const std::size_t colonPos = badJson.find(':', keyPos);
+  const std::size_t endPos = badJson.find_first_of(",}", colonPos + 1);
+  REQUIRE(colonPos != std::string::npos);
+  REQUIRE(endPos != std::string::npos);
+  badJson.replace(colonPos + 1, endPos - (colonPos + 1), " 1e20");
+  REQUIRE(LoadGoSurveyFromJsonUtf8(clamped, badJson, log));
+  REQUIRE(clamped.drawing.fieldToFinish.utilityPipeLinks.size() == 1);
+  CHECK(clamped.drawing.fieldToFinish.utilityPipeLinks[0].sizeInches == Catch::Approx(0.0));
 }
 
 TEST_CASE("F2F Issue #1866: utilityStructure round-trips across JSON/CSV/XLSX and defaults off in older files",

@@ -1010,6 +1010,14 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
         assignedPrimary = true;
       }
 
+      // Parse utility attributes up front so custom-block utility symbols also honor explicit RIM overrides (#1866).
+      bool isUtilityShot = false;
+      ParsedUtilityAttributes uAttrs;
+      if (entry->utilityStructure || (entry->kind == FeatureKind::Point && !act.notes.empty())) {
+        uAttrs = ParseUtilityStructureAttributes(act.notes, pt.elevation);
+        isUtilityShot = entry->utilityStructure || uAttrs.hasExplicitRim || !uAttrs.inverts.empty();
+      }
+
       if (!entry->blockName.empty() && emittedSymbolCodes.insert(canonCode).second) {
         GeneratedSymbol sym;
         sym.symbolKey = "SYM:" + std::to_string(pt.id) + ":" + canonCode;
@@ -1020,33 +1028,30 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
         sym.color = entry->color.empty() ? "ByLayer" : entry->color;
         sym.x = pt.easting;
         sym.y = pt.northing;
-        sym.z = entry->connect3d ? pt.elevation : 0.0;
+        const double symElev = (isUtilityShot && uAttrs.hasExplicitRim) ? uAttrs.rimElevation : pt.elevation;
+        sym.z = entry->connect3d ? symElev : 0.0;
         sym.scale = (std::isfinite(entry->blockScale) && entry->blockScale > 0.0) ? entry->blockScale : 1.0;
         if (detachedKeys.find(sym.symbolKey) == detachedKeys.end()) {
           out.symbols.push_back(std::move(sym));
         }
       }
 
-      // Utility structures: flagged codes (MH, CB) or any non-line shot carrying explicit RIM/INV/DIP attributes (#1866).
-      if (entry->utilityStructure || (entry->kind == FeatureKind::Point && !act.notes.empty())) {
-        const ParsedUtilityAttributes uAttrs = ParseUtilityStructureAttributes(act.notes, pt.elevation);
-        if (entry->utilityStructure || uAttrs.hasExplicitRim || !uAttrs.inverts.empty()) {
-          detail::UtilityShotInput us;
-          us.pointId = pt.id;
-          us.code = canonCode;
-          us.stringNumber = act.stringNumber;
-          us.layer = resolvedLayer;
-          us.color = entry->color.empty() ? "ByLayer" : entry->color;
-          us.blockName = entry->blockName;
-          us.x = pt.easting;
-          us.y = pt.northing;
-          us.z = pt.elevation;
-          us.explicitBegin = act.begin;
-          us.explicitEnd = act.end;
-          us.explicitClose = act.close;
-          us.attrs = uAttrs;
-          utilityShots.push_back(std::move(us));
-        }
+      if (isUtilityShot) {
+        detail::UtilityShotInput us;
+        us.pointId = pt.id;
+        us.code = canonCode;
+        us.stringNumber = act.stringNumber;
+        us.layer = resolvedLayer;
+        us.color = entry->color.empty() ? "ByLayer" : entry->color;
+        us.blockName = entry->blockName;
+        us.x = pt.easting;
+        us.y = pt.northing;
+        us.z = pt.elevation;
+        us.explicitBegin = act.begin;
+        us.explicitEnd = act.end;
+        us.explicitClose = act.close;
+        us.attrs = std::move(uAttrs);
+        utilityShots.push_back(std::move(us));
       }
 
       if (entry->kind != FeatureKind::Line) continue;

@@ -1,8 +1,8 @@
 #include "f2f/CadFieldToFinishUtilities.hpp"
 
 #include "CadCommandsInternal.hpp"
-#include "annotation/CadLineLabels.hpp"
 
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Document/cadtable.hpp>
 #include <GoSurvey/Survey/FieldToFinish.hpp>
 
@@ -94,17 +94,24 @@ bool IsCatchBasinCode(std::string_view code) {
 
 std::string UnitSuffixForDrawing(int drawingInsUnits) {
   switch (drawingInsUnits) {
-  case 1: return "\"";
-  case 4: return " mm";
-  case 5: return " cm";
-  case 6: return " m";
-  default: return "'";
+  case 0: return "";       // Unitless
+  case 1: return " in";    // Inches
+  case 2: return "'";      // Feet
+  case 3: return " mi";    // Miles
+  case 4: return " mm";    // Millimeters
+  case 5: return " cm";    // Centimeters
+  case 6: return " m";     // Meters
+  case 7: return " km";    // Kilometers
+  case 10: return " yd";   // Yards
+  case 14: return " dm";   // Decimeters
+  case 21: return "'";     // US Survey Feet
+  default: return "";      // Never mislabel unknown units as feet
   }
 }
 
 std::string FormatPipeLabelText(const AppCommandState& st, const f2f::UtilityPipe& p) {
   std::string text;
-  if (p.sizeInches > 0.0) {
+  if (std::isfinite(p.sizeInches) && p.sizeInches > 0.0 && p.sizeInches <= 240.0) {
     const double r = std::round(p.sizeInches);
     if (std::fabs(p.sizeInches - r) < 1e-6) {
       text += std::to_string(static_cast<int>(r)) + "\"";
@@ -120,7 +127,7 @@ std::string FormatPipeLabelText(const AppCommandState& st, const f2f::UtilityPip
   }
   const int decimals = std::min(st.displayLinearPrecision, 1);
   if (!text.empty()) text += " \xC2\xB7 ";
-  text += LineLabelDistanceText(st, p.length, decimals);
+  text += FormatLinear(p.length, decimals) + UnitSuffixForDrawing(st.drawing.drawingInsUnits);
   if (p.hasSlope) {
     char sbuf[48];
     std::snprintf(sbuf, sizeof(sbuf), " @ %.2f%%", p.slopePct);

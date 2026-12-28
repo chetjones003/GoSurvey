@@ -243,7 +243,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         GoSurvey::Survey::f2f::ManualUtilityPipeLink link;
         link.fromPointId = intOr(l, "from", 0);
         link.toPointId = intOr(l, "to", 0);
-        link.sizeInches = numOr(l, "sizeInches", 0.0);
+        const double sizeInches = numOr(l, "sizeInches", 0.0);
+        link.sizeInches = (std::isfinite(sizeInches) && sizeInches > 0.0 && sizeInches <= 240.0) ? sizeInches : 0.0;
         link.material = strOr(l, "material", "");
         if (link.fromPointId > 0 && link.toPointId > 0 && link.fromPointId != link.toPointId) {
           st.drawing.fieldToFinish.utilityPipeLinks.push_back(std::move(link));

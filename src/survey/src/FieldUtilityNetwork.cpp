@@ -213,7 +213,7 @@ bool MatchesNumberedKeyword(std::string_view upper, std::string_view prefix, int
 
 std::string FormatSizeMaterial(double sizeInches, std::string_view material) {
   std::string out;
-  if (sizeInches > 0.0) {
+  if (std::isfinite(sizeInches) && sizeInches > 0.0 && sizeInches <= 240.0) {
     const double rounded = std::round(sizeInches);
     if (std::fabs(sizeInches - rounded) < 1e-6) {
       out = std::to_string(static_cast<int>(rounded)) + "\"";
@@ -264,18 +264,26 @@ ParsedUtilityAttributes ParseUtilityStructureAttributes(std::string_view notes, 
   upperToks.reserve(rawToks.size());
   for (std::string_view t : rawToks) upperToks.push_back(UpperAscii(t));
 
-  // Track slot-index -> inverts vector index so DIR1/SIZE1/MAT1 can target INV1 out of order.
+  // Track slot-index -> inverts vector index and pending explicit-slot attributes so out-of-order
+  // DIR1/SIZE1/MAT1 never overwrite another slot or get silently dropped before INV1 appears.
+  struct PendingSlotAttr {
+    std::string direction;
+    double sizeInches = 0.0;
+    std::string material;
+  };
   std::vector<int> slotByInvertIndex;
-  auto targetInvertForSlot = [&](int slot) -> UtilityInvert* {
-    if (slot > 0) {
-      for (std::size_t idx = 0; idx < slotByInvertIndex.size(); ++idx) {
-        if (slotByInvertIndex[idx] == slot) return &out.inverts[idx];
-      }
-      if (static_cast<std::size_t>(slot) <= out.inverts.size()) {
-        return &out.inverts[static_cast<std::size_t>(slot - 1)];
-      }
+  std::map<int, PendingSlotAttr> pendingBySlot;
+  auto findExplicitSlotInvert = [&](int slot) -> UtilityInvert* {
+    if (slot <= 0) return out.inverts.empty() ? nullptr : &out.inverts.back();
+    for (std::size_t idx = 0; idx < slotByInvertIndex.size(); ++idx) {
+      if (slotByInvertIndex[idx] == slot) return &out.inverts[idx];
     }
-    return out.inverts.empty() ? nullptr : &out.inverts.back();
+    return nullptr;
+  };
+  auto applyPendingToInvert = [](UtilityInvert& inv, const PendingSlotAttr& p) {
+    if (!p.direction.empty() && inv.direction.empty()) inv.direction = p.direction;
+    if (p.sizeInches > 0.0 && inv.sizeInches <= 0.0) inv.sizeInches = p.sizeInches;
+    if (!p.material.empty() && inv.material.empty()) inv.material = p.material;
   };
 
   for (std::size_t i = 0; i < upperToks.size(); ++i) {
@@ -322,7 +330,14 @@ ParsedUtilityAttributes ParseUtilityStructureAttributes(std::string_view notes, 
     if (MatchesNumberedKeyword(u, "DIR", &slot) && i + 1 < upperToks.size()) {
       const std::string dir = CanonicalCompassDir(upperToks[i + 1]);
       if (!dir.empty()) {
-        if (UtilityInvert* inv = targetInvertForSlot(slot)) {
+        if (slot > 0) {
+          if (UtilityInvert* inv = findExplicitSlotInvert(slot)) {
+            inv->direction = dir;
+          } else {
+            pendingBySlot[slot].direction = dir;
+          }
+          out.hasAnyUtilityTag = true;
+        } else if (UtilityInvert* inv = findExplicitSlotInvert(slot)) {
           inv->direction = dir;
           out.hasAnyUtilityTag = true;
         }
@@ -338,15 +353,24 @@ ParsedUtilityAttributes ParseUtilityStructureAttributes(std::string_view notes, 
       double sz = 0.0;
       if (ParseSizeInchesToken(upperToks[i + 1], &sz)) {
         out.hasAnyUtilityTag = true;
-        const bool allInvertsUnsized =
-            out.inverts.size() > 1 &&
-            std::all_of(out.inverts.begin(), out.inverts.end(), [](const UtilityInvert& v) { return v.sizeInches <= 0.0; });
-        if (slot <= 0 && (out.inverts.empty() || allInvertsUnsized)) {
-          out.defaultSizeInches = sz;
-        } else if (UtilityInvert* inv = targetInvertForSlot(slot)) {
-          inv->sizeInches = sz;
+        if (slot > 0) {
+          if (UtilityInvert* inv = findExplicitSlotInvert(slot)) {
+            inv->sizeInches = sz;
+          } else {
+            pendingBySlot[slot].sizeInches = sz;
+          }
         } else {
-          out.defaultSizeInches = sz;
+          const bool allInvertsUnsized =
+              out.inverts.size() > 1 &&
+              std::all_of(out.inverts.begin(), out.inverts.end(),
+                          [](const UtilityInvert& v) { return v.sizeInches <= 0.0; });
+          if (out.inverts.empty() || allInvertsUnsized) {
+            out.defaultSizeInches = sz;
+          } else if (UtilityInvert* inv = findExplicitSlotInvert(slot)) {
+            inv->sizeInches = sz;
+          } else {
+            out.defaultSizeInches = sz;
+          }
         }
         ++i;
         continue;
@@ -357,15 +381,24 @@ ParsedUtilityAttributes ParseUtilityStructureAttributes(std::string_view notes, 
     if ((MatchesNumberedKeyword(u, "MAT", &slot) || MatchesNumberedKeyword(u, "MATERIAL", &slot)) &&
         i + 1 < upperToks.size()) {
       out.hasAnyUtilityTag = true;
-      const bool allInvertsUnmatted =
-          out.inverts.size() > 1 &&
-          std::all_of(out.inverts.begin(), out.inverts.end(), [](const UtilityInvert& v) { return v.material.empty(); });
-      if (slot <= 0 && (out.inverts.empty() || allInvertsUnmatted)) {
-        out.defaultMaterial = upperToks[i + 1];
-      } else if (UtilityInvert* inv = targetInvertForSlot(slot)) {
-        inv->material = upperToks[i + 1];
+      if (slot > 0) {
+        if (UtilityInvert* inv = findExplicitSlotInvert(slot)) {
+          inv->material = upperToks[i + 1];
+        } else {
+          pendingBySlot[slot].material = upperToks[i + 1];
+        }
       } else {
-        out.defaultMaterial = upperToks[i + 1];
+        const bool allInvertsUnmatted =
+            out.inverts.size() > 1 &&
+            std::all_of(out.inverts.begin(), out.inverts.end(),
+                        [](const UtilityInvert& v) { return v.material.empty(); });
+        if (out.inverts.empty() || allInvertsUnmatted) {
+          out.defaultMaterial = upperToks[i + 1];
+        } else if (UtilityInvert* inv = findExplicitSlotInvert(slot)) {
+          inv->material = upperToks[i + 1];
+        } else {
+          out.defaultMaterial = upperToks[i + 1];
+        }
       }
       ++i;
       continue;
@@ -406,6 +439,12 @@ ParsedUtilityAttributes ParseUtilityStructureAttributes(std::string_view notes, 
           inv.elevation = val;
         }
         inv.direction = dir;
+        if (invSlot > 0) {
+          if (const auto pit = pendingBySlot.find(invSlot); pit != pendingBySlot.end()) {
+            applyPendingToInvert(inv, pit->second);
+            pendingBySlot.erase(pit);
+          }
+        }
         out.inverts.push_back(std::move(inv));
         slotByInvertIndex.push_back(invSlot);
         out.hasAnyUtilityTag = true;
@@ -442,6 +481,15 @@ ParsedUtilityAttributes ParseUtilityStructureAttributes(std::string_view notes, 
       }
       ++i;
       continue;
+    }
+  }
+
+  // Apply any remaining pending numbered slot attributes ONLY to an un-numbered invert at that 1-based position
+  // (never overwrite an invert that carries a different explicit slot number).
+  for (const auto& [slotNum, pend] : pendingBySlot) {
+    const std::size_t posIdx = static_cast<std::size_t>(slotNum - 1);
+    if (posIdx < out.inverts.size() && slotByInvertIndex[posIdx] <= 0) {
+      applyPendingToInvert(out.inverts[posIdx], pend);
     }
   }
 
@@ -652,6 +700,9 @@ UtilityNetwork BuildUtilityNetwork(const std::vector<UtilityShotInput>& structur
     if (s.inverts.empty()) return false;
 
     std::size_t chosen = s.inverts.size();
+    const auto reservedForOther = [&](std::size_t k) {
+      return s.inverts[k].targetPointId > 0 && s.inverts[k].targetPointId != otherPointId;
+    };
 
     // 1. Exact TO <otherPointId> match on an invert.
     for (std::size_t k = 0; k < s.inverts.size(); ++k) {
@@ -665,6 +716,7 @@ UtilityNetwork BuildUtilityNetwork(const std::vector<UtilityShotInput>& structur
     if (chosen == s.inverts.size()) {
       double bestScore = 1e9;
       for (std::size_t k = 0; k < s.inverts.size(); ++k) {
+        if (reservedForOther(k)) continue;
         const double invAz = CompassDirectionAzimuthDeg(s.inverts[k].direction);
         if (invAz < 0.0) continue;
         const double diff = AzimuthDiffDeg(invAz, azToOther);
@@ -682,6 +734,7 @@ UtilityNetwork BuildUtilityNetwork(const std::vector<UtilityShotInput>& structur
       for (int pass = 0; pass < 2 && chosen == s.inverts.size(); ++pass) {
         const bool requireUnused = (pass == 0);
         for (std::size_t k = 0; k < s.inverts.size(); ++k) {
+          if (reservedForOther(k)) continue;
           if (!s.inverts[k].direction.empty() && s.inverts.size() > 1) continue;
           if (requireUnused && invertUsed[sIdx][k]) continue;
           if (chosen == s.inverts.size() ||
@@ -694,7 +747,7 @@ UtilityNetwork BuildUtilityNetwork(const std::vector<UtilityShotInput>& structur
     }
 
     // 4. Sole-invert fallback when a structure has only 1 invert even if its compass label was slightly off.
-    if (chosen == s.inverts.size() && s.inverts.size() == 1) {
+    if (chosen == s.inverts.size() && s.inverts.size() == 1 && !reservedForOther(0)) {
       chosen = 0;
     }
 
@@ -736,7 +789,7 @@ UtilityNetwork BuildUtilityNetwork(const std::vector<UtilityShotInput>& structur
     pipe.toY = b.y;
     pipe.length = std::hypot(b.x - a.x, b.y - a.y);
     pipe.manualLink = manualLink;
-    pipe.sizeInches = sizeOverride > 0.0 ? sizeOverride : 0.0;
+    pipe.sizeInches = (std::isfinite(sizeOverride) && sizeOverride > 0.0 && sizeOverride <= 240.0) ? sizeOverride : 0.0;
     pipe.material = std::string(matOverride);
 
     const double azAB = AzimuthDeg(a.x, a.y, b.x, b.y);

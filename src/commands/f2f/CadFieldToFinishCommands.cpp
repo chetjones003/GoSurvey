@@ -579,7 +579,8 @@ void RenumberArcShots(AppCommandState& st, const std::function<int(int)>& renumb
   for (std::string& key : f.dismissedReviewKeys) {
     if (key.rfind("ARC:", 0) == 0 || key.rfind("STRAIGHT:", 0) == 0 ||
         key.rfind("SQUARE:", 0) == 0 || key.rfind("UNSQUARED:", 0) == 0 ||
-        key.rfind("UTILREV:", 0) == 0 || key.rfind("UTILFLAT:", 0) == 0 || key.rfind("UTILNOINV:", 0) == 0) {
+        key.rfind("UTILREV:", 0) == 0 || key.rfind("UTILFLAT:", 0) == 0 ||
+        key.rfind("UTILNOINV:", 0) == 0 || key.rfind("UTILZERO:", 0) == 0) {
       renumberKey(key);
     } else if (key.rfind("SQCORNER:", 0) == 0) {
       const std::size_t colon = key.rfind(':');

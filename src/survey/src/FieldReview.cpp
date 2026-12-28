@@ -780,7 +780,7 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
   }
 
   for (const UtilityPipe& p : built.utilityNetwork.pipes) {
-    if (!p.reverseSlope && !p.flatSlope && p.hasStartInvert && p.hasEndInvert) continue;
+    if (p.hasSlope && !p.reverseSlope && !p.flatSlope) continue;
     FieldReviewItem it;
     it.kind = ReviewIssueKind::UtilityPipeSlope;
     it.stringKey = p.pipeKey;
@@ -789,19 +789,7 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
     it.x = 0.5 * (p.fromX + p.toX);
     it.y = 0.5 * (p.fromY + p.toY);
     it.z = 0.5 * (p.startInvert + p.endInvert);
-    if (p.reverseSlope) {
-      it.itemKey = "UTILREV:" + std::to_string(p.fromPointId) + "-" + std::to_string(p.toPointId);
-      it.title = p.fromName + " \xE2\x86\x92 " + p.toName + " — reverse slope (" + FmtNum(p.slopePct, 2) + "%)";
-      it.reason = "Gravity pipe from " + p.fromName + " (INV " + FmtNum(p.startInvert, 2) + ") to " + p.toName +
-                  " (INV " + FmtNum(p.endInvert, 2) + ") rises by " + FmtNum(p.endInvert - p.startInvert, 2) +
-                  " over " + FmtNum(p.length, 1) + " (" + FmtNum(p.slopePct, 2) +
-                  "% adverse grade). Check invert shots or pipe direction.";
-    } else if (p.flatSlope) {
-      it.itemKey = "UTILFLAT:" + std::to_string(p.fromPointId) + "-" + std::to_string(p.toPointId);
-      it.title = p.fromName + " \xE2\x86\x92 " + p.toName + " — flat pipe (0.00%)";
-      it.reason = "Pipe from " + p.fromName + " to " + p.toName + " has equal start and end inverts (" +
-                  FmtNum(p.startInvert, 2) + ") over " + FmtNum(p.length, 1) + " (0.00% slope).";
-    } else {
+    if (!p.hasStartInvert || !p.hasEndInvert) {
       it.itemKey = "UTILNOINV:" + std::to_string(p.fromPointId) + "-" + std::to_string(p.toPointId);
       const std::string missingEnd = (!p.hasStartInvert && !p.hasEndInvert)
                                          ? (p.fromName + " and " + p.toName)
@@ -809,6 +797,24 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
       it.title = p.fromName + " \xE2\x86\x92 " + p.toName + " — missing invert at " + missingEnd;
       it.reason = "Pipe connects " + p.fromName + " to " + p.toName + " (" + FmtNum(p.length, 1) +
                   "), but " + missingEnd + " has no matched invert elevation so pipe slope cannot be computed.";
+    } else if (!p.hasSlope) {
+      it.itemKey = "UTILZERO:" + std::to_string(p.fromPointId) + "-" + std::to_string(p.toPointId);
+      it.title = p.fromName + " \xE2\x86\x92 " + p.toName + " — undefined slope (zero length)";
+      it.reason = "Pipe connects " + p.fromName + " (INV " + FmtNum(p.startInvert, 2) + ") to " + p.toName +
+                  " (INV " + FmtNum(p.endInvert, 2) +
+                  "), but both structures share identical plan coordinates (length 0.0), so grade is undefined.";
+    } else if (p.reverseSlope) {
+      it.itemKey = "UTILREV:" + std::to_string(p.fromPointId) + "-" + std::to_string(p.toPointId);
+      it.title = p.fromName + " \xE2\x86\x92 " + p.toName + " — reverse slope (" + FmtNum(p.slopePct, 2) + "%)";
+      it.reason = "Gravity pipe from " + p.fromName + " (INV " + FmtNum(p.startInvert, 2) + ") to " + p.toName +
+                  " (INV " + FmtNum(p.endInvert, 2) + ") rises by " + FmtNum(p.endInvert - p.startInvert, 2) +
+                  " over " + FmtNum(p.length, 1) + " (" + FmtNum(p.slopePct, 2) +
+                  "% adverse grade). Check invert shots or pipe direction.";
+    } else {
+      it.itemKey = "UTILFLAT:" + std::to_string(p.fromPointId) + "-" + std::to_string(p.toPointId);
+      it.title = p.fromName + " \xE2\x86\x92 " + p.toName + " — flat pipe (0.00%)";
+      it.reason = "Pipe from " + p.fromName + " to " + p.toName + " has equal start and end inverts (" +
+                  FmtNum(p.startInvert, 2) + ") over " + FmtNum(p.length, 1) + " (0.00% slope).";
     }
     emit(std::move(it));
   }
