@@ -64,27 +64,17 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
                                   const std::unordered_map<std::string, std::string>& layerHandleHex,
                                   const std::unordered_set<std::string>& blockNames,
                                   uint64_t* nextHandle, std::vector<DxfOutPair>* out, size_t* nWritten,
-                                  size_t* nBlockRefsSkipped, bool textFromTop = true,
+                                  size_t* nBlockRefsSkipped, bool onSheet = true,
                                   const CadBlockContent* solidCircles = nullptr) {
   constexpr double kPiD = 3.14159265358979323846;
   auto num = [](double v) { return DxfFormatDouble(v); };
-  struct Common {
-    std::string layer, ltype, aci, trueColor, lw, tr;
-    bool hasTr = false;
+  struct Common : DxfEntityLook {
+    std::string layer;
   };
   auto commonOf = [&](const EntityAttributes& at) {
     Common c;
     c.layer = at.layer.empty() ? std::string("0") : at.layer;
-    c.ltype = DxfExportEntityLtype6(at);
-    const DxfColorGroups color = DxfColorToWrite(at.color);
-    c.aci = color.aci62;
-    c.trueColor = color.rgb420;
-    c.lw = std::to_string(CadDxfLineweightEnum370FromMm(at.lineweightMm));
-    int pack = 0;
-    if (DxfTransparency440(EffectiveEntityTransparency01(at, FindLayerRowDxfExport(st, c.layer)), &pack)) {
-      c.hasTr = true;
-      c.tr = std::to_string(pack);
-    }
+    DxfSetRecordLook(at, &c);
     return c;
   };
   // Starts an entity: type, handle, owner, AcDbEntity, 67/410, layer, linetype, colour, lineweight.
@@ -96,23 +86,23 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     v.push_back({67, "1"});
     v.push_back({410, L.name});
     v.push_back({8, c.layer});
-    v.push_back({6, c.ltype});
-    v.push_back({62, c.aci});
-    if (!c.trueColor.empty())
-      v.push_back({420, c.trueColor});
-    v.push_back({370, c.lw});
-    if (c.hasTr)
-      v.push_back({440, c.tr});
+    v.push_back({6, c.linetype});
+    v.push_back({62, c.colorAci});
+    if (!c.trueColor420.empty())
+      v.push_back({420, c.trueColor420});
+    v.push_back({370, c.lineweight370});
+    if (c.hasTransparency)
+      v.push_back({440, c.transparency440});
   };
   const auto setHeader = [&](auto* rec, const Common& c) {
     rec->ownerHandleHex = ownerHex;
     rec->layer = c.layer;
-    rec->linetype = c.ltype;
-    rec->colorAci = c.aci;
-    rec->trueColor420 = c.trueColor;
-    rec->lineweight370 = c.lw;
-    rec->hasTransparency = c.hasTr;
-    rec->transparency440 = c.tr;
+    rec->linetype = c.linetype;
+    rec->colorAci = c.colorAci;
+    rec->trueColor420 = c.trueColor420;
+    rec->lineweight370 = c.lineweight370;
+    rec->hasTransparency = c.hasTransparency;
+    rec->transparency440 = c.transparency440;
   };
   auto flat = [](std::vector<DxfOutPair>& v) {
     v.push_back({210, "0.0"});
@@ -321,10 +311,10 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
       double insX = an.insX, insY = an.insY;
       if (an.boxMaxX > an.boxMinX && an.boxMaxY > an.boxMinY)
         CadMtextInsertionFromBox(an, &insX, &insY);
-      const bool tilted = !textFromTop && CadAnnotationTilted(an);  // in a block definition (issue #1700)
+      const bool tilted = !onSheet && CadAnnotationTilted(an);  // in a block definition (issue #1700)
       const ucs::Ucs plane = CadAnnotationPlaneAxes(an);
       const double rot = static_cast<double>(an.rotationRad);
-      ray3d::Vec3 at{insX, insY, textFromTop ? 0.0 : static_cast<double>(an.insZ)};
+      ray3d::Vec3 at{insX, insY, onSheet ? 0.0 : static_cast<double>(an.insZ)};
       ray3d::Vec3 dir{std::cos(rot), std::sin(rot), 0.0};
       if (tilted) {
         at = CadAnnotationPlaneToLocal(an, insX, insY);
@@ -354,14 +344,14 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
       rec.handleHex = DxfHex((*nextHandle)++);
       setHeader(&rec, c);
       // DXF group 10/20 is the baseline. A sheet TEXT keeps its top-left, one height up its own Y
-      // axis; a block's TEXT (textFromTop false) keeps the baseline already.
+      // axis; a block's TEXT keeps the baseline already.
       CadAnnotation base = an;
-      if (textFromTop)
+      if (onSheet)
         CadPaperTextBaselineShift(base, h, false);
       rec.x = num(base.insX);
       rec.y = num(base.insY);
-      rec.z = textFromTop ? std::string("0.0") : num(base.insZ);
-      if (!textFromTop && CadAnnotationTilted(an)) {  // its OCS is its plane's own coordinates (issue #1700)
+      rec.z = onSheet ? std::string("0.0") : num(base.insZ);
+      if (!onSheet && CadAnnotationTilted(an)) {  // its OCS is its plane's own coordinates (issue #1700)
         rec.extrusionX = exactText(an.nx);
         rec.extrusionY = exactText(an.ny);
         rec.extrusionZ = exactText(an.nz);
@@ -376,7 +366,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     } else if (CadAnnotationIsDimension(an)) {
       CadDimStrokeParams params;
       CadDimWorldStrokes strokes;
-      if (!DxfDimensionStrokes(st, an, /*onSheet=*/textFromTop, &params, &strokes))
+      if (!DxfDimensionStrokes(st, an, onSheet, &params, &strokes))
         continue;
       DxfTextRecord rec;
       rec.handleHex = DxfHex(*nextHandle + strokes.segs.size());
@@ -468,9 +458,9 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
       clipBoundaryHandle = DxfHex(*nextHandle);
       Common hiddenBoundary;
       hiddenBoundary.layer = "0";
-      hiddenBoundary.ltype = "BYLAYER";
-      hiddenBoundary.aci = "256";
-      hiddenBoundary.lw = "-1";
+      hiddenBoundary.linetype = "BYLAYER";
+      hiddenBoundary.colorAci = "256";
+      hiddenBoundary.lineweight370 = "-1";
       std::vector<DxfOutPair> boundary;
       begin(boundary, "LWPOLYLINE", hiddenBoundary);
       boundary.push_back({60, "1"}); // clipping support geometry is invisible as a paper entity
@@ -649,7 +639,7 @@ std::vector<DxfOutPair> DxfBlockDefinitionEntityPairs(const AppCommandState& st,
   size_t written = 0;
   size_t skippedNestedRefs = 0;
   DxfAppendPaperLayoutEntities(st, block, ownerHex, layerHandleHex, nestedBlockNames, nextHandle, &pairs,
-                               &written, &skippedNestedRefs, /*textFromTop=*/false, &src);
+                               &written, &skippedNestedRefs, /*onSheet=*/false, &src);
   pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [](const DxfOutPair& p) {
                 return (p.code == 67 || p.code == 410) &&
                        (p.code != 410 || p.value.empty());

@@ -1063,7 +1063,7 @@ void ImportViewportZoomScales(AppCommandState& st, Dwg_Data* dwg) {
 }
 
 bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log, bool asDxf,
-                        std::unordered_map<uint64_t, size_t>* dimensionIndicesByHandle) {
+                        ImportedDimensions* dimensionsByHandle) {
   const std::lock_guard<std::mutex> lock(LibreDwgFileMutex());
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     log.push_back(asDxf ? "DXF import — no path." : "DWG import — no path.");
@@ -1283,11 +1283,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
     if (!importedModelHandles.insert(entity->handle.value).second) return;
     const size_t index = st.drawing.cadAnnotations.size();
     ImportObject(st, &dwg, entity, id, 0, &skipHist, &degenerateExtrusions, nullptr, legacyLeaderScale);
-    if (dimensionIndicesByHandle && st.drawing.cadAnnotations.size() == index + 1 &&
-        CadAnnotationIsDimension(st.drawing.cadAnnotations.back()) &&
-        (entity->fixedtype == DWG_TYPE_DIMENSION_LINEAR || entity->fixedtype == DWG_TYPE_DIMENSION_ALIGNED ||
-         entity->fixedtype == DWG_TYPE_DIMENSION_ANG3PT))
-      dimensionIndicesByHandle->emplace(entity->handle.value, index);
+    NoteImportedDimension(*entity, -1, st.drawing.cadAnnotations, index, dimensionsByHandle);
   };
   std::vector<TaggedAlignment> taggedAlignments;  // REQ-496.2: GoSurvey alignment entities, rebuilt below
   const std::unordered_set<BITCODE_RLL> civilAlignments = ImportCivilAlignments(st, &dwg, log);  // REQ-496.3
@@ -1340,7 +1336,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   }
   ImportTaggedAlignments(st, &dwg, taggedAlignments, &skipHist, log, legacyLeaderScale);
 
-  ImportPaperLayoutsFromDwg(st, &dwg, &skipHist, &degenerateExtrusions, legacyLeaderScale);
+  ImportPaperLayoutsFromDwg(st, &dwg, &skipHist, &degenerateExtrusions, legacyLeaderScale, dimensionsByHandle);
   if (const auto tables = skippedClasses.find("ACAD_TABLE"); tables != skippedClasses.end()) {
     auto countNative = [](const std::vector<CadTable>& tableList) {
       return static_cast<int>(std::count_if(tableList.begin(), tableList.end(),

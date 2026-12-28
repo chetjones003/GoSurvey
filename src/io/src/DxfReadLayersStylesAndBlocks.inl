@@ -8,8 +8,8 @@ void ApplyDxfLayerTable(const std::vector<DxfPair>& pairs, const std::unordered_
   for (size_t i = begin; i < end; ++i) {
     if (pairs[i].code != 0 || !EqCiStr(pairs[i].value, "LAYER"))
       continue;
-    std::string name, linetype, styleHandle;
-    int c62 = 7, rgb420 = 0, lineweight = -3, flags = 0;
+    std::string name, linetype, styleHandle, application;
+    int c62 = 7, rgb420 = 0, lineweight = -3, flags = 0, transparency = 0;
     bool has420 = false, plottable = true;
     for (size_t k = i + 1; k < end && pairs[k].code != 0; ++k) {
       const std::string& v = pairs[k].value;
@@ -22,6 +22,11 @@ void ApplyDxfLayerTable(const std::vector<DxfPair>& pairs, const std::unordered_
       case 370: ParseIntFlexible(v, &lineweight); break;
       case 390: styleHandle = Trim(v); break;
       case 290: plottable = Trim(v) != "0"; break;
+      case 1001: application = Trim(v); break;
+      case 1071:
+        if (application == kDxfLayerTransparencyApp)
+          ParseIntFlexible(v, &transparency);
+        break;
       default: break;
       }
     }
@@ -40,6 +45,7 @@ void ApplyDxfLayerTable(const std::vector<DxfPair>& pairs, const std::unordered_
       row->linetype = CadCanonicalLinetypeNameForDxf(linetype);
     row->lineweightMm = CadDxfLineweightMmFromEnum370(lineweight);
     row->plottable = plottable;
+    row->transparency = std::max(0.f, DxfTransparency01From440(transparency));
     row->on = c62 >= 0;  // a negative color number is a layer turned off
     row->frozen = (flags & 1) != 0;
     row->locked = (flags & 4) != 0;

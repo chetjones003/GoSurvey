@@ -13,7 +13,8 @@ struct DxfLayoutRec {
 int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
                         const std::unordered_map<std::string, std::pair<size_t, size_t>>& blockDefs,
                         const std::unordered_map<std::string, DxfTextStyle>& textStyles, bool hasEntitiesSec,
-                        size_t eb, size_t ee, std::vector<std::string>& log) {
+                        size_t eb, size_t ee, std::vector<std::string>& log,
+                        const NativeDxfDimensions* nativeDimensions) {
   constexpr double kPiD = 3.14159265358979323846;
   const auto plotStyleNamesByHandle = BuildPlotStyleNamesByHandle(t);
   // --- layouts
@@ -354,7 +355,7 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     int skPaper = 0, skVp = 0, skUnknown = 0, degenerate = 0;
     std::unordered_map<std::string, int> skipCounts;
     ParseEntityRegion(sub, 0, sub.size(), scratch, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &mag, &skPaper, &skVp,
-                      &skUnknown, &skipCounts, nullptr, &textStyles, &degenerate, /*preserveInsertRefs=*/true, nullptr, /*restoreExportedDimensions=*/true);
+                      &skUnknown, &skipCounts, nullptr, &textStyles, &degenerate, /*preserveInsertRefs=*/true, nativeDimensions, /*restoreExportedDimensions=*/true);
     for (const auto& skipped : skipCounts)
       unsupportedPaperCounts[skipped.first] += skipped.second;
     malformedPaperCurves += degenerate;

@@ -3,7 +3,6 @@
 
 #include "LibreDwgCad.hpp"
 
-#include "CadColor.hpp"
 #include "CadCommands.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "PolylineTiltedArc.hpp"
@@ -16,6 +15,7 @@
 #include "GoSurvey/Document/HatchGeom.hpp"
 #include "GoSurvey/Document/MtextRichFormat.hpp"
 #include "TextStyle.hpp"
+#include <GoSurvey/Core/StringUtil.hpp>
 #include "GoSurvey/Document/cadtable.hpp"
 #include <GoSurvey/Math/ucs.hpp>
 
@@ -30,8 +30,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
-#include <sstream>
+#include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -536,7 +537,7 @@ void CollectBlockDefinitions(const std::vector<DxfPair>& t,
 
 struct NativeDxfDimensions {
   const AppCommandState& source;
-  std::unordered_map<uint64_t, size_t> indexByHandle;
+  ImportedDimensions byHandle;
 };
 
 #include "DxfReadEntities.inl"
@@ -675,7 +676,7 @@ bool ImportDxfFile(AppCommandState& st, const char* pathUtf8, std::vector<std::s
   AppCommandState nativeState;
   NativeDxfDimensions nativeDimensions{nativeState, {}};
   std::vector<std::string> nativeLog;
-  if (!ImportLibreCadFile(nativeState, pathUtf8, nativeLog, true, &nativeDimensions.indexByHandle))
+  if (!ImportLibreCadFile(nativeState, pathUtf8, nativeLog, true, &nativeDimensions.byHandle))
     return !hasNativeViewportState && ImportDxfFile_Impl(st, pathUtf8, log);
   if (!ImportDxfFile_Impl(st, pathUtf8, log, &nativeDimensions))
     return false;

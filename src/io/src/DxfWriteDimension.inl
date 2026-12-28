@@ -63,9 +63,6 @@ void DxfPlaceDimensionLabel(const AppCommandState& st, const CadAnnotation& an, 
   }
   rec->height = DxfFormatDouble(
       CadDimTextHeightWorld(an, &CadDimensionStyleForAnnotation(st, an), params.modelUnitsPerPlottedInch));  // issue #1676
-  rec->text = MtextRichFlattenToPlain(CadAnnotationResolvedText(st, an));
-  for (char& c : rec->text)
-    if (c == '\r' || c == '\n')
-      c = ' ';
+  rec->text = DxfOneLine(MtextRichFlattenToPlain(CadAnnotationResolvedText(st, an)));
   rec->rotationDeg = DxfFormatDouble(strokes.labelRotRad * (180.0 / kPi));
 }

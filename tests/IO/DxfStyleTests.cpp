@@ -1,5 +1,6 @@
 // Issue #1915: colors, lineweights, hatches and sheet dimensions through a DXF file and back.
 
+#include "CadColor.hpp"
 #include "CadCommands.hpp"
 #include "CadLinetype.hpp"
 #include "DxfIo.hpp"
@@ -346,4 +347,167 @@ TEST_CASE("DXF keeps dimensions on sheets and in blocks as dimensions", "[dxf][s
       check(d.content.cadAnnotations);
       CHECK(d.content.lineCount() == 0);
     }
+}
+
+TEST_CASE("DXF keeps a transparent layer apart from the objects on it", "[dxf][style][transparency][issue1915]") {
+  AppCommandState st;
+  CadLayerRow glass;
+  glass.name = "GLASS";
+  glass.transparency = 0.5f;
+  st.drawing.drawingLayerTable.push_back(glass);
+  const std::vector<float> own = {-1.f, 0.f, 0.25f};  // ByLayer, opaque whatever the layer says, its own
+  for (const float transparency : own) {
+    const double y = static_cast<double>(st.drawing.lineCount());
+    st.drawing.pushLine(CadLineRecord{0.0, y, 0.0, 10.0, y, 0.0});
+    EntityAttributes at;
+    at.layer = "GLASS";
+    at.transparency = transparency;
+    st.drawing.userLineAttrs.push_back(at);
+  }
+
+  const ScratchDxf file;
+  file.write(st);
+  // As AutoCAD writes them.
+  const auto lines = file.records("LINE");
+  REQUIRE(lines.size() == 3);
+  CHECK(Values(lines[0], 440).empty());
+  CHECK(Values(lines[1], 440) == std::vector<std::string>{"33554687"});
+  CHECK(Values(lines[2], 440) == std::vector<std::string>{"33554623"});
+  const auto layers = file.records("LAYER");
+  CHECK(Values(layers.at(0), 2) == std::vector<std::string>{"0"});  // where AutoCAD's audit wants it
+  for (const Pairs& layer : layers) {
+    CHECK(Values(layer, 440).empty());
+    const bool isGlass = Values(layer, 2) == std::vector<std::string>{"GLASS"};
+    CHECK(Values(layer, 1071) == (isGlass ? std::vector<std::string>{"33554559"} : std::vector<std::string>{}));
+  }
+
+  const AppCommandState in = file.read();
+  REQUIRE(in.drawing.userLineAttrs.size() == own.size());
+  for (size_t i = 0; i < own.size(); ++i)
+    CHECK(in.drawing.userLineAttrs[i].transparency == Catch::Approx(own[i]));
+  bool found = false;
+  for (const CadLayerRow& row : in.drawing.drawingLayerTable)
+    if (row.name == "GLASS") {
+      found = true;
+      CHECK(row.transparency == Catch::Approx(0.5));
+    }
+  CHECK(found);
+}
+
+TEST_CASE("DXF writes a named color exactly", "[dxf][style][issue1915]") {
+  AppCommandState st;
+  st.drawing.pushLine(CadLineRecord{0.0, 0.0, 0.0, 1.0, 0.0, 0.0});
+  EntityAttributes at;
+  at.color = "Orange";
+  st.drawing.userLineAttrs.push_back(at);
+  float want[3], got[3];
+  CadColorResolveRgb("Orange", 0.f, 0.f, 0.f, want);
+  const AppCommandState in = RoundTrip(st);
+  REQUIRE(in.drawing.userLineAttrs.size() == 1);
+  CadColorResolveRgb(in.drawing.userLineAttrs[0].color, 0.f, 0.f, 0.f, got);
+  for (int i = 0; i < 3; ++i)
+    CHECK(got[i] == Catch::Approx(want[i]).margin(0.003));
+}
+
+TEST_CASE("DXF text, mtext and hatches stay with the linework at survey coordinates", "[dxf][style][issue1915]") {
+  AppCommandState st;
+  st.drawing.worldDocumentOriginX = 2000000.0;
+  st.drawing.worldDocumentOriginY = 700000.0;
+  st.hatchPatternLibrary.push_back(Ansi31());
+  st.drawing.pushLine(CadLineRecord{1.0, 2.0, 0.0, 50.0, 60.0, 0.0});
+  st.drawing.userLineAttrs.push_back({});
+  CadAnnotation text;
+  text.text = "FND IRON";
+  text.insX = 10.0;
+  text.insY = 20.0;
+  CadAnnotation mtext = text;
+  mtext.kind = CadAnnotation::Kind::Mtext;
+  mtext.boxMinX = 30.0;
+  mtext.boxMinY = 30.0;
+  mtext.boxMaxX = 40.0;
+  mtext.boxMaxY = 35.0;
+  for (const CadAnnotation& an : {text, mtext}) {
+    st.drawing.cadAnnotations.push_back(an);
+    st.drawing.cadAnnotationAttrs.push_back({});
+  }
+  CadFilledRegion region = Square(5.0, 6.0, 4.0);
+  region.patternName = "ANSI31";
+  st.drawing.cadFilledRegions.push_back(region);
+  st.drawing.cadFilledRegionAttrs.push_back({});
+
+  const ScratchDxf file;
+  file.write(st);
+  const auto near = [](const Pairs& record, int code, double lo, double hi) {
+    const double v = std::stod(Values(record, code).at(0));
+    CHECK(v >= lo);
+    CHECK(v <= hi);
+  };
+  REQUIRE(file.records("TEXT").size() == 1);
+  near(file.records("TEXT")[0], 10, 2000009.999, 2000010.001);
+  near(file.records("TEXT")[0], 20, 700019.999, 700020.001);
+  REQUIRE(file.records("MTEXT").size() == 1);
+  near(file.records("MTEXT")[0], 10, 2000030.0, 2000040.0);
+  near(file.records("MTEXT")[0], 20, 700030.0, 700035.0);
+
+  const AppCommandState in = file.read();
+  REQUIRE(in.drawing.cadFilledRegions.size() == 1);
+  CHECK(in.drawing.cadFilledRegions[0].vertsXyz[0] + in.drawing.worldDocumentOriginX == Catch::Approx(2000005.0).epsilon(1e-12));
+  CHECK(Area(in.drawing.cadFilledRegions[0]) == Catch::Approx(16.0));
+}
+
+TEST_CASE("DXF writes the patterned hatch of a tilted plane", "[dxf][style][hatch][issue1915]") {
+  AppCommandState st;
+  st.hatchPatternLibrary.push_back(Ansi31());
+  CadFilledRegion region;  // a 4 x 3 wall standing on the X axis
+  region.loopStart = {0};
+  region.vertsXyz = {0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 4.0, 0.0, 3.0, 0.0, 0.0, 3.0};
+  region.nx = 0.0;
+  region.ny = -1.0;
+  region.nz = 0.0;
+  region.patternName = "ANSI31";
+  st.drawing.cadFilledRegions.push_back(region);
+  st.drawing.cadFilledRegionAttrs.push_back({});
+
+  const ScratchDxf file;
+  file.write(st);
+  const auto hatches = file.records("HATCH");
+  REQUIRE(hatches.size() == 1);
+  CHECK(Values(hatches[0], 78) == std::vector<std::string>{"1"});
+  CHECK(std::stod(Values(hatches[0], 220).at(0)) == Catch::Approx(-1.0));
+  const AppCommandState in = file.read();
+  REQUIRE(in.drawing.cadFilledRegions.size() == 1);
+  CHECK(in.drawing.cadFilledRegions[0].patternName == "ANSI31");
+  CHECK(in.drawing.cadFilledRegions[0].vertsXyz.size() == region.vertsXyz.size());
+  double top = 0.0;
+  for (size_t i = 2; i < in.drawing.cadFilledRegions[0].vertsXyz.size(); i += 3)
+    top = std::max(top, in.drawing.cadFilledRegions[0].vertsXyz[i]);
+  CHECK(top == Catch::Approx(3.0));
+}
+
+TEST_CASE("DXF reads a sheet's own DIMENSION records as dimensions", "[dxf][style][dimension][issue1915]") {
+  AppCommandState st;
+  st.drawing.worldDocumentOriginX = 2000000.0;
+  st.drawing.worldDocumentOriginY = 700000.0;
+  st.drawing.pushLine(CadLineRecord{1.0, 2.0, 0.0, 50.0, 60.0, 0.0});
+  st.drawing.userLineAttrs.push_back({});
+  PaperLayout sheet;
+  sheet.name = "Sheet 1";
+  Viewport viewport;
+  viewport.annotationScaleName = "1:1";  // sends the file through the writer that keeps DIMENSION records
+  sheet.viewports.push_back(viewport);
+  sheet.paperTexts.push_back(HorizontalDimension());
+  sheet.paperTextAttrs.push_back({});
+  st.drawing.paperLayouts.push_back(sheet);
+
+  const ScratchDxf file;
+  file.write(st);
+  REQUIRE(file.records("DIMENSION").size() == 1);
+  const AppCommandState in = file.read();
+  REQUIRE(in.drawing.paperLayouts.size() == 1);
+  CHECK(in.drawing.paperLayouts[0].paperLines.empty());
+  REQUIRE(in.drawing.paperLayouts[0].paperTexts.size() == 1);
+  const CadAnnotation& back = in.drawing.paperLayouts[0].paperTexts[0];
+  CHECK(back.kind == CadAnnotation::Kind::DimLinear);
+  CHECK(back.dimExt1X == Catch::Approx(2.0));
+  CHECK(back.dimExt2X == Catch::Approx(6.0));
 }

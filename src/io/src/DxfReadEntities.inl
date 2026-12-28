@@ -414,8 +414,11 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     CadFilledRegion region;
     region.patternName = patternName;  // empty for a solid fill
     if (!patternName.empty()) {
-      region.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(patternAngleDeg);
-      region.patternScale = patternScale > 0.0 ? patternScale : 1.0;
+      // Turned and scaled with the INSERT it is read through.
+      const double turn = std::atan2(xf.m10, xf.m00) * (180.0 / kPi);
+      const double size = std::sqrt(std::fabs(xf.m00 * xf.m11 - xf.m01 * xf.m10));
+      region.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(patternAngleDeg + turn);
+      region.patternScale = (patternScale > 0.0 ? patternScale : 1.0) * (size > 0.0 ? size : 1.0);
     }
     ucs::Ucs ocs;
     const bool tilted = !DxfExtrusionIsFlat(normal.x, normal.y, normal.z) &&
@@ -1272,12 +1275,16 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       }
       const auto at = base.makeAttr(plotStyleNamesByHandle);
       if (nativeDimensions) {
-        const auto index = nativeDimensions->indexByHandle.find(handle);
-        if (index != nativeDimensions->indexByHandle.end()) {
+        const auto found = nativeDimensions->byHandle.find(handle);
+        if (found != nativeDimensions->byHandle.end()) {
           const auto& drawing = nativeDimensions->source.drawing;
-          st.drawing.cadAnnotations.push_back(dxf_dimension::InDrawingFrame(
-              drawing.cadAnnotations[index->second], drawing.worldDocumentOriginX - st.drawing.worldDocumentOriginX,
-              drawing.worldDocumentOriginY - st.drawing.worldDocumentOriginY));
+          const auto& [layout, index] = found->second;
+          st.drawing.cadAnnotations.push_back(
+              layout >= 0 ? drawing.paperLayouts[static_cast<size_t>(layout)].paperTexts[index]  // in paper inches
+                          : dxf_dimension::InDrawingFrame(
+                                drawing.cadAnnotations[index],
+                                drawing.worldDocumentOriginX - st.drawing.worldDocumentOriginX,
+                                drawing.worldDocumentOriginY - st.drawing.worldDocumentOriginY));
           st.drawing.cadAnnotationAttrs.push_back(at);
           i = j;
           continue;

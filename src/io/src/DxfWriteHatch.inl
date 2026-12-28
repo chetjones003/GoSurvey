@@ -1,24 +1,24 @@
 // A HATCH as DXF states it, for model space, sheets and block definitions alike.
 
-/// Names the patterns the drawing's hatches use that the pattern library does not have. \p effect: what becomes of
-/// those hatches.
-void LogMissingHatchPatterns(const AppCommandState& st, const char* source, const char* effect,
+/// Names the patterns used in model space, on sheets and in \p blocks that the pattern library does not have.
+/// \p effect: what becomes of those hatches.
+void LogMissingHatchPatterns(const AppCommandState& st, const std::vector<const CadBlockDefinition*>& blocks, const char* source, const char* effect,
                              std::vector<std::string>* log) {
-  std::set<std::string> missing;
+  std::map<std::string, std::string> missing;  // by name in lower case, as the library is searched
   const auto check = [&](const std::vector<CadFilledRegion>& regions) {
     for (const CadFilledRegion& fr : regions)
       if (!fr.isSolid() && !hatchpat::Find(st.hatchPatternLibrary, fr.patternName))
-        missing.insert(fr.patternName);
+        missing.emplace(StringUtil::toLowerAsciiCopy(fr.patternName), fr.patternName);
   };
   check(st.drawing.cadFilledRegions);
   for (const PaperLayout& layout : st.drawing.paperLayouts)
     check(layout.paperFilledRegions);
-  for (const CadBlockDefinition& def : st.drawing.blockDefs)
-    check(def.content.cadFilledRegions);
+  for (const CadBlockDefinition* def : blocks)
+    check(def->content.cadFilledRegions);
   if (missing.empty())
     return;
   std::string names;
-  for (const std::string& name : missing)
+  for (const auto& [key, name] : missing)
     names += (names.empty() ? "" : ", ") + name;
   log->push_back(std::string(source) + " — hatches with these patterns " + effect +
                  ", because the pattern library does not have them: " + names + ".");

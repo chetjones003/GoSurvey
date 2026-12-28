@@ -205,7 +205,7 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
   os << "DXF import — " << nLines << " line segment(s), " << nCirc << " circle(s), " << nPoly
      << " polyline(s).";
   log.push_back(os.str());
-  if (ImportDxfPaperSpace(pairs, st, blockDefs, textStyles, hasEntitiesSec, eb, ee, log) > 0)
+  if (ImportDxfPaperSpace(pairs, st, blockDefs, textStyles, hasEntitiesSec, eb, ee, log, nativeDimensions) > 0)
     skippedPaper = 0;  // read onto their layouts instead (issue #768)
   ActivateDxfCurrentTab(pairs, st);
   if (skippedPaper > 0)
@@ -309,7 +309,10 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
                   " imported survey point ID(s) conflict with existing points; choose overwrite or offset.");
   }
 
-  LogMissingHatchPatterns(st, "DXF import", "show no lines", &log);
+  std::vector<const CadBlockDefinition*> blocks;
+  for (const CadBlockDefinition& def : st.drawing.blockDefs)
+    blocks.push_back(&def);
+  LogMissingHatchPatterns(st, blocks, "DXF import", "show no lines", &log);
   BumpCadGpuCache(st);
   return true;
 }
