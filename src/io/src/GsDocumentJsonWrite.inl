@@ -89,6 +89,7 @@ json BuildRoot(const AppCommandState& st) {
       eo["kind"] = (e.kind == GoSurvey::Survey::f2f::FeatureKind::Line) ? "line" : "point";
       if (e.breakline) eo["breakline"] = true;
       if (!e.connect3d) eo["connect3d"] = false;
+      if (e.arcFit != GoSurvey::Survey::f2f::ArcFit::Off) eo["arcFit"] = f2fio::ArcFitName(e.arcFit);
       if (!e.pointStyleName.empty()) eo["pointStyleName"] = e.pointStyleName;
       if (!e.labelStyleName.empty()) eo["labelStyleName"] = e.labelStyleName;
       if (!e.blockName.empty()) eo["blockName"] = e.blockName;
@@ -132,6 +133,9 @@ json BuildRoot(const AppCommandState& st) {
       rtObj["duplicateTolerance"] = rt.duplicateTolerance;
       rtObj["surfaceSpikeGradePct"] = rt.surfaceSpikeGradePct;
       rtObj["surfaceSpikeNeighborRatio"] = rt.surfaceSpikeNeighborRatio;
+      rtObj["arcTolerance"] = rt.arcTolerance;
+      rtObj["arcMinRadius"] = rt.arcMinRadius;
+      rtObj["arcMaxRadius"] = rt.arcMaxRadius;
       if (!rt.codeOverrides.empty()) {
         json ovArr = json::array();
         for (const auto& ov : rt.codeOverrides) {
@@ -144,6 +148,13 @@ json BuildRoot(const AppCommandState& st) {
         rtObj["codeOverrides"] = std::move(ovArr);
       }
       f2fObj["reviewThresholds"] = std::move(rtObj);
+    }
+    f2fObj["curveLabels"] = static_cast<int>(f2fState.curveLabels);
+    if (!f2fState.straightSpans.empty()) {
+      json spans = json::array();
+      for (const auto& s : f2fState.straightSpans)
+        spans.push_back({{"code", s.code}, {"string", s.stringNumber}, {"from", s.fromPointId}, {"to", s.toPointId}});
+      f2fObj["straightSpans"] = std::move(spans);
     }
     if (!f2fState.dismissedReviewKeys.empty()) {
       f2fObj["dismissedReviewKeys"] = f2fState.dismissedReviewKeys;

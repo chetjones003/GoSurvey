@@ -373,7 +373,7 @@ bool ImportTableRows(const std::vector<std::vector<std::string>>& rows, bool car
   const std::vector<std::string>& firstRow = rows.front();
 
   int colCode = -1, colDesc = -1, colLayer = -1, colType = -1, colSymbol = -1;
-  int colLinetype = -1, colColor = -1, colBreakline = -1, col3d = -1, colPointStyle = -1, colScale = -1;
+  int colLinetype = -1, colColor = -1, colBreakline = -1, col3d = -1, colPointStyle = -1, colScale = -1, colArcFit = -1;
 
   // Detect header row by matching common GoSurvey / Carlson / Civil 3D column titles.
   int headerHits = 0;
@@ -411,6 +411,9 @@ bool ImportTableRows(const std::vector<std::vector<std::string>>& rows, bool car
       ++headerHits;
     } else if (h == "scale" || h == "block scale" || h == "symbol scale" || h == "fixed scale factor") {
       colScale = i;
+      ++headerHits;
+    } else if (h == "auto arc" || h == "arc fit") {
+      colArcFit = i;
       ++headerHits;
     }
   }
@@ -468,6 +471,7 @@ bool ImportTableRows(const std::vector<std::vector<std::string>>& rows, bool car
     if (!col.empty()) e.color = col;
     if (colBreakline >= 0) e.breakline = ParseBoolFlag(fieldAt(colBreakline), false);
     if (col3d >= 0) e.connect3d = ParseBoolFlag(fieldAt(col3d), true);
+    if (colArcFit >= 0) e.arcFit = ArcFitFromName(fieldAt(colArcFit));
     if (e.breakline && colType < 0) e.kind = f2f::FeatureKind::Line;
     if (colPointStyle >= 0) {
       const std::string ps = fieldAt(colPointStyle);
@@ -716,8 +720,8 @@ bool ExportLibraryToXlsxFile(const std::filesystem::path& file, const f2f::Field
 
     const char* headers[] = {"Code",      "Kind",        "Layer",        "Color",      "Linetype",
                              "Full Description", "Breakline", "3D", "Point Style", "Block Symbol",
-                             "Block Scale"};
-    for (std::uint16_t c = 0; c < 11; ++c) {
+                             "Block Scale", "Auto Arc"};
+    for (std::uint16_t c = 0; c < 12; ++c) {
       wks.cell(1, static_cast<std::uint16_t>(c + 1)).value() = std::string(headers[c]);
     }
     std::uint32_t row = 2;
@@ -734,6 +738,7 @@ bool ExportLibraryToXlsxFile(const std::filesystem::path& file, const f2f::Field
       wks.cell(row, 9).value() = e.pointStyleName;
       wks.cell(row, 10).value() = e.blockName;
       wks.cell(row, 11).value() = (std::isfinite(e.blockScale) && e.blockScale > 0.0) ? e.blockScale : 1.0;
+      wks.cell(row, 12).value() = std::string(ArcFitName(e.arcFit));
       ++row;
     }
 
@@ -773,7 +778,7 @@ bool ExportLibraryToCsvFile(const std::filesystem::path& file, const f2f::FieldC
       if (err) *err = "Could not create temporary CSV template file.";
       return false;
     }
-    out << "Code,Kind,Layer,Color,Linetype,Full Description,Breakline,3D,Point Style,Block Symbol,Block Scale\r\n";
+    out << "Code,Kind,Layer,Color,Linetype,Full Description,Breakline,3D,Point Style,Block Symbol,Block Scale,Auto Arc\r\n";
     for (const f2f::FieldCodeEntry& e : lib.entries) {
       if (e.code.empty()) continue;
       char scBuf[64];
@@ -785,7 +790,8 @@ bool ExportLibraryToCsvFile(const std::filesystem::path& file, const f2f::FieldC
           << CsvEscape(e.linetype.empty() ? "ByLayer" : e.linetype) << ',' << CsvEscape(e.fullDescription) << ','
           << (e.breakline ? "Yes" : "No") << ',' << (e.connect3d ? "Yes" : "No") << ','
           << CsvEscape(e.pointStyleName) << ',' << CsvEscape(e.blockName) << ','
-          << std::string_view(scBuf, static_cast<std::size_t>(scRes.ptr - scBuf)) << "\r\n";
+          << std::string_view(scBuf, static_cast<std::size_t>(scRes.ptr - scBuf)) << ',' << ArcFitName(e.arcFit)
+          << "\r\n";
     }
     out.flush();
     if (!out.good()) {

@@ -58,6 +58,7 @@ QColor CategoryTint(f2f::ReviewIssueKind kind, bool dark) {
   case f2f::ReviewIssueKind::OpenBegin: return QColor(dark ? "#38bdf8" : "#0369a1");
   case f2f::ReviewIssueKind::DuplicatePoint: return QColor(dark ? "#a78bfa" : "#6d28d9");
   case f2f::ReviewIssueKind::AutoMappedCode: return QColor(dark ? "#34d399" : "#047857");
+  case f2f::ReviewIssueKind::FittedArc: return QColor(dark ? "#2dd4bf" : "#0f766e");
   }
   return QColor(QtNeutral(dark, 15));
 }
@@ -300,6 +301,12 @@ void EditorWindow::ShowFieldReviewDock() {
   auto* dupSpin = makeSpin(0.0, 50.0, 3, 0.01, unitSuffix);
   auto* spikeGradeSpin = makeSpin(10.0, 2000.0, 0, 10.0, " %");
   auto* spikeRatioSpin = makeSpin(1.5, 20.0, 1, 0.5, "x");
+  auto* arcTolSpin = makeSpin(0.0001, 1000.0, 4, 0.01, unitSuffix);
+  arcTolSpin->setObjectName("fieldReviewArcTolerance");
+  arcTolSpin->setToolTip("How far a shot may be from the circle to be drawn as an arc without PC/PT.\n"
+                         "Codes set to Soft edge allow 3 times this.");
+  auto* arcMinSpin = makeSpin(0.0, 1.0e6, 2, 1.0, unitSuffix);
+  auto* arcMaxSpin = makeSpin(0.0, 1.0e8, 2, 100.0, unitSuffix);
 
   threshForm->addRow("Rod-height jump", rodSpin);
   threshForm->addRow("Zig-zag angle", zigSpin);
@@ -307,6 +314,9 @@ void EditorWindow::ShowFieldReviewDock() {
   threshForm->addRow("Duplicate tol", dupSpin);
   threshForm->addRow("Spike min grade", spikeGradeSpin);
   threshForm->addRow("Spike ratio", spikeRatioSpin);
+  threshForm->addRow("Arc tolerance", arcTolSpin);
+  threshForm->addRow("Smallest arc radius", arcMinSpin);
+  threshForm->addRow("Largest arc radius", arcMaxSpin);
 
   auto* threshBtnRow = new QHBoxLayout;
   auto* applyThreshBtn = new QPushButton("Apply", threshCard);
@@ -341,6 +351,7 @@ void EditorWindow::ShowFieldReviewDock() {
   categoryCombo->addItem("Open BEG", static_cast<int>(f2f::ReviewIssueKind::OpenBegin));
   categoryCombo->addItem("Duplicate point", static_cast<int>(f2f::ReviewIssueKind::DuplicatePoint));
   categoryCombo->addItem("Surface spike", static_cast<int>(f2f::ReviewIssueKind::SurfaceSpike));
+  categoryCombo->addItem("Fitted arc", static_cast<int>(f2f::ReviewIssueKind::FittedArc));
   categoryCombo->setMaximumWidth(145);
 
   filterRow->addWidget(filterEdit, 1);
@@ -583,13 +594,17 @@ void EditorWindow::ShowFieldReviewDock() {
 
   auto syncThresholdsToUi = [=] {
     const f2f::FieldReviewThresholds t = EffectiveFieldReviewThresholds(m_State);
-    const QSignalBlocker b1(rodSpin), b2(zigSpin), b3(xingSpin), b4(dupSpin), b5(spikeGradeSpin), b6(spikeRatioSpin);
+    const QSignalBlocker b1(rodSpin), b2(zigSpin), b3(xingSpin), b4(dupSpin), b5(spikeGradeSpin), b6(spikeRatioSpin),
+        b7(arcTolSpin), b8(arcMinSpin), b9(arcMaxSpin);
     rodSpin->setValue(t.rodHeightJump);
     zigSpin->setValue(t.zigZagTurnDeg);
     xingSpin->setValue(t.crossingElevDelta);
     dupSpin->setValue(t.duplicateTolerance);
     spikeGradeSpin->setValue(t.surfaceSpikeGradePct);
     spikeRatioSpin->setValue(t.surfaceSpikeNeighborRatio);
+    arcTolSpin->setValue(t.arcTolerance);
+    arcMinSpin->setValue(t.arcMinRadius);
+    arcMaxSpin->setValue(t.arcMaxRadius);
     const bool writable = !ActiveDrawingReadOnly() && !m_State.blockEditActive;
     applyThreshBtn->setEnabled(writable);
     resetThreshBtn->setEnabled(writable);
@@ -1141,8 +1156,19 @@ void EditorWindow::ShowFieldReviewDock() {
     Refresh();
     populate();
   });
+  // The arc settings shape the linework itself, not only this list, so a change to them redraws it.
+  auto redrawIfArcsChanged = [=](const f2f::FieldReviewThresholds& before) {
+    const f2f::FieldReviewThresholds now = EffectiveFieldReviewThresholds(m_State);
+    if (now.arcTolerance != before.arcTolerance || now.arcMinRadius != before.arcMinRadius ||
+        now.arcMaxRadius != before.arcMaxRadius)
+      RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true);
+    BumpCadGpuCache(m_State);
+    Refresh();
+    if (m_Viewport) m_Viewport->update();
+  };
   connect(applyThreshBtn, &QPushButton::clicked, content, [=] {
     if (ActiveDrawingReadOnly() || m_State.blockEditActive) return;
+    const f2f::FieldReviewThresholds before = EffectiveFieldReviewThresholds(m_State);
     PushUndoSnapshot(m_State, "Update Field Review thresholds");
     auto& f2fSt = m_State.drawing.fieldToFinish;
     f2fSt.customReviewThresholds = true;
@@ -1152,17 +1178,21 @@ void EditorWindow::ShowFieldReviewDock() {
     f2fSt.reviewThresholds.duplicateTolerance = dupSpin->value();
     f2fSt.reviewThresholds.surfaceSpikeGradePct = spikeGradeSpin->value();
     f2fSt.reviewThresholds.surfaceSpikeNeighborRatio = spikeRatioSpin->value();
-    BumpCadGpuCache(m_State);
+    f2fSt.reviewThresholds.arcTolerance = arcTolSpin->value();
+    f2fSt.reviewThresholds.arcMinRadius = arcMinSpin->value();
+    f2fSt.reviewThresholds.arcMaxRadius = std::max(arcMinSpin->value(), arcMaxSpin->value());
+    redrawIfArcsChanged(before);
     threshToggle->setChecked(false);
     populate();
   });
   connect(resetThreshBtn, &QPushButton::clicked, content, [=] {
     if (ActiveDrawingReadOnly() || m_State.blockEditActive) return;
+    const f2f::FieldReviewThresholds before = EffectiveFieldReviewThresholds(m_State);
     PushUndoSnapshot(m_State, "Reset Field Review thresholds");
     m_State.drawing.fieldToFinish.customReviewThresholds = false;
     m_State.drawing.fieldToFinish.reviewThresholds =
         f2f::DefaultFieldReviewThresholds(m_State.drawing.drawingInsUnits);
-    BumpCadGpuCache(m_State);
+    redrawIfArcsChanged(before);
     populate();
   });
 

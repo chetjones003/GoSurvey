@@ -187,6 +187,7 @@ const char* ReviewIssueKindLabel(ReviewIssueKind kind) {
   case ReviewIssueKind::OpenBegin: return "Open BEG";
   case ReviewIssueKind::DuplicatePoint: return "Duplicate point";
   case ReviewIssueKind::AutoMappedCode: return "Auto-mapped code";
+  case ReviewIssueKind::FittedArc: return "Fitted arc";
   }
   return "Field review";
 }
@@ -202,7 +203,17 @@ FieldReviewThresholds DefaultFieldReviewThresholds(int drawingInsUnits) {
   t.zigZagTurnDeg = 135.0;
   t.surfaceSpikeGradePct = 100.0;
   t.surfaceSpikeNeighborRatio = 3.0;
+  t.arcTolerance = 0.10 * unitsPerFoot;
+  t.arcMinRadius = 2.0 * unitsPerFoot;
+  t.arcMaxRadius = 5000.0 * unitsPerFoot;
   return t;
+}
+
+std::string FittedArcItemKey(std::string_view code, std::string_view stringNumber, int fromPointId, int toPointId,
+                             bool keptStraight) {
+  std::string key = keptStraight ? "STRAIGHT:" : "ARC:";
+  key.append(code).append(":").append(stringNumber);
+  return key + ":" + std::to_string(fromPointId) + "-" + std::to_string(toPointId);
 }
 
 std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>& points,
@@ -514,6 +525,39 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
       it.z = gs.vertsXyz[lastIdx * 3 + 2];
     }
     emit(std::move(it));
+  }
+
+  // --- 4b: Arcs fitted without PC/PT codes, and shots kept straight (issue #1864) ---
+  for (const GeneratedString& gs : built.strings) {
+    const std::size_t n = gs.vertexCount();
+    for (const FittedCurve& curve : gs.curves) {
+      const int from = gs.pointIds[curve.fromVertex];
+      const int to = gs.pointIds[curve.toVertex];
+      const std::string shots = std::to_string(curve.shotCount) + " shots, Pt " + std::to_string(from) + "–" +
+                                std::to_string(to);
+      const std::string fit = "a circle of radius " + FmtNum(curve.radius) + "; the farthest is " +
+                              FmtNum(curve.maxResidual, 3) + " off it";
+      FieldReviewItem it;
+      it.itemKey = FittedArcItemKey(gs.code, gs.stringNumber, from, to, curve.keptStraight);
+      it.kind = ReviewIssueKind::FittedArc;
+      it.title = gs.code + gs.stringNumber + " — R=" + FmtNum(curve.radius) + ", max off " +
+                 FmtNum(curve.maxResidual, 3) + (curve.keptStraight ? " (kept straight)" : "");
+      it.reason = curve.keptStraight
+                      ? "Kept as straight segments. The " + shots + ", lie on " + fit + "."
+                      : "Drawn as an arc without PC/PT codes. The " + shots + ", lie on " + fit + "." +
+                            (curve.shotCount == 3 ? " Three shots always fit a circle; this one is also tangent to the "
+                                                    "segments beside it."
+                                                  : "");
+      it.stringKey = gs.stringKey;
+      it.primaryPointId = from;
+      for (std::size_t k = 0; k < curve.shotCount; ++k)
+        it.relatedPointIds.push_back(gs.pointIds[(curve.fromVertex + k) % n]);
+      const std::size_t middle = (curve.fromVertex + curve.shotCount / 2) % n;
+      it.x = gs.vertsXyz[middle * 3 + 0];
+      it.y = gs.vertsXyz[middle * 3 + 1];
+      it.z = gs.vertsXyz[middle * 3 + 2];
+      emit(std::move(it));
+    }
   }
 
   // --- 5: Duplicate points (same ID or within plan tolerance) ---
@@ -1124,6 +1168,39 @@ std::vector<FieldReviewResolution> SuggestFieldReviewResolutions(
       r.label = "Forget remembered mapping (\"" + item.stringKey + "\")";
       r.detail = "Removes \"" + item.stringKey + "\" from remembered typo fixes and flags matching shots for review.";
       out.push_back(std::move(r));
+    }
+    break;
+  }
+
+  case ReviewIssueKind::FittedArc: {
+    const GeneratedString* gs = findString(item.stringKey);
+    if (!gs) break;
+    for (const FittedCurve& curve : gs->curves) {
+      FieldReviewResolution r;
+      r.pointIdA = gs->pointIds[curve.fromVertex];
+      r.pointIdB = gs->pointIds[curve.toVertex];
+      if (item.itemKey != FittedArcItemKey(gs->code, gs->stringNumber, r.pointIdA, r.pointIdB, curve.keptStraight))
+        continue;
+      r.stringKey = gs->stringKey;
+      r.itemKey = item.itemKey;
+      if (curve.keptStraight) {
+        r.action = ReviewResolutionAction::RestoreArc;
+        r.label = "Draw the arc again (R=" + FmtNum(curve.radius) + ")";
+        r.detail = "Replaces the straight segments with the fitted arc.";
+        out.push_back(std::move(r));
+        break;
+      }
+      r.action = ReviewResolutionAction::AcceptArc;
+      r.recommended = true;
+      r.label = "Accept arc (R=" + FmtNum(curve.radius) + ")";
+      r.detail = "Keeps the arc and removes it from this list.";
+      out.push_back(r);
+      r.action = ReviewResolutionAction::KeepStraight;
+      r.recommended = false;
+      r.label = "Keep straight segments";
+      r.detail = "Draws these shots as straight segments, also after later rebuilds.";
+      out.push_back(std::move(r));
+      break;
     }
     break;
   }

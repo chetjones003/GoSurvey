@@ -99,14 +99,6 @@ double DirectionDeg(const AppCommandState& st, const double a[3], const double b
   return Normalize360(gridAz - AzimuthDeg(up.x - down.x, up.y - down.y));
 }
 
-std::string DistanceText(const AppCommandState& st, double length) {
-  const std::string text = FormatLinear(length, st.displayLinearPrecision);
-  const int units = st.drawing.drawingInsUnits;
-  if (units == 2 || units == 21) return text + "'";  // feet and US survey feet: the surveyor's foot mark
-  const std::string abbrev = CadDrawingInsUnitsAbbrev(units);
-  return abbrev.empty() ? text : text + " " + abbrev;
-}
-
 std::string MeasureText(const AppCommandState& st, Measure m, North north, const double a[3], const double b[3]) {
   const double run = std::hypot(b[0] - a[0], b[1] - a[1]);
   const double rise = b[2] - a[2];
@@ -121,7 +113,7 @@ std::string MeasureText(const AppCommandState& st, Measure m, North north, const
       angle.clockwise = true;
       angle.baseDeg = 0.0;
       return FormatBearing(DirectionDeg(st, a, b, north), angle);
-    case Measure::Distance: return DistanceText(st, run);
+    case Measure::Distance: return LineLabelDistanceText(st, run, st.displayLinearPrecision);
     case Measure::Grade:
       return run > 1.e-9 ? FormatLinear(rise / run * 100.0, st.displayLinearPrecision) + "%" : "Vertical";
     case Measure::Slope:
@@ -309,6 +301,14 @@ std::string Prompt(int style) {
 const char* LineLabelStyleName(int style) {
   const StyleDef* def = FindStyleDef(style);
   return def ? def->name : "";
+}
+
+std::string LineLabelDistanceText(const AppCommandState& st, double length, int decimals) {
+  const std::string text = FormatLinear(length, decimals);
+  const int units = st.drawing.drawingInsUnits;
+  if (units == 2 || units == 21) return text + "'";  // feet and US survey feet: the surveyor's foot mark
+  const std::string abbrev = CadDrawingInsUnitsAbbrev(units);
+  return abbrev.empty() ? text : text + " " + abbrev;
 }
 
 int FindLineLabelStyle(const std::string& name) {

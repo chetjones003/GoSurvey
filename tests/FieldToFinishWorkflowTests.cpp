@@ -1223,3 +1223,111 @@ TEST_CASE("Crossing Field to Finish lines can be settled", "[f2f][surface]") {
   REQUIRE(TinSurfaceQuery(surf.tin->vertsXyz, surf.tin->indices).elevationAt(5.0, 5.0, &z));
   CHECK(z == Catch::Approx(20.0).margin(1e-6));
 }
+
+TEST_CASE("F2F Issue #1864: automatic arcs are labelled, can be kept straight, and survive undo and save",
+          "[f2f][workflow]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  for (int i = 0; i < 7; ++i) {
+    const double a = 15.0 * i * 3.14159265358979323846 / 180.0;
+    st.drawing.surveyPoints.push_back(
+        MakeSurveyPt(i + 1, 1000.0 + 50.0 * std::cos(a), 2000.0 + 50.0 * std::sin(a), 10.0, "EP1"));
+  }
+  const auto labelIndex = [](const AppCommandState& s) {
+    for (std::size_t i = 0; i < s.drawing.cadAnnotationAttrs.size(); ++i)
+      if (s.drawing.cadAnnotationAttrs[i].fieldToFinishKey == "CURVE EP:1@1 1-7") return static_cast<int>(i);
+    return -1;
+  };
+  const auto arcItem = [](const AppCommandState& s) {
+    for (const f2f::FieldReviewItem& it : RunFullFieldReview(s))
+      if (it.kind == f2f::ReviewIssueKind::FittedArc) return it;
+    return f2f::FieldReviewItem{};
+  };
+  const auto resolve = [&](f2f::ReviewResolutionAction action) {
+    for (const auto& r : SuggestResolutionsForFieldReviewItem(st, arcItem(st)))
+      if (r.action == action) return ApplyFieldReviewResolution(st, r, &log);
+    return false;
+  };
+
+  CHECK(RebuildFieldToFinish(st, &log).curvesFitted == 1);
+  REQUIRE(labelIndex(st) >= 0);
+  CHECK(st.drawing.userPolylineVertsBulge[0] != 0.0);
+  const std::uint64_t labelId = st.drawing.cadAnnotationAttrs[labelIndex(st)].id;
+  CHECK(st.drawing.cadAnnotations[labelIndex(st)].text == "R=50.00'");
+  CHECK(CadEntityFieldToFinishLocked(st, {SelectedEntity::Type::Annotation, labelIndex(st)}));
+
+  // The label follows its setting and keeps its identity.
+  st.drawing.fieldToFinish.curveLabels = DrawingContent::CurveLabelContent::RadiusLengthDelta;
+  RebuildFieldToFinish(st, &log);
+  REQUIRE(labelIndex(st) >= 0);
+  CHECK(st.drawing.cadAnnotationAttrs[labelIndex(st)].id == labelId);
+  CHECK(st.drawing.cadAnnotations[labelIndex(st)].text == "R=50.00'\nL=78.54'\nD=90\xC2\xB0" "00'00\"");
+
+  // Keep straight: no arc, no label, off the review list; one undo brings all of it back.
+  REQUIRE(arcItem(st).relatedPointIds.size() == 7);
+  REQUIRE(resolve(f2f::ReviewResolutionAction::KeepStraight));
+  CHECK(labelIndex(st) == -1);
+  for (const auto b : st.drawing.userPolylineVertsBulge) CHECK(b == 0.0);
+  CHECK(arcItem(st).itemKey.empty());
+
+  // The choice is saved with the drawing.
+  AppCommandState loaded;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(loaded, SerializeGoSurveyJson(st), log));
+  CHECK(loaded.drawing.fieldToFinish.straightSpans == st.drawing.fieldToFinish.straightSpans);
+  CHECK(loaded.drawing.fieldToFinish.curveLabels == DrawingContent::CurveLabelContent::RadiusLengthDelta);
+  CHECK(loaded.drawing.fieldToFinish.library.Find("EP")->arcFit == f2f::ArcFit::HardEdge);
+  CHECK(RebuildFieldToFinish(loaded, &log).curvesFitted == 0);
+
+  // Renumbering an end shot keeps the choice.
+  loaded.drawing.surveyPoints[6].id = 70;
+  MigrateFieldToFinishPointId(loaded, 7, 70);
+  CHECK(RebuildFieldToFinish(loaded, &log).curvesFitted == 0);
+
+  // Restore dismissed, then draw the arc again.
+  RestoreDismissedFieldReviewItems(st, &log);
+  REQUIRE(resolve(f2f::ReviewResolutionAction::RestoreArc));
+  CHECK(st.drawing.fieldToFinish.straightSpans.empty());
+  REQUIRE(labelIndex(st) >= 0);
+  REQUIRE(DoUndo(st, log));
+  CHECK(labelIndex(st) == -1);
+  REQUIRE(DoRedo(st, log));
+
+  // Accept keeps the arc and clears the list.
+  REQUIRE(resolve(f2f::ReviewResolutionAction::AcceptArc));
+  CHECK(arcItem(st).itemKey.empty());
+  CHECK(labelIndex(st) >= 0);
+
+  // Detaching the line takes its label along.
+  st.selection = {{SelectedEntity::Type::Polyline, 0}};
+  DetachSelectedFieldToFinishEntities(st, &log);
+  const std::size_t labels = st.drawing.cadAnnotations.size();
+  RebuildFieldToFinish(st, &log);
+  CHECK(labelIndex(st) == -1);
+  CHECK(st.drawing.cadAnnotations.size() == labels);
+}
+
+TEST_CASE("F2F Issue #1864: the arc setting round-trips and is off in older files", "[f2f][io]") {
+  f2f::FieldCodeLibrary lib = f2f::DefaultFieldCodeLibrary();
+  std::string err;
+  f2f::FieldCodeLibrary back;
+  REQUIRE(f2fio::LibraryFromJsonString(f2fio::LibraryToJsonString(lib), &back, &err));
+  CHECK(back == lib);
+  REQUIRE(f2fio::LibraryFromJsonString(R"({"entries":[{"code":"EP","kind":"Line"}]})", &back, &err));
+  CHECK(back.Find("EP")->arcFit == f2f::ArcFit::Off);
+
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path base =
+      std::filesystem::temp_directory_path() / ("gosurvey_f2f_arc_" + std::to_string(stamp));
+  for (const char* ext : {".csv", ".xlsx"}) {
+    const std::filesystem::path file = base.string() + ext;
+    REQUIRE((std::string(ext) == ".csv" ? f2fio::ExportLibraryToCsvFile(file, lib, &err)
+                                         : f2fio::ExportLibraryToXlsxFile(file, lib, &err)));
+    f2fio::CodeLibraryImportResult res;
+    REQUIRE(f2fio::ImportCodeLibraryFile(file, &res, &err));
+    CHECK(res.library.Find("EP")->arcFit == f2f::ArcFit::HardEdge);
+    CHECK(res.library.Find("SHLD")->arcFit == f2f::ArcFit::SoftEdge);
+    CHECK(res.library.Find("FNC")->arcFit == f2f::ArcFit::Off);
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+  }
+}

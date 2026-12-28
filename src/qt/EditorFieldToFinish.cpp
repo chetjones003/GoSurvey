@@ -42,6 +42,7 @@ enum Col {
   ColPointStyle,
   ColBlockName,
   ColBlockScale,
+  ColArcFit,
   ColCount
 };
 
@@ -52,7 +53,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   QDialog dialog(this);
   dialog.setObjectName("fieldToFinishLibraryDialog");
   dialog.setWindowTitle("Field-to-Finish Code Library");
-  dialog.resize(1020, 560);
+  dialog.resize(1166, 560);
 
   const bool readOnly = ActiveDrawingReadOnly();
 
@@ -76,6 +77,15 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   autoCheck->setChecked(m_State.drawing.fieldToFinish.autoRebuild);
   autoCheck->setEnabled(!readOnly);
   topBar->addWidget(autoCheck);
+
+  topBar->addWidget(new QLabel("Arc labels:", &dialog));
+  auto* curveLabelCombo = new QComboBox(&dialog);
+  curveLabelCombo->setObjectName("f2fCurveLabels");
+  curveLabelCombo->addItems({"Off", "Radius", "Radius, length, delta"});  // CurveLabelContent order
+  curveLabelCombo->setCurrentIndex(static_cast<int>(m_State.drawing.fieldToFinish.curveLabels));
+  curveLabelCombo->setToolTip("The label on each arc drawn without PC/PT codes");
+  curveLabelCombo->setEnabled(!readOnly);
+  topBar->addWidget(curveLabelCombo);
   root->addLayout(topBar);
 
   auto* filterEdit = new QLineEdit(&dialog);
@@ -88,7 +98,10 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   table->setObjectName("f2fLibraryTable");
   table->setColumnCount(ColCount);
   table->setHorizontalHeaderLabels({"Code", "Kind", "Layer", "Color", "Linetype", "Full description",
-                                    "Breakline", "3D", "Point style", "Block symbol", "Block scale"});
+                                    "Breakline", "3D", "Point style", "Block symbol", "Block scale", "Auto arc"});
+  table->horizontalHeaderItem(ColArcFit)->setToolTip(
+      "Draw shots that lie on a circle as arcs, without PC/PT codes.\n"
+      "Hard edge: curb, pavement. Soft edge: shoulder, gravel (3 times the tolerance).");
   table->verticalHeader()->hide();
   table->verticalHeader()->setDefaultSectionSize(28);
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -132,6 +145,14 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     makeText(ColPointStyle, e.pointStyleName);
     makeText(ColBlockName, e.blockName);
     makeText(ColBlockScale, QString::number(e.blockScale, 'g', 17).toStdString());
+
+    auto* arcCombo = new QComboBox(table);
+    arcCombo->addItems({"Off", "Hard edge", "Soft edge"});  // ArcFit order
+    arcCombo->setCurrentIndex(static_cast<int>(e.arcFit));
+    arcCombo->setEnabled(!readOnly && e.kind == f2f::FeatureKind::Line);
+    table->setCellWidget(row, ColArcFit, arcCombo);
+    connect(kindCombo, qOverload<int>(&QComboBox::currentIndexChanged), arcCombo,
+            [arcCombo](int kind) { arcCombo->setEnabled(kind == 1); });
   };
 
   auto populateTable = [&](const f2f::FieldCodeLibrary& lib) {
@@ -145,6 +166,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     table->setColumnWidth(ColBreakline, 74);
     table->setColumnWidth(Col3D, 50);
     table->setColumnWidth(ColBlockScale, 84);
+    table->setColumnWidth(ColArcFit, 140);
   };
 
   auto readRowFromUi = [&](int row, bool allowBlankCode) -> std::optional<f2f::FieldCodeEntry> {
@@ -172,6 +194,9 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     bool ok = false;
     const double sc = table->item(row, ColBlockScale) ? table->item(row, ColBlockScale)->text().toDouble(&ok) : 1.0;
     e.blockScale = (ok && std::isfinite(sc) && sc > 0.0) ? sc : 1.0;
+    if (auto* combo = qobject_cast<QComboBox*>(table->cellWidget(row, ColArcFit));
+        combo && e.kind == f2f::FeatureKind::Line)
+      e.arcFit = static_cast<f2f::ArcFit>(combo->currentIndex());
     return e;
   };
 
@@ -400,6 +425,8 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     PushUndoSnapshot(m_State, "Update Field-to-Finish code library");
     m_State.drawing.fieldToFinish.library = readLibraryFromUi();
     m_State.drawing.fieldToFinish.autoRebuild = autoCheck->isChecked();
+    m_State.drawing.fieldToFinish.curveLabels =
+        static_cast<DrawingContent::CurveLabelContent>(curveLabelCombo->currentIndex());
     RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true, /*syncLayerStyles=*/true);
     dialog.accept();
   });

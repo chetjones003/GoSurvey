@@ -54,6 +54,14 @@ tagged with a non-empty `EntityAttributes::fieldToFinishKey` generated live from
 codes. Locked against direct geometry edits until detached (`F2FDETACH`), and rebuilt atomically
 with point code edits. See [ADR-0024](docs/adr/0024-field-to-finish-live-polylines-and-lock.md).
 
+**Fitted arc** (UI: "automatic arc"): A true arc through 3 or more shots of a line code that lie on a
+circle, found without `PC`/`PT` codes. How close the shots must be is set by the code: a **hard edge**
+within the drawing's arc tolerance, a **soft edge** within 3 times it.
+_Avoid_: calling a `PC`..`PT` curve a fitted arc; the crew stated that one.
+
+**Kept straight**: Shots that lie on a circle but that the user chose to draw as straight segments. The
+choice belongs to the string's code, number and points, and survives rebuilds.
+
 ## Piping
 
 **Standard part**: A pipe fitting, olet or nozzle GoSurvey makes itself from a table of published

@@ -1,5 +1,7 @@
 #include <GoSurvey/Survey/FieldToFinish.hpp>
 
+#include "FieldArcFit.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -242,6 +244,7 @@ struct WorkingString {
   bool closed = false;
   bool explicitBegin = false;
   bool explicitEnd = false;
+  ArcFit arcFit = ArcFit::Off;
   std::vector<ShotVertex> shots;
 };
 
@@ -272,64 +275,13 @@ void FitCurveSpanBulges(const std::vector<ShotVertex>& shots, std::size_t iStart
   if (std::fabs(signedTurn) <= 1e-12 * totalChord * totalChord) return;  // collinear
   const bool ccw = signedTurn > 0.0;
 
-  double cx = 0.0;
-  double cy = 0.0;
-  double radius = 0.0;
-
-  if (m == 3) {
-    const double ox = shots[iStart].x;
-    const double oy = shots[iStart].y;
-    const double x1 = shots[iStart + 1].x - ox;
-    const double y1 = shots[iStart + 1].y - oy;
-    const double x2 = shots[iStart + 2].x - ox;
-    const double y2 = shots[iStart + 2].y - oy;
-    const double d = 2.0 * (x1 * y2 - y1 * x2);
-    if (std::fabs(d) <= 1e-12 * totalChord * totalChord) return;
-    const double s1 = x1 * x1 + y1 * y1;
-    const double s2 = x2 * x2 + y2 * y2;
-    const double lx = (y2 * s1 - y1 * s2) / d;
-    const double ly = (x1 * s2 - x2 * s1) / d;
-    cx = ox + lx;
-    cy = oy + ly;
-    radius = std::hypot(lx, ly);
-  } else {
-    // Mean-centered Kasa algebraic least-squares circle fit.
-    double meanX = 0.0;
-    double meanY = 0.0;
-    for (std::size_t k = iStart; k <= iEnd; ++k) {
-      meanX += shots[k].x;
-      meanY += shots[k].y;
-    }
-    meanX /= static_cast<double>(m);
-    meanY /= static_cast<double>(m);
-
-    double sxx = 0.0, syy = 0.0, sxy = 0.0, sxz = 0.0, syz = 0.0;
-    for (std::size_t k = iStart; k <= iEnd; ++k) {
-      const double xi = shots[k].x - meanX;
-      const double yi = shots[k].y - meanY;
-      const double zi = xi * xi + yi * yi;
-      sxx += xi * xi;
-      syy += yi * yi;
-      sxy += xi * yi;
-      sxz += xi * zi;
-      syz += yi * zi;
-    }
-    const double det = sxx * syy - sxy * sxy;
-    const double trace = sxx + syy;
-    if (!(det > 1e-12 * trace * trace) || !std::isfinite(det)) return;
-    const double a = 0.5 * (sxz * syy - syz * sxy) / det;
-    const double b = 0.5 * (sxx * syz - sxy * sxz) / det;
-    const double r2 = a * a + b * b + trace / static_cast<double>(m);
-    if (!(r2 > 0.0) || !std::isfinite(r2)) return;
-    cx = meanX + a;
-    cy = meanY + b;
-    radius = std::sqrt(r2);
-  }
-
-  if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(radius) ||
-      radius <= 1e-9 || radius > 1e5 * totalChord) {
-    return;
-  }
+  std::vector<detail::PlanPoint> pts;
+  pts.reserve(m);
+  for (std::size_t k = iStart; k <= iEnd; ++k) pts.push_back({shots[k].x, shots[k].y});
+  detail::PlanCircle circle;
+  if (!detail::FitCircle(pts.data(), pts.size(), &circle)) return;
+  const double cx = circle.cx;
+  const double cy = circle.cy;
 
   for (std::size_t k = iStart; k < iEnd; ++k) {
     const double chord = std::hypot(shots[k + 1].x - shots[k].x, shots[k + 1].y - shots[k].y);
@@ -351,7 +303,47 @@ void FitCurveSpanBulges(const std::vector<ShotVertex>& shots, std::size_t iStart
   }
 }
 
-GeneratedString FinalizeWorkingString(const WorkingString& ws) {
+/// Fits arcs to the shots PC..PT did not cover (issue #1864), and describes the spans the user keeps straight.
+/// \p coded marks the segments between PC and PT.
+void FitUncodedCurves(const WorkingString& ws, const ArcFitOptions& options, std::vector<char> coded,
+                      GeneratedString& out) {
+  const std::size_t n = ws.shots.size();
+  if (ws.arcFit == ArcFit::Off || n < 3) return;
+  const double tolerance = options.tolerance * (ws.arcFit == ArcFit::SoftEdge ? kSoftEdgeToleranceFactor : 1.0);
+  std::vector<detail::PlanPoint> pts;
+  pts.reserve(n);
+  for (const ShotVertex& s : ws.shots) pts.push_back({s.x, s.y});
+
+  std::vector<FittedCurve> kept;
+  for (const StraightSpan& span : options.straightSpans) {
+    if (span.code != ws.code || span.stringNumber != ws.stringNumber) continue;
+    std::size_t from = n, to = n;
+    for (std::size_t k = 0; k < n; ++k) {
+      if (ws.shots[k].pointId == span.fromPointId) from = k;
+      if (ws.shots[k].pointId == span.toPointId) to = k;
+    }
+    if (from == n || to == n || (from == to && !out.closed)) continue;
+    if (from > to && !out.closed) std::swap(from, to);
+    bool uncoded = true;
+    std::size_t k = from;
+    do {
+      uncoded = uncoded && !coded[k];
+      coded[k] = 1;
+      k = (k + 1) % n;
+    } while (k != to);
+    FittedCurve curve;
+    if (uncoded && detail::DescribeArc(pts, from, to, tolerance, options.minRadius, options.maxRadius, &curve)) {
+      curve.keptStraight = true;
+      kept.push_back(curve);
+    }
+  }
+  out.curves = detail::FitArcs(pts, out.closed, coded, tolerance, options.minRadius, options.maxRadius, out.bulges);
+  out.curves.insert(out.curves.end(), kept.begin(), kept.end());
+  std::sort(out.curves.begin(), out.curves.end(),
+            [](const FittedCurve& a, const FittedCurve& b) { return a.fromVertex < b.fromVertex; });
+}
+
+GeneratedString FinalizeWorkingString(const WorkingString& ws, const ArcFitOptions& arcOptions) {
   GeneratedString out;
   out.stringKey = ws.stringKey;
   out.code = ws.code;
@@ -376,6 +368,11 @@ GeneratedString FinalizeWorkingString(const WorkingString& ws) {
   }
 
   // Fit PC..PT circular arcs while keeping every shot vertex intact.
+  std::vector<char> coded(n, 0);
+  const auto fitCoded = [&](std::size_t from, std::size_t to) {
+    std::fill(coded.begin() + static_cast<std::ptrdiff_t>(from), coded.begin() + static_cast<std::ptrdiff_t>(to), char{1});
+    FitCurveSpanBulges(ws.shots, from, to, out.bulges);
+  };
   std::size_t i = 0;
   while (i < n) {
     if (!ws.shots[i].beginCurve) {
@@ -385,19 +382,20 @@ GeneratedString FinalizeWorkingString(const WorkingString& ws) {
     std::size_t j = i + 1;
     while (j < n && !ws.shots[j].endCurve && !ws.shots[j].beginCurve) ++j;
     if (j < n && ws.shots[j].endCurve) {
-      FitCurveSpanBulges(ws.shots, i, j, out.bulges);
+      fitCoded(i, j);
       // A compound curve can have both PT and PC on the same vertex; advance accordingly.
       i = ws.shots[j].beginCurve ? j : j + 1;
     } else if (j < n && ws.shots[j].beginCurve) {
       // Unclosed PC followed by another PC: fit up to the new PC if >= 3 shots.
-      if (j >= i + 2) FitCurveSpanBulges(ws.shots, i, j, out.bulges);
+      fitCoded(i, j);
       i = j;
     } else {
       // Unclosed PC running to the end of the string.
-      if (n >= i + 3) FitCurveSpanBulges(ws.shots, i, n - 1, out.bulges);
+      fitCoded(i, n - 1);
       break;
     }
   }
+  FitUncodedCurves(ws, arcOptions, std::move(coded), out);
   return out;
 }
 
@@ -538,12 +536,42 @@ FieldCodeLibrary DefaultFieldCodeLibrary() {
   pt("IP", "Iron Pin", "V-PROP-MONU", "Magenta");
   pt("BM", "Benchmark", "V-CTRL-BNCH", "Cyan");
 
+  // Road edges curve; buildings, fences and grade breaks keep their corners unless the user asks (issue #1864).
+  for (FieldCodeEntry& e : lib.entries) {
+    for (const char* code : {"EP", "TBC", "BC", "TC", "FL", "GUT", "CL", "DWY", "SW"})
+      if (e.code == code) e.arcFit = ArcFit::HardEdge;
+    if (e.code == "SHLD") e.arcFit = ArcFit::SoftEdge;
+  }
+
   return lib;
+}
+
+namespace {
+constexpr std::string_view kCurveLabelPrefix = "CURVE ";
+}
+
+std::string CurveLabelKey(std::string_view stringKey, int fromPointId, int toPointId) {
+  std::string key(kCurveLabelPrefix);
+  key.append(stringKey);
+  return key + " " + std::to_string(fromPointId) + "-" + std::to_string(toPointId);
+}
+
+bool IsCurveLabelKeyOf(std::string_view key, std::string_view stringKey) {
+  if (key.substr(0, kCurveLabelPrefix.size()) != kCurveLabelPrefix) return false;
+  key.remove_prefix(kCurveLabelPrefix.size());
+  return key.size() > stringKey.size() && key.substr(0, stringKey.size()) == stringKey && key[stringKey.size()] == ' ';
 }
 
 ParsedFieldToFinishKey ParseFieldToFinishKey(std::string_view key) {
   ParsedFieldToFinishKey out;
   if (key.empty()) return out;
+
+  if (key.substr(0, kCurveLabelPrefix.size()) == kCurveLabelPrefix) {
+    key.remove_prefix(kCurveLabelPrefix.size());
+    out = ParseFieldToFinishKey(key.substr(0, key.find(' ')));
+    out.isCurveLabel = true;
+    return out;
+  }
 
   auto parseCheckedPositiveInt = [](std::string_view digits) -> int {
     if (digits.empty()) return 0;
@@ -622,7 +650,8 @@ std::vector<ParsedCodeAction> ParseFieldRawDescription(std::string_view raw,
 FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
                                        const FieldCodeLibrary& library,
                                        const std::unordered_set<std::string>& detachedKeys,
-                                       const std::map<int, std::string>& pointCodeOverrides) {
+                                       const std::map<int, std::string>& pointCodeOverrides,
+                                       const ArcFitOptions& arcOptions) {
   FieldToFinishResult out;
   if (points.empty()) return out;
 
@@ -743,6 +772,7 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
         ws.color = entry->color.empty() ? "ByLayer" : entry->color;
         ws.linetype = entry->linetype.empty() ? "ByLayer" : entry->linetype;
         ws.breakline = entry->breakline;
+        ws.arcFit = entry->arcFit;
         ws.explicitBegin = act.begin;
         working.push_back(std::move(ws));
         activeByBaseKey[baseKey] = working.size() - 1;
@@ -777,7 +807,7 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
   out.allStrings.reserve(working.size());
   out.strings.reserve(working.size());
   for (const WorkingString& ws : working) {
-    GeneratedString gs = FinalizeWorkingString(ws);
+    GeneratedString gs = FinalizeWorkingString(ws, arcOptions);
     if (gs.vertexCount() >= 2 && detachedKeys.find(gs.stringKey) == detachedKeys.end()) {
       out.strings.push_back(gs);
     }
@@ -981,6 +1011,7 @@ StandardSwitchPreview PreviewStandardSwitch(const std::vector<SurveyPoint>& poin
         fe && te &&
         (fe->kind != te->kind || fe->color != te->color || std::abs(fe->blockScale - te->blockScale) > 1e-9 ||
          fe->breakline != te->breakline || fe->connect3d != te->connect3d ||
+         fe->arcFit != te->arcFit ||
          (!te->pointStyleName.empty() && fe->pointStyleName != te->pointStyleName) ||
          fe->fullDescription != te->fullDescription);
     const bool codeRemapped = (!bCode.empty() && !aCode.empty() && bCode != aCode) || (fe == nullptr && te != nullptr);

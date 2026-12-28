@@ -126,6 +126,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
                        : GoSurvey::Survey::f2f::FeatureKind::Point;
           e.breakline = boolOr(eo, "breakline", false);
           e.connect3d = boolOr(eo, "connect3d", true);
+          e.arcFit = f2fio::ArcFitFromName(strOr(eo, "arcFit", ""));
           e.pointStyleName = strOr(eo, "pointStyleName", "");
           e.labelStyleName = strOr(eo, "labelStyleName", "");
           e.blockName = strOr(eo, "blockName", "");
@@ -185,12 +186,17 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       const auto& rtObj = f2fObj["reviewThresholds"];
       auto& rt = st.drawing.fieldToFinish.reviewThresholds;
       st.drawing.fieldToFinish.customReviewThresholds = true;
+      // Settings the file predates take the defaults of its own units (read here, ahead of the drawing's).
+      rt = GoSurvey::Survey::f2f::DefaultFieldReviewThresholds(intOr(doc, "drawingInsUnits", 2));
       rt.rodHeightJump = numOr(rtObj, "rodHeightJump", rt.rodHeightJump);
       rt.zigZagTurnDeg = numOr(rtObj, "zigZagTurnDeg", rt.zigZagTurnDeg);
       rt.crossingElevDelta = numOr(rtObj, "crossingElevDelta", rt.crossingElevDelta);
       rt.duplicateTolerance = numOr(rtObj, "duplicateTolerance", rt.duplicateTolerance);
       rt.surfaceSpikeGradePct = numOr(rtObj, "surfaceSpikeGradePct", rt.surfaceSpikeGradePct);
       rt.surfaceSpikeNeighborRatio = numOr(rtObj, "surfaceSpikeNeighborRatio", rt.surfaceSpikeNeighborRatio);
+      rt.arcTolerance = numOr(rtObj, "arcTolerance", rt.arcTolerance);
+      rt.arcMinRadius = numOr(rtObj, "arcMinRadius", rt.arcMinRadius);
+      rt.arcMaxRadius = numOr(rtObj, "arcMaxRadius", rt.arcMaxRadius);
       if (rtObj.contains("codeOverrides") && rtObj["codeOverrides"].is_array()) {
         for (const auto& ovo : rtObj["codeOverrides"]) {
           if (!ovo.is_object()) continue;
@@ -201,6 +207,19 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           ov.zigZagTurnDeg = numOr(ovo, "zigZagTurnDeg", -1.0);
           rt.codeOverrides.push_back(std::move(ov));
         }
+      }
+    }
+    {
+      using LabelContent = DrawingContent::CurveLabelContent;
+      const int labels = intOr(f2fObj, "curveLabels", static_cast<int>(LabelContent::Radius));
+      if (labels >= static_cast<int>(LabelContent::Off) && labels <= static_cast<int>(LabelContent::RadiusLengthDelta))
+        st.drawing.fieldToFinish.curveLabels = static_cast<LabelContent>(labels);
+    }
+    if (f2fObj.contains("straightSpans") && f2fObj["straightSpans"].is_array()) {
+      for (const auto& s : f2fObj["straightSpans"]) {
+        if (!s.is_object()) continue;
+        st.drawing.fieldToFinish.straightSpans.push_back(
+            {strOr(s, "code", ""), strOr(s, "string", ""), intOr(s, "from", 0), intOr(s, "to", 0)});
       }
     }
     if (f2fObj.contains("dismissedReviewKeys") && f2fObj["dismissedReviewKeys"].is_array()) {

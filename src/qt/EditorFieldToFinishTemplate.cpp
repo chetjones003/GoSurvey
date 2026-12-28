@@ -98,6 +98,10 @@ f2f::FieldCodeLibrary RoadwayPreset() {
       MakePoint("SIGN", "Traffic Sign", "V-SITE-SIGN", "Orange"),
       MakePoint("LP", "Light Pole", "V-LITE-POLE", "#FDE047"),
   };
+  for (f2f::FieldCodeEntry& e : lib.entries) {
+    if (e.kind != f2f::FeatureKind::Line || e.code == "GUARD" || e.code == "STRIPE") continue;
+    e.arcFit = e.code == "SHLD" ? f2f::ArcFit::SoftEdge : f2f::ArcFit::HardEdge;
+  }
   return lib;
 }
 
@@ -144,6 +148,7 @@ f2f::FieldCodeLibrary BoundaryPreset() {
 QString FlagsSummary(const f2f::FieldCodeEntry& e) {
   QStringList parts;
   if (e.kind == f2f::FeatureKind::Line && e.breakline) parts << "Breakline";
+  if (e.kind == f2f::FeatureKind::Line && e.arcFit != f2f::ArcFit::Off) parts << "Arcs";
   parts << (e.connect3d ? "3D" : "2D");
   if (!e.blockName.empty()) parts << "Block";
   return parts.join(" · ");
@@ -568,6 +573,14 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   auto* chkBreakline = new QCheckBox("Feed linked TIN surfaces as a live 3D breakline (F2FSURFACE)", inspectorBody);
   inspLayout->addWidget(chk3d);
   inspLayout->addWidget(chkBreakline);
+  auto* arcForm = new QFormLayout;
+  arcForm->setHorizontalSpacing(12);
+  auto* edArcFit = new QComboBox(inspectorBody);
+  edArcFit->setObjectName("f2fTemplateArcFit");
+  edArcFit->addItems({"Off", "Hard edge (curb, pavement)", "Soft edge (shoulder, gravel)"});  // ArcFit order
+  edArcFit->setToolTip("Draw shots that lie on a circle as arcs, without PC/PT codes");
+  arcForm->addRow("Automatic arcs", edArcFit);
+  inspLayout->addLayout(arcForm);
 
   // Point & Symbol section
   inspLayout->addWidget(MakeSectionLabel("POINT STYLE & BLOCK SYMBOL", inspectorBody));
@@ -961,6 +974,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
       edLinetype->setCurrentText("ByLayer");
       chk3d->setChecked(true);
       chkBreakline->setChecked(false);
+      edArcFit->setCurrentIndex(0);
       edPointStyle->setCurrentText("");
       edBlock->setCurrentText("");
       edScale->setValue(1.0);
@@ -982,6 +996,8 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     chk3d->setChecked(e.connect3d);
     chkBreakline->setEnabled(e.kind == f2f::FeatureKind::Line);
     chkBreakline->setChecked(e.kind == f2f::FeatureKind::Line && e.breakline);
+    edArcFit->setEnabled(e.kind == f2f::FeatureKind::Line);
+    edArcFit->setCurrentIndex(e.kind == f2f::FeatureKind::Line ? static_cast<int>(e.arcFit) : 0);
     edPointStyle->setCurrentText(Utf8(e.pointStyleName));
     edBlock->setCurrentText(Utf8(e.blockName));
     edScale->setValue((std::isfinite(e.blockScale) && e.blockScale > 0.0) ? e.blockScale : 1.0);
@@ -1087,6 +1103,12 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     } else {
       e.breakline = chkBreakline->isChecked();
     }
+    edArcFit->setEnabled(e.kind == f2f::FeatureKind::Line);
+    if (e.kind != f2f::FeatureKind::Line) {
+      const QSignalBlocker b(edArcFit);
+      edArcFit->setCurrentIndex(0);
+    }
+    e.arcFit = static_cast<f2f::ArcFit>(edArcFit->currentIndex());
     e.pointStyleName = ToUtf8(edPointStyle->currentText().trimmed());
     e.blockName = ToUtf8(edBlock->currentText().trimmed());
     e.blockScale = edScale->value();
@@ -1132,6 +1154,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
 
   connect(edCode, &QLineEdit::textChanged, &dialog, commitInspectorToModel);
   connect(edDesc, &QLineEdit::textChanged, &dialog, commitInspectorToModel);
+  connect(edArcFit, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, commitInspectorToModel);
   connect(kindSegGroup, &QButtonGroup::idClicked, &dialog, [&](int) { commitInspectorToModel(); });
   connect(edLayer, &QComboBox::currentTextChanged, &dialog, commitInspectorToModel);
   connect(edColor, &QComboBox::currentTextChanged, &dialog, commitInspectorToModel);
