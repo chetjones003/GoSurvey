@@ -54,6 +54,8 @@ struct TraverseLeg {
     std::string description;     ///< Station description / field notes.
     std::string code;            ///< Optional field code (`CODE ...`) on this leg's measurement.
     int sourceOrder = 0;         ///< Source-file order. 0 means this leg was not given one.
+    int setupNumber = 0;         ///< 1-based instrument setup number from raw import (0 = unassigned) (#1869).
+    std::string timestampIso;    ///< Normalized capture timestamp "YYYY-MM-DD HH:MM:SS" if present (#1869).
 
     // --- Horizontal angle (° CW from backsight direction to this foresight) ---
     std::string horizAngleBuf;   ///< User input — decimal or DdMmSs (e.g. "45d30m10s").
@@ -206,6 +208,8 @@ struct TraverseSideShot {
     std::string description;
     std::string code;
     int sourceOrder = 0;
+    int setupNumber = 0;
+    std::string timestampIso;
     std::string horizAngleBuf;
     std::string vertAngleBuf;
     std::string errorMsg;

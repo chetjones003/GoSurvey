@@ -2207,6 +2207,14 @@ void EditorWindow::RefreshProperties() {
         linksLay->addWidget(libBtn, 1);
         f2fRows->addWidget(linksRow);
 
+        if (!point.capturedAtIso.empty() || point.setupNumber > 0) {
+          if (!point.capturedAtIso.empty()) {
+            readOnly(f2fRows, "Captured", Text(point.capturedAtIso), "propPointCapturedAt");
+          }
+          if (point.setupNumber > 0) {
+            readOnly(f2fRows, "Setup", QStringLiteral("Setup %1").arg(point.setupNumber), "propPointSetupNumber");
+          }
+        }
         // Field Photos card (#1868): preview thumbnails and quick lightbox/manager access for this survey point.
         auto* photoRows = section("Field Photos", "propertiesFieldPhotos");
         const auto ptPhotos = FieldPhotosForPoint(st, point.id);

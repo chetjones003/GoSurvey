@@ -319,6 +319,8 @@ private:
   void PromptImportRw5RawObservations();
   void ShowFieldPhotosDialog();
   void ShowFieldPhotoViewer(int pointId, const std::string& initialPhotoId = {});
+  void ShowFieldReplayDock();
+  void SyncFieldReplayDock();
   static QPixmap LoadFieldPhotoThumbnailPixmap(const QString& absPath, QSize maxSize = QSize(220, 150));
   QString BundledFieldCodeTemplatesDir() const;
   void SeedFieldToFinishLibraryForActiveDrawing(std::uint32_t projectUid);

@@ -1,5 +1,6 @@
 #include <GoSurvey/IO/Rw5RawObsImport.hpp>
 
+#include <GoSurvey/Survey/FieldReplay.hpp>
 #include <GoSurvey/Survey/TraverseCalcPublic.hpp>
 
 #include <algorithm>
@@ -141,6 +142,91 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
   int currentSetupIdx = -1;
   bool currentSetupHadShots = false;
   double currentBackCircleDeg = 0.0;
+  std::string activeDateYmd;
+  std::string pendingTimestampIso;
+  int nextShotOrder = 0;
+
+  auto extractRecordTimestamp = [&](const std::vector<std::string>& flds, bool consumePending) -> std::string {
+    std::string dtStr, tmStr, tsStr;
+    if (FindFieldStr(flds, "DT", &dtStr)) {
+      std::string ymd;
+      if (GoSurvey::Survey::ExtractFieldDateYmd(dtStr, &ymd)) activeDateYmd = ymd;
+    }
+    if (FindFieldStr(flds, "TS", &tsStr)) {
+      std::string iso;
+      if (GoSurvey::Survey::ParseFieldTimestampIso(tsStr, activeDateYmd, &iso)) {
+        if (iso.size() >= 10) activeDateYmd = iso.substr(0, 10);
+        if (consumePending) pendingTimestampIso.clear();
+        return iso;
+      }
+    }
+    if (FindFieldStr(flds, "TM", &tmStr)) {
+      std::string iso;
+      if (GoSurvey::Survey::ParseFieldTimestampIso(tmStr, activeDateYmd, &iso)) {
+        if (consumePending) pendingTimestampIso.clear();
+        return iso;
+      }
+    }
+    if (consumePending && !pendingTimestampIso.empty()) {
+      std::string out = std::move(pendingTimestampIso);
+      pendingTimestampIso.clear();
+      return out;
+    }
+    return {};
+  };
+
+  auto parseCommentOrG0Timestamp = [&](const std::string& rawLine, bool isG0,
+                                       const std::vector<std::string>& flds) {
+    if (isG0) {
+      // Carlson G0 GNSS header: e.g. G0,05/14/2026 09:15:32,... or G0,DT05-14-2026,TM09:15:32
+      std::string inlineTs = extractRecordTimestamp(flds, false);
+      if (!inlineTs.empty()) {
+        pendingTimestampIso = std::move(inlineTs);
+        return;
+      }
+      for (const std::string& tok : flds) {
+        std::string ymd;
+        if (GoSurvey::Survey::ExtractFieldDateYmd(tok, &ymd)) activeDateYmd = ymd;
+        std::string iso;
+        if (GoSurvey::Survey::ParseFieldTimestampIso(tok, activeDateYmd, &iso)) {
+          if (iso.size() >= 10) activeDateYmd = iso.substr(0, 10);
+          pendingTimestampIso = std::move(iso);
+          return;
+        }
+      }
+      return;
+    }
+    // `--` comment line: parse explicit date/time comments like `--DT05-14-2026,TM09:15:32`,
+    // `--TS2026-05-14 09:15:32`, `--Time: 09:15:32`, `--Date/Time: 05/14/2026 09:15:32`.
+    std::string noteBody = Trim(rawLine);
+    if (noteBody.size() >= 2 && noteBody[0] == '-' && noteBody[1] == '-') {
+      noteBody = Trim(noteBody.substr(2));
+    }
+    if (noteBody.empty()) return;
+    std::string ymd;
+    const bool hasDateInNote = GoSurvey::Survey::ExtractFieldDateYmd(noteBody, &ymd);
+    if (hasDateInNote) activeDateYmd = ymd;
+    if (hasDateInNote) {
+      std::string iso;
+      if (GoSurvey::Survey::ParseFieldTimestampIso(noteBody, activeDateYmd, &iso)) {
+        pendingTimestampIso = std::move(iso);
+      }
+      return;
+    }
+    // Time-only comment: require an explicit tag (TM/TS/TIME) or full HH:MM:SS so notes like "--Ratio 1:20" never match.
+    std::string upper = noteBody;
+    for (char& ch : upper) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    const bool hasExplicitTag =
+        upper.rfind("TM", 0) == 0 || upper.rfind("TS", 0) == 0 || upper.rfind("TIME", 0) == 0 ||
+        upper.find(" TM") != std::string::npos || upper.find(",TM") != std::string::npos;
+    const bool hasTwoColons = (std::count(noteBody.begin(), noteBody.end(), ':') >= 2);
+    if ((hasExplicitTag || hasTwoColons) && !activeDateYmd.empty()) {
+      std::string iso;
+      if (GoSurvey::Survey::ParseFieldTimestampIso(noteBody, activeDateYmd, &iso)) {
+        pendingTimestampIso = std::move(iso);
+      }
+    }
+  };
 
   // Deterministic numeric ID assignment for point names: reserve every explicit positive integer
   // name across the entire file first so named stations (e.g. "BASE") never steal numeric IDs like "1".
@@ -257,9 +343,24 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
     const std::string code = Trim(toks[0]);
     const std::vector<std::string> fields(toks.begin() + 1, toks.end());
 
-    if (code.size() >= 2 && code[0] == '-' && code[1] == '-') continue;
-    if (code == "JB" || code == "OF" || code == "BD" || code == "BR" || code == "BP" ||
-        code == "G0" || code == "G1" || code == "G2" || code == "G3" || code == "G4") {
+    if (code.size() >= 2 && code[0] == '-' && code[1] == '-') {
+      parseCommentOrG0Timestamp(line, false, fields);
+      continue;
+    }
+    if (code == "JB") {
+      std::string dtStr;
+      if (FindFieldStr(fields, "DT", &dtStr)) {
+        std::string ymd;
+        if (GoSurvey::Survey::ExtractFieldDateYmd(dtStr, &ymd)) activeDateYmd = ymd;
+      }
+      continue;
+    }
+    if (code == "G0") {
+      parseCommentOrG0Timestamp(line, true, fields);
+      continue;
+    }
+    if (code == "OF" || code == "BD" || code == "BR" || code == "BP" ||
+        code == "G1" || code == "G2" || code == "G3" || code == "G4") {
       continue;
     }
 
@@ -328,6 +429,7 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
       }
       kp.rawCode = FindTrailingNote(fields);
       kp.sourceLine = lineNo;
+      kp.timestampIso = extractRecordTimestamp(fields, /*consumePending=*/false);
       book.knownPoints.push_back(kp);
       continue;
     }
@@ -344,6 +446,8 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
         sh.pointId = resolvePointId(pn);
         sh.rawCode = FindTrailingNote(fields);
         sh.sourceLine = lineNo;
+        sh.shotOrder = ++nextShotOrder;
+        sh.timestampIso = extractRecordTimestamp(fields, /*consumePending=*/true);
         sh.setupIndex = -1;
         sh.baseNorthing = n * lenScale;
         sh.baseEasting = e * lenScale;
@@ -368,6 +472,7 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
       setup.occupiedName = op;
       setup.occupiedPointId = resolvePointId(op);
       setup.sourceLine = lineNo;
+      setup.timestampIso = extractRecordTimestamp(fields, /*consumePending=*/true);
       double n = 0.0, e = 0.0;
       if (FindFieldNum(fields, "N", &n) && FindFieldNum(fields, "E", &e)) {
         setup.hasExplicitCoords = true;
@@ -467,6 +572,7 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
         }
       }
 
+      const std::string shotTs = extractRecordTimestamp(fields, /*consumePending=*/true);
       if (targetIdx == book.shots.size()) {
         rmodel::RawShot sh;
         sh.kind = recKind;
@@ -475,6 +581,8 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
         sh.rawCode = noteCode;
         sh.setupIndex = currentSetupIdx;
         sh.sourceLine = lineNo;
+        sh.shotOrder = ++nextShotOrder;
+        sh.timestampIso = shotTs;
         sh.curvRefEnabled = curvRef;
         if (std::fabs(edmOffset) > 1e-12) {
           sh.prismConstant = edmOffset;
@@ -495,8 +603,13 @@ bool ImportRw5RawObservationsText(const std::string& rw5Text, const std::string&
         book.shots.push_back(std::move(sh));
         shotAccums.emplace_back();
         latestShotByKey[obsKey] = targetIdx;
-      } else if (book.shots[targetIdx].rawCode.empty() && !noteCode.empty()) {
-        book.shots[targetIdx].rawCode = noteCode;
+      } else {
+        if (book.shots[targetIdx].rawCode.empty() && !noteCode.empty()) {
+          book.shots[targetIdx].rawCode = noteCode;
+        }
+        if (book.shots[targetIdx].timestampIso.empty() && !shotTs.empty()) {
+          book.shots[targetIdx].timestampIso = shotTs;
+        }
       }
 
       currentSetupHadShots = true;

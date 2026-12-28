@@ -1181,10 +1181,14 @@ bool SaveSurveyPointsToJsonFile(const AppCommandState& st, const char* path, std
       if (!ids.insert(point.id).second) throw std::runtime_error("Duplicate point numbers cannot be saved.");
       const int style = static_cast<int>(point.labelStyle);
       if (style < 0 || style > static_cast<int>(SurveyPointLabelStyle::ElevDesc)) throw std::runtime_error("Invalid point label style.");
-      root["points"].push_back({{"id", point.id}, {"easting", PointJsonCoordinate(point.easting)},
+      PointJson row = {{"id", point.id}, {"easting", PointJsonCoordinate(point.easting)},
           {"northing", PointJsonCoordinate(point.northing)}, {"elevation", PointJsonCoordinate(point.elevation)},
           {"description", point.description}, {"rawDescription", point.rawDescription},
-          {"layer", point.layer}, {"labelStyle", style}});
+          {"layer", point.layer}, {"labelStyle", style}};
+      if (!point.capturedAtIso.empty()) row["capturedAtIso"] = point.capturedAtIso;
+      if (point.shotOrder > 0) row["shotOrder"] = point.shotOrder;
+      if (point.setupNumber > 0) row["setupNumber"] = point.setupNumber;
+      root["points"].push_back(std::move(row));
     }
     // Serialize before opening any output: invalid UTF-8 must not damage an existing file.
     const auto bytes = root.dump(2) + "\n";
@@ -1244,6 +1248,10 @@ bool LoadSurveyPointsFromJsonFile(AppCommandState& st, const char* path, std::ve
       const int style = item.contains("labelStyle") ? PointJsonInteger(item.at("labelStyle")) : static_cast<int>(SurveyPointLabelStyle::NumberDesc);
       if (style < 0 || style > static_cast<int>(SurveyPointLabelStyle::ElevDesc)) throw std::runtime_error("Invalid point label style.");
       point.labelStyle = static_cast<SurveyPointLabelStyle>(style);
+      if (item.contains("capturedAtIso") && item["capturedAtIso"].is_string())
+        point.capturedAtIso = item["capturedAtIso"].get<std::string>();
+      point.shotOrder = item.value("shotOrder", 0);
+      point.setupNumber = item.value("setupNumber", 0);
       points.push_back(std::move(point));
     }
   } catch (const std::exception& error) {

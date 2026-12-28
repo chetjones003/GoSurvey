@@ -116,6 +116,7 @@ gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
     src/survey/src/FieldBuildingSquare.cpp
     src/survey/src/FieldTrees.cpp
     src/survey/src/FieldPhotos.cpp
+    src/survey/src/FieldReplay.cpp
     src/survey/src/FieldUtilityNetwork.cpp
     src/survey/src/FieldToFinish.cpp
     src/survey/src/FieldReview.cpp

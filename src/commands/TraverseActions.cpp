@@ -59,11 +59,11 @@ int CommitTraverseToDrawing(AppCommandState& state, const TraverseData& data,
   const auto projectUid = state.drawingTabs[state.activeDrawingIdx].projectUid;
   for (const auto& project : state.openProjects)
     if (project.uid == projectUid && project.readOnly) { log.push_back("TRAVERSE: the project is read-only; no points committed."); return 0; }
-  struct Point { int id; double e, n, z; std::string name; };
+  struct Point { int id; double e, n, z; std::string name; std::string timestampIso; int shotOrder = 0; int setupNumber = 0; };
   std::vector<Point> points;
   std::unordered_set<int> ids;
   std::unordered_set<std::string> names;
-  auto append = [&](int id, double e, double n, double z) {
+  auto append = [&](int id, double e, double n, double z, const std::string& ts = {}, int order = 0, int setupNum = 0) {
     if (!std::isfinite(e) || !std::isfinite(n) || !std::isfinite(z)) return false;
     if (accepted) for (std::size_t i = 0; i < accepted->stationIds.size(); ++i) {
       if (accepted->stationIds[i] != id) continue;
@@ -74,7 +74,7 @@ int CommitTraverseToDrawing(AppCommandState& state, const TraverseData& data,
     if (!ids.insert(id).second) return true;
     const std::string* name = TraverseStationName(data, id);
     if (name && !name->empty()) names.insert(*name);
-    points.push_back({id, e, n, z, name && *name != std::to_string(id) ? *name : std::string()});
+    points.push_back({id, e, n, z, name && *name != std::to_string(id) ? *name : std::string(), ts, order, setupNum});
     return true;
   };
   bool valid = false;
@@ -89,16 +89,19 @@ int CommitTraverseToDrawing(AppCommandState& state, const TraverseData& data,
       valid &= append(station.id, station.easting.value, station.northing.value,
           station.elevation.present ? station.elevation.value : 0.0);
   for (const auto& leg : data.legs) if (leg.computed)
-    valid &= append(leg.stationId, leg.computedEasting, leg.computedNorthing, leg.computedElevation);
+    valid &= append(leg.stationId, leg.computedEasting, leg.computedNorthing, leg.computedElevation,
+                    leg.timestampIso, leg.sourceOrder, leg.setupNumber);
   // A tie is one mark sighted from several setups, and each sight has its own id. The adjusted position
   // goes in first; the other sights of that mark are checks, not more points.
   if (accepted) for (const auto& shot : data.sideShots)
     if (shot.computed && std::find(accepted->stationIds.begin(), accepted->stationIds.end(), shot.stationId) != accepted->stationIds.end())
-      valid &= append(shot.stationId, shot.computedEasting, shot.computedNorthing, shot.computedElevation);
+      valid &= append(shot.stationId, shot.computedEasting, shot.computedNorthing, shot.computedElevation,
+                      shot.timestampIso, shot.sourceOrder, shot.setupNumber);
   for (const auto& shot : data.sideShots) if (shot.computed) {
     const std::string* name = TraverseStationName(data, shot.stationId);
     if (name && names.count(*name)) continue;
-    valid &= append(shot.stationId, shot.computedEasting, shot.computedNorthing, shot.computedElevation);
+    valid &= append(shot.stationId, shot.computedEasting, shot.computedNorthing, shot.computedElevation,
+                    shot.timestampIso, shot.sourceOrder, shot.setupNumber);
   }
   for (const auto& vector : data.gpsVectors) if (vector.computed)
     valid &= append(vector.toStationId, vector.computedToEasting, vector.computedToNorthing, vector.computedToElevation);
@@ -111,12 +114,21 @@ int CommitTraverseToDrawing(AppCommandState& state, const TraverseData& data,
   state.drawing.createPointsOpts.sequentialNumbering = false;
   state.drawing.createPointsOpts.duplicatePolicy = SurveyDuplicatePolicy::Renumber;
   const auto before = state.drawing.surveyPoints.size();
+  int orderOffset = 0;
+  for (const auto& sp : state.drawing.surveyPoints) orderOffset = std::max(orderOffset, sp.shotOrder);
   for (const auto& point : points) {
     state.drawing.createPointsOpts.startNumber = point.id;
     state.drawing.createPointsNextId = point.id;
     state.drawing.createPointsOpts.defaultDescription = point.name.empty() ? options.defaultDescription : point.name;
+    const std::size_t countBefore = state.drawing.surveyPoints.size();
     TryPlaceSurveyPoint(state, point.e - state.drawing.worldDocumentOriginX,
         point.n - state.drawing.worldDocumentOriginY, point.z, log, false);
+    if (state.drawing.surveyPoints.size() > countBefore) {
+      SurveyPoint& added = state.drawing.surveyPoints.back();
+      if (!point.timestampIso.empty()) added.capturedAtIso = point.timestampIso;
+      if (point.shotOrder > 0) added.shotOrder = point.shotOrder + orderOffset;
+      if (point.setupNumber > 0) added.setupNumber = point.setupNumber;
+    }
   }
   state.drawing.createPointsOpts = options;
   const int count = static_cast<int>(state.drawing.surveyPoints.size() - before);

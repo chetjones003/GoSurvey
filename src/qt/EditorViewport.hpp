@@ -175,7 +175,7 @@ private:
   /// Everything the annotation layer's picture depends on besides the drawing's position on the screen.
   struct AnnotationLayerKey {
     std::array<double, 8> view{};  ///< world units per pixel, orientation, projection, pixel ratio
-    std::array<std::int64_t, 7> revisions{};
+    std::array<std::int64_t, 9> revisions{};
     std::vector<int> lit;  ///< selected, hovered and boxed objects and points
     std::vector<std::uint64_t> hidden;
     bool operator==(const AnnotationLayerKey& o) const {

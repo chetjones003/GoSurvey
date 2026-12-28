@@ -87,6 +87,31 @@
   bool showFieldPhotosDialog = false;            ///< Field Photos folder match & manager dialog (issue #1868).
   int fieldPhotoViewerPointId = 0;               ///< Non-zero opens the photo lightbox for this SurveyPoint::id (#1868).
   std::string fieldPhotoViewerInitialId;         ///< Optional FieldPhotoLink::id to focus when opening the lightbox.
+  bool showFieldReplayDock = false;              ///< Field Day Replay timeline dock panel (issue #1869).
+  /// Transient session-only state driving viewport rendering during Field Day Replay (#1869).
+  struct FieldReplayViewportState {
+    bool active = false;
+    int currentShotIndex = -1;
+    int setupFilter = -1;                        ///< -1 = all setups, 0 = GNSS/unassigned, >0 = setupNumber.
+    bool showTrail = true;
+    bool ghostFutureShots = false;
+    std::uint64_t revision = 0;
+    std::unordered_set<int> visiblePointIds;     ///< Points shot at or before currentShotIndex.
+    std::unordered_set<int> filteredAllPointIds; ///< All points in the active setup filter.
+    int currentPointId = 0;
+    struct TrailPoint {
+      double easting = 0.0;
+      double northing = 0.0;
+      double elevation = 0.0;
+      int pointId = 0;
+      bool startsNewSegment = false;
+      bool isGapBreak = false;
+    };
+    std::vector<TrailPoint> trail;
+    std::string hudTitle;
+    std::string hudSubtitle;
+    int pendingJumpToPointId = 0;                ///< Set on viewport click to jump the replay timeline to a shot.
+  } fieldReplay;
   /// Set by DoUndo/DoRedo when a drawing snapshot restores a different remembered-alias set (issue #1862).
   bool pendingF2fAliasSync = false;
   std::vector<GoSurvey::Survey::f2f::FieldCodeAlias> pendingF2fAliasesBefore;

@@ -434,6 +434,122 @@ void DrawFieldPhotoBadge(QPainter& painter, const QRectF& r, int photoCount, boo
   painter.restore();
 }
 
+void DrawFieldReplayTrail(QPainter& painter, const AppCommandState& state, const Camera& camera,
+                          double width, double height) {
+  const auto& replay = state.fieldReplay;
+  if (!replay.active || !replay.showTrail || replay.trail.size() < 2) return;
+
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  const std::size_t n = replay.trail.size();
+  for (std::size_t i = 1; i < n; ++i) {
+    const auto& a = replay.trail[i - 1];
+    const auto& b = replay.trail[i];
+    float ax = 0, ay = 0, bx = 0, by = 0;
+    camera.WorldToScreen(a.easting, a.northing, a.elevation, width, height, &ax, &ay);
+    camera.WorldToScreen(b.easting, b.northing, b.elevation, width, height, &bx, &by);
+    if (!std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(bx) || !std::isfinite(by)) continue;
+    const double segLen = std::hypot(bx - ax, by - ay);
+    if (segLen < 0.5) continue;
+
+    if (b.startsNewSegment) {
+      // Gap or setup move: draw a subtle dashed connector so the jump is readable without pretending continuous walk.
+      QColor gapColor = b.isGapBreak ? QColor(245, 158, 11, 130) : QColor(148, 163, 184, 115);
+      QPen dashPen(gapColor, 1.4, Qt::DashLine, Qt::RoundCap);
+      painter.setPen(dashPen);
+      painter.drawLine(QPointF(ax, ay), QPointF(bx, by));
+      continue;
+    }
+
+    // Age gradient: older segments fade softly, latest segments glow cyan -> warm amber.
+    const double age = (n <= 2) ? 1.0 : static_cast<double>(i) / static_cast<double>(n - 1);
+    const int alpha = static_cast<int>(70 + 165 * age);
+    const int r = static_cast<int>(56 + (245 - 56) * std::max(0.0, (age - 0.72) / 0.28));
+    const int g = static_cast<int>(189 + (196 - 189) * age);
+    const int bl = static_cast<int>(248 - (248 - 72) * std::max(0.0, (age - 0.72) / 0.28));
+    const double penW = 1.6 + 1.6 * age;
+    painter.setPen(QPen(QColor(r, g, bl, alpha), penW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawLine(QPointF(ax, ay), QPointF(bx, by));
+
+    // Small directional arrowhead on sufficiently long recent segments.
+    if (segLen >= 22.0 && age >= 0.35) {
+      const double ux = (bx - ax) / segLen;
+      const double uy = (by - ay) / segLen;
+      const double mx = ax + (bx - ax) * 0.55;
+      const double my = ay + (by - ay) * 0.55;
+      const double headLen = 5.5;
+      const double headW = 3.2;
+      const QPointF tip(mx + ux * headLen * 0.5, my + uy * headLen * 0.5);
+      const QPointF left(mx - ux * headLen * 0.5 - uy * headW, my - uy * headLen * 0.5 + ux * headW);
+      const QPointF right(mx - ux * headLen * 0.5 + uy * headW, my - uy * headLen * 0.5 - ux * headW);
+      painter.drawLine(left, tip);
+      painter.drawLine(right, tip);
+    }
+  }
+  painter.restore();
+}
+
+void DrawFieldReplayCurrentBeacon(QPainter& painter, double x, double y, double markerHalf) {
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  const double innerR = std::clamp(markerHalf + 5.0, 9.0, 18.0);
+  const double outerR = innerR + 6.0;
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(QColor(56, 189, 248, 48));
+  painter.drawEllipse(QPointF(x, y), outerR, outerR);
+  painter.setPen(QPen(QColor(250, 204, 21, 245), 2.4));
+  painter.setBrush(QColor(250, 204, 21, 36));
+  painter.drawEllipse(QPointF(x, y), innerR, innerR);
+  painter.setPen(QPen(QColor(15, 23, 42, 210), 1.0));
+  painter.setBrush(Qt::NoBrush);
+  painter.drawEllipse(QPointF(x, y), innerR + 1.4, innerR + 1.4);
+  painter.restore();
+}
+
+void DrawFieldReplayHud(QPainter& painter, const AppCommandState& state, double width) {
+  const auto& replay = state.fieldReplay;
+  if (!replay.active || replay.hudTitle.empty() || width < 220.0) return;
+
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  QFont titleFont = painter.font();
+  titleFont.setPixelSize(12);
+  titleFont.setWeight(QFont::DemiBold);
+  QFont subFont = painter.font();
+  subFont.setPixelSize(10);
+  subFont.setWeight(QFont::Normal);
+
+  const QString title = QString::fromUtf8(replay.hudTitle.c_str());
+  const QString sub = QString::fromUtf8(replay.hudSubtitle.c_str());
+  const QFontMetricsF tfm(titleFont);
+  const QFontMetricsF sfm(subFont);
+  const double textW = std::max(tfm.horizontalAdvance(title), sfm.horizontalAdvance(sub));
+  const double boxW = std::min(width - 28.0, std::max(180.0, textW + 34.0));
+  const double boxH = sub.isEmpty() ? 30.0 : 44.0;
+  const QRectF box(14.0, 14.0, boxW, boxH);
+
+  painter.setPen(QPen(QColor(56, 189, 248, 170), 1.2));
+  painter.setBrush(QColor(15, 23, 42, 218));
+  painter.drawRoundedRect(box, 7.0, 7.0);
+
+  // Accent live dot
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(QColor("#facc15"));
+  painter.drawEllipse(QPointF(box.left() + 12.0, box.top() + 14.0), 3.6, 3.6);
+
+  painter.setFont(titleFont);
+  painter.setPen(QColor("#f8fafc"));
+  painter.drawText(QRectF(box.left() + 22.0, box.top() + 4.0, box.width() - 28.0, 18.0),
+                   Qt::AlignVCenter | Qt::AlignLeft, tfm.elidedText(title, Qt::ElideRight, box.width() - 28.0));
+  if (!sub.isEmpty()) {
+    painter.setFont(subFont);
+    painter.setPen(QColor("#94a3b8"));
+    painter.drawText(QRectF(box.left() + 22.0, box.top() + 22.0, box.width() - 28.0, 16.0),
+                     Qt::AlignVCenter | Qt::AlignLeft, sfm.elidedText(sub, Qt::ElideRight, box.width() - 28.0));
+  }
+  painter.restore();
+}
+
 }  // namespace
 
 void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, double width, double height,
@@ -450,9 +566,28 @@ void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, double 
   }
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing);
+  const bool replayActive = state.fieldReplay.active;
+  if (replayActive) {
+    DrawFieldReplayTrail(painter, state, camera, width, height);
+  }
+  double currentBeaconX = 0.0, currentBeaconY = 0.0, currentBeaconHalf = 6.0;
+  bool haveCurrentBeacon = false;
   for (std::size_t i = 0; i < state.drawing.surveyPoints.size(); ++i) {
     SurveyPoint moved;
     const auto& point = PreviewSurveyPoint(state.drawing.surveyPoints[i], preview, moved);
+    bool replayGhost = false;
+    if (replayActive) {
+      const bool isVisible =
+          state.fieldReplay.visiblePointIds.find(point.id) != state.fieldReplay.visiblePointIds.end();
+      if (!isVisible) {
+        if (state.fieldReplay.ghostFutureShots &&
+            state.fieldReplay.filteredAllPointIds.find(point.id) != state.fieldReplay.filteredAllPointIds.end()) {
+          replayGhost = true;
+        } else {
+          continue;
+        }
+      }
+    }
     if (viewport && IsLayerFrozenInViewport(*viewport, point.layer)) continue;
     const auto layer = std::find_if(state.drawing.drawingLayerTable.begin(), state.drawing.drawingLayerTable.end(),
         [&point](const auto& row) { return row.name == point.layer; });
@@ -497,6 +632,16 @@ void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, double 
     const bool selected = std::find(state.selectedSurveyPointIndices.begin(), state.selectedSurveyPointIndices.end(),
         static_cast<int>(i)) != state.selectedSurveyPointIndices.end();
     const bool hovered = state.viewportHoverSurveyPointIndex == static_cast<int>(i);
+    if (replayActive && !replayGhost && point.id == state.fieldReplay.currentPointId) {
+      currentBeaconX = x;
+      currentBeaconY = y;
+      currentBeaconHalf = half;
+      haveCurrentBeacon = true;
+    }
+    if (replayGhost) {
+      painter.save();
+      painter.setOpacity(0.22);
+    }
     if (markerVisible) {
       QColor markerColor("#f97316");
       if (pointStyle != nullptr) {
@@ -557,12 +702,21 @@ void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, double 
         painter.restore();
       }
     }
-    if (!photoCounts.empty() && markerVisible) {
+    if (!photoCounts.empty() && markerVisible && !replayGhost) {
       if (const auto pit = photoCounts.find(point.id); pit != photoCounts.end() && pit->second > 0) {
         const QRectF badge = FieldPhotoBadgeScreenRect(x, y, half, pit->second);
         DrawFieldPhotoBadge(painter, badge, pit->second, selected || hovered);
       }
     }
+    if (replayGhost) {
+      painter.restore();
+    }
+  }
+  if (haveCurrentBeacon) {
+    DrawFieldReplayCurrentBeacon(painter, currentBeaconX, currentBeaconY, currentBeaconHalf);
+  }
+  if (replayActive) {
+    DrawFieldReplayHud(painter, state, width);
   }
   painter.restore();
 }
@@ -581,6 +735,10 @@ int HitTestFieldPhotoBadge(const AppCommandState& state, double width, double he
   const auto right = camera.RightWorld();
   for (std::size_t i = 0; i < state.drawing.surveyPoints.size(); ++i) {
     const SurveyPoint& point = state.drawing.surveyPoints[i];
+    if (state.fieldReplay.active &&
+        state.fieldReplay.visiblePointIds.find(point.id) == state.fieldReplay.visiblePointIds.end()) {
+      continue;
+    }
     const auto pit = photoCounts.find(point.id);
     if (pit == photoCounts.end() || pit->second <= 0) continue;
     if (viewport && IsLayerFrozenInViewport(*viewport, point.layer)) continue;
@@ -1768,6 +1926,10 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, dou
     const SurveyPointLabelStyleDefinition* civilLabel = nullptr;
     const SurveyPointStyleDefinition* pointMarker = nullptr;
     if (owner) {
+      if (state.fieldReplay.active &&
+          state.fieldReplay.visiblePointIds.find(owner->id) == state.fieldReplay.visiblePointIds.end()) {
+        continue;
+      }
       if (!shown(FindDrawingLayerRowCi(state, owner->layer))) continue;
       for (const auto& style : state.drawing.surveyPointLabelStyles) {
         if (style.name == owner->labelStyleName && !style.civilTextContents.empty()) {

@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <GoSurvey/Survey/FieldPhotos.hpp>
+#include <GoSurvey/Survey/FieldReplay.hpp>
 #include <GoSurvey/Survey/FieldReview.hpp>
 #include <GoSurvey/Survey/FieldToFinish.hpp>
 
@@ -1974,5 +1975,108 @@ TEST_CASE("Field photos: EXIF parsing, filename extraction, and GPS/CRS matching
     CHECK(rTimed.ambiguousCount == 0);
     CHECK(rTimed.entries[0].status == PhotoMatchStatus::Matched);
     CHECK(rTimed.entries[0].matchedPointId == 216);
+  }
+}
+
+TEST_CASE("Field Day Replay parses timestamps and builds chronological timeline (#1869)", "[f2f][replay]") {
+  using namespace GoSurvey::Survey;
+
+  SECTION("Timestamp normalization handles ISO, EXIF, US, RW5 DT/TM, and rejects invalid dates") {
+    std::string iso;
+    std::int64_t sec1 = 0, sec2 = 0;
+    REQUIRE(ParseFieldTimestampIso("2026-05-14T09:15:32.450Z", {}, &iso, &sec1));
+    CHECK(iso == "2026-05-14 09:15:32");
+
+    REQUIRE(ParseFieldTimestampIso("2026:05:14 09:16:32", {}, &iso, &sec2));
+    CHECK(iso == "2026-05-14 09:16:32");
+    CHECK(sec2 - sec1 == 60);
+
+    REQUIRE(ParseFieldTimestampIso("05/14/2026 1:05:09 PM", {}, &iso));
+    CHECK(iso == "2026-05-14 13:05:09");
+
+    std::string ymd;
+    REQUIRE(ExtractFieldDateYmd("DT05-14-2026", &ymd));
+    CHECK(ymd == "2026-05-14");
+    REQUIRE(ParseFieldTimestampIso("TM08:30:15", ymd, &iso));
+    CHECK(iso == "2026-05-14 08:30:15");
+
+    CHECK_FALSE(ParseFieldTimestampIso("2026-02-30 10:00:00", {}, &iso));
+    CHECK_FALSE(ParseFieldTimestampIso("2026-13-01 10:00:00", {}, &iso));
+    CHECK_FALSE(ParseFieldTimestampIso("2026-05-14 25:00:00", {}, &iso));
+    CHECK_FALSE(ParseFieldTimestampIso("not a timestamp", {}, &iso));
+  }
+
+  SECTION("Chronological sorting detects out-of-sequence IDs, lunch gaps, setup moves, and filters") {
+    std::vector<SurveyPoint> pts;
+    auto addPt = [&](int id, double e, double n, const char* code, const char* ts, int order, int setup) {
+      SurveyPoint p = MakePoint(id, e, n, 100.0, code);
+      p.capturedAtIso = ts;
+      p.shotOrder = order;
+      p.setupNumber = setup;
+      pts.push_back(p);
+    };
+    // Stored in point-ID order, NOT capture order: Pt 103 was actually shot AFTER Pt 105 (out-of-sequence!),
+    // followed by a 45-minute lunch break, then a move to Setup 2.
+    addPt(101, 0.0, 0.0, "EP1 BEG", "2026-05-14 08:30:00", 1, 1);
+    addPt(102, 20.0, 0.0, "EP1", "2026-05-14 08:32:00", 2, 1);
+    addPt(103, 60.0, 10.0, "MH", "2026-05-14 08:36:00", 4, 1);     // out-of-sequence!
+    addPt(105, 40.0, 0.0, "EP1 END", "2026-05-14 08:34:00", 3, 1);
+    addPt(106, 80.0, 20.0, "BLDG1 BEG", "2026-05-14 09:21:00", 5, 1);  // 45m gap (lunch/break)
+    addPt(107, 120.0, 40.0, "BLDG1", "2026-05-14 09:40:00", 6, 2);     // 19m gap + setup move
+    addPt(108, 150.0, 60.0, "TREE 12 OAK", "2026-05-14 09:45:00", 7, 0);  // GNSS shot
+
+    const FieldReplayTimeline tl = BuildFieldReplayTimeline(pts);
+    REQUIRE(tl.hasRealTimestamps);
+    REQUIRE(tl.shots.size() == 7);
+    CHECK(tl.shots[0].pointId == 101);
+    CHECK(tl.shots[1].pointId == 102);
+    CHECK(tl.shots[2].pointId == 105);
+    CHECK(tl.shots[3].pointId == 103);
+    CHECK(tl.shots[3].isOutOfSequence);
+    CHECK(tl.outOfSequenceCount == 1);
+    REQUIRE(tl.outOfSequenceShotIndices.size() == 1);
+    CHECK(tl.outOfSequenceShotIndices[0] == 3);
+
+    // Gaps >= 15 min: 45m break before Pt 106, and 19m setup move before Pt 107.
+    REQUIRE(tl.gaps.size() == 2);
+    CHECK(tl.gaps[0].durationSeconds == 45 * 60);
+    CHECK_FALSE(tl.gaps[0].isSetupMove);
+    CHECK(tl.shots[4].startsNewSegment);
+    CHECK(tl.gaps[1].durationSeconds == 19 * 60);
+    CHECK(tl.gaps[1].isSetupMove);
+    CHECK(tl.shots[5].startsNewSegment);
+    CHECK(tl.shots[6].isSetupChangeAfterPrev);
+    CHECK(tl.shots[6].startsNewSegment);
+
+    // Click-to-jump and scrubber fraction lookup
+    CHECK(FindFieldReplayShotByPointId(tl, 103) == 3);
+    CHECK(FindFieldReplayShotAtFraction(tl, 0.0) == 0);
+    CHECK(FindFieldReplayShotAtFraction(tl, 1.0) == 6);
+
+    // Filter by Setup 2 keeps all setups in dropdown list but only Setup 2 shots in timeline.
+    FieldReplayOptions s2Opts;
+    s2Opts.setupFilter = 2;
+    const FieldReplayTimeline tlS2 = BuildFieldReplayTimeline(pts, nullptr, s2Opts);
+    REQUIRE(tlS2.shots.size() == 1);
+    CHECK(tlS2.shots[0].pointId == 107);
+    CHECK(tlS2.setups.size() == 3);  // Setup 1, Setup 2, GNSS
+  }
+
+  SECTION("Untimestamped drawings fall back cleanly to capture order") {
+    std::vector<SurveyPoint> pts;
+    SurveyPoint a = MakePoint(200, 0.0, 0.0, 10.0, "EP1");
+    a.shotOrder = 2;
+    SurveyPoint b = MakePoint(100, 10.0, 0.0, 10.0, "EP1");
+    b.shotOrder = 1;
+    pts.push_back(a);
+    pts.push_back(b);
+
+    const FieldReplayTimeline tl = BuildFieldReplayTimeline(pts);
+    CHECK_FALSE(tl.hasRealTimestamps);
+    REQUIRE(tl.shots.size() == 2);
+    CHECK(tl.shots[0].pointId == 100);
+    CHECK(tl.shots[1].pointId == 200);
+    CHECK(tl.shots[0].timelineFraction == Catch::Approx(0.0));
+    CHECK(tl.shots[1].timelineFraction == Catch::Approx(1.0));
   }
 }

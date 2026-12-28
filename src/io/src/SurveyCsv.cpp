@@ -4,6 +4,7 @@
 #include "CadCommands.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "SurveyCsvValidate.hpp"
+#include "GoSurvey/Survey/FieldReplay.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 
 #include <algorithm>
@@ -230,8 +231,66 @@ struct ParseOutcome {
   double worldN = 0.0;
 };
 
+struct CsvTimeColumns {
+  int timestampCol = -1;
+  int dateCol = -1;
+  int timeCol = -1;
+};
+
+CsvTimeColumns DetectCsvTimeColumns(const std::vector<std::string>& headerCells, SurveyCsvLayout layout) {
+  CsvTimeColumns cols;
+  const std::size_t minExtra = LayoutHasPointId(layout) ? 5u : 3u;
+  for (std::size_t i = minExtra; i < headerCells.size(); ++i) {
+    std::string h = Trim(headerCells[i]);
+    std::transform(h.begin(), h.end(), h.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (h == "timestamp" || h == "datetime" || h == "date_time" || h == "date/time" ||
+        h == "captured" || h == "captured_at" || h == "collected" || h == "collected_at" ||
+        h == "utc" || h == "local_time") {
+      if (cols.timestampCol < 0) cols.timestampCol = static_cast<int>(i);
+    } else if (h == "date" || h == "shot_date") {
+      if (cols.dateCol < 0) cols.dateCol = static_cast<int>(i);
+    } else if (h == "time" || h == "shot_time") {
+      if (cols.timeCol < 0) cols.timeCol = static_cast<int>(i);
+    }
+  }
+  return cols;
+}
+
+std::string ExtractCsvRowTimestampIso(const std::vector<std::string>& cells, SurveyCsvLayout layout,
+                                      const CsvTimeColumns& cols) {
+  std::string iso;
+  if (cols.timestampCol >= 0 && static_cast<std::size_t>(cols.timestampCol) < cells.size()) {
+    if (GoSurvey::Survey::ParseFieldTimestampIso(cells[static_cast<std::size_t>(cols.timestampCol)], {}, &iso)) {
+      return iso;
+    }
+  }
+  if (cols.dateCol >= 0 && cols.timeCol >= 0 &&
+      static_cast<std::size_t>(cols.dateCol) < cells.size() &&
+      static_cast<std::size_t>(cols.timeCol) < cells.size()) {
+    std::string ymd;
+    if (GoSurvey::Survey::ExtractFieldDateYmd(cells[static_cast<std::size_t>(cols.dateCol)], &ymd) &&
+        GoSurvey::Survey::ParseFieldTimestampIso(cells[static_cast<std::size_t>(cols.timeCol)], ymd, &iso)) {
+      return iso;
+    }
+  }
+  if (cols.timeCol >= 0 && static_cast<std::size_t>(cols.timeCol) < cells.size()) {
+    if (GoSurvey::Survey::ParseFieldTimestampIso(cells[static_cast<std::size_t>(cols.timeCol)], {}, &iso)) {
+      return iso;
+    }
+  }
+  // Auto-detect an unlabelled trailing full date+time column (e.g. col 5 in PENZD + Timestamp).
+  const std::size_t minExtra = LayoutHasPointId(layout) ? 5u : 3u;
+  for (std::size_t i = minExtra; i < cells.size(); ++i) {
+    if (GoSurvey::Survey::ParseFieldTimestampIso(cells[i], {}, &iso)) {
+      return iso;
+    }
+  }
+  return {};
+}
+
 ParseOutcome ParseDataRow(const std::vector<std::string>& cells, SurveyCsvLayout layout, bool hasIdColumn,
-                          int* autoIdCounter) {
+                          int* autoIdCounter, const CsvTimeColumns* timeCols = nullptr) {
   ParseOutcome o;
   // REQ-041: elevation (Z) and the trailing description are optional. The required
   // minimum is the ID (if present) plus the two horizontal coordinates: P,N,E for the
@@ -340,6 +399,10 @@ ParseOutcome ParseDataRow(const std::vector<std::string>& cells, SurveyCsvLayout
   // is the whole point of keeping the raw one.
   o.pt.rawDescription = desc;
   o.pt.layer = "0";
+  {
+    const CsvTimeColumns defaultCols;
+    o.pt.capturedAtIso = ExtractCsvRowTimestampIso(cells, layout, timeCols ? *timeCols : defaultCols);
+  }
   o.ok = true;
   return o;
 }
@@ -589,18 +652,22 @@ bool SurveyCsvReadPoints(const char* pathUtf8, SurveyCsvLayout layout, bool skip
 
   const bool hasId = LayoutHasPointId(layout);
   int autoId = 1;
+  int shotOrder = 0;
+  CsvTimeColumns timeCols;
   std::string line;
   size_t lineNo = 0;
 
   while (NextLine(f, &line)) {
     ++lineNo;
-    if (skipFirstRow && lineNo == 1)
+    if (skipFirstRow && lineNo == 1) {
+      timeCols = DetectCsvTimeColumns(SplitCsvLine(line), layout);
       continue;
+    }
     if (Trim(line).empty())
       continue;
     std::vector<std::string> cells = SplitCsvLine(line);
     int counter = autoId;
-    ParseOutcome pr = ParseDataRow(cells, layout, hasId, hasId ? nullptr : &counter);
+    ParseOutcome pr = ParseDataRow(cells, layout, hasId, hasId ? nullptr : &counter, &timeCols);
     if (!pr.ok) {
       if (skippedOut)
         ++*skippedOut;
@@ -608,6 +675,7 @@ bool SurveyCsvReadPoints(const char* pathUtf8, SurveyCsvLayout layout, bool skip
     }
     if (!hasId)
       autoId = counter;
+    pr.pt.shotOrder = ++shotOrder;
     out->push_back(std::move(pr.pt));  // seeded with the world coordinates, in double
   }
   if (f.bad()) {
@@ -714,20 +782,25 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log,
   size_t lineNo = 0;
   int imported = 0;
   int skipped = 0;
+  int shotOrder = 0;
+  for (const auto& pt : st.drawing.surveyPoints) shotOrder = std::max(shotOrder, pt.shotOrder);
+  CsvTimeColumns timeCols;
   std::vector<SurveyPoint> pending;
   std::unordered_set<int> used;
   for (const auto& point : st.drawing.surveyPoints) used.insert(point.id);
 
   while (NextLine(f, &line)) {
     ++lineNo;
-    if (st.surveyImportCsvSkipFirstRow && lineNo == 1)
+    if (st.surveyImportCsvSkipFirstRow && lineNo == 1) {
+      timeCols = DetectCsvTimeColumns(SplitCsvLine(line), layout);
       continue;
+    }
     if (Trim(line).empty())
       continue;
 
     std::vector<std::string> cells = SplitCsvLine(line);
     int counter = autoId;
-    ParseOutcome pr = ParseDataRow(cells, layout, hasId, hasId ? nullptr : &counter);
+    ParseOutcome pr = ParseDataRow(cells, layout, hasId, hasId ? nullptr : &counter, &timeCols);
     if (!pr.ok) {
       log.push_back("IMPORTPOINTS line " + std::to_string(lineNo) + ": " + pr.err + " — skipped.");
       ++skipped;
@@ -746,6 +819,7 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log,
     pr.pt.easting = pr.worldE - st.drawing.worldDocumentOriginX;
     pr.pt.northing = pr.worldN - st.drawing.worldDocumentOriginY;
     if (!std::isfinite(pr.pt.easting) || !std::isfinite(pr.pt.northing)) { ++skipped; continue; }
+    pr.pt.shotOrder = ++shotOrder;
     pending.push_back(std::move(pr.pt));
     ++imported;
     if (!hasId)

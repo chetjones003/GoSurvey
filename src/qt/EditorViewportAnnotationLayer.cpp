@@ -22,7 +22,9 @@ EditorViewport::AnnotationLayerKey EditorViewport::CurrentAnnotationLayerKey(con
                    m_State.activeDrawingIdx >= 0 && static_cast<std::size_t>(m_State.activeDrawingIdx) < m_State.drawingTabs.size()
                        ? static_cast<std::int64_t>(m_State.drawingTabs[static_cast<std::size_t>(m_State.activeDrawingIdx)].uid) : -1,
                    m_State.cadGpuRevision, m_State.cadGpuCacheRevision, m_RenderRevision,
-                   m_State.currentAnnotationScaleIndex, qApp->property("cadLightTheme").toBool()};
+                   m_State.currentAnnotationScaleIndex, qApp->property("cadLightTheme").toBool(),
+                   m_State.fieldReplay.active ? 1 : 0,
+                   static_cast<std::int64_t>(m_State.fieldReplay.revision)};
   const auto light = [&key](const SelectedEntity& e) {
     key.lit.push_back(static_cast<int>(e.type));
     key.lit.push_back(e.index);

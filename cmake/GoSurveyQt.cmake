@@ -62,6 +62,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorFieldToFinishTemplate.cpp
   src/qt/EditorFieldReview.cpp
   src/qt/EditorFieldPhotos.cpp
+  src/qt/EditorFieldReplay.cpp
   src/qt/EditorRawObs.cpp
   src/qt/EditorClientStandard.cpp
   src/qt/EditorPointLabelStyleComposer.cpp
@@ -158,7 +159,8 @@ set_source_files_properties(
   # Their file-local helpers (Utf8, StdUtf8, BoolLabel, FromUtf8, ...) share names with other files'.
   src/qt/EditorPointStyleDialog.cpp src/qt/EditorPointTableDialog.cpp
   src/qt/EditorFieldToFinish.cpp src/qt/EditorFieldToFinishTemplate.cpp src/qt/EditorFieldReview.cpp
-  src/qt/EditorFieldPhotos.cpp src/qt/EditorRawObs.cpp src/qt/EditorClientStandard.cpp
+  src/qt/EditorFieldPhotos.cpp
+  src/qt/EditorFieldReplay.cpp src/qt/EditorRawObs.cpp src/qt/EditorClientStandard.cpp
   src/qt/SvgIconEngine.cpp
   src/qt/ReleaseNotes.cpp  # Batched after files that include windows.h, whose macros break EditorWindow.hpp.
   src/renderer/src/ViewportRenderer.cpp src/renderer/src/ViewportDevice.cpp

@@ -1907,6 +1907,7 @@ void EditorWindow::Refresh() {
   SyncSurveyPointDisplay();
   SyncAlignmentLayout();  // REQ-486: the docked layout table follows undo, grips, commands and tab switches
   SyncAlignmentLayoutTools();  // REQ-485.1: the layout toolbar follows the alignment being laid out
+  SyncFieldReplayDock();  // Issue #1869: timeline dock follows viewport clicks, imports, and tab switches
   const QSignalBlocker tabBlock(m_Tabs);
   const int homeTabs = static_cast<int>(m_State.openProjects.size());
   const int tabCount = homeTabs + static_cast<int>(m_State.drawingTabs.size());

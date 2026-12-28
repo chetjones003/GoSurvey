@@ -26,11 +26,12 @@ struct RawKnownPoint {
   bool hasElevation = false;
   std::string rawCode;
   int sourceLine = 0;
+  std::string timestampIso;  ///< Normalized capture timestamp "YYYY-MM-DD HH:MM:SS" if present (#1869).
 
   [[nodiscard]] bool operator==(const RawKnownPoint& o) const {
     return name == o.name && pointId == o.pointId && easting == o.easting && northing == o.northing &&
            elevation == o.elevation && hasElevation == o.hasElevation && rawCode == o.rawCode &&
-           sourceLine == o.sourceLine;
+           sourceLine == o.sourceLine && timestampIso == o.timestampIso;
   }
   [[nodiscard]] bool operator!=(const RawKnownPoint& o) const { return !(*this == o); }
 };
@@ -55,6 +56,7 @@ struct RawSetup {
   double instrumentHeight = 0.0;
   bool hasInstrumentHeight = false;
   int sourceLine = 0;
+  std::string timestampIso;  ///< Setup timestamp "YYYY-MM-DD HH:MM:SS" if present in raw file (#1869).
 
   // Computed by ReduceRawObservations:
   double computedEasting = 0.0;
@@ -72,7 +74,8 @@ struct RawSetup {
            backsightName == o.backsightName && hasBacksightAzimuth == o.hasBacksightAzimuth &&
            backsightAzimuthDeg == o.backsightAzimuthDeg && backsightCircleDeg == o.backsightCircleDeg &&
            origInstrumentHeight == o.origInstrumentHeight && instrumentHeight == o.instrumentHeight &&
-           hasInstrumentHeight == o.hasInstrumentHeight && sourceLine == o.sourceLine;
+           hasInstrumentHeight == o.hasInstrumentHeight && sourceLine == o.sourceLine &&
+           timestampIso == o.timestampIso;
   }
   [[nodiscard]] bool operator!=(const RawSetup& o) const { return !(*this == o); }
 };
@@ -85,6 +88,8 @@ struct RawShot {
   RawRecordKind kind = RawRecordKind::SideShot;
   int setupIndex = -1;      ///< Index into RawObservationBook::setups, or -1 for standalone GNSS/control.
   int sourceLine = 0;       ///< 1-based line number in the imported raw file.
+  int shotOrder = 0;        ///< 1-based capture sequence order from the imported raw file (#1869).
+  std::string timestampIso; ///< Normalized capture timestamp "YYYY-MM-DD HH:MM:SS" if present (#1869).
 
   // Total-station raw measurement (reduced to Face-1 CW frame relative to backsight):
   double horizAngleDeg = 0.0;
@@ -129,7 +134,8 @@ struct RawShot {
 
   [[nodiscard]] bool operator==(const RawShot& o) const {
     return pointId == o.pointId && pointName == o.pointName && rawCode == o.rawCode && kind == o.kind &&
-           setupIndex == o.setupIndex && sourceLine == o.sourceLine && horizAngleDeg == o.horizAngleDeg &&
+           setupIndex == o.setupIndex && sourceLine == o.sourceLine && shotOrder == o.shotOrder &&
+           timestampIso == o.timestampIso && horizAngleDeg == o.horizAngleDeg &&
            hasHorizAngle == o.hasHorizAngle && vertAngleDeg == o.vertAngleDeg &&
            isZenithAngle == o.isZenithAngle && hasVertAngle == o.hasVertAngle && slopeDist == o.slopeDist &&
            hasSlopeDist == o.hasSlopeDist && horizDist == o.horizDist && hasHorizDist == o.hasHorizDist &&
