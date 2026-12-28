@@ -561,6 +561,8 @@ bool ApplyDrawingSettings(AppCommandState& st, int drawingInsUnits, float modelU
   st.drawing.drawingSettings = next;
   if (scaleChanged)
     SetDrawingPlotScale(st, modelUnitsPerPlottedInch);
+  if (unitsChanged)
+    RefreshFieldToFinishCurveLabels(st);
   BumpCadGpuCache(st);  // document property: marks the drawing modified
   log.push_back("Drawing Settings applied.");
   return true;

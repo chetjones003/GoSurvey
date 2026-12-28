@@ -3,6 +3,7 @@
 #include "ProjectAddFlow.hpp"
 
 #include "ConvertDrawing.hpp"
+#include "f2f/CadFieldToFinishCurveLabels.hpp"
 #include "DwgIo.hpp"
 #include "ProjectSettings.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
@@ -145,6 +146,7 @@ bool ChooseAddConvert(const AppCommandState& st, AddDrawingPlan* plan, std::vect
   // The drawing now speaks the project's coordinate system and unit.
   if (s->settings->insUnits >= 0)
     plan->drawing->drawing.drawingInsUnits = s->settings->insUnits;
+  RefreshFieldToFinishCurveLabels(*plan->drawing);
   if (!s->settings->zoneCode.empty())
     plan->drawing->drawing.drawingSettings.zoneCode = s->settings->zoneCode;
   plan->converted = true;

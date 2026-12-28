@@ -10,7 +10,6 @@
 #include <cmath>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -21,6 +20,9 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 /// Frame height of one text line, as a multiple of the text height.
 constexpr double kLineFrame = 1.667;
+/// MTEXT attachment points (DXF 71).
+constexpr int kAttachTopCentre = 2;
+constexpr int kAttachBottomCentre = 8;
 
 double TextHeight(const AppCommandState& st, const CadAnnotation& label) {
   return std::max<double>(CadAnnotationHeightWorld(label, st.drawing.modelUnitsPerPlottedInch), 1.e-6);
@@ -60,7 +62,7 @@ void PlaceLabel(const AppCommandState& st, const f2f::FittedCurve& c, double z, 
   label.kind = CadAnnotation::Kind::Mtext;
   label.text = CurveText(st, c);
   label.rotationRad = angle;
-  label.mtextAttach = below ? 2 : 8;  // top centre hangs under the curve, bottom centre stands on it
+  label.mtextAttach = below ? kAttachTopCentre : kAttachBottomCentre;  // hangs under the curve or stands on it
   const double reach = c.radius + 0.5 * TextHeight(st, label);
   label.insX = c.centerX + reach * std::cos(middle);
   label.insY = c.centerY + reach * std::sin(middle);
@@ -78,13 +80,21 @@ void SyncFieldToFinishCurveLabels(AppCommandState& st, const f2f::FieldToFinishR
   };
   std::vector<std::pair<std::string, Wanted>> wanted;
   if (d.fieldToFinish.curveLabels != DrawingContent::CurveLabelContent::Off) {
-    const std::unordered_set<std::string> detached(d.fieldToFinish.detachedKeys.begin(),
-                                                   d.fieldToFinish.detachedKeys.end());
+    // A detached label still stands for its arc when the arc gains or loses shots at one end.
+    std::vector<f2f::ParsedFieldToFinishKey> detached;
+    for (const std::string& key : d.fieldToFinish.detachedKeys)
+      if (f2f::ParsedFieldToFinishKey parsed = f2f::ParseFieldToFinishKey(key); parsed.isCurveLabel)
+        detached.push_back(std::move(parsed));
     for (const f2f::GeneratedString& gs : built.strings) {
       for (const f2f::FittedCurve& c : gs.curves) {
         if (c.keptStraight) continue;
-        std::string key = f2f::CurveLabelKey(gs.stringKey, gs.pointIds[c.fromVertex], gs.pointIds[c.toVertex]);
-        if (detached.count(key) == 0) wanted.emplace_back(std::move(key), Wanted{&gs, &c});
+        const int from = gs.pointIds[c.fromVertex], to = gs.pointIds[c.toVertex];
+        const bool freed = std::any_of(detached.begin(), detached.end(), [&](const f2f::ParsedFieldToFinishKey& k) {
+          return k.code == gs.code && k.stringNumber == gs.stringNumber &&
+                 (k.curveFromPointId == from || k.curveToPointId == to);
+        });
+        std::string key = f2f::CurveLabelKey(gs.stringKey, from, to);
+        if (!freed) wanted.emplace_back(std::move(key), Wanted{&gs, &c});
       }
     }
   }
@@ -128,9 +138,15 @@ void RescaleFieldToFinishCurveLabels(AppCommandState& st) {
     CadAnnotation& label = d.cadAnnotations[i];
     const double lines = 1.0 + static_cast<double>(std::count(label.text.begin(), label.text.end(), '\n'));
     const double oldHeight = std::fabs(label.boxMaxY - label.boxMinY) / (kLineFrame * lines);
-    const double shift = 0.5 * (TextHeight(st, label) - oldHeight) * (label.mtextAttach == 2 ? -1.0 : 1.0);
+    const double shift = 0.5 * (TextHeight(st, label) - oldHeight) * (label.mtextAttach == kAttachTopCentre ? -1.0 : 1.0);
     label.insX -= shift * std::sin(label.rotationRad);
     label.insY += shift * std::cos(label.rotationRad);
     PlaceFrame(st, label);
   }
+}
+
+void RefreshFieldToFinishCurveLabels(AppCommandState& st) {
+  const auto& attrs = st.drawing.cadAnnotationAttrs;
+  if (std::any_of(attrs.begin(), attrs.end(), [](const EntityAttributes& a) { return !a.fieldToFinishKey.empty(); }))
+    RebuildFieldToFinish(st);
 }

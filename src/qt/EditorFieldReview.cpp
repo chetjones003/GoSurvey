@@ -1157,7 +1157,7 @@ void EditorWindow::ShowFieldReviewDock() {
     populate();
   });
   // The arc settings shape the linework itself, not only this list, so a change to them redraws it.
-  auto redrawIfArcsChanged = [=](const f2f::FieldReviewThresholds& before) {
+  auto showNewThresholds = [=](const f2f::FieldReviewThresholds& before) {
     const f2f::FieldReviewThresholds now = EffectiveFieldReviewThresholds(m_State);
     if (now.arcTolerance != before.arcTolerance || now.arcMinRadius != before.arcMinRadius ||
         now.arcMaxRadius != before.arcMaxRadius)
@@ -1181,7 +1181,7 @@ void EditorWindow::ShowFieldReviewDock() {
     f2fSt.reviewThresholds.arcTolerance = arcTolSpin->value();
     f2fSt.reviewThresholds.arcMinRadius = arcMinSpin->value();
     f2fSt.reviewThresholds.arcMaxRadius = std::max(arcMinSpin->value(), arcMaxSpin->value());
-    redrawIfArcsChanged(before);
+    showNewThresholds(before);
     threshToggle->setChecked(false);
     populate();
   });
@@ -1192,7 +1192,7 @@ void EditorWindow::ShowFieldReviewDock() {
     m_State.drawing.fieldToFinish.customReviewThresholds = false;
     m_State.drawing.fieldToFinish.reviewThresholds =
         f2f::DefaultFieldReviewThresholds(m_State.drawing.drawingInsUnits);
-    redrawIfArcsChanged(before);
+    showNewThresholds(before);
     populate();
   });
 

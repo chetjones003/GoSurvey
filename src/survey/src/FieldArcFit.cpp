@@ -18,22 +18,21 @@ constexpr double kMaxStepRad = 75.0 * kDegToRad;
 /// more chord of the same curve is off by half a step, so the limit is also half way between: a quarter step.
 constexpr double kMaxTangentErrorRad = 6.0 * kDegToRad;
 constexpr double kMaxTangentErrorSteps = 0.25;
+/// The same for 4 shots, which carry some evidence of their own: crews rarely shoot the exact end of a curve.
+constexpr double kMaxTangentErrorRad4 = 15.0 * kDegToRad;
+constexpr double kMaxTangentErrorSteps4 = 0.4;
 /// The bow of a curve must be at least this many tolerances, or its shots are a straight line with noise.
 constexpr double kMinBowTolerances = 4.0;
 /// Shots a run may try to reach past when one more does not fit: a few closely spaced shots are too noisy to
 /// show a large circle that a longer run shows clearly.
 constexpr std::size_t kLookAhead = 6;
 
-struct Limits {
-  double tolerance = 0.0;
-  double minRadius = 0.0;
-  double maxRadius = 0.0;
-};
-
 struct Run {
   PlanCircle circle;
   double sweep = 0.0;     ///< Signed, counter-clockwise positive.
   double residual = 0.0;  ///< Largest distance of a shot from the circle.
+  std::size_t distinct = 1;  ///< Shots, counting those closer together than the tolerance as one.
+  double smallestStep = 2.0 * kPi;  ///< Smallest turn around the centre between distinct shots.
 };
 
 double WrapPi(double a) {
@@ -41,6 +40,8 @@ double WrapPi(double a) {
   while (a <= -kPi) a += 2.0 * kPi;
   return a;
 }
+
+double Distance(const PlanPoint& a, const PlanPoint& b) { return std::hypot(b.x - a.x, b.y - a.y); }
 
 /// Moves a least-squares circle to the one with the smallest squared distances to the points (Gauss-Newton).
 /// The algebraic fit reads a short, noisy arc too tight.
@@ -85,7 +86,7 @@ bool RefineCircle(const PlanPoint* pts, std::size_t count, PlanCircle* circle) {
 
 /// Checks \p circle against the shots: radius in range, every shot within tolerance, and steady progress
 /// around the centre in one direction.
-bool CheckCircle(const PlanPoint* pts, std::size_t count, const PlanCircle& circle, const Limits& lim, Run* out) {
+bool CheckCircle(const PlanPoint* pts, std::size_t count, const PlanCircle& circle, const ArcLimits& lim, Run* out) {
   if (!std::isfinite(circle.r) || circle.r < lim.minRadius || circle.r > lim.maxRadius) return false;
   Run run;
   run.circle = circle;
@@ -98,13 +99,18 @@ bool CheckCircle(const PlanPoint* pts, std::size_t count, const PlanCircle& circ
     const double angle = std::atan2(dy, dx);
     if (k > 0) {
       const double step = WrapPi(angle - previous);
-      if (step == 0.0 || std::fabs(step) > kMaxStepRad) return false;
-      if (direction == 0.0) direction = step > 0.0 ? 1.0 : -1.0;
-      if (step * direction < 0.0) return false;
+      if (Distance(pts[k - 1], pts[k]) > lim.tolerance) {
+        if (step == 0.0 || std::fabs(step) > kMaxStepRad) return false;
+        if (direction == 0.0) direction = step > 0.0 ? 1.0 : -1.0;
+        if (step * direction < 0.0) return false;
+        ++run.distinct;
+        run.smallestStep = std::min(run.smallestStep, std::fabs(step));
+      }
       run.sweep += step;
     }
     previous = angle;
   }
+  if (run.distinct < 3) return false;
   // A cul-de-sac may be shot a little past its start, but not twice around.
   if (std::fabs(run.sweep) > 2.0 * kPi + kMaxStepRad) return false;
   *out = run;
@@ -112,7 +118,7 @@ bool CheckCircle(const PlanPoint* pts, std::size_t count, const PlanCircle& circ
 }
 
 /// Fits and checks the shots. \p refine asks for the best circle rather than the first that passes.
-bool FitRun(const PlanPoint* pts, std::size_t count, const Limits& lim, bool refine, Run* out) {
+bool FitRun(const PlanPoint* pts, std::size_t count, const ArcLimits& lim, bool refine, Run* out) {
   PlanCircle algebraic;
   if (count < 3 || !FitCircle(pts, count, &algebraic)) return false;
   const bool passed = CheckCircle(pts, count, algebraic, lim, out);
@@ -132,8 +138,6 @@ bool BowsEnough(const Run& run, double tolerance) {
   return half >= 0.5 * kPi || run.circle.r * (1.0 - std::cos(half)) >= kMinBowTolerances * tolerance;
 }
 
-double ChordDirection(const PlanPoint& a, const PlanPoint& b) { return std::atan2(b.y - a.y, b.x - a.x); }
-
 FittedCurve MakeCurve(const PlanPoint* pts, const Run& run) {
   FittedCurve c;
   c.radius = run.circle.r;
@@ -148,7 +152,7 @@ FittedCurve MakeCurve(const PlanPoint* pts, const Run& run) {
 /// Finds the curves of one open chain of shots. For a closed string the chain repeats its first shot at the end.
 class ChainFitter {
 public:
-  ChainFitter(const std::vector<PlanPoint>& pts, bool closed, std::vector<char> used, const Limits& lim,
+  ChainFitter(const std::vector<PlanPoint>& pts, bool closed, std::vector<char> used, const ArcLimits& lim,
               std::vector<double>& bulges)
       : m_Pts(pts), m_Closed(closed), m_Used(std::move(used)), m_Lim(lim), m_Bulges(bulges) {}
 
@@ -164,14 +168,15 @@ public:
         Push(c.from, end);
         continue;
       }
-      if (c.to - c.from == 2 && !TangentToNeighbours(c)) continue;
+      if (c.run.distinct <= 4 && !TangentToNeighbours(c)) continue;
       const double sign = c.run.sweep > 0.0 ? 1.0 : -1.0;
       for (std::size_t k = c.from; k < c.to; ++k) {
         // Each sub-arc has exactly the fitted radius, through the shots as surveyed.
-        const double chord = std::hypot(m_Pts[k + 1].x - m_Pts[k].x, m_Pts[k + 1].y - m_Pts[k].y);
+        const double chord = Distance(m_Pts[k], m_Pts[k + 1]);
+        m_Used[k] = 1;
+        if (chord <= m_Lim.tolerance) continue;  // the same place shot twice
         const double angle = 2.0 * std::asin(std::min(1.0, 0.5 * chord / c.run.circle.r));
         m_Bulges[k] = sign * std::tan(0.25 * angle);
-        m_Used[k] = 1;
       }
       FittedCurve curve = MakeCurve(&m_Pts[c.from], c.run);
       curve.fromVertex = c.from;
@@ -233,38 +238,56 @@ private:
     return best;
   }
 
-  /// Three shots fit a circle exactly, so the segments beside them have to agree with it.
+  /// Three shots fit a circle exactly and four around an even corner do too, so the segments beside them have to
+  /// agree with it. Three shots with nothing beside them are not evidence of a curve.
   bool TangentToNeighbours(const Candidate& c) const {
-    const std::size_t last = m_Pts.size() - 1;
-    const double quarter = c.run.sweep > 0.0 ? 0.5 * kPi : -0.5 * kPi;
-    const auto tangentAt = [&](std::size_t v) {
-      return std::atan2(m_Pts[v].y - c.run.circle.cy, m_Pts[v].x - c.run.circle.cx) + quarter;
-    };
-    const auto limitFor = [&](std::size_t segment) {
-      const double chord = std::hypot(m_Pts[segment + 1].x - m_Pts[segment].x, m_Pts[segment + 1].y - m_Pts[segment].y);
-      const double step = 2.0 * std::asin(std::min(1.0, 0.5 * chord / c.run.circle.r));
-      return std::min(kMaxTangentErrorRad, kMaxTangentErrorSteps * step);
-    };
-    bool any = false;
-    if (c.from > 0 || m_Closed) {
-      const std::size_t k = c.from > 0 ? c.from - 1 : last - 1;
-      const double arriving = ChordDirection(m_Pts[k], m_Pts[k + 1]) + 2.0 * std::atan(m_Bulges[k]);
-      if (std::fabs(WrapPi(arriving - tangentAt(c.from))) > limitFor(c.from)) return false;
-      any = true;
+    const bool before = AgreesWithNeighbour(c, c.from, /*forward=*/false);
+    return before && AgreesWithNeighbour(c, c.to, /*forward=*/true) &&
+           (c.run.distinct > 3 || NeighbourSegment(c.from, false) != kNone || NeighbourSegment(c.to, true) != kNone);
+  }
+
+  static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+
+  /// The first real segment past vertex \p v, skipping repeated shots; kNone at the end of an open string.
+  std::size_t NeighbourSegment(std::size_t v, bool forward) const {
+    const std::size_t segments = m_Pts.size() - 1;
+    for (std::size_t i = 0; i < segments; ++i) {
+      if (!m_Closed && (forward ? v + i >= segments : v < i + 1)) return kNone;
+      const std::size_t k = forward ? (v + i) % segments : (v + 2 * segments - 1 - i) % segments;
+      if (Distance(m_Pts[k], m_Pts[k + 1]) > m_Lim.tolerance) return k;
     }
-    if (c.to < last || m_Closed) {
-      const std::size_t k = c.to < last ? c.to : 0;
-      const double leaving = ChordDirection(m_Pts[k], m_Pts[k + 1]) - 2.0 * std::atan(m_Bulges[k]);
-      if (std::fabs(WrapPi(leaving - tangentAt(c.to))) > limitFor(c.to - 1)) return false;
-      any = true;
-    }
-    return any;
+    return kNone;
+  }
+
+  static double TangentAt(const PlanPoint& p, const Run& run) {
+    return std::atan2(p.y - run.circle.cy, p.x - run.circle.cx) + (run.sweep > 0.0 ? 0.5 * kPi : -0.5 * kPi);
+  }
+
+  bool AgreesWithNeighbour(const Candidate& c, std::size_t v, bool forward) const {
+    const std::size_t k = NeighbourSegment(v, forward);
+    if (k == kNone) return true;
+    const bool three = c.run.distinct == 3;
+    const double limit = std::min(three ? kMaxTangentErrorRad : kMaxTangentErrorRad4,
+                                  (three ? kMaxTangentErrorSteps : kMaxTangentErrorSteps4) * c.run.smallestStep);
+    const double tangent = TangentAt(m_Pts[v], c.run);
+    // An arc already found there starts or ends half its own turn away from its chord.
+    const double chord = std::atan2(m_Pts[k + 1].y - m_Pts[k].y, m_Pts[k + 1].x - m_Pts[k].x);
+    const double direction = chord + (forward ? -2.0 : 2.0) * std::atan(m_Bulges[k]);
+    if (std::fabs(WrapPi(direction - tangent)) <= limit) return true;
+    if (three) return false;
+    // The neighbour may be another 4-shot curve still waiting for its own check, as in a short reverse curve.
+    if (forward ? v + 3 >= m_Pts.size() : v < 3) return false;
+    const std::size_t first = forward ? v : v - 3;
+    Run other;
+    return !m_Used[first] && !m_Used[first + 1] && !m_Used[first + 2] &&
+           FitRun(&m_Pts[first], 4, m_Lim, true, &other) && other.distinct == 4 && BowsEnough(other, m_Lim.tolerance) &&
+           std::fabs(WrapPi(TangentAt(m_Pts[v], other) - tangent)) <= kMaxTangentErrorRad;
   }
 
   const std::vector<PlanPoint>& m_Pts;
   bool m_Closed;
   std::vector<char> m_Used;  ///< Per segment: blocked, or already part of a curve.
-  Limits m_Lim;
+  ArcLimits m_Lim;
   std::vector<double>& m_Bulges;
   std::size_t m_LastReach = 0;
   std::priority_queue<Candidate, std::vector<Candidate>, Worse> m_Queue;
@@ -326,10 +349,9 @@ bool FitCircle(const PlanPoint* pts, std::size_t count, PlanCircle* out) {
 }
 
 std::vector<FittedCurve> FitArcs(const std::vector<PlanPoint>& pts, bool closed, const std::vector<char>& blocked,
-                                 double tolerance, double minRadius, double maxRadius, std::vector<double>& bulges) {
+                                 const ArcLimits& lim, std::vector<double>& bulges) {
   const std::size_t n = pts.size();
-  if (n < 3 || !(tolerance > 0.0) || !(maxRadius >= minRadius)) return {};
-  const Limits lim{tolerance, std::max(minRadius, 0.0), maxRadius};
+  if (n < 3 || !(lim.tolerance > 0.0) || !(lim.maxRadius >= lim.minRadius)) return {};
   if (!closed) return ChainFitter(pts, false, blocked, lim, bulges).Solve();
 
   // A closed string is cut open at vertex `start`. A curve running through the cut would be split there, so
@@ -355,13 +377,18 @@ std::vector<FittedCurve> FitArcs(const std::vector<PlanPoint>& pts, bool closed,
   std::vector<double> first(n);
   std::vector<FittedCurve> curves = solveFrom(0, &first);
   const bool fullCircle = curves.size() == 1 && curves[0].fromVertex == curves[0].toVertex;
-  if (!fullCircle) curves = solveFrom(curves.empty() ? n / 2 : curves[0].toVertex, &first);
+  if (!fullCircle) {
+    // A curve that ended at the cut may go on past it; its start is a place where no curve does.
+    std::size_t cut = n / 2;
+    if (!curves.empty()) cut = curves[0].toVertex != 0 ? curves[0].toVertex : curves[0].fromVertex;
+    curves = solveFrom(cut, &first);
+  }
   bulges = std::move(first);
   return curves;
 }
 
-bool DescribeArc(const std::vector<PlanPoint>& pts, std::size_t from, std::size_t to, double tolerance,
-                 double minRadius, double maxRadius, FittedCurve* out) {
+bool DescribeArc(const std::vector<PlanPoint>& pts, std::size_t from, std::size_t to, const ArcLimits& limits,
+                 FittedCurve* out) {
   const std::size_t n = pts.size();
   if (from >= n || to >= n) return false;
   std::vector<PlanPoint> chain{pts[from]};
@@ -370,7 +397,7 @@ bool DescribeArc(const std::vector<PlanPoint>& pts, std::size_t from, std::size_
     chain.push_back(pts[k]);
   }
   Run run;
-  if (!FitRun(chain.data(), chain.size(), {tolerance, minRadius, maxRadius}, true, &run) || !BowsEnough(run, tolerance))
+  if (!FitRun(chain.data(), chain.size(), limits, true, &run) || !BowsEnough(run, limits.tolerance))
     return false;
   *out = MakeCurve(chain.data(), run);
   out->fromVertex = from;

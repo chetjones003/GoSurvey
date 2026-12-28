@@ -882,12 +882,67 @@ TEST_CASE("F2F fits arcs to shots on a circle without PC and PT codes", "[f2f][s
     std::vector<PlanShot> shots;
     for (int i = 0; i < 7; ++i) shots.push_back(OnCircle(0, 0, 50, 15.0 * i));
     ArcFitOptions options;
-    options.straightSpans.push_back({"EP", "1", 1, 7});
+    options.straightSpans.push_back({"EP", "1", {1, 2, 3, 4, 5, 6, 7}});
     const GeneratedString s = BuildUncoded(shots, "EP", false, options);
     for (const double b : s.bulges) CHECK(b == 0.0);
     REQUIRE(s.curves.size() == 1);
     CHECK(s.curves[0].keptStraight);
     CHECK(s.curves[0].radius == Catch::Approx(50.0).margin(1e-6));
+
+    // Moved off the circle, they are still listed, so the choice can be taken back.
+    shots[3].x += 5.0;
+    const GeneratedString moved = BuildUncoded(shots, "EP", false, options);
+    REQUIRE(moved.curves.size() == 1);
+    CHECK(moved.curves[0].keptStraight);
+    CHECK(moved.curves[0].radius == 0.0);
+    CHECK(moved.curves[0].shotCount == 7);
+  }
+
+  SECTION("an evenly cut corner stays a corner") {
+    const double h = 10.0 * std::sqrt(0.5);
+    CHECK(AllStraight(BuildUncoded({{-40, 0}, {0, 0}, {10, 0}, {10 + h, h}, {10 + h, 10 + h}, {10 + h, 60}}, "SW")));
+  }
+
+  SECTION("a short reverse curve of 4 shots each is two arcs") {
+    std::vector<PlanShot> shots = {{-40, 0}};
+    for (const double deg : {-90.0, -75.0, -60.0, -45.0}) shots.push_back(OnCircle(0, 50, 50, deg));
+    const double d = 100.0 * std::sqrt(0.5);  // the second centre lies past the joint, on the other side
+    for (const double deg : {120.0, 105.0, 90.0}) shots.push_back(OnCircle(d, 50 - d, 50, deg));
+    shots.push_back({d + 40, 100 - d});
+    const GeneratedString s = BuildUncoded(shots, "EP");
+    REQUIRE(s.curves.size() == 2);
+    CHECK(s.curves[0].radius == Catch::Approx(50.0).margin(1e-6));
+    CHECK(s.curves[1].radius == Catch::Approx(50.0).margin(1e-6));
+    CHECK(s.curves[0].toVertex == s.curves[1].fromVertex);
+  }
+
+  SECTION("a curve that runs over the start of a closed string is whole") {
+    // A stadium: one curved end, started at each of its shots in turn.
+    std::vector<PlanShot> outline;
+    for (int i = 0; i < 7; ++i) outline.push_back(OnCircle(0, 0, 30, -90.0 + 30.0 * i));
+    outline.push_back({-80, 30});
+    outline.push_back({-80, -30});
+    for (std::size_t start = 0; start < outline.size(); ++start) {
+      std::vector<PlanShot> shots(outline.begin() + static_cast<std::ptrdiff_t>(start), outline.end());
+      shots.insert(shots.end(), outline.begin(), outline.begin() + static_cast<std::ptrdiff_t>(start));
+      const GeneratedString s = BuildUncoded(shots, "EP", true);
+      CAPTURE(start);
+      REQUIRE(s.curves.size() == 1);
+      CHECK(s.curves[0].shotCount == 7);
+      CHECK(std::fabs(s.curves[0].sweepRad) == Catch::Approx(kArcPi));
+    }
+  }
+
+  SECTION("a shot taken twice does not split the curve") {
+    std::vector<PlanShot> shots;
+    for (int i = 0; i < 7; ++i) shots.push_back(OnCircle(0, 0, 50, 15.0 * i));
+    shots.insert(shots.begin() + 3, shots[3]);
+    PlanShot back = OnCircle(0, 0, 50, 45.0 - 0.05);
+    shots.insert(shots.begin() + 5, back);
+    const GeneratedString s = BuildUncoded(shots, "EP");
+    REQUIRE(s.curves.size() == 1);
+    CHECK(s.curves[0].shotCount == 9);
+    CHECK(s.curves[0].radius == Catch::Approx(50.0).margin(0.01));
   }
 }
 

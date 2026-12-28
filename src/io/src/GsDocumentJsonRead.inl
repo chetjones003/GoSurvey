@@ -217,9 +217,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
     }
     if (f2fObj.contains("straightSpans") && f2fObj["straightSpans"].is_array()) {
       for (const auto& s : f2fObj["straightSpans"]) {
-        if (!s.is_object()) continue;
-        st.drawing.fieldToFinish.straightSpans.push_back(
-            {strOr(s, "code", ""), strOr(s, "string", ""), intOr(s, "from", 0), intOr(s, "to", 0)});
+        if (!s.is_object() || !s.contains("points") || !s["points"].is_array()) continue;
+        GoSurvey::Survey::f2f::StraightSpan span{strOr(s, "code", ""), strOr(s, "string", ""), {}};
+        for (const auto& id : s["points"])
+          if (id.is_number_integer()) span.pointIds.push_back(id.get<int>());
+        st.drawing.fieldToFinish.straightSpans.push_back(std::move(span));
       }
     }
     if (f2fObj.contains("dismissedReviewKeys") && f2fObj["dismissedReviewKeys"].is_array()) {

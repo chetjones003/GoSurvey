@@ -50,8 +50,8 @@ Crews often forget `PC` and `PT`. For codes whose **Auto arc** setting is on, Go
 - **Which codes:** In the built-in library, `EP`, `TBC`, `BC`, `TC`, `FL`, `GUT`, `CL`, `DWY` and `SW` are **Hard edge**, `SHLD` is **Soft edge**, and every other code is **Off**. Change it per code in `F2FLIBRARY` or `F2FTEMPLATE`. Drawings and libraries saved before this feature keep every code **Off** until you switch it on.
 - **`PC` and `PT` always win.** Shots between them are never refitted.
 - **Compound and reverse curves** become one arc each.
-- **Three shots** always fit some circle, so a 3-shot arc must also be tangent to the segments beside it. A string of only 3 shots stays straight; use `PC` and `PT` there.
-- **Limits:** Shots more than 75 degrees apart around the centre, such as building corners, and curves too flat to tell from a straight line stay straight. Set the tolerance and the smallest and largest radius (2 ft and 5000 ft) under **Thresholds** in Field Review.
+- **Short curves:** Three shots always fit some circle, and so do four around an evenly cut corner. A curve that short must therefore also be tangent to the segments beside it. A string of only 3 shots stays straight; use `PC` and `PT` there.
+- **Limits:** Shots more than 75 degrees apart around the centre, such as building corners, and curves too flat to tell from a straight line stay straight. A regular outline of 5 or more equal sides does lie on a circle; choose **Keep straight segments** for it. Set the tolerance and the smallest and largest radius (2 ft and 5000 ft) under **Thresholds** in Field Review.
 - **Labels:** Each automatic arc gets a radius label, for example `R=50.00'`. Under **Arc labels** in `F2FLIBRARY`, choose **Off**, **Radius**, or **Radius, length, delta**. Labels are rebuilt with the linework and locked like it; `F2FDETACH` frees one to move or edit.
 - **Review:** `FIELDREVIEW` lists each automatic arc with its largest miss. **Accept arc** keeps it and clears it from the list. **Keep straight segments** draws those shots straight, also after later rebuilds. To change your mind, click **Restore dismissed**, then **Draw the arc again**.
 

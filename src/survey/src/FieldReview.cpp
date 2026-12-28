@@ -1,5 +1,6 @@
 #include <GoSurvey/Survey/FieldReview.hpp>
 
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/Units.hpp>
 
 #include <algorithm>
@@ -535,16 +536,20 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
       const int to = gs.pointIds[curve.toVertex];
       const std::string shots = std::to_string(curve.shotCount) + " shots, Pt " + std::to_string(from) + "–" +
                                 std::to_string(to);
-      const std::string fit = "a circle of radius " + FmtNum(curve.radius) + "; the farthest is " +
-                              FmtNum(curve.maxResidual, 3) + " off it";
+      const bool fits = curve.radius > 0.0;
+      const std::string size =
+          fits ? "R=" + FormatLinear(curve.radius, 2) + ", max off " + FormatLinear(curve.maxResidual, 3) : "";
+      const std::string fit = fits ? "lie on a circle of radius " + FormatLinear(curve.radius, 2) +
+                                         "; the farthest is " + FormatLinear(curve.maxResidual, 3) + " off it"
+                                   : "no longer lie on a circle";
       FieldReviewItem it;
       it.itemKey = FittedArcItemKey(gs.code, gs.stringNumber, from, to, curve.keptStraight);
       it.kind = ReviewIssueKind::FittedArc;
-      it.title = gs.code + gs.stringNumber + " — R=" + FmtNum(curve.radius) + ", max off " +
-                 FmtNum(curve.maxResidual, 3) + (curve.keptStraight ? " (kept straight)" : "");
+      it.title = gs.code + gs.stringNumber + " — " + size + (fits && curve.keptStraight ? " " : "") +
+                 (curve.keptStraight ? "(kept straight)" : "");
       it.reason = curve.keptStraight
-                      ? "Kept as straight segments. The " + shots + ", lie on " + fit + "."
-                      : "Drawn as an arc without PC/PT codes. The " + shots + ", lie on " + fit + "." +
+                      ? "Kept as straight segments. The " + shots + ", " + fit + "."
+                      : "Drawn as an arc without PC/PT codes. The " + shots + ", " + fit + "." +
                             (curve.shotCount == 3 ? " Three shots always fit a circle; this one is also tangent to the "
                                                     "segments beside it."
                                                   : "");
@@ -1183,16 +1188,20 @@ std::vector<FieldReviewResolution> SuggestFieldReviewResolutions(
         continue;
       r.stringKey = gs->stringKey;
       r.itemKey = item.itemKey;
+      for (std::size_t k = 0; k < curve.shotCount; ++k)
+        r.pointIds.push_back(gs->pointIds[(curve.fromVertex + k) % gs->pointIds.size()]);
+      if (curve.fromVertex == curve.toVertex) r.pointIds.push_back(r.pointIdA);
       if (curve.keptStraight) {
         r.action = ReviewResolutionAction::RestoreArc;
-        r.label = "Draw the arc again (R=" + FmtNum(curve.radius) + ")";
-        r.detail = "Replaces the straight segments with the fitted arc.";
+        r.label = curve.radius > 0.0 ? "Draw the arc again (R=" + FormatLinear(curve.radius, 2) + ")"
+                                     : "Stop keeping these shots straight";
+        r.detail = "These shots are drawn as an arc again when they lie on a circle.";
         out.push_back(std::move(r));
         break;
       }
       r.action = ReviewResolutionAction::AcceptArc;
       r.recommended = true;
-      r.label = "Accept arc (R=" + FmtNum(curve.radius) + ")";
+      r.label = "Accept arc (R=" + FormatLinear(curve.radius, 2) + ")";
       r.detail = "Keeps the arc and removes it from this list.";
       out.push_back(r);
       r.action = ReviewResolutionAction::KeepStraight;

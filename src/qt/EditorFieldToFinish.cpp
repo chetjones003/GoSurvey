@@ -81,8 +81,12 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   topBar->addWidget(new QLabel("Arc labels:", &dialog));
   auto* curveLabelCombo = new QComboBox(&dialog);
   curveLabelCombo->setObjectName("f2fCurveLabels");
-  curveLabelCombo->addItems({"Off", "Radius", "Radius, length, delta"});  // CurveLabelContent order
-  curveLabelCombo->setCurrentIndex(static_cast<int>(m_State.drawing.fieldToFinish.curveLabels));
+  using CurveLabels = DrawingContent::CurveLabelContent;
+  curveLabelCombo->addItem("Off", static_cast<int>(CurveLabels::Off));
+  curveLabelCombo->addItem("Radius", static_cast<int>(CurveLabels::Radius));
+  curveLabelCombo->addItem("Radius, length, delta", static_cast<int>(CurveLabels::RadiusLengthDelta));
+  curveLabelCombo->setCurrentIndex(
+      curveLabelCombo->findData(static_cast<int>(m_State.drawing.fieldToFinish.curveLabels)));
   curveLabelCombo->setToolTip("The label on each arc drawn without PC/PT codes");
   curveLabelCombo->setEnabled(!readOnly);
   topBar->addWidget(curveLabelCombo);
@@ -147,8 +151,10 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     makeText(ColBlockScale, QString::number(e.blockScale, 'g', 17).toStdString());
 
     auto* arcCombo = new QComboBox(table);
-    arcCombo->addItems({"Off", "Hard edge", "Soft edge"});  // ArcFit order
-    arcCombo->setCurrentIndex(static_cast<int>(e.arcFit));
+    arcCombo->addItem("Off", static_cast<int>(f2f::ArcFit::Off));
+    arcCombo->addItem("Hard edge", static_cast<int>(f2f::ArcFit::HardEdge));
+    arcCombo->addItem("Soft edge", static_cast<int>(f2f::ArcFit::SoftEdge));
+    arcCombo->setCurrentIndex(arcCombo->findData(static_cast<int>(e.arcFit)));
     arcCombo->setEnabled(!readOnly && e.kind == f2f::FeatureKind::Line);
     table->setCellWidget(row, ColArcFit, arcCombo);
     connect(kindCombo, qOverload<int>(&QComboBox::currentIndexChanged), arcCombo,
@@ -196,7 +202,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     e.blockScale = (ok && std::isfinite(sc) && sc > 0.0) ? sc : 1.0;
     if (auto* combo = qobject_cast<QComboBox*>(table->cellWidget(row, ColArcFit));
         combo && e.kind == f2f::FeatureKind::Line)
-      e.arcFit = static_cast<f2f::ArcFit>(combo->currentIndex());
+      e.arcFit = static_cast<f2f::ArcFit>(combo->currentData().toInt());
     return e;
   };
 
@@ -426,7 +432,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     m_State.drawing.fieldToFinish.library = readLibraryFromUi();
     m_State.drawing.fieldToFinish.autoRebuild = autoCheck->isChecked();
     m_State.drawing.fieldToFinish.curveLabels =
-        static_cast<DrawingContent::CurveLabelContent>(curveLabelCombo->currentIndex());
+        static_cast<DrawingContent::CurveLabelContent>(curveLabelCombo->currentData().toInt());
     RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true, /*syncLayerStyles=*/true);
     dialog.accept();
   });

@@ -577,7 +577,9 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   arcForm->setHorizontalSpacing(12);
   auto* edArcFit = new QComboBox(inspectorBody);
   edArcFit->setObjectName("f2fTemplateArcFit");
-  edArcFit->addItems({"Off", "Hard edge (curb, pavement)", "Soft edge (shoulder, gravel)"});  // ArcFit order
+  edArcFit->addItem("Off", static_cast<int>(f2f::ArcFit::Off));
+  edArcFit->addItem("Hard edge (curb, pavement)", static_cast<int>(f2f::ArcFit::HardEdge));
+  edArcFit->addItem("Soft edge (shoulder, gravel)", static_cast<int>(f2f::ArcFit::SoftEdge));
   edArcFit->setToolTip("Draw shots that lie on a circle as arcs, without PC/PT codes");
   arcForm->addRow("Automatic arcs", edArcFit);
   inspLayout->addLayout(arcForm);
@@ -997,7 +999,8 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     chkBreakline->setEnabled(e.kind == f2f::FeatureKind::Line);
     chkBreakline->setChecked(e.kind == f2f::FeatureKind::Line && e.breakline);
     edArcFit->setEnabled(e.kind == f2f::FeatureKind::Line);
-    edArcFit->setCurrentIndex(e.kind == f2f::FeatureKind::Line ? static_cast<int>(e.arcFit) : 0);
+    edArcFit->setCurrentIndex(
+        edArcFit->findData(static_cast<int>(e.kind == f2f::FeatureKind::Line ? e.arcFit : f2f::ArcFit::Off)));
     edPointStyle->setCurrentText(Utf8(e.pointStyleName));
     edBlock->setCurrentText(Utf8(e.blockName));
     edScale->setValue((std::isfinite(e.blockScale) && e.blockScale > 0.0) ? e.blockScale : 1.0);
@@ -1108,7 +1111,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
       const QSignalBlocker b(edArcFit);
       edArcFit->setCurrentIndex(0);
     }
-    e.arcFit = static_cast<f2f::ArcFit>(edArcFit->currentIndex());
+    e.arcFit = static_cast<f2f::ArcFit>(edArcFit->currentData().toInt());
     e.pointStyleName = ToUtf8(edPointStyle->currentText().trimmed());
     e.blockName = ToUtf8(edBlock->currentText().trimmed());
     e.blockScale = edScale->value();

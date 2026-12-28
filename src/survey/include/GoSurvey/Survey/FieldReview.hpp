@@ -159,7 +159,7 @@ enum class ReviewResolutionAction : std::uint8_t {
   AverageAndMerge = 5,  ///< Average N/E/Z of pointIdA and pointIdB into pointIdA, then delete pointIdB.
   ForgetAlias = 6,      ///< Remove a remembered typo alias (newRawCode holds fromCode).
   AcceptArc = 7,        ///< Keep the fitted arc and stop listing it (itemKey).
-  KeepStraight = 8,     ///< Draw the shots pointIdA..pointIdB of string stringKey as straight segments.
+  KeepStraight = 8,     ///< Draw the shots pointIds of string stringKey as straight segments.
   RestoreArc = 9,       ///< Undo KeepStraight for the same shots.
 };
 
@@ -174,6 +174,7 @@ struct FieldReviewResolution {
   double newElevation = 0.0;///< Target elevation for SetElevation.
   std::string stringKey;    ///< String acted on, for KeepStraight / RestoreArc.
   std::string itemKey;      ///< Review item to dismiss, for AcceptArc.
+  std::vector<int> pointIds;  ///< Shots of the arc in string order, for KeepStraight / RestoreArc.
   bool recommended = false; ///< True for the #1 best automated resolution.
 };
 

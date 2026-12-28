@@ -153,7 +153,7 @@ json BuildRoot(const AppCommandState& st) {
     if (!f2fState.straightSpans.empty()) {
       json spans = json::array();
       for (const auto& s : f2fState.straightSpans)
-        spans.push_back({{"code", s.code}, {"string", s.stringNumber}, {"from", s.fromPointId}, {"to", s.toPointId}});
+        spans.push_back({{"code", s.code}, {"string", s.stringNumber}, {"points", s.pointIds}});
       f2fObj["straightSpans"] = std::move(spans);
     }
     if (!f2fState.dismissedReviewKeys.empty()) {

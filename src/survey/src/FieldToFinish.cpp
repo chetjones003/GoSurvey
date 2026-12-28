@@ -309,7 +309,9 @@ void FitUncodedCurves(const WorkingString& ws, const ArcFitOptions& options, std
                       GeneratedString& out) {
   const std::size_t n = ws.shots.size();
   if (ws.arcFit == ArcFit::Off || n < 3) return;
-  const double tolerance = options.tolerance * (ws.arcFit == ArcFit::SoftEdge ? kSoftEdgeToleranceFactor : 1.0);
+  const detail::ArcLimits limits{
+      options.tolerance * (ws.arcFit == ArcFit::SoftEdge ? kSoftEdgeToleranceFactor : 1.0), options.minRadius,
+      options.maxRadius};
   std::vector<detail::PlanPoint> pts;
   pts.reserve(n);
   for (const ShotVertex& s : ws.shots) pts.push_back({s.x, s.y});
@@ -317,13 +319,14 @@ void FitUncodedCurves(const WorkingString& ws, const ArcFitOptions& options, std
   std::vector<FittedCurve> kept;
   for (const StraightSpan& span : options.straightSpans) {
     if (span.code != ws.code || span.stringNumber != ws.stringNumber) continue;
-    std::size_t from = n, to = n;
-    for (std::size_t k = 0; k < n; ++k) {
-      if (ws.shots[k].pointId == span.fromPointId) from = k;
-      if (ws.shots[k].pointId == span.toPointId) to = k;
-    }
-    if (from == n || to == n || (from == to && !out.closed)) continue;
-    if (from > to && !out.closed) std::swap(from, to);
+    std::vector<std::size_t> at;
+    for (const int id : span.pointIds)
+      for (std::size_t k = 0; k < n; ++k)
+        if (ws.shots[k].pointId == id) at.push_back(k);
+    if (at.size() < 2) continue;
+    const std::size_t from = out.closed ? at.front() : *std::min_element(at.begin(), at.end());
+    const std::size_t to = out.closed ? at.back() : *std::max_element(at.begin(), at.end());
+    if (from == to && !out.closed) continue;
     bool uncoded = true;
     std::size_t k = from;
     do {
@@ -331,13 +334,18 @@ void FitUncodedCurves(const WorkingString& ws, const ArcFitOptions& options, std
       coded[k] = 1;
       k = (k + 1) % n;
     } while (k != to);
+    if (!uncoded) continue;
     FittedCurve curve;
-    if (uncoded && detail::DescribeArc(pts, from, to, tolerance, options.minRadius, options.maxRadius, &curve)) {
-      curve.keptStraight = true;
-      kept.push_back(curve);
+    if (!detail::DescribeArc(pts, from, to, limits, &curve)) {
+      curve = {};
+      curve.fromVertex = from;
+      curve.toVertex = to;
+      curve.shotCount = from == to ? n : (to + n - from) % n + 1;
     }
+    curve.keptStraight = true;
+    kept.push_back(curve);
   }
-  out.curves = detail::FitArcs(pts, out.closed, coded, tolerance, options.minRadius, options.maxRadius, out.bulges);
+  out.curves = detail::FitArcs(pts, out.closed, coded, limits, out.bulges);
   out.curves.insert(out.curves.end(), kept.begin(), kept.end());
   std::sort(out.curves.begin(), out.curves.end(),
             [](const FittedCurve& a, const FittedCurve& b) { return a.fromVertex < b.fromVertex; });
@@ -566,13 +574,6 @@ ParsedFieldToFinishKey ParseFieldToFinishKey(std::string_view key) {
   ParsedFieldToFinishKey out;
   if (key.empty()) return out;
 
-  if (key.substr(0, kCurveLabelPrefix.size()) == kCurveLabelPrefix) {
-    key.remove_prefix(kCurveLabelPrefix.size());
-    out = ParseFieldToFinishKey(key.substr(0, key.find(' ')));
-    out.isCurveLabel = true;
-    return out;
-  }
-
   auto parseCheckedPositiveInt = [](std::string_view digits) -> int {
     if (digits.empty()) return 0;
     std::uint64_t val = 0;
@@ -583,6 +584,20 @@ ParsedFieldToFinishKey ParseFieldToFinishKey(std::string_view key) {
     }
     return static_cast<int>(val);
   };
+
+  if (key.substr(0, kCurveLabelPrefix.size()) == kCurveLabelPrefix) {
+    key.remove_prefix(kCurveLabelPrefix.size());
+    const std::size_t space = key.find(' ');
+    out = ParseFieldToFinishKey(key.substr(0, space));
+    out.isCurveLabel = true;
+    if (space != std::string_view::npos) {
+      const std::string_view shots = key.substr(space + 1);
+      const std::size_t dash = shots.find('-');
+      out.curveFromPointId = parseCheckedPositiveInt(shots.substr(0, dash));
+      if (dash != std::string_view::npos) out.curveToPointId = parseCheckedPositiveInt(shots.substr(dash + 1));
+    }
+    return out;
+  }
 
   // Symbol key format: "SYM:<pointId>:<CODE>" (no '@' anchor; line keys always use '@' for start point).
   if (key.size() > 4 && key.substr(0, 4) == "SYM:" && key.find('@') == std::string_view::npos) {

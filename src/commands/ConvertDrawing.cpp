@@ -307,6 +307,18 @@ void ApplyDrawingConversion(AppCommandState& st, const geo::Similarity& t, std::
     f.Z(&p.elevation);
   }
 
+  // Field Review's own limits are lengths in the old unit; the defaults follow the unit by themselves.
+  if (st.drawing.fieldToFinish.customReviewThresholds) {
+    auto& limits = st.drawing.fieldToFinish.reviewThresholds;
+    limits.rodHeightJump *= t.scaleZ;
+    limits.crossingElevDelta *= t.scaleZ;
+    limits.duplicateTolerance *= t.scale;
+    limits.arcTolerance *= t.scale;
+    limits.arcMinRadius *= t.scale;
+    limits.arcMaxRadius *= t.scale;
+    for (auto& code : limits.codeOverrides) code.rodHeightJump *= t.scaleZ;
+  }
+
   // Annotation heights are plotted inches times the scale; keeping the scale in step keeps the text
   // the same size on paper when the unit changes (it is an override of the project's scale, REQ-375).
   if (std::fabs(t.scaleZ - 1.0) > 1e-12)

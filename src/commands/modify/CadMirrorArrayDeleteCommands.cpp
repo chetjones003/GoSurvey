@@ -548,6 +548,13 @@ void EraseCadAnnotationAtIndex(AppCommandState& st, size_t annIndex) {
   const std::uint64_t doomedId = annIndex < st.drawing.cadAnnotationAttrs.size()
                                      ? st.drawing.cadAnnotationAttrs[annIndex].id
                                      : 0;
+  if (st.mtextRichEditorOpen && !st.mtextRichEditorPaper && st.mtextRichEditorMarkerIndex < 0 &&
+      st.mtextRichEditorMultileaderIndex < 0) {
+    if (st.mtextRichEditorAnnIndex == static_cast<int>(annIndex))
+      CloseMtextRichEditorUi(st);
+    else if (st.mtextRichEditorAnnIndex > static_cast<int>(annIndex))
+      --st.mtextRichEditorAnnIndex;
+  }
   if (doomedId != 0)
     for (SurveyPoint& q : st.drawing.surveyPoints)
       if (q.labelMtextAnnId == doomedId)

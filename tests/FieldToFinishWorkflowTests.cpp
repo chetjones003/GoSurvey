@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "CadCommands.hpp"
+#include "CadPropertyEdit.hpp"
 #include "GsIo.hpp"
 #include "modify/CadModifyInternal.hpp"
 
@@ -1282,6 +1283,16 @@ TEST_CASE("F2F Issue #1864: automatic arcs are labelled, can be kept straight, a
   loaded.drawing.surveyPoints[6].id = 70;
   MigrateFieldToFinishPointId(loaded, 7, 70);
   CHECK(RebuildFieldToFinish(loaded, &log).curvesFitted == 0);
+  CHECK(arcItem(loaded).itemKey.empty());  // and stays off the list
+
+  // So does deleting it, and the choice can still be taken back.
+  loaded.drawing.surveyPoints.pop_back();
+  CHECK(RebuildFieldToFinish(loaded, &log).curvesFitted == 0);
+  CHECK(arcItem(loaded).itemKey.empty());
+  RestoreDismissedFieldReviewItems(loaded, &log);
+  for (const auto& r : SuggestResolutionsForFieldReviewItem(loaded, arcItem(loaded)))
+    CHECK(ApplyFieldReviewResolution(loaded, r, &log));
+  CHECK(loaded.drawing.fieldToFinish.straightSpans.empty());
 
   // Restore dismissed, then draw the arc again.
   RestoreDismissedFieldReviewItems(st, &log);
@@ -1296,6 +1307,30 @@ TEST_CASE("F2F Issue #1864: automatic arcs are labelled, can be kept straight, a
   REQUIRE(resolve(f2f::ReviewResolutionAction::AcceptArc));
   CHECK(arcItem(st).itemKey.empty());
   CHECK(labelIndex(st) >= 0);
+
+  // The label is locked in Properties, and a pasted copy is ordinary text that leaves the original alone.
+  const std::string text = st.drawing.cadAnnotations[labelIndex(st)].text;
+  CHECK(propedit::SetTextContent(st, labelIndex(st), "mine").result == propedit::Result::Rejected);
+  CHECK(st.drawing.cadAnnotations[labelIndex(st)].text == text);
+  const std::uint64_t original = st.drawing.cadAnnotationAttrs[labelIndex(st)].id;
+  st.selection = {{SelectedEntity::Type::Annotation, labelIndex(st)}};
+  CopySelectionToClipboard(st, log);
+  CommitClipboardPasteAt(st, 500.0, 500.0, log);
+  const std::size_t withCopy = st.drawing.cadAnnotations.size();
+  RebuildFieldToFinish(st, &log);
+  CHECK(st.drawing.cadAnnotations.size() == withCopy);
+  CHECK(st.drawing.cadAnnotationAttrs[labelIndex(st)].id == original);
+
+  // A detached label is not doubled when its arc grows.
+  AppCommandState grown;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(grown, SerializeGoSurveyJson(st), log));
+  grown.selection = {{SelectedEntity::Type::Annotation, labelIndex(grown)}};
+  CHECK(DetachSelectedFieldToFinishEntities(grown, &log) == 1);
+  const double next = 105.0 * 3.14159265358979323846 / 180.0;
+  grown.drawing.surveyPoints.push_back(
+      MakeSurveyPt(8, 1000.0 + 50.0 * std::cos(next), 2000.0 + 50.0 * std::sin(next), 10.0, "EP1"));
+  CHECK(RebuildFieldToFinish(grown, &log).curvesFitted == 1);
+  for (const EntityAttributes& a : grown.drawing.cadAnnotationAttrs) CHECK(a.fieldToFinishKey.empty());
 
   // Detaching the line takes its label along.
   st.selection = {{SelectedEntity::Type::Polyline, 0}};

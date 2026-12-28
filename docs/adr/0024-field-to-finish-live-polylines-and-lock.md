@@ -22,3 +22,9 @@ Field-to-Finish (#1860) makes the drawing a live result of survey point codes: f
 - Generated linework immediately works with snaps, DWG/DXF export, rendering, and breaklines with no parallel entity store.
 - Live linework and drafted edits cannot silently conflict: either the points own the line, or the user explicitly detaches it.
 - Copying (`COPY`) a managed entity clears `fieldToFinishKey` on the duplicate so copies behave as ordinary drafted geometry.
+
+## Amendment: arcs without PC/PT codes (#1864, 2026-12-28)
+
+- A line code may also turn shots that lie on a circle into arcs without `PC`..`PT`. These are the same polyline bulges; the fit is not stored, only repeated on each rebuild. `PC`..`PT` always wins.
+- Each such arc may carry a managed MTEXT label, keyed `CURVE <string key> <first shot>-<last shot>`. It is locked and detached like the linework.
+- A user's choice to keep shots straight is stored by code, string number and point IDs, not by geometry, so it survives rebuilds, renumbering and the loss of a shot.

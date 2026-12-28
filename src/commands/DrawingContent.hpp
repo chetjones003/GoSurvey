@@ -170,9 +170,10 @@ struct DrawingContent : CadDrawingEntityStore {
   /// number. Undoable, so undoing a point creation also rewinds the number it used.
   CreatePointsOptions createPointsOpts;
   int createPointsNextId = 1;
+  /// What the label on an automatic arc shows (issue #1864).
+  enum class CurveLabelContent : std::uint8_t { Off = 0, Radius = 1, RadiusLengthDelta = 2 };
   /// Field-to-Finish (issue #1860): drawing-owned code library, auto-rebuild flag, detached provenance
   /// keys, and auto-expanded descriptions. Undoable with DrawingContent and serialized per drawing.
-  enum class CurveLabelContent : std::uint8_t { Off = 0, Radius = 1, RadiusLengthDelta = 2 };
   struct FieldToFinishDrawingState {
     bool autoRebuild = true;
     GoSurvey::Survey::f2f::FieldCodeLibrary library = GoSurvey::Survey::f2f::DefaultFieldCodeLibrary();

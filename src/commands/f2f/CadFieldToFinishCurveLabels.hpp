@@ -11,3 +11,7 @@ void SyncFieldToFinishCurveLabels(AppCommandState& st, const GoSurvey::Survey::f
 
 /// Refits the labels' frames after the drawing scale changed their text height.
 void RescaleFieldToFinishCurveLabels(AppCommandState& st);
+
+/// Rebuilds the labels, with the linework they belong to, after the drawing's unit changed. Does nothing in a
+/// drawing without them.
+void RefreshFieldToFinishCurveLabels(AppCommandState& st);

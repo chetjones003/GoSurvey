@@ -129,19 +129,20 @@ struct FittedCurve {
   double startAngleRad = 0.0;    ///< Direction from the centre to the first shot.
   double sweepRad = 0.0;         ///< Signed, counter-clockwise positive.
   double maxResidual = 0.0;      ///< Largest distance of a shot from the circle.
-  bool keptStraight = false;     ///< The user keeps these segments straight; described for review only.
+  /// The user keeps these segments straight; described for review only. The radius is 0 when they no longer lie
+  /// on a circle.
+  bool keptStraight = false;
 };
 
 /// Shots the user keeps as straight segments although they lie on a circle. Named by point rather than by
-/// string key, so it survives a new start to the string.
+/// string key, so it survives a new start to the string, and by every point, so it survives the loss of one.
 struct StraightSpan {
   std::string code;
   std::string stringNumber;
-  int fromPointId = 0;
-  int toPointId = 0;
+  std::vector<int> pointIds;  ///< In string order. A full circle ends on its first shot again.
 
   [[nodiscard]] bool operator==(const StraightSpan& o) const {
-    return code == o.code && stringNumber == o.stringNumber && fromPointId == o.fromPointId && toPointId == o.toPointId;
+    return code == o.code && stringNumber == o.stringNumber && pointIds == o.pointIds;
   }
 };
 
@@ -251,6 +252,8 @@ struct ParsedFieldToFinishKey {
   std::string stringNumber;  ///< String number for line keys (e.g. "1"); empty when unnumbered.
   int anchorPointId = 0;     ///< Starting shot ID (line) or host point ID (symbol), 0 if unavailable.
   std::string displayName;   ///< Human-friendly label (e.g. "FNC1", "SW", "MH").
+  int curveFromPointId = 0;  ///< For a curve label: the first and last shot of its arc.
+  int curveToPointId = 0;
 };
 
 /// Decodes a Field-to-Finish provenance key into human-readable components.
