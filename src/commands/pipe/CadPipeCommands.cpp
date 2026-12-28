@@ -3,6 +3,7 @@
 #include "engine/StepEngine.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"
 #include "CadBlocks.hpp"
+#include <GoSurvey/Document/StandardPipeParts.hpp>
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 #include <sstream>
@@ -226,6 +227,44 @@ ray3d::Vec3 PipeStop(const CadBlockXform& xf, const CadBlockConnection& c, const
   return ray3d::Sub(PortPoint(xf, c), ray3d::Scale(dir, t.port - t.pipe));
 }
 
+/// The block definitions that planning takes from the library. They leave the drawing again unless the plan is
+/// carried out, and undoing it takes them out too.
+class TrialBlockDefs {
+ public:
+  explicit TrialBlockDefs(AppCommandState& st) : st_(st), kept_(st.drawing.blockDefs.size()) {}
+  TrialBlockDefs(const TrialBlockDefs&) = delete;
+  TrialBlockDefs& operator=(const TrialBlockDefs&) = delete;
+  ~TrialBlockDefs() { (void)TakeOut(); }
+
+  /// Takes the undo snapshot from before the parts came in, then puts back those in \p placed.
+  void PushUndoAndKeep(const std::string& undoName, const std::vector<std::string>& placed) {
+    std::vector<CadBlockDefinition> tried = TakeOut();
+    PushUndoSnapshot(st_, undoName);
+    // A user's part may be made of other blocks that came in with it.
+    const bool usersPart = std::any_of(placed.begin(), placed.end(),
+                                       [](const std::string& name) { return !FindStandardPipePart(name); });
+    for (CadBlockDefinition& def : tried)
+      if (FindStandardPipePart(def.name) ? std::find(placed.begin(), placed.end(), def.name) != placed.end()
+                                         : usersPart)
+        st_.drawing.blockDefs.push_back(std::move(def));
+    kept_ = st_.drawing.blockDefs.size();
+  }
+
+ private:
+  std::vector<CadBlockDefinition> TakeOut() {
+    std::vector<CadBlockDefinition>& defs = st_.drawing.blockDefs;
+    if (defs.size() <= kept_)
+      return {};
+    const auto first = defs.begin() + static_cast<std::ptrdiff_t>(kept_);
+    std::vector<CadBlockDefinition> out(std::make_move_iterator(first), std::make_move_iterator(defs.end()));
+    defs.erase(first, defs.end());
+    return out;
+  }
+
+  AppCommandState& st_;
+  std::size_t kept_;
+};
+
 /// One planned elbow insertion, computed during a PLANNING pass over a PIPERUN draft before
 /// anything is committed — so a validation failure anywhere in the run can still refuse the whole
 /// thing without having partially inserted fittings.
@@ -238,9 +277,8 @@ struct PlannedElbow {
                           ///< elbow's real geometry (not an idealized guess) decides the far-side gap
 };
 
-/// Attempts to plan ONE bend's auto-fit: catalog lookup (\ref CadPipeCatalogFind may import a
-/// not-yet-imported library entry into \p st.drawing.blockDefs as a side effect — harmless and idempotent
-/// even if the overall run is later refused), port/engagement resolution, a cutback-fits-the-leg
+/// Attempts to plan ONE bend's auto-fit: catalog lookup (\ref CadPipeCatalogFind may import a library entry
+/// into \p st.drawing.blockDefs; see \ref TrialBlockDefs), port/engagement resolution, a cutback-fits-the-leg
 /// budget check, and two-port orientation. Returns false — falling back to a smooth bend, with the
 /// reason logged — for any reason; never creates a `CadBlockRef`, only plans one.
 bool TryPlanAutoFitBend(AppCommandState& st, CadPipePartType elbowType, const std::string& nominalSize,
@@ -248,7 +286,8 @@ bool TryPlanAutoFitBend(AppCommandState& st, CadPipePartType elbowType, const st
                         const ray3d::Vec3& incomingDir, const ray3d::Vec3& outgoingDir, double offAngleDeg,
                         double availableIn, double availableOut, PlannedElbow* out,
                         std::vector<std::string>& log) {
-  // A manufactured elbow turns its own angle and no other; a part the user made keeps the rounding it had.
+  // A manufactured elbow turns its own angle and no other. A part the user made goes in at any bend that rounds
+  // to its angle.
   constexpr double kElbowAngleToleranceDeg = 0.5;
   CadPipeCatalogQuery query{elbowType, nominalSize, pressureClass};
   query.standardParts = offAngleDeg <= kElbowAngleToleranceDeg;
@@ -474,11 +513,8 @@ const std::string& LegSize(const AppCommandState& st, const BranchLeg& leg, cons
 /// The catalogue's tee for a branch of \p branchSize off a pipe of \p runSize, or -1.
 int FindTeeDef(AppCommandState& st, const std::string& runSize, const std::string& branchSize,
                CadPipePressureClass pressureClass, std::vector<std::string>& log) {
-  CadPipeCatalogQuery query{CadPipePartType::Tee, runSize, pressureClass};
-  if (branchSize != runSize)
-    query.secondSize = branchSize;
   std::string blockName;
-  return CadPipeCatalogFind(st, query, &blockName, log) ? CadBlockFindDef(st.drawing.blockDefs, blockName) : -1;
+  return CadPipeCatalogFind(st, {CadPipePartType::Tee, runSize, pressureClass, branchSize}, &blockName, log) ? CadBlockFindDef(st.drawing.blockDefs, blockName) : -1;
 }
 
 /// Plans a tee for exactly three legs meeting at \p node, of which two must run roughly straight through.
@@ -543,7 +579,6 @@ struct BranchFitPlan {
   std::string blockName;
   CadBlockXform xf;
   bool isOlet = false;
-  int metRun = -1;  ///< the run met on its side, or -1
   RunCut cut;
   int existingRunIdx[2] = {-1, -1};
   bool existingAtStart[2] = {false, false};
@@ -657,15 +692,35 @@ void StoreCutRun(AppCommandState& st, int runIdx, CadPipeRun first, CadPipeRun s
 }
 
 /// Sits olet \p def on the side of a run at \p on, facing \p branchDir. An olet's origin is on the pipe's
-/// centreline, with the pipe along its X.
+/// centreline, with the pipe along its X. False with \p why.
 bool PlaceOlet(const CadBlockDefinition& def, double scale, const RunStation& on, const ray3d::Vec3& branchDir,
-               CadBlockXform* xf) {
-  if (def.connections.size() != 1)
+               CadBlockXform* xf, std::string* why) {
+  if (def.connections.size() != 1) {
+    *why = "\"" + def.name + "\" needs exactly one connection port, for its branch";
     return false;
+  }
   const CadBlockConnection& c = def.connections.front();
-  xf->sx = xf->sy = xf->sz = scale;
-  if (!CadBlockOrientTwoPortFitting({-1.0, 0.0, 0.0}, {c.nx, c.ny, c.nz}, on.dir, branchDir, xf))
+  // How far the olet covers the pipe from its middle. An olet is round about its branch, so its corners
+  // tell it; ComputeBounds would count more pipe than that, and drawing its edges is too slow for a preview.
+  double reach = 0.0;
+  for (const CadSolidPtr& solid : def.content.cadSolids) {
+    if (!solid)
+      continue;
+    for (const brep::Vertex& v : solid->vertices) {
+      const ray3d::Vec3 off = ray3d::Sub(v.p, {c.x, c.y, c.z});
+      const ray3d::Vec3 fromBranch = ray3d::Cross(off, ray3d::Normalize({c.nx, c.ny, c.nz}));
+      reach = std::max(reach, scale * std::max(std::fabs(v.p.x), ray3d::Length(fromBranch)));
+    }
+  }
+  if (reach > std::min(on.before, on.after) + 1e-6) {
+    *why = "\"" + def.name + "\" would hang past the end of the straight pipe here";
     return false;
+  }
+  xf->sx = xf->sy = xf->sz = scale;
+  if (!CadBlockOrientTwoPortFitting({-1.0, 0.0, 0.0}, {c.nx, c.ny, c.nz}, on.dir, branchDir, xf)) {
+    *why = "\"" + def.name + "\"'s port points along the pipe";
+    return false;
+  }
   xf->x = on.at.x;
   xf->y = on.at.y;
   xf->z = on.at.z;
@@ -715,7 +770,6 @@ bool TryPlanBranchOnSide(AppCommandState& st, const ray3d::Vec3& node, bool newR
     log.push_back("PIPERUN - a " + nominalSize + " branch does not fit on " + runSize + " pipe; no fitting inserted here.");
     return false;
   }
-  out->metRun = met;
   out->newRunAtStart = newRunAtStart;
 
   std::vector<std::string> quiet;  // what the catalogue lacks is only news when nothing fits at all
@@ -735,24 +789,20 @@ bool TryPlanBranchOnSide(AppCommandState& st, const ray3d::Vec3& node, bool newR
       return true;
     }
   }
-  if (branchNps < runNps) {
-    CadPipeCatalogQuery query{CadPipePartType::Olet, runSize, pressureClass};
-    query.secondSize = nominalSize;
-    std::string blockName;
-    if (CadPipeCatalogFind(st, query, &blockName, quiet)) {
-      const CadBlockDefinition& def =
-          st.drawing.blockDefs[static_cast<size_t>(CadBlockFindDef(st.drawing.blockDefs, blockName))];
-      const double scale = CadBlockInsertUnitsScale(st, def);
-      if (PlaceOlet(def, scale, on, dir, &out->xf)) {
-        const PortTakeout takeout = TakeoutOf(def.connections.front(), scale);
-        if (takeout.Fits(available)) {
-          out->blockName = blockName;
-          out->isOlet = true;
-          out->newRunCut = PipeStop(out->xf, def.connections.front(), takeout, dir);
-          return true;
-        }
-        why = "\"" + blockName + "\" is longer than this leg";
+  std::string blockName;
+  if (CadPipeCatalogFind(st, {CadPipePartType::Olet, runSize, pressureClass, nominalSize}, &blockName, quiet)) {
+    const CadBlockDefinition& def =
+        st.drawing.blockDefs[static_cast<size_t>(CadBlockFindDef(st.drawing.blockDefs, blockName))];
+    const double scale = CadBlockInsertUnitsScale(st, def);
+    if (PlaceOlet(def, scale, on, dir, &out->xf, &why)) {
+      const PortTakeout takeout = TakeoutOf(def.connections.front(), scale);
+      if (takeout.Fits(available)) {
+        out->blockName = blockName;
+        out->isOlet = true;
+        out->newRunCut = PipeStop(out->xf, def.connections.front(), takeout, dir);
+        return true;
       }
+      why = "\"" + blockName + "\" is longer than this leg";
     }
   }
   log.push_back("PIPERUN - " + why + "; no fitting inserted here.");
@@ -917,6 +967,7 @@ void CommitPipeRunDraft(AppCommandState& st, std::vector<std::string>& log) {
 
   RemoveLivePipeRun(st);
 
+  TrialBlockDefs trial(st);
   const CadPipePressureClass pressureClass = ParseCadPipePressureClass(st.pipeRunPressureClassTag);
   std::vector<std::vector<ray3d::Vec3>> pieces;
   std::vector<PlannedElbow> elbows;
@@ -949,7 +1000,12 @@ void CommitPipeRunDraft(AppCommandState& st, std::vector<std::string>& log) {
     }
   }
 
-  PushUndoSnapshot(st, "Create Pipe Run");
+  std::vector<std::string> placed;
+  for (const PlannedElbow& e : elbows)
+    placed.push_back(e.blockName);
+  for (const BranchFitPlan& bf : branchFits)
+    placed.push_back(bf.blockName);
+  trial.PushUndoAndKeep("Create Pipe Run", placed);
   for (const BranchFitPlan& bf : branchFits) {
     if (bf.cut.run >= 0) {
       CadPipeRun first, second;
@@ -1566,10 +1622,7 @@ bool PlanPipeFit(const AppCommandState& st, int runIdx, const std::string& block
   if (def.partType == CadPipePartType::Olet) {
     if (!CadPipeSizeSuits(def.nominalSize, run.nominalSize))
       return wrongSize(def.nominalSize);
-    if (PlaceOlet(def, scale, on, BranchDirTowards(on, pick, 0.5 * od), &out->xf))
-      return true;
-    *why = "\"" + blockName + "\" needs exactly one connection port, for its branch";
-    return false;
+    return PlaceOlet(def, scale, on, BranchDirTowards(on, pick, 0.5 * od), &out->xf, why);
   }
 
   const CadBlockConnection* inlet = nullptr;
@@ -1631,8 +1684,8 @@ bool PlanPipeFit(const AppCommandState& st, int runIdx, const std::string& block
   return true;
 }
 
-bool TrySplicePipeFitNamed(AppCommandState& st, int runIdx, const std::string& blockName,
-                           const ray3d::Vec3& pick, std::vector<std::string>& log) {
+bool TrySplicePipeFitNamed(AppCommandState& st, int runIdx, const std::string& blockName, const ray3d::Vec3& pick,
+                           TrialBlockDefs& trial, std::vector<std::string>& log) {
   PlannedPipeFit plan;
   std::string why;
   if (!PlanPipeFit(st, runIdx, blockName, pick, &plan, &why)) {
@@ -1650,7 +1703,7 @@ bool TrySplicePipeFitNamed(AppCommandState& st, int runIdx, const std::string& b
   // The fitting and the far piece are the same line as the run they split. A reducer therefore reads as
   // the run it was spliced into (issue #564 Q4).
   const EntityAttributes lineAttrs = LineAttrsOf(st, runIdx);
-  PushUndoSnapshot(st, "Insert Pipe Fitting");
+  trial.PushUndoAndKeep("Insert Pipe Fitting", {blockName});
   if (cuts)
     StoreCutRun(st, runIdx, std::move(first), std::move(second), lineAttrs);
   CadBlockPlaceInsertNoUndo(st, blockName, plan.xf, log, &lineAttrs);
@@ -1672,12 +1725,12 @@ bool TrySplicePipeFit(AppCommandState& st, int runIdx, CadPipePartType partType,
   if (runIdx < 0 || static_cast<size_t>(runIdx) >= st.drawing.cadPipeRuns.size())
     return false;
   const CadPipeRun& run = st.drawing.cadPipeRuns[static_cast<size_t>(runIdx)];
-  CadPipeCatalogQuery query{partType, run.nominalSize, ParseCadPipePressureClass(run.pressureClassTag)};
-  query.secondSize = secondSize;
+  TrialBlockDefs trial(st);
+  const CadPipeCatalogQuery query{partType, run.nominalSize, ParseCadPipePressureClass(run.pressureClassTag), secondSize};
   std::string blockName;
   if (!CadPipeCatalogFind(st, query, &blockName, log))
     return false;
-  return TrySplicePipeFitNamed(st, runIdx, blockName, pick, log);
+  return TrySplicePipeFitNamed(st, runIdx, blockName, pick, trial, log);
 }
 
 /// How far off a run's centreline a click still counts as "on the pipe" (REQ-350 (f)), as a multiple
@@ -1728,7 +1781,8 @@ bool CadPipeRunEndUnderPick(const AppCommandState& st, int runIdx, const ray3d::
 
 bool CadPipeFitNamedAtPick(AppCommandState& st, int runIdx, const std::string& blockName,
                            const ray3d::Vec3& pick, std::vector<std::string>& log) {
-  return TrySplicePipeFitNamed(st, runIdx, blockName, pick, log);
+  TrialBlockDefs trial(st);
+  return TrySplicePipeFitNamed(st, runIdx, blockName, pick, trial, log);
 }
 
 bool CadPipeFitPreviewXform(const AppCommandState& st, int runIdx, const std::string& blockName,
@@ -1758,10 +1812,16 @@ void StartPipeFitCommand(AppCommandState& st, const std::string& partTypeTok, co
     log.push_back("PIPEFIT - unknown part type \"" + partTypeTok + "\".");
     return;
   }
+  const std::string secondSize = NormalizeTypedPipeSize(secondSizeTok);
+  if (double od = 0.0; !secondSize.empty() && !CadPipeNominalOdFeet(secondSize, &od)) {
+    log.push_back("PIPEFIT - unknown size \"" + secondSizeTok + "\". Known NPS sizes: " + CadPipeKnownNominalSizesText() +
+                  ".");
+    return;
+  }
   auto sess = std::make_unique<stepengine::PipeFitSession>();
   sess->runIndex = picked[0];
   sess->partType = partType;
-  sess->secondSize = NormalizeTypedPipeSize(secondSizeTok);
+  sess->secondSize = secondSize;
   stepengine::BeginSession(st, std::move(sess), false);
   log.push_back("PIPEFIT - pick a point on the selected run, or ESC to cancel.");
 }

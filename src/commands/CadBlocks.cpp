@@ -216,11 +216,21 @@ bool ImportSatFileToScratch(AppCommandState& scratch, const char* pathUtf8, std:
   return true;
 }
 
+/// The size among a part's port sizes \p ports that is not its nominal one: a reducer's small end or a branch.
+/// Empty when they are all the same, or not marked.
+std::string OtherPortSize(const std::string& nominalSize, const std::vector<std::string>& ports) {
+  for (const std::string& size : ports)
+    if (!size.empty() && !nominalSize.empty() && !CadPipeSizeSuits(size, nominalSize))
+      return size;
+  return {};
+}
+
 /// The piping metadata in \p libraryFile's same-stem `.json` sidecar (`LIBEXPORT` writes one; a part
 /// dropped in by hand needs one — resources/blocks/fittings/README.md). False when there is no
 /// readable sidecar; the outputs are then untouched.
 bool ReadFittingSidecar(const std::filesystem::path& libraryFile, CadPipePartType* partType,
-                        std::string* nominalSize, CadPipePressureClass* pressureClass) {
+                        std::string* nominalSize, CadPipePressureClass* pressureClass,
+                        std::string* secondSize = nullptr) {
   std::filesystem::path sidecar = libraryFile;
   sidecar.replace_extension(".json");
   std::error_code ec;
@@ -235,6 +245,12 @@ bool ReadFittingSidecar(const std::filesystem::path& libraryFile, CadPipePartTyp
     *partType = ParseCadPipePartType(j.value("partType", std::string()));
     *nominalSize = j.value("nominalSize", std::string());
     *pressureClass = ParseCadPipePressureClass(j.value("pressureClass", std::string()));
+    if (secondSize) {
+      std::vector<std::string> ports;
+      for (const nlohmann::json& port : j.value("connections", nlohmann::json::array()))
+        ports.push_back(port.value("nominalSize", std::string()));
+      *secondSize = OtherPortSize(*nominalSize, ports);
+    }
     return true;
   } catch (...) {
     return false;  // malformed sidecar — the part still imports, just without filter metadata
@@ -523,7 +539,7 @@ void CadBlocksCollectLibraryFiles(const AppCommandState& st, std::vector<CadBloc
     // fitting metadata — read it here so the library pane can filter/label without importing.
     // A malformed or missing sidecar leaves the entry listed, just without filter metadata.
     if (fitting)
-      (void)ReadFittingSidecar(p, &e.partType, &e.nominalSize, &e.pressureClass);
+      (void)ReadFittingSidecar(p, &e.partType, &e.nominalSize, &e.pressureClass, &e.secondSize);
     out->push_back(std::move(e));
   };
   for (const fs::directory_entry& ent : fs::directory_iterator(dir, ec)) {
@@ -569,8 +585,14 @@ void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBl
     e.partType = d.partType;
     e.nominalSize = d.nominalSize;
     e.pressureClass = d.pressureClass;
-    if (const StandardPipePart* part = FindStandardPipePart(d.name); part && part->partType == d.partType)
+    if (const StandardPipePart* part = FindStandardPipePart(d.name); part && part->partType == d.partType) {
       DescribeStandardPart(*part, &e);
+    } else {
+      std::vector<std::string> ports;
+      for (const CadBlockConnection& c : d.connections)
+        ports.push_back(c.nominalSize);
+      e.secondSize = OtherPortSize(d.nominalSize, ports);
+    }
     out->push_back(std::move(e));
   }
   CadBlocksCollectLibraryFiles(st, out);
@@ -1009,7 +1031,7 @@ bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, dou
                                                        &pipeNy, &pipeNz, &pipeRun);
   if (!foundPortRaw && !foundPipeEndRaw)
     return false;
-  const CadConnectionModeTarget portTarget = CadBlockClassifyPortTarget(tgt.ownerPartType);
+  const CadConnectionModeTarget portTarget = tgt.target;
   const double portD2 = (tgt.x - wx) * (tgt.x - wx) + (tgt.y - wy) * (tgt.y - wy) + (tgt.z - wz) * (tgt.z - wz);
   const double pipeD2 =
       (pipeX - wx) * (pipeX - wx) + (pipeY - wy) * (pipeY - wy) + (pipeZ - wz) * (pipeZ - wz);
@@ -1039,7 +1061,7 @@ bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, dou
   // point logic," not always the first port defined.
   const CadBlockConnection* src = nullptr;
   bool usePipeEnd = false;
-  bool bestSizeSuits = false;
+  int bestRank = -1;
   double bestD2 = 0.0;
   const std::string pipeSize =
       pipeRun >= 0 ? st.drawing.cadPipeRuns[static_cast<size_t>(pipeRun)].nominalSize : std::string();
@@ -1061,12 +1083,17 @@ bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, dou
         continue;
       const bool tryPipe = pipeOk && (!portOk || pipeD2 < portD2);
       const double d2 = tryPipe ? pipeD2 : portD2;
-      // A reducer has a port for each size: the one that fits what is under the cursor joins it.
+      // A reducer has a port for each size: the one that fits what is under the cursor joins it. A flange has
+      // an end to weld and a face to bolt: the end joins a fitting, which has no face to bolt to.
       const std::string& targetSize = tryPipe ? pipeSize : tgt.nominalSize;
       const bool sizeSuits = targetSize.empty() || CadPipeSizeSuits(c->nominalSize, targetSize);
-      if (!src || (sizeSuits && !bestSizeSuits) || (sizeSuits == bestSizeSuits && d2 < bestD2)) {
+      const bool welds = !tryPipe && portTarget == CadConnectionModeTarget::GenericPort &&
+                         tgt.ownerPartType != CadPipePartType::None &&
+                         CadBlockConnectionHasExactMode(*c, CadConnectionModeTarget::PipeEnd);
+      const int rank = (sizeSuits ? 2 : 0) + (welds ? 1 : 0);
+      if (rank > bestRank || (rank == bestRank && d2 < bestD2)) {
         src = c;
-        bestSizeSuits = sizeSuits;
+        bestRank = rank;
         usePipeEnd = tryPipe;
         bestD2 = d2;
       }

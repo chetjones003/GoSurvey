@@ -22,7 +22,8 @@ When the run is finished, PIPERUN puts in:
 - an elbow at each 90 or 45 degree bend, to within half a degree. The pipe itself is bent at any other angle,
   or where a leg is too short for the elbow;
 - a tee where the run starts or ends on the side of another run, square to it: an equal tee for the same size, a
-  reducing tee where one is made for the two sizes, and a weldolet for a smaller branch than that.
+  reducing tee where one is made for the two sizes, and a weldolet for a smaller branch than that or
+  where the pipe is too short for a tee.
 
 To place fittings by hand instead, clear **Auto fittings** on Modeling → Piping, or type `FITTINGS` while
 routing. The choice is remembered. See [[Commands/pipepalette]] for the parts.

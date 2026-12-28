@@ -82,7 +82,9 @@ void CadPipePaletteCollectRows(const std::vector<CadBlockLibraryEntry>& entries,
   }
   const auto secondNps = [](const CadBlockLibraryEntry& e) {
     double nps = 0.0;
-    return CadParsePipeNominalSizeInches(e.secondSize, &nps) ? nps : 0.0;
+    // An olet with no second size of its own is as large as the run.
+    const bool full = e.partType == CadPipePartType::Olet && e.secondSize.empty();
+    return CadParsePipeNominalSizeInches(full ? e.nominalSize : e.secondSize, &nps) ? nps : 0.0;
   };
   std::stable_sort(out->begin(), out->end(), [&](const CadBlockLibraryEntry& a, const CadBlockLibraryEntry& b) {
     return secondNps(a) < secondNps(b);
@@ -173,10 +175,37 @@ bool CadPipePaletteArmPart(AppCommandState& st, const CadBlockLibraryEntry& entr
 
 namespace {
 
+bool SameSize(const std::string& a, const std::string& b) {
+  return a == b || (!a.empty() && CadPipeSizeSuits(a, b));
+}
+
+/// \p query with its sizes the way parts state them: a reducer's larger end first, and a branch as large as the
+/// run as no second size at all, with \p equal set.
+CadPipeCatalogQuery InPartOrder(CadPipeCatalogQuery query, bool* equal) {
+  double first = 0.0;
+  double second = 0.0;
+  *equal = false;
+  if (!CadParsePipeNominalSizeInches(query.nominalSize, &first) ||
+      !CadParsePipeNominalSizeInches(query.secondSize, &second))
+    return query;
+  if (query.partType == CadPipePartType::Reducer) {
+    if (second > first)
+      std::swap(query.nominalSize, query.secondSize);
+  } else if (SameSize(query.secondSize, query.nominalSize)) {
+    query.secondSize.clear();
+    *equal = true;
+  }
+  return query;
+}
+
 /// The standard part for \p q: the one of its kind placed automatically, unless \p q's pressure class rules it
 /// out. Null with \p why when there is none, or when several differ in something \p q leaves open.
 const CadBlockLibraryEntry* FindStandardMatch(const std::vector<CadBlockLibraryEntry>& entries,
-                                              const CadPipeCatalogQuery& q, std::string* why) {
+                                              const CadPipeCatalogQuery& q, bool equal, std::string* why) {
+  if (q.partType == CadPipePartType::Olet && q.secondSize.empty() && !equal) {
+    *why = "give the branch size too";
+    return nullptr;
+  }
   std::vector<const CadBlockLibraryEntry*> matches;
   bool anySecondSize = false;
   bool anyByHand = false;
@@ -209,8 +238,10 @@ const CadBlockLibraryEntry* FindStandardMatch(const std::vector<CadBlockLibraryE
 
 }  // namespace
 
-bool CadPipeCatalogFind(AppCommandState& st, const CadPipeCatalogQuery& query, std::string* outBlockName,
+bool CadPipeCatalogFind(AppCommandState& st, const CadPipeCatalogQuery& asked, std::string* outBlockName,
                         std::vector<std::string>& log) {
+  bool equal = false;
+  const CadPipeCatalogQuery query = InPartOrder(asked, &equal);
   const CadPipePartType partType = query.partType;
   const std::string& nominalSize = query.nominalSize;
   const CadPipePressureClass pressureClass = query.pressureClass;
@@ -231,8 +262,8 @@ bool CadPipeCatalogFind(AppCommandState& st, const CadPipeCatalogQuery& query, s
 
   std::vector<const CadBlockLibraryEntry*> sizeTypeMatches;
   for (const CadBlockLibraryEntry& e : entries) {
-    if (!e.standard && e.isFitting && e.partType == partType && e.nominalSize == nominalSize &&
-        (query.secondSize.empty() || e.secondSize == query.secondSize))
+    if (!e.standard && e.isFitting && e.partType == partType && SameSize(e.nominalSize, nominalSize) &&
+        (asked.secondSize.empty() || SameSize(e.secondSize, query.secondSize)))
       sizeTypeMatches.push_back(&e);
   }
 
@@ -254,7 +285,7 @@ bool CadPipeCatalogFind(AppCommandState& st, const CadPipeCatalogQuery& query, s
   const auto useStandardOrRefuse = [&]() {
     std::string why;
     if (query.standardParts) {
-      if (const CadBlockLibraryEntry* standard = FindStandardMatch(entries, query, &why))
+      if (const CadBlockLibraryEntry* standard = FindStandardMatch(entries, query, equal, &why))
         return importEntry(*standard);
     }
     if (!why.empty()) {

@@ -160,6 +160,45 @@ void AddElbowWalls(const WallFaces& w, double radius, double turnRad, const Rim 
   }
 }
 
+/// Where a round wall stands on the side of a pipe: a closed curve in two halves.
+struct Mouth {
+  int v0, v1, first, second;
+};
+
+/// The mouth of \p wall, whose axis is \p fr's X, on \p pipe, whose axis is \p fr's Z.
+Mouth AddMouth(Solid* s, const ucs::Ucs& fr, const Surface& wall, const Surface& pipe) {
+  const double r = wall.radius;
+  const double R = pipe.radius;
+  const auto at = [&](double phi) {
+    const double across = r * std::sin(phi);
+    return ucs::UcsToWorld(fr, Vec3{std::sqrt(std::max(0.0, R * R - across * across)), -across, r * std::cos(phi)});
+  };
+  Mouth m{};
+  m.v0 = AddVertex(s, at(0.0));
+  m.v1 = AddVertex(s, at(kPi));
+  const auto cut = [&](double throughPhi) {
+    Edge e;
+    e.kind = CurveKind::Intersection;
+    e.v0 = m.v0;
+    e.v1 = m.v1;
+    e.frame.origin = at(throughPhi);
+    e.isectSurfaces = {wall, pipe};
+    s->edges.push_back(std::move(e));
+    return static_cast<int>(s->edges.size()) - 1;
+  };
+  m.first = cut(0.5 * kPi);
+  m.second = cut(1.5 * kPi);
+  return m;
+}
+
+/// \p wall from its mouth on the pipe up to \p top.
+void AddStandingWall(const WallFaces& w, const Surface& wall, const Mouth& m, const Rim& top) {
+  const int side0 = AddLine(w.s, m.v0, top.v0);
+  const int side1 = AddLine(w.s, m.v1, top.v1);
+  w.Add(wall, 0.0, kPi, {Loop{{{m.first, false}, {side1, false}, {top.first, true}, {side0, true}}}});
+  w.Add(wall, kPi, kTwoPi, {Loop{{{m.second, true}, {side0, false}, {top.second, true}, {side1, true}}}});
+}
+
 /// A tee's three walls. \p fr has the run along Z and the branch along X; the rims are the run's `-Z` and `+Z`
 /// ends and the branch's.
 void AddTeeWalls(const WallFaces& w, const ucs::Ucs& fr, double runRadius, double branchRadius, const Rim& runLow,
@@ -215,40 +254,17 @@ void AddTeeWalls(const WallFaces& w, const ucs::Ucs& fr, double runRadius, doubl
   }
 
   // A smaller branch: its mouth is a curved cut in the run's front half.
-  const double r = branchRadius;
-  const double R = runRadius;
-  Surface arm = CylinderSurface(branch.frame, r, out);
+  Surface arm = CylinderSurface(branch.frame, branchRadius, out);
   arm.frame.origin = c;
-  const Surface run = CylinderSurface(fr, R, low + high);
-  const auto mouth = [&](double phi) {
-    const double across = r * std::sin(phi);
-    return ucs::UcsToWorld(fr, Vec3{std::sqrt(std::max(0.0, R * R - across * across)), -across, r * std::cos(phi)});
-  };
-  const int p0 = AddVertex(s, mouth(0.0));
-  const int p1 = AddVertex(s, mouth(kPi));
-  const auto cut = [&](double throughPhi) {
-    Edge e;
-    e.kind = CurveKind::Intersection;
-    e.v0 = p0;
-    e.v1 = p1;
-    e.frame.origin = mouth(throughPhi);
-    e.isectSurfaces = {arm, run};
-    s->edges.push_back(std::move(e));
-    return static_cast<int>(s->edges.size()) - 1;
-  };
-  const int first = cut(0.5 * kPi);
-  const int second = cut(1.5 * kPi);
+  const Mouth mouth = AddMouth(s, fr, arm, CylinderSurface(fr, runRadius, low + high));
   const int seam0 = AddLine(s, runLow.v0, runHigh.v0);
   const int seam1 = AddLine(s, runLow.v1, runHigh.v1);
   w.Add(back, -kHalfPi, kHalfPi,
         {Loop{{{runLow.first, true}, {seam0, false}, {runHigh.second, true}, {seam1, true}}},
-         Loop{{{second, false}, {first, true}}}});
+         Loop{{{mouth.second, false}, {mouth.first, true}}}});
   w.Add(back, kHalfPi, kHalfPi + kPi,
         {Loop{{{runLow.second, true}, {seam1, false}, {runHigh.first, true}, {seam0, true}}}});
-  const int side0 = AddLine(s, p0, branch.v0);
-  const int side1 = AddLine(s, p1, branch.v1);
-  w.Add(arm, 0.0, kPi, {Loop{{{first, false}, {side1, false}, {branch.first, true}, {side0, true}}}});
-  w.Add(arm, kPi, kTwoPi, {Loop{{{second, true}, {side0, false}, {branch.second, true}, {side1, true}}}});
+  AddStandingWall(w, arm, mouth, branch);
 }
 
 }  // namespace
@@ -332,36 +348,12 @@ bool MakeBranchOutlet(double runRadius, double baseRadius, double bandTop, const
   Surface pipe = CylinderSurface(fr, R, 4.0 * R);
   Solid s;
 
-  struct Mouth {
-    int v0, v1, first, second;
-  };
-  // Where a wall of radius r stands on the pipe, and the wall from there up to `top`.
+  // A wall of radius r from the pipe up to `top`.
   const auto standing = [&](const WallFaces& w, double r, const Rim& top) {
     Surface wall = CylinderSurface(top.frame, r, ray3d::Length(top.frame.origin));
     wall.frame.origin = Vec3{};
-    const auto at = [&](double phi) {
-      const double across = r * std::sin(phi);
-      return ucs::UcsToWorld(fr, Vec3{std::sqrt(R * R - across * across), -across, r * std::cos(phi)});
-    };
-    Mouth m{};
-    m.v0 = AddVertex(&s, at(0.0));
-    m.v1 = AddVertex(&s, at(kPi));
-    const auto cut = [&](double throughPhi) {
-      Edge e;
-      e.kind = CurveKind::Intersection;
-      e.v0 = m.v0;
-      e.v1 = m.v1;
-      e.frame.origin = at(throughPhi);
-      e.isectSurfaces = {wall, pipe};
-      s.edges.push_back(std::move(e));
-      return static_cast<int>(s.edges.size()) - 1;
-    };
-    m.first = cut(0.5 * kPi);
-    m.second = cut(1.5 * kPi);
-    const int side0 = AddLine(&s, m.v0, top.v0);
-    const int side1 = AddLine(&s, m.v1, top.v1);
-    w.Add(wall, 0.0, kPi, {Loop{{{m.first, false}, {side1, false}, {top.first, true}, {side0, true}}}});
-    w.Add(wall, kPi, kTwoPi, {Loop{{{m.second, true}, {side0, false}, {top.second, true}, {side1, true}}}});
+    const Mouth m = AddMouth(&s, fr, wall, pipe);
+    AddStandingWall(w, wall, m, top);
     return m;
   };
 

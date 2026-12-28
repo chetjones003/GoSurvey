@@ -349,7 +349,7 @@ class EntryList {
     e.part.description = label.description;
     e.part.partType = label.type;
     e.part.nominalSize = SizeLabel(size);
-    if (second > 0.0)
+    if (second > 0.0 && second != size)
       e.part.secondSize = SizeLabel(second);
     e.part.pressureClass = pressureClass;
     e.part.automatic = label.automatic;
@@ -428,12 +428,14 @@ void AddOutlets(EntryList* list) {
   using T = CadPipePartType;
   for (const CadPipeNpsEntry& run : kCadPipeNpsTable)
     for (const pipeparts::OutletRow& o : pipeparts::kOutlets) {
-      if (!(o.nps < run.nps))
-        continue;  // a branch as large as the run takes a tee
+      if (o.nps > run.nps)
+        continue;
+      const bool full = o.nps == run.nps;
       const Pipe pipe = PipeOf(o.nps);
       const double base = 0.5 * o.weldBase * kMillimetre;
       list->Add({"WELDOLET", "Weldolet, butt weld branch", T::Olet, true}, run.nps, o.nps,
-                BranchOutlet(run.nps, o.nps, o.weldHeight * kMillimetre, base, {pipe.outer, pipe.bore}));
+                BranchOutlet(run.nps, o.nps, (full ? o.weldHeightFull : o.weldHeight) * kMillimetre, base,
+                             {pipe.outer, pipe.bore}));
       const ForgedRow* f = std::find_if(std::begin(pipeparts::kForged), std::end(pipeparts::kForged),
                                         [&](const ForgedRow& r) { return r.nps == o.nps; });
       if (!(o.socketHeight > 0.0) || f == std::end(pipeparts::kForged))
@@ -441,7 +443,7 @@ void AddOutlets(EntryList* list) {
       list->Add({"SOCKOLET", "Sockolet, socket weld branch, class 3000", T::Olet}, run.nps, o.nps,
                 BranchOutlet(run.nps, o.nps, o.socketHeight * kMillimetre, base, SocketEnd(*f, 0.0)));
       list->Add({"THREADOLET", "Threadolet, threaded branch, class 3000", T::Olet}, run.nps, o.nps,
-                BranchOutlet(run.nps, o.nps, o.threadHeight * kMillimetre, base,
+                BranchOutlet(run.nps, o.nps, (full ? o.threadHeightFull : o.threadHeight) * kMillimetre, base,
                              ThreadedEnd(*f, f->threadCouplingDiameter, 0.0)));
     }
 }

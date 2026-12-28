@@ -27,7 +27,8 @@ Pick a part, then click where it goes:
 
 - **Along a pipe**: a tee, reducer or coupling is cut into it. An olet is set on its side. A tee or olet faces
   the way you click from the centreline.
-- **On a pipe's end or a connection point**: the part joins it and turns to line up.
+- **On a pipe's end or a connection point**: the part joins it and turns to line up. A weld neck flange is welded to
+  a fitting and bolted to another flange's face.
 - **Anywhere else**: it is placed there as it is.
 
 A reducer is listed for both of its sizes.

@@ -335,9 +335,8 @@ struct MeshBuilder {
   return !(hasNeg && hasPos);
 }
 
-/// The points of a 2D ring in square bins, so that an ear is tested only against the points near it. A
-/// flange face with 24 bolt holes is a ring of thousands of points, and testing every one against every
-/// candidate ear took seconds.
+/// The points of a 2D ring in square bins, so that an ear is tested only against the points near it. It
+/// matters for a face like a flange's: with 24 bolt holes, its ring has thousands of points.
 class RingPointGrid {
 public:
   RingPointGrid(const std::vector<ucs::Point2D>& ring, double minX, double minY, double maxX, double maxY)
@@ -481,7 +480,7 @@ private:
           return false;
         // A point exactly ON the ear's boundary (common right at a bridge slit, where a duplicated
         // vertex from the other side of the slit can sit precisely on this edge) must NOT count as
-        // "inside" — that is what made a genuinely valid ear look blocked. `PointInTriangle2D`'s
+        // "inside" â€” that is what made a genuinely valid ear look blocked. `PointInTriangle2D`'s
         // strict signs already treat an exact zero as neither positive nor negative, which is
         // correct; padding the SIGN test itself in `containEps` would instead misclassify a
         // truly-inside point near the edge as outside, so only the containment point's PROXIMITY to
@@ -490,7 +489,7 @@ private:
           return std::hypot(q.x - corner.x, q.y - corner.y) < containEps;
         };
         if (coincides(a) || coincides(b) || coincides(c))
-          return false;  // coincides with a triangle corner (a bridge duplicate) — not "inside"
+          return false;  // coincides with a triangle corner (a bridge duplicate) â€” not "inside"
         return PointInTriangle2D(q, a, b, c);
       };
       const bool contains = grid.AnyNear(boxX0, boxY0, boxX1, boxY1, isInside);

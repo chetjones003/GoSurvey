@@ -1,14 +1,18 @@
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
+#include "GsIo.hpp"
 #include "GsIoTestSupport.hpp"
 
+#include <GoSurvey/Document/CadPipePorts.hpp>
 #include <GoSurvey/Document/StandardPipeParts.hpp>
 #include <GoSurvey/Document/cadpiperun.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
+#include <filesystem>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -173,6 +177,101 @@ TEST_CASE("A branch on a run in a network is undone in one step", "[fittings]") 
   CheckAt(End(st, 0, true), 20.0, 0.0, 0.0);
 }
 
+TEST_CASE("Parts tried and not used never stay in the drawing, nor after undo", "[fittings]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  Route(st, "4in", {"0,0", "20,0"}, log);
+  SECTION("undo takes the elbow's block out with the pipe") {
+    Route(st, "4in", {"0,50", "10,50", "10,60"}, log);
+    REQUIRE(CadBlockFindDef(st.drawing.blockDefs, "4in_ELBOW_90_LR") >= 0);
+    DoUndo(st, log);
+  }
+  SECTION("a bend with no room for its elbow") { Route(st, "4in", {"0,50", "10,50", "10,50.4"}, log); }
+  SECTION("a branch with room for neither tee nor olet") {
+    Route(st, "4in", {"19.95,0", "19.95,8"}, log);
+    CHECK(Said(log, "past the end"));
+  }
+  SECTION("PIPEFIT where the part does not fit") {
+    st.selection.push_back({SelectedEntity::Type::PipeRun, 0});
+    StartPipeFitCommand(st, "tee", "", log);
+    HandlePipeFitTextInput("0.1,0", st, log);
+    CHECK(Said(log, "does not fit"));
+  }
+  CHECK(st.drawing.blockDefs.empty());
+  CHECK(st.drawing.cadBlockRefs.empty());
+}
+
+TEST_CASE("A branch too near the run's end for a tee takes an olet of the same size", "[fittings]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  Route(st, "4in", {"0,0", "20,0"}, log);
+  Route(st, "4in", {"19.75,0", "19.75,8"}, log);
+  REQUIRE(st.drawing.cadBlockRefs.size() == 1);
+  CHECK(st.drawing.cadBlockRefs[0].defName == "4in_x_4in_WELDOLET");
+  CHECK(st.drawing.blockDefs.size() == 1);  // not the tee that was tried first
+}
+
+TEST_CASE("PIPEFIT reads the second size either way round and refuses one that is not a size", "[fittings]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  Route(st, "4in", {"0,0", "20,0"}, log);
+  st.selection.push_back({SelectedEntity::Type::PipeRun, 0});
+  const auto fit = [&](const char* type, const char* second) {
+    StartPipeFitCommand(st, type, second, log);
+    HandlePipeFitTextInput("10,0", st, log);
+    REQUIRE(st.drawing.cadBlockRefs.size() == 1);
+    return st.drawing.cadBlockRefs[0].defName;
+  };
+  SECTION("a reducer up to a larger pipe") {
+    CHECK(fit("reducer", "6in") == "6in_x_4in_REDUCER_CONC");
+    CHECK(st.drawing.cadPipeRuns[1].nominalSize == "6in");
+  }
+  SECTION("a tee whose branch is the run's own size") { CHECK(fit("tee", "4in") == "4in_TEE"); }
+  SECTION("an olet of the run's own size") { CHECK(fit("olet", "4") == "4in_x_4in_WELDOLET"); }
+  SECTION("not a size") {
+    StartPipeFitCommand(st, "reducer", "foo", log);
+    CHECK(Said(log, "unknown size \"foo\""));
+    CHECK_FALSE(HandlePipeFitTextInput("10,0", st, log));  // nothing was started
+  }
+}
+
+TEST_CASE("A weld neck flange is welded to a fitting, not bolted, whichever is placed first", "[fittings]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  const std::string path = std::string(GOSURVEY_SAMPLES_DIR) + "/CJ_4in_WELD_NECK_FLANGE.sat";
+  REQUIRE(ImportCadBlocksFromPath(st, path.c_str(), log));
+  const std::string flange = "CJ_4in_WELD_NECK_FLANGE";
+  CadBlockDefinition& def = st.drawing.blockDefs[static_cast<std::size_t>(CadBlockFindDef(st.drawing.blockDefs, flange))];
+  def.partType = CadPipePartType::Flange;
+  def.nominalSize = "4in";
+  REQUIRE(CadBlockDerivePipePorts(&def));
+  const auto portsOf = [&](std::size_t ref) {
+    std::vector<CadBlockWorldConnection> ports;
+    CadBlockCollectWorldConnections(st.drawing.blockDefs, st.drawing.cadBlockRefs.at(ref), 0, &ports);
+    REQUIRE(ports.size() == 2);
+    return ports;
+  };
+  const bool flangeFirst = GENERATE(true, false);
+  CadBlockXform at;
+  at.x = 5.0;
+  REQUIRE(CadBlockPlaceInsert(st, flange, at, false, log));
+  if (!flangeFirst)
+    st.drawing.cadBlockRefs.clear();
+  if (flangeFirst) {
+    const CadBlockWorldConnection weld = portsOf(0)[0];
+    PlaceFromPalette(st, "4in_ELBOW_90_LR", weld.x, weld.y, weld.z, log);
+  } else {
+    PlaceFromPalette(st, "4in_ELBOW_90_LR", 5.0, 0.0, 0.0, log);
+    const CadBlockWorldConnection open = portsOf(0)[1];
+    PlaceFromPalette(st, flange, open.x, open.y, open.z, log);
+  }
+  const CadBlockWorldConnection weld = portsOf(flangeFirst ? 0 : 1)[0];
+  const std::vector<CadBlockWorldConnection> elbow = portsOf(flangeFirst ? 1 : 0);
+  const CadBlockWorldConnection& joined = elbow[flangeFirst ? 0 : 1];
+  CheckAt({joined.x, joined.y, joined.z}, weld.x, weld.y, weld.z);
+  CHECK(joined.nx * weld.nx + joined.ny * weld.ny + joined.nz * weld.nz == Approx(-1.0));
+}
+
 TEST_CASE("Standard parts placed by hand go into the run, onto its side or onto its end", "[fittings]") {
   AppCommandState st;
   std::vector<std::string> log;
@@ -275,6 +374,23 @@ TEST_CASE("The catalogue offers a standard part only when the user has none that
   st.drawing.blockDefs.push_back(own);
   REQUIRE(CadPipeCatalogFind(st, {CadPipePartType::Elbow90, "6in"}, &name, log));
   CHECK(name == "SHOP ELBOW");
+
+  // The user's reducing tee wins for its own sizes and no others; its ports say what those are.
+  own.name = "SHOP TEE";
+  own.partType = CadPipePartType::Tee;
+  for (const char* size : {"6in", "6in", "3in"}) {
+    CadBlockConnection port;
+    port.nominalSize = size;
+    own.connections.push_back(port);
+  }
+  st.drawing.blockDefs.push_back(own);
+  const auto tee = [&](const char* branch) {
+    REQUIRE(CadPipeCatalogFind(st, {CadPipePartType::Tee, "6in", CadPipePressureClass::None, branch}, &name, log));
+    return name;
+  };
+  CHECK(tee("3in") == "SHOP TEE");
+  CHECK(tee("4in") == "6in_x_4in_TEE");
+  CHECK(tee("6in") == "6in_TEE");
 }
 
 TEST_CASE("The Pipe Fittings window lists reducers by either end and olets on their own tab", "[fittings]") {
@@ -307,7 +423,10 @@ TEST_CASE("A drawing with standard fittings reopens with them whole", "[fittings
   Route(st, "2in", {"10,0,0", "10,0,8"}, log);
   REQUIRE(st.drawing.cadBlockRefs.size() == 2);
   AppCommandState back;
-  REQUIRE(LoadGoSurveyFromJsonUtf8(back, SerializeGoSurveyJson(st), log));
+  const std::filesystem::path path = std::filesystem::temp_directory_path() / "gosurvey-standard-fittings.dwg";
+  REQUIRE(ExportDwgFile(st, path.string().c_str(), log));
+  REQUIRE(ImportDwgFile(back, path.string().c_str(), log));
+  std::filesystem::remove(path);
   REQUIRE(back.drawing.cadBlockRefs.size() == 2);
   for (const char* name : {"8in_ELBOW_90_LR", "8in_x_2in_WELDOLET"}) {
     INFO(name);
