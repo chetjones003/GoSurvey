@@ -2062,6 +2062,20 @@ TEST_CASE("Field Day Replay preserves RW5, CSV, and JobXML timestamps across sav
   CHECK(csvPts[1].capturedAtIso == "2026-05-14 10:02:15");
   CHECK(csvPts[1].shotOrder == 2);
 
+  // 2b. CSV without optional Description column (P,N,E,Z,Timestamp) still parses timestamps cleanly.
+  const fs::path csvNoDescPath = root / "timed_no_desc.csv";
+  {
+    std::ofstream out(csvNoDescPath, std::ios::binary);
+    out << "P,N,E,Z,Timestamp\n"
+        << "601,100.0,200.0,50.0,2026-05-14 10:30:00\n";
+  }
+  std::vector<SurveyPoint> csvNoDescPts;
+  REQUIRE(SurveyCsvReadPoints(csvNoDescPath.generic_u8string().c_str(), SurveyCsvLayout::PENZD_PN, true,
+                              &csvNoDescPts, &skipped, &csvErr));
+  REQUIRE(csvNoDescPts.size() == 1);
+  CHECK(csvNoDescPts[0].capturedAtIso == "2026-05-14 10:30:00");
+  CHECK(csvNoDescPts[0].description.empty());
+
   // 3. Trimble JobXML import carries TimeStamp attributes through to TraverseLeg / TraverseSideShot.
   const fs::path jxlPath = root / "field_day.jxl";
   {

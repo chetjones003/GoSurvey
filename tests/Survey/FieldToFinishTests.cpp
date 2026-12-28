@@ -2072,6 +2072,89 @@ TEST_CASE("Field Day Replay parses timestamps and builds chronological timeline 
     CHECK(tlMixed.outOfSequenceCount == 1);
   }
 
+  SECTION("Timezone offsets, partial timestamps, coincident ticks, zero-span mix, and multi-setup re-observations") {
+    // 1. Timezone offsets normalize consistently: 09:00+02:00 (07:00Z) precedes 08:00Z.
+    std::string isoA, isoB;
+    std::int64_t secA = 0, secB = 0;
+    REQUIRE(ParseFieldTimestampIso("2026-05-14T09:00:00+02:00", {}, &isoA, &secA));
+    REQUIRE(ParseFieldTimestampIso("2026-05-14T08:00:00Z", {}, &isoB, &secB));
+    CHECK(isoA == "2026-05-14 07:00:00");
+    CHECK(isoB == "2026-05-14 08:00:00");
+    CHECK(secA + 3600 == secB);
+
+    // 2. Partial timestamps keep known shotOrder (1[08:00], 2[none], 3[08:05] -> 1, 2, 3).
+    std::vector<SurveyPoint> partial;
+    auto pushP = [&](int id, const char* ts, int order, int setup) {
+      SurveyPoint p = MakePoint(id, id * 10.0, 0.0, 100.0, "EP1");
+      p.capturedAtIso = ts;
+      p.shotOrder = order;
+      p.setupNumber = setup;
+      partial.push_back(p);
+    };
+    pushP(101, "2026-05-14 08:00:00", 1, 1);
+    pushP(102, "", 2, 1);
+    pushP(103, "2026-05-14 08:05:00", 3, 1);
+    const FieldReplayTimeline tlPartial = BuildFieldReplayTimeline(partial);
+    REQUIRE(tlPartial.shots.size() == 3);
+    CHECK(tlPartial.shots[0].pointId == 101);
+    CHECK(tlPartial.shots[1].pointId == 102);
+    CHECK(tlPartial.shots[2].pointId == 103);
+    CHECK(tlPartial.outOfSequenceCount == 0);
+
+    // 3. Coincident timestamps remain strictly monotonic and last shot is reachable at fraction 1.0.
+    std::vector<SurveyPoint> tied;
+    for (int i = 0; i < 4; ++i) {
+      SurveyPoint p = MakePoint(200 + i, i * 10.0, 0.0, 100.0, "EP1");
+      p.capturedAtIso = (i < 2) ? "2026-05-14 08:00:00" : "2026-05-14 08:10:00";
+      p.shotOrder = i + 1;
+      tied.push_back(p);
+    }
+    const FieldReplayTimeline tlTied = BuildFieldReplayTimeline(tied);
+    REQUIRE(tlTied.shots.size() == 4);
+    for (std::size_t i = 1; i < tlTied.shots.size(); ++i) {
+      CHECK(tlTied.shots[i].timelineFraction > tlTied.shots[i - 1].timelineFraction);
+    }
+    CHECK(FindFieldReplayShotAtFraction(tlTied, 1.0) == 3);
+
+    // 4. Zero-span timestamped + untimestamped points stay monotonic (no backward jump to 0.93).
+    std::vector<SurveyPoint> zeroSpan;
+    for (int i = 0; i < 10; ++i) {
+      SurveyPoint p = MakePoint(300 + i, i * 5.0, 0.0, 100.0, "EP1");
+      p.capturedAtIso = "2026-05-14 09:00:00";
+      p.shotOrder = i + 1;
+      zeroSpan.push_back(p);
+    }
+    SurveyPoint untimed = MakePoint(399, 99.0, 0.0, 100.0, "CTRL");
+    zeroSpan.push_back(untimed);
+    const FieldReplayTimeline tlZero = BuildFieldReplayTimeline(zeroSpan);
+    REQUIRE(tlZero.shots.size() == 11);
+    for (std::size_t i = 1; i < tlZero.shots.size(); ++i) {
+      CHECK(tlZero.shots[i].timelineFraction > tlZero.shots[i - 1].timelineFraction);
+    }
+
+    // 5. Multi-setup re-observation of the same point ID in rawBook emits BOTH events.
+    rawobs::RawObservationBook book;
+    rawobs::RawSetup s1; s1.setupNumber = 1; s1.occupiedName = "1"; book.setups.push_back(s1);
+    rawobs::RawSetup s2; s2.setupNumber = 2; s2.occupiedName = "2"; book.setups.push_back(s2);
+    rawobs::RawShot sh1;
+    sh1.pointId = 101; sh1.setupIndex = 0; sh1.computed = true; sh1.shotOrder = 1;
+    sh1.timestampIso = "2026-05-14 08:10:00"; sh1.computedEasting = 10.0; sh1.computedNorthing = 10.0;
+    rawobs::RawShot sh2;
+    sh2.pointId = 101; sh2.setupIndex = 1; sh2.computed = true; sh2.shotOrder = 2;
+    sh2.timestampIso = "2026-05-14 09:10:00"; sh2.computedEasting = 10.1; sh2.computedNorthing = 10.0;
+    book.shots = {sh1, sh2};
+    SurveyPoint pt101 = MakePoint(101, 10.1, 10.0, 100.0, "MON");
+    pt101.capturedAtIso = "2026-05-14 09:10:00"; pt101.shotOrder = 2; pt101.setupNumber = 2;
+    const FieldReplayTimeline tlReobs = BuildFieldReplayTimeline({pt101}, &book);
+    REQUIRE(tlReobs.shots.size() == 2);
+    CHECK(tlReobs.shots[0].setupNumber == 1);
+    CHECK(tlReobs.shots[1].setupNumber == 2);
+    FieldReplayOptions f1; f1.setupFilter = 1;
+    const FieldReplayTimeline tlS1Only = BuildFieldReplayTimeline({pt101}, &book, f1);
+    REQUIRE(tlS1Only.shots.size() == 1);
+    CHECK(tlS1Only.shots[0].setupNumber == 1);
+  }
+
   SECTION("Untimestamped drawings fall back cleanly to capture order") {
     std::vector<SurveyPoint> pts;
     SurveyPoint a = MakePoint(200, 0.0, 0.0, 10.0, "EP1");

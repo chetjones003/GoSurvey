@@ -239,8 +239,10 @@ struct CsvTimeColumns {
 
 CsvTimeColumns DetectCsvTimeColumns(const std::vector<std::string>& headerCells, SurveyCsvLayout layout) {
   CsvTimeColumns cols;
-  const std::size_t minExtra = LayoutHasPointId(layout) ? 5u : 3u;
-  for (std::size_t i = minExtra; i < headerCells.size(); ++i) {
+  // Scan immediately after mandatory coordinate fields (P,N,E -> 3; N,E -> 2) so files without
+  // an optional description column (e.g. P,N,E,Z,Timestamp) are detected cleanly.
+  const std::size_t startCol = LayoutHasPointId(layout) ? 3u : 2u;
+  for (std::size_t i = startCol; i < headerCells.size(); ++i) {
     std::string h = Trim(headerCells[i]);
     std::transform(h.begin(), h.end(), h.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -258,10 +260,13 @@ CsvTimeColumns DetectCsvTimeColumns(const std::vector<std::string>& headerCells,
 }
 
 std::string ExtractCsvRowTimestampIso(const std::vector<std::string>& cells, SurveyCsvLayout layout,
-                                      const CsvTimeColumns& cols) {
+                                      const CsvTimeColumns& cols, bool* usedDescSlotOut = nullptr) {
+  if (usedDescSlotOut) *usedDescSlotOut = false;
+  const int descCol = LayoutHasPointId(layout) ? 4 : -1;
   std::string iso;
   if (cols.timestampCol >= 0 && static_cast<std::size_t>(cols.timestampCol) < cells.size()) {
     if (GoSurvey::Survey::ParseFieldTimestampIso(cells[static_cast<std::size_t>(cols.timestampCol)], {}, &iso)) {
+      if (usedDescSlotOut && cols.timestampCol == descCol) *usedDescSlotOut = true;
       return iso;
     }
   }
@@ -271,18 +276,22 @@ std::string ExtractCsvRowTimestampIso(const std::vector<std::string>& cells, Sur
     std::string ymd;
     if (GoSurvey::Survey::ExtractFieldDateYmd(cells[static_cast<std::size_t>(cols.dateCol)], &ymd) &&
         GoSurvey::Survey::ParseFieldTimestampIso(cells[static_cast<std::size_t>(cols.timeCol)], ymd, &iso)) {
+      if (usedDescSlotOut && (cols.dateCol == descCol || cols.timeCol == descCol)) *usedDescSlotOut = true;
       return iso;
     }
   }
   if (cols.timeCol >= 0 && static_cast<std::size_t>(cols.timeCol) < cells.size()) {
     if (GoSurvey::Survey::ParseFieldTimestampIso(cells[static_cast<std::size_t>(cols.timeCol)], {}, &iso)) {
+      if (usedDescSlotOut && cols.timeCol == descCol) *usedDescSlotOut = true;
       return iso;
     }
   }
-  // Auto-detect an unlabelled trailing full date+time column (e.g. col 5 in PENZD + Timestamp).
-  const std::size_t minExtra = LayoutHasPointId(layout) ? 5u : 3u;
-  for (std::size_t i = minExtra; i < cells.size(); ++i) {
+  // Auto-detect an unlabelled trailing full date+time column (starting at col 4 for PENZD if desc is omitted,
+  // or col 3 for NEZ/ENZ).
+  const std::size_t startCol = LayoutHasPointId(layout) ? 4u : 3u;
+  for (std::size_t i = startCol; i < cells.size(); ++i) {
     if (GoSurvey::Survey::ParseFieldTimestampIso(cells[i], {}, &iso)) {
+      if (usedDescSlotOut && static_cast<int>(i) == descCol) *usedDescSlotOut = true;
       return iso;
     }
   }
@@ -401,7 +410,12 @@ ParseOutcome ParseDataRow(const std::vector<std::string>& cells, SurveyCsvLayout
   o.pt.layer = "0";
   {
     const CsvTimeColumns defaultCols;
-    o.pt.capturedAtIso = ExtractCsvRowTimestampIso(cells, layout, timeCols ? *timeCols : defaultCols);
+    bool usedDescSlot = false;
+    o.pt.capturedAtIso = ExtractCsvRowTimestampIso(cells, layout, timeCols ? *timeCols : defaultCols, &usedDescSlot);
+    if (usedDescSlot) {
+      o.pt.description.clear();
+      o.pt.rawDescription.clear();
+    }
   }
   o.ok = true;
   return o;
@@ -675,7 +689,8 @@ bool SurveyCsvReadPoints(const char* pathUtf8, SurveyCsvLayout layout, bool skip
     }
     if (!hasId)
       autoId = counter;
-    pr.pt.shotOrder = ++shotOrder;
+    if (shotOrder < std::numeric_limits<int>::max()) ++shotOrder;
+    pr.pt.shotOrder = shotOrder;
     out->push_back(std::move(pr.pt));  // seeded with the world coordinates, in double
   }
   if (f.bad()) {
@@ -784,6 +799,12 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log,
   int skipped = 0;
   int shotOrder = 0;
   for (const auto& pt : st.drawing.surveyPoints) shotOrder = std::max(shotOrder, pt.shotOrder);
+  if (shotOrder > std::numeric_limits<int>::max() - 1000000) {
+    shotOrder = 0;
+    for (auto& pt : st.drawing.surveyPoints) {
+      if (pt.shotOrder > 0) pt.shotOrder = ++shotOrder;
+    }
+  }
   CsvTimeColumns timeCols;
   std::vector<SurveyPoint> pending;
   std::unordered_set<int> used;
@@ -819,7 +840,8 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log,
     pr.pt.easting = pr.worldE - st.drawing.worldDocumentOriginX;
     pr.pt.northing = pr.worldN - st.drawing.worldDocumentOriginY;
     if (!std::isfinite(pr.pt.easting) || !std::isfinite(pr.pt.northing)) { ++skipped; continue; }
-    pr.pt.shotOrder = ++shotOrder;
+    if (shotOrder < std::numeric_limits<int>::max()) ++shotOrder;
+    pr.pt.shotOrder = shotOrder;
     pending.push_back(std::move(pr.pt));
     ++imported;
     if (!hasId)

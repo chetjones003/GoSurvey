@@ -435,9 +435,20 @@ void DrawFieldPhotoBadge(QPainter& painter, const QRectF& r, int photoCount, boo
 }
 
 void DrawFieldReplayTrail(QPainter& painter, const AppCommandState& state, const Camera& camera,
-                          double width, double height) {
+                          const Viewport* viewport, double width, double height) {
   const auto& replay = state.fieldReplay;
   if (!replay.active || !replay.showTrail || replay.trail.size() < 2) return;
+
+  // Build visible point-ID set respecting layer on/frozen and floating-viewport freeze rules.
+  std::unordered_set<int> layerVisibleIds;
+  layerVisibleIds.reserve(state.drawing.surveyPoints.size());
+  for (const SurveyPoint& pt : state.drawing.surveyPoints) {
+    if (viewport && IsLayerFrozenInViewport(*viewport, pt.layer)) continue;
+    const auto layer = std::find_if(state.drawing.drawingLayerTable.begin(), state.drawing.drawingLayerTable.end(),
+        [&pt](const auto& row) { return row.name == pt.layer; });
+    if (layer != state.drawing.drawingLayerTable.end() && (!layer->on || layer->frozen)) continue;
+    layerVisibleIds.insert(pt.id);
+  }
 
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing, true);
@@ -445,6 +456,10 @@ void DrawFieldReplayTrail(QPainter& painter, const AppCommandState& state, const
   for (std::size_t i = 1; i < n; ++i) {
     const auto& a = replay.trail[i - 1];
     const auto& b = replay.trail[i];
+    if (layerVisibleIds.find(a.pointId) == layerVisibleIds.end() ||
+        layerVisibleIds.find(b.pointId) == layerVisibleIds.end()) {
+      continue;
+    }
     float ax = 0, ay = 0, bx = 0, by = 0;
     camera.WorldToScreen(a.easting, a.northing, a.elevation, width, height, &ax, &ay);
     camera.WorldToScreen(b.easting, b.northing, b.elevation, width, height, &bx, &by);
@@ -570,7 +585,7 @@ void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, double 
   painter.setRenderHint(QPainter::Antialiasing);
   const bool replayActive = state.fieldReplay.active;
   if (replayActive) {
-    DrawFieldReplayTrail(painter, state, camera, width, height);
+    DrawFieldReplayTrail(painter, state, camera, viewport, width, height);
   }
   double currentBeaconX = 0.0, currentBeaconY = 0.0, currentBeaconHalf = 6.0;
   bool haveCurrentBeacon = false;

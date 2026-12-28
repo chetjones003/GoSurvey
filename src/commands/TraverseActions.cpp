@@ -4,6 +4,7 @@
 #include <cmath>
 #include <string>
 #include <algorithm>
+#include <limits>
 #include <unordered_set>
 
 namespace {
@@ -71,7 +72,15 @@ int CommitTraverseToDrawing(AppCommandState& state, const TraverseData& data,
       if (TraverseAdjustmentHasElevations(*accepted)) z = accepted->adjElevation[i];
       break;
     }
-    if (!ids.insert(id).second) return true;
+    if (!ids.insert(id).second) {
+      auto existing = std::find_if(points.begin(), points.end(), [id](const Point& p) { return p.id == id; });
+      if (existing != points.end()) {
+        if (existing->timestampIso.empty() && !ts.empty()) existing->timestampIso = ts;
+        if (existing->shotOrder <= 0 && order > 0) existing->shotOrder = order;
+        if (existing->setupNumber <= 0 && setupNum > 0) existing->setupNumber = setupNum;
+      }
+      return true;
+    }
     const std::string* name = TraverseStationName(data, id);
     if (name && !name->empty()) names.insert(*name);
     points.push_back({id, e, n, z, name && *name != std::to_string(id) ? *name : std::string(), ts, order, setupNum});
@@ -114,8 +123,23 @@ int CommitTraverseToDrawing(AppCommandState& state, const TraverseData& data,
   state.drawing.createPointsOpts.sequentialNumbering = false;
   state.drawing.createPointsOpts.duplicatePolicy = SurveyDuplicatePolicy::Renumber;
   const auto before = state.drawing.surveyPoints.size();
-  int orderOffset = 0;
-  for (const auto& sp : state.drawing.surveyPoints) orderOffset = std::max(orderOffset, sp.shotOrder);
+  int maxOrder = 0;
+  int maxSetup = 0;
+  for (const auto& sp : state.drawing.surveyPoints) {
+    maxOrder = std::max(maxOrder, sp.shotOrder);
+    maxSetup = std::max(maxSetup, sp.setupNumber);
+  }
+  for (const auto& s : state.drawing.fieldToFinish.rawObservations.setups) {
+    maxSetup = std::max(maxSetup, s.setupNumber);
+  }
+  if (maxOrder > std::numeric_limits<int>::max() - static_cast<int>(points.size()) - 1024) {
+    maxOrder = 0;
+    for (auto& sp : state.drawing.surveyPoints) {
+      if (sp.shotOrder > 0) sp.shotOrder = ++maxOrder;
+    }
+  }
+  const int orderOffset = maxOrder;
+  const int setupOffset = std::min(maxSetup, std::numeric_limits<int>::max() / 2);
   for (const auto& point : points) {
     state.drawing.createPointsOpts.startNumber = point.id;
     state.drawing.createPointsNextId = point.id;
@@ -126,8 +150,12 @@ int CommitTraverseToDrawing(AppCommandState& state, const TraverseData& data,
     if (state.drawing.surveyPoints.size() > countBefore) {
       SurveyPoint& added = state.drawing.surveyPoints.back();
       if (!point.timestampIso.empty()) added.capturedAtIso = point.timestampIso;
-      if (point.shotOrder > 0) added.shotOrder = point.shotOrder + orderOffset;
-      if (point.setupNumber > 0) added.setupNumber = point.setupNumber;
+      if (point.shotOrder > 0 && point.shotOrder <= std::numeric_limits<int>::max() - orderOffset) {
+        added.shotOrder = point.shotOrder + orderOffset;
+      }
+      if (point.setupNumber > 0 && point.setupNumber <= std::numeric_limits<int>::max() - setupOffset) {
+        added.setupNumber = point.setupNumber + setupOffset;
+      }
     }
   }
   state.drawing.createPointsOpts = options;

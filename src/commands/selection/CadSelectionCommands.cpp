@@ -2545,14 +2545,7 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
     }
     const int ann = PickCadAnnotationAt(rq.rawX, rq.rawY, st,
                                         rq.orthoHalfH, rq.viewportHeightPx, rq.orbitRay);
-    bool annHiddenByReplay = false;
-    if (ann >= 0 && st.fieldReplay.active) {
-      const int spOwnerId = st.drawing.cadAnnotations[static_cast<size_t>(ann)].surveyPointLabelForId;
-      if (spOwnerId > 0 && st.fieldReplay.visiblePointIds.find(spOwnerId) == st.fieldReplay.visiblePointIds.end()) {
-        annHiddenByReplay = true;
-      }
-    }
-    if (ann >= 0 && !annHiddenByReplay && !hiddenAtZ(static_cast<double>(st.drawing.cadAnnotations[static_cast<size_t>(ann)].insZ))) {
+    if (ann >= 0 && !hiddenAtZ(static_cast<double>(st.drawing.cadAnnotations[static_cast<size_t>(ann)].insZ))) {
       r.family = ViewportPickFamily::Annotation;
       r.entity.type = SelectedEntity::Type::Annotation;
       r.entity.index = ann;

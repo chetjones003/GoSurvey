@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -284,9 +285,9 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
         pt.rawDescription = rawCode;
         if (pt.description.empty()) pt.description = rawCode;
       }
-      if (!capturedAtIso.empty()) pt.capturedAtIso = capturedAtIso;
-      if (shotOrder > 0) pt.shotOrder = shotOrder;
-      if (setupNumber > 0) pt.setupNumber = setupNumber;
+      pt.capturedAtIso = capturedAtIso;
+      pt.shotOrder = shotOrder;
+      pt.setupNumber = setupNumber;
       EnsureSurveyPointLabelMtext(st, it->second, nullptr);
       return it->second;
     }
@@ -314,7 +315,10 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
   // Preserve any previously imported RW5 raw observations and audit trail by appending cleanly.
   auto& dstBook = st.drawing.fieldToFinish.rawObservations;
   const std::size_t setupOffset = dstBook.setups.size();
-  const int setupNumOffset = static_cast<int>(dstBook.setups.size());
+  int maxSetupNum = 0;
+  for (const auto& s : dstBook.setups) maxSetupNum = std::max(maxSetupNum, s.setupNumber);
+  for (const auto& pt : st.drawing.surveyPoints) maxSetupNum = std::max(maxSetupNum, pt.setupNumber);
+  const int setupNumOffset = std::min(maxSetupNum, std::numeric_limits<int>::max() / 2);
   if (dstBook.empty() && dstBook.auditTrail.empty()) {
     dstBook.sourceFileName = imported.sourceFileName;
     dstBook.metersPerUnit = imported.metersPerUnit;
@@ -328,9 +332,19 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
   std::size_t importedPoints = 0;
   std::unordered_set<int> addedControlIds;
 
-  int shotOrderOffset = 0;
-  for (const auto& pt : st.drawing.surveyPoints) shotOrderOffset = std::max(shotOrderOffset, pt.shotOrder);
-  for (const auto& sh : dstBook.shots) shotOrderOffset = std::max(shotOrderOffset, sh.shotOrder);
+  int maxShotOrder = 0;
+  for (const auto& pt : st.drawing.surveyPoints) maxShotOrder = std::max(maxShotOrder, pt.shotOrder);
+  for (const auto& sh : dstBook.shots) maxShotOrder = std::max(maxShotOrder, sh.shotOrder);
+  if (maxShotOrder > std::numeric_limits<int>::max() - static_cast<int>(imported.shots.size()) - 1024) {
+    maxShotOrder = 0;
+    for (auto& pt : st.drawing.surveyPoints) {
+      if (pt.shotOrder > 0) pt.shotOrder = ++maxShotOrder;
+    }
+    for (auto& sh : dstBook.shots) {
+      if (sh.shotOrder > 0) sh.shotOrder = ++maxShotOrder;
+    }
+  }
+  const int shotOrderOffset = maxShotOrder;
 
   // 1. Add known control points (SP) and setups with explicit coordinates.
   for (const rawobs::RawKnownPoint& kp : imported.knownPoints) {
@@ -341,7 +355,9 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
     ++importedPoints;
   }
   for (rawobs::RawSetup setup : imported.setups) {
-    setup.setupNumber += setupNumOffset;
+    if (setup.setupNumber <= std::numeric_limits<int>::max() - setupNumOffset) {
+      setup.setupNumber += setupNumOffset;
+    }
     if (setup.hasExplicitCoords && setup.occupiedPointId > 0 &&
         addedControlIds.find(setup.occupiedPointId) == addedControlIds.end()) {
       upsertPoint(setup.occupiedPointId, setup.explicitEasting, setup.explicitNorthing,
@@ -356,7 +372,9 @@ bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool
   const std::size_t firstNewShot = dstBook.shots.size();
   for (rawobs::RawShot sh : imported.shots) {
     if (sh.setupIndex >= 0) sh.setupIndex += static_cast<int>(setupOffset);
-    if (sh.shotOrder > 0) sh.shotOrder += shotOrderOffset;
+    if (sh.shotOrder > 0 && sh.shotOrder <= std::numeric_limits<int>::max() - shotOrderOffset) {
+      sh.shotOrder += shotOrderOffset;
+    }
     dstBook.shots.push_back(std::move(sh));
   }
   rawobs::ReduceRawObservations(dstBook);
