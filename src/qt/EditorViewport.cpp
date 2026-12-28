@@ -1932,6 +1932,11 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       event->accept();
       return;
     }
+    if (!pointPick) {
+      if (const int photoPtId = HitTestFieldPhotoBadge(m_State, width(), height(), m_Last); photoPtId > 0) {
+        m_State.fieldPhotoViewerPointId = photoPtId; if (changed) changed(); event->accept(); return;
+      }
+    }
   }
   if (event->button() == Qt::RightButton) {
     if ((event->modifiers() & Qt::ShiftModifier) && snapMenuRequested) {

@@ -102,6 +102,7 @@ inline constexpr Button kButtons[] = {
   {"Survey", "Field-to-Finish", "##SvyF2fReview", "Field\nReview", "survey-query", "FIELDREVIEW", "Field Review — inspect suspicious shots (rod-height busts, zig-zags, crossing breaklines, surface spikes, open BEG, duplicates) and fix codes inline.\nCommand bar: FIELDREVIEW", true, false},
   {"Survey", "Field-to-Finish", "##SvyImportRw5", "Import\nRW5", "file-import", "IMPORTRW5", "Import RW5 Raw Data — load Carlson/TDS RW5 setups and shots while preserving live HI/HR recompute.\nCommand bar: IMPORTRW5", true, false},
   {"Survey", "Field-to-Finish", "##SvyRawData", "Raw\nData", "table", "RAWDATA", "Raw Observations Editor — fix rod heights (HR) or instrument heights (HI) once in raw data and recompute every affected shot, line, and surface.\nCommand bar: RAWDATA", true, false},
+  {"Survey", "Field-to-Finish", "##SvyFieldPhotos", "Field\nPhotos", "image", "FIELDPHOTOS", "Field Photos — link field photos to survey points by filename or EXIF GPS, preview on hover, and view full-resolution images.\nCommand bar: FIELDPHOTOS", true, false},
   {"Survey", "Survey", "##SvyNetProps", "Network\nProperties", "survey-pda", "", "Network Properties — not implemented yet.", true, true},
   {"Survey", "Survey", "##SvyFigProps", "Figure\nProperties", "survey-figure", "", "Figure Properties — not implemented yet.", true, true},
   {"Survey", "Modify", "##SvyQuery", "Survey\nQuery", "survey-query", "", "Survey Query — not implemented yet.", true, true},

@@ -1757,6 +1757,36 @@ std::size_t FixAllTypoCodeOccurrences(AppCommandState& st, const std::string& fr
 bool RemoveRememberedTypoAlias(AppCommandState& st, const std::string& fromBaseCode,
                                std::vector<std::string>* log = nullptr);
 
+/// One user-confirmed or auto-matched photo assignment ready to copy into Photos/ and link to a survey point (#1868).
+struct FieldPhotoAssignRequest {
+  std::string sourcePath;
+  int pointId = 0;
+  GoSurvey::Survey::PhotoMatchSource matchSource = GoSurvey::Survey::PhotoMatchSource::Manual;
+  double matchDistance = 0.0;
+  GoSurvey::Survey::ExifMetadata exif;
+  std::string caption;
+};
+
+[[nodiscard]] GoSurvey::Survey::ExifMetadata ReadFieldPhotoExifFromFile(const std::string& absPath);
+[[nodiscard]] std::string ComputeFieldPhotoFileHash(const std::string& absPath);
+[[nodiscard]] std::string ResolveFieldPhotoAbsolutePath(const AppCommandState& st,
+                                                        const GoSurvey::Survey::FieldPhotoLink& link);
+[[nodiscard]] std::vector<std::string> ScanFieldPhotoFolder(const std::string& folderPath, bool recursive = false);
+[[nodiscard]] GoSurvey::Survey::PhotoMatchReport MatchFieldPhotoFiles(const AppCommandState& st,
+                                                                      const std::vector<std::string>& filePaths,
+                                                                      double maxGpsDistance = 25.0);
+[[nodiscard]] double DefaultFieldPhotoGpsRadius(int drawingInsUnits);
+int AttachFieldPhotos(AppCommandState& st, const std::vector<FieldPhotoAssignRequest>& requests,
+                      std::vector<std::string>& log);
+void MaterializePendingFieldPhotosForSave(AppCommandState& st, const std::string& savedDrawingPath,
+                                          std::vector<std::string>* log = nullptr);
+bool ReassignFieldPhoto(AppCommandState& st, const std::string& linkId, int newPointId,
+                        std::vector<std::string>& log);
+bool UpdateFieldPhotoCaption(AppCommandState& st, const std::string& linkId, const std::string& caption,
+                             std::vector<std::string>& log);
+bool RemoveFieldPhoto(AppCommandState& st, const std::string& linkId, std::vector<std::string>& log);
+[[nodiscard]] std::vector<GoSurvey::Survey::FieldPhotoLink> FieldPhotosForPoint(const AppCommandState& st, int pointId);
+
 /// Options controlling how a drawing is rebuilt through a different code library / client standard (#1863).
 struct StandardRebuildOptions {
   GoSurvey::Survey::f2f::DetachedContentPolicy detachedPolicy =

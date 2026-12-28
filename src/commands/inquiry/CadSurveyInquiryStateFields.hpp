@@ -84,6 +84,9 @@
   bool showRawObservationsWindow = false;        ///< Raw Observations Editor (issue #1861).
   bool importRw5DialogRequested = false;         ///< Trigger file picker for IMPORTRW5 (issue #1861).
   int rawObservationsFocusPointId = 0;           ///< Optional point ID to highlight when opening RAWDATA.
+  bool showFieldPhotosDialog = false;            ///< Field Photos folder match & manager dialog (issue #1868).
+  int fieldPhotoViewerPointId = 0;               ///< Non-zero opens the photo lightbox for this SurveyPoint::id (#1868).
+  std::string fieldPhotoViewerInitialId;         ///< Optional FieldPhotoLink::id to focus when opening the lightbox.
   /// Set by DoUndo/DoRedo when a drawing snapshot restores a different remembered-alias set (issue #1862).
   bool pendingF2fAliasSync = false;
   std::vector<GoSurvey::Survey::f2f::FieldCodeAlias> pendingF2fAliasesBefore;

@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <GoSurvey/Survey/FieldPhotos.hpp>
 #include <GoSurvey/Survey/FieldReview.hpp>
 #include <GoSurvey/Survey/FieldToFinish.hpp>
 
@@ -1690,5 +1691,288 @@ TEST_CASE("F2F trees from attribute codes, scaled symbols, canopies, species tab
     CHECK(rows[2].dbhText.find("12\"+10\"+8\"") != std::string::npos);
     CHECK(rows[2].dbhText.find("17.5\" eq") != std::string::npos);
     CHECK(rows[3].speciesText == "UnknownSp");
+  }
+}
+
+namespace {
+
+/// Builds a compact (<400 byte) valid JPEG + APP1 EXIF fixture in memory for testing both LE and BE byte orders.
+std::vector<std::uint8_t> BuildTestJpegWithExif(bool littleEndian, double latDeg, double lonDeg,
+                                                const char* dateTimeOrig, std::uint16_t orientation = 1,
+                                                bool includeGps = true) {
+  std::vector<std::uint8_t> tiff;
+  auto pushU16 = [&](std::uint16_t v) {
+    if (littleEndian) {
+      tiff.push_back(static_cast<std::uint8_t>(v & 0xFF));
+      tiff.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
+    } else {
+      tiff.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
+      tiff.push_back(static_cast<std::uint8_t>(v & 0xFF));
+    }
+  };
+  auto pushU32 = [&](std::uint32_t v) {
+    if (littleEndian) {
+      tiff.push_back(static_cast<std::uint8_t>(v & 0xFF));
+      tiff.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
+      tiff.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFF));
+      tiff.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFF));
+    } else {
+      tiff.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFF));
+      tiff.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFF));
+      tiff.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
+      tiff.push_back(static_cast<std::uint8_t>(v & 0xFF));
+    }
+  };
+  auto patchU32 = [&](std::size_t off, std::uint32_t v) {
+    if (littleEndian) {
+      tiff[off] = static_cast<std::uint8_t>(v & 0xFF);
+      tiff[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFF);
+      tiff[off + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFF);
+      tiff[off + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFF);
+    } else {
+      tiff[off] = static_cast<std::uint8_t>((v >> 24) & 0xFF);
+      tiff[off + 1] = static_cast<std::uint8_t>((v >> 16) & 0xFF);
+      tiff[off + 2] = static_cast<std::uint8_t>((v >> 8) & 0xFF);
+      tiff[off + 3] = static_cast<std::uint8_t>(v & 0xFF);
+    }
+  };
+  auto addEntry = [&](std::uint16_t tag, std::uint16_t type, std::uint32_t count, std::uint32_t valOrOff) {
+    pushU16(tag);
+    pushU16(type);
+    pushU32(count);
+    pushU32(valOrOff);
+  };
+
+  // TIFF header (8 bytes)
+  tiff.push_back(littleEndian ? 'I' : 'M');
+  tiff.push_back(littleEndian ? 'I' : 'M');
+  pushU16(42);
+  pushU32(8);
+
+  // IFD0: Orientation (0x0112), ExifIFD (0x8769), optional GPSIFD (0x8825)
+  const std::uint16_t ifd0Count = includeGps ? 3 : 2;
+  pushU16(ifd0Count);
+  // Orientation value stored inline in first 2 bytes of value field
+  pushU16(0x0112);
+  pushU16(3);
+  pushU32(1);
+  pushU16(orientation);
+  pushU16(0);
+
+  const std::size_t exifPtrOff = tiff.size() + 8;
+  addEntry(0x8769, 4, 1, 0);
+  std::size_t gpsPtrOff = 0;
+  if (includeGps) {
+    gpsPtrOff = tiff.size() + 8;
+    addEntry(0x8825, 4, 1, 0);
+  }
+  pushU32(0);  // Next IFD = 0
+
+  // ExifIFD: DateTimeOriginal (0x9003)
+  const std::uint32_t exifIfdStart = static_cast<std::uint32_t>(tiff.size());
+  patchU32(exifPtrOff, exifIfdStart);
+  pushU16(1);
+  const std::string dt = dateTimeOrig ? std::string(dateTimeOrig) : std::string("2026:12:28 14:30:00");
+  const std::size_t dtPtrOff = tiff.size() + 8;
+  addEntry(0x9003, 2, static_cast<std::uint32_t>(dt.size() + 1), 0);
+  pushU32(0);
+  const std::uint32_t dtValOff = static_cast<std::uint32_t>(tiff.size());
+  patchU32(dtPtrOff, dtValOff);
+  for (char c : dt) tiff.push_back(static_cast<std::uint8_t>(c));
+  tiff.push_back(0);
+  if (tiff.size() & 1u) tiff.push_back(0);
+
+  // GPSIFD: LatRef, Lat, LonRef, Lon
+  if (includeGps) {
+    const std::uint32_t gpsIfdStart = static_cast<std::uint32_t>(tiff.size());
+    patchU32(gpsPtrOff, gpsIfdStart);
+    pushU16(4);
+    // Tag 0x0001 GPSLatitudeRef
+    pushU16(0x0001);
+    pushU16(2);
+    pushU32(2);
+    tiff.push_back(latDeg < 0.0 ? 'S' : 'N');
+    tiff.push_back(0);
+    tiff.push_back(0);
+    tiff.push_back(0);
+    // Tag 0x0002 GPSLatitude (3 rationals)
+    const std::size_t latValPtr = tiff.size() + 8;
+    addEntry(0x0002, 5, 3, 0);
+    // Tag 0x0003 GPSLongitudeRef
+    pushU16(0x0003);
+    pushU16(2);
+    pushU32(2);
+    tiff.push_back(lonDeg < 0.0 ? 'W' : 'E');
+    tiff.push_back(0);
+    tiff.push_back(0);
+    tiff.push_back(0);
+    // Tag 0x0004 GPSLongitude (3 rationals)
+    const std::size_t lonValPtr = tiff.size() + 8;
+    addEntry(0x0004, 5, 3, 0);
+    pushU32(0);
+
+    auto pushDms = [&](double degAbs) {
+      const double d = std::floor(degAbs);
+      const double remM = (degAbs - d) * 60.0;
+      const double m = std::floor(remM);
+      const double s = (remM - m) * 60.0;
+      pushU32(static_cast<std::uint32_t>(d));
+      pushU32(1);
+      pushU32(static_cast<std::uint32_t>(m));
+      pushU32(1);
+      pushU32(static_cast<std::uint32_t>(std::llround(s * 10000.0)));
+      pushU32(10000);
+    };
+
+    patchU32(latValPtr, static_cast<std::uint32_t>(tiff.size()));
+    pushDms(std::fabs(latDeg));
+    patchU32(lonValPtr, static_cast<std::uint32_t>(tiff.size()));
+    pushDms(std::fabs(lonDeg));
+  }
+
+  // Wrap in minimal JPEG: SOI + APP1 ("Exif\0\0" + tiff) + EOI
+  std::vector<std::uint8_t> jpeg = {0xFF, 0xD8, 0xFF, 0xE1};
+  const std::uint16_t segLen = static_cast<std::uint16_t>(2 + 6 + tiff.size());
+  jpeg.push_back(static_cast<std::uint8_t>((segLen >> 8) & 0xFF));
+  jpeg.push_back(static_cast<std::uint8_t>(segLen & 0xFF));
+  jpeg.insert(jpeg.end(), {'E', 'x', 'i', 'f', 0, 0});
+  jpeg.insert(jpeg.end(), tiff.begin(), tiff.end());
+  jpeg.push_back(0xFF);
+  jpeg.push_back(0xD9);
+  return jpeg;
+}
+
+}  // namespace
+
+TEST_CASE("Field photos: EXIF parsing, filename extraction, and GPS/CRS matching (#1868)", "[f2f][survey][photos]") {
+  using namespace GoSurvey::Survey;
+
+  SECTION("EXIF parser reads LE and BE JPEG GPS coordinates, timestamp, and orientation, and survives malformed bytes") {
+    const auto leJpeg = BuildTestJpegWithExif(true, 30.267200, -97.743100, "2026:12:28 09:15:42", 6, true);
+    const ExifMetadata le = ParseExifFromBytes(leJpeg.data(), leJpeg.size());
+    CHECK(le.hasExif);
+    CHECK(le.hasGps);
+    CHECK(le.latitudeDeg == Catch::Approx(30.2672).margin(1e-5));
+    CHECK(le.longitudeDeg == Catch::Approx(-97.7431).margin(1e-5));
+    CHECK(le.dateTimeOriginal == "2026-12-28 09:15:42");
+    CHECK(le.orientation == 6);
+
+    const auto beJpeg = BuildTestJpegWithExif(false, -33.868800, 151.209300, "2026:07:04 16:00:00", 3, true);
+    const ExifMetadata be = ParseExifFromBytes(beJpeg.data(), beJpeg.size());
+    CHECK(be.hasExif);
+    CHECK(be.hasGps);
+    CHECK(be.latitudeDeg == Catch::Approx(-33.8688).margin(1e-5));
+    CHECK(be.longitudeDeg == Catch::Approx(151.2093).margin(1e-5));
+    CHECK(be.dateTimeOriginal == "2026-07-04 16:00:00");
+    CHECK(be.orientation == 3);
+
+    // Truncated & junk buffers never crash.
+    const std::vector<std::uint8_t> truncated(leJpeg.begin(), leJpeg.begin() + 24);
+    const ExifMetadata bad = ParseExifFromBytes(truncated.data(), truncated.size());
+    CHECK_FALSE(bad.hasGps);
+    const std::uint8_t junk[] = {0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x04, 0x00, 0x00};
+    CHECK_FALSE(ParseExifFromBytes(junk, sizeof(junk)).hasGps);
+  }
+
+  SECTION("filename extractor matches point numbers and ignores camera sequence names") {
+    const std::unordered_set<int> known = {1, 2, 12, 214, 215, 305, 123456, 1000000000};
+    CHECK(ExtractPointIdFromPhotoFilename("214.jpg", known) == 214);
+    CHECK(ExtractPointIdFromPhotoFilename("PT214_2.jpg", known) == 214);
+    CHECK(ExtractPointIdFromPhotoFilename("P-214-MH.JPG", known) == 214);
+    CHECK(ExtractPointIdFromPhotoFilename("Point_215_lid.png", known) == 215);
+    CHECK(ExtractPointIdFromPhotoFilename("MH_305.jpeg", known) == 305);
+    CHECK(ExtractPointIdFromPhotoFilename("0214.jpg", known) == 214);
+    CHECK(ExtractPointIdFromPhotoFilename("0000000214.jpg", known) == 214);
+    CHECK(ExtractPointIdFromPhotoFilename("1000000000.jpg", known) == 1000000000);
+    CHECK(ExtractPointIdFromPhotoFilename("MH_123456.jpg", known) == 123456);
+
+    // When the leading/prefixed point ID is absent, NEVER reinterpret its photo suffix (_2) as Pt 2.
+    const std::unordered_set<int> onlyTwo = {2};
+    int hint214 = 0;
+    CHECK_FALSE(ExtractPointIdFromPhotoFilename("214_2.jpg", onlyTwo, &hint214).has_value());
+    CHECK(hint214 == 214);
+    CHECK_FALSE(ExtractPointIdFromPhotoFilename("PT214_2.jpg", onlyTwo, &hint214).has_value());
+    CHECK(hint214 == 214);
+
+    // Standard camera filenames must NOT falsely bind to Pt 1 or Pt 12!
+    CHECK_FALSE(ExtractPointIdFromPhotoFilename("IMG_0001.jpg", known).has_value());
+    CHECK_FALSE(ExtractPointIdFromPhotoFilename("DSC_0012.jpg", known).has_value());
+    CHECK_FALSE(ExtractPointIdFromPhotoFilename("DSC0012.jpg", known).has_value());
+    CHECK_FALSE(ExtractPointIdFromPhotoFilename("PXL_20261228_143022.jpg", known).has_value());
+
+    int hint = 0;
+    CHECK_FALSE(ExtractPointIdFromPhotoFilename("PT999.jpg", known, &hint).has_value());
+    CHECK(hint == 999);
+  }
+
+  SECTION("MatchFieldPhotos prioritizes filename, matches GPS with ambiguity check, and flags missing CRS") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(214, 100.0, 200.0, 100.0, "MH"),
+        MakePoint(215, 160.0, 200.0, 100.0, "CB"),
+        MakePoint(216, 170.0, 200.0, 100.0, "FNC"),
+    };
+
+    PhotoCandidateInput byName{"c:/in/PT214_2.jpg", "PT214_2.jpg", {}};
+    PhotoCandidateInput byGpsClean{"c:/in/IMG_0001.jpg", "IMG_0001.jpg", {}};
+    byGpsClean.exif.hasGps = true;
+    byGpsClean.exif.latitudeDeg = 30.0001;
+    byGpsClean.exif.longitudeDeg = -97.0001;
+
+    PhotoCandidateInput byGpsTie{"c:/in/IMG_0002.jpg", "IMG_0002.jpg", {}};
+    byGpsTie.exif.hasGps = true;
+    byGpsTie.exif.latitudeDeg = 30.0002;
+    byGpsTie.exif.longitudeDeg = -97.0002;
+
+    PhotoCandidateInput byGpsFar{"c:/in/IMG_0003.jpg", "IMG_0003.jpg", {}};
+    byGpsFar.exif.hasGps = true;
+    byGpsFar.exif.latitudeDeg = 30.0009;
+    byGpsFar.exif.longitudeDeg = -97.0009;
+
+    // 1. Without a CRS: filename matches, GPS photos are skipped and flagged.
+    PhotoMatchOptions noCrs;
+    const PhotoMatchReport rNoCrs = MatchFieldPhotos({byName, byGpsClean}, pts, noCrs);
+    CHECK_FALSE(rNoCrs.crsAvailable);
+    CHECK(rNoCrs.skippedGpsForMissingCrs);
+    CHECK(rNoCrs.matchedCount == 1);
+    CHECK(rNoCrs.unmatchedCount == 1);
+    CHECK(rNoCrs.entries[0].matchedPointId == 214);
+    CHECK(rNoCrs.entries[0].source == PhotoMatchSource::Filename);
+    CHECK(rNoCrs.entries[1].status == PhotoMatchStatus::Unmatched);
+
+    // 2. With CRS projector: clean GPS matches Pt 214, tie between 215 & 216 flags Ambiguous, far shot is Unmatched.
+    PhotoMatchOptions withCrs;
+    withCrs.maxGpsDistance = 25.0;
+    withCrs.wgs84ToLocal = [](double lon, double lat, double* outX, double* outY) {
+      if (std::fabs(lat - 30.0001) < 1e-5) { *outX = 103.0; *outY = 200.0; return true; }  // 3 ft from Pt 214
+      if (std::fabs(lat - 30.0002) < 1e-5) { *outX = 164.5; *outY = 200.0; return true; }  // 4.5 ft to 215, 5.5 ft to 216 -> tie!
+      if (std::fabs(lat - 30.0009) < 1e-5) { *outX = 400.0; *outY = 400.0; return true; }  // far away
+      (void)lon;
+      return false;
+    };
+    const PhotoMatchReport rCrs = MatchFieldPhotos({byName, byGpsClean, byGpsTie, byGpsFar}, pts, withCrs);
+    CHECK(rCrs.crsAvailable);
+    CHECK_FALSE(rCrs.skippedGpsForMissingCrs);
+    CHECK(rCrs.matchedCount == 2);
+    CHECK(rCrs.ambiguousCount == 1);
+    CHECK(rCrs.unmatchedCount == 1);
+    CHECK(rCrs.entries[1].status == PhotoMatchStatus::Matched);
+    CHECK(rCrs.entries[1].source == PhotoMatchSource::ExifGps);
+    CHECK(rCrs.entries[1].matchedPointId == 214);
+    CHECK(rCrs.entries[1].matchedDistance == Catch::Approx(3.0));
+    CHECK(rCrs.entries[2].status == PhotoMatchStatus::Ambiguous);
+    REQUIRE(rCrs.entries[2].candidates.size() >= 2);
+    CHECK(rCrs.entries[2].candidates[0].pointId == 215);
+    CHECK(rCrs.entries[2].candidates[1].pointId == 216);
+    CHECK(rCrs.entries[3].status == PhotoMatchStatus::Unmatched);
+
+    // 3. Spatial tie breaks cleanly when EXIF DateTimeOriginal matches one shot's timestamp.
+    byGpsTie.exif.dateTimeOriginal = "2026-12-28 10:15:10";
+    withCrs.pointTimestampsIso[215] = "2026-12-28 08:30:00";
+    withCrs.pointTimestampsIso[216] = "2026-12-28 10:15:00";
+    const PhotoMatchReport rTimed = MatchFieldPhotos({byGpsTie}, pts, withCrs);
+    CHECK(rTimed.matchedCount == 1);
+    CHECK(rTimed.ambiguousCount == 0);
+    CHECK(rTimed.entries[0].status == PhotoMatchStatus::Matched);
+    CHECK(rTimed.entries[0].matchedPointId == 216);
   }
 }
