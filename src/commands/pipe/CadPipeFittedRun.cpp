@@ -80,7 +80,9 @@ struct Bend {
 
 /// The standard elbow for a corner, with no part when there is none that turns like it.
 CadPipeElbowSpot ElbowAt(const std::string& nominalSize, const Vec3& corner, const Vec3& in, const Vec3& out, double turn) {
-  constexpr double kSameAngle = 0.1;  // degrees
+  // Degrees. A square turn between two straights that fall 1/4" per foot is 0.025 off. At 0.03 the far end of a 24" elbow
+  // is 0.002 ft from the pipe, and of a 4" one a tenth of that.
+  constexpr double kSameAngle = 0.03;
   const double degrees = turn / cadpiperun_detail::kDegToRad;
   const CadPipePartType type = std::fabs(degrees - 90.0) < kSameAngle   ? CadPipePartType::Elbow90
                                : std::fabs(degrees - 45.0) < kSameAngle ? CadPipePartType::Elbow45
@@ -89,8 +91,8 @@ CadPipeElbowSpot ElbowAt(const std::string& nominalSize, const Vec3& corner, con
   return {size.part, corner, in, out, size.centreToEnd};
 }
 
-/// What is at each corner of \p route; nothing at its ends.
-std::vector<Bend> FindBends(const Route& route, const CadPipeRun& run) {
+/// What is at each corner of \p route; nothing at its ends. A corner in \p refused stays bent pipe.
+std::vector<Bend> FindBends(const Route& route, const CadPipeRun& run, const std::vector<bool>& refused) {
   double nps = 0.0;
   (void)CadParsePipeNominalSizeInches(run.nominalSize, &nps);
   const double radius = run.bendRadiusFt > 0.0 ? run.bendRadiusFt : CadPipeFilletRadiusFeet(nps);
@@ -98,7 +100,8 @@ std::vector<Bend> FindBends(const Route& route, const CadPipeRun& run) {
   for (std::size_t i = 1; i + 1 < bends.size(); ++i) {
     const Vec3 in = ray3d::Normalize(Sub(route.at[i], route.at[i - 1])), out = ray3d::Normalize(Sub(route.at[i + 1], route.at[i]));
     const double turn = std::atan2(Length(ray3d::Cross(in, out)), Dot(in, out));
-    bends[i].elbow = ElbowAt(run.nominalSize, route.at[i], in, out, turn);
+    if (!refused[i])
+      bends[i].elbow = ElbowAt(run.nominalSize, route.at[i], in, out, turn);
     bends[i].takeout = bends[i].isElbow() ? bends[i].elbow.takeout : radius * std::tan(0.5 * turn);
   }
   return bends;
@@ -143,9 +146,10 @@ bool FindFlange(const Route& route, const CadPipeFlangeSpot& flange, FlangeStati
 
 /// An elbow welded straight to a flange or to another elbow is measured a little too near to it or too far away. Moves what
 /// is beyond such a joint along the straight, so that they touch, and counts the joints in \p out.
-void CloseJoints(const CadPipeRun& run, double most, std::vector<CadPipeFlangeSpot>* flanges, CadPipeFittedRun* out) {
+void CloseJoints(const CadPipeRun& run, const std::vector<bool>& refused, double most, std::vector<CadPipeFlangeSpot>* flanges,
+                 CadPipeFittedRun* out) {
   const Route route(run);
-  const std::vector<Bend> bends = FindBends(route, run);
+  const std::vector<Bend> bends = FindBends(route, run, refused);
   std::vector<std::pair<FlangeStation, CadPipeFlangeSpot*>> stations;
   for (CadPipeFlangeSpot& flange : *flanges)
     if (FlangeStation at; FindFlange(route, flange, &at))
@@ -191,50 +195,67 @@ bool TurnTo(const Vec3& facing, CadBlockXform* xf) {
   return CadBlockOrientTwoPortFitting({0.0, 0.0, -1.0}, {1.0, 0.0, 0.0}, facing, across, xf);
 }
 
+/// Puts the flanges and elbows on \p run and lists them in \p cuts. A corner in \p refused gets no elbow. One that turns out
+/// to have no room is added to it, and false is returned: joints were closed up to an elbow that is not there.
+bool PutFittings(const CadPipeRun& run, std::vector<CadPipeFlangeSpot> flanges, double jointError, std::vector<bool>* refused,
+                 std::vector<Cut>* cuts, CadPipeFittedRun* out) {
+  *out = {};
+  out->whole = run;
+  cuts->clear();
+  CloseJoints(run, *refused, jointError, &flanges, out);
+  const Route route(out->whole);
+  for (const CadPipeFlangeSpot& flange : flanges) {
+    FlangeStation at;
+    if (!FindFlange(route, flange, &at)) {
+      ++out->flangesWithoutRoom;
+      continue;
+    }
+    cuts->push_back({at.from(), at.to(), false});
+    out->flanges.push_back(flange);
+  }
+  const std::vector<Bend> bends = FindBends(route, out->whole, *refused);
+  const std::vector<bool> room = FindRoom(route, bends, *cuts);
+  bool allFit = true;
+  for (std::size_t i = 0; i < bends.size(); ++i) {
+    if (!bends[i].isElbow())
+      continue;
+    if (!room[i]) {
+      (*refused)[i] = true;
+      allFit = false;
+      continue;
+    }
+    cuts->push_back({route.along[i] - bends[i].takeout, route.along[i] + bends[i].takeout, true});
+    out->elbows.push_back(bends[i].elbow);
+  }
+  return allFit;
+}
+
 }  // namespace
 
-CadPipeFittedRun CadPipeCutForFittings(const CadPipeRun& run, std::vector<CadPipeFlangeSpot> flanges, bool elbows) {
+CadPipeFittedRun CadPipeCutForFittings(const CadPipeRun& run, const std::vector<CadPipeFlangeSpot>& flanges, bool elbows) {
   constexpr double kJointError = 0.04;  // feet; how far off a scan may put two fittings that touch
   CadPipeFittedRun out;
   out.whole = run;
   double od = 0.0;
   if (run.vertsXyz.size() < 6 || !CadPipeRunOdFeet(run, &od))
     return out;
-  if (elbows)
-    CloseJoints(run, std::min(kJointError, 0.25 * od), &flanges, &out);
-  const Route route(out.whole);
   std::vector<Cut> cuts;
-  for (const CadPipeFlangeSpot& flange : flanges) {
-    FlangeStation at;
-    if (!FindFlange(route, flange, &at)) {
-      ++out.flangesWithoutRoom;
-      continue;
-    }
-    cuts.push_back({at.from(), at.to(), false});
-    out.flanges.push_back(flange);
+  std::vector<bool> refused(run.vertsXyz.size() / 3, !elbows);
+  while (!PutFittings(run, flanges, std::min(kJointError, 0.25 * od), &refused, &cuts, &out)) {
+    // Again without those: each time there is at least one elbow less.
   }
-  if (elbows) {
-    const std::vector<Bend> bends = FindBends(route, out.whole);
-    const std::vector<bool> room = FindRoom(route, bends, cuts);
-    for (std::size_t i = 0; i < bends.size(); ++i) {
-      if (!bends[i].isElbow())
-        continue;
-      if (!room[i]) {
-        ++out.bendsWithoutRoom;
-        continue;
-      }
-      cuts.push_back({route.along[i] - bends[i].takeout, route.along[i] + bends[i].takeout, true});
-      out.elbows.push_back(bends[i].elbow);
-    }
-  }
+  if (elbows)
+    out.bendsWithoutRoom = static_cast<int>(std::count(refused.begin(), refused.end(), true));
+  const Route route(out.whole);
   std::sort(cuts.begin(), cuts.end(), [](const Cut& a, const Cut& b) { return std::pair(a.from, a.to) < std::pair(b.from, b.to); });
   const double end = route.along.back();
   cuts.push_back({end, end, false});
   double from = 0.0;
   bool afterElbow = false;
   for (const Cut& cut : cuts) {
-    // Shorter than this there is no pipe between two faces, or past the last one. What is welded to an elbow is pipe.
-    if (cut.from - from > (afterElbow || cut.elbow ? 0.01 : 0.25 * od)) {
+    // Shorter than this there is no pipe between two faces, or past the last one. What is welded to an elbow is pipe, however
+    // short: under a thousandth of a foot nothing can be seen of it.
+    if (cut.from - from > (afterElbow || cut.elbow ? 0.001 : 0.25 * od)) {
       CadPipeRun pipe = out.whole;
       pipe.vertsXyz = route.between(from, cut.from);
       if (pipe.vertsXyz.size() == 6)

@@ -30,7 +30,8 @@ default, a switch that squares it up, a report of the difference either way, and
 7. **Flanges are standard library parts, cut into the run.** The class is the one whose rim is nearest what was measured. A
    collar no class fits is left out and counted, also when the user chooses the class.
 8. **Squared up, bends of 45 and 90 degrees are elbows of the standard library, cut into the run as flanges are.** Only on
-   pipe of standard diameter, and only where the elbow has room. Two that would overlap both stay bent pipe, as does one
+   pipe of standard diameter, only where the turn is within 0.03 degrees of it (two straights that fall 1/4" per foot are
+   0.025 off at a square turn), and only where the elbow has room. Two that would overlap both stay bent pipe, as does one
    that would run into a flange or the end; the report counts them. An elbow within 0.04 ft
    of touching the next fitting is taken to be welded to it: what lies beyond is moved along to close the joint. As scanned, every bend is bent pipe.
 9. **A slice is a way of looking, not a clip.** It limits what is drawn, snapped to and clicked, on this screen only. It is

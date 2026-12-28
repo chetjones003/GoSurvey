@@ -37,10 +37,10 @@ struct CadPipeFittedRun {
   double mostClosed = 0.0;  ///< the farthest one of them was off, in feet
 };
 
-/// Cuts \p run where \p flanges take its place, and with \p elbows also where long-radius elbows do: at the bends of exactly
+/// Cuts \p run where \p flanges take its place, and with \p elbows also where long-radius elbows do: at the bends of
 /// 45 or 90 degrees with room for one. An elbow a scan's error away from the next fitting is brought up to it, and all
 /// beyond moves along. A flange's face is on one of the run's straights.
-[[nodiscard]] CadPipeFittedRun CadPipeCutForFittings(const CadPipeRun& run, std::vector<CadPipeFlangeSpot> flanges,
+[[nodiscard]] CadPipeFittedRun CadPipeCutForFittings(const CadPipeRun& run, const std::vector<CadPipeFlangeSpot>& flanges,
                                                      bool elbows);
 
 /// Adds the pipes and parts of \p placed to the drawing as one undo step. False with \p why and nothing changed when one

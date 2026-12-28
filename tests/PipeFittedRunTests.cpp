@@ -140,4 +140,43 @@ TEST_CASE("A bend stays pipe where no elbow fits it", "[piperun][pointcloudpipe]
     CHECK(fitted.closedJoints == 0);
     CHECK(Apart(End(fitted.whole, true), {10, 1.02, 0}) == 0.0);
   }
+  SECTION("nothing is moved up to an elbow that has no room itself") {
+    // The middle straight is 0.02 ft too long for two elbows, but the ends are too short for either.
+    const CadPipeFittedRun fitted = placed(Run({{0, 0, 0}, {0.4, 0, 0}, {0.4, 1.02, 0}, {0.8, 1.02, 0}}));
+    CHECK(fitted.elbows.empty());
+    CHECK(fitted.bendsWithoutRoom == 2);
+    CHECK(fitted.closedJoints == 0);
+    CHECK(Apart(End(fitted.whole, true), {0.8, 1.02, 0}) == 0.0);
+    // Nor when only one of the two has none, and a good elbow farther on stays.
+    const CadPipeFittedRun other = placed(Run({{0, 0, 0}, {0.4, 0, 0}, {0.4, 1.02, 0}, {5, 1.02, 0}, {5, 6, 0}}));
+    CHECK(other.elbows.size() == 2);
+    CHECK(other.bendsWithoutRoom == 1);
+    CHECK(other.closedJoints == 0);
+    CHECK(Apart(End(other.whole, true), {5, 6, 0}) == 0.0);
+  }
+}
+
+TEST_CASE("A stub of pipe at either end of an elbow is kept and can be built, in every size", "[piperun][pointcloudpipe]") {
+  for (const CadPipeNpsEntry& size : kCadPipeNpsTable) {
+    const std::string name = CadPipeNpsLabel(size.nps);
+    INFO(name);
+    const double takeout = StandardElbow(name, CadPipePartType::Elbow90).centreToEnd;
+    for (const double stub : {0.005, 0.0011}) {
+      const CadPipeFittedRun fitted = CadPipeCutForFittings(Run({{0, 0, 0}, {takeout + stub, 0, 0}, {takeout + stub, takeout + stub, 0}}, name), {}, true);
+      CHECK(fitted.elbows.size() == 1);
+      REQUIRE(fitted.pipes.size() == 2);
+      CHECK(Apart(End(fitted.pipes[1], false), End(fitted.pipes[1], true)) == Catch::Approx(stub).margin(1e-9));
+      AppCommandState st;
+      std::string why;
+      CHECK(CadPipePlaceFittedRun(st, fitted, "test", &why));
+    }
+  }
+}
+
+TEST_CASE("A square turn in a drain that falls 1/4 inch per foot gets its elbow, and one less square does not", "[piperun][pointcloudpipe]") {
+  const double fall = 1.0 / 48.0;
+  const CadPipeFittedRun drain = CadPipeCutForFittings(Run({{0, 0, 0}, {10, 0, -10 * fall}, {10, 10, -20 * fall}}), {}, true);
+  CHECK(drain.elbows.size() == 1);
+  const CadPipeFittedRun steep = CadPipeCutForFittings(Run({{0, 0, 0}, {10, 0, -0.3}, {10, 10, -0.6}}), {}, true);  // 0.05 degrees off
+  CHECK(steep.elbows.empty());
 }
