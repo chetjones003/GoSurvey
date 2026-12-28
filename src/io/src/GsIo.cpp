@@ -2,6 +2,7 @@
 #include "LinetypeIo.hpp"
 #include "GsAnnotationJson.hpp"
 #include "GoSurvey/IO/PdfPlacementJson.hpp"
+#include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
 
 #include "CadCommands.hpp"
 #include <GoSurvey/Survey/AlignmentLabelSetPublic.hpp>

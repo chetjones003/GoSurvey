@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <exception>
 #include <fstream>
@@ -19,6 +20,23 @@ using json = nlohmann::json;
 
 namespace f2fio {
 
+const char* ArcFitName(f2f::ArcFit fit) {
+  switch (fit) {
+    case f2f::ArcFit::Off: break;
+    case f2f::ArcFit::HardEdge: return "Hard";
+    case f2f::ArcFit::SoftEdge: return "Soft";
+  }
+  return "Off";
+}
+
+f2f::ArcFit ArcFitFromName(std::string_view name) {
+  std::string word = f2f::UpperAscii(name);
+  word.erase(std::remove_if(word.begin(), word.end(), [](char c) { return c == ' ' || c == '\t'; }), word.end());
+  if (word == "HARD" || word == "HARDEDGE" || word == "YES") return f2f::ArcFit::HardEdge;
+  if (word == "SOFT" || word == "SOFTEDGE") return f2f::ArcFit::SoftEdge;
+  return f2f::ArcFit::Off;
+}
+
 namespace {
 
 json EntryToJson(const f2f::FieldCodeEntry& e) {
@@ -31,6 +49,7 @@ json EntryToJson(const f2f::FieldCodeEntry& e) {
   o["kind"] = (e.kind == f2f::FeatureKind::Line) ? "line" : "point";
   if (e.breakline) o["breakline"] = true;
   if (!e.connect3d) o["connect3d"] = false;
+  if (e.arcFit != f2f::ArcFit::Off) o["arcFit"] = ArcFitName(e.arcFit);
   if (!e.pointStyleName.empty()) o["pointStyleName"] = e.pointStyleName;
   if (!e.labelStyleName.empty()) o["labelStyleName"] = e.labelStyleName;
   if (!e.blockName.empty()) o["blockName"] = e.blockName;
@@ -75,17 +94,18 @@ bool EntryFromJson(const json& o, f2f::FieldCodeEntry* out) {
   if (!o.is_object() || !out) return false;
   f2f::FieldCodeEntry e;
   if (!ReadStringField(o, "code", &e.code) || e.code.empty()) return false;
-  std::string kindStr;
+  std::string kindStr, arcFit;
   if (!ReadStringField(o, "fullDescription", &e.fullDescription) || !ReadStringField(o, "layer", &e.layer) ||
       !ReadStringField(o, "color", &e.color, "ByLayer") || !ReadStringField(o, "linetype", &e.linetype, "ByLayer") ||
       !ReadStringField(o, "kind", &kindStr, "point") || !ReadBoolField(o, "breakline", &e.breakline, false) ||
-      !ReadBoolField(o, "connect3d", &e.connect3d, true) ||
+      !ReadBoolField(o, "connect3d", &e.connect3d, true) || !ReadStringField(o, "arcFit", &arcFit) ||
       !ReadStringField(o, "pointStyleName", &e.pointStyleName) ||
       !ReadStringField(o, "labelStyleName", &e.labelStyleName) || !ReadStringField(o, "blockName", &e.blockName) ||
       !ReadDoubleField(o, "blockScale", &e.blockScale, 1.0)) {
     return false;
   }
   e.kind = (kindStr == "line" || kindStr == "Line") ? f2f::FeatureKind::Line : f2f::FeatureKind::Point;
+  e.arcFit = ArcFitFromName(arcFit);
   if (!std::isfinite(e.blockScale) || e.blockScale <= 0.0) e.blockScale = 1.0;
   *out = std::move(e);
   return true;

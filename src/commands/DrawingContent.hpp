@@ -170,6 +170,8 @@ struct DrawingContent : CadDrawingEntityStore {
   /// number. Undoable, so undoing a point creation also rewinds the number it used.
   CreatePointsOptions createPointsOpts;
   int createPointsNextId = 1;
+  /// What the label on an automatic arc shows (issue #1864).
+  enum class CurveLabelContent : std::uint8_t { Off = 0, Radius = 1, RadiusLengthDelta = 2 };
   /// Field-to-Finish (issue #1860): drawing-owned code library, auto-rebuild flag, detached provenance
   /// keys, and auto-expanded descriptions. Undoable with DrawingContent and serialized per drawing.
   struct FieldToFinishDrawingState {
@@ -184,6 +186,9 @@ struct DrawingContent : CadDrawingEntityStore {
     bool customReviewThresholds = false;
     GoSurvey::Survey::f2f::FieldReviewThresholds reviewThresholds;
     std::vector<std::string> dismissedReviewKeys;
+    /// Automatic arcs (issue #1864): what the label on each one shows, and the shots the user keeps straight.
+    CurveLabelContent curveLabels = CurveLabelContent::Radius;
+    std::vector<GoSurvey::Survey::f2f::StraightSpan> straightSpans;
     /// Preserved raw field observations from RW5 import + HI/HR audit trail (issue #1861).
     GoSurvey::Survey::rawobs::RawObservationBook rawObservations;
   };

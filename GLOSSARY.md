@@ -49,10 +49,18 @@ codes to CAD layers, linetypes, point styles, block symbols, description expansi
 flags. Seeded on new drawings from Project → User default → built-in defaults. See
 [ADR-0024](docs/adr/0024-field-to-finish-live-polylines-and-lock.md).
 
-**Managed linework**: Ordinary 3D polylines (`CadPolyline`) and block INSERTs (`CadBlockRef`)
-tagged with a non-empty `EntityAttributes::fieldToFinishKey` generated live from survey point raw
+**Managed linework**: Ordinary 3D polylines (`CadPolyline`), block INSERTs (`CadBlockRef`) and the
+MTEXT labels of fitted arcs, tagged with a non-empty `EntityAttributes::fieldToFinishKey` generated live from survey point raw
 codes. Locked against direct geometry edits until detached (`F2FDETACH`), and rebuilt atomically
 with point code edits. See [ADR-0024](docs/adr/0024-field-to-finish-live-polylines-and-lock.md).
+
+**Fitted arc** (setting: "Auto arc"): A true arc through 3 or more shots of a line code that lie on a
+circle, found without `PC`/`PT` codes. How close the shots must be is set by the code: a **hard edge**
+within the drawing's arc tolerance, a **soft edge** within 3 times it.
+_Avoid_: calling a `PC`..`PT` curve a fitted arc; the crew stated that one.
+
+**Kept straight**: Shots that lie on a circle but that the user chose to draw as straight segments. The
+choice belongs to the string's code, number and points, and survives rebuilds.
 
 ## Piping
 

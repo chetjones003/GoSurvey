@@ -42,6 +42,7 @@ enum Col {
   ColPointStyle,
   ColBlockName,
   ColBlockScale,
+  ColArcFit,
   ColCount
 };
 
@@ -52,7 +53,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   QDialog dialog(this);
   dialog.setObjectName("fieldToFinishLibraryDialog");
   dialog.setWindowTitle("Field-to-Finish Code Library");
-  dialog.resize(1020, 560);
+  dialog.resize(1166, 560);
 
   const bool readOnly = ActiveDrawingReadOnly();
 
@@ -76,6 +77,19 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   autoCheck->setChecked(m_State.drawing.fieldToFinish.autoRebuild);
   autoCheck->setEnabled(!readOnly);
   topBar->addWidget(autoCheck);
+
+  topBar->addWidget(new QLabel("Arc labels:", &dialog));
+  auto* curveLabelCombo = new QComboBox(&dialog);
+  curveLabelCombo->setObjectName("f2fCurveLabels");
+  using CurveLabels = DrawingContent::CurveLabelContent;
+  curveLabelCombo->addItem("Off", static_cast<int>(CurveLabels::Off));
+  curveLabelCombo->addItem("Radius", static_cast<int>(CurveLabels::Radius));
+  curveLabelCombo->addItem("Radius, length, delta", static_cast<int>(CurveLabels::RadiusLengthDelta));
+  curveLabelCombo->setCurrentIndex(
+      curveLabelCombo->findData(static_cast<int>(m_State.drawing.fieldToFinish.curveLabels)));
+  curveLabelCombo->setToolTip("The label on each arc drawn without PC/PT codes");
+  curveLabelCombo->setEnabled(!readOnly);
+  topBar->addWidget(curveLabelCombo);
   root->addLayout(topBar);
 
   auto* filterEdit = new QLineEdit(&dialog);
@@ -88,7 +102,10 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   table->setObjectName("f2fLibraryTable");
   table->setColumnCount(ColCount);
   table->setHorizontalHeaderLabels({"Code", "Kind", "Layer", "Color", "Linetype", "Full description",
-                                    "Breakline", "3D", "Point style", "Block symbol", "Block scale"});
+                                    "Breakline", "3D", "Point style", "Block symbol", "Block scale", "Auto arc"});
+  table->horizontalHeaderItem(ColArcFit)->setToolTip(
+      "Draw shots that lie on a circle as arcs, without PC/PT codes.\n"
+      "Hard edge: curb, pavement. Soft edge: shoulder, gravel (3 times the tolerance).");
   table->verticalHeader()->hide();
   table->verticalHeader()->setDefaultSectionSize(28);
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -116,6 +133,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     };
 
     makeText(ColCode, e.code);
+    table->item(row, ColCode)->setData(Qt::UserRole, Utf8(e.labelStyleName));  // no column of its own
 
     auto* kindCombo = new QComboBox(table);
     kindCombo->addItems({"Point", "Line"});
@@ -132,19 +150,36 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     makeText(ColPointStyle, e.pointStyleName);
     makeText(ColBlockName, e.blockName);
     makeText(ColBlockScale, QString::number(e.blockScale, 'g', 17).toStdString());
+
+    auto* arcCombo = new QComboBox(table);
+    arcCombo->addItem("Off", static_cast<int>(f2f::ArcFit::Off));
+    arcCombo->addItem("Hard edge", static_cast<int>(f2f::ArcFit::HardEdge));
+    arcCombo->addItem("Soft edge", static_cast<int>(f2f::ArcFit::SoftEdge));
+    arcCombo->setCurrentIndex(arcCombo->findData(static_cast<int>(e.arcFit)));
+    arcCombo->setEnabled(!readOnly && e.kind == f2f::FeatureKind::Line);
+    table->setCellWidget(row, ColArcFit, arcCombo);
+    connect(kindCombo, qOverload<int>(&QComboBox::currentIndexChanged), arcCombo,
+            [arcCombo](int kind) { arcCombo->setEnabled(kind == 1); });
   };
+
+  // The remembered typo fixes are not in the table: Field Review adds and removes them. They stay with the drawing
+  // whatever happens to the codes here; an imported library can add to them.
+  f2f::FieldCodeLibrary remembered;
+  remembered.aliases = m_State.drawing.fieldToFinish.library.aliases;
 
   auto populateTable = [&](const f2f::FieldCodeLibrary& lib) {
     const QSignalBlocker block(table);
     table->setRowCount(0);
     nameEdit->setText(Utf8(lib.name));
     for (const f2f::FieldCodeEntry& e : lib.entries) addEntryRow(e);
+    for (const f2f::FieldCodeAlias& a : lib.aliases) remembered.SetAlias(a.fromCode, a.toCode);
     table->resizeColumnsToContents();
     table->setColumnWidth(ColCode, std::max(table->columnWidth(ColCode), 74));
     table->setColumnWidth(ColKind, std::max(table->columnWidth(ColKind), 104));
     table->setColumnWidth(ColBreakline, 74);
     table->setColumnWidth(Col3D, 50);
     table->setColumnWidth(ColBlockScale, 84);
+    table->setColumnWidth(ColArcFit, 140);
   };
 
   auto readRowFromUi = [&](int row, bool allowBlankCode) -> std::optional<f2f::FieldCodeEntry> {
@@ -168,10 +203,14 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     e.breakline = table->item(row, ColBreakline) && table->item(row, ColBreakline)->checkState() == Qt::Checked;
     e.connect3d = !table->item(row, Col3D) || table->item(row, Col3D)->checkState() == Qt::Checked;
     e.pointStyleName = cellText(ColPointStyle);
+    if (auto* item = table->item(row, ColCode)) e.labelStyleName = ToUtf8(item->data(Qt::UserRole).toString());
     e.blockName = cellText(ColBlockName);
     bool ok = false;
     const double sc = table->item(row, ColBlockScale) ? table->item(row, ColBlockScale)->text().toDouble(&ok) : 1.0;
     e.blockScale = (ok && std::isfinite(sc) && sc > 0.0) ? sc : 1.0;
+    if (auto* combo = qobject_cast<QComboBox*>(table->cellWidget(row, ColArcFit));
+        combo && e.kind == f2f::FeatureKind::Line)
+      e.arcFit = static_cast<f2f::ArcFit>(combo->currentData().toInt());
     return e;
   };
 
@@ -179,6 +218,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     f2f::FieldCodeLibrary lib;
     lib.name = ToUtf8(nameEdit->text().trimmed());
     if (lib.name.empty()) lib.name = "Custom";
+    lib.aliases = remembered.aliases;
     for (int row = 0; row < table->rowCount(); ++row) {
       if (auto entry = readRowFromUi(row, /*allowBlankCode=*/false)) {
         lib.entries.push_back(std::move(*entry));
@@ -329,6 +369,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
         }
         if (!updated) merged.entries.push_back(incoming);
       }
+      for (const f2f::FieldCodeAlias& a : imported.aliases) merged.SetAlias(a.fromCode, a.toCode);
       populateTable(merged);
       applyFilter();
     } else if (modeBox.clickedButton() == replaceBtn) {
@@ -400,6 +441,8 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     PushUndoSnapshot(m_State, "Update Field-to-Finish code library");
     m_State.drawing.fieldToFinish.library = readLibraryFromUi();
     m_State.drawing.fieldToFinish.autoRebuild = autoCheck->isChecked();
+    m_State.drawing.fieldToFinish.curveLabels =
+        static_cast<DrawingContent::CurveLabelContent>(curveLabelCombo->currentData().toInt());
     RebuildFieldToFinish(m_State, &m_Log, /*forceEvenIfAutoOff=*/true, /*syncLayerStyles=*/true);
     dialog.accept();
   });

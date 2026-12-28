@@ -1520,6 +1520,10 @@ void EditorWindow::RefreshProperties() {
                  static_cast<size_t>(e.index) < st.drawing.cadBlockRefAttrs.size()) {
         const std::string& k = st.drawing.cadBlockRefAttrs[static_cast<size_t>(e.index)].fieldToFinishKey;
         if (!k.empty()) f2fKeys.push_back(k);
+      } else if (e.type == SelectedEntity::Type::Annotation &&
+                 static_cast<size_t>(e.index) < st.drawing.cadAnnotationAttrs.size()) {
+        const std::string& k = st.drawing.cadAnnotationAttrs[static_cast<size_t>(e.index)].fieldToFinishKey;
+        if (!k.empty()) f2fKeys.push_back(k);
       }
     }
     if (!f2fKeys.empty()) {
@@ -1561,7 +1565,9 @@ void EditorWindow::RefreshProperties() {
         addRow(f2fRows, parsed.isSymbol ? "Symbol" : "Feature", keyLabel);
 
         QString ruleText;
-        if (parsed.isSymbol) {
+        if (parsed.isCurveLabel) {
+          ruleText = "Arc label";
+        } else if (parsed.isSymbol) {
           ruleText = "Point symbol";
         } else if (entry) {
           ruleText = entry->breakline ? (entry->connect3d ? "3D breakline" : "2D breakline")

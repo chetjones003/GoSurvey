@@ -112,6 +112,7 @@ gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
     src/survey/src/TraverseReport.cpp
     src/survey/src/TraverseReview.cpp
     src/survey/src/PointGroupRule.cpp
+    src/survey/src/FieldArcFit.cpp
     src/survey/src/FieldToFinish.cpp
     src/survey/src/FieldReview.cpp
     src/survey/src/RawObservations.cpp
@@ -419,6 +420,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/platform/CrashReporterWireReason.cpp
   src/update/UpdateCheck.cpp
   src/commands/f2f/CadFieldToFinishCommands.cpp
+  src/commands/f2f/CadFieldToFinishCurveLabels.cpp
   src/commands/f2f/CadRawObsCommands.cpp)
 set_source_files_properties(src/commands/f2f/CadFieldToFinishCommands.cpp src/commands/f2f/CadRawObsCommands.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)

@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include "f2f/CadFieldToFinishCurveLabels.hpp"
 #include "layers/CadLayerInternal.hpp"
 #include "CadColor.hpp"
 #include "CadLinetype.hpp"
@@ -492,6 +493,7 @@ bool CadDeleteDrawingLayer(AppCommandState& st, const std::string& nameRaw, std:
 void SetDrawingPlotScale(AppCommandState& st, float modelUnitsPerPlottedInch) {
   st.drawing.modelUnitsPerPlottedInch = modelUnitsPerPlottedInch;
   RepositionAllSurveyPointLabels(st);
+  RescaleFieldToFinishCurveLabels(st);
   st.surveyLabelLayoutCacheHalfH = st.viewportLastSurveyLayoutOrthoHalfH;
   st.surveyLabelLayoutCacheVpHeightPx = st.viewportLastSurveyLayoutHeightPx;
   st.surveyLabelLayoutCacheMup = st.drawing.modelUnitsPerPlottedInch;
@@ -559,6 +561,8 @@ bool ApplyDrawingSettings(AppCommandState& st, int drawingInsUnits, float modelU
   st.drawing.drawingSettings = next;
   if (scaleChanged)
     SetDrawingPlotScale(st, modelUnitsPerPlottedInch);
+  if (unitsChanged)
+    RefreshFieldToFinishCurveLabels(st);
   BumpCadGpuCache(st);  // document property: marks the drawing modified
   log.push_back("Drawing Settings applied.");
   return true;

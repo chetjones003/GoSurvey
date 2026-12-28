@@ -160,6 +160,13 @@ Outcome SetAnnotationContent(AppCommandState& st, CadAnnotation& ann, const std:
   return Store(st, ann.text, text, "Edit text");
 }
 
+/// A Field-to-Finish arc label: its text and place come from the shots (ADR-0024). Its height is the user's.
+constexpr const char* kManagedText =
+    "Field-to-Finish keeps this label up to date. Detach it (F2FDETACH) to edit it by hand.";
+bool ManagedText(const AppCommandState& st, int annotationIndex) {
+  return CadEntityFieldToFinishLocked(st, {SelectedEntity::Type::Annotation, annotationIndex});
+}
+
 }  // namespace
 
 Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field, double value) {
@@ -167,6 +174,8 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
     return NotFinite();
   if (annotationIndex < 0 || static_cast<size_t>(annotationIndex) >= st.drawing.cadAnnotations.size())
     return Rejected("That text no longer exists.");
+  if (field != TextField::PlottedHeightInches && ManagedText(st, annotationIndex))
+    return Rejected(kManagedText);
   return SetAnnotationNumber(st, st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)],
                              st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY, field, value);
 }
@@ -174,6 +183,8 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
 Outcome SetTextContent(AppCommandState& st, int annotationIndex, const std::string& text) {
   if (annotationIndex < 0 || static_cast<size_t>(annotationIndex) >= st.drawing.cadAnnotations.size())
     return Rejected("That text no longer exists.");
+  if (ManagedText(st, annotationIndex))
+    return Rejected(kManagedText);
   return SetAnnotationContent(st, st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)], text);
 }
 

@@ -694,6 +694,11 @@ void OpenMtextRichEditorForAnnotation(AppCommandState& st, int annIndex, std::ve
   // REQ-039 phase 2: double-click edits MTEXT (rich) or single-line TEXT (plain). Other kinds are not text.
   if (a.kind != CadAnnotation::Kind::Mtext && a.kind != CadAnnotation::Kind::Text)
     return;
+  std::string managedKey;
+  if (CadEntityFieldToFinishLocked(st, {SelectedEntity::Type::Annotation, annIndex}, &managedKey)) {
+    if (log) log->push_back(FieldToFinishLockMessage("MTEXT", managedKey));
+    return;
+  }
   CloseMtextRichEditorUi(st);
   st.mtextRichEditorPlacement = false;
   st.mtextRichEditorPaper = false;

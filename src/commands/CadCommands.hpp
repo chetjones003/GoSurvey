@@ -1705,6 +1705,7 @@ struct FieldToFinishRebuildSummary {
   std::size_t symbolsBuilt = 0;
   std::size_t pointsStyled = 0;
   std::size_t unmatchedPoints = 0;
+  std::size_t curvesFitted = 0;  ///< Arcs fitted without PC/PT codes (issue #1864).
 };
 FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log = nullptr,
                                                  bool forceEvenIfAutoOff = false, bool syncLayerStyles = false);
