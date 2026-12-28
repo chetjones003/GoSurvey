@@ -1,6 +1,7 @@
 #include "GsIo.hpp"
 #include "LinetypeIo.hpp"
 #include "GsAnnotationJson.hpp"
+#include "GsFieldPhotosJson.hpp"
 #include "GoSurvey/IO/PdfPlacementJson.hpp"
 #include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
 

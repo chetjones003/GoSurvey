@@ -70,3 +70,7 @@ void DrawQtTransformAnnotationPreviews(QPainter& painter, const AppCommandState&
 /// Paint the model's survey markers and optional IDs in the current camera and plot scale.
 void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, double width, double height,
                         const SurveyPointMovePreview* preview = nullptr);
+/// Returns the SurveyPoint::id whose field-photo camera badge contains screen point \p pos, or 0 if none (#1868).
+int HitTestFieldPhotoBadge(const AppCommandState& state, double width, double height, const QPointF& pos);
+/// Returns a cached base64 PNG data URI for a field photo thumbnail suitable for rich-text hover cards (#1868).
+QString LoadFieldPhotoThumbnailDataUri(const QString& absPath, QSize maxSize = QSize(220, 150));

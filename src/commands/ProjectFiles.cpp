@@ -352,6 +352,14 @@ void SyncProjectFilesOnSave(AppCommandState& st, int tabIdx, const std::string& 
   // their placements remain in the drawing trailer's modelImages array.
   for (const CadRasterImage& image : content.cadRasterImages)
     if (!image.path.empty()) clouds.push_back({fs::u8path(image.path), {}});
+  // Field photos (#1868): track copied Photos/ files alongside the drawing so TURNOVER & PACKPROJECT bundle them.
+  for (const auto& photo : content.fieldPhotos) {
+    if (photo.relativePath.empty()) continue;
+    const fs::path stored = fs::u8path(photo.relativePath);
+    const fs::path resolved = stored.is_absolute() ? stored : (s->project.Folder() / stored);
+    std::error_code ec;
+    if (fs::is_regular_file(resolved, ec)) clouds.push_back({resolved, {}});
+  }
   for (const PdfAttachment& a : content.pdfAttachments)
     if (!a.filePath.empty())
       pdfs.push_back({fs::u8path(a.filePath),

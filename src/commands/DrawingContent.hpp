@@ -24,6 +24,7 @@
 #include "GoSurvey/Survey/AlignmentSampleLines.hpp"
 #include "GoSurvey/Survey/AlignmentStyleData.hpp"
 #include "GoSurvey/Survey/AlignmentViewFrames.hpp"
+#include "GoSurvey/Survey/FieldPhotos.hpp"
 #include "GoSurvey/Survey/FieldReview.hpp"
 #include "GoSurvey/Survey/FieldToFinish.hpp"
 #include "GoSurvey/Survey/RawObservations.hpp"
@@ -200,6 +201,8 @@ struct DrawingContent : CadDrawingEntityStore {
     GoSurvey::Survey::rawobs::RawObservationBook rawObservations;
   };
   FieldToFinishDrawingState fieldToFinish;
+  /// Field photos linked to survey points (issue #1868); relative to project/drawing folder.
+  std::vector<GoSurvey::Survey::FieldPhotoLink> fieldPhotos;
 
   // --- Layers and styles -------------------------------------------------------------------------
 
@@ -344,5 +347,6 @@ struct DrawingContent : CadDrawingEntityStore {
     cadBlockRefAttrs.clear();
     ucsNamed.clear();
     namedViews.clear();
+    fieldPhotos.clear();
   }
 };

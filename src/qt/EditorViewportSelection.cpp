@@ -889,6 +889,10 @@ void EditorViewport::ShowObjectHoverCard() {
                 .arg(secondary, key.toHtmlEscaped(), value.toHtmlEscaped());
   };
   int pointIndex = m_State.viewportHoverSurveyPointIndex;
+  if (pointIndex < 0) {
+    if (const int badgePtId = HitTestFieldPhotoBadge(m_State, width(), height(), m_Last); badgePtId > 0)
+      pointIndex = SurveyPointIndexForId(m_State, badgePtId);
+  }
   if (pointIndex < 0 && m_State.viewportHoverEntityValid) {
     const auto& hit = m_State.viewportHoverEntity;
     if (hit.type == SelectedEntity::Type::Annotation && valid(hit.index, m_State.drawing.cadAnnotations.size()))
@@ -902,6 +906,22 @@ void EditorViewport::ShowObjectHoverCard() {
     rule();
     field(tr("Elevation"), length(point.elevation));
     field(tr("Layer"), text(point.layer));
+    const auto photos = FieldPhotosForPoint(m_State, point.id);
+    if (!photos.empty()) {
+      rule();
+      const auto& firstPhoto = photos.front();
+      const QString absPath = QString::fromUtf8(ResolveFieldPhotoAbsolutePath(m_State, firstPhoto).c_str());
+      const QString dataUri = LoadFieldPhotoThumbnailDataUri(absPath, QSize(220, 145));
+      if (!dataUri.isEmpty()) {
+        card += QStringLiteral("<tr><td colspan='2' style='padding-top:4px; padding-bottom:4px;'>"
+                               "<img src='%1' /></td></tr>").arg(dataUri);
+      }
+      QString meta = QString::fromUtf8(firstPhoto.fileName.c_str());
+      if (!firstPhoto.capturedAtIso.empty()) meta += QStringLiteral("  •  %1").arg(QString::fromUtf8(firstPhoto.capturedAtIso.c_str()));
+      detail(meta);
+      detail(photos.size() == 1 ? tr("1 linked photo — click camera badge to view")
+                                : tr("1 of %1 linked photos — click camera badge to view").arg(photos.size()));
+    }
   } else if (m_State.viewportHoverEntityValid) {
     const auto& hit = m_State.viewportHoverEntity;
     if (hit.type == SelectedEntity::Type::FeatureLine) {

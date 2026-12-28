@@ -1221,6 +1221,7 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
     if (warning.exec() != QMessageBox::Save)
       return false;
   }
+  if (!saveCopy) MaterializePendingFieldPhotosForSave(m_State, path.toUtf8().constData(), &m_Log);
   if (dwgSave && command && mode == DrawingSaveMode::QuickSave && !destination) {
     try {
       auto snapshot = CaptureDwgSaveInput(m_State, version);

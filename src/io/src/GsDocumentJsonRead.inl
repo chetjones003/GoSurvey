@@ -413,6 +413,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       GoSurvey::Survey::rawobs::ReduceRawObservations(raw);
     }
   }
+  gsio::ReadFieldPhotosJson(doc, st.drawing.fieldPhotos);
   st.drawing.modelUnitsPerPlottedInch = doc.value("modelUnitsPerPlottedInch", 50.f);
   st.drawing.drawingInsUnits = doc.value("drawingInsUnits", 2);
   auto& source = st.drawing.sourceDrawing;

@@ -698,6 +698,12 @@ void MigrateFieldToFinishPointId(AppCommandState& st, int oldPointId, int newPoi
   };
   migrateMap(st.drawing.fieldToFinish.autoExpandedDescriptions);
   migrateMap(st.drawing.fieldToFinish.pointCodeOverrides);
+  if (st.drawing.fieldToFinish.autoSuppressedPointLabels.erase(oldPointId) > 0) {
+    st.drawing.fieldToFinish.autoSuppressedPointLabels.insert(newPointId);
+  }
+  for (auto& photo : st.drawing.fieldPhotos) {
+    if (photo.pointId == oldPointId) photo.pointId = newPointId;
+  }
   RenumberArcShots(st, [&](int id) { return id == oldPointId ? newPointId : id; });
 }
 
@@ -1085,6 +1091,10 @@ bool ApplyFieldReviewResolution(AppCommandState& st, const f2f::FieldReviewResol
       const bool hasB = sup.erase(idB) > 0;
       if (hasA) sup.insert(idB);
       if (hasB) sup.insert(idA);
+    }
+    for (auto& photo : st.drawing.fieldPhotos) {
+      if (photo.pointId == idA) photo.pointId = idB;
+      else if (photo.pointId == idB) photo.pointId = idA;
     }
     RenumberArcShots(st, [&](int id) { return id == idA ? idB : id == idB ? idA : id; });
 

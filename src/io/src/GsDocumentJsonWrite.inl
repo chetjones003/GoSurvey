@@ -275,6 +275,7 @@ json BuildRoot(const AppCommandState& st) {
     }
     doc["fieldToFinish"] = std::move(f2fObj);
   }
+  gsio::WriteFieldPhotosJson(st.drawing.fieldPhotos, doc);
   doc["modelUnitsPerPlottedInch"] = st.drawing.modelUnitsPerPlottedInch;
   doc["drawingInsUnits"] = st.drawing.drawingInsUnits;
   const auto& source = st.drawing.sourceDrawing;
