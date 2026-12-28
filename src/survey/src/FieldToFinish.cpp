@@ -479,7 +479,7 @@ void FitUncodedCurves(const WorkingString& ws, const ArcFitOptions& options, std
       options.maxRadius};
   std::vector<detail::PlanPoint> pts;
   pts.reserve(n);
-  for (const ShotVertex& s : ws.shots) pts.push_back({s.x, s.y});
+  for (std::size_t k = 0; k < n; ++k) pts.push_back({out.vertsXyz[k * 3 + 0], out.vertsXyz[k * 3 + 1]});
 
   std::vector<FittedCurve> kept;
   for (const StraightSpan& span : options.straightSpans) {
@@ -1033,10 +1033,18 @@ FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
       const bool readyFor2ShotRect = cur.rectRequested && cur.hasRectWidth && cur.shots.size() == 2;
       const bool readyFor3ShotRect = cur.rectRequested && cur.shots.size() == 3;
       if (readyFor2ShotRect || readyFor3ShotRect) {
-        TryCompleteRectangle(cur);
-        cur.explicitEnd = true;
-        activeByBaseKey.erase(activeIt);
-      } else if (act.close) {
+        if (TryCompleteRectangle(cur)) {
+          cur.explicitEnd = true;
+          activeByBaseKey.erase(activeIt);
+          continue;
+        }
+        // Coincident shots or collinear 3rd shot: clear the failed RECT request so later shots can continue
+        // the original string (or honor explicit END/CLO on this shot).
+        cur.rectRequested = false;
+        cur.hasRectWidth = false;
+        cur.rectWidth = 0.0;
+      }
+      if (act.close) {
         cur.closed = true;
         cur.explicitEnd = true;
         activeByBaseKey.erase(activeIt);

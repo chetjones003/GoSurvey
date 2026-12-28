@@ -1111,20 +1111,30 @@ TEST_CASE("F2F squares noisy buildings to exact 90 degrees and reports residuals
     CHECK(CornerInteriorAngleDeg(gs, 1) == Catch::Approx(90.0).margin(1e-7));
   }
 
-  SECTION("out-of-angle-tolerance corner is flagged and left unsquared") {
-    // Corner at Pt 3 is ~81 degrees (9 degrees off 90, outside +-5 deg tolerance, inside 15 deg flag band).
+  SECTION("out-of-angle-tolerance corner is flagged and stays at its exact surveyed position") {
+    // Corners at Pt 1 and Pt 2 are noisy near-90° (squared); Pt 3 (~81°) and Pt 4 (~99°) are outside +-5° tolerance.
     const std::vector<SurveyPoint> pts = {
-        MakePoint(1, 0.0, 0.0, 0.0, "BLDG1 BEG"),
-        MakePoint(2, 30.0, 0.0, 0.0, "BLDG1"),
+        MakePoint(1, 0.12, 0.08, 0.0, "BLDG1 BEG"),
+        MakePoint(2, 30.0, -0.06, 0.0, "BLDG1"),
         MakePoint(3, 30.0, 20.0, 0.0, "BLDG1"),
         MakePoint(4, 0.0, 15.2, 0.0, "BLDG1 CLO"),
     };
     const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
     REQUIRE(res.strings.size() == 1);
     const GeneratedString& gs = res.strings[0];
-    CHECK(gs.buildingSquare.flaggedCornerCount >= 2);
+    CHECK(gs.buildingSquare.squaredCornerCount == 2);
+    CHECK(gs.buildingSquare.flaggedCornerCount == 2);
     CHECK(gs.buildingSquare.corners[2].status == BuildingCornerStatus::OutOfAngleTol);
     CHECK(gs.buildingSquare.corners[3].status == BuildingCornerStatus::OutOfAngleTol);
+    // Adjacent squared corners become exact 90°, while flagged corners do not move at all.
+    CHECK(CornerInteriorAngleDeg(gs, 0) == Catch::Approx(90.0).margin(1e-7));
+    CHECK(CornerInteriorAngleDeg(gs, 1) == Catch::Approx(90.0).margin(1e-7));
+    CHECK(gs.vertsXyz[2 * 3 + 0] == Catch::Approx(30.0).margin(1e-12));
+    CHECK(gs.vertsXyz[2 * 3 + 1] == Catch::Approx(20.0).margin(1e-12));
+    CHECK(gs.vertsXyz[3 * 3 + 0] == Catch::Approx(0.0).margin(1e-12));
+    CHECK(gs.vertsXyz[3 * 3 + 1] == Catch::Approx(15.2).margin(1e-12));
+    CHECK(gs.buildingSquare.corners[2].moveDistance == Catch::Approx(0.0).margin(1e-12));
+    CHECK(gs.buildingSquare.corners[3].moveDistance == Catch::Approx(0.0).margin(1e-12));
     // Out-of-tolerance corner Pt 4 was not forced to 90 degrees.
     CHECK(std::fabs(CornerInteriorAngleDeg(gs, 3) - 90.0) > 5.0);
 
@@ -1133,7 +1143,42 @@ TEST_CASE("F2F squares noisy buildings to exact 90 degrees and reports residuals
     for (const FieldReviewItem& it : review) {
       if (it.kind == ReviewIssueKind::OutOfSquareCorner) ++flaggedItems;
     }
-    CHECK(flaggedItems >= 2);
+    CHECK(flaggedItems == 2);
+  }
+
+  SECTION("line code with both squareCorners and arcFit fits arcs to post-squaring vertices") {
+    FieldCodeLibrary bothLib = lib;
+    FieldCodeEntry* bldg = nullptr;
+    for (FieldCodeEntry& e : bothLib.entries) {
+      if (e.code == "BLDG") {
+        e.squareCorners = true;
+        e.arcFit = ArcFit::HardEdge;
+        bldg = &e;
+      }
+    }
+    REQUIRE(bldg != nullptr);
+    // Noisy 90° corner at Pt 2 leading into a true R=20 arc along Pt 3..Pt 7.
+    std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 0.0, "BLDG1 BEG"),
+        MakePoint(2, 30.0, 0.25, 0.0, "BLDG1"),
+    };
+    for (int i = 0; i <= 4; ++i) {
+      const PlanShot p = OnCircle(50.0, 20.0, 20.0, 180.0 - 22.5 * i);
+      pts.push_back(MakePoint(3 + i, p.x, p.y, 0.0, i == 4 ? "BLDG1 END" : "BLDG1"));
+    }
+    const FieldToFinishResult res = BuildFieldToFinish(pts, bothLib);
+    REQUIRE(res.strings.size() == 1);
+    const GeneratedString& gs = res.strings[0];
+    CHECK(gs.buildingSquare.squaredCornerCount >= 1);
+    REQUIRE_FALSE(gs.curves.empty());
+    // Every vertex on each fitted curve must lie on the reported circle using the FINAL (post-squaring) vertsXyz.
+    for (const FittedCurve& c : gs.curves) {
+      for (std::size_t k = c.fromVertex; k <= c.toVertex; ++k) {
+        const double dist = std::hypot(gs.vertsXyz[k * 3 + 0] - c.centerX, gs.vertsXyz[k * 3 + 1] - c.centerY);
+        CHECK(std::fabs(dist - c.radius) <= c.maxResidual + 1e-6);
+        CHECK(std::fabs(dist - c.radius) <= 0.10 + 1e-6);
+      }
+    }
   }
 
   SECTION("corner exceeding max move cap is flagged rather than forced") {
@@ -1262,5 +1307,31 @@ TEST_CASE("F2F RECT shape codes build 2-shot and 3-shot rectangles (#1865)", "[f
     REQUIRE(inferred.has_value());
     CHECK(inferred->first == "BULD");
     CHECK(inferred->second == "BLDG");
+  }
+
+  SECTION("degenerate RECT failure keeps the active string open for continuation") {
+    // Coincident 2-shot RECT 40 fails; subsequent shots continue the same string instead of splitting.
+    const std::vector<SurveyPoint> dupPts = {
+        MakePoint(1, 0.0, 0.0, 0.0, "BLDG1 BEG"),
+        MakePoint(2, 0.0, 0.0, 0.0, "BLDG1 RECT 40"),
+        MakePoint(3, 40.0, 0.0, 0.0, "BLDG1"),
+        MakePoint(4, 40.0, 20.0, 0.0, "BLDG1 END"),
+    };
+    const FieldToFinishResult dupRes = BuildFieldToFinish(dupPts, lib);
+    REQUIRE(dupRes.strings.size() == 1);
+    CHECK_FALSE(dupRes.strings[0].fromRectCode);
+    CHECK(dupRes.strings[0].pointIds == std::vector<int>({1, 2, 3, 4}));
+
+    // Collinear 3-shot RECT fails; 4th shot continues the same string.
+    const std::vector<SurveyPoint> colPts = {
+        MakePoint(10, 0.0, 0.0, 0.0, "BLDG2 BEG"),
+        MakePoint(11, 20.0, 0.0, 0.0, "BLDG2"),
+        MakePoint(12, 40.0, 0.0, 0.0, "BLDG2 RECT"),
+        MakePoint(13, 40.0, 25.0, 0.0, "BLDG2 END"),
+    };
+    const FieldToFinishResult colRes = BuildFieldToFinish(colPts, lib);
+    REQUIRE(colRes.strings.size() == 1);
+    CHECK_FALSE(colRes.strings[0].fromRectCode);
+    CHECK(colRes.strings[0].pointIds == std::vector<int>({10, 11, 12, 13}));
   }
 }

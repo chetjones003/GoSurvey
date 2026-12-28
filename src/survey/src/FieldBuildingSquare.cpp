@@ -60,11 +60,14 @@ struct SolveOutput {
 };
 
 /// Solves exact closed-form orthogonal least squares for the active near-90° corner set.
+/// Vertices marked non-zero in \p pinned (flagged out-of-tolerance corners and PC..PT arc endpoints)
+/// stay fixed at their exact surveyed coordinates.
 SolveOutput SolveOrthogonalSystem(const std::vector<PlanPoint>& pts, bool closed,
                                   const std::vector<CornerMetrics>& corners,
                                   const std::vector<char>& active90,
                                   const std::vector<char>& collinear,
-                                  const std::vector<char>& edgeUsable) {
+                                  const std::vector<char>& edgeUsable,
+                                  const std::vector<char>& pinned) {
   const std::size_t n = pts.size();
   const std::size_t m = closed ? n : (n > 0 ? n - 1 : 0);
   SolveOutput out;
@@ -179,17 +182,36 @@ SolveOutput SolveOrthogonalSystem(const std::vector<PlanPoint>& pts, bool closed
     double B = 0.0;
     double C = 0.0;
 
+    auto findPinnedInGroup = [&](const std::vector<std::size_t>& members, std::size_t* outFirstPinned) -> int {
+      int count = 0;
+      for (std::size_t idx : members) {
+        if (pinned[idx]) {
+          if (count == 0 && outFirstPinned) *outFirstPinned = idx;
+          ++count;
+        }
+      }
+      return count;
+    };
+
     auto accumulateGroup = [&](const std::vector<std::size_t>& members, bool isUGroup) {
       if (members.size() < 2) return;
+      std::size_t pinnedIdx = 0;
+      const int pinnedCount = findPinnedInGroup(members, &pinnedIdx);
+      if (pinnedCount >= 2) return;
       double mx = 0.0;
       double my = 0.0;
-      for (std::size_t idx : members) {
-        mx += pts[idx].x;
-        my += pts[idx].y;
+      if (pinnedCount == 1) {
+        mx = pts[pinnedIdx].x;
+        my = pts[pinnedIdx].y;
+      } else {
+        for (std::size_t idx : members) {
+          mx += pts[idx].x;
+          my += pts[idx].y;
+        }
+        const double inv = 1.0 / static_cast<double>(members.size());
+        mx *= inv;
+        my *= inv;
       }
-      const double inv = 1.0 / static_cast<double>(members.size());
-      mx *= inv;
-      my *= inv;
       for (std::size_t idx : members) {
         const double dx = pts[idx].x - mx;
         const double dy = pts[idx].y - my;
@@ -221,14 +243,21 @@ SolveOutput SolveOrthogonalSystem(const std::vector<PlanPoint>& pts, bool closed
 
     auto emitGroupConstraints = [&](const std::vector<std::size_t>& members, double nx, double ny) {
       if (members.size() < 2) return;
-      double meanCoord = 0.0;
-      for (std::size_t idx : members) {
-        meanCoord += nx * pts[idx].x + ny * pts[idx].y;
+      std::size_t pinnedIdx = 0;
+      const int pinnedCount = findPinnedInGroup(members, &pinnedIdx);
+      if (pinnedCount >= 2) return;
+      double coord = 0.0;
+      if (pinnedCount == 1) {
+        coord = nx * pts[pinnedIdx].x + ny * pts[pinnedIdx].y;
+      } else {
+        for (std::size_t idx : members) {
+          coord += nx * pts[idx].x + ny * pts[idx].y;
+        }
+        coord /= static_cast<double>(members.size());
       }
-      meanCoord /= static_cast<double>(members.size());
-      const LinearConstraint lc{nx, ny, meanCoord};
+      const LinearConstraint lc{nx, ny, coord};
       for (std::size_t idx : members) {
-        vertConstraints[idx].push_back(lc);
+        if (!pinned[idx]) vertConstraints[idx].push_back(lc);
       }
     };
 
@@ -238,8 +267,9 @@ SolveOutput SolveOrthogonalSystem(const std::vector<PlanPoint>& pts, bool closed
     }
   }
 
-  // Reconstruct adjusted vertices from their 0, 1, or 2 linear constraints.
+  // Reconstruct adjusted vertices from their 0, 1, or 2 linear constraints (pinned vertices stay exact).
   for (std::size_t i = 0; i < n; ++i) {
+    if (pinned[i]) continue;
     const auto& cs = vertConstraints[i];
     if (cs.empty()) continue;
     if (cs.size() == 1) {
@@ -284,11 +314,16 @@ SquaredBuildingReport SquareBuildingCorners(std::vector<PlanPoint>& pts, const s
   const double maxMove = (std::isfinite(limits.maxCornerMove) && limits.maxCornerMove >= 0.0) ? limits.maxCornerMove : 0.0;
 
   std::vector<char> edgeUsable(m, 0);
+  std::vector<char> basePinned(n, 0);
   std::vector<double> edgeLen(m, 0.0);
   for (std::size_t e = 0; e < m; ++e) {
-    if (e < blockedEdges.size() && blockedEdges[e] != 0) continue;
     const std::size_t a = e;
     const std::size_t b = (e + 1) % n;
+    if (e < blockedEdges.size() && blockedEdges[e] != 0) {
+      basePinned[a] = 1;
+      basePinned[b] = 1;
+      continue;
+    }
     const double len = std::hypot(pts[b].x - pts[a].x, pts[b].y - pts[a].y);
     edgeLen[e] = len;
     if (len > kSqMinEdgeLen && std::isfinite(len)) edgeUsable[e] = 1;
@@ -343,8 +378,12 @@ SquaredBuildingReport SquareBuildingCorners(std::vector<PlanPoint>& pts, const s
   SolveOutput solved;
   solved.adjusted = pts;
   solved.edgeActive.assign(m, 0);
+  std::vector<char> pinned(n, 0);
 
   for (std::size_t iter = 0; iter <= n; ++iter) {
+    for (std::size_t i = 0; i < n; ++i) {
+      pinned[i] = (basePinned[i] || outOfAngle[i] || droppedForMoveCap[i]) ? 1 : 0;
+    }
     bool anyActive = false;
     for (char a : active90) {
       if (a) {
@@ -358,7 +397,7 @@ SquaredBuildingReport SquareBuildingCorners(std::vector<PlanPoint>& pts, const s
       break;
     }
 
-    solved = SolveOrthogonalSystem(pts, closed, corners, active90, collinear, edgeUsable);
+    solved = SolveOrthogonalSystem(pts, closed, corners, active90, collinear, edgeUsable, pinned);
     if (solved.parityConflict) {
       if (solved.conflictCorner < n && active90[solved.conflictCorner]) {
         active90[solved.conflictCorner] = 0;
@@ -473,11 +512,11 @@ SquaredBuildingReport SquareBuildingCorners(std::vector<PlanPoint>& pts, const s
       cr.status = BuildingCornerStatus::LeftFree;
     }
 
-    // Track move stats across all vertices participating in any squared edge (including open-string endpoints).
+    // Track move stats across all unpinned vertices participating in any squared edge.
     const bool touchesSquaredEdge =
         (i < m && solved.edgeActive[i]) ||
         ((i > 0 || closed) && solved.edgeActive[(i + n - 1) % n]);
-    if (touchesSquaredEdge) {
+    if (touchesSquaredEdge && !pinned[i]) {
       report.maxMove = std::max(report.maxMove, cr.moveDistance);
       sumSqMove += cr.moveDistance * cr.moveDistance;
       ++movedCount;
