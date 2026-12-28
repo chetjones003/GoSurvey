@@ -220,6 +220,7 @@ gosurvey_library(gosurvey_pointcloud GoSurvey::PointCloud INCLUDE src/pointcloud
     src/pointcloud/src/FlatFace.cpp
     src/pointcloud/src/SteelFinder.cpp
     src/pointcloud/src/EdgeFinder.cpp
+    src/pointcloud/src/TankFinder.cpp
     src/pointcloud/src/GroundFinder.cpp
     src/pointcloud/src/ScanView.cpp
     src/pointcloud/src/StrayPoints.cpp
