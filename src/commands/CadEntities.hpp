@@ -22,6 +22,7 @@
 #include <GoSurvey/Survey/AlignmentStyleData.hpp>
 #include "GoSurvey/PointCloud/OctreeIndex.hpp"
 #include "GoSurvey/PointCloud/Placement.hpp"
+#include "GoSurvey/PointCloud/ScanView.hpp"
 #include <GoSurvey/Geometry/spline.hpp>
 #include <GoSurvey/Math/ucs.hpp>
 #include <GoSurvey/Terrain/gradingdefaults.hpp>
@@ -1692,6 +1693,27 @@ struct CadPointCloud {
   /// Per-point intensity, parallel to \ref pointsXyz (stride 1, same point count). Empty when the
   /// source scan carries no intensity channel.
   std::vector<float> intensity;
+  /// ASPRS class of each preview point after the \ref view 's edits. Empty when neither has any.
+  std::vector<std::uint8_t> classes;
+  /// The classes the preview points came with, before the edits. Empty when the scan has none.
+  std::vector<std::uint8_t> sourceClasses;
+  /// Clips, classes and thinning (issue #1953); null for the whole scan. \ref pointsXyz, \ref octree and every read of
+  /// the cache already leave out what it hides, so nothing else has to know about it.
+  std::shared_ptr<const pointcloud::ScanView> view;
+  /// The preview points the view hides, placed as \ref pointsXyz is and with the classes they came with. Kept only to
+  /// bring them back: no reader of the cloud looks here.
+  pointcloud::PointSet hiddenPreview;
+  /// About how many points of the scan the \ref view shows; 0 without a view, or when it was not worked out.
+  std::int64_t shownPointCount = 0;
+  /// The view shows too little for the sample to have any of it, so \ref pointsXyz was read from the cache instead. The
+  /// sample is then all in \ref hiddenPreview.
+  bool previewFromLeaves = false;
+  /// The sample is the points `pointcloud::InSample` picks, so thinning it agrees with thinning the scan. False in
+  /// drawings from before that.
+  bool prioritySample = false;
+  /// The preview does not match what the cache gives through \ref view, and is to be read again: see
+  /// \ref TickPointCloudRefresh.
+  bool sampleStale = false;
   /// Absolute path to the source scan file (E57/LAS/LAZ/PTS/PTX), for the Properties panel and log.
   std::string sourcePath;
   /// Absolute path to the `.gscloud` sidecar cache (ADR-060) this cloud was built from — empty for

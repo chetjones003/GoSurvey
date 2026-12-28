@@ -36,11 +36,38 @@ struct PointCloudExportPlan {
   int cloudCount = 0;
   /// True when at least one cloud is selected, false when the export covers every cloud.
   bool fromSelection = false;
-  /// Sum of the clouds' full point counts (not their bounded preview samples).
+  /// Sum of the clouds' full point counts (not their bounded preview samples), without hidden points.
   std::int64_t pointCount = 0;
   /// Suggested file name: the cloud's own stem for one cloud, `pointclouds.<ext>` for several.
   std::string defaultFileName;
 };
+/// About how many points of the scan the cloud shows: all of them, or a share worked out from the preview when it has a
+/// view (issue #1953).
+[[nodiscard]] std::int64_t PointCloudShownCount(const CadPointCloud& pc);
+/// The clouds the Point Cloud tab's commands work on: the selected ones, or every visible one when none is selected.
+[[nodiscard]] std::vector<std::shared_ptr<const CadPointCloud>> PointCloudsWorkedOn(const AppCommandState& st);
+
+/// The Point Cloud tab's Classes window: how much of \ref PointCloudsWorkedOn each class makes up, and which are hidden.
+struct PointCloudClassUse {
+  std::array<double, 256> share{};  ///< of the points no clip hides, 0 to 1, worked out from the preview
+  std::bitset<256> hidden;          ///< hidden in every one of them
+  bool anyHidden = false;           ///< a class is hidden in one of them
+  bool unread = false;              ///< one is a LAS or LAZ scan indexed before GoSurvey read classes
+  int cloudCount = 0;
+};
+[[nodiscard]] PointCloudClassUse PointCloudClassesInUse(const AppCommandState& st);
+
+/// Reaps a finished POINTCLOUDSTRAY run: one undo step, or a logged reason. Call every service tick.
+void TickPointCloudStray(AppCommandState& st, std::vector<std::string>& log);
+
+/// Reads the preview of every cloud marked `sampleStale` again in the background, and swaps it in when done. The user did
+/// not ask for it and what the drawing shows of the scan stays the same, so it is no undo step. Call every service tick.
+void TickPointCloudRefresh(AppCommandState& st, std::vector<std::string>& log);
+
+/// What POINTCLOUDCLIP and POINTCLOUDCLASS rubber-band with the cursor as the next pick, two points a segment. Empty
+/// while neither is active.
+[[nodiscard]] std::vector<ray3d::Vec3> PointCloudRegionPreview(const AppCommandState& st, const ray3d::Vec3& cursor);
+
 PointCloudExportPlan PlanPointCloudExport(const AppCommandState& st, PointCloudExportFormat format);
 
 /// Writes the planned point clouds to \p pathUtf8 in \p format, logging the outcome in the same

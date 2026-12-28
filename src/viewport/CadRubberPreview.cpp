@@ -941,6 +941,12 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     }
   }
 
+  // POINTCLOUDCLIP / POINTCLOUDCLASS (issue #1953): the outline, or the box once its corners are down.
+  const std::vector<ray3d::Vec3> region = PointCloudRegionPreview(cmd, {curXf, curYf, zc});
+  for (std::size_t i = 0; i + 1 < region.size(); i += 2)
+    PushRubberSegViewRel(rubberLines, region[i].x, region[i].y, region[i + 1].x, region[i + 1].y, 0., 0., region[i].z,
+                         region[i + 1].z);
+
   // EXTRACTCENTERLINE (REQ-347): the preview is exactly the hover's already-computed fit — no
   // cursor-driven construction, unlike every command above it, so this is the one branch that reads
   // no local pick state at all.

@@ -35,12 +35,19 @@ namespace {
 /// `hasSourceRgb`/`srcR,G,B` is the point's own scanned colour (may be absent); `hasIntensity`/
 /// `intensityVal` is its 0..1 intensity sample (may be absent); `fallbackR,G,B` is the resolved
 /// layer/entity colour used whenever a scheme can't produce something better; `z`/`cloudMinZ`/
-/// `cloudMaxZ` drive the Elevation ramp. Writes into `outRgb[3]`.
+/// `cloudMaxZ` drive the Elevation ramp; `cls` is its ASPRS class (null when it has none). Writes into `outRgb[3]`.
 void ResolvePointCloudVertexColor(PointCloudColorScheme scheme, bool hasSourceRgb, float srcR,
                                    float srcG, float srcB, bool hasIntensity, float intensityVal,
                                    float fallbackR, float fallbackG, float fallbackB, float z,
-                                   float cloudMinZ, float cloudMaxZ, float outRgb[3]) {
+                                   float cloudMinZ, float cloudMaxZ, const std::uint8_t* cls,
+                                   float outRgb[3]) {
   switch (scheme) {
+    case PointCloudColorScheme::Classification: {
+      // A scan without classes reads as never classified.
+      const std::array<float, 3> c = pointcloud::ClassColor(cls ? *cls : std::uint8_t{0});
+      std::copy(c.begin(), c.end(), outRgb);
+      return;
+    }
     case PointCloudColorScheme::Solid:
       outRgb[0] = fallbackR;
       outRgb[1] = fallbackG;
@@ -972,6 +979,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
         const bool haveColor = pc->hasColor() && pc->colorsRgb.size() == pc->pointsXyz.size();
         const bool haveIntensity = pc->hasIntensity() && pc->intensity.size() == pc->pointsXyz.size() / 3;
         const size_t pcount = pc->pointsXyz.size() / 3;
+        const bool haveClasses = pc->classes.size() == pcount;
         cpuPointCloudVerts_.clear();
         cpuPointCloudVerts_.resize(pcount * 7);
         for (size_t v = 0; v < pcount; ++v) {
@@ -990,7 +998,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
                                         haveColor ? pc->colorsRgb[v * 3 + 1] : 0.f,
                                         haveColor ? pc->colorsRgb[v * 3 + 2] : 0.f, haveIntensity,
                                         haveIntensity ? pc->intensity[v] : 0.f, fallbackRgba[0],
-                                        fallbackRgba[1], fallbackRgba[2], z, cloudMinZ, cloudMaxZ, rgb);
+                                        fallbackRgba[1], fallbackRgba[2], z, cloudMinZ, cloudMaxZ,
+                                        haveClasses ? &pc->classes[v] : nullptr, rgb);
           o[3] = rgb[0];
           o[4] = rgb[1];
           o[5] = rgb[2];
@@ -1041,7 +1050,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       if (pc->hasOutOfCoreCache()) {
         if (!entry->diskCacheTried) {
           entry->diskCacheTried = true;
-          pointcloudcache::OpenResult openResult = pointcloudcache::Open(pc->cloudCachePath);
+          pointcloudcache::OpenResult openResult = pointcloudcache::Open(pc->cloudCachePath, pc->view);
           if (openResult.ok) {
             entry->diskCache = std::move(openResult.cache);
             // TASK-270 §14 part 17: every leaf read for THIS cloud goes through one background
@@ -1207,14 +1216,15 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           // changed does not need to be re-issued; the raw points it already fetched are still good.
           for (PointCloudGpuEntry::LeafReadResult& r : entry->prefetch->Drain()) {
             if (!r.ok) continue;
-            pc->placement.mapToDrawing(r.xyz);  // cache coordinates to the drawing (issue #1700)
-            const size_t rawCount = r.xyz.size() / 3;
+            pc->placement.mapToDrawing(r.points.xyz);  // cache coordinates to the drawing (issue #1700)
+            const size_t rawCount = r.points.xyz.size() / 3;
             if (rawCount == 0) continue;
             if (!entry->wantedLeaves.count(r.leafNodeIndex))
               continue;  // evicted while the read was in flight — drop, cheap and harmless.
             const int stride = std::max(entry->lodStride, 1);
-            const bool leafHasColor = r.colors.size() == r.xyz.size();
-            const bool leafHasIntensity = r.intensity.size() == rawCount;
+            const bool leafHasColor = r.points.colorsRgb.size() == r.points.xyz.size();
+            const bool leafHasClasses = r.points.classes.size() == rawCount;
+            const bool leafHasIntensity = r.points.intensity.size() == rawCount;
             const size_t lcount = (rawCount + static_cast<size_t>(stride) - 1) / static_cast<size_t>(stride);
             cpuPointCloudVerts_.clear();
             cpuPointCloudVerts_.resize(lcount * 7);
@@ -1227,19 +1237,20 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
               // baking leaf vertices against the moving current anchor instead of the one the
               // shared pcModel transform actually compensates against drifts the two apart over
               // time, rendering as an offset "double image" of the same structure.
-              WorldToViewRelativeFloat(r.xyz[v * 3], r.xyz[v * 3 + 1], entry->anchorX, entry->anchorY,
+              WorldToViewRelativeFloat(r.points.xyz[v * 3], r.points.xyz[v * 3 + 1], entry->anchorX, entry->anchorY,
                                        &rx, &ry);
               float* o = &cpuPointCloudVerts_[outv * 7];
               o[0] = rx;
               o[1] = ry;
-              const float z = static_cast<float>(r.xyz[v * 3 + 2]);
+              const float z = static_cast<float>(r.points.xyz[v * 3 + 2]);
               o[2] = z;
               float rgb[3];
               ResolvePointCloudVertexColor(
-                  colorScheme, leafHasColor, leafHasColor ? r.colors[v * 3] : 0.f,
-                  leafHasColor ? r.colors[v * 3 + 1] : 0.f, leafHasColor ? r.colors[v * 3 + 2] : 0.f,
-                  leafHasIntensity, leafHasIntensity ? r.intensity[v] : 0.f, fallbackRgba[0],
-                  fallbackRgba[1], fallbackRgba[2], z, cloudMinZ, cloudMaxZ, rgb);
+                  colorScheme, leafHasColor, leafHasColor ? r.points.colorsRgb[v * 3] : 0.f,
+                  leafHasColor ? r.points.colorsRgb[v * 3 + 1] : 0.f, leafHasColor ? r.points.colorsRgb[v * 3 + 2] : 0.f,
+                  leafHasIntensity, leafHasIntensity ? r.points.intensity[v] : 0.f, fallbackRgba[0],
+                  fallbackRgba[1], fallbackRgba[2], z, cloudMinZ, cloudMaxZ,
+                  leafHasClasses ? &r.points.classes[v] : nullptr, rgb);
               o[3] = rgb[0];
               o[4] = rgb[1];
               o[5] = rgb[2];

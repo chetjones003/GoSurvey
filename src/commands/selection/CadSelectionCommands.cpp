@@ -2391,7 +2391,7 @@ bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, doubl
   pickKinds({EntityKind::Solid});
 
   // Point clouds (REQ-171 part 14) — walk the bounded PREVIEW sample only (`pc->pointsXyz`, capped
-  // at `kPointCloudPreviewCap`), never the full out-of-core `.gscloud` cache. Hover runs this every
+  // at `pointcloudcmd::kPreviewCap`), never the full out-of-core `.gscloud` cache. Hover runs this every
   // frame; a disk read per hover frame is exactly what the LOD renderer's reselect hysteresis
   // (TASK-270 §10h/10j) was built to avoid, so picking must not reintroduce it. Same precedent as
   // the extents/zoom-extents walks, which also only look at resident points.

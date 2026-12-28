@@ -21,5 +21,6 @@ points where the cloud now sits.
 
 ## Related
 
+- [[Point Clouds]]
 - [[Import and Export]]
 - [[Command Reference]]

@@ -196,8 +196,9 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
       continue;
     auto moved = std::make_shared<CadPointCloud>(*cloud);
     add2(&moved->placement.origin[0], &moved->placement.origin[1]);
-    for (size_t i = 0; i + 2 < moved->pointsXyz.size(); i += 3)
-      add2(&moved->pointsXyz[i], &moved->pointsXyz[i + 1]);
+    for (std::vector<double>* pts : {&moved->pointsXyz, &moved->hiddenPreview.xyz})
+      for (size_t i = 0; i + 2 < pts->size(); i += 3)
+        add2(&(*pts)[i], &(*pts)[i + 1]);
     cloud = std::move(moved);
   }
   for (alignment::ViewFrameGroup& group : st.drawing.viewFrameGroups)

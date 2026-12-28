@@ -1,0 +1,58 @@
+# Point Clouds
+
+Attach a laser scan, show only the part you need, clean it up, and take geometry from it.
+
+Select a scan to open the **Point Cloud** tab. Its commands work on the selected scans, or on every
+visible one when none is selected.
+
+---
+
+## Attach and export
+
+[[Commands/pointcloudattach]] reads E57, LAS, LAZ, PTS and PTX files. To write points out, use
+[[Commands/exportlas]], [[Commands/exportlaz]], [[Commands/exportpts]] or [[Commands/exportptx]].
+
+## Show only part of a scan
+
+| Tool | What it does |
+|---|---|
+| [[Commands/pointcloudclip]] | Clip to a rectangle, a polygon or a 3D box, keeping the inside or the outside |
+| [[Commands/pointcloudunclip]] | Take off the last clip, or all of them |
+| [[Commands/pointcloudclasses]] | Show, hide and color points by class |
+| [[Commands/pointcloudthin]] | Keep one point in each cube of a given size |
+
+## Clean a scan up
+
+| Tool | What it does |
+|---|---|
+| [[Commands/pointcloudstray]] | Find stray points, mark them as Noise and hide them |
+| [[Commands/pointcloudclass]] | Give points a class by hand |
+
+## Take geometry from a scan
+
+[[Commands/extractcenterline]] places a centerline along a scanned pipe, pole or column.
+
+---
+
+## What hiding means
+
+A hidden point does not exist for the drawing. It is not drawn or snapped to, extraction does not use it,
+and exports leave it out. Properties shows about how many points are left.
+
+Nothing here changes the scan. Clips, classes and thinning are saved with the drawing, each change is one
+undo step, and all of them move with the scan. Classes found by a command are kept in a small `.gsclass`
+file beside the scan's `.gscloud` index. Keep the two together. When a `.gsclass` file is missing, the
+drawing still opens, with the classes the scan came with and the ones you painted, and the command line
+says so. Stray points then have to be found again.
+
+Now and then the command line says that GoSurvey is *reading the scan again to bring its preview up to
+date*. It does this in the background after a `.gsclass` file was lost, or when a large scan from an older
+drawing is thinned. You can keep working meanwhile.
+
+---
+
+## Related
+
+- [[Import and Export]]
+- [[Point Groups and Surfaces]]
+- [[Command Reference]]

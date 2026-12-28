@@ -550,7 +550,7 @@ bool ExtractPack(const fs::path& pack, const fs::path& destDir, fs::path* gsproj
   }
   std::vector<std::string> omitted;
   for (const std::string& x : m.excluded)
-    if (IsPointCloudFile(proj, x) && !EndsWith(x, ".gscloud"))  // the cache is derived; the cloud itself is what the user sees
+    if (IsPointCloudFile(proj, x) && !projfiles::IsScanSidecar(fs::u8path(x)))  // those go with it; the cloud itself is what the user sees
       omitted.push_back(x);
   // The manifest is the truth: a list carried in the pack's own .gsproj (re-packed from an opened pack) is
   // replaced, and cleared when this pack left nothing out.

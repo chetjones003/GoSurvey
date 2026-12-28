@@ -23,6 +23,7 @@
 - [[Survey Points]]
 - [[Field to Finish]]
 - [[Point Groups and Surfaces]]
+- [[Point Clouds]]
 - [[Traverse Editor]]
 - [[Transparent Commands]]
 - [[Surveyor Calculator]]

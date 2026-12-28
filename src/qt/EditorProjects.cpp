@@ -1303,9 +1303,9 @@ std::vector<LinkedFile> LinkedFiles(const gsproj::Project& project) {
     const auto bytes = std::filesystem::file_size(file, ec);
     if (ec) continue;  // listed as missing instead
     LinkedFile one{QFileInfo(Utf8Text(item.path)).fileName(), bytes, projfiles::RoleForFile(file) == projfiles::Role::PointCloud};
-    if (one.cloud) {  // its cache is copied with it
-      const auto cache = std::filesystem::file_size(std::filesystem::u8path(item.path + ".gscloud"), ec);
-      if (!ec) one.bytes += cache;
+    if (one.cloud) {  // its cache and class files are copied with it
+      for (const auto& sidecar : projfiles::ScanSidecars(file))
+        if (const auto size = std::filesystem::file_size(sidecar, ec); !ec) one.bytes += size;
     }
     linked.push_back(std::move(one));
   }
@@ -1352,13 +1352,13 @@ ShareContents DescribeShare(const AppCommandState& state, const AppCommandState:
     const QString suffix = QFileInfo(name).suffix().toLower();
     if (suffix == "dwg") ++drawings;
     else if (suffix == "pdf") ++pdfs;
-    else if (cloud) scans += suffix != "gscloud";
+    else if (cloud) scans += !projfiles::IsScanSidecar(std::filesystem::u8path(name.toUtf8().toStdString()));
     else if (suffix != "gsproj" && suffix != "gspdb" && suffix != "gsturnover") ++other;
   };
   for (const auto& file : plan.files) {
     if (file.turnover) ++sent;
     else if (!file.pointCloud) count(Utf8Text(file.rel), false);
-    else if (Utf8Text(file.rel).endsWith(".gscloud", Qt::CaseInsensitive)) continue;
+    else if (projfiles::IsScanSidecar(std::filesystem::u8path(file.rel))) continue;
     else {
       cloudNames << QFileInfo(Utf8Text(file.rel)).fileName();
       if (draft->clouds) ++scans;
@@ -1586,7 +1586,7 @@ void EditorWindow::OpenPackedProject(const QString& given) {
     about.about = parts.join(QString::fromUtf8("  ·  "));
     QStringList left;
     for (const auto& name : info.manifest.excluded)
-      if (projfiles::RoleForFile(std::filesystem::u8path(name)) == projfiles::Role::PointCloud && !Utf8Text(name).endsWith(".gscloud", Qt::CaseInsensitive))
+      if (projfiles::RoleForFile(std::filesystem::u8path(name)) == projfiles::Role::PointCloud && !projfiles::IsScanSidecar(std::filesystem::u8path(name)))
         left << QFileInfo(Utf8Text(name)).fileName();
     if (!left.isEmpty()) about.leftOut = "The sender left out " + (left.size() == 1 ? left.front() : QString("%1 point clouds").arg(left.size())) + ".";
     return about;

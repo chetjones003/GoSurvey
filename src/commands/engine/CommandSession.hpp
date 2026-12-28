@@ -125,6 +125,8 @@ enum class CadCommandKind : std::uint8_t {
   AlignmentFromObjects,
   StationOffsetPick,
   AddLineLabels,
+  PointCloudClip,
+  PointCloudClass,
   SurfaceLabelPick,
   SurfaceLegendPick,
   SurfaceVisibilityPick,

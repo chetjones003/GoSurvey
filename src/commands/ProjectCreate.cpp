@@ -36,7 +36,7 @@ Kind KindOf(const fs::path& path) {
   if (e == ".dwg") return Kind::Drawing;
   if (e == ".csv" || e == ".txt") return Kind::Points;
   if (e == ".pdf") return Kind::Pdf;
-  if (e == ".gscloud") return Kind::Unsupported;  // the cache of a scan, not the scan
+  if (projfiles::IsScanSidecar(path)) return Kind::Unsupported;
   return projfiles::RoleForFile(path) == projfiles::Role::PointCloud ? Kind::PointCloud : Kind::Unsupported;
 }
 
@@ -218,9 +218,11 @@ bool BringIn(AppCommandState& st, File* f, double now, Rollback* rollback, std::
   std::string why;
   if (!projfiles::PlanAttach(s.project, fs::u8path(f->path), role, &plan, &why))
     return fail(why);
-  if (!plan.alreadyInProject && !plan.reuseExisting) {
+  if (!plan.alreadyInProject) {
     rollback->Will(plan.dest);
-    rollback->Will(fs::u8path(plan.dest.u8string() + ".gscloud"));
+    if (role == projfiles::Role::PointCloud)
+      for (const fs::path& sidecar : projfiles::ScanSidecars(plan.source))
+        rollback->Will(projfiles::SidecarBeside(sidecar, plan.source, plan.dest));
     if (!projfiles::CopyIn(plan, role, &why))
       return fail(why);
   }

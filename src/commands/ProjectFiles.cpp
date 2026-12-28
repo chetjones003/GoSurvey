@@ -55,10 +55,15 @@ std::shared_ptr<const CadPointCloud> PointCloudAt(const CadPointCloud& pc, const
   moved->sourcePath = file;
   moved->cloudCachePath = file + ".gscloud";
   moved->octree = {};
-  const pointcloudcache::OpenResult opened = pointcloudcache::Open(moved->cloudCachePath);
-  if (opened.ok)
+  const pointcloudcache::OpenResult opened = pointcloudcache::Open(moved->cloudCachePath, moved->view);
+  if (opened.ok) {
     moved->octree = opened.cache.octree;
-  else
+    if (const std::string lost = pointcloudcache::MissingClassLayer(opened.cache); !lost.empty()) {
+      log.push_back("Point cloud " + fs::u8path(file).filename().u8string() + " - " + lost);
+      moved->view = opened.cache.view;
+      moved->sampleStale = true;  // its classes came from that file
+    }
+  } else
     log.push_back("Point cloud " + fs::u8path(file).filename().u8string() + " - .gscloud cache unavailable (" +
                   opened.errorMessage + "); showing preview sample only until re-imported.");
   return moved;
@@ -510,8 +515,9 @@ bool RestoreMissingProjectFile(AppCommandState& st, std::uint32_t projectUid, co
       s->project.items = before;
       // The copy was made just now; left behind, it would block trying again.
       std::error_code ec;
+      for (const fs::path& sidecar : projfiles::ScanSidecars(fs::u8path(moved.second)))
+        fs::remove(sidecar, ec);
       fs::remove(fs::u8path(moved.second), ec);
-      fs::remove(fs::u8path(moved.second + ".gscloud"), ec);
       log.push_back("Project Health - the project file could not be saved: " + err);
       return false;
     }

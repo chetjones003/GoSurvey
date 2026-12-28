@@ -1495,6 +1495,7 @@ void EditorWindow::RefreshProperties() {
         const auto& cloud = *st.drawing.cadPointClouds[static_cast<size_t>(i)];
         readOnly(details, "Source", Text(cloud.sourcePath), "propCloudSource");
         readOnly(details, "Points", QString::number(cloud.totalPointCount), "propCloudPoints");
+        if (cloud.view) readOnly(details, "Points shown", "about " + QString::number(PointCloudShownCount(cloud)), "propCloudPointsShown");
         readOnly(details, "Preview points", QString::number(cloud.pointCount()), "propCloudPreviewPoints");
       } else if (e.type == SelectedEntity::Type::PositionMarker && valid(st.drawing.cadPositionMarkers.size())) {
         const auto& marker = st.drawing.cadPositionMarkers[static_cast<size_t>(i)];

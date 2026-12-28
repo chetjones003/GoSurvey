@@ -65,7 +65,7 @@
     /// Points that have landed in a completed octree leaf during the recursive split (phase 2) —
     /// reaches \ref totalPointsEstimate exactly when the build finishes.
     std::atomic<std::int64_t> pointsFinalized{0};
-    /// Leaves read back while assembling the preview sample (phase 3 — `BuildPreviewFromCache`).
+    /// Leaves read back while assembling the preview sample (phase 3 — `pointcloudcmd::ReadSample`).
     /// This phase reads the WHOLE cache back off disk (every leaf, to subsample it), a full pass
     /// with its own real cost that earlier had no progress reporting at all — the exact cause of
     /// a bar stuck at 100% while the worker was still genuinely working (TASK-270 log).
@@ -89,9 +89,9 @@
     // Worker-produced result — read only after `done` is observed true.
     bool ok = false;
     std::string errorMessage;
-    std::vector<double> previewXyz;
-    std::vector<float> previewColors;
-    std::vector<float> previewIntensity;
+    pointcloud::PointSet preview;
+    /// The cache was written anew, so whatever was opened from the file before is out of date.
+    bool cacheRebuilt = false;
     pointcloud::Octree octree;
     std::int64_t totalPointCount = 0;
 
@@ -371,6 +371,7 @@
     int cloudIndex = -1;
     bool ok = false;
     std::string cachePath;
+    std::shared_ptr<const pointcloud::ScanView> view;
     pointcloudcache::OpenCache cache;
   };
   std::vector<PointCloudOpenCacheEntry> pointCloudOpenCaches;

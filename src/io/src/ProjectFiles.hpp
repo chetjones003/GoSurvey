@@ -31,6 +31,14 @@ const char* LayoutRole(Role r);
 /// The role a file belongs to by its extension (.e57/.gscloud → point cloud, .pdf → PDF, else points).
 Role RoleForFile(const std::filesystem::path& file);
 
+/// Whether \p file goes with a scan rather than being one: its `.gscloud` cache, or a `.gsclass` file of classes.
+bool IsScanSidecar(const std::filesystem::path& file);
+/// The sidecars \p scan has beside it.
+std::vector<std::filesystem::path> ScanSidecars(const std::filesystem::path& scan);
+/// Where \p sidecar of \p scan goes when the scan is copied to \p dest.
+std::filesystem::path SidecarBeside(const std::filesystem::path& sidecar, const std::filesystem::path& scan,
+                                    const std::filesystem::path& dest);
+
 /// True when \p file lies inside the project folder (symlinks and `..` resolved).
 bool IsInsideProject(const gsproj::Project& p, const std::filesystem::path& file);
 
@@ -52,7 +60,7 @@ bool PlanAttach(const gsproj::Project& p, const std::filesystem::path& source, R
                 std::string* err);
 
 /// Copies the plan's file into the project, keeping its modification time (a point cloud's `.gscloud`
-/// cache is matched to its source by size and time) and, for a point cloud, its cache beside it. A
+/// cache is matched to its source by size and time) and, for a point cloud, its cache and class files beside it. A
 /// failed copy leaves no half-written file. False with \p err on failure.
 bool CopyIn(const AttachPlan& plan, Role role, std::string* err);
 

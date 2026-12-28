@@ -1539,6 +1539,29 @@ void EditorWindow::BuildRibbonPages() {
         auto* tolerance = new QSpinBox(panel); tolerance->setObjectName("ribbonCenterlineTolerance"); tolerance->setRange(1, 90); tolerance->setPrefix("Tolerance "); tolerance->setSuffix(" %"); grid->addWidget(tolerance, 1, col++);
         connect(tolerance, &QSpinBox::valueChanged, this, [this](int value) { m_State.extractCenterlineMaxResidualRatio = value / 100.0; m_Viewport->update(); });
       }
+      if (name == "PointCloudCtx" && panelName == "Clip") {
+        // Under Remove All, the last small button.
+        auto* side = new QComboBox(panel); side->setObjectName("ribbonCloudClipSide"); side->addItems({"Keep Inside", "Keep Outside"});
+        side->setAccessibleName("Points a clip keeps"); side->setToolTip("What the next clip keeps: the points inside it, or the ones outside.");
+        side->setFixedHeight(20); side->setStyleSheet(PopupComboStyleSheet()); grid->addWidget(side, 1, col - 1, 2, 1, Qt::AlignTop);
+        connect(side, &QComboBox::activated, this, [this](int index) { m_State.pointCloudClipKeepInside = index == 0; });
+      }
+      if (name == "PointCloudCtx" && panelName == "Clean Up") {
+        auto spin = [&](const char* object, const QString& prefix, double low, double high, const QString& tip, int at, double AppCommandState::* value) {
+          auto* box = new QDoubleSpinBox(panel); box->setObjectName(object); box->setDecimals(3); box->setRange(low, high); box->setSingleStep(0.05);
+          box->setPrefix(prefix); box->setToolTip(tip); box->setFixedHeight(20); grid->addWidget(box, at, col);
+          connect(box, &QDoubleSpinBox::valueChanged, this, [this, value](double v) { m_State.*value = v; });
+          return box;
+        };
+        spin("ribbonStrayDistance", "Within ", 0.0, 1000.0, "Stray Points: how far to look for a point's neighbors, in drawing units. Auto works it out from how dense the scan is.",
+             0, &AppCommandState::pointCloudStrayDistance)->setSpecialValueText("Within: auto");
+        auto* neighbours = new QSpinBox(panel); neighbours->setObjectName("ribbonStrayNeighbours"); neighbours->setRange(1, 1000);
+        neighbours->setPrefix("Fewer than "); neighbours->setToolTip("Stray Points: a point with fewer others than this near it is stray."); neighbours->setFixedHeight(20);
+        grid->addWidget(neighbours, 1, col);
+        connect(neighbours, &QSpinBox::valueChanged, this, [this](int value) { m_State.pointCloudStrayNeighbours = value; });
+        spin("ribbonThinSpacing", "Every ", 0.001, 1000.0, "Thin: one point is kept in each cube of this size, in drawing units.", 2, &AppCommandState::pointCloudThinSpacing);
+        ++col;
+      }
       if (name == "PdfCtx" && panelName == "Adjust") {
         auto* fadeSlider = new QSlider(Qt::Horizontal, panel);
         fadeSlider->setObjectName("ribbonPdfFadeSlider");
@@ -1642,7 +1665,7 @@ void EditorWindow::BuildRibbonPages() {
         connect(size, &QDoubleSpinBox::valueChanged, this, [this](double value) { m_State.pointCloudDisplay.pointSizePx = static_cast<float>(value); m_Viewport->update(); });
         auto* lod = new QSpinBox(panel); lod->setObjectName("ribbonPointLod"); lod->setRange(100000, 3000000); lod->setSingleStep(100000); lod->setPrefix("LOD "); grid->addWidget(lod, 1, col++);
         connect(lod, &QSpinBox::valueChanged, this, [this](int value) { m_State.pointCloudDisplay.lodTargetPoints = value; m_Viewport->update(); });
-        auto* scheme = combo("ribbonPointColor", {"RGB", "Solid", "Elevation", "Intensity"});
+        auto* scheme = combo("ribbonPointColor", {"RGB", "Solid", "Elevation", "Intensity", "Classification"});
         connect(scheme, &QComboBox::activated, this, [this](int index) { m_State.pointCloudDisplay.colorScheme = static_cast<PointCloudColorScheme>(index); m_Viewport->update(); });
       }
       const bool important = panelName == "Draw" || panelName == "Modify" || panelName == "Clipboard" || panelName == "Layers";
@@ -2000,6 +2023,10 @@ void EditorWindow::RefreshRibbon() {
   if (auto* lod = ribbon->findChild<QSpinBox*>("ribbonPointLod")) { const QSignalBlocker block(lod); lod->setValue(m_State.pointCloudDisplay.lodTargetPoints); }
   if (auto* combo = ribbon->findChild<QComboBox*>("ribbonPointColor")) { const QSignalBlocker block(combo); combo->setCurrentIndex(static_cast<int>(m_State.pointCloudDisplay.colorScheme)); }
   if (auto* radius = ribbon->findChild<QDoubleSpinBox*>("ribbonCenterlineRadius")) { const QSignalBlocker block(radius); radius->setValue(m_State.extractCenterlineSearchRadiusFt); }
+  if (auto* side = ribbon->findChild<QComboBox*>("ribbonCloudClipSide")) { const QSignalBlocker block(side); side->setCurrentIndex(m_State.pointCloudClipKeepInside ? 0 : 1); }
+  if (auto* distance = ribbon->findChild<QDoubleSpinBox*>("ribbonStrayDistance")) { const QSignalBlocker block(distance); distance->setValue(m_State.pointCloudStrayDistance); }
+  if (auto* neighbours = ribbon->findChild<QSpinBox*>("ribbonStrayNeighbours")) { const QSignalBlocker block(neighbours); neighbours->setValue(m_State.pointCloudStrayNeighbours); }
+  if (auto* spacing = ribbon->findChild<QDoubleSpinBox*>("ribbonThinSpacing")) { const QSignalBlocker block(spacing); spacing->setValue(m_State.pointCloudThinSpacing); }
   if (auto* tolerance = ribbon->findChild<QSpinBox*>("ribbonCenterlineTolerance")) { const QSignalBlocker block(tolerance); tolerance->setValue(qRound(m_State.extractCenterlineMaxResidualRatio * 100)); }
   if (pdf >= 0 && pdf < static_cast<int>(m_State.drawing.pdfAttachments.size())) {
     const PdfAttachment& att = m_State.drawing.pdfAttachments[static_cast<size_t>(pdf)];

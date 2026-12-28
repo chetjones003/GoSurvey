@@ -413,6 +413,12 @@ for a compact list inside the program.
 | `PDFSPLIT` | — | Save chosen pages of the open PDF as a new PDF | [[Commands/pdfsplit]] |
 | `PDFVIEW` | `PV` | Open a PDF in the built-in viewer (REQ-387) | [[Commands/pdfview]] |
 | `POINTCLOUDATTACH` | `IMPORTPOINTCLOUD` | Import a point cloud (E57, PTS, PTX, LAS or LAZ) as reference geometry | [[Commands/pointcloudattach]] |
+| `POINTCLOUDCLASS` | `PCCLASS` | Give scan points a class, by rectangle, polygon or box | [[Commands/pointcloudclass]] |
+| `POINTCLOUDCLASSES` | `PCCLASSES` | Show, hide and color scan points by class | [[Commands/pointcloudclasses]] |
+| `POINTCLOUDCLIP` | `PCCLIP` | Show only part of a point cloud: rectangle, polygon or 3D box | [[Commands/pointcloudclip]] |
+| `POINTCLOUDSTRAY` | `PCSTRAY` | Find stray scan points, mark them as Noise and hide them | [[Commands/pointcloudstray]] |
+| `POINTCLOUDTHIN` | `PCTHIN` | Thin a point cloud to one point in each cube of a size | [[Commands/pointcloudthin]] |
+| `POINTCLOUDUNCLIP` | `PCUNCLIP` | Take off the last clip, or all of them | [[Commands/pointcloudunclip]] |
 
 ### Diagnostics
 
@@ -512,6 +518,12 @@ for a compact list inside the program.
 | `PIPESPLIT` | `PSPLIT` | [[Commands/pipesplit]] |
 | `PIPESYS` | `PIPENET`, `PIPINGSYSTEM` | [[Commands/pipesys]] |
 | `POINTCLOUDATTACH` | `IMPORTPOINTCLOUD` | [[Commands/pointcloudattach]] |
+| `POINTCLOUDCLASS` | `PCCLASS` | [[Commands/pointcloudclass]] |
+| `POINTCLOUDCLASSES` | `PCCLASSES` | [[Commands/pointcloudclasses]] |
+| `POINTCLOUDCLIP` | `PCCLIP` | [[Commands/pointcloudclip]] |
+| `POINTCLOUDSTRAY` | `PCSTRAY` | [[Commands/pointcloudstray]] |
+| `POINTCLOUDTHIN` | `PCTHIN` | [[Commands/pointcloudthin]] |
+| `POINTCLOUDUNCLIP` | `PCUNCLIP` | [[Commands/pointcloudunclip]] |
 | `PROFILEPVI` | — | [[Commands/profilepvi]] |
 | `PROFILEDELPVI` | — | [[Commands/profiledelpvi]] |
 | `PROFILEQUERY` | — | [[Commands/profilequery]] |

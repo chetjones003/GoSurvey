@@ -76,6 +76,15 @@ TEST_CASE("req379 copy is the default: file lands in the role folder, project-re
   CHECK(ReadText(p.Folder() / "PointClouds" / "site.e57.gscloud") == "cache-bytes");  // the cache travels too
   CHECK(fs::last_write_time(plan.dest) == fs::last_write_time(src));  // cache is matched by size + time
   CHECK(ReadText(src) == "scan-bytes");  // the original is left alone
+
+  // Classes worked out for the original since are brought in when its copy is used again.
+  WriteText(root.path / "outside" / "site.e57.gscloud.classes-1.gsclass", "classes");
+  REQUIRE(projfiles::PlanAttach(p, src, projfiles::Role::PointCloud, &plan, &err));
+  REQUIRE(plan.reuseExisting);
+  REQUIRE(projfiles::CopyIn(plan, projfiles::Role::PointCloud, &err));
+  CHECK(ReadText(p.Folder() / "PointClouds" / "site.e57.gscloud.classes-1.gsclass") == "classes");
+  CHECK(projfiles::ScanSidecars(plan.dest).size() == 2);
+  CHECK(projfiles::RoleForFile("site.e57.gscloud.classes-1.gsclass") == projfiles::Role::PointCloud);
 }
 
 TEST_CASE("req379 a file already inside the project is not copied; same name gets a free name; same file is reused",

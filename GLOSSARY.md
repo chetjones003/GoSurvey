@@ -160,6 +160,24 @@ _Avoid_: transmittal.
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.
 
+## Point clouds
+
+**Scan**: The file a point cloud was attached from, and the `.gscloud` cache built from it. Never changed by a drawing.
+
+**Scan view**: What of a scan exists for the drawing: its clips, classes and thinning, applied to every point read from
+the cache. A point the view hides is not drawn, snapped to, extracted from or exported. See ADR 0026.
+
+**Clip**: A shape that hides the scan points outside it, or inside it. Clips stack. Not a Boolean or an erase.
+
+**Class**: The LAS number, 0 to 255, for what a point was measured on (2 ground, 7 noise). It comes with the scan, is
+painted by hand, or is worked out by a command.
+
+**Class layer**: A `.gsclass` file beside the cache holding the classes a command worked out, one for each point. Never
+rewritten, so undo and other drawings can still use an older one. Not a drawing layer.
+
+**Stray point**: A scan point with next to no others near it. It gets class 7, Noise.
+_Avoid_: outlier (used for far-off drawing objects).
+
 ## Qt appearance
 
 **Neutral scale**: The 20 graphite steps per appearance in `QtTheme.hpp` that every Qt chrome grey

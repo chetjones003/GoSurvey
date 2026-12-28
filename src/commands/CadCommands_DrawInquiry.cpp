@@ -28,7 +28,7 @@
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kTwoPi = 6.28318530717958647692;
+constexpr double kInquiryTwoPi = 6.28318530717958647692;
 constexpr double kJoinTol = 1.0e-3;
 
 [[nodiscard]] std::string UpperTrim(const std::string& raw) {
@@ -976,7 +976,7 @@ bool AreaFromPicked(const AppCommandState& st, const SelectedEntity& e, double* 
     if (!(r > 0.0))
       return false;
     *area = kPi * r * r;
-    *peri = kTwoPi * r;
+    *peri = kInquiryTwoPi * r;
     return true;
   }
   if (e.type == T::Polyline) {
@@ -996,7 +996,7 @@ bool AreaFromPaper(const PaperLayout& L, const PaperEntityRef& r, double* area, 
     if (!(rad > 0.0))
       return false;
     *area = kPi * rad * rad;
-    *peri = kTwoPi * rad;
+    *peri = kInquiryTwoPi * rad;
     return true;
   }
   if (r.type == PaperEntityRef::Type::Polyline) {
