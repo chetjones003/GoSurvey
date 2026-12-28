@@ -1875,13 +1875,24 @@ TEST_CASE("Field photos: EXIF parsing, filename extraction, and GPS/CRS matching
   }
 
   SECTION("filename extractor matches point numbers and ignores camera sequence names") {
-    const std::unordered_set<int> known = {1, 12, 214, 215, 305};
+    const std::unordered_set<int> known = {1, 2, 12, 214, 215, 305, 123456, 1000000000};
     CHECK(ExtractPointIdFromPhotoFilename("214.jpg", known) == 214);
     CHECK(ExtractPointIdFromPhotoFilename("PT214_2.jpg", known) == 214);
     CHECK(ExtractPointIdFromPhotoFilename("P-214-MH.JPG", known) == 214);
     CHECK(ExtractPointIdFromPhotoFilename("Point_215_lid.png", known) == 215);
     CHECK(ExtractPointIdFromPhotoFilename("MH_305.jpeg", known) == 305);
     CHECK(ExtractPointIdFromPhotoFilename("0214.jpg", known) == 214);
+    CHECK(ExtractPointIdFromPhotoFilename("0000000214.jpg", known) == 214);
+    CHECK(ExtractPointIdFromPhotoFilename("1000000000.jpg", known) == 1000000000);
+    CHECK(ExtractPointIdFromPhotoFilename("MH_123456.jpg", known) == 123456);
+
+    // When the leading/prefixed point ID is absent, NEVER reinterpret its photo suffix (_2) as Pt 2.
+    const std::unordered_set<int> onlyTwo = {2};
+    int hint214 = 0;
+    CHECK_FALSE(ExtractPointIdFromPhotoFilename("214_2.jpg", onlyTwo, &hint214).has_value());
+    CHECK(hint214 == 214);
+    CHECK_FALSE(ExtractPointIdFromPhotoFilename("PT214_2.jpg", onlyTwo, &hint214).has_value());
+    CHECK(hint214 == 214);
 
     // Standard camera filenames must NOT falsely bind to Pt 1 or Pt 12!
     CHECK_FALSE(ExtractPointIdFromPhotoFilename("IMG_0001.jpg", known).has_value());
@@ -1953,5 +1964,15 @@ TEST_CASE("Field photos: EXIF parsing, filename extraction, and GPS/CRS matching
     CHECK(rCrs.entries[2].candidates[0].pointId == 215);
     CHECK(rCrs.entries[2].candidates[1].pointId == 216);
     CHECK(rCrs.entries[3].status == PhotoMatchStatus::Unmatched);
+
+    // 3. Spatial tie breaks cleanly when EXIF DateTimeOriginal matches one shot's timestamp.
+    byGpsTie.exif.dateTimeOriginal = "2026-12-28 10:15:10";
+    withCrs.pointTimestampsIso[215] = "2026-12-28 08:30:00";
+    withCrs.pointTimestampsIso[216] = "2026-12-28 10:15:00";
+    const PhotoMatchReport rTimed = MatchFieldPhotos({byGpsTie}, pts, withCrs);
+    CHECK(rTimed.matchedCount == 1);
+    CHECK(rTimed.ambiguousCount == 0);
+    CHECK(rTimed.entries[0].status == PhotoMatchStatus::Matched);
+    CHECK(rTimed.entries[0].matchedPointId == 216);
   }
 }

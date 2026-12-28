@@ -19,6 +19,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTabWidget>
@@ -145,6 +146,119 @@ class PhotoImageCanvas : public QLabel {
   QString m_Fallback;
 };
 
+bool IsSafeValidatedImageFile(const QString& absPath) {
+  if (absPath.isEmpty()) return false;
+  const QFileInfo fi(absPath);
+  if (!fi.exists() || !fi.isFile()) return false;
+  if (!gs_photos::IsSupportedPhotoExtension(ToUtf8(fi.fileName()))) return false;
+  QImageReader reader(absPath);
+  return reader.canRead();
+}
+
+void ConfigureGpsRadiusSpinBox(QDoubleSpinBox* spin, int drawingInsUnits) {
+  const double defVal = DefaultFieldPhotoGpsRadius(drawingInsUnits);
+  switch (drawingInsUnits) {
+  case 1:  // Inches
+    spin->setRange(1.0, 60000.0);
+    spin->setDecimals(1);
+    spin->setSingleStep(12.0);
+    spin->setSuffix(" in");
+    break;
+  case 2:   // Feet
+  case 21:  // US Survey Feet
+    spin->setRange(0.5, 5000.0);
+    spin->setDecimals(1);
+    spin->setSingleStep(5.0);
+    spin->setSuffix(" ft");
+    break;
+  case 3:  // Miles
+    spin->setRange(0.0005, 5.0);
+    spin->setDecimals(4);
+    spin->setSingleStep(0.005);
+    spin->setSuffix(" mi");
+    break;
+  case 4:  // Millimeters
+    spin->setRange(100.0, 2000000.0);
+    spin->setDecimals(0);
+    spin->setSingleStep(1000.0);
+    spin->setSuffix(" mm");
+    break;
+  case 5:  // Centimeters
+    spin->setRange(10.0, 200000.0);
+    spin->setDecimals(1);
+    spin->setSingleStep(100.0);
+    spin->setSuffix(" cm");
+    break;
+  case 6:  // Meters
+    spin->setRange(0.1, 2000.0);
+    spin->setDecimals(2);
+    spin->setSingleStep(1.0);
+    spin->setSuffix(" m");
+    break;
+  case 7:  // Kilometers
+    spin->setRange(0.0005, 5.0);
+    spin->setDecimals(4);
+    spin->setSingleStep(0.005);
+    spin->setSuffix(" km");
+    break;
+  case 10:  // Yards
+    spin->setRange(0.2, 2000.0);
+    spin->setDecimals(1);
+    spin->setSingleStep(2.0);
+    spin->setSuffix(" yd");
+    break;
+  case 14:  // Decimeters
+    spin->setRange(1.0, 20000.0);
+    spin->setDecimals(1);
+    spin->setSingleStep(10.0);
+    spin->setSuffix(" dm");
+    break;
+  default:
+    spin->setRange(0.5, 5000.0);
+    spin->setDecimals(2);
+    spin->setSingleStep(5.0);
+    spin->setSuffix(" units");
+    break;
+  }
+  spin->setValue(defVal);
+}
+
+int PickSurveyPointSearchDialog(QWidget* parent, const std::vector<SurveyPoint>& sortedPoints, int currentPointId) {
+  QDialog pickDlg(parent);
+  pickDlg.setWindowTitle("Assign Photo to Survey Point");
+  pickDlg.resize(420, 440);
+  auto* lay = new QVBoxLayout(&pickDlg);
+  auto* search = new QLineEdit(&pickDlg);
+  search->setPlaceholderText("Filter by point # or description…");
+  auto* list = new QListWidget(&pickDlg);
+  lay->addWidget(search);
+  lay->addWidget(list, 1);
+
+  auto populate = [&](const QString& needle) {
+    list->clear();
+    int shown = 0;
+    for (const SurveyPoint& pt : sortedPoints) {
+      const QString label = FormatPointChoice(pt);
+      if (!needle.isEmpty() && !label.contains(needle, Qt::CaseInsensitive)) continue;
+      auto* item = new QListWidgetItem(label, list);
+      item->setData(Qt::UserRole, pt.id);
+      if (pt.id == currentPointId) list->setCurrentItem(item);
+      if (++shown >= 500) break;  // Keep UI instant even on 50k-point drawings; typing narrows immediately.
+    }
+  };
+  populate({});
+  QObject::connect(search, &QLineEdit::textChanged, &pickDlg, populate);
+  QObject::connect(list, &QListWidget::itemDoubleClicked, &pickDlg, [&pickDlg](QListWidgetItem*) { pickDlg.accept(); });
+
+  auto* btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &pickDlg);
+  QObject::connect(btns, &QDialogButtonBox::accepted, &pickDlg, &QDialog::accept);
+  QObject::connect(btns, &QDialogButtonBox::rejected, &pickDlg, &QDialog::reject);
+  lay->addWidget(btns);
+
+  if (pickDlg.exec() != QDialog::Accepted || !list->currentItem()) return -1;
+  return list->currentItem()->data(Qt::UserRole).toInt();
+}
+
 void ShowQuickFilePreviewDialog(QWidget* parent, const QString& absPath, const QString& title, const QString& subtitle) {
   QDialog dlg(parent);
   dlg.setWindowTitle(title);
@@ -156,13 +270,15 @@ void ShowQuickFilePreviewDialog(QWidget* parent, const QString& absPath, const Q
     lay->addWidget(sub);
   }
   auto* canvas = new PhotoImageCanvas(&dlg);
-  const QImage img = LoadAutoOrientedImage(absPath, QSize(1600, 1200));
+  const bool validImgFile = IsSafeValidatedImageFile(absPath);
+  const QImage img = validImgFile ? LoadAutoOrientedImage(absPath, QSize(1600, 1200)) : QImage{};
   canvas->SetImage(img, QStringLiteral("Could not load image:\n%1").arg(absPath));
   lay->addWidget(canvas, 1);
   auto* btns = new QHBoxLayout;
   auto* openExt = new QPushButton("Open in System Viewer", &dlg);
+  openExt->setEnabled(validImgFile && !img.isNull());
   QObject::connect(openExt, &QPushButton::clicked, &dlg, [absPath] {
-    QDesktopServices::openUrl(QUrl::fromLocalFile(absPath));
+    if (IsSafeValidatedImageFile(absPath)) QDesktopServices::openUrl(QUrl::fromLocalFile(absPath));
   });
   auto* closeBtn = new QPushButton("Close", &dlg);
   QObject::connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
@@ -283,9 +399,10 @@ void EditorWindow::ShowFieldPhotoViewer(int pointId, const std::string& initialP
       canvas->SetImage({}, QStringLiteral("Linked photo file not found on disk:\n%1").arg(Utf8(cur.relativePath)));
       openExtBtn->setEnabled(false);
     } else {
-      const QImage img = LoadAutoOrientedImage(absPath, QSize(1800, 1400));
+      const bool safeImage = IsSafeValidatedImageFile(absPath);
+      const QImage img = safeImage ? LoadAutoOrientedImage(absPath, QSize(1800, 1400)) : QImage{};
       canvas->SetImage(img, QStringLiteral("Could not decode image:\n%1").arg(absPath));
-      openExtBtn->setEnabled(true);
+      openExtBtn->setEnabled(safeImage && !img.isNull());
     }
 
     QStringList meta;
@@ -322,7 +439,7 @@ void EditorWindow::ShowFieldPhotoViewer(int pointId, const std::string& initialP
   connect(openExtBtn, &QPushButton::clicked, &dlg, [&] {
     if (photos.empty()) return;
     const QString absPath = Utf8(ResolveFieldPhotoAbsolutePath(m_State, photos[static_cast<std::size_t>(currentIdx)]));
-    if (!absPath.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(absPath));
+    if (IsSafeValidatedImageFile(absPath)) QDesktopServices::openUrl(QUrl::fromLocalFile(absPath));
   });
   connect(reassignBtn, &QPushButton::clicked, &dlg, [&] {
     if (photos.empty() || readOnly) return;
@@ -405,11 +522,7 @@ void EditorWindow::ShowFieldPhotosDialog() {
   pickBar->addWidget(new QLabel("GPS match radius:", importTab));
   auto* radiusSpin = new QDoubleSpinBox(importTab);
   radiusSpin->setObjectName("fieldPhotosGpsRadius");
-  radiusSpin->setRange(0.5, 5000.0);
-  radiusSpin->setDecimals(1);
-  radiusSpin->setSingleStep(5.0);
-  radiusSpin->setValue(DefaultFieldPhotoGpsRadius(m_State.drawing.drawingInsUnits));
-  radiusSpin->setSuffix(m_State.drawing.drawingInsUnits == 6 ? " m" : " ft");
+  ConfigureGpsRadiusSpinBox(radiusSpin, m_State.drawing.drawingInsUnits);
   radiusSpin->setEnabled(!readOnly);
   pickBar->addWidget(radiusSpin);
   pickBar->addStretch();
@@ -452,7 +565,8 @@ void EditorWindow::ShowFieldPhotosDialog() {
   matchTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
   matchTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Interactive);
   matchTable->setColumnWidth(3, 220);
-  matchTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+  matchTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Fixed);
+  matchTable->setColumnWidth(4, 92);
   impLay->addWidget(matchTable, 1);
 
   auto* impFoot = new QHBoxLayout;
@@ -487,7 +601,8 @@ void EditorWindow::ShowFieldPhotosDialog() {
   linkedTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
   linkedTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
   linkedTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
-  linkedTable->horizontalHeader()->setSectionResizeMode(6, QHeaderView::ResizeToContents);
+  linkedTable->horizontalHeader()->setSectionResizeMode(6, QHeaderView::Fixed);
+  linkedTable->setColumnWidth(6, 162);
   lnkLay->addWidget(linkedTable, 1);
 
   tabs->addTab(importTab, "Import && Match");
@@ -627,20 +742,25 @@ void EditorWindow::ShowFieldPhotosDialog() {
       else statusItem->setForeground(QColor("#f87171"));
       matchTable->setItem(r, 2, statusItem);
 
-      auto* ptCombo = new QComboBox(matchTable);
+      auto* assignCell = new QWidget(matchTable);
+      auto* assignLay = new QHBoxLayout(assignCell);
+      assignLay->setContentsMargins(2, 2, 2, 2);
+      assignLay->setSpacing(4);
+      auto* ptCombo = new QComboBox(assignCell);
       ptCombo->setEnabled(!readOnly);
       ptCombo->addItem("(Unassigned)", 0);
       std::unordered_set<int> added;
-      // Show GPS candidates first for quick ambiguity resolution.
+      // Keep each row's combo O(1): only top GPS candidates + matched point, with on-demand searchable Pick… for all points.
       for (const gs_photos::PhotoMatchCandidate& c : e.candidates) {
         if (!added.insert(c.pointId).second) continue;
         const auto it = pointById.find(c.pointId);
         const QString base = it != pointById.end() ? FormatPointChoice(*it->second) : QStringLiteral("Pt %1").arg(c.pointId);
         ptCombo->addItem(QStringLiteral("%1  (%2 away)").arg(base).arg(c.distance, 0, 'f', 1), c.pointId);
       }
-      for (const SurveyPoint& p : sortedPoints) {
-        if (!added.insert(p.id).second) continue;
-        ptCombo->addItem(FormatPointChoice(p), p.id);
+      if (e.matchedPointId > 0 && added.insert(e.matchedPointId).second) {
+        const auto it = pointById.find(e.matchedPointId);
+        const QString base = it != pointById.end() ? FormatPointChoice(*it->second) : QStringLiteral("Pt %1").arg(e.matchedPointId);
+        ptCombo->addItem(base, e.matchedPointId);
       }
 
       if (e.status == gs_photos::PhotoMatchStatus::Matched && e.matchedPointId > 0) {
@@ -654,7 +774,27 @@ void EditorWindow::ShowFieldPhotosDialog() {
         assignedPointIds[idx] = ptCombo->currentData().toInt();
         updateAttachBtn();
       });
-      matchTable->setCellWidget(r, 3, ptCombo);
+      auto* pickBtn = new QPushButton("Pick…", assignCell);
+      pickBtn->setEnabled(!readOnly && !sortedPoints.empty());
+      pickBtn->setFixedWidth(52);
+      connect(pickBtn, &QPushButton::clicked, &dlg,
+              [&dlg, idx, ptCombo, &sortedPoints, &pointById, &assignedPointIds, &updateAttachBtn] {
+                const int picked = PickSurveyPointSearchDialog(&dlg, sortedPoints, assignedPointIds[idx]);
+                if (picked <= 0) return;
+                int pos = ptCombo->findData(picked);
+                if (pos < 0) {
+                  const auto it = pointById.find(picked);
+                  const QString label = it != pointById.end() ? FormatPointChoice(*it->second) : QStringLiteral("Pt %1").arg(picked);
+                  ptCombo->addItem(label, picked);
+                  pos = ptCombo->count() - 1;
+                }
+                ptCombo->setCurrentIndex(pos);
+                assignedPointIds[idx] = picked;
+                updateAttachBtn();
+              });
+      assignLay->addWidget(ptCombo, 1);
+      assignLay->addWidget(pickBtn);
+      matchTable->setCellWidget(r, 3, assignCell);
 
       auto* prevBtn = new QPushButton("Preview", matchTable);
       const QString srcPath = Utf8(e.input.sourcePath);

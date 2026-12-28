@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -89,6 +90,10 @@ struct PhotoMatchOptions {
   double maxGpsDistance = 25.0;      ///< Maximum 2D distance (drawing units) for EXIF GPS match (default 25 ft / 8 m).
   double ambiguityRatio = 1.35;      ///< Flag ambiguous when 2nd-closest is within 1.35x of closest.
   double ambiguityMinDelta = 3.0;    ///< Or when 2nd-closest is within this many drawing units of closest.
+  /// Optional SurveyPoint::id -> ISO timestamp ("YYYY-MM-DD HH:MM:SS" or "YYYY-MM-DDTHH:MM:SS") for breaking
+  /// spatial EXIF GPS ties when multiple shots lie near the same location.
+  std::unordered_map<int, std::string> pointTimestampsIso;
+  double maxTimestampTieBreakSec = 1800.0;  ///< Max time delta (seconds) allowed for timestamp tie-breaking.
   /// Optional custom WGS84 (lonDeg, latDeg) -> drawing local (X, Y) projector (e.g. DrawingWgs84Frame).
   /// When set, overrides the built-in Wgs84GridConverter so ground scale/units/origin transforms match exactly.
   std::function<bool(double lonDeg, double latDeg, double* outLocalX, double* outLocalY)> wgs84ToLocal;

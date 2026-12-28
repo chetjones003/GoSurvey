@@ -1221,10 +1221,12 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
     if (warning.exec() != QMessageBox::Save)
       return false;
   }
-  if (!saveCopy) MaterializePendingFieldPhotosForSave(m_State, path.toUtf8().constData(), &m_Log);
   if (dwgSave && command && mode == DrawingSaveMode::QuickSave && !destination) {
     try {
+      const auto prevPhotos = m_State.drawing.fieldPhotos;
+      MaterializePendingFieldPhotosForSave(m_State, path.toUtf8().constData(), &m_Log);
       auto snapshot = CaptureDwgSaveInput(m_State, version);
+      m_State.drawing.fieldPhotos = prevPhotos;  // Applied in FinishDrawingSave only once the save succeeds.
       auto log = std::make_shared<std::vector<std::string>>();
       auto work = std::async(std::launch::async, [snapshot, log, file = path.toUtf8(), hasDwgLoss] {
         return SaveDrawingDocument(*snapshot, file.constData(), *log, hasDwgLoss);
@@ -1238,15 +1240,19 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
       return false;
     }
   }
+  const auto prevFieldPhotos = m_State.drawing.fieldPhotos;
+  MaterializePendingFieldPhotosForSave(m_State, path.toUtf8().constData(), &m_Log);
   const auto exportVersion = std::exchange(m_State.dwgExportVersion, version);
   const std::size_t logBefore = m_Log.size();
   const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log, hasDwgLoss);
   m_State.dwgExportVersion = exportVersion;
   if (!saved) {
+    m_State.drawing.fieldPhotos = prevFieldPhotos;
     const QString detail = m_Log.size() > logBefore ? QString::fromUtf8(m_Log.back().c_str()) : QStringLiteral("The drawing could not be saved. See the command log.");
     QMessageBox::warning(this, "Save drawing", detail); Refresh(); return false;
   }
   if (saveCopy) {
+    m_State.drawing.fieldPhotos = prevFieldPhotos;
     Refresh();
     return true;
   }
@@ -1317,6 +1323,14 @@ void EditorWindow::FinishDrawingSave(int index, std::uint32_t revision, const QS
   doc.filePath = path.toUtf8().toStdString();
   doc.savedRevision = revision;
   if (active) {
+    // Apply any materialized relative photo paths from a completed background save (when revision still matches).
+    if (revision == m_State.cadGpuRevision && m_State.drawing.fieldPhotos.size() == savedContent.fieldPhotos.size()) {
+      for (std::size_t i = 0; i < m_State.drawing.fieldPhotos.size(); ++i) {
+        if (m_State.drawing.fieldPhotos[i].id == savedContent.fieldPhotos[i].id) {
+          m_State.drawing.fieldPhotos[i].relativePath = savedContent.fieldPhotos[i].relativePath;
+        }
+      }
+    }
     m_State.activeDocFilePath = doc.filePath;
     m_State.activeDocSavedRevision = revision;
   }

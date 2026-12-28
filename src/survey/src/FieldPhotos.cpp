@@ -229,14 +229,40 @@ void ParseTiffExif(const std::uint8_t* tiff, std::size_t tiffLen, ExifMetadata* 
 }
 
 bool ParsePositiveInt(std::string_view s, int* out) {
-  if (s.empty() || s.size() > 9) return false;
+  if (s.empty()) return false;
   for (unsigned char c : s) {
     if (!std::isdigit(c)) return false;
   }
+  while (s.size() > 1 && s.front() == '0') s.remove_prefix(1);
   int val = 0;
   const auto res = std::from_chars(s.data(), s.data() + s.size(), val);
   if (res.ec != std::errc{} || res.ptr != s.data() + s.size() || val <= 0) return false;
   *out = val;
+  return true;
+}
+
+bool ParseIsoTimestampSeconds(std::string_view s, std::int64_t* outSec) {
+  // Accepts "YYYY-MM-DD HH:MM:SS" or "YYYY-MM-DDTHH:MM:SS" (or YYYY:MM:DD HH:MM:SS).
+  if (s.size() < 19) return false;
+  auto dig = [&](std::size_t off, std::size_t len, int* dst) -> bool {
+    int v = 0;
+    const auto res = std::from_chars(s.data() + off, s.data() + off + len, v);
+    if (res.ec != std::errc{} || res.ptr != s.data() + off + len) return false;
+    *dst = v;
+    return true;
+  };
+  int Y = 0, M = 0, D = 0, h = 0, m = 0, sec = 0;
+  if (!dig(0, 4, &Y) || !dig(5, 2, &M) || !dig(8, 2, &D) || !dig(11, 2, &h) || !dig(14, 2, &m) || !dig(17, 2, &sec))
+    return false;
+  if (M < 1 || M > 12 || D < 1 || D > 31 || h < 0 || h > 23 || m < 0 || m > 59 || sec < 0 || sec > 60) return false;
+  // Civil days from 1970-01-01 (Howard Hinnant's exact civil-to-days algorithm, UTC-agnostic for diffs).
+  const std::int64_t y = static_cast<std::int64_t>(Y) - (M <= 2 ? 1 : 0);
+  const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
+  const std::int64_t yoe = y - era * 400;
+  const std::int64_t doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
+  const std::int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  const std::int64_t days = era * 146097 + doe - 719468;
+  *outSec = days * 86400 + static_cast<std::int64_t>(h) * 3600 + static_cast<std::int64_t>(m) * 60 + sec;
   return true;
 }
 
@@ -386,16 +412,25 @@ std::optional<int> ExtractPointIdFromPhotoFilename(std::string_view fileName,
   };
 
   // Pass 1: explicit surveying prefix ("PT214", "PT_214", "P-214", "POINT_214", "#214") anywhere in name.
+  bool sawExplicitPointToken = false;
   for (std::size_t t = 0; t < tokens.size(); ++t) {
     int id = 0;
     if (TryStripSurveyPrefixNumber(tokens[t], &id)) {
+      sawExplicitPointToken = true;
       if (knownPointIds.count(id) != 0) return id;
       recordHint(id);
     }
     if (IsSurveyPointPrefix(tokens[t]) && t + 1 < tokens.size() && ParsePositiveInt(tokens[t + 1], &id)) {
+      sawExplicitPointToken = true;
       if (knownPointIds.count(id) != 0) return id;
       recordHint(id);
     }
+  }
+  // If the filename explicitly named a point (e.g. "PT214_2.jpg") and that point isn't in the drawing,
+  // never fall through and reinterpret the photo sequence suffix ("2") as a different point ID.
+  if (sawExplicitPointToken) {
+    if (outUnmatchedHint) *outUnmatchedHint = firstHint;
+    return std::nullopt;
   }
 
   // Reject standard camera-generated sequence names without an explicit PT/POINT tag
@@ -415,25 +450,42 @@ std::optional<int> ExtractPointIdFromPhotoFilename(std::string_view fileName,
     }
   }
 
+  auto isDateToken = [](std::string_view tok) -> bool {
+    int id = 0;
+    return tok.size() == 8 && ParsePositiveInt(tok, &id) && id >= 19000101 && id <= 21991231;
+  };
+  auto isTimeToken = [](std::string_view tok) -> bool {
+    int id = 0;
+    if (tok.size() != 6 || !ParsePositiveInt(tok, &id)) return false;
+    const int hh = id / 10000;
+    const int mm = (id / 100) % 100;
+    const int ss = id % 100;
+    return hh <= 23 && mm <= 59 && ss <= 59;
+  };
+
   // Pass 2: leading pure numeric token ("214.jpg", "214_2.jpg", "214-MH.jpg", "0214.jpg").
   {
     int id = 0;
     if (ParsePositiveInt(tokens[0], &id)) {
-      const bool looksLikeDate = (tokens[0].size() == 8 && id >= 19000101 && id <= 21991231);
-      if (!looksLikeDate || knownPointIds.count(id) != 0) {
-        if (knownPointIds.count(id) != 0) return id;
-        if (!looksLikeDate) recordHint(id);
+      const bool looksLikeDate = isDateToken(tokens[0]);
+      if (knownPointIds.count(id) != 0) return id;
+      if (!looksLikeDate) {
+        // Leading point number not present in drawing: do not reinterpret trailing sequence suffix ("214_2.jpg" -> 2).
+        recordHint(id);
+        if (outUnmatchedHint) *outUnmatchedHint = firstHint;
+        return std::nullopt;
       }
     }
   }
 
-  // Pass 3: trailing/secondary pure numeric token after a feature label (e.g. "MH_214.jpg", "FENCE-214.jpg").
+  // Pass 3: trailing/secondary pure numeric token after a feature label (e.g. "MH_214.jpg", "MH_123456.jpg").
+  // Only skip a 6-digit HHMMSS token when immediately preceded by a YYYYMMDD date token.
   for (std::size_t t = 1; t < tokens.size(); ++t) {
     int id = 0;
     if (ParsePositiveInt(tokens[t], &id)) {
-      const bool looksLikeDate = (tokens[t].size() == 8 && id >= 19000101 && id <= 21991231);
-      const bool looksLikeTime = (tokens[t].size() == 6 && id <= 235959);
-      if (!looksLikeDate && !looksLikeTime && knownPointIds.count(id) != 0) return id;
+      const bool looksLikeDate = isDateToken(tokens[t]);
+      const bool looksLikeTimestampTime = isDateToken(tokens[t - 1]) && isTimeToken(tokens[t]);
+      if (!looksLikeDate && !looksLikeTimestampTime && knownPointIds.count(id) != 0) return id;
     }
   }
 
@@ -553,14 +605,55 @@ PhotoMatchReport MatchFieldPhotos(const std::vector<PhotoCandidateInput>& inputs
       } else if (within.size() >= 2 &&
                  (within[1].distance <= within[0].distance * ambRatio ||
                   (within[1].distance - within[0].distance) <= ambDelta)) {
-        entry.status = PhotoMatchStatus::Ambiguous;
-        entry.source = PhotoMatchSource::ExifGps;
-        entry.matchedPointId = within[0].pointId;
-        entry.matchedDistance = within[0].distance;
-        entry.reason = "Close GPS tie between Pt " + std::to_string(within[0].pointId) + " (" +
-                       FormatDistanceCompact(within[0].distance) + ") and Pt " + std::to_string(within[1].pointId) +
-                       " (" + FormatDistanceCompact(within[1].distance) + ")";
-        ++report.ambiguousCount;
+        // Attempt temporal tie-break when both photo EXIF DateTimeOriginal and shot timestamps exist.
+        bool brokenByTime = false;
+        std::int64_t photoSec = 0;
+        const double maxDt = (std::isfinite(opts.maxTimestampTieBreakSec) && opts.maxTimestampTieBreakSec > 0.0)
+                                 ? opts.maxTimestampTieBreakSec
+                                 : 1800.0;
+        if (!opts.pointTimestampsIso.empty() && ParseIsoTimestampSeconds(in.exif.dateTimeOriginal, &photoSec)) {
+          struct TimedCand {
+            PhotoMatchCandidate cand;
+            std::int64_t absDt = 0;
+          };
+          std::vector<TimedCand> timed;
+          for (const PhotoMatchCandidate& c : within) {
+            const auto tit = opts.pointTimestampsIso.find(c.pointId);
+            std::int64_t ptSec = 0;
+            if (tit != opts.pointTimestampsIso.end() && ParseIsoTimestampSeconds(tit->second, &ptSec)) {
+              timed.push_back({c, std::llabs(photoSec - ptSec)});
+            }
+          }
+          if (timed.size() == within.size()) {
+            std::sort(timed.begin(), timed.end(), [](const TimedCand& a, const TimedCand& b) {
+              if (a.absDt != b.absDt) return a.absDt < b.absDt;
+              return a.cand.distance < b.cand.distance;
+            });
+            const double bestDt = static_cast<double>(timed[0].absDt);
+            const double secondDt = static_cast<double>(timed[1].absDt);
+            if (bestDt <= maxDt && secondDt >= bestDt * 2.0 + 30.0) {
+              entry.status = PhotoMatchStatus::Matched;
+              entry.source = PhotoMatchSource::ExifGps;
+              entry.matchedPointId = timed[0].cand.pointId;
+              entry.matchedDistance = timed[0].cand.distance;
+              entry.reason = "EXIF GPS + timestamp matched Pt " + std::to_string(timed[0].cand.pointId) + " (" +
+                             FormatDistanceCompact(timed[0].cand.distance) + " away, " +
+                             std::to_string(timed[0].absDt) + "s)";
+              ++report.matchedCount;
+              brokenByTime = true;
+            }
+          }
+        }
+        if (!brokenByTime) {
+          entry.status = PhotoMatchStatus::Ambiguous;
+          entry.source = PhotoMatchSource::ExifGps;
+          entry.matchedPointId = within[0].pointId;
+          entry.matchedDistance = within[0].distance;
+          entry.reason = "Close GPS tie between Pt " + std::to_string(within[0].pointId) + " (" +
+                         FormatDistanceCompact(within[0].distance) + ") and Pt " + std::to_string(within[1].pointId) +
+                         " (" + FormatDistanceCompact(within[1].distance) + ")";
+          ++report.ambiguousCount;
+        }
       } else {
         entry.status = PhotoMatchStatus::Matched;
         entry.source = PhotoMatchSource::ExifGps;

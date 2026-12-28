@@ -1900,6 +1900,13 @@ TEST_CASE("Issue #1868: field photos folder match, Photos/ copy dedup, JSON save
   REQUIRE(RemoveFieldPhoto(loaded, linkId, log));
   CHECK(loaded.drawing.fieldPhotos.size() == 1);
 
+  // Save-As to a different directory copies existing relative Photos/ files into `<newDir>/Photos/`.
+  const fs::path saveAsDir = root / "save_as_copy";
+  fs::create_directories(saveAsDir, ec);
+  MaterializePendingFieldPhotosForSave(st, (saveAsDir / "site_copy.gs").generic_u8string(), &log);
+  CHECK(st.drawing.fieldPhotos[0].relativePath.rfind("Photos/", 0) == 0);
+  CHECK(fs::exists(saveAsDir / fs::u8path(st.drawing.fieldPhotos[0].relativePath)));
+
   // Unsaved drawing materializes pending absolute paths into `<savedDir>/Photos/` on save.
   const fs::path unsavedJob = root / "saved_later";
   fs::create_directories(unsavedJob, ec);
@@ -1910,6 +1917,35 @@ TEST_CASE("Issue #1868: field photos folder match, Photos/ copy dedup, JSON save
   MaterializePendingFieldPhotosForSave(unsaved, (unsavedJob / "topo.gs").generic_u8string(), &log);
   CHECK(unsaved.drawing.fieldPhotos[0].relativePath.rfind("Photos/", 0) == 0);
   CHECK(fs::exists(unsavedJob / fs::u8path(unsaved.drawing.fieldPhotos[0].relativePath)));
+
+  // PNG with an eXIf chunk placed AFTER >300 KB of IDAT data is still parsed cleanly via streaming seekg.
+  {
+    const fs::path pngPath = root / "late_exif.png";
+    std::vector<std::uint8_t> png = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    auto appendChunk = [&](const char type[4], const std::vector<std::uint8_t>& payload) {
+      const auto n = static_cast<std::uint32_t>(payload.size());
+      png.push_back(static_cast<std::uint8_t>((n >> 24) & 0xFF));
+      png.push_back(static_cast<std::uint8_t>((n >> 16) & 0xFF));
+      png.push_back(static_cast<std::uint8_t>((n >> 8) & 0xFF));
+      png.push_back(static_cast<std::uint8_t>(n & 0xFF));
+      png.insert(png.end(), type, type + 4);
+      png.insert(png.end(), payload.begin(), payload.end());
+      png.insert(png.end(), {0, 0, 0, 0});  // CRC placeholder
+    };
+    appendChunk("IDAT", std::vector<std::uint8_t>(300000, 0x42));
+    // Minimal little-endian TIFF header + IFD0 with DateTime = "2026:12:28 11:22:33"
+    std::vector<std::uint8_t> tiff = {'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x32, 0x01, 2, 0, 20, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0};
+    const char dt[] = "2026:12:28 11:22:33";
+    tiff.insert(tiff.end(), dt, dt + sizeof(dt));
+    appendChunk("eXIf", tiff);
+    appendChunk("IEND", {});
+    std::ofstream out(pngPath, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    out.close();
+    const auto exif = ReadFieldPhotoExifFromFile(pngPath.generic_u8string());
+    CHECK(exif.hasExif);
+    CHECK(exif.dateTimeOriginal == "2026-12-28 11:22:33");
+  }
 
   fs::remove_all(root, ec);
 }

@@ -158,11 +158,88 @@ gs_photos::ExifMetadata ReadFieldPhotoExifFromFile(const std::string& absPath) {
   if (absPath.empty()) return {};
   std::ifstream in(Utf8ToPath(absPath), std::ios::binary);
   if (!in.is_open()) return {};
-  std::vector<std::uint8_t> buf(kExifReadBudgetBytes);
-  in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
-  const std::streamsize got = in.gcount();
-  if (got <= 0) return {};
-  return gs_photos::ParseExifFromBytes(buf.data(), static_cast<std::size_t>(got));
+
+  std::uint8_t sig[16] = {};
+  in.read(reinterpret_cast<char*>(sig), sizeof(sig));
+  const std::streamsize sigGot = in.gcount();
+  if (sigGot < 8) return {};
+
+  constexpr std::size_t kMaxExifPayload = 1024u * 1024u;  // 1 MB cap per EXIF segment/chunk
+
+  // 1. JPEG: stream markers via seekg so APP1 after large ICC/XMP blocks is always reached.
+  if (sig[0] == 0xFF && sig[1] == 0xD8) {
+    in.clear();
+    in.seekg(2, std::ios::beg);
+    for (int guard = 0; guard < 2048 && in; ++guard) {
+      int ch = in.get();
+      if (ch != 0xFF) break;
+      while (ch == 0xFF) ch = in.get();
+      if (ch == EOF) break;
+      const auto marker = static_cast<std::uint8_t>(ch);
+      if (marker == 0xD9 || marker == 0xDA) break;  // EOI or SOS
+      if (marker == 0x00 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+      std::uint8_t lenBuf[2] = {};
+      if (!in.read(reinterpret_cast<char*>(lenBuf), 2)) break;
+      const std::size_t segLen = (static_cast<std::size_t>(lenBuf[0]) << 8) | lenBuf[1];
+      if (segLen < 2) break;
+      const std::size_t payloadLen = segLen - 2;
+      if (marker == 0xE1 && payloadLen >= 14 && payloadLen <= kMaxExifPayload) {
+        std::vector<std::uint8_t> payload(payloadLen);
+        if (!in.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(payloadLen))) break;
+        if (std::memcmp(payload.data(), "Exif\0\0", 6) == 0) {
+          const gs_photos::ExifMetadata parsed =
+              gs_photos::ParseExifFromBytes(payload.data() + 6, payloadLen - 6);
+          if (parsed.hasGps || !parsed.dateTimeOriginal.empty() || parsed.hasExif) return parsed;
+        }
+      } else {
+        in.seekg(static_cast<std::streamoff>(payloadLen), std::ios::cur);
+      }
+    }
+    return {};
+  }
+
+  // 2. PNG: walk chunks via seekg so an eXIf chunk placed after large IDAT chunks is still read.
+  static constexpr std::uint8_t kPngSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+  if (std::memcmp(sig, kPngSig, 8) == 0) {
+    in.clear();
+    in.seekg(8, std::ios::beg);
+    for (int guard = 0; guard < 4096 && in; ++guard) {
+      std::uint8_t hdr[8] = {};
+      if (!in.read(reinterpret_cast<char*>(hdr), 8)) break;
+      const std::uint32_t chunkLen = (static_cast<std::uint32_t>(hdr[0]) << 24) |
+                                     (static_cast<std::uint32_t>(hdr[1]) << 16) |
+                                     (static_cast<std::uint32_t>(hdr[2]) << 8) |
+                                     static_cast<std::uint32_t>(hdr[3]);
+      if (std::memcmp(hdr + 4, "eXIf", 4) == 0 && chunkLen >= 8 && chunkLen <= kMaxExifPayload) {
+        std::vector<std::uint8_t> payload(chunkLen);
+        if (!in.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(chunkLen))) break;
+        return gs_photos::ParseExifFromBytes(payload.data(), payload.size());
+      }
+      if (std::memcmp(hdr + 4, "IEND", 4) == 0) break;
+      in.seekg(static_cast<std::streamoff>(chunkLen) + 4, std::ios::cur);
+    }
+    return {};
+  }
+
+  // 3. Raw TIFF (arbitrary IFD offsets): read up to 8 MB bounded buffer.
+  if ((sig[0] == 'I' && sig[1] == 'I' && sig[2] == 42 && sig[3] == 0) ||
+      (sig[0] == 'M' && sig[1] == 'M' && sig[2] == 0 && sig[3] == 42)) {
+    std::error_code ec;
+    const std::uintmax_t fileSize = photo_fs::file_size(Utf8ToPath(absPath), ec);
+    constexpr std::uintmax_t kMaxTiffRead = 8u * 1024u * 1024u;
+    const std::size_t toRead = (!ec && fileSize > 0)
+                                   ? static_cast<std::size_t>(std::min<std::uintmax_t>(fileSize, kMaxTiffRead))
+                                   : kExifReadBudgetBytes;
+    in.clear();
+    in.seekg(0, std::ios::beg);
+    std::vector<std::uint8_t> buf(toRead);
+    in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+    const std::streamsize got = in.gcount();
+    if (got <= 0) return {};
+    return gs_photos::ParseExifFromBytes(buf.data(), static_cast<std::size_t>(got));
+  }
+
+  return {};
 }
 
 std::string ComputeFieldPhotoFileHash(const std::string& absPath) {
@@ -267,8 +344,11 @@ gs_photos::PhotoMatchReport MatchFieldPhotoFiles(const AppCommandState& st, cons
   opts.maxGpsDistance = (std::isfinite(maxGpsDistance) && maxGpsDistance > 0.0)
                             ? maxGpsDistance
                             : DefaultFieldPhotoGpsRadius(st.drawing.drawingInsUnits);
-  opts.ambiguityMinDelta = std::min(opts.maxGpsDistance * 0.15,
-                                    (st.drawing.drawingInsUnits == 6 ? 1.0 : 3.0));
+  const double metersPerUnit = GoSurvey::Core::MetersPerInsUnit(
+      st.drawing.drawingInsUnits, st.drawing.drawingInsUnits == 21);
+  const double physicalAmbiguityInDrawingUnits =
+      (std::isfinite(metersPerUnit) && metersPerUnit > 1e-9) ? (0.9144 / metersPerUnit) : 3.0;
+  opts.ambiguityMinDelta = std::min(opts.maxGpsDistance * 0.15, physicalAmbiguityInDrawingUnits);
 
   DrawingWgs84Frame frame;
   std::string frameErr;
@@ -400,17 +480,17 @@ void MaterializePendingFieldPhotosForSave(AppCommandState& st, const std::string
 
   for (gs_photos::FieldPhotoLink& link : st.drawing.fieldPhotos) {
     if (link.relativePath.empty()) continue;
-    const photo_fs::path stored = Utf8ToPath(link.relativePath);
-    if (!stored.is_absolute()) continue;
+    const std::string resolvedStr = ResolveFieldPhotoAbsolutePath(st, link);
+    const photo_fs::path source = !resolvedStr.empty() ? Utf8ToPath(resolvedStr) : Utf8ToPath(link.relativePath);
 
     std::error_code ec;
-    if (!photo_fs::is_regular_file(stored, ec)) continue;
-    if (link.contentHash.empty()) link.contentHash = ComputeFieldPhotoFileHash(link.relativePath);
+    if (!photo_fs::is_regular_file(source, ec)) continue;
+    if (link.contentHash.empty()) link.contentHash = ComputeFieldPhotoFileHash(PathToUtf8(source));
 
     std::string relOut;
     photo_fs::path copiedAbs;
     std::string err;
-    if (CopyPhotoIntoBaseFolder(stored, baseDir, link.contentHash, &relOut, &copiedAbs, &err)) {
+    if (CopyPhotoIntoBaseFolder(source, baseDir, link.contentHash, &relOut, &copiedAbs, &err)) {
       link.relativePath = std::move(relOut);
     } else if (log) {
       log->push_back("FIELDPHOTOS — could not copy " + link.fileName + " on save: " + err);
