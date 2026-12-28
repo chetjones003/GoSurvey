@@ -17,6 +17,7 @@
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
 #include "BrepJson.hpp"
+#include "ScanViewJson.hpp"
 
 #include <algorithm>
 #include <initializer_list>

@@ -1248,6 +1248,17 @@ json BuildRoot(const AppCommandState& st) {
         c["colors"] = pc->colorsRgb;
       if (!pc->intensity.empty())
         c["intensity"] = pc->intensity;
+      if (!pc->sourceClasses.empty())
+        c["sourceClasses"] = pc->sourceClasses;
+      if (pc->classes != pc->sourceClasses)
+        c["classes"] = pc->classes;
+      if (pc->view)
+        c["view"] = gsio::ScanViewToJson(*pc->view);
+      if (const pointcloud::PointSet& hidden = pc->hiddenPreview; !hidden.xyz.empty())
+        c["hidden"] = {{"points", hidden.xyz},
+                       {"colors", hidden.colorsRgb},
+                       {"intensity", hidden.intensity},
+                       {"classes", hidden.classes}};
       if (!pc->sourcePath.empty())
         c["source"] = pc->sourcePath;
       if (!pc->cloudCachePath.empty())

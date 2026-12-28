@@ -203,6 +203,7 @@ bool StreamLasFile(const std::string &pathUtf8, std::int64_t chunkPointBudget,
   chunk.pointsXyz.reserve(static_cast<std::size_t>(blockCap) * 3);
   if (hasColor) chunk.colorsRgb.reserve(static_cast<std::size_t>(blockCap) * 3);
   chunk.intensity.reserve(static_cast<std::size_t>(blockCap));
+  chunk.classes.reserve(static_cast<std::size_t>(blockCap));
 
   std::int64_t remaining = header.pointCount;
   while (remaining > 0) {
@@ -226,6 +227,9 @@ bool StreamLasFile(const std::string &pathUtf8, std::int64_t chunkPointBudget,
       chunk.pointsXyz.push_back(static_cast<double>(rawY) * header.scaleY + header.offsetY);
       chunk.pointsXyz.push_back(static_cast<double>(rawZ) * header.scaleZ + header.offsetZ);
       chunk.intensity.push_back(static_cast<float>(rawIntensity) / 65535.0f);
+      // Formats 0-5 keep the class in the low five bits of byte 15, beside its flags; 6-10 in all of byte 16.
+      const auto classByte = static_cast<std::uint8_t>(rec[header.pointDataFormat >= 6 ? 16 : 15]);
+      chunk.classes.push_back(header.pointDataFormat >= 6 ? classByte : static_cast<std::uint8_t>(classByte & 31u));
       if (hasColor) {
         std::uint16_t r, g, b;
         std::memcpy(&r, rec + colorOffset, 2);
@@ -242,6 +246,7 @@ bool StreamLasFile(const std::string &pathUtf8, std::int64_t chunkPointBudget,
     chunk.pointsXyz.clear();
     chunk.colorsRgb.clear();
     chunk.intensity.clear();
+    chunk.classes.clear();
   }
 
   return true;
@@ -256,6 +261,7 @@ ReadResult ReadLasFile(const std::string &pathUtf8) {
         out.pointsXyz.insert(out.pointsXyz.end(), chunk.pointsXyz.begin(), chunk.pointsXyz.end());
         out.colorsRgb.insert(out.colorsRgb.end(), chunk.colorsRgb.begin(), chunk.colorsRgb.end());
         out.intensity.insert(out.intensity.end(), chunk.intensity.begin(), chunk.intensity.end());
+        out.classes.insert(out.classes.end(), chunk.classes.begin(), chunk.classes.end());
         return true;
       },
       &err);
@@ -275,7 +281,8 @@ ReadResult ReadLasFile(const std::string &pathUtf8) {
 
 WriteResult WriteLasFile(const std::string &pathUtf8, const std::vector<double> &pointsXyz,
                           const std::vector<float> &colorsRgb,
-                          const std::vector<float> &intensity) {
+                          const std::vector<float> &intensity,
+                          const std::vector<std::uint8_t> &classes) {
   WriteResult res;
   const std::int64_t n = static_cast<std::int64_t>(pointsXyz.size() / 3);
   if (n <= 0) {
@@ -290,6 +297,10 @@ WriteResult WriteLasFile(const std::string &pathUtf8, const std::vector<double> 
   }
   if (hasIntensity && intensity.size() != static_cast<std::size_t>(n)) {
     res.errorMessage = "LAS export: intensity array size does not match the point count";
+    return res;
+  }
+  if (!classes.empty() && classes.size() != static_cast<std::size_t>(n)) {
+    res.errorMessage = "LAS export: class array size does not match the point count";
     return res;
   }
   if (static_cast<std::uint64_t>(n) > static_cast<std::uint64_t>((std::numeric_limits<std::uint32_t>::max)())) {
@@ -395,6 +406,10 @@ WriteResult WriteLasFile(const std::string &pathUtf8, const std::vector<double> 
       const std::uint16_t intenU16 = static_cast<std::uint16_t>(
           std::clamp(std::lround(static_cast<double>(intenF) * 65535.0), 0L, 65535L));
       std::memcpy(rec + 12, &intenU16, 2);
+      if (!classes.empty()) {  // five bits here; a class they cannot hold is written as unclassified
+        const std::uint8_t cls = classes[static_cast<std::size_t>(srcIdx)];
+        rec[15] = cls <= 31 ? cls : std::uint8_t{1};
+      }
       if (hasColor) {
         const auto toU16 = [](float v) -> std::uint16_t {
           return static_cast<std::uint16_t>(

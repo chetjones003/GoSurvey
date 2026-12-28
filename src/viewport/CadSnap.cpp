@@ -1378,7 +1378,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, dou
           // the only tolerance a plan cursor can express.
           for (int ni = 0; ni < static_cast<int>(pc->octree.nodes.size()); ++ni) {
             const pointcloud::Node& n = pc->octree.nodes[static_cast<size_t>(ni)];
-            if (!n.isLeaf())
+            if (!n.isLeaf() || n.pointCount == 0)  // empty: clipped away
               continue;
             if (n.bounds.maxX < wx - tolWorld || n.bounds.minX > wx + tolWorld ||
                 n.bounds.maxY < wy - tolWorld || n.bounds.minY > wy + tolWorld)

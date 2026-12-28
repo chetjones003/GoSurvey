@@ -55,7 +55,7 @@ std::shared_ptr<const CadPointCloud> PointCloudAt(const CadPointCloud& pc, const
   moved->sourcePath = file;
   moved->cloudCachePath = file + ".gscloud";
   moved->octree = {};
-  const pointcloudcache::OpenResult opened = pointcloudcache::Open(moved->cloudCachePath);
+  const pointcloudcache::OpenResult opened = pointcloudcache::Open(moved->cloudCachePath, moved->view);
   if (opened.ok)
     moved->octree = opened.cache.octree;
   else

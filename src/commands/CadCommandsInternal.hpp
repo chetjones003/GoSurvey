@@ -592,7 +592,6 @@ bool ParseFiniteNumber(const std::string& text, double* out);
 bool ParseFiniteNumbers(const std::string& text, size_t count, double* out);
 void HandleGradingPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job);
-void CollectSelectedPointCloudsForExport(AppCommandState& st, std::set<int>& resolved, std::vector<double>& xyz, std::vector<float>& colors, std::vector<float>& intensity, std::int64_t& totalCount);
 const char* PointCloudExportCommandName(PointCloudExportFormat format);
 bool ApplyCrosshair3dValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log);
 const char* ProjectionName(Camera::Projection p);

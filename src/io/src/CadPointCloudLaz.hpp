@@ -62,6 +62,7 @@ struct ReadResult {
   std::vector<float> colorsRgb;
   /// Per-point intensity, 0..1 (divided by 65535), parallel to `pointsXyz`.
   std::vector<float> intensity;
+  std::vector<std::uint8_t> classes;  ///< ASPRS class of each point
 
   [[nodiscard]] std::int64_t pointCount() const {
     return static_cast<std::int64_t>(pointsXyz.size() / 3);
@@ -75,6 +76,7 @@ struct PointChunk {
   std::vector<double> pointsXyz;
   std::vector<float> colorsRgb;    ///< empty when the file's point format carries no colour.
   std::vector<float> intensity;
+  std::vector<std::uint8_t> classes;  ///< ASPRS class of each point
 };
 
 /// Streams the LAZ at `pathUtf8` through `onChunk`, `chunkPointBudget` points at a time, decoding
@@ -124,6 +126,7 @@ struct WriteResult {
 [[nodiscard]] WriteResult WriteLazFile(const std::string &pathUtf8,
                                         const std::vector<double> &pointsXyz,
                                         const std::vector<float> &colorsRgb,
-                                        const std::vector<float> &intensity);
+                                        const std::vector<float> &intensity,
+                                        const std::vector<std::uint8_t> &classes = {});
 
 }  // namespace pointcloud_laz

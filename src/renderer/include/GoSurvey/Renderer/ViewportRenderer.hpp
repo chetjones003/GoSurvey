@@ -416,9 +416,7 @@ private:
     struct LeafReadResult {
       std::int32_t leafNodeIndex = -1;
       bool ok = false;
-      std::vector<double> xyz;
-      std::vector<float> colors;
-      std::vector<float> intensity;
+      pointcloud::PointSet points;
     };
     /// A leaf's `pointcloudcache::ReadLeafPoints` call, moved off the render thread (TASK-270 §14
     /// part 17). Before this existed, a leaf not yet resident was read synchronously inside
@@ -457,7 +455,7 @@ private:
           }
           LeafReadResult r;
           r.leafNodeIndex = idx;
-          r.ok = pointcloudcache::ReadLeafPoints(cache, idx, r.xyz, r.colors, r.intensity);
+          r.ok = pointcloudcache::ReadLeaf(cache, idx, &r.points);
           {
             std::lock_guard<std::mutex> lock(mutex);
             inFlight.erase(idx);

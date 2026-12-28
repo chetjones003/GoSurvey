@@ -11,5 +11,6 @@ Hover a scanned pipe, pole or column and click. **Esc** cancels.
 
 ## Related
 
+- [[Point Clouds]]
 - [[Import and Export]]
 - [[Command Reference]]

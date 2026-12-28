@@ -16,7 +16,11 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr char kMagic[8] = {'G', 'S', 'C', 'L', 'O', 'U', 'D', '1'};
-constexpr std::uint32_t kVersion = 1;
+/// Version 2 adds one class byte to the end of each point's record. A scan without classes is still written as 1.
+constexpr std::uint32_t kVersionPlain = 1;
+constexpr std::uint32_t kVersionClasses = 2;
+constexpr char kClassMagic[8] = {'G', 'S', 'C', 'L', 'A', 'S', 'S', '1'};
+constexpr std::int64_t kClassHeaderSize = 8 /*magic*/ + 8 /*srcSize*/ + 8 /*srcMtime*/ + 8 /*count*/;
 constexpr std::int64_t kLeafPointThreshold = 50'000;  // matches pointcloudoctree.hpp's default
 constexpr int kMaxDepth = 16;
 constexpr std::int64_t kStreamChunkPoints = 1'000'000;
@@ -41,7 +45,7 @@ void UseBigBuffer(Stream &stream, std::vector<char> &bufStorage) {
 // read/write call site, so Open() and the writer below cannot silently drift apart.
 constexpr std::size_t kFixedHeaderSize =
     8 /*magic*/ + 4 /*version*/ + 8 /*srcSize*/ + 8 /*srcMtime*/ + 1 /*hasColor*/ +
-    1 /*hasIntensity*/ + 6 /*pad*/ + 4 /*nodeCount*/ + 8 /*totalPointCount*/;
+    1 /*hasIntensity*/ + 1 /*hasClasses*/ + 5 /*pad*/ + 4 /*nodeCount*/ + 8 /*totalPointCount*/;
 constexpr std::size_t kNodeRecordSize = 6 * 8 /*bounds*/ + 8 * 4 /*children*/ + 8 /*leafOffset*/ +
                                         8 /*leafCount*/;
 
@@ -50,10 +54,11 @@ std::int64_t PointDataSectionStart(std::uint32_t nodeCount) {
          static_cast<std::int64_t>(nodeCount) * static_cast<std::int64_t>(kNodeRecordSize);
 }
 
-std::size_t RecordSize(bool hasColor, bool hasIntensity) {
+std::size_t RecordSize(bool hasColor, bool hasIntensity, bool hasClasses) {
   std::size_t sz = 3 * sizeof(double);
   if (hasColor) sz += 3 * sizeof(float);
   if (hasIntensity) sz += sizeof(float);
+  if (hasClasses) sz += 1;
   return sz;
 }
 
@@ -274,6 +279,7 @@ bool BuildFromStreamedSourceImpl(const std::string &sourcePath, const std::strin
   std::int64_t totalCount = 0;
   bool hasColor = false;
   bool hasIntensity = false;
+  bool hasClasses = false;
   bool decided = false;
   bool writeFailed = false;
   std::string streamErr;
@@ -294,6 +300,7 @@ bool BuildFromStreamedSourceImpl(const std::string &sourcePath, const std::strin
         if (!decided) {
           hasColor = !chunk.colorsRgb.empty();
           hasIntensity = !chunk.intensity.empty();
+          hasClasses = !chunk.classes.empty();
           decided = true;
         }
         for (std::int64_t i = 0; i < n; ++i) {
@@ -316,7 +323,7 @@ bool BuildFromStreamedSourceImpl(const std::string &sourcePath, const std::strin
           // Assembled once and written with a SINGLE call — up to three separate write() calls
           // per point (one each for xyz/rgb/intensity) was needless call overhead on top of the
           // OS-transition cost \ref kBigBufferBytes's stream buffering already fixes.
-          char rec[3 * sizeof(double) + 3 * sizeof(float) + sizeof(float)];
+          char rec[3 * sizeof(double) + 3 * sizeof(float) + sizeof(float) + 1];
           std::size_t off = 0;
           double xyz[3] = {x, y, z};
           std::memcpy(rec + off, xyz, sizeof(xyz));
@@ -336,6 +343,8 @@ bool BuildFromStreamedSourceImpl(const std::string &sourcePath, const std::strin
             std::memcpy(rec + off, &inten, sizeof(inten));
             off += sizeof(inten);
           }
+          if (hasClasses)
+            rec[off++] = static_cast<char>(chunk.classes.empty() ? 0 : chunk.classes[static_cast<std::size_t>(i)]);
           rootOut.write(rec, static_cast<std::streamsize>(off));
         }
         totalCount += n;
@@ -362,7 +371,7 @@ bool BuildFromStreamedSourceImpl(const std::string &sourcePath, const std::strin
 
   progressLog.push_back("Indexing " + std::to_string(totalCount) + " point(s)...");
 
-  const std::size_t recordSize = RecordSize(hasColor, hasIntensity);
+  const std::size_t recordSize = RecordSize(hasColor, hasIntensity, hasClasses);
   std::vector<BuildNode> nodes;
   bool splitFailed = false;
   bool splitCancelled = false;
@@ -408,12 +417,13 @@ bool BuildFromStreamedSourceImpl(const std::string &sourcePath, const std::strin
       if (errorMessage) *errorMessage = "point-cloud cache build: cannot create " + cachePath;
     } else {
       out.write(kMagic, sizeof(kMagic));
-      WritePod(out, kVersion);
+      WritePod(out, hasClasses ? kVersionClasses : kVersionPlain);
       WritePod(out, static_cast<std::uint64_t>(srcSize));
       WritePod(out, static_cast<std::int64_t>(srcMtime.time_since_epoch().count()));
       WritePod(out, static_cast<std::uint8_t>(hasColor ? 1 : 0));
       WritePod(out, static_cast<std::uint8_t>(hasIntensity ? 1 : 0));
-      const std::uint8_t pad[6] = {0, 0, 0, 0, 0, 0};
+      WritePod(out, static_cast<std::uint8_t>(hasClasses ? 1 : 0));
+      const std::uint8_t pad[5] = {0, 0, 0, 0, 0};
       out.write(reinterpret_cast<const char *>(pad), sizeof(pad));
       WritePod(out, static_cast<std::uint32_t>(nodes.size()));
       WritePod(out, static_cast<std::int64_t>(totalCount));
@@ -510,19 +520,20 @@ OpenResult Open(const std::string &cachePath) {
   }
   std::uint32_t version = 0;
   ReadPod(in, version);
-  if (version != kVersion) {
+  if (version != kVersionPlain && version != kVersionClasses) {
     res.errorMessage = "'" + cachePath + "' is a newer/older .gscloud version (" +
                        std::to_string(version) + ")";
     return res;
   }
   std::uint64_t srcSize = 0;
   std::int64_t srcMtime = 0;
-  std::uint8_t hasColorByte = 0, hasIntensityByte = 0;
+  std::uint8_t hasColorByte = 0, hasIntensityByte = 0, hasClassesByte = 0;
   ReadPod(in, srcSize);
   ReadPod(in, srcMtime);
   ReadPod(in, hasColorByte);
   ReadPod(in, hasIntensityByte);
-  std::uint8_t pad[6];
+  ReadPod(in, hasClassesByte);
+  std::uint8_t pad[5];
   in.read(reinterpret_cast<char *>(pad), sizeof(pad));
   std::uint32_t nodeCount = 0;
   std::int64_t totalPointCount = 0;
@@ -561,17 +572,39 @@ OpenResult Open(const std::string &cachePath) {
   res.cache.octree = std::move(tree);
   res.cache.hasColor = hasColorByte != 0;
   res.cache.hasIntensity = hasIntensityByte != 0;
+  res.cache.hasClasses = version == kVersionClasses && hasClassesByte != 0;
   res.cache.totalPointCount = totalPointCount;
   res.cache.stamp.sizeBytes = srcSize;
   res.cache.stamp.mtimeTicks = srcMtime;
   return res;
 }
 
-bool ReadLeafPoints(const OpenCache &cache, int leafNodeIndex, std::vector<double> &outXyz,
-                    std::vector<float> &outColorsRgb, std::vector<float> &outIntensity) {
-  outXyz.clear();
-  outColorsRgb.clear();
-  outIntensity.clear();
+OpenResult Open(const std::string &cachePath, std::shared_ptr<const pointcloud::ScanView> view) {
+  OpenResult res = Open(cachePath);
+  if (!res.ok || !view || view->empty()) return res;
+  OpenCache &cache = res.cache;
+  cache.octree = view->withoutHidden(std::move(cache.octree));
+  if (!view->classLayer.empty()) {
+    std::ifstream in(fs::u8path(ClassFilePath(cachePath, view->classLayer)), std::ios::binary | std::ios::ate);
+    const std::int64_t size = in ? static_cast<std::int64_t>(in.tellg()) : -1;
+    char magic[8] = {};
+    SourceStamp stamp;
+    std::int64_t count = -1;
+    if (in.seekg(0) && in.read(magic, sizeof(magic))) {
+      ReadPod(in, stamp.sizeBytes);
+      ReadPod(in, stamp.mtimeTicks);
+      ReadPod(in, count);
+    }
+    cache.classLayerOk = in && std::memcmp(magic, kClassMagic, sizeof(magic)) == 0 &&
+                         stamp.sizeBytes == cache.stamp.sizeBytes && stamp.mtimeTicks == cache.stamp.mtimeTicks &&
+                         count == cache.totalPointCount && size == kClassHeaderSize + count;
+  }
+  cache.view = std::move(view);
+  return res;
+}
+
+bool ReadLeaf(const OpenCache &cache, int leafNodeIndex, pointcloud::PointSet *out) {
+  out->clear();
   if (leafNodeIndex < 0 || static_cast<std::size_t>(leafNodeIndex) >= cache.octree.nodes.size())
     return false;
   const pointcloud::Node &node = cache.octree.nodes[static_cast<std::size_t>(leafNodeIndex)];
@@ -584,46 +617,96 @@ bool ReadLeafPoints(const OpenCache &cache, int leafNodeIndex, std::vector<doubl
   in.seekg(sectionStart + node.pointIndexBegin, std::ios::beg);
   if (!in) return false;
 
-  const std::size_t recordSize = RecordSize(cache.hasColor, cache.hasIntensity);
-  const std::int64_t count = node.pointCount;
-  outXyz.reserve(static_cast<std::size_t>(count) * 3);
-  if (cache.hasColor) outColorsRgb.reserve(static_cast<std::size_t>(count) * 3);
-  if (cache.hasIntensity) outIntensity.reserve(static_cast<std::size_t>(count));
+  const std::size_t recordSize = RecordSize(cache.hasColor, cache.hasIntensity, cache.hasClasses);
+  const std::size_t count = static_cast<std::size_t>(node.pointCount);
 
   // One read() for the whole leaf rather than one per point — a leaf is bounded to
   // kLeafPointThreshold points (a few MB at most), so reading it whole is always safe, and this is
   // called once per leaf every time a preview/renderer pages one in.
-  std::vector<char> raw(static_cast<std::size_t>(count) * recordSize);
+  std::vector<char> raw(count * recordSize);
   in.read(raw.data(), static_cast<std::streamsize>(raw.size()));
-  if (!in) {
-    outXyz.clear();
-    outColorsRgb.clear();
-    outIntensity.clear();
-    return false;
-  }
-  for (std::int64_t i = 0; i < count; ++i) {
-    const char *rec = raw.data() + static_cast<std::size_t>(i) * recordSize;
-    double xyz[3];
-    std::memcpy(xyz, rec, sizeof(xyz));
-    outXyz.push_back(xyz[0]);
-    outXyz.push_back(xyz[1]);
-    outXyz.push_back(xyz[2]);
-    std::size_t off = sizeof(xyz);
+  if (!in) return false;
+
+  out->xyz.resize(count * 3);
+  if (cache.hasColor) out->colorsRgb.resize(count * 3);
+  if (cache.hasIntensity) out->intensity.resize(count);
+  if (cache.hasClasses) out->classes.resize(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    const char *rec = raw.data() + i * recordSize;
+    std::memcpy(&out->xyz[i * 3], rec, 3 * sizeof(double));
+    rec += 3 * sizeof(double);
     if (cache.hasColor) {
-      float rgb[3];
-      std::memcpy(rgb, rec + off, sizeof(rgb));
-      off += sizeof(rgb);
-      outColorsRgb.push_back(rgb[0]);
-      outColorsRgb.push_back(rgb[1]);
-      outColorsRgb.push_back(rgb[2]);
+      std::memcpy(&out->colorsRgb[i * 3], rec, 3 * sizeof(float));
+      rec += 3 * sizeof(float);
     }
     if (cache.hasIntensity) {
-      float inten;
-      std::memcpy(&inten, rec + off, sizeof(inten));
-      outIntensity.push_back(inten);
+      std::memcpy(&out->intensity[i], rec, sizeof(float));
+      rec += sizeof(float);
+    }
+    if (cache.hasClasses) out->classes[i] = static_cast<std::uint8_t>(*rec);
+  }
+
+  if (!cache.view) return true;
+  if (cache.classLayerOk) {
+    out->classes.resize(count);
+    std::ifstream layer(fs::u8path(ClassFilePath(cache.cachePath, cache.view->classLayer)), std::ios::binary);
+    layer.seekg(kClassHeaderSize + node.pointIndexBegin / static_cast<std::int64_t>(recordSize), std::ios::beg);
+    layer.read(reinterpret_cast<char *>(out->classes.data()), static_cast<std::streamsize>(count));
+    if (!layer) {
+      out->clear();
+      return false;
     }
   }
+  cache.view->apply(node.bounds, out);
   return true;
+}
+
+bool ReadLeafPoints(const OpenCache &cache, int leafNodeIndex, std::vector<double> &outXyz,
+                    std::vector<float> &outColorsRgb, std::vector<float> &outIntensity) {
+  pointcloud::PointSet points;
+  const bool ok = ReadLeaf(cache, leafNodeIndex, &points);
+  outXyz = std::move(points.xyz);
+  outColorsRgb = std::move(points.colorsRgb);
+  outIntensity = std::move(points.intensity);
+  return ok;
+}
+
+std::string ClassFilePath(const std::string &cachePath, const std::string &layer) {
+  return cachePath + "." + layer + ".gsclass";
+}
+
+bool WriteClassFile(const OpenCache &cache, const std::string &layer,
+                    const std::function<bool(pointcloud::PointSet *)> &classify) {
+  const fs::path path = fs::u8path(ClassFilePath(cache.cachePath, layer));
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out.write(kClassMagic, sizeof(kClassMagic));
+  WritePod(out, cache.stamp.sizeBytes);
+  WritePod(out, cache.stamp.mtimeTicks);
+  WritePod(out, cache.totalPointCount);
+
+  std::int64_t written = 0;
+  bool ok = true;
+  pointcloud::PointSet leaf;
+  for (std::size_t i = 0; ok && i < cache.octree.nodes.size(); ++i) {
+    const pointcloud::Node &node = cache.octree.nodes[i];
+    if (!node.isLeaf() || node.pointCount == 0) continue;
+    ok = ReadLeaf(cache, static_cast<int>(i), &leaf) && static_cast<std::int64_t>(leaf.count()) == node.pointCount;
+    if (!ok) break;
+    leaf.classes.resize(leaf.count());
+    // A leaf's bytes sit where its points do in the cache, whatever order the nodes are in.
+    const std::int64_t first =
+        node.pointIndexBegin / static_cast<std::int64_t>(RecordSize(cache.hasColor, cache.hasIntensity, cache.hasClasses));
+    ok = classify(&leaf) && out.seekp(kClassHeaderSize + first) &&
+         out.write(reinterpret_cast<const char *>(leaf.classes.data()), static_cast<std::streamsize>(leaf.count()));
+    written += node.pointCount;
+  }
+  out.close();
+  ok = ok && out && written == cache.totalPointCount;
+  if (!ok) {
+    std::error_code ec;
+    fs::remove(path, ec);
+  }
+  return ok;
 }
 
 bool MatchesSource(const std::string &cachePath, const std::string &sourcePath) {

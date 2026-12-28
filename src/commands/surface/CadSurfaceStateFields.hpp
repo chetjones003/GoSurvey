@@ -89,9 +89,9 @@
     // Worker-produced result — read only after `done` is observed true.
     bool ok = false;
     std::string errorMessage;
-    std::vector<double> previewXyz;
-    std::vector<float> previewColors;
-    std::vector<float> previewIntensity;
+    pointcloud::PointSet preview;
+    /// The cache was written anew, so whatever was opened from the file before is out of date.
+    bool cacheRebuilt = false;
     pointcloud::Octree octree;
     std::int64_t totalPointCount = 0;
 
@@ -366,6 +366,7 @@
     int cloudIndex = -1;
     bool ok = false;
     std::string cachePath;
+    std::shared_ptr<const pointcloud::ScanView> view;
     pointcloudcache::OpenCache cache;
   };
   std::vector<PointCloudOpenCacheEntry> pointCloudOpenCaches;

@@ -42,7 +42,8 @@ struct WriteResult {
 [[nodiscard]] WriteResult WriteLasFile(const std::string& pathUtf8,
                                        const std::vector<double>& pointsXyz,
                                        const std::vector<float>& colorsRgb,
-                                       const std::vector<float>& intensity);
+                                       const std::vector<float>& intensity,
+                                       const std::vector<std::uint8_t>& classes);
 }
 
 namespace pointcloud_laz {
@@ -54,5 +55,6 @@ struct WriteResult {
 [[nodiscard]] WriteResult WriteLazFile(const std::string& pathUtf8,
                                        const std::vector<double>& pointsXyz,
                                        const std::vector<float>& colorsRgb,
-                                       const std::vector<float>& intensity);
+                                       const std::vector<float>& intensity,
+                                       const std::vector<std::uint8_t>& classes);
 }

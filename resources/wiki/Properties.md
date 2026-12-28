@@ -92,7 +92,7 @@ counts, and bounds; block references show definition, insertion, scale, rotation
 count; tables show rows, columns, insertion, dimensions, and style; filled regions show loops,
 vertices, and pattern; multileaders show branches, path vertices, text, and style; PDF underlays show
 file, page, insertion, scale, rotation, and page size. Point clouds show source and total/preview
-counts. A single selected survey point shows ID, easting, northing, elevation, description, and raw
+counts, and about how many points are left when some are hidden. A single selected survey point shows ID, easting, northing, elevation, description, and raw
 code. Values are read-only; use the relevant contextual tools or manager to edit the object.
 
 ### Annotation — TEXT and MTEXT

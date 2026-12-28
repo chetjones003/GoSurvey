@@ -77,6 +77,7 @@ struct ReadResult {
   /// 0-3 always carry an intensity field, so this is empty only when the file turned out to
   /// contain zero points.
   std::vector<float> intensity;
+  std::vector<std::uint8_t> classes;  ///< ASPRS class of each point
 
   [[nodiscard]] std::int64_t pointCount() const {
     return static_cast<std::int64_t>(pointsXyz.size() / 3);
@@ -90,6 +91,7 @@ struct PointChunk {
   std::vector<double> pointsXyz;
   std::vector<float> colorsRgb;    ///< empty when the file's point format carries no colour.
   std::vector<float> intensity;
+  std::vector<std::uint8_t> classes;  ///< ASPRS class of each point
 };
 
 /// Streams the LAS at `pathUtf8` through `onChunk`, `chunkPointBudget` points at a time, without
@@ -144,6 +146,7 @@ struct WriteResult {
 [[nodiscard]] WriteResult WriteLasFile(const std::string &pathUtf8,
                                         const std::vector<double> &pointsXyz,
                                         const std::vector<float> &colorsRgb,
-                                        const std::vector<float> &intensity);
+                                        const std::vector<float> &intensity,
+                                        const std::vector<std::uint8_t> &classes = {});
 
 }  // namespace pointcloud_las

@@ -348,6 +348,9 @@ private:
   void ShowPointCloudAttach();
   void ShowPointCloudExport(int formatIndex = 0);
   void ServicePointCloudImport();
+  // Issue #1953: a scan's classes, and the search for its stray points.
+  void ShowPointCloudClasses();
+  void ServicePointCloudTools();
   void ShowSettings();
   void ShowSurveyPointDisplay();
   void SyncSurveyPointDisplay();

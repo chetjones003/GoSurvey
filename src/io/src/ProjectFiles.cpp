@@ -192,6 +192,14 @@ bool CopyIn(const AttachPlan& plan, Role role, std::string* err) {
     const fs::path cache = fs::u8path(plan.source.u8string() + ".gscloud");
     if (fs::is_regular_file(cache, ec))
       copyOne(cache, fs::u8path(plan.dest.u8string() + ".gscloud"));  // a missing cache is rebuilt, not an error
+    // Classes worked out for the scan: `<scan>.gscloud.<layer>.gsclass`.
+    const std::string stem = cache.filename().u8string() + ".";
+    fs::directory_iterator it(plan.source.parent_path(), ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+      const std::string name = it->path().filename().u8string();
+      if (name.rfind(stem, 0) == 0 && it->path().extension() == ".gsclass")
+        copyOne(it->path(), fs::u8path(plan.dest.u8string() + ".gscloud." + name.substr(stem.size())));
+    }
   }
   return true;
 }

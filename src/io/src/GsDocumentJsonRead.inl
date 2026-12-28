@@ -1545,6 +1545,23 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         pc->colorsRgb = el["colors"].get<std::vector<float>>();
       if (el.contains("intensity"))
         pc->intensity = el["intensity"].get<std::vector<float>>();
+      if (el.contains("sourceClasses"))
+        pc->sourceClasses = el["sourceClasses"].get<std::vector<std::uint8_t>>();
+      pc->classes = el.contains("classes") ? el["classes"].get<std::vector<std::uint8_t>>() : pc->sourceClasses;
+      if (const auto it = el.find("hidden"); it != el.end()) {
+        it->at("points").get_to(pc->hiddenPreview.xyz);
+        it->at("colors").get_to(pc->hiddenPreview.colorsRgb);
+        it->at("intensity").get_to(pc->hiddenPreview.intensity);
+        it->at("classes").get_to(pc->hiddenPreview.classes);
+      }
+      if (const auto it = el.find("view"); it != el.end()) {
+        auto view = std::make_shared<pointcloud::ScanView>();
+        if (!gsio::ScanViewFromJson(*it, view.get())) {
+          log.push_back("Point cloud " + std::to_string(cloudIdx) + " skipped - malformed clips or classes.");
+          continue;
+        }
+        pc->view = std::move(view);
+      }
       if (el.contains("source"))
         pc->sourcePath = el["source"].get<std::string>();
       if (el.contains("cloudCache")) {
@@ -1553,9 +1570,13 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         // stale cache is a logged degrade to preview-only display, not a load failure (ADR-060 (d))
         // — the drawing still opens, with this one cloud showing only its bounded preview sample
         // until it is re-imported.
-        const pointcloudcache::OpenResult reopened = pointcloudcache::Open(pc->cloudCachePath);
+        const pointcloudcache::OpenResult reopened = pointcloudcache::Open(pc->cloudCachePath, pc->view);
         if (reopened.ok) {
           pc->octree = reopened.cache.octree;
+          if (pc->view && !pc->view->classLayer.empty() && !reopened.cache.classLayerOk)
+            log.push_back("Point cloud " + std::to_string(cloudIdx) + " - the file with its worked-out classes (" +
+                          pointcloudcache::ClassFilePath(pc->cloudCachePath, pc->view->classLayer) +
+                          ") is missing or belongs to another scan; the scan's own classes are used.");
         } else {
           log.push_back("Point cloud " + std::to_string(cloudIdx) + " — .gscloud cache unavailable (" +
                         reopened.errorMessage + "); showing preview sample only until re-imported.");
@@ -1598,9 +1619,13 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       const bool colorsOk = pc->colorsRgb.empty() || pc->colorsRgb.size() == pc->pointsXyz.size();
       const bool intensityOk =
           pc->intensity.empty() || pc->intensity.size() == pc->pointsXyz.size() / 3;
-      if (pc->pointsXyz.size() % 3 != 0 || !colorsOk || !intensityOk) {
+      const auto classesOk = [&](const std::vector<std::uint8_t>& c) {
+        return c.empty() || c.size() == pc->pointsXyz.size() / 3;
+      };
+      if (pc->pointsXyz.size() % 3 != 0 || !colorsOk || !intensityOk || !classesOk(pc->classes) ||
+          !classesOk(pc->sourceClasses) || !pc->hiddenPreview.consistent()) {
         log.push_back("Point cloud " + std::to_string(cloudIdx) +
-                      " skipped — malformed point/colour/intensity array length.");
+                      " skipped — malformed point/colour/intensity/class array length.");
         continue;
       }
       st.drawing.cadPointClouds.push_back(std::move(pc));
