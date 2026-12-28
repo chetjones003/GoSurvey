@@ -54,6 +54,19 @@ tagged with a non-empty `EntityAttributes::fieldToFinishKey` generated live from
 codes. Locked against direct geometry edits until detached (`F2FDETACH`), and rebuilt atomically
 with point code edits. See [ADR-0024](docs/adr/0024-field-to-finish-live-polylines-and-lock.md).
 
+## Piping
+
+**Standard part**: A pipe fitting, olet or nozzle GoSurvey makes itself from a table of published
+dimensions. Placing one adds an ordinary block. See
+[ADR-0025](docs/adr/0025-standard-pipe-parts-are-made-from-tables.md).
+
+**Automatic part**: The one standard part of each type and size that PIPERUN places without being asked.
+
+**Takeout**: How far along a leg a fitting takes up, from where the pipes' centrelines cross.
+
+**Olet**: A branch outlet welded onto the side of a run, which stays whole: a weldolet, sockolet or
+threadolet.
+
 ## Commands
 
 **Command module**: One file per command or small family under `src/commands/<family>/`. It declares

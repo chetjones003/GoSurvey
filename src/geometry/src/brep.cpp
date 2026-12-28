@@ -504,6 +504,8 @@ namespace {
   // REQ-339 (issue #504): track up to two DISTINCT "other" surfaces among this loop's Intersection
   // edges, each with its own near-boundary coordinate (in that surface's own frame, which for a
   // coaxial-stack wall/cutter pair always shares the stack's axis) — see the IsectStrip comment.
+  double witnessLo = 1e300;
+  double witnessHi = -1e300;
   const Surface* group1 = nullptr;
   double group1Min = 1e300, group1Max = -1e300;
   const Surface* group2 = nullptr;
@@ -526,6 +528,9 @@ namespace {
       }
       if (isI && e.isectSurfaces.size() == 2) {
         ++nIsect;
+        const double witness = ucs::WorldToUcs(f.surface.frame, e.frame.origin).z;
+        witnessLo = std::min(witnessLo, witness);
+        witnessHi = std::max(witnessHi, witness);
         const Surface* thisOther = nullptr;
         for (std::size_t k = 0; k < 2; ++k)
           if (!SameSurfaceApprox(e.isectSurfaces[k], f.surface))
@@ -608,8 +613,11 @@ namespace {
   }
   if (zMax > zMin) {
     const double margin = 0.3 * (zMax - zMin) + 1e-6 * (1.0 + std::fabs(zMax));
-    st.zSearchLo = zMin - margin;
-    st.zSearchHi = zMax + margin;
+    // A curve can run well past the height of its own ends, as a saddle does on the side of a pipe; its witness
+    // point is on that part of it.
+    const double past = 1e-6 * (1.0 + std::fabs(zMax));
+    st.zSearchLo = std::min(zMin - margin, witnessLo - past);
+    st.zSearchHi = std::max(zMax + margin, witnessHi + past);
   }
   if (st.hasClip) {
     // REQ-339 (issue #504): the far (clipped-away) root can sit as far as the CUTTER's own radius

@@ -1,5 +1,8 @@
 # Pipe fittings library (`.sat`, `.dwg`, `.dxf`)
 
+The standard fittings are not here: GoSurvey makes them from dimension tables (ADR 0025). This folder is for
+parts those do not cover. A part here is used ahead of a standard one of the same type and size.
+
 Drop validated 3D fitting solids here. On startup and when INSERT opens, GoSurvey lists each
 `.sat`, `.dwg` and `.dxf` as a **block definition only** — nothing is placed in the drawing until
 you INSERT it, or pick it from the Pipe Fittings palette (REQ-350).
@@ -21,7 +24,7 @@ writes one automatically; a part dropped in by hand needs one written by hand:
 }
 ```
 
-- `partType` — one of `elbow-90`, `elbow-45`, `tee`, `cross`, `reducer`, `flange`, `valve`,
+- `partType` — one of `elbow-90`, `elbow-45`, `tee`, `olet`, `cross`, `reducer`, `flange`, `valve`,
   `coupling`, `cap`, `nozzle`, `other`. Anything else reads as "not a piping part".
 - `nominalSize` — an NPS inch label, e.g. `2in`, `1.5in`. This is what the Pipe Fittings palette
   matches against the run being routed, so a part with no size never appears while routing.

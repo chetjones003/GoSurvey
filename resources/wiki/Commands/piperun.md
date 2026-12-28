@@ -8,12 +8,24 @@ Routes a 3D pipe run.
 ### Workflow
 
 1. **Nominal size**, with an optional pressure class: e.g. `4in` or `4in CS150`.
-   `4`, `4"`, `4 in` and `1-1/2` are read too. Sizes: 0.5in, 0.75in, 1in, 1.25in, 1.5in, 2in, 2.5in, 3in, 4in, 6in, 8in, 10in, 12in.
+   `4`, `4"`, `4 in` and `1-1/2` are read too. Sizes: 0.5in, 0.75in, 1in, 1.25in, 1.5in, 2in, 2.5in, 3in, 3.5in, 4in, 5in, 6in, 8in, 10in, 12in, 14in, 16in, 18in, 20in, 22in, 24in.
    Classes: `CS150`, `CS300`.
 2. **Wall thickness** in inches. **Enter** uses schedule 40.
-3. **Points**: click or type them. `U` undoes the last point. `COMPASS` toggles the compass.
+3. **Points**: click or type them. `U` undoes the last point. `COMPASS` toggles the compass. `FITTINGS` turns automatic fittings on or off.
    `END` or **Enter** finishes. Type `X,Y` or `X,Y,Z`; `@dx,dy` or `@dx,dy,dz` from the last point;
    `distance<bearing` (degrees clockwise from north); or a distance alone, along the cursor direction.
+
+### Automatic fittings
+
+When the run is finished, PIPERUN puts in:
+
+- an elbow at each 90 or 45 degree bend, to within half a degree. The pipe itself is bent at any other angle,
+  or where a leg is too short for the elbow;
+- a tee where the run starts or ends on the side of another run, square to it: an equal tee for the same size, a
+  reducing tee where one is made for the two sizes, and a weldolet for a smaller branch than that.
+
+To place fittings by hand instead, clear **Auto fittings** on Modeling → Piping, or type `FITTINGS` while
+routing. The choice is remembered. See [[Commands/pipepalette]] for the parts.
 
 Points snap to the faces of solids, pipe runs and block fittings, and to a fitting's ports. A snapped
 point is taken as it is; the compass only guides a free cursor. Shift+right-click → **Center of face**

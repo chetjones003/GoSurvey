@@ -1431,29 +1431,11 @@ void ReverseLoopInPlace(Loop* lp, int edgeOffset) {
   }
 }
 
-} // namespace
-
-bool SweepTube(const Profile& outerProfile, const Profile& innerProfile, const SweepPath& path,
-               const SweepOptions& options, Solid* out, Problem* outWhy) {
-  if (!out)
-    return false;
-  // Matching cross-sections, or the two sweeps produce rings that do not correspond and the caps
-  // cannot close into one annulus. Checked before either sweep runs, so the reason reported is this
-  // one rather than whichever sweep happened to fail first for an unrelated cause.
-  if (outerProfile.vertices.size() != innerProfile.vertices.size() ||
-      outerProfile.edges.size() != innerProfile.edges.size() ||
-      outerProfile.vertices.size() != outerProfile.edges.size())
-    return Fail(Problem::ProfileMalformed, outWhy);
-
-  Solid o;
-  if (!Sweep(outerProfile, path, options, &o, outWhy))
-    return false;
-  Solid i;
-  if (!Sweep(innerProfile, path, options, &i, outWhy))
-    return false;
-
-  // Sweep builds an open path's two planar caps FIRST and every side face after (and a closed path
-  // no caps at all). Rather than trust that order, find them: exactly two planar faces, at indices
+/// The tube between two solids skinned alike: the outer one's wall, the inner one's turned inside out, and a
+/// ring at each end.
+bool TubeBetween(const Solid& o, const Solid& i, Solid* out, Problem* outWhy) {
+  // Sweep and Loft build the two planar caps FIRST and every side face after (and a closed path no
+  // caps at all). Rather than trust that order, find them: exactly two planar faces, at indices
   // 0 and 1, is the shape this merge needs — a closed path (no caps) lands here as "not two", which
   // is the documented refusal.
   auto capsAreFirstTwo = [](const Solid& s) {
@@ -1515,6 +1497,41 @@ bool SweepTube(const Profile& outerProfile, const Profile& innerProfile, const S
     return Fail(why, outWhy);
   *out = std::move(s);
   return Succeed(outWhy);
+}
+
+} // namespace
+
+bool SweepTube(const Profile& outerProfile, const Profile& innerProfile, const SweepPath& path,
+               const SweepOptions& options, Solid* out, Problem* outWhy) {
+  if (!out)
+    return false;
+  // Matching cross-sections, or the two sweeps produce rings that do not correspond and the caps
+  // cannot close into one annulus. Checked before either sweep runs, so the reason reported is this
+  // one rather than whichever sweep happened to fail first for an unrelated cause.
+  if (outerProfile.vertices.size() != innerProfile.vertices.size() ||
+      outerProfile.edges.size() != innerProfile.edges.size() ||
+      outerProfile.vertices.size() != outerProfile.edges.size())
+    return Fail(Problem::ProfileMalformed, outWhy);
+
+  Solid o;
+  if (!Sweep(outerProfile, path, options, &o, outWhy))
+    return false;
+  Solid i;
+  if (!Sweep(innerProfile, path, options, &i, outWhy))
+    return false;
+  return TubeBetween(o, i, out, outWhy);
+}
+
+bool LoftTube(const std::vector<Profile>& outer, const std::vector<Profile>& inner, Solid* out, Problem* outWhy) {
+  if (!out)
+    return false;
+  if (outer.size() != inner.size())
+    return Fail(Problem::LoftProfileMismatch, outWhy);
+  Solid o;
+  Solid i;
+  if (!Loft(outer, &o, outWhy) || !Loft(inner, &i, outWhy))
+    return false;
+  return TubeBetween(o, i, out, outWhy);
 }
 
 namespace {

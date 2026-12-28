@@ -102,10 +102,13 @@ QIcon PlaceholderIcon(const QColor& line) {
 }
 
 QString RowSubtitle(const CadBlockLibraryEntry& e) {
-  std::string sub(CadPipePartTypeTag(e.partType));
-  if (!e.nominalSize.empty())
-    sub = e.nominalSize + "  " + sub;
-  if (e.pressureClass != CadPipePressureClass::None)
+  std::string sub = e.description.empty() ? std::string(CadPipePartTypeTag(e.partType)) : e.description;
+  std::string size = e.nominalSize;
+  if (!e.secondSize.empty())
+    size += " x " + e.secondSize;
+  if (!size.empty())
+    sub = size + "  " + sub;
+  if (e.pressureClass != CadPipePressureClass::None && e.description.empty())
     sub += "  " + std::string(CadPipePressureClassTag(e.pressureClass));
   return QString::fromUtf8(sub.c_str());
 }

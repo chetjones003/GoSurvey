@@ -2795,7 +2795,8 @@ TEST_CASE("Every bundled fitting yields drawable geometry under its listed name"
 
   int fittingsSeen = 0;
   for (const CadBlockLibraryEntry& e : entries) {
-    if (!e.isFitting || e.imported)
+    // Parts made from the standard tables are built one by one in StandardPipePartsTests.cpp.
+    if (!e.isFitting || e.imported || e.standard)
       continue;
     ++fittingsSeen;
     INFO("library part: " << e.name << " (" << e.path << ")");

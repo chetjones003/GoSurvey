@@ -9,6 +9,7 @@
 #include <GoSurvey/Renderer/CadSolidDisplay.hpp>
 #include "GoSurvey/Document/cadpiperun.hpp"  // CadPipeRunEndPorts (issue #486, "pipe end" connection port)
 #include "GoSurvey/Document/CadPipePorts.hpp"
+#include <GoSurvey/Document/StandardPipeParts.hpp>
 #include "util/solidpick.hpp"
 #include "GsIo.hpp"
 #include "DxfIo.hpp"
@@ -28,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <unordered_set>
 
 namespace {
 
@@ -482,21 +484,17 @@ double CadBlockInsertUnitsScale(const AppCommandState& st, const CadBlockDefinit
   return CadBlockUnitsScale(def.units, drawUnits, inchesPerMeter);
 }
 
-void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBlockLibraryEntry>* out) {
-  assert(out != nullptr);
-  out->clear();
-  for (const CadBlockDefinition& d : st.drawing.blockDefs) {
-    if (d.name.empty() || d.dynamicAnonymous)
-      continue;
-    CadBlockLibraryEntry e;
-    e.name = d.name;
-    e.imported = true;
-    e.isFitting = d.partType != CadPipePartType::None;
-    e.partType = d.partType;
-    e.nominalSize = d.nominalSize;
-    e.pressureClass = d.pressureClass;
-    out->push_back(std::move(e));
-  }
+namespace {
+
+void DescribeStandardPart(const StandardPipePart& part, CadBlockLibraryEntry* e) {
+  e->standard = true;
+  e->automatic = part.automatic;
+  e->secondSize = part.secondSize;
+  e->description = part.description;
+}
+
+/// Appends the block files in the bundled library and the user's own.
+void CadBlocksCollectLibraryFiles(const AppCommandState& st, std::vector<CadBlockLibraryEntry>* out) {
   namespace fs = std::filesystem;
   fs::path dir = ResolveBundledAssetPath(fs::path("resources") / "blocks");
   if (dir.empty())
@@ -554,6 +552,43 @@ void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBl
         addFile(ent.path(), true);
     }
   }
+}
+
+}  // namespace
+
+void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBlockLibraryEntry>* out) {
+  assert(out != nullptr);
+  out->clear();
+  for (const CadBlockDefinition& d : st.drawing.blockDefs) {
+    if (d.name.empty() || d.dynamicAnonymous)
+      continue;
+    CadBlockLibraryEntry e;
+    e.name = d.name;
+    e.imported = true;
+    e.isFitting = d.partType != CadPipePartType::None;
+    e.partType = d.partType;
+    e.nominalSize = d.nominalSize;
+    e.pressureClass = d.pressureClass;
+    if (const StandardPipePart* part = FindStandardPipePart(d.name); part && part->partType == d.partType)
+      DescribeStandardPart(*part, &e);
+    out->push_back(std::move(e));
+  }
+  CadBlocksCollectLibraryFiles(st, out);
+  std::unordered_set<std::string> taken;
+  for (const CadBlockLibraryEntry& e : *out)
+    taken.insert(StringUtil::toLowerAsciiCopy(e.name));
+  for (const StandardPipePart& part : StandardPipeParts()) {
+    if (taken.count(StringUtil::toLowerAsciiCopy(part.name)) != 0)
+      continue;
+    CadBlockLibraryEntry e;
+    e.name = part.name;
+    e.isFitting = true;
+    e.partType = part.partType;
+    e.nominalSize = part.nominalSize;
+    e.pressureClass = part.pressureClass;
+    DescribeStandardPart(part, &e);
+    out->push_back(std::move(e));
+  }
   std::sort(out->begin(), out->end(), [](const CadBlockLibraryEntry& a, const CadBlockLibraryEntry& b) {
     if (a.imported != b.imported)
       return a.imported > b.imported;
@@ -563,6 +598,17 @@ void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBl
 
 bool CadBlocksImportLibraryEntry(AppCommandState& st, const CadBlockLibraryEntry& entry,
                                  std::vector<std::string>& log) {
+  if (entry.standard && CadBlockFindDef(st.drawing.blockDefs, entry.name) < 0) {
+    const StandardPipePart* part = FindStandardPipePart(entry.name);
+    CadBlockDefinition def;
+    std::string why;
+    if (!part || !BuildStandardPipePart(*part, &def, &why)) {
+      log.push_back("Pipe Fittings — could not build \"" + entry.name + "\": " + why);
+      return false;
+    }
+    st.drawing.blockDefs.push_back(std::move(def));
+    return true;
+  }
   if (entry.imported || entry.path.empty())
     return CadBlockFindDef(st.drawing.blockDefs, entry.name) >= 0;
   const int nBefore = static_cast<int>(st.drawing.blockDefs.size());
@@ -925,6 +971,18 @@ static bool FindNearestPipeEndpoint(const AppCommandState& st, double px, double
 
 namespace {
 
+/// True, with the run, when a click at \p pick puts the part from the Pipe Fittings window on a pipe run. At a
+/// run's end a part joins the pipe there instead: splicing would leave a sliver beyond it. An olet sits on the
+/// side wherever it is.
+bool PickLandsOnPipeRun(const AppCommandState& st, const ray3d::Vec3& pick, int* run) {
+  if (!st.insertBlockPipeSpliceArmed || !CadPipeRunUnderPick(st, pick, run))
+    return false;
+  const int di = CadBlockFindDef(st.drawing.blockDefs, st.insertBlockName);
+  const bool olet =
+      di >= 0 && st.drawing.blockDefs[static_cast<size_t>(di)].partType == CadPipePartType::Olet;
+  return olet || !CadPipeRunEndUnderPick(st, *run, pick);
+}
+
 /// Where the block being inserted goes when it joins the connection point nearest (wx, wy, wz).
 struct InsertConnectorSnap {
   CadBlockXform xf;   ///< at the block's drawn size, unit scale included
@@ -981,7 +1039,10 @@ bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, dou
   // point logic," not always the first port defined.
   const CadBlockConnection* src = nullptr;
   bool usePipeEnd = false;
+  bool bestSizeSuits = false;
   double bestD2 = 0.0;
+  const std::string pipeSize =
+      pipeRun >= 0 ? st.drawing.cadPipeRuns[static_cast<size_t>(pipeRun)].nominalSize : std::string();
   // Two passes, EXACT matches before default-fallback ones: a port whose mode is tagged for the
   // exact target under the cursor always outranks one that merely falls back to an `isDefault`
   // mode for the same target — otherwise two single-mode ports that both happen to be flagged
@@ -1000,8 +1061,12 @@ bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, dou
         continue;
       const bool tryPipe = pipeOk && (!portOk || pipeD2 < portD2);
       const double d2 = tryPipe ? pipeD2 : portD2;
-      if (!src || d2 < bestD2) {
+      // A reducer has a port for each size: the one that fits what is under the cursor joins it.
+      const std::string& targetSize = tryPipe ? pipeSize : tgt.nominalSize;
+      const bool sizeSuits = targetSize.empty() || CadPipeSizeSuits(c->nominalSize, targetSize);
+      if (!src || (sizeSuits && !bestSizeSuits) || (sizeSuits == bestSizeSuits && d2 < bestD2)) {
         src = c;
+        bestSizeSuits = sizeSuits;
         usePipeEnd = tryPipe;
         bestD2 = d2;
       }
@@ -1116,7 +1181,7 @@ void BlockFittingStart(AppCommandState& st, std::vector<std::string>& log) {
   log.push_back(
       "BLOCKFITTING — part type [" +
       (def.partType == CadPipePartType::None ? std::string("none") : std::string(CadPipePartTypeTag(def.partType))) +
-      "] (elbow-90|elbow-45|tee|cross|reducer|flange|valve|coupling|cap|nozzle|other|none, "
+      "] (elbow-90|elbow-45|tee|olet|cross|reducer|flange|valve|coupling|cap|nozzle|other|none, "
       "Enter to keep current):");
 }
 
@@ -1517,8 +1582,9 @@ bool CadBlockInsertPreviewXform(const AppCommandState& st, double curX, double c
     std::string why;
     int run = -1;
     const ray3d::Vec3 cur{curX, curY, curZ};
-    const bool splices = phase == Ph::WaitInsertPoint && st.insertBlockPipeSpliceArmed &&
-                         CadPipeRunUnderPick(st, cur, &run) && !CadPipeRunEndUnderPick(st, run, cur);
+    const bool splices = phase == Ph::WaitInsertPoint && PickLandsOnPipeRun(st, cur, &run);
+    if (splices && CadPipeFitPreviewXform(st, run, st.insertBlockName, cur, out))
+      return true;
     if (!splices && ResolveInsertConnector(st, curX, curY, curZ,
                                             phase == Ph::WaitConnectorTarget ? 2.0 : InsertConnectorReach(st), &snap, &why)) {
       *out = snap.xf;
@@ -1610,9 +1676,7 @@ void SubmitInsertBlockPick(AppCommandState& st, double wx, double wy, double wz,
       const ray3d::Vec3 pick{static_cast<double>(wx), static_cast<double>(wy), static_cast<double>(wz)};
       const std::string armed = st.insertBlockName;
       int runIdx = -1;
-      // At a run's END the part joins the pipe there (step 2): splicing would cut the pipe and leave a
-      // sliver beyond the part.
-      if (CadPipeRunUnderPick(st, pick, &runIdx) && !CadPipeRunEndUnderPick(st, runIdx, pick)) {
+      if (PickLandsOnPipeRun(st, pick, &runIdx)) {
         st.insertBlockPipeSpliceArmed = false;
         stepengine::EndSession(st);
         if (CadPipeFitNamedAtPick(st, runIdx, armed, pick, log))

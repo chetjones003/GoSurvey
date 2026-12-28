@@ -68,6 +68,7 @@ target_sources(gosurvey_geometry PRIVATE
     src/geometry/src/brep_chamfer.cpp
     src/geometry/src/brep_query.cpp
     src/geometry/src/brep_primitives.cpp
+    src/geometry/src/brep_pipe_fittings.cpp
     src/geometry/src/brep_sweep.cpp
     src/geometry/src/brep_slice.cpp
     src/geometry/src/brep_section.cpp
@@ -365,6 +366,8 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/CadCommands_Ucs.cpp
   src/commands/CadBlocks.cpp
   src/commands/blocks/CadBlockEditorCommands.cpp
+  # Document code, built here until block definitions stop needing CadEntities.hpp.
+  src/document/src/StandardPipeParts.cpp
   src/commands/pipe/CadPipeCatalogCommands.cpp
   src/commands/CadColor.cpp
   src/commands/CadCoordinateFrame.cpp
@@ -412,6 +415,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/f2f/CadRawObsCommands.cpp)
 set_source_files_properties(src/commands/f2f/CadFieldToFinishCommands.cpp src/commands/f2f/CadRawObsCommands.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+set_source_files_properties(src/document/src/StandardPipeParts.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 gosurvey_prebuilt_current(_io_prebuilt gosurvey_io SOURCES ${GOSURVEY_IO_SOURCES} BUILD_FILES cmake/Engine.cmake)
 gosurvey_prebuilt_current(_domain_prebuilt gosurvey_domain SOURCES ${GOSURVEY_DOMAIN_SOURCES} BUILD_FILES cmake/Engine.cmake)
 # Each library is taken prebuilt on its own fingerprint: they link like any two static libraries, and

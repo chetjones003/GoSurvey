@@ -13,6 +13,7 @@ std::string_view CadPipePaletteCategoryLabel(CadPipePaletteCategory c) {
     case CadPipePaletteCategory::Flanges: return "Flanges";
     case CadPipePaletteCategory::Valves: return "Valves";
     case CadPipePaletteCategory::Nozzles: return "Nozzles";
+    case CadPipePaletteCategory::Olets: return "Olets";
     case CadPipePaletteCategory::Other: return "Other";
     case CadPipePaletteCategory::Fittings:
     default: return "Fittings";
@@ -24,6 +25,7 @@ std::string_view CadPipePaletteCategoryPlural(CadPipePaletteCategory c) {
     case CadPipePaletteCategory::Flanges: return "flanges";
     case CadPipePaletteCategory::Valves: return "valves";
     case CadPipePaletteCategory::Nozzles: return "nozzles";
+    case CadPipePaletteCategory::Olets: return "olets";
     case CadPipePaletteCategory::Other: return "other parts";
     case CadPipePaletteCategory::Fittings:
     default: return "fittings";
@@ -38,6 +40,7 @@ CadPipePaletteCategory CadPipePaletteCategoryOf(CadPipePartType t) {
     case CadPipePartType::Cross:
     case CadPipePartType::Reducer:
     case CadPipePartType::Coupling:
+    case CadPipePartType::Cap:
       return CadPipePaletteCategory::Fittings;
     case CadPipePartType::Flange:
       return CadPipePaletteCategory::Flanges;
@@ -45,7 +48,8 @@ CadPipePaletteCategory CadPipePaletteCategoryOf(CadPipePartType t) {
       return CadPipePaletteCategory::Valves;
     case CadPipePartType::Nozzle:
       return CadPipePaletteCategory::Nozzles;
-    case CadPipePartType::Cap:
+    case CadPipePartType::Olet:
+      return CadPipePaletteCategory::Olets;
     case CadPipePartType::Other:
     case CadPipePartType::None:
     default:
@@ -69,13 +73,20 @@ void CadPipePaletteCollectRows(const std::vector<CadBlockLibraryEntry>& entries,
       continue;
     if (CadPipePaletteCategoryOf(e.partType) != category)
       continue;
-    double nps = 0.0;
-    if (!CadParsePipeNominalSizeInches(e.nominalSize, &nps))
-      continue;
-    if (std::fabs(nps - runNps) > 1e-9)
-      continue;
-    out->push_back(e);
+    // A reducer joins the run by either end; any other part's second size is its branch.
+    const bool fits = !e.nominalSize.empty() && CadPipeSizeSuits(e.nominalSize, runNominalSize);
+    const bool smallEndFits = e.partType == CadPipePartType::Reducer && !e.secondSize.empty() &&
+                              CadPipeSizeSuits(e.secondSize, runNominalSize);
+    if (fits || smallEndFits)
+      out->push_back(e);
   }
+  const auto secondNps = [](const CadBlockLibraryEntry& e) {
+    double nps = 0.0;
+    return CadParsePipeNominalSizeInches(e.secondSize, &nps) ? nps : 0.0;
+  };
+  std::stable_sort(out->begin(), out->end(), [&](const CadBlockLibraryEntry& a, const CadBlockLibraryEntry& b) {
+    return secondNps(a) < secondNps(b);
+  });
 
   if (runClass == CadPipePressureClass::None)
     return;  // the run states no class, so every size match stands
@@ -160,9 +171,49 @@ bool CadPipePaletteArmPart(AppCommandState& st, const CadBlockLibraryEntry& entr
   return true;
 }
 
-bool CadPipeCatalogFind(AppCommandState& st, CadPipePartType partType, const std::string& nominalSize,
-                        CadPipePressureClass pressureClass, std::string* outBlockName,
+namespace {
+
+/// The standard part for \p q: the one of its kind placed automatically, unless \p q's pressure class rules it
+/// out. Null with \p why when there is none, or when several differ in something \p q leaves open.
+const CadBlockLibraryEntry* FindStandardMatch(const std::vector<CadBlockLibraryEntry>& entries,
+                                              const CadPipeCatalogQuery& q, std::string* why) {
+  std::vector<const CadBlockLibraryEntry*> matches;
+  bool anySecondSize = false;
+  bool anyByHand = false;
+  for (const CadBlockLibraryEntry& e : entries) {
+    if (!e.standard || e.partType != q.partType || !CadPipeSizeSuits(e.nominalSize, q.nominalSize))
+      continue;
+    if (q.pressureClass != CadPipePressureClass::None && e.pressureClass != CadPipePressureClass::None &&
+        e.pressureClass != q.pressureClass)
+      continue;
+    if (q.secondSize.empty() ? !e.secondSize.empty()
+                             : e.secondSize.empty() || !CadPipeSizeSuits(e.secondSize, q.secondSize)) {
+      anySecondSize = true;
+      continue;
+    }
+    if (e.automatic)
+      matches.push_back(&e);
+    else
+      anyByHand = true;
+  }
+  if (matches.size() == 1)
+    return matches.front();
+  if (matches.size() > 1)
+    *why = "several match; give a pressure class";
+  else if (anyByHand)
+    *why = "pick one from the Pipe Fittings window";
+  else if (anySecondSize && q.secondSize.empty())
+    *why = "give the branch or small-end size too";
+  return nullptr;
+}
+
+}  // namespace
+
+bool CadPipeCatalogFind(AppCommandState& st, const CadPipeCatalogQuery& query, std::string* outBlockName,
                         std::vector<std::string>& log) {
+  const CadPipePartType partType = query.partType;
+  const std::string& nominalSize = query.nominalSize;
+  const CadPipePressureClass pressureClass = query.pressureClass;
   if (!outBlockName)
     return false;
   outBlockName->clear();
@@ -180,7 +231,8 @@ bool CadPipeCatalogFind(AppCommandState& st, CadPipePartType partType, const std
 
   std::vector<const CadBlockLibraryEntry*> sizeTypeMatches;
   for (const CadBlockLibraryEntry& e : entries) {
-    if (e.isFitting && e.partType == partType && e.nominalSize == nominalSize)
+    if (!e.standard && e.isFitting && e.partType == partType && e.nominalSize == nominalSize &&
+        (query.secondSize.empty() || e.secondSize == query.secondSize))
       sizeTypeMatches.push_back(&e);
   }
 
@@ -188,13 +240,33 @@ bool CadPipeCatalogFind(AppCommandState& st, CadPipePartType partType, const std
   const std::string classDesc = pressureClass == CadPipePressureClass::None
                                     ? std::string()
                                     : (" " + std::string(CadPipePressureClassTag(pressureClass)));
-  const auto refuseNoMatch = [&]() {
-    log.push_back("PIPECATALOG - no " + partTag + " found for " + nominalSize + classDesc +
+  const std::string sizeDesc = nominalSize + (query.secondSize.empty() ? "" : " x " + query.secondSize);
+  const auto importEntry = [&](const CadBlockLibraryEntry& entry) {
+    if (!CadBlocksImportLibraryEntry(st, entry, log)) {
+      log.push_back("PIPECATALOG - found \"" + entry.name + "\" but it failed to import.");
+      return false;
+    }
+    *outBlockName = entry.name;
+    log.push_back("PIPECATALOG - " + partTag + " " + sizeDesc + classDesc + " -> \"" + entry.name + "\".");
+    return true;
+  };
+  // Nothing of the user's own fits, so a standard part may.
+  const auto useStandardOrRefuse = [&]() {
+    std::string why;
+    if (query.standardParts) {
+      if (const CadBlockLibraryEntry* standard = FindStandardMatch(entries, query, &why))
+        return importEntry(*standard);
+    }
+    if (!why.empty()) {
+      log.push_back("PIPECATALOG - " + partTag + " " + sizeDesc + classDesc + ": " + why + ".");
+      return false;
+    }
+    log.push_back("PIPECATALOG - no " + partTag + " found for " + sizeDesc + classDesc +
                   ". Import or LIBEXPORT a matching fitting first, or PIPECATALOG with a different size/class.");
     return false;
   };
   if (sizeTypeMatches.empty())
-    return refuseNoMatch();
+    return useStandardOrRefuse();
 
   // A requested class prefers an EXACT match; if none is tagged for that class, fall back to a
   // class-agnostic part (pressureClass == None on the library entry) rather than refusing outright
@@ -214,7 +286,7 @@ bool CadPipeCatalogFind(AppCommandState& st, CadPipePartType partType, const std
     chosen = sizeTypeMatches;
   }
   if (chosen.empty())
-    return refuseNoMatch();
+    return useStandardOrRefuse();
 
   if (chosen.size() > 1) {
     std::string names;
@@ -231,12 +303,5 @@ bool CadPipeCatalogFind(AppCommandState& st, CadPipePartType partType, const std
     return false;
   }
 
-  const CadBlockLibraryEntry entry = *chosen.front();  // copy: CadBlocksImportLibraryEntry mutates st
-  if (!CadBlocksImportLibraryEntry(st, entry, log)) {
-    log.push_back("PIPECATALOG - found \"" + entry.name + "\" but it failed to import.");
-    return false;
-  }
-  *outBlockName = entry.name;
-  log.push_back("PIPECATALOG - " + partTag + " " + nominalSize + classDesc + " -> \"" + entry.name + "\".");
-  return true;
+  return importEntry(*chosen.front());
 }

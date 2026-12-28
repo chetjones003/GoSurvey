@@ -354,8 +354,8 @@ void RunPipeCatalog(AppCommandState& st, const std::string& argsStr,
   std::string partTypeTok, sizeTok, classTok;
   args >> partTypeTok >> sizeTok;
   if (partTypeTok.empty() || sizeTok.empty()) {
-    log.push_back("PIPECATALOG - usage: PIPECATALOG <part type> <nominal size> [pressure class]. Part "
-                  "types: elbow-90, elbow-45, tee, cross, reducer, flange, valve, coupling, cap, "
+    log.push_back("PIPECATALOG - usage: PIPECATALOG <part type> <nominal size> [branch or small-end size] "
+                  "[pressure class]. Part types: elbow-90, elbow-45, tee, olet, cross, reducer, flange, valve, coupling, cap, "
                   "nozzle, other.");
     return;
   }
@@ -364,16 +364,21 @@ void RunPipeCatalog(AppCommandState& st, const std::string& argsStr,
     log.push_back("PIPECATALOG - unknown part type \"" + partTypeTok + "\".");
     return;
   }
-  CadPipePressureClass pressureClass = CadPipePressureClass::None;
-  if (args >> classTok) {
-    pressureClass = ParseCadPipePressureClass(classTok);
-    if (pressureClass == CadPipePressureClass::None) {
+  CadPipeCatalogQuery query{partType, sizeTok};
+  while (args >> classTok) {
+    double nps = 0.0;
+    if (query.secondSize.empty() && CadParsePipeNominalSizeInches(classTok, &nps)) {
+      query.secondSize = classTok;
+      continue;
+    }
+    query.pressureClass = ParseCadPipePressureClass(classTok);
+    if (query.pressureClass == CadPipePressureClass::None) {
       log.push_back("PIPECATALOG - unknown pressure class \"" + classTok + "\". Use CS150 or CS300.");
       return;
     }
   }
   std::string blockName;
-  (void)CadPipeCatalogFind(st, partType, sizeTok, pressureClass, &blockName, log);
+  (void)CadPipeCatalogFind(st, query, &blockName, log);
 }
 
 void RunFeatureLineList(AppCommandState& st, const std::string&, std::vector<std::string>& log) {
@@ -554,7 +559,7 @@ void RegisterPipeSiteCommands(CommandRegistry& reg) {
              HandlePipingSystemCommand(args, st, log);
            }});
   reg.Add({"pipecatalog", "pcat",
-           "Look up a fitting in the library by size/class/type: PIPECATALOG <part type> <size> [class]",
+           "Look up a fitting in the library by size/class/type: PIPECATALOG <part type> <size> [second size] [class]",
            CadCommandKind::None, false, true, &RunPipeCatalog});
   reg.Add({"pipepalette", "pipepal",
            "Toggle the Pipe Fittings palette (REQ-350)",
@@ -563,13 +568,13 @@ void RegisterPipeSiteCommands(CommandRegistry& reg) {
              CadPipePaletteSetOpen(st, !st.pipeFittingPaletteOpen, log);
            }});
   reg.Add({"pipefit", "pfit",
-           "Place a catalog fitting on the selected pipe run: PIPEFIT <part type>",
+           "Place a catalog fitting on the selected pipe run: PIPEFIT <part type> [second size]",
            CadCommandKind::PipeFit, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              std::istringstream iss(args);
-             std::string partTypeTok;
-             iss >> partTypeTok;
-             StartPipeFitCommand(st, partTypeTok, log);
+             std::string partTypeTok, secondSizeTok;
+             iss >> partTypeTok >> secondSizeTok;
+             StartPipeFitCommand(st, partTypeTok, secondSizeTok, log);
            }});
   reg.Add({"pipesplit", "psplit",
            "Split the selected pipe run at a picked station",
