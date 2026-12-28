@@ -327,6 +327,11 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
 
   // Working in-memory model owned by the dialog (zero mutation of drawing state until Apply!).
   f2f::FieldCodeLibrary working = m_State.drawing.fieldToFinish.library;
+  // Loading a preset or a file replaces the codes, not the typo fixes this drawing remembers.
+  const auto keepRememberedFixes = [&](const std::vector<f2f::FieldCodeAlias>& remembered) {
+    for (const f2f::FieldCodeAlias& a : remembered)
+      if (!working.FindAlias(a.fromCode)) working.SetAlias(a.fromCode, a.toCode);
+  };
   int selectedIndex = working.entries.empty() ? -1 : 0;
   KindFilter activeFilter = KindFilter::All;
 
@@ -1128,6 +1133,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     f2f::FieldCodeLibrary out;
     out.name = ToUtf8(nameEdit->text().trimmed());
     if (out.name.empty()) out.name = "Custom Template";
+    out.aliases = working.aliases;
     for (f2f::FieldCodeEntry e : working.entries) {
       e.code = f2f::UpperAscii(e.code);
       if (e.code.empty()) continue;
@@ -1196,6 +1202,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   };
 
   connect(loadPresetBtn, &QPushButton::clicked, &dialog, [&] {
+    const std::vector<f2f::FieldCodeAlias> remembered = working.aliases;
     switch (presetCombo->currentIndex()) {
       case 0: working = m_State.drawing.fieldToFinish.library; break;
       case 1: working = f2f::DefaultFieldCodeLibrary(); break;
@@ -1207,6 +1214,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
         working.name = "Custom Template";
         break;
     }
+    keepRememberedFixes(remembered);
     nameEdit->setText(Utf8(working.name));
     selectedIndex = working.entries.empty() ? -1 : 0;
     rebuildTable();
@@ -1315,9 +1323,12 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
         }
         if (!updated) working.entries.push_back(incoming);
       }
+      for (const f2f::FieldCodeAlias& a : imported.aliases) working.SetAlias(a.fromCode, a.toCode);
       rebuildTable();
     } else if (modeBox.clickedButton() == replaceBtn) {
+      const std::vector<f2f::FieldCodeAlias> remembered = working.aliases;
       working = std::move(imported);
+      keepRememberedFixes(remembered);
       nameEdit->setText(Utf8(working.name));
       selectedIndex = working.entries.empty() ? -1 : 0;
       rebuildTable();

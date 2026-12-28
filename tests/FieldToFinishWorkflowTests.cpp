@@ -1331,6 +1331,9 @@ TEST_CASE("F2F Issue #1864: automatic arcs are labelled, can be kept straight, a
       MakeSurveyPt(8, 1000.0 + 50.0 * std::cos(next), 2000.0 + 50.0 * std::sin(next), 10.0, "EP1"));
   CHECK(RebuildFieldToFinish(grown, &log).curvesFitted == 1);
   for (const EntityAttributes& a : grown.drawing.cadAnnotationAttrs) CHECK(a.fieldToFinishKey.empty());
+  grown.drawing.surveyPoints.erase(grown.drawing.surveyPoints.begin());  // now both ends differ
+  CHECK(RebuildFieldToFinish(grown, &log).curvesFitted == 1);
+  for (const EntityAttributes& a : grown.drawing.cadAnnotationAttrs) CHECK(a.fieldToFinishKey.empty());
 
   // Detaching the line takes its label along.
   st.selection = {{SelectedEntity::Type::Polyline, 0}};

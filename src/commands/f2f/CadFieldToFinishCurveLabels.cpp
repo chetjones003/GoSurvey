@@ -52,6 +52,18 @@ void PlaceFrame(const AppCommandState& st, CadAnnotation& label) {
   CadMtextPlaceFrame(label, (static_cast<double>(longest) + 2.0) * h, kLineFrame * static_cast<double>(lines) * h);
 }
 
+/// True when the arc \p c has a segment in common with the arc of the label \p key. Neither end has to match: shots
+/// may have been added or deleted at both. Shots run in ascending point order, once around for a closed string.
+bool SameArc(const f2f::ParsedFieldToFinishKey& key, const f2f::GeneratedString& gs, const f2f::FittedCurve& c) {
+  if (key.code != gs.code || key.stringNumber != gs.stringNumber) return false;
+  const int from = key.curveFromPointId, to = key.curveToPointId;
+  const auto inKey = [&](int id) { return from < to ? id >= from && id <= to : id >= from || id <= to; };
+  const std::size_t n = gs.vertexCount();
+  for (std::size_t k = 0; k + 1 < c.shotCount; ++k)
+    if (inKey(gs.pointIds[(c.fromVertex + k) % n]) && inKey(gs.pointIds[(c.fromVertex + k + 1) % n])) return true;
+  return false;
+}
+
 /// Puts the label outside the middle of the curve, along its tangent and never upside down.
 void PlaceLabel(const AppCommandState& st, const f2f::FittedCurve& c, double z, CadAnnotation& label) {
   const double middle = c.startAngleRad + 0.5 * c.sweepRad;
@@ -80,7 +92,7 @@ void SyncFieldToFinishCurveLabels(AppCommandState& st, const f2f::FieldToFinishR
   };
   std::vector<std::pair<std::string, Wanted>> wanted;
   if (d.fieldToFinish.curveLabels != DrawingContent::CurveLabelContent::Off) {
-    // A detached label still stands for its arc when the arc gains or loses shots at one end.
+    // A detached label still stands for its arc when the arc gains or loses shots.
     std::vector<f2f::ParsedFieldToFinishKey> detached;
     for (const std::string& key : d.fieldToFinish.detachedKeys)
       if (f2f::ParsedFieldToFinishKey parsed = f2f::ParseFieldToFinishKey(key); parsed.isCurveLabel)
@@ -89,10 +101,8 @@ void SyncFieldToFinishCurveLabels(AppCommandState& st, const f2f::FieldToFinishR
       for (const f2f::FittedCurve& c : gs.curves) {
         if (c.keptStraight) continue;
         const int from = gs.pointIds[c.fromVertex], to = gs.pointIds[c.toVertex];
-        const bool freed = std::any_of(detached.begin(), detached.end(), [&](const f2f::ParsedFieldToFinishKey& k) {
-          return k.code == gs.code && k.stringNumber == gs.stringNumber &&
-                 (k.curveFromPointId == from || k.curveToPointId == to);
-        });
+        const bool freed = std::any_of(detached.begin(), detached.end(),
+                                       [&](const f2f::ParsedFieldToFinishKey& k) { return SameArc(k, gs, c); });
         std::string key = f2f::CurveLabelKey(gs.stringKey, from, to);
         if (!freed) wanted.emplace_back(std::move(key), Wanted{&gs, &c});
       }

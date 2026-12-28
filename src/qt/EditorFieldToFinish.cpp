@@ -133,6 +133,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     };
 
     makeText(ColCode, e.code);
+    table->item(row, ColCode)->setData(Qt::UserRole, Utf8(e.labelStyleName));  // no column of its own
 
     auto* kindCombo = new QComboBox(table);
     kindCombo->addItems({"Point", "Line"});
@@ -161,11 +162,17 @@ void EditorWindow::ShowFieldToFinishLibrary() {
             [arcCombo](int kind) { arcCombo->setEnabled(kind == 1); });
   };
 
+  // The remembered typo fixes are not in the table: Field Review adds and removes them. They stay with the drawing
+  // whatever happens to the codes here; an imported library can add to them.
+  f2f::FieldCodeLibrary remembered;
+  remembered.aliases = m_State.drawing.fieldToFinish.library.aliases;
+
   auto populateTable = [&](const f2f::FieldCodeLibrary& lib) {
     const QSignalBlocker block(table);
     table->setRowCount(0);
     nameEdit->setText(Utf8(lib.name));
     for (const f2f::FieldCodeEntry& e : lib.entries) addEntryRow(e);
+    for (const f2f::FieldCodeAlias& a : lib.aliases) remembered.SetAlias(a.fromCode, a.toCode);
     table->resizeColumnsToContents();
     table->setColumnWidth(ColCode, std::max(table->columnWidth(ColCode), 74));
     table->setColumnWidth(ColKind, std::max(table->columnWidth(ColKind), 104));
@@ -196,6 +203,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     e.breakline = table->item(row, ColBreakline) && table->item(row, ColBreakline)->checkState() == Qt::Checked;
     e.connect3d = !table->item(row, Col3D) || table->item(row, Col3D)->checkState() == Qt::Checked;
     e.pointStyleName = cellText(ColPointStyle);
+    if (auto* item = table->item(row, ColCode)) e.labelStyleName = ToUtf8(item->data(Qt::UserRole).toString());
     e.blockName = cellText(ColBlockName);
     bool ok = false;
     const double sc = table->item(row, ColBlockScale) ? table->item(row, ColBlockScale)->text().toDouble(&ok) : 1.0;
@@ -210,6 +218,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
     f2f::FieldCodeLibrary lib;
     lib.name = ToUtf8(nameEdit->text().trimmed());
     if (lib.name.empty()) lib.name = "Custom";
+    lib.aliases = remembered.aliases;
     for (int row = 0; row < table->rowCount(); ++row) {
       if (auto entry = readRowFromUi(row, /*allowBlankCode=*/false)) {
         lib.entries.push_back(std::move(*entry));
@@ -360,6 +369,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
         }
         if (!updated) merged.entries.push_back(incoming);
       }
+      for (const f2f::FieldCodeAlias& a : imported.aliases) merged.SetAlias(a.fromCode, a.toCode);
       populateTable(merged);
       applyFilter();
     } else if (modeBox.clickedButton() == replaceBtn) {
