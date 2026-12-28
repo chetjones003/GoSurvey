@@ -24,6 +24,7 @@ Field codes are **case-insensitive** (`ep1 beg` and `EP1 BEG` are identical). Co
 | `CLO` | `CLS`, `C` | Close the active line string back to its first shot and end it | `BLDG1 CLO`, `C BLDG1` |
 | `PC` | — | Begin a circular arc; GoSurvey fits a true arc keeping **every surveyed shot and elevation** | `EP1 PC`, `PC EP1` |
 | `PT` | — | End the circular arc at this shot | `EP1 PT`, `PT EP1` |
+| `RECT` | — | Build a closed rectangle from 2 shots + width (`+`/R = right of travel, `-`/L = left) or 3 shots | `BLDG1 RECT 40`, `BLDG1 RECT L 40`, `BLDG1 RECT` |
 
 > **Tip:** Single-letter shorthands (`B`, `E`, `C`) automatically yield if your library defines that letter as a feature code.
 
@@ -54,6 +55,18 @@ Crews often forget `PC` and `PT`. For codes whose **Auto arc** setting is on, Go
 - **Limits:** Shots more than 75 degrees apart around the centre, such as building corners, and curves too flat to tell from a straight line stay straight. A regular outline of 5 or more equal sides does lie on a circle; choose **Keep straight segments** for it. Set the tolerance and the smallest and largest radius (2 ft and 5000 ft) under **Thresholds** in Field Review.
 - **Labels:** Each automatic arc gets a radius label, for example `R=50.00'`. Under **Arc labels** in `F2FLIBRARY`, choose **Off**, **Radius**, or **Radius, length, delta**. Labels are rebuilt with the linework and locked like it; `F2FDETACH` frees one to move or edit.
 - **Review:** `FIELDREVIEW` lists each automatic arc with its largest miss. **Accept arc** keeps it and clears it from the list. **Keep straight segments** draws those shots straight, also after later rebuilds. To change your mind, click **Restore dismissed**, then **Draw the arc again**.
+
+### Building squaring and `RECT` shape codes
+
+Building shots rarely land on exact 90° angles, and crews often cannot reach all four corners.
+
+- **Square up buildings:** For any line code with **Square corners** enabled (`BLDG` by default; toggle per code in `F2FLIBRARY` or `F2FTEMPLATE`), GoSurvey runs a global orthogonal least-squares fit on near-90° corners so rectangles, L/U/T buildings, and open building strings come out to exact 90° while intentional angled walls (such as 45° bay windows) stay untouched. Raw `SurveyPoint` coordinates never move — only the generated polyline moves.
+- **Tolerances and flags:** By default, corners within **±5°** of 90° and moving **≤ 0.50 ft** (0.15 m) are squared. Corners **5°–15°** off 90° or exceeding the max corner move limit are flagged as **Out-of-square corner** in `FIELDREVIEW` and left at their surveyed positions rather than forced. Adjust both tolerances under **Thresholds** in Field Review.
+- **Residual review & override:** `FIELDREVIEW` lists each squared building with its largest corner move, RMS move, and per-corner residuals. Click **Accept squared building** to clear it, or **Keep as surveyed** to leave that building at its raw shots across rebuilds (reversible via **Restore dismissed** → **Square building corners again**).
+- **2-shot rectangle (`RECT <width>`):** Shoot two corners of one wall and add `RECT` plus the perpendicular width on either shot (works on any line code):
+  - Positive width or `R` offsets **right of travel** (`BLDG1 BEG` → `BLDG1 RECT 40`, `BLDG1 RECT R 40`, `BLDG1 RECT 40R`, or `RECT 40 BLDG1`).
+  - Negative width or `L` offsets **left of travel** (`BLDG1 RECT -40`, `BLDG1 RECT L 40`, `BLDG1 RECT 40L`, or `RECT L 40 BLDG1`).
+- **3-shot rectangle (`RECT`):** Shoot two corners of one wall and a third shot on the opposite side with bare `RECT` (`BLDG1 BEG` → `BLDG1` → `BLDG1 RECT`); GoSurvey projects the perpendicular depth and closes all four exact-90° corners.
 
 ---
 
@@ -97,6 +110,8 @@ Run **`FIELDREVIEW`** (`F2FREVIEW`) to open the dockable **Field Review** QA pan
 | **Duplicate point** | Distinct shots within the horizontal tolerance (default 0.05 ft / 0.015 m) |
 | **TIN surface spike** | Linked F2F surface vertices deviating sharply from surrounding neighbors (default 10 ft / 3 m) |
 | **Fitted arc** | Arcs drawn without `PC` / `PT`, with the radius and the farthest shot from the circle, to accept or keep straight |
+| **Squared building** | Buildings squared to exact 90° by least squares, with largest corner move and per-corner residuals, to accept or keep as surveyed |
+| **Out-of-square corner** | Near-90° building corners outside the angle or max-move tolerance, flagged and left at their surveyed position |
 
 ### Typo-tolerant codes & remembered fixes
 
@@ -138,7 +153,7 @@ Run **`F2FTEMPLATE`** (`F2FTEMPLATES`, `CODETEMPLATE`) — or click **Template C
 
 GoSurvey ships ready-to-edit spreadsheet templates in `resources/field-code-templates/` (open it directly from `F2FTEMPLATE → Open Templates Folder`):
 
-- **`GoSurvey-Field-Code-Template.xlsx`** — Microsoft Excel workbook with `Field Codes` (frozen headers, filters, and dropdown validation for `Kind`, `Breakline`, `3D`, and `Auto Arc`), `Instructions`, and `More Code Ideas`.
+- **`GoSurvey-Field-Code-Template.xlsx`** — Microsoft Excel workbook with `Field Codes` (frozen headers, filters, and dropdown validation for `Kind`, `Breakline`, `3D`, `Auto Arc`, and `Square Corners`), `Instructions`, and `More Code Ideas`.
 - **`GoSurvey-Field-Code-Template-Google-Sheets.xlsx`** — Google Sheets edition (`File → Import → Upload` in Google Sheets, then `File → Download → Microsoft Excel (.xlsx)` or `Comma Separated Values (.csv)`).
 - **`GoSurvey-Field-Code-Template-Google-Sheets.csv`** — Direct UTF-8 CSV template for quick import into Google Sheets or GoSurvey.
 

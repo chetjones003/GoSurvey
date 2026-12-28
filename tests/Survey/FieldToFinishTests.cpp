@@ -970,4 +970,368 @@ TEST_CASE("Arc fit limits follow the drawing units", "[f2f][survey]") {
   CHECK(DefaultFieldReviewThresholds(2).arcTolerance == Catch::Approx(0.10));
   CHECK(DefaultFieldReviewThresholds(6).arcTolerance == Catch::Approx(0.03048));
   CHECK(DefaultFieldReviewThresholds(6).arcMaxRadius == Catch::Approx(1524.0));
+  CHECK(DefaultFieldReviewThresholds(2).buildingSquareAngleDeg == Catch::Approx(5.0));
+  CHECK(DefaultFieldReviewThresholds(2).buildingSquareMaxMove == Catch::Approx(0.50));
+  CHECK(DefaultFieldReviewThresholds(6).buildingSquareAngleDeg == Catch::Approx(5.0));
+  CHECK(DefaultFieldReviewThresholds(6).buildingSquareMaxMove == Catch::Approx(0.1524));
+}
+
+namespace {
+
+double CornerInteriorAngleDeg(const GeneratedString& gs, std::size_t idx) {
+  const std::size_t n = gs.vertexCount();
+  const std::size_t prev = (idx + n - 1) % n;
+  const std::size_t next = (idx + 1) % n;
+  const double ux = gs.vertsXyz[idx * 3 + 0] - gs.vertsXyz[prev * 3 + 0];
+  const double uy = gs.vertsXyz[idx * 3 + 1] - gs.vertsXyz[prev * 3 + 1];
+  const double vx = gs.vertsXyz[next * 3 + 0] - gs.vertsXyz[idx * 3 + 0];
+  const double vy = gs.vertsXyz[next * 3 + 1] - gs.vertsXyz[idx * 3 + 1];
+  const double turn = std::fabs(std::atan2(ux * vy - uy * vx, ux * vx + uy * vy)) * (180.0 / kArcPi);
+  return 180.0 - turn;
+}
+
+}  // namespace
+
+TEST_CASE("F2F squares noisy buildings to exact 90 degrees and reports residuals (#1865)", "[f2f][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+  REQUIRE(lib.Find("BLDG") != nullptr);
+  CHECK(lib.Find("BLDG")->squareCorners);
+  CHECK_FALSE(lib.Find("FNC")->squareCorners);
+
+  SECTION("noisy rotated rectangle squares to exact 90 degrees without moving survey points") {
+    const double ang = 37.0 * kArcPi / 180.0;
+    const double c = std::cos(ang), s = std::sin(ang);
+    auto rot = [&](double u, double v) -> std::pair<double, double> {
+      return {100.0 + u * c - v * s, 200.0 + u * s + v * c};
+    };
+    const auto p0 = rot(0.0, 0.0);
+    const auto p1 = rot(40.0, 0.18);
+    const auto p2 = rot(39.85, 25.05);
+    const auto p3 = rot(0.10, 24.90);
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(101, p0.first, p0.second, 10.0, "BLDG1 BEG"),
+        MakePoint(102, p1.first, p1.second, 10.0, "BLDG1"),
+        MakePoint(103, p2.first, p2.second, 10.0, "BLDG1"),
+        MakePoint(104, p3.first, p3.second, 10.0, "BLDG1 CLO"),
+    };
+
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    REQUIRE(res.strings.size() == 1);
+    const GeneratedString& gs = res.strings[0];
+    REQUIRE(gs.closed);
+    REQUIRE(gs.vertexCount() == 4);
+    REQUIRE(gs.buildingSquare.active);
+    CHECK_FALSE(gs.buildingSquare.keptUnsquared);
+    CHECK(gs.buildingSquare.squaredCornerCount == 4);
+    CHECK(gs.buildingSquare.flaggedCornerCount == 0);
+    CHECK(gs.buildingSquare.maxMove > 0.01);
+    CHECK(gs.buildingSquare.maxMove < 0.25);
+    CHECK(gs.buildingSquare.rmsMove > 0.0);
+
+    for (std::size_t k = 0; k < 4; ++k) {
+      CHECK(CornerInteriorAngleDeg(gs, k) == Catch::Approx(90.0).margin(1e-7));
+      const BuildingCornerResidual& cr = gs.buildingSquare.corners[k];
+      CHECK(cr.status == BuildingCornerStatus::Squared);
+      CHECK(cr.deltaX == Catch::Approx(gs.vertsXyz[k * 3 + 0] - pts[k].easting).margin(1e-9));
+      CHECK(cr.deltaY == Catch::Approx(gs.vertsXyz[k * 3 + 1] - pts[k].northing).margin(1e-9));
+      CHECK(cr.moveDistance == Catch::Approx(std::hypot(cr.deltaX, cr.deltaY)).margin(1e-9));
+    }
+
+    const auto review = RunSurveyFieldReview(pts, lib, res, DefaultFieldReviewThresholds(2));
+    int sqCount = 0;
+    int cornerFlags = 0;
+    for (const FieldReviewItem& it : review) {
+      if (it.kind == ReviewIssueKind::SquaredBuilding) {
+        ++sqCount;
+        CHECK(it.reason.find("Residuals:") != std::string::npos);
+        CHECK(it.reason.find("Pt 101") != std::string::npos);
+      }
+      if (it.kind == ReviewIssueKind::OutOfSquareCorner) ++cornerFlags;
+    }
+    CHECK(sqCount == 1);
+    CHECK(cornerFlags == 0);
+  }
+
+  SECTION("L-shaped building squares all 6 corners to exact 90 degrees") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 0.0, "BLDG1 BEG"),
+        MakePoint(2, 40.0, 0.15, 0.0, "BLDG1"),
+        MakePoint(3, 39.9, 15.0, 0.0, "BLDG1"),
+        MakePoint(4, 20.1, 15.1, 0.0, "BLDG1"),
+        MakePoint(5, 20.0, 30.0, 0.0, "BLDG1"),
+        MakePoint(6, -0.1, 29.9, 0.0, "BLDG1 CLO"),
+    };
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    REQUIRE(res.strings.size() == 1);
+    const GeneratedString& gs = res.strings[0];
+    REQUIRE(gs.buildingSquare.squaredCornerCount == 6);
+    CHECK(gs.buildingSquare.flaggedCornerCount == 0);
+    for (std::size_t k = 0; k < 6; ++k) {
+      CHECK(CornerInteriorAngleDeg(gs, k) == Catch::Approx(90.0).margin(1e-7));
+    }
+  }
+
+  SECTION("building with a 45-degree bay window squares 90-degree corners and leaves the bay quiet") {
+    // Main rectangle 40x30 with a 45-degree chamfer cutting the NE corner: (30,30) -> (40,20).
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 0.0, "BLDG1 BEG"),
+        MakePoint(2, 40.0, 0.12, 0.0, "BLDG1"),
+        MakePoint(3, 40.05, 20.0, 0.0, "BLDG1"),
+        MakePoint(4, 30.0, 30.05, 0.0, "BLDG1"),
+        MakePoint(5, -0.08, 30.0, 0.0, "BLDG1 CLO"),
+    };
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    REQUIRE(res.strings.size() == 1);
+    const GeneratedString& gs = res.strings[0];
+    CHECK(gs.buildingSquare.squaredCornerCount == 3);
+    CHECK(gs.buildingSquare.flaggedCornerCount == 0);
+    CHECK(CornerInteriorAngleDeg(gs, 0) == Catch::Approx(90.0).margin(1e-7));
+    CHECK(CornerInteriorAngleDeg(gs, 1) == Catch::Approx(90.0).margin(1e-7));
+    CHECK(CornerInteriorAngleDeg(gs, 4) == Catch::Approx(90.0).margin(1e-7));
+    CHECK(gs.buildingSquare.corners[2].status == BuildingCornerStatus::LeftFree);
+    CHECK(gs.buildingSquare.corners[3].status == BuildingCornerStatus::LeftFree);
+
+    const auto review = RunSurveyFieldReview(pts, lib, res, DefaultFieldReviewThresholds(2));
+    for (const FieldReviewItem& it : review) {
+      CHECK(it.kind != ReviewIssueKind::OutOfSquareCorner);
+    }
+  }
+
+  SECTION("open 3-shot building string squares its interior corner without closing") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 0.0, "BLDG1 BEG"),
+        MakePoint(2, 20.0, 0.0, 0.0, "BLDG1"),
+        MakePoint(3, 20.3, 20.0, 0.0, "BLDG1 END"),
+    };
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    REQUIRE(res.strings.size() == 1);
+    const GeneratedString& gs = res.strings[0];
+    CHECK_FALSE(gs.closed);
+    CHECK(gs.buildingSquare.squaredCornerCount == 1);
+    CHECK(CornerInteriorAngleDeg(gs, 1) == Catch::Approx(90.0).margin(1e-7));
+  }
+
+  SECTION("out-of-angle-tolerance corner is flagged and stays at its exact surveyed position") {
+    // Corners at Pt 1 and Pt 2 are noisy near-90° (squared); Pt 3 (~81°) and Pt 4 (~99°) are outside +-5° tolerance.
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.12, 0.08, 0.0, "BLDG1 BEG"),
+        MakePoint(2, 30.0, -0.06, 0.0, "BLDG1"),
+        MakePoint(3, 30.0, 20.0, 0.0, "BLDG1"),
+        MakePoint(4, 0.0, 15.2, 0.0, "BLDG1 CLO"),
+    };
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    REQUIRE(res.strings.size() == 1);
+    const GeneratedString& gs = res.strings[0];
+    CHECK(gs.buildingSquare.squaredCornerCount == 2);
+    CHECK(gs.buildingSquare.flaggedCornerCount == 2);
+    CHECK(gs.buildingSquare.corners[2].status == BuildingCornerStatus::OutOfAngleTol);
+    CHECK(gs.buildingSquare.corners[3].status == BuildingCornerStatus::OutOfAngleTol);
+    // Adjacent squared corners become exact 90°, while flagged corners do not move at all.
+    CHECK(CornerInteriorAngleDeg(gs, 0) == Catch::Approx(90.0).margin(1e-7));
+    CHECK(CornerInteriorAngleDeg(gs, 1) == Catch::Approx(90.0).margin(1e-7));
+    CHECK(gs.vertsXyz[2 * 3 + 0] == Catch::Approx(30.0).margin(1e-12));
+    CHECK(gs.vertsXyz[2 * 3 + 1] == Catch::Approx(20.0).margin(1e-12));
+    CHECK(gs.vertsXyz[3 * 3 + 0] == Catch::Approx(0.0).margin(1e-12));
+    CHECK(gs.vertsXyz[3 * 3 + 1] == Catch::Approx(15.2).margin(1e-12));
+    CHECK(gs.buildingSquare.corners[2].moveDistance == Catch::Approx(0.0).margin(1e-12));
+    CHECK(gs.buildingSquare.corners[3].moveDistance == Catch::Approx(0.0).margin(1e-12));
+    // Out-of-tolerance corner Pt 4 was not forced to 90 degrees.
+    CHECK(std::fabs(CornerInteriorAngleDeg(gs, 3) - 90.0) > 5.0);
+
+    const auto review = RunSurveyFieldReview(pts, lib, res, DefaultFieldReviewThresholds(2));
+    int flaggedItems = 0;
+    for (const FieldReviewItem& it : review) {
+      if (it.kind == ReviewIssueKind::OutOfSquareCorner) ++flaggedItems;
+    }
+    CHECK(flaggedItems == 2);
+  }
+
+  SECTION("line code with both squareCorners and arcFit fits arcs to post-squaring vertices") {
+    FieldCodeLibrary bothLib = lib;
+    FieldCodeEntry* bldg = nullptr;
+    for (FieldCodeEntry& e : bothLib.entries) {
+      if (e.code == "BLDG") {
+        e.squareCorners = true;
+        e.arcFit = ArcFit::HardEdge;
+        bldg = &e;
+      }
+    }
+    REQUIRE(bldg != nullptr);
+    // Noisy 90° corner at Pt 2 leading into a true R=20 arc along Pt 3..Pt 7.
+    std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 0.0, "BLDG1 BEG"),
+        MakePoint(2, 30.0, 0.25, 0.0, "BLDG1"),
+    };
+    for (int i = 0; i <= 4; ++i) {
+      const PlanShot p = OnCircle(50.0, 20.0, 20.0, 180.0 - 22.5 * i);
+      pts.push_back(MakePoint(3 + i, p.x, p.y, 0.0, i == 4 ? "BLDG1 END" : "BLDG1"));
+    }
+    const FieldToFinishResult res = BuildFieldToFinish(pts, bothLib);
+    REQUIRE(res.strings.size() == 1);
+    const GeneratedString& gs = res.strings[0];
+    CHECK(gs.buildingSquare.squaredCornerCount >= 1);
+    REQUIRE_FALSE(gs.curves.empty());
+    // Every vertex on each fitted curve must lie on the reported circle using the FINAL (post-squaring) vertsXyz.
+    for (const FittedCurve& c : gs.curves) {
+      for (std::size_t k = c.fromVertex; k <= c.toVertex; ++k) {
+        const double dist = std::hypot(gs.vertsXyz[k * 3 + 0] - c.centerX, gs.vertsXyz[k * 3 + 1] - c.centerY);
+        CHECK(std::fabs(dist - c.radius) <= c.maxResidual + 1e-6);
+        CHECK(std::fabs(dist - c.radius) <= 0.10 + 1e-6);
+      }
+    }
+  }
+
+  SECTION("corner exceeding max move cap is flagged rather than forced") {
+    // 100-ft wall skewed ~2.3 deg (within +-5 deg angle tol, but squaring would move corners ~1.0 ft > 0.50 ft cap).
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 0.0, "BLDG1 BEG"),
+        MakePoint(2, 100.0, 0.0, 0.0, "BLDG1"),
+        MakePoint(3, 100.0, 50.0, 0.0, "BLDG1"),
+        MakePoint(4, -2.0, 50.0, 0.0, "BLDG1 CLO"),
+    };
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    REQUIRE(res.strings.size() == 1);
+    const GeneratedString& gs = res.strings[0];
+    CHECK(gs.buildingSquare.flaggedCornerCount >= 1);
+    bool sawMoveCap = false;
+    for (const BuildingCornerResidual& cr : gs.buildingSquare.corners) {
+      CHECK(cr.moveDistance <= 0.50 + 1e-6);
+      if (cr.status == BuildingCornerStatus::ExceededMoveCap) {
+        sawMoveCap = true;
+        CHECK(cr.attemptedMove > 0.50);
+      }
+    }
+    CHECK(sawMoveCap);
+  }
+}
+
+TEST_CASE("F2F RECT shape codes build 2-shot and 3-shot rectangles (#1865)", "[f2f][survey]") {
+  const FieldCodeLibrary lib = DefaultFieldCodeLibrary();
+
+  SECTION("2-shot + width builds exact rectangle on right or left of travel") {
+    const std::vector<SurveyPoint> rightPts = {
+        MakePoint(1, 10.0, 20.0, 100.0, "BLDG1 BEG"),
+        MakePoint(2, 60.0, 20.0, 101.0, "BLDG1 RECT 40"),
+    };
+    const FieldToFinishResult rightRes = BuildFieldToFinish(rightPts, lib);
+    REQUIRE(rightRes.strings.size() == 1);
+    const GeneratedString& r = rightRes.strings[0];
+    REQUIRE(r.closed);
+    REQUIRE(r.fromRectCode);
+    REQUIRE(r.vertexCount() == 4);
+    // Travel is East (+X), so right of travel is South (-Y).
+    CHECK(r.vertsXyz[0] == Catch::Approx(10.0));
+    CHECK(r.vertsXyz[1] == Catch::Approx(20.0));
+    CHECK(r.vertsXyz[3] == Catch::Approx(60.0));
+    CHECK(r.vertsXyz[4] == Catch::Approx(20.0));
+    CHECK(r.vertsXyz[6] == Catch::Approx(60.0));
+    CHECK(r.vertsXyz[7] == Catch::Approx(-20.0));
+    CHECK(r.vertsXyz[9] == Catch::Approx(10.0));
+    CHECK(r.vertsXyz[10] == Catch::Approx(-20.0));
+    CHECK(r.pointIds == std::vector<int>({1, 2, 0, 0}));
+
+    // Left of travel via negative width, explicit L, trailing L, and prefix RECT L 40.
+    for (const char* secondCode : {"BLDG1 RECT -40", "BLDG1 RECT L 40", "BLDG1 RECT 40 L", "BLDG1 RECT 40L",
+                                   "RECT L 40 BLDG1"}) {
+      const std::vector<SurveyPoint> leftPts = {
+          MakePoint(1, 10.0, 20.0, 100.0, "BLDG1 BEG"),
+          MakePoint(2, 60.0, 20.0, 100.0, secondCode),
+      };
+      const FieldToFinishResult leftRes = BuildFieldToFinish(leftPts, lib);
+      CAPTURE(secondCode);
+      REQUIRE(leftRes.strings.size() == 1);
+      const GeneratedString& l = leftRes.strings[0];
+      REQUIRE(l.closed);
+      REQUIRE(l.vertexCount() == 4);
+      CHECK(l.vertsXyz[6] == Catch::Approx(60.0));
+      CHECK(l.vertsXyz[7] == Catch::Approx(60.0));
+      CHECK(l.vertsXyz[9] == Catch::Approx(10.0));
+      CHECK(l.vertsXyz[10] == Catch::Approx(60.0));
+    }
+
+    // RECT width on shot 1 completes when shot 2 arrives.
+    const std::vector<SurveyPoint> firstShotRect = {
+        MakePoint(1, 0.0, 0.0, 0.0, "BLDG1 RECT R 25"),
+        MakePoint(2, 0.0, 30.0, 0.0, "BLDG1"),
+    };
+    const FieldToFinishResult fRes = BuildFieldToFinish(firstShotRect, lib);
+    REQUIRE(fRes.strings.size() == 1);
+    REQUIRE(fRes.strings[0].vertexCount() == 4);
+    // Travel is North (+Y), so right of travel is East (+X).
+    CHECK(fRes.strings[0].vertsXyz[6] == Catch::Approx(25.0));
+    CHECK(fRes.strings[0].vertsXyz[7] == Catch::Approx(30.0));
+    CHECK(fRes.strings[0].vertsXyz[9] == Catch::Approx(25.0));
+    CHECK(fRes.strings[0].vertsXyz[10] == Catch::Approx(0.0));
+  }
+
+  SECTION("3-shot RECT builds exact rectangle from two sides or a shot on the opposite wall") {
+    const std::vector<SurveyPoint> pts = {
+        MakePoint(1, 0.0, 0.0, 50.0, "BLDG1 BEG"),
+        MakePoint(2, 40.0, 0.0, 50.0, "BLDG1"),
+        MakePoint(3, 25.0, 30.0, 50.0, "BLDG1 RECT"),
+    };
+    const FieldToFinishResult res = BuildFieldToFinish(pts, lib);
+    REQUIRE(res.strings.size() == 1);
+    const GeneratedString& gs = res.strings[0];
+    REQUIRE(gs.closed);
+    REQUIRE(gs.fromRectCode);
+    REQUIRE(gs.vertexCount() == 4);
+    CHECK(gs.vertsXyz[6] == Catch::Approx(40.0));
+    CHECK(gs.vertsXyz[7] == Catch::Approx(30.0));
+    CHECK(gs.vertsXyz[9] == Catch::Approx(0.0));
+    CHECK(gs.vertsXyz[10] == Catch::Approx(30.0));
+    for (std::size_t k = 0; k < 4; ++k) {
+      CHECK(CornerInteriorAngleDeg(gs, k) == Catch::Approx(90.0).margin(1e-7));
+    }
+
+    // RECT works on any line code (e.g. a concrete pad / walk), and produces no spurious Field Review alarms.
+    const std::vector<SurveyPoint> padPts = {
+        MakePoint(10, 0.0, 0.0, 10.0, "SW1 BEG"),
+        MakePoint(11, 20.0, 0.0, 10.0, "SW1 RECT 10"),
+    };
+    const FieldToFinishResult padRes = BuildFieldToFinish(padPts, lib);
+    REQUIRE(padRes.strings.size() == 1);
+    CHECK(padRes.strings[0].closed);
+    CHECK(padRes.strings[0].vertexCount() == 4);
+    const auto review = RunSurveyFieldReview(padPts, lib, padRes, DefaultFieldReviewThresholds(2));
+    CHECK(review.empty());
+  }
+
+  SECTION("prefix RECT preserves typo suggestion on mistyped building code") {
+    CHECK(ExtractUnmatchedBaseCode("RECT 40 BULD1", lib) == "BULD");
+    const auto cands = SuggestFieldCodeCandidates("RECT 40 BULD1", lib, 3);
+    REQUIRE_FALSE(cands.empty());
+    CHECK(cands[0].code == "BLDG");
+    CHECK(cands[0].suggestedRaw == "RECT 40 BLDG1");
+    const auto inferred = InferTypoMappingFromEdit("RECT 40 BULD1", "RECT 40 BLDG1", lib);
+    REQUIRE(inferred.has_value());
+    CHECK(inferred->first == "BULD");
+    CHECK(inferred->second == "BLDG");
+  }
+
+  SECTION("degenerate RECT failure keeps the active string open for continuation") {
+    // Coincident 2-shot RECT 40 fails; subsequent shots continue the same string instead of splitting.
+    const std::vector<SurveyPoint> dupPts = {
+        MakePoint(1, 0.0, 0.0, 0.0, "BLDG1 BEG"),
+        MakePoint(2, 0.0, 0.0, 0.0, "BLDG1 RECT 40"),
+        MakePoint(3, 40.0, 0.0, 0.0, "BLDG1"),
+        MakePoint(4, 40.0, 20.0, 0.0, "BLDG1 END"),
+    };
+    const FieldToFinishResult dupRes = BuildFieldToFinish(dupPts, lib);
+    REQUIRE(dupRes.strings.size() == 1);
+    CHECK_FALSE(dupRes.strings[0].fromRectCode);
+    CHECK(dupRes.strings[0].pointIds == std::vector<int>({1, 2, 3, 4}));
+
+    // Collinear 3-shot RECT fails; 4th shot continues the same string.
+    const std::vector<SurveyPoint> colPts = {
+        MakePoint(10, 0.0, 0.0, 0.0, "BLDG2 BEG"),
+        MakePoint(11, 20.0, 0.0, 0.0, "BLDG2"),
+        MakePoint(12, 40.0, 0.0, 0.0, "BLDG2 RECT"),
+        MakePoint(13, 40.0, 25.0, 0.0, "BLDG2 END"),
+    };
+    const FieldToFinishResult colRes = BuildFieldToFinish(colPts, lib);
+    REQUIRE(colRes.strings.size() == 1);
+    CHECK_FALSE(colRes.strings[0].fromRectCode);
+    CHECK(colRes.strings[0].pointIds == std::vector<int>({10, 11, 12, 13}));
+  }
 }

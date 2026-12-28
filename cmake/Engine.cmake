@@ -113,6 +113,7 @@ gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
     src/survey/src/TraverseReview.cpp
     src/survey/src/PointGroupRule.cpp
     src/survey/src/FieldArcFit.cpp
+    src/survey/src/FieldBuildingSquare.cpp
     src/survey/src/FieldToFinish.cpp
     src/survey/src/FieldReview.cpp
     src/survey/src/RawObservations.cpp

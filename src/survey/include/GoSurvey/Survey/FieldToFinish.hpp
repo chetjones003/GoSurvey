@@ -37,6 +37,7 @@ struct FieldCodeEntry {
   bool breakline = false;             ///< True: generated string feeds linked TIN surfaces as a breakline (Slice 3).
   bool connect3d = true;              ///< True: 3D vertices from point Z; false: flatten Z to 0.
   ArcFit arcFit = ArcFit::Off;        ///< Line codes: draw shots that lie on a circle as arcs (issue #1864).
+  bool squareCorners = false;         ///< Line codes: square near-90° corners by least squares (issue #1865).
   std::string pointStyleName;         ///< Optional SurveyPointStyleDefinition name; empty leaves point style alone.
   std::string labelStyleName;         ///< Optional SurveyPointLabelStyleDefinition name; empty leaves label style alone.
   std::string blockName;              ///< Optional CAD block definition name for a managed INSERT symbol.
@@ -45,8 +46,8 @@ struct FieldCodeEntry {
   [[nodiscard]] bool operator==(const FieldCodeEntry& o) const {
     return code == o.code && fullDescription == o.fullDescription && layer == o.layer && color == o.color &&
            linetype == o.linetype && kind == o.kind && breakline == o.breakline && connect3d == o.connect3d &&
-           arcFit == o.arcFit && pointStyleName == o.pointStyleName && labelStyleName == o.labelStyleName &&
-           blockName == o.blockName && blockScale == o.blockScale;
+           arcFit == o.arcFit && squareCorners == o.squareCorners && pointStyleName == o.pointStyleName &&
+           labelStyleName == o.labelStyleName && blockName == o.blockName && blockScale == o.blockScale;
   }
   [[nodiscard]] bool operator!=(const FieldCodeEntry& o) const { return !(*this == o); }
 };
@@ -104,10 +105,14 @@ struct ParsedCodeAction {
   bool close = false;        ///< CLO / CLS / C — close the active string back to its first shot and finish it.
   bool beginCurve = false;   ///< PC — begin circular arc at this shot.
   bool endCurve = false;     ///< PT — end circular arc at this shot.
+  bool rect = false;         ///< RECT — build a 2-shot (+ width) or 3-shot rectangle (issue #1865).
+  bool hasRectWidth = false; ///< True when RECT carried an explicit perpendicular width (2-shot rectangle).
+  double rectWidth = 0.0;    ///< Signed width: positive = right of travel, negative = left of travel.
 
   [[nodiscard]] bool operator==(const ParsedCodeAction& o) const {
     return code == o.code && stringNumber == o.stringNumber && notes == o.notes && begin == o.begin &&
-           end == o.end && close == o.close && beginCurve == o.beginCurve && endCurve == o.endCurve;
+           end == o.end && close == o.close && beginCurve == o.beginCurve && endCurve == o.endCurve &&
+           rect == o.rect && hasRectWidth == o.hasRectWidth && rectWidth == o.rectWidth;
   }
   [[nodiscard]] bool operator!=(const ParsedCodeAction& o) const { return !(*this == o); }
 };
@@ -154,6 +159,57 @@ struct ArcFitOptions {
   std::vector<StraightSpan> straightSpans;
 };
 
+/// Outcome for one corner of a building processed by least-squares squaring (issue #1865).
+enum class BuildingCornerStatus : std::uint8_t {
+  Squared = 0,          ///< Adjusted to exact 90° within tolerances.
+  OutOfAngleTol = 1,    ///< Flagged: corner angle fell between angle tolerance and flag band (5°–15° off 90°).
+  ExceededMoveCap = 2,  ///< Flagged: squaring this corner would move a vertex past maxCornerMove; left unsquared.
+  LeftFree = 3,         ///< Intentional non-90° corner (e.g. 45° bay) or collinear mid-wall shot; left alone.
+};
+
+/// Per-corner movement and angle diagnostic from building squaring (issue #1865).
+struct BuildingCornerResidual {
+  std::size_t vertexIndex = 0;
+  int pointId = 0;
+  double originalAngleDeg = 180.0;  ///< Interior angle between adjacent walls in degrees (90.0 = square).
+  double moveDistance = 0.0;        ///< Plan distance this corner moved from its surveyed shot.
+  double attemptedMove = 0.0;       ///< When ExceededMoveCap, the move that triggered the cap.
+  double deltaX = 0.0;              ///< Adjusted X minus surveyed X.
+  double deltaY = 0.0;              ///< Adjusted Y minus surveyed Y.
+  BuildingCornerStatus status = BuildingCornerStatus::LeftFree;
+};
+
+/// Summary of least-squares building squaring on one string (issue #1865).
+struct SquaredBuildingReport {
+  bool active = false;         ///< True when squaring squared or flagged at least one corner (or was kept unsquared).
+  bool keptUnsquared = false;  ///< True when the user chose "Keep as surveyed" for this building.
+  std::size_t squaredCornerCount = 0;
+  std::size_t flaggedCornerCount = 0;
+  double maxMove = 0.0;        ///< Largest plan corner move among vertices on squared walls.
+  double rmsMove = 0.0;        ///< Root-mean-square corner move among vertices on squared walls.
+  std::vector<BuildingCornerResidual> corners;
+};
+
+/// Buildings the user keeps at their raw surveyed corners instead of squaring (issue #1865).
+/// Keyed by code, string number and shot IDs so it survives rebuilds, renumbering and the loss of a shot.
+struct UnsquaredBuilding {
+  std::string code;
+  std::string stringNumber;
+  std::vector<int> pointIds;
+
+  [[nodiscard]] bool operator==(const UnsquaredBuilding& o) const {
+    return code == o.code && stringNumber == o.stringNumber && pointIds == o.pointIds;
+  }
+};
+
+/// Drawing-wide settings for building squaring (issue #1865). Defaults are for feet.
+struct BuildingSquareOptions {
+  double angleToleranceDeg = 5.0;  ///< Corners within this many degrees of 90° are squared.
+  double maxCornerMove = 0.50;     ///< Maximum plan distance a vertex may move (0.50 ft / 0.15 m).
+  double flagBandDeg = 15.0;       ///< Corners between angleToleranceDeg and flagBandDeg off 90° are flagged.
+  std::vector<UnsquaredBuilding> unsquaredBuildings;
+};
+
 /// One polyline string generated by Field-to-Finish.
 struct GeneratedString {
   std::string stringKey;     ///< Stable provenance key (e.g. "EP:1#1").
@@ -166,10 +222,12 @@ struct GeneratedString {
   bool closed = false;
   bool explicitBegin = false;
   bool explicitEnd = false;
-  std::vector<int> pointIds;      ///< SurveyPoint::id per vertex (in connection order).
-  std::vector<double> vertsXyz;   ///< Flat XYZ triplets, 3 * pointIds.size().
-  std::vector<double> bulges;     ///< Outgoing XY arc bulge per vertex, pointIds.size().
+  bool fromRectCode = false;        ///< True when completed by a 2-shot (+ width) or 3-shot RECT code (issue #1865).
+  std::vector<int> pointIds;        ///< SurveyPoint::id per vertex (0 for synthetic RECT corners).
+  std::vector<double> vertsXyz;     ///< Flat XYZ triplets, 3 * pointIds.size().
+  std::vector<double> bulges;       ///< Outgoing XY arc bulge per vertex, pointIds.size().
   std::vector<FittedCurve> curves;  ///< Curves fitted without PC/PT, and those kept straight, in string order.
+  SquaredBuildingReport buildingSquare;  ///< Building squaring residuals and out-of-tolerance flags (issue #1865).
 
   [[nodiscard]] std::size_t vertexCount() const { return pointIds.size(); }
 };
@@ -226,11 +284,13 @@ struct FieldToFinishResult {
 /// Any stringKey or symbolKey present in \p detachedKeys is omitted from \c strings / \c symbols.
 /// Optional \p pointCodeOverrides maps SurveyPoint::id -> effective raw description without mutating rawDescription.
 /// \p arcOptions sets how shots of codes with an \ref ArcFit become arcs; segments inside PC..PT are never refitted.
+/// \p squareOptions sets how codes with \ref FieldCodeEntry::squareCorners square near-90° corners (issue #1865).
 [[nodiscard]] FieldToFinishResult BuildFieldToFinish(const std::vector<SurveyPoint>& points,
                                                      const FieldCodeLibrary& library,
                                                      const std::unordered_set<std::string>& detachedKeys = {},
                                                      const std::map<int, std::string>& pointCodeOverrides = {},
-                                                     const ArcFitOptions& arcOptions = {});
+                                                     const ArcFitOptions& arcOptions = {},
+                                                     const BuildingSquareOptions& squareOptions = {});
 
 /// The provenance key of the label on a fitted curve: "CURVE <stringKey> <fromPointId>-<toPointId>". The space
 /// cannot occur in a field code, so it never matches a string's or a symbol's key.

@@ -189,6 +189,8 @@ struct DrawingContent : CadDrawingEntityStore {
     /// Automatic arcs (issue #1864): what the label on each one shows, and the shots the user keeps straight.
     CurveLabelContent curveLabels = CurveLabelContent::Radius;
     std::vector<GoSurvey::Survey::f2f::StraightSpan> straightSpans;
+    /// Buildings the user keeps at raw surveyed corners instead of squaring (issue #1865).
+    std::vector<GoSurvey::Survey::f2f::UnsquaredBuilding> unsquaredBuildings;
     /// Preserved raw field observations from RW5 import + HI/HR audit trail (issue #1861).
     GoSurvey::Survey::rawobs::RawObservationBook rawObservations;
   };

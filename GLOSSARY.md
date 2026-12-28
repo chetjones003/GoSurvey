@@ -62,6 +62,13 @@ _Avoid_: calling a `PC`..`PT` curve a fitted arc; the crew stated that one.
 **Kept straight**: Shots that lie on a circle but that the user chose to draw as straight segments. The
 choice belongs to the string's code, number and points, and survives rebuilds.
 
+**Squared building** (setting: "Square corners"): A building polyline whose near-90° corners were adjusted
+to exact 90° by a global orthogonal least-squares fit. Raw survey points never move; corners outside
+angle or move tolerance are flagged as **out-of-square corners** rather than forced.
+
+**Shape code** (`RECT`): A Field-to-Finish control code that builds a closed 4-corner rectangle from
+2 shots plus a signed/sided width (`BLDG1 RECT 40`, `RECT -40`, `RECT L 40`) or 3 shots (`BLDG1 RECT`).
+
 ## Piping
 
 **Standard part**: A pipe fitting, olet or nozzle GoSurvey makes itself from a table of published

@@ -87,11 +87,37 @@ constexpr bool IsAlphaNumAscii(char c) noexcept {
 }
 
 bool IsControlKeyword(std::string_view upper, const FieldCodeLibrary& library) {
-  if (upper == "BEG" || upper == "END" || upper == "CLO" || upper == "CLS" || upper == "PC" || upper == "PT") {
+  if (upper == "BEG" || upper == "END" || upper == "CLO" || upper == "CLS" || upper == "PC" || upper == "PT" ||
+      upper == "RECT") {
     return true;
   }
   if ((upper == "B" || upper == "E" || upper == "C") && !library.Find(upper)) return true;
   return false;
+}
+
+bool LooksLikeRectNumber(std::string_view upper) {
+  if (upper.empty()) return false;
+  std::size_t end = upper.size();
+  if (end >= 2 && (upper.back() == 'L' || upper.back() == 'R')) --end;
+  std::size_t pos = 0;
+  if (pos < end && (upper[pos] == '+' || upper[pos] == '-')) ++pos;
+  bool anyDigit = false;
+  bool seenDot = false;
+  while (pos < end) {
+    if (IsDigitAscii(upper[pos])) {
+      anyDigit = true;
+    } else if (upper[pos] == '.' && !seenDot) {
+      seenDot = true;
+    } else {
+      return false;
+    }
+    ++pos;
+  }
+  return anyDigit;
+}
+
+bool IsRectSideWord(std::string_view upper) {
+  return upper == "L" || upper == "LEFT" || upper == "R" || upper == "RIGHT";
 }
 
 int DamerauLevenshtein(std::string_view a, std::string_view b) {
@@ -176,6 +202,25 @@ std::pair<std::string, std::string> SplitBaseAndDigits(std::string_view upperTok
   return {std::string(upperTok.substr(0, baseEnd)), num};
 }
 
+std::size_t FindFeatureTokenIndex(const std::vector<TokenSpan>& toks, const FieldCodeLibrary& library) {
+  std::size_t idx = 0;
+  while (idx + 1 < toks.size() && IsControlKeyword(toks[idx].upper, library)) {
+    const bool isRect = (toks[idx].upper == "RECT");
+    ++idx;
+    if (isRect) {
+      if (idx + 2 < toks.size() && IsRectSideWord(toks[idx].upper) && LooksLikeRectNumber(toks[idx + 1].upper)) {
+        idx += 2;
+      } else if (idx + 1 < toks.size() && LooksLikeRectNumber(toks[idx].upper)) {
+        ++idx;
+        if (idx + 1 < toks.size() && IsRectSideWord(toks[idx].upper) && !library.Find(toks[idx].upper)) {
+          ++idx;
+        }
+      }
+    }
+  }
+  return idx;
+}
+
 }  // namespace
 
 const char* ReviewIssueKindLabel(ReviewIssueKind kind) {
@@ -189,6 +234,8 @@ const char* ReviewIssueKindLabel(ReviewIssueKind kind) {
   case ReviewIssueKind::DuplicatePoint: return "Duplicate point";
   case ReviewIssueKind::AutoMappedCode: return "Auto-mapped code";
   case ReviewIssueKind::FittedArc: return "Fitted arc";
+  case ReviewIssueKind::SquaredBuilding: return "Squared building";
+  case ReviewIssueKind::OutOfSquareCorner: return "Out-of-square corner";
   }
   return "Field review";
 }
@@ -207,6 +254,8 @@ FieldReviewThresholds DefaultFieldReviewThresholds(int drawingInsUnits) {
   t.arcTolerance = 0.10 * unitsPerFoot;
   t.arcMinRadius = 2.0 * unitsPerFoot;
   t.arcMaxRadius = 5000.0 * unitsPerFoot;
+  t.buildingSquareAngleDeg = 5.0;
+  t.buildingSquareMaxMove = 0.50 * unitsPerFoot;
   return t;
 }
 
@@ -215,6 +264,13 @@ std::string FittedArcItemKey(std::string_view code, std::string_view stringNumbe
   std::string key = keptStraight ? "STRAIGHT:" : "ARC:";
   key.append(code).append(":").append(stringNumber);
   return key + ":" + std::to_string(fromPointId) + "-" + std::to_string(toPointId);
+}
+
+std::string SquaredBuildingItemKey(std::string_view code, std::string_view stringNumber, int firstPointId,
+                                   int lastPointId, bool keptUnsquared) {
+  std::string key = keptUnsquared ? "UNSQUARED:" : "SQUARE:";
+  key.append(code).append(":").append(stringNumber);
+  return key + ":" + std::to_string(firstPointId) + "-" + std::to_string(lastPointId);
 }
 
 std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>& points,
@@ -300,9 +356,10 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
     auto vy = [&](std::size_t k) { return gs.vertsXyz[k * 3 + 1]; };
     auto vz = [&](std::size_t k) { return gs.vertsXyz[k * 3 + 2]; };
 
-    if (is3d && maxJump > 0.0) {
+    if (is3d && maxJump > 0.0 && !gs.fromRectCode) {
       // Interior shots: compare against interpolated chord Z and both adjacent shots.
       for (std::size_t k = 1; k + 1 < n; ++k) {
+        if (gs.pointIds[k - 1] <= 0 || gs.pointIds[k] <= 0 || gs.pointIds[k + 1] <= 0) continue;
         const double dPrev = std::hypot(vx(k) - vx(k - 1), vy(k) - vy(k - 1));
         const double dNext = std::hypot(vx(k + 1) - vx(k), vy(k + 1) - vy(k));
         const double total = dPrev + dNext;
@@ -410,8 +467,9 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
     }
 
     // Zig-zag / out-of-sequence check on interior vertices.
-    if (maxTurnDeg > 0.0 && maxTurnDeg < 180.0 && n >= 3) {
+    if (maxTurnDeg > 0.0 && maxTurnDeg < 180.0 && n >= 3 && !gs.fromRectCode) {
       for (std::size_t k = 1; k + 1 < n; ++k) {
+        if (gs.pointIds[k - 1] <= 0 || gs.pointIds[k] <= 0 || gs.pointIds[k + 1] <= 0) continue;
         const double dx1 = vx(k) - vx(k - 1);
         const double dy1 = vy(k) - vy(k - 1);
         const double dx2 = vx(k + 1) - vx(k);
@@ -476,7 +534,8 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
         const BreaklineSeg& a = segs[i];
         const BreaklineSeg& b = segs[j];
         if (a.maxX < b.minX || b.maxX < a.minX || a.maxY < b.minY || b.maxY < a.minY) continue;
-        if (a.ptA == b.ptA || a.ptA == b.ptB || a.ptB == b.ptA || a.ptB == b.ptB) continue;
+        if ((a.ptA > 0 && (a.ptA == b.ptA || a.ptA == b.ptB)) ||
+            (a.ptB > 0 && (a.ptB == b.ptA || a.ptB == b.ptB))) continue;
 
         double t = 0.0, u = 0.0, ix = 0.0, iy = 0.0;
         if (!SegmentProperCross2d(a, b, &t, &u, &ix, &iy)) continue;
@@ -562,6 +621,134 @@ std::vector<FieldReviewItem> RunSurveyFieldReview(const std::vector<SurveyPoint>
       it.y = gs.vertsXyz[middle * 3 + 1];
       it.z = gs.vertsXyz[middle * 3 + 2];
       emit(std::move(it));
+    }
+  }
+
+  // --- 4c: Squared buildings and out-of-tolerance corners (issue #1865) ---
+  for (const GeneratedString& gs : built.strings) {
+    const SquaredBuildingReport& sq = gs.buildingSquare;
+    if (!sq.active) continue;
+    const std::size_t n = gs.vertexCount();
+    if (n < 3 || gs.vertsXyz.size() < n * 3) continue;
+
+    std::vector<int> realIds;
+    realIds.reserve(n);
+    double cx = 0.0, cy = 0.0, cz = 0.0;
+    for (std::size_t k = 0; k < n; ++k) {
+      if (gs.pointIds[k] > 0) realIds.push_back(gs.pointIds[k]);
+      cx += gs.vertsXyz[k * 3 + 0];
+      cy += gs.vertsXyz[k * 3 + 1];
+      cz += gs.vertsXyz[k * 3 + 2];
+    }
+    if (realIds.empty()) continue;
+    cx /= static_cast<double>(n);
+    cy /= static_cast<double>(n);
+    cz /= static_cast<double>(n);
+
+    const std::string bldgLabel = gs.code + gs.stringNumber;
+    if (sq.keptUnsquared || (sq.squaredCornerCount > 0 && sq.maxMove > 1e-5)) {
+      FieldReviewItem it;
+      it.itemKey = SquaredBuildingItemKey(gs.code, gs.stringNumber, realIds.front(), realIds.back(), sq.keptUnsquared);
+      it.kind = ReviewIssueKind::SquaredBuilding;
+      if (sq.keptUnsquared) {
+        it.title = bldgLabel +
+                   (sq.squaredCornerCount > 0 ? " — max move " + FormatLinear(sq.maxMove, 3) + " (kept as surveyed)"
+                                              : " (kept as surveyed)");
+      } else {
+        it.title = bldgLabel + " — max move " + FormatLinear(sq.maxMove, 3) + " (" +
+                   std::to_string(sq.squaredCornerCount) + " corner" + (sq.squaredCornerCount == 1 ? "" : "s") +
+                   " squared)";
+      }
+
+      std::string detail;
+      if (sq.keptUnsquared) {
+        detail = "Kept at raw surveyed corners. ";
+        if (sq.squaredCornerCount > 0) {
+          detail += "Squaring would adjust " + std::to_string(sq.squaredCornerCount) + " corner(s) (max move " +
+                    FormatLinear(sq.maxMove, 3) + ", RMS " + FormatLinear(sq.rmsMove, 3) + ").";
+        } else {
+          detail += "No corners currently fall within squaring tolerance.";
+        }
+      } else {
+        detail = "Squared " + std::to_string(sq.squaredCornerCount) + " corner(s) to exact 90° by least squares " +
+                 "(max move " + FormatLinear(sq.maxMove, 3) + ", RMS " + FormatLinear(sq.rmsMove, 3) +
+                 "; raw survey points untouched).";
+        if (sq.flaggedCornerCount > 0) {
+          detail += " " + std::to_string(sq.flaggedCornerCount) +
+                    " corner(s) fell outside tolerance and were left unsquared.";
+        }
+      }
+
+      // Per-corner residual summary.
+      std::string residuals;
+      for (const BuildingCornerResidual& cr : sq.corners) {
+        if (cr.pointId <= 0) continue;
+        if (cr.status == BuildingCornerStatus::LeftFree && cr.moveDistance <= 1e-5) continue;
+        if (!residuals.empty()) residuals += ", ";
+        residuals += "Pt " + std::to_string(cr.pointId) + " (";
+        if (cr.status == BuildingCornerStatus::Squared) {
+          residuals += FmtNum(cr.originalAngleDeg, 1) + "°, moved " + FormatLinear(cr.moveDistance, 3);
+        } else if (cr.status == BuildingCornerStatus::OutOfAngleTol) {
+          residuals += FmtNum(cr.originalAngleDeg, 1) + "° flagged";
+        } else if (cr.status == BuildingCornerStatus::ExceededMoveCap) {
+          residuals += FmtNum(cr.originalAngleDeg, 1) + "° over move cap";
+        } else {
+          residuals += "moved " + FormatLinear(cr.moveDistance, 3);
+        }
+        residuals += ")";
+      }
+      if (!residuals.empty()) detail += " Residuals: " + residuals + ".";
+
+      it.reason = std::move(detail);
+      it.stringKey = gs.stringKey;
+      it.primaryPointId = realIds.front();
+      it.relatedPointIds = realIds;
+      it.x = cx;
+      it.y = cy;
+      it.z = cz;
+      emit(std::move(it));
+    }
+
+    if (!sq.keptUnsquared) {
+      for (const BuildingCornerResidual& cr : sq.corners) {
+        if (cr.status != BuildingCornerStatus::OutOfAngleTol && cr.status != BuildingCornerStatus::ExceededMoveCap) {
+          continue;
+        }
+        if (cr.pointId <= 0 || cr.vertexIndex >= n) continue;
+        FieldReviewItem it;
+        it.itemKey = "SQCORNER:" + gs.code + ":" + gs.stringNumber + ":" + std::to_string(cr.pointId);
+        it.kind = ReviewIssueKind::OutOfSquareCorner;
+        const double dev = std::fabs(cr.originalAngleDeg - 90.0);
+        if (cr.status == BuildingCornerStatus::OutOfAngleTol) {
+          it.title = "Pt " + std::to_string(cr.pointId) + " — " + bldgLabel + " corner " +
+                     FmtNum(cr.originalAngleDeg, 1) + "° (outside ±" + FmtNum(thresholds.buildingSquareAngleDeg, 1) +
+                     "°)";
+          it.reason = "Building corner at Pt " + std::to_string(cr.pointId) + " measures " +
+                      FmtNum(cr.originalAngleDeg, 2) + "° (" + FmtNum(dev, 2) + "° off 90°), outside the ±" +
+                      FmtNum(thresholds.buildingSquareAngleDeg, 1) +
+                      "° squaring tolerance. Left at its surveyed position — inspect the shot or adjust tolerances.";
+        } else {
+          it.title = "Pt " + std::to_string(cr.pointId) + " — " + bldgLabel + " move " +
+                     FormatLinear(cr.attemptedMove, 3) + " exceeds " +
+                     FormatLinear(thresholds.buildingSquareMaxMove, 3) + " limit";
+          it.reason = "Building corner at Pt " + std::to_string(cr.pointId) + " measures " +
+                      FmtNum(cr.originalAngleDeg, 2) + "°, but squaring would move a corner by " +
+                      FormatLinear(cr.attemptedMove, 3) + " (limit " +
+                      FormatLinear(thresholds.buildingSquareMaxMove, 3) +
+                      "). Left unsquared rather than forced.";
+        }
+        it.stringKey = gs.stringKey;
+        it.primaryPointId = cr.pointId;
+        const std::size_t prevIdx = (cr.vertexIndex + n - 1) % n;
+        const std::size_t nextIdx = (cr.vertexIndex + 1) % n;
+        if (gs.pointIds[prevIdx] > 0) it.relatedPointIds.push_back(gs.pointIds[prevIdx]);
+        it.relatedPointIds.push_back(cr.pointId);
+        if (gs.pointIds[nextIdx] > 0) it.relatedPointIds.push_back(gs.pointIds[nextIdx]);
+        it.x = gs.vertsXyz[cr.vertexIndex * 3 + 0];
+        it.y = gs.vertsXyz[cr.vertexIndex * 3 + 1];
+        it.z = gs.vertsXyz[cr.vertexIndex * 3 + 2];
+        emit(std::move(it));
+      }
     }
   }
 
@@ -699,10 +886,8 @@ std::vector<FieldCodeCandidate> SuggestFieldCodeCandidates(std::string_view rawD
     for (const TokenSpan& t : toks) {
       if (IsControlKeyword(t.upper, library)) sawCtrl = true;
     }
-    // Skip leading prefix control tokens (e.g. "BEG EPP1") when a feature token follows.
-    while (featureIdx + 1 < toks.size() && IsControlKeyword(toks[featureIdx].upper, library)) {
-      ++featureIdx;
-    }
+    // Skip leading prefix control tokens (e.g. "BEG EPP1", "RECT 40 BULD1") when a feature token follows.
+    featureIdx = FindFeatureTokenIndex(toks, library);
     const TokenSpan& feat = toks[featureIdx];
     const bool onlyControl = (toks.size() == 1 || featureIdx == toks.size() - 1) &&
                              IsControlKeyword(feat.upper, library);
@@ -927,8 +1112,7 @@ std::string ExtractUnmatchedBaseCode(std::string_view rawDescription, const Fiel
     const std::size_t end = (slash == std::string_view::npos) ? rawDescription.size() : slash;
     const std::vector<TokenSpan> toks = TokenizeSpan(rawDescription, pos, end);
     if (!toks.empty()) {
-      std::size_t featureIdx = 0;
-      while (featureIdx + 1 < toks.size() && IsControlKeyword(toks[featureIdx].upper, library)) ++featureIdx;
+      const std::size_t featureIdx = FindFeatureTokenIndex(toks, library);
       const TokenSpan& feat = toks[featureIdx];
       const bool onlyControl = (toks.size() == 1 || featureIdx == toks.size() - 1) &&
                                IsControlKeyword(feat.upper, library);
@@ -969,8 +1153,7 @@ std::optional<std::pair<std::string, std::string>> InferTypoMappingFromEdit(
       const std::vector<TokenSpan> toks = TokenizeSpan(raw, pos, end);
       ClauseInfo ci;
       if (!toks.empty()) {
-        std::size_t featureIdx = 0;
-        while (featureIdx + 1 < toks.size() && IsControlKeyword(toks[featureIdx].upper, library)) ++featureIdx;
+        const std::size_t featureIdx = FindFeatureTokenIndex(toks, library);
         const TokenSpan& feat = toks[featureIdx];
         const bool onlyControl = (toks.size() == 1 || featureIdx == toks.size() - 1) &&
                                  IsControlKeyword(feat.upper, library);
@@ -1042,8 +1225,7 @@ std::string ReplaceBaseCodeInRaw(std::string_view rawDescription, std::string_vi
     const std::size_t end = (slash == std::string_view::npos) ? rawDescription.size() : slash;
     const std::vector<TokenSpan> toks = TokenizeSpan(rawDescription, pos, end);
     if (!toks.empty()) {
-      std::size_t featureIdx = 0;
-      while (featureIdx + 1 < toks.size() && IsControlKeyword(toks[featureIdx].upper, library)) ++featureIdx;
+      const std::size_t featureIdx = FindFeatureTokenIndex(toks, library);
       const TokenSpan& feat = toks[featureIdx];
       const bool onlyControl = (toks.size() == 1 || featureIdx == toks.size() - 1) &&
                                IsControlKeyword(feat.upper, library);
@@ -1213,6 +1395,52 @@ std::vector<FieldReviewResolution> SuggestFieldReviewResolutions(
     }
     break;
   }
+
+  case ReviewIssueKind::SquaredBuilding: {
+    const GeneratedString* gs = findString(item.stringKey);
+    if (!gs || !gs->buildingSquare.active) break;
+    std::vector<int> realIds;
+    for (int id : gs->pointIds) {
+      if (id > 0) realIds.push_back(id);
+    }
+    if (realIds.size() < 2) break;
+    const SquaredBuildingReport& sq = gs->buildingSquare;
+    if (item.itemKey !=
+        SquaredBuildingItemKey(gs->code, gs->stringNumber, realIds.front(), realIds.back(), sq.keptUnsquared)) {
+      break;
+    }
+
+    FieldReviewResolution r;
+    r.stringKey = gs->stringKey;
+    r.itemKey = item.itemKey;
+    r.pointIdA = realIds.front();
+    r.pointIdB = realIds.back();
+    r.pointIds = realIds;
+    if (sq.keptUnsquared) {
+      r.action = ReviewResolutionAction::RestoreSquaring;
+      r.label = sq.squaredCornerCount > 0
+                    ? "Square building corners again (max move " + FormatLinear(sq.maxMove, 3) + ")"
+                    : "Stop keeping this building unsquared";
+      r.detail = "Re-enables least-squares 90° squaring for this building on rebuild.";
+      out.push_back(std::move(r));
+    } else {
+      r.action = ReviewResolutionAction::AcceptSquaredBuilding;
+      r.recommended = true;
+      r.label = "Accept squared building (max move " + FormatLinear(sq.maxMove, 3) + ")";
+      r.detail = "Keeps the squared building and removes it from this list.";
+      out.push_back(r);
+      r.action = ReviewResolutionAction::KeepUnsquared;
+      r.recommended = false;
+      r.label = "Keep as surveyed";
+      r.detail = "Leaves this building's corners at their raw surveyed coordinates, also after later rebuilds.";
+      out.push_back(std::move(r));
+    }
+    break;
+  }
+
+  case ReviewIssueKind::OutOfSquareCorner:
+    // Out-of-tolerance corners are flagged for inspection, never forced.
+    break;
 
   case ReviewIssueKind::ZigZag: {
     const GeneratedString* gs = findString(item.stringKey);

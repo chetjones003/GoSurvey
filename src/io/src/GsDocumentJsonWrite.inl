@@ -90,6 +90,7 @@ json BuildRoot(const AppCommandState& st) {
       if (e.breakline) eo["breakline"] = true;
       if (!e.connect3d) eo["connect3d"] = false;
       if (e.arcFit != GoSurvey::Survey::f2f::ArcFit::Off) eo["arcFit"] = f2fio::ArcFitName(e.arcFit);
+      if (e.squareCorners) eo["squareCorners"] = true;
       if (!e.pointStyleName.empty()) eo["pointStyleName"] = e.pointStyleName;
       if (!e.labelStyleName.empty()) eo["labelStyleName"] = e.labelStyleName;
       if (!e.blockName.empty()) eo["blockName"] = e.blockName;
@@ -136,6 +137,8 @@ json BuildRoot(const AppCommandState& st) {
       rtObj["arcTolerance"] = rt.arcTolerance;
       rtObj["arcMinRadius"] = rt.arcMinRadius;
       rtObj["arcMaxRadius"] = rt.arcMaxRadius;
+      rtObj["buildingSquareAngleDeg"] = rt.buildingSquareAngleDeg;
+      rtObj["buildingSquareMaxMove"] = rt.buildingSquareMaxMove;
       if (!rt.codeOverrides.empty()) {
         json ovArr = json::array();
         for (const auto& ov : rt.codeOverrides) {
@@ -155,6 +158,12 @@ json BuildRoot(const AppCommandState& st) {
       for (const auto& s : f2fState.straightSpans)
         spans.push_back({{"code", s.code}, {"string", s.stringNumber}, {"points", s.pointIds}});
       f2fObj["straightSpans"] = std::move(spans);
+    }
+    if (!f2fState.unsquaredBuildings.empty()) {
+      json bldgs = json::array();
+      for (const auto& b : f2fState.unsquaredBuildings)
+        bldgs.push_back({{"code", b.code}, {"string", b.stringNumber}, {"points", b.pointIds}});
+      f2fObj["unsquaredBuildings"] = std::move(bldgs);
     }
     if (!f2fState.dismissedReviewKeys.empty()) {
       f2fObj["dismissedReviewKeys"] = f2fState.dismissedReviewKeys;

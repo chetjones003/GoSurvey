@@ -3,7 +3,7 @@
 **Command:** `F2FLIBRARY`
 **Category overview:** [[Field to Finish]]
 
-Opens the drawing's **Field-to-Finish Code Library** dialog. Configure field codes, line/point feature kinds, target CAD layers, colors, linetypes, full descriptions, breakline and 3D flags, automatic arcs (Off, Hard edge, Soft edge), point styles, and managed block symbols.
+Opens the drawing's **Field-to-Finish Code Library** dialog. Configure field codes, line/point feature kinds, target CAD layers, colors, linetypes, full descriptions, breakline and 3D flags, automatic arcs (Off, Hard edge, Soft edge), building corner squaring, point styles, and managed block symbols.
 
 From this dialog you can also:
 

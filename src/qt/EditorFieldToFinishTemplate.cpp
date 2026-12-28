@@ -142,6 +142,9 @@ f2f::FieldCodeLibrary BoundaryPreset() {
       MakeLine("BLDG", "Building", "V-BLDG", "#F59E0B", "ByLayer", false),
       MakeLine("WALL", "Retaining Wall", "V-SITE-WALL", "Orange", "ByLayer", true),
   };
+  for (f2f::FieldCodeEntry& e : lib.entries) {
+    if (e.code == "BLDG") e.squareCorners = true;
+  }
   return lib;
 }
 
@@ -149,6 +152,7 @@ QString FlagsSummary(const f2f::FieldCodeEntry& e) {
   QStringList parts;
   if (e.kind == f2f::FeatureKind::Line && e.breakline) parts << "Breakline";
   if (e.kind == f2f::FeatureKind::Line && e.arcFit != f2f::ArcFit::Off) parts << "Arcs";
+  if (e.kind == f2f::FeatureKind::Line && e.squareCorners) parts << "Square";
   parts << (e.connect3d ? "3D" : "2D");
   if (!e.blockName.empty()) parts << "Block";
   return parts.join(" · ");
@@ -576,8 +580,11 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   inspLayout->addWidget(MakeSectionLabel("3D & SURFACE BEHAVIOR", inspectorBody));
   auto* chk3d = new QCheckBox("Preserve surveyed 3D elevations (uncheck for 2D planimetric Z = 0)", inspectorBody);
   auto* chkBreakline = new QCheckBox("Feed linked TIN surfaces as a live 3D breakline (F2FSURFACE)", inspectorBody);
+  auto* chkSquareCorners = new QCheckBox("Square near-90° corners by least squares (building codes)", inspectorBody);
+  chkSquareCorners->setObjectName("f2fTemplateSquareCorners");
   inspLayout->addWidget(chk3d);
   inspLayout->addWidget(chkBreakline);
+  inspLayout->addWidget(chkSquareCorners);
   auto* arcForm = new QFormLayout;
   arcForm->setHorizontalSpacing(12);
   auto* edArcFit = new QComboBox(inspectorBody);
@@ -916,6 +923,15 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
         if (act.close) flags << "CLO";
         if (act.beginCurve) flags << "PC";
         if (act.endCurve) flags << "PT";
+        if (act.rect) {
+          if (act.hasRectWidth) {
+            flags << QString("RECT %1%2")
+                         .arg(std::fabs(act.rectWidth), 0, 'g', 6)
+                         .arg(act.rectWidth < 0.0 ? "L" : "R");
+          } else {
+            flags << "RECT";
+          }
+        }
         previewTable->setItem(r, 2, new QTableWidgetItem(flags.isEmpty() ? "—" : flags.join(" ")));
 
         if (const f2f::FieldCodeEntry* entry = working.Find(act.code)) {
@@ -981,6 +997,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
       edLinetype->setCurrentText("ByLayer");
       chk3d->setChecked(true);
       chkBreakline->setChecked(false);
+      chkSquareCorners->setChecked(false);
       edArcFit->setCurrentIndex(0);
       edPointStyle->setCurrentText("");
       edBlock->setCurrentText("");
@@ -1003,6 +1020,8 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     chk3d->setChecked(e.connect3d);
     chkBreakline->setEnabled(e.kind == f2f::FeatureKind::Line);
     chkBreakline->setChecked(e.kind == f2f::FeatureKind::Line && e.breakline);
+    chkSquareCorners->setEnabled(e.kind == f2f::FeatureKind::Line);
+    chkSquareCorners->setChecked(e.kind == f2f::FeatureKind::Line && e.squareCorners);
     edArcFit->setEnabled(e.kind == f2f::FeatureKind::Line);
     edArcFit->setCurrentIndex(
         edArcFit->findData(static_cast<int>(e.kind == f2f::FeatureKind::Line ? e.arcFit : f2f::ArcFit::Off)));
@@ -1104,12 +1123,16 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
     if (e.linetype.empty()) e.linetype = "ByLayer";
     e.connect3d = chk3d->isChecked();
     chkBreakline->setEnabled(e.kind == f2f::FeatureKind::Line);
+    chkSquareCorners->setEnabled(e.kind == f2f::FeatureKind::Line);
     if (e.kind != f2f::FeatureKind::Line) {
-      const QSignalBlocker b(chkBreakline);
+      const QSignalBlocker b(chkBreakline), b2(chkSquareCorners);
       chkBreakline->setChecked(false);
+      chkSquareCorners->setChecked(false);
       e.breakline = false;
+      e.squareCorners = false;
     } else {
       e.breakline = chkBreakline->isChecked();
+      e.squareCorners = chkSquareCorners->isChecked();
     }
     edArcFit->setEnabled(e.kind == f2f::FeatureKind::Line);
     if (e.kind != f2f::FeatureKind::Line) {
@@ -1170,6 +1193,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   connect(edLinetype, &QComboBox::currentTextChanged, &dialog, commitInspectorToModel);
   connect(chk3d, &QCheckBox::toggled, &dialog, commitInspectorToModel);
   connect(chkBreakline, &QCheckBox::toggled, &dialog, commitInspectorToModel);
+  connect(chkSquareCorners, &QCheckBox::toggled, &dialog, commitInspectorToModel);
   connect(edPointStyle, &QComboBox::currentTextChanged, &dialog, commitInspectorToModel);
   connect(edBlock, &QComboBox::currentTextChanged, &dialog, commitInspectorToModel);
   connect(edScale, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, commitInspectorToModel);

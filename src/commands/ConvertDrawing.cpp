@@ -316,6 +316,7 @@ void ApplyDrawingConversion(AppCommandState& st, const geo::Similarity& t, std::
     limits.arcTolerance *= t.scale;
     limits.arcMinRadius *= t.scale;
     limits.arcMaxRadius *= t.scale;
+    limits.buildingSquareMaxMove *= t.scale;
     for (auto& code : limits.codeOverrides) code.rodHeightJump *= t.scaleZ;
   }
 

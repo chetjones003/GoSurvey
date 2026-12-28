@@ -23,7 +23,9 @@ enum class ReviewIssueKind : std::uint8_t {
   DuplicatePoint = 5,
   UnknownCode = 6,
   AutoMappedCode = 7,
-  FittedArc = 8,  ///< An arc fitted without PC/PT codes, to accept or keep straight (issue #1864).
+  FittedArc = 8,         ///< An arc fitted without PC/PT codes, to accept or keep straight (issue #1864).
+  SquaredBuilding = 9,   ///< A building squared by least squares, with residuals (issue #1865).
+  OutOfSquareCorner = 10,///< A near-90° building corner outside squaring tolerances, left alone (issue #1865).
 };
 
 /// Human-readable category label for UI grouping and command reports.
@@ -60,6 +62,10 @@ struct FieldReviewThresholds {
   /// Smallest and largest radius drawn as an automatic arc (defaults 2 ft and 5000 ft).
   double arcMinRadius = 2.0;
   double arcMaxRadius = 5000.0;
+  /// Building squaring (issue #1865): corners within this many degrees of 90° are squared (default 5°).
+  double buildingSquareAngleDeg = 5.0;
+  /// Building squaring (issue #1865): maximum plan distance a corner may move (default 0.50 ft / 0.15 m).
+  double buildingSquareMaxMove = 0.50;
   /// Optional per-code threshold overrides (matched case-insensitively on base code).
   std::vector<FieldReviewCodeOverride> codeOverrides;
 
@@ -68,7 +74,9 @@ struct FieldReviewThresholds {
            crossingElevDelta == o.crossingElevDelta && duplicateTolerance == o.duplicateTolerance &&
            surfaceSpikeGradePct == o.surfaceSpikeGradePct &&
            surfaceSpikeNeighborRatio == o.surfaceSpikeNeighborRatio && arcTolerance == o.arcTolerance &&
-           arcMinRadius == o.arcMinRadius && arcMaxRadius == o.arcMaxRadius && codeOverrides == o.codeOverrides;
+           arcMinRadius == o.arcMinRadius && arcMaxRadius == o.arcMaxRadius &&
+           buildingSquareAngleDeg == o.buildingSquareAngleDeg &&
+           buildingSquareMaxMove == o.buildingSquareMaxMove && codeOverrides == o.codeOverrides;
   }
   [[nodiscard]] bool operator!=(const FieldReviewThresholds& o) const { return !(*this == o); }
 };
@@ -96,6 +104,10 @@ struct FieldReviewItem {
 /// straight.
 [[nodiscard]] std::string FittedArcItemKey(std::string_view code, std::string_view stringNumber, int fromPointId,
                                            int toPointId, bool keptStraight);
+
+/// The review key of a squared building (issue #1865), or of the same building kept as surveyed.
+[[nodiscard]] std::string SquaredBuildingItemKey(std::string_view code, std::string_view stringNumber,
+                                                 int firstPointId, int lastPointId, bool keptUnsquared);
 
 /// Runs the pure Survey-owned Field Review checks:
 /// - Rod-height busts (elevation jump against neighbours on the same 3D string)
@@ -158,9 +170,12 @@ enum class ReviewResolutionAction : std::uint8_t {
   DeletePoint = 4,      ///< Delete survey point pointIdA and its linked label.
   AverageAndMerge = 5,  ///< Average N/E/Z of pointIdA and pointIdB into pointIdA, then delete pointIdB.
   ForgetAlias = 6,      ///< Remove a remembered typo alias (newRawCode holds fromCode).
-  AcceptArc = 7,        ///< Keep the fitted arc and stop listing it (itemKey).
-  KeepStraight = 8,     ///< Draw the shots pointIds of string stringKey as straight segments.
-  RestoreArc = 9,       ///< Undo KeepStraight for the same shots.
+  AcceptArc = 7,              ///< Keep the fitted arc and stop listing it (itemKey).
+  KeepStraight = 8,           ///< Draw the shots pointIds of string stringKey as straight segments.
+  RestoreArc = 9,             ///< Undo KeepStraight for the same shots.
+  AcceptSquaredBuilding = 10, ///< Keep the squared building and stop listing it (itemKey).
+  KeepUnsquared = 11,         ///< Keep the building's surveyed corners unsquared (pointIds).
+  RestoreSquaring = 12,       ///< Undo KeepUnsquared for the same building.
 };
 
 /// One concrete, ready-to-apply conflict resolution suggestion for a Field Review finding.
