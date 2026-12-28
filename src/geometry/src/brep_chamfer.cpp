@@ -255,7 +255,7 @@ bool ChamferEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, do
   // ends eating each other. `CHAMFER 6` on the two 20-long top edges of a 20 x 10 x 8 box was
   // ACCEPTED and returned a self-intersecting solid reporting volume 880.
   //
-  // What an end takes off an edge's own LENGTH is the longer of its two cut lines' losses there.
+  // The bevel is flat, so it is shortest along one of its two cut lines.
   {
     std::vector<BlendSpan> spans;
     spans.reserve(plans.size());
@@ -268,12 +268,9 @@ bool ChamferEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, do
         b.face[k] = p.face[k];
         for (int which = 0; which < 2; ++which)
           b.cut[which][k] = ray3d::Add(b.p[k], cutOffset.at({p.v[k], p.face[which]}));
-        const double sense = k == 0 ? 1.0 : -1.0;
-        b.consumed[k] = std::max(sense * ray3d::Dot(cutOffset.at({p.v[k], p.face[0]}), p.t),
-                                 sense * ray3d::Dot(cutOffset.at({p.v[k], p.face[1]}), p.t));
       }
-      b.t = p.t;
-      b.length = ray3d::Length(ray3d::Sub(b.p[1], b.p[0]));
+      const auto along = [&](int which) { return ray3d::Dot(ray3d::Sub(b.cut[which][1], b.cut[which][0]), p.t); };
+      b.shortest = std::min(along(0), along(1));
       spans.push_back(b);
     }
     switch (BlendsFit(s, spans)) {

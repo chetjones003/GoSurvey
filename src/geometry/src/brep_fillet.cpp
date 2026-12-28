@@ -222,7 +222,6 @@ struct FilletEdgePlan {
   Vec3 n[2]{};                 ///< the two faces' outward normals
   Vec3 u[2]{};                 ///< in-face unit perpendicular to the edge, INTO the material
   double setback = 0.0;        ///< r / tan(theta/2): how far the fillet cuts into each face
-  double length = 0.0;
   int v[2] = {-1, -1};         ///< the original endpoints
   Vec3 axisPt[2]{};            ///< where the fillet's axis meets the plane that cuts each end
   Vec3 cut[2]{};               ///< that plane's unit normal
@@ -242,13 +241,24 @@ struct FilletEdgePlan {
     return ray3d::Add(ray3d::Add(axisPt[k], radial), ray3d::Scale(t, CutOffset(k, radial)));
   }
 
-  /// The largest \p sense times that offset gets anywhere on the fillet, where \p sense is 1 or -1.
-  [[nodiscard]] double FarthestOffset(int k, double radius, double sense) const {
-    const Vec3 slope = ray3d::Scale(ray3d::Sub(cut[k], ray3d::Scale(t, ray3d::Dot(cut[k], t))),
-                                    -sense * radius / ray3d::Dot(cut[k], t));
+  /// `CutOffset` as a vector square to the edge: its dot product with a radial gives the same offset.
+  [[nodiscard]] Vec3 OffsetSlope(int k) const {
+    return ray3d::Sub(t, ray3d::Scale(cut[k], 1.0 / ray3d::Dot(cut[k], t)));
+  }
+
+  /// The largest dot product \p slope has with any radial of the fillet.
+  [[nodiscard]] double MostAcrossFillet(const Vec3& perRadius, double radius) const {
+    const Vec3 slope = ray3d::Scale(perRadius, radius);
     const double at0 = ray3d::Dot(slope, n[0]), at1 = ray3d::Dot(slope, n[1]), c = ray3d::Dot(n[0], n[1]);
     const bool steepestIsOnIt = at0 > c * at1 && at1 > c * at0;
     return steepestIsOnIt ? ray3d::Length(slope) : std::max(at0, at1);
+  }
+
+  /// The length of the fillet where it is shortest. Both ends are measured on the same line of it: the lines on
+  /// which each end cuts deepest may be different ones.
+  [[nodiscard]] double ShortestLine(double radius) const {
+    return ray3d::Dot(ray3d::Sub(axisPt[1], axisPt[0]), t) -
+           MostAcrossFillet(ray3d::Sub(OffsetSlope(0), OffsetSlope(1)), radius);
   }
 };
 
@@ -298,9 +308,10 @@ struct FilletCornerPlan {
   return t;
 }
 
-/// Do two convex outlines on the plane with normal \p n meet? They are apart only when they are apart across a
-/// side of one of them.
-[[nodiscard]] bool OutlinesTouch(const std::vector<Vec3>& a, const std::vector<Vec3>& b, const Vec3& n) {
+/// Do two convex outlines on the plane with normal \p n come within \p margin of each other? They are apart only
+/// when they are apart across a side of one of them.
+[[nodiscard]] bool OutlinesTouch(const std::vector<Vec3>& a, const std::vector<Vec3>& b, const Vec3& n,
+                                 double margin = 0.0) {
   for (const std::vector<Vec3>* from : {&a, &b})
     for (std::size_t i = 0; i < from->size(); ++i) {
       const Vec3 side = ray3d::Sub((*from)[(i + 1) % from->size()], (*from)[i]);
@@ -318,10 +329,35 @@ struct FilletCornerPlan {
       };
       const auto [loA, hiA] = range(a);
       const auto [loB, hiB] = range(b);
-      if (loA > hiB + 1e-9 || loB > hiA + 1e-9)
+      if (loA > hiB + margin + 1e-9 || loB > hiA + margin + 1e-9)
         return false;
     }
   return true;
+}
+
+/// Does edge \p e, from parameter \p t0 to \p t1, meet convex outline \p a on the plane with normal \p n? A curve
+/// is halved wherever its chord is too near to tell.
+[[nodiscard]] bool EdgeTouchesOutline(const Solid& s, const Edge& e, double t0, double t1, const std::vector<Vec3>& a,
+                                      const Vec3& n) {
+  const std::vector<Vec3> chord = {EdgePointAt(s, e, t0), EdgePointAt(s, e, t1)};
+  if (e.kind == CurveKind::Line)
+    return OutlinesTouch(a, chord, n);
+  const double tm = 0.5 * (t0 + t1);
+  double bulge = 0.0;  // no point of the curve is farther than this from the chord
+  if (e.kind == CurveKind::Intersection) {
+    // No formula bounds this one, so allow twice what its middle stands off, on pieces short enough to be simple.
+    if (t1 - t0 > 1.0 / 32)
+      return EdgeTouchesOutline(s, e, t0, tm, a, n) || EdgeTouchesOutline(s, e, tm, t1, a, n);
+    bulge = 2.0 * ray3d::Length(ray3d::Sub(EdgePointAt(s, e, tm), ray3d::Scale(ray3d::Add(chord[0], chord[1]), 0.5)));
+  } else {
+    const double quarter = std::sin(0.25 * e.sweep * (t1 - t0));
+    bulge = 2.0 * std::max(e.radius, e.radius2) * quarter * quarter;
+  }
+  if (!OutlinesTouch(a, chord, n, bulge))
+    return false;
+  if (bulge <= 1e-9 || t1 - t0 < 1e-9)
+    return true;
+  return EdgeTouchesOutline(s, e, t0, tm, a, n) || EdgeTouchesOutline(s, e, tm, t1, a, n);
 }
 
 /// Does the whole REQUEST fit — not merely each edge of it one at a time?
@@ -341,7 +377,7 @@ struct FilletCornerPlan {
 /// it vanishes.
 [[nodiscard]] BlendFit BlendsFit(const Solid& s, const std::vector<BlendSpan>& spans) {
   for (const BlendSpan& a : spans)
-    if (!(a.consumed[0] + a.consumed[1] < a.length - 1e-9))
+    if (!(a.shortest > 1e-9))
       return BlendFit::EdgeTooShort;
 
   const auto strip = [](const BlendSpan& b, int k) {
@@ -363,11 +399,8 @@ struct FilletCornerPlan {
               return BlendFit::Overlaps;
             continue;
           }
-          const int pieces = e.kind == CurveKind::Line ? 1 : 32;
-          for (int i = 0; i < pieces; ++i)
-            if (OutlinesTouch(mine, {EdgePointAt(s, e, double(i) / pieces), EdgePointAt(s, e, double(i + 1) / pieces)},
-                              face.surface.frame.zAxis))
-              return BlendFit::RunsOffFace;
+          if (EdgeTouchesOutline(s, e, 0.0, 1.0, mine, face.surface.frame.zAxis))
+            return BlendFit::RunsOffFace;
         }
     }
   return BlendFit::Ok;
@@ -455,7 +488,6 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
       return fail(Problem::FilletEdgeConcave);
     p.u[0] = uA;
     p.u[1] = uB;
-    p.length = len;
 
     const double cosTheta = std::clamp(ray3d::Dot(uA, uB), -1.0, 1.0);
     const double halfT = 0.5 * std::acos(cosTheta);
@@ -599,14 +631,11 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
     for (const FilletEdgePlan& p : plans) {
       BlendSpan b;
       b.edge = p.edge;
-      b.t = p.t;
-      b.length = p.length;
+      b.shortest = p.ShortestLine(radius);
       for (int k = 0; k < 2; ++k) {
         b.v[k] = p.v[k];
         b.p[k] = s.vertices[static_cast<std::size_t>(p.v[k])].p;
         b.face[k] = p.face[k];
-        const double sense = k == 0 ? 1.0 : -1.0;
-        b.consumed[k] = sense * ray3d::Dot(ray3d::Sub(p.axisPt[k], b.p[k]), p.t) + p.FarthestOffset(k, radius, sense);
         for (int which = 0; which < 2; ++which)
           b.cut[which][k] = p.TangentPoint(k, which, radius);
       }
@@ -784,8 +813,8 @@ bool FilletEdgesGeneral(const Solid& s, const std::vector<int>& edgeIndices, dou
     f.surface.kind = SurfaceKind::Cylinder;
     f.surface.radius = radius;
     // The surface spans the whole face, so its height is positive even where slanted ends cross on the axis.
-    const Vec3 start = ray3d::Sub(p.axisPt[0], ray3d::Scale(p.t, p.FarthestOffset(0, radius, -1.0)));
-    const Vec3 stop = ray3d::Add(p.axisPt[1], ray3d::Scale(p.t, p.FarthestOffset(1, radius, 1.0)));
+    const Vec3 start = ray3d::Sub(p.axisPt[0], ray3d::Scale(p.t, p.MostAcrossFillet(ray3d::Scale(p.OffsetSlope(0), -1.0), radius)));
+    const Vec3 stop = ray3d::Add(p.axisPt[1], ray3d::Scale(p.t, p.MostAcrossFillet(p.OffsetSlope(1), radius)));
     f.surface.height = ray3d::Dot(ray3d::Sub(stop, start), p.t);
     f.surface.frame.zAxis = axisZ;
     f.surface.frame.xAxis = frameX;

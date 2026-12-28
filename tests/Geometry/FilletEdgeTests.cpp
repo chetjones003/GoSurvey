@@ -603,6 +603,34 @@ TEST_CASE("Fillet: a radius that would run into a notch in the face is refused",
   RequireBlended(out, 8.0 * (200.0 - 24.0) - 20.0 * 9.0 * kSquareEdge);
 }
 
+TEST_CASE("Fillet: a radius that just reaches a hole in the face is refused", "[fillet][req323]") {
+  for (const double turn : {0.0, kPi / 64.0, 0.3}) {
+    INFO("turned " << turn);
+    ray3d::Vec3 front[2];
+    const brep::Solid holed = BlockWithHole(turn, front);
+    const int edge = EdgeAt(holed, ray3d::Scale(ray3d::Add(front[0], front[1]), 0.5));
+    REQUIRE(edge >= 0);
+    brep::Solid out;
+    Problem why{};
+    CHECK_FALSE(brep::FilletEdge(holed, edge, 1.0001, &out, &why));
+    CHECK(why == Problem::FilletRadiusTooLarge);
+    REQUIRE(brep::FilletEdge(holed, edge, 0.9999, &out, &why));
+    CHECK(brep::ComputeMassProperties(out).volume ==
+          Approx(4.0 * (200.0 - kPi) - 20.0 * 0.9999 * 0.9999 * kSquareEdge).epsilon(1e-9));
+  }
+}
+
+TEST_CASE("Fillet: an edge between two ends that slant alike keeps its length", "[fillet][req323]") {
+  // Each end cuts up to 1.24 r off the edge, but never both on the same line of the fillet.
+  const brep::Solid block = LeaningBlock(2.0, 3.0);
+  const int low = EdgeAt(block, {1.0, 0.0, 0.0});
+  REQUIRE(low >= 0);
+  brep::Solid out;
+  Problem why{};
+  REQUIRE(brep::FilletEdge(block, low, 2.0, &out, &why));
+  RequireBlended(out, 200.0 - 2.0 * 4.0 * kSquareEdge);
+}
+
 TEST_CASE("Fillet: two rounded edges that miss each other on the third are refused by name", "[fillet][req323]") {
   // At a wedge's toe the base meets the slope at a sharp angle and the side squarely, so fillets along
   // the toe and along the base's side reach the third edge at different places.

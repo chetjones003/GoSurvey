@@ -119,18 +119,26 @@ struct CornerSource {
   }
 };
 
-/// How far \p ray passes from the polyline segment leaving \p a for \p b. An arc is halved until its pieces are
-/// near enough straight.
-static double RayToPolySegment(const ray3d::Ray& ray, const PolyVert& a, const PolyVert& b, int halvings = 5) {
-  if (a.bulge == 0.0 || halvings == 0)
-    return ray3d::RaySegmentDistance(ray, {a.x, a.y, a.z}, {b.x, b.y, b.z});
+/// Lowers \p nearest to how far \p ray passes from the polyline segment leaving \p a for \p b, if that is less.
+/// An arc is halved, where it could still be nearer, until it stands no more than \p tolerance off its chord.
+static void NearestToPolySegment(const ray3d::Ray& ray, const PolyVert& a, const PolyVert& b, double tolerance,
+                                 double* nearest) {
+  const double chord = ray3d::RaySegmentDistance(ray, {a.x, a.y, a.z}, {b.x, b.y, b.z});
+  const double bulge = 0.5 * std::fabs(a.bulge) * ray3d::Length({b.x - a.x, b.y - a.y, b.z - a.z});
+  if (!(chord - bulge < *nearest))
+    return;
+  if (bulge <= tolerance) {
+    *nearest = std::min(*nearest, chord);
+    return;
+  }
   // The arc's middle stands off the middle of its chord by the bulge times half the chord, to the right of it.
   const ray3d::Vec3 half{0.5 * (b.x - a.x), 0.5 * (b.y - a.y), 0.5 * (b.z - a.z)};
   const ray3d::Vec3 off = ray3d::Scale(ray3d::Cross(half, {a.nx, a.ny, a.nz}), a.bulge);
   PolyVert first = a, mid = a;
   first.bulge = mid.bulge = std::tan(0.5 * std::atan(a.bulge));
   mid.x = a.x + half.x + off.x, mid.y = a.y + half.y + off.y, mid.z = a.z + half.z + off.z;
-  return std::min(RayToPolySegment(ray, first, mid, halvings - 1), RayToPolySegment(ray, mid, b, halvings - 1));
+  NearestToPolySegment(ray, first, mid, tolerance, nearest);
+  NearestToPolySegment(ray, mid, b, tolerance, nearest);
 }
 
 /// The polyline segment under the pick. The camera ray decides where there is one: the sides of an upright polyline
@@ -144,9 +152,12 @@ static int PickedPolySegment(const PolyVerts& corners, bool closed, const Corner
   int found = 0;
   double best = std::numeric_limits<double>::infinity();
   for (size_t i = 0; i < PolySegmentCount(corners, closed); ++i) {
-    const double off = RayToPolySegment(pick.ray, corners[i], corners[(i + 1) % corners.size()]);
-    if (off < best)
-      best = off, found = static_cast<int>(i);
+    const PolyVert &a = corners[i], &b = corners[(i + 1) % corners.size()];
+    const double chord = ray3d::Length({b.x - a.x, b.y - a.y, b.z - a.z});
+    const double before = best;
+    NearestToPolySegment(pick.ray, a, b, 1e-6 * chord * std::max(1.0, std::fabs(a.bulge)), &best);
+    if (best < before)
+      found = static_cast<int>(i);
   }
   return found;
 }

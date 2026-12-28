@@ -427,6 +427,21 @@ TEST_CASE("A polyline's corner is cut in the plane its two sides share", "[handm
   SubmitViewportPick(curved.st, top.x, 0, curved.log, false, false, &onArc);
   CHECK(curved.Said("is an arc"));
 
+  // On a big arc too, with a straight side half a foot outside it where it is picked.
+  const double turn = 0.5 * 3.14159265358979323846 + 0.5 * 3.14159265358979323846 / 32.0;
+  const ray3d::Vec3 out{std::cos(turn), 0, std::sin(turn)}, side{-out.z, 0, out.x}, centre{1000, 0, 0};
+  const auto from = [&](double away, double along) {
+    return ray3d::Add(centre, ray3d::Add(ray3d::Scale(out, away), ray3d::Scale(side, along)));
+  };
+  Table big = draw({{0, 0, 0}, {2000, 0, 0}, from(1000.5, -500), from(1000.5, 500)});
+  big.st.drawing.userPolylineVertsBulge = {1.0, 0.0, 0.0, 0.0};
+  big.st.drawing.userPolylineVertsNormal = {0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+  big.Settings("F", 1, 0);
+  const ray3d::Vec3 picked = from(1000, 0);
+  const ray3d::Ray onBigArc{{picked.x, -50, picked.z}, {0, 1, 0}};
+  SubmitViewportPick(big.st, picked.x, 0, big.log, false, false, &onBigArc);
+  CHECK(big.Said("is an arc"));
+
   Table inLine = draw({{0, 0, 0}, {0, 0, 5}, {0, 0, 9}});
   inLine.Settings("F", 1, 0);
   for (const double z : {2.0, 7.0}) {

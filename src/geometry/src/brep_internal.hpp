@@ -108,15 +108,11 @@ struct EdgeUseTable {
 /// fillet converts a radius through `r / tan(theta/2)`, the chamfer is handed it).
 struct BlendSpan {
   Vec3 p[2]{};                       ///< the edge's two endpoint positions
-  Vec3 t{};                          ///< unit, `p[0]` -> `p[1]`
-  double length = 0.0;
   int edge = -1;
   int v[2] = {-1, -1};               ///< the original endpoint indices
   int face[2] = {-1, -1};
   Vec3 cut[2][2]{};                  ///< [face][end]: the ends of the line the blend cuts each face along
-  /// The most any line of the blend loses of the edge's LENGTH at each end. Negative where the blend runs on
-  /// past the edge's end, as it does round an inside corner.
-  double consumed[2] = {0.0, 0.0};
+  double shortest = 0.0;             ///< the length of the blend along the edge, where it is least
 };
 
 enum class BlendFit { Ok, EdgeTooShort, Overlaps, RunsOffFace };

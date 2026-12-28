@@ -350,6 +350,24 @@ TEST_CASE("Chamfer: an edge that ends on a slanted face is cut off by it", "[cha
   RequireBlended(out, VolumeCutByBevels(pyramid, out));
 }
 
+TEST_CASE("Chamfer: a bevel keeps clear of a hole, and of ends that slant alike", "[chamfer][req331]") {
+  ray3d::Vec3 front[2];
+  const brep::Solid holed = BlockWithHole(kPi / 64.0, front);
+  const int edge = EdgeAt(holed, ray3d::Scale(ray3d::Add(front[0], front[1]), 0.5));
+  REQUIRE(edge >= 0);
+  brep::Solid out;
+  Problem why{};
+  CHECK_FALSE(brep::ChamferEdge(holed, edge, 1.0001, &out, &why));
+  CHECK(why == Problem::ChamferDistanceTooLarge);
+  REQUIRE(brep::ChamferEdge(holed, edge, 0.9999, &out, &why));
+
+  const brep::Solid block = LeaningBlock(2.0, 3.0);
+  const int low = EdgeAt(block, {1.0, 0.0, 0.0});
+  REQUIRE(low >= 0);
+  REQUIRE(brep::ChamferEdge(block, low, 2.0, &out, &why));
+  RequireBlended(out, 200.0 - 2.0 * 2.0);
+}
+
 TEST_CASE("Chamfer: a chamfered solid is still a solid the next operation accepts",
           "[chamfer][req331]") {
   // REQ-331's `PRESSPULL` acceptance bullet. A chamfer that left a shape later operations refused
