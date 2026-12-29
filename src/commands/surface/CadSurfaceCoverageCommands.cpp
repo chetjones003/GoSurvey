@@ -44,27 +44,48 @@ std::string AreaUnitSuffix(int drawingInsUnits) {
   }
 }
 
-std::string FormatMetricValue(SurfaceCoverageMetric metric, double value, int drawingInsUnits) {
+std::string FormatAdaptiveScalar(double value, int defaultDecimals) {
+  if (!std::isfinite(value)) return "inf";
+  const double a = std::fabs(value);
   char buf[64];
+  if (a == 0.0) {
+    std::snprintf(buf, sizeof(buf), "%.*f", defaultDecimals, 0.0);
+    return buf;
+  }
+  if (a < 1.0) {
+    std::snprintf(buf, sizeof(buf), "%.4g", value);
+    return buf;
+  }
+  if (a < 10.0 && defaultDecimals < 2) {
+    std::snprintf(buf, sizeof(buf), "%.2f", value);
+    return buf;
+  }
+  if (a < 100.0 && defaultDecimals < 1) {
+    std::snprintf(buf, sizeof(buf), "%.1f", value);
+    return buf;
+  }
+  std::snprintf(buf, sizeof(buf), "%.*f", defaultDecimals, value);
+  return buf;
+}
+
+std::string FormatMetricValue(SurfaceCoverageMetric metric, double value, int drawingInsUnits) {
   switch (metric) {
     case SurfaceCoverageMetric::MaxEdgeLength:
     case SurfaceCoverageMetric::Circumradius:
-      std::snprintf(buf, sizeof(buf), "%.1f %s", value, LinearUnitSuffix(drawingInsUnits).c_str());
-      return buf;
+      return FormatAdaptiveScalar(value, 1) + " " + LinearUnitSuffix(drawingInsUnits);
     case SurfaceCoverageMetric::TriangleArea:
-      std::snprintf(buf, sizeof(buf), "%.0f %s", value, AreaUnitSuffix(drawingInsUnits).c_str());
-      return buf;
+      return FormatAdaptiveScalar(value, 0) + " " + AreaUnitSuffix(drawingInsUnits);
     case SurfaceCoverageMetric::AspectRatio:
-      std::snprintf(buf, sizeof(buf), "%.2f:1", value);
-      return buf;
+      if (!std::isfinite(value)) return "inf:1";
+      return FormatAdaptiveScalar(value, (std::fabs(value) >= 100.0) ? 0 : 2) + ":1";
   }
   return {};
 }
 
 std::string FormatAreaAndPct(double area, double pct, int drawingInsUnits) {
-  char buf[96];
-  std::snprintf(buf, sizeof(buf), "%.0f %s (%.1f%%)", area, AreaUnitSuffix(drawingInsUnits).c_str(), pct);
-  return buf;
+  char pctBuf[32];
+  std::snprintf(pctBuf, sizeof(pctBuf), " (%.1f%%)", pct);
+  return FormatAdaptiveScalar(area, 0) + " " + AreaUnitSuffix(drawingInsUnits) + pctBuf;
 }
 
 void EnsureCoverageLayer(AppCommandState& st, const std::string& layerName) {
@@ -72,7 +93,7 @@ void EnsureCoverageLayer(AppCommandState& st, const std::string& layerName) {
   if (FindDrawingLayerRowCi(st, layerName) != nullptr) return;
   CadLayerRow row;
   row.name = layerName;
-  row.color = "Red";
+  row.color = "Magenta";
   row.on = true;
   row.frozen = false;
   row.locked = false;
@@ -109,6 +130,20 @@ bool ParseCoverageFiniteDouble(const std::string& s, double* out) {
   return true;
 }
 
+double CoverageMetersPerUnit(int insUnits) {
+  switch (insUnits) {
+    case 1: return 0.0254;
+    case 2: return 0.3048;
+    case 3: return 1609.344;
+    case 4: return 0.001;
+    case 5: return 0.01;
+    case 6: return 1.0;
+    case 7: return 1000.0;
+    case 21: return 1200.0 / 3937.0;
+    default: return GoSurvey::Core::MetersPerInsUnit(insUnits, false);
+  }
+}
+
 }  // namespace
 
 SurfaceCoverageSettings DefaultSurfaceCoverageSettingsForDrawing(
@@ -117,7 +152,7 @@ SurfaceCoverageSettings DefaultSurfaceCoverageSettingsForDrawing(
   s.metric = metric;
   s.excludeOuterHull = true;
   s.shadeGoodTriangles = true;
-  const double mpu = GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits, st.drawing.drawingInsUnits == 21);
+  const double mpu = CoverageMetersPerUnit(st.drawing.drawingInsUnits);
   DefaultSurfaceCoverageThresholds(metric, mpu, &s.goodThreshold, &s.poorThreshold);
   return s;
 }
@@ -242,13 +277,11 @@ bool PlaceSurfaceCoverageLegendTable(AppCommandState& st, size_t surfaceIndex,
       FormatAreaAndPct(rep.goodArea, rep.goodAreaPercent, insUnits),
   };
   if (settings.excludeOuterHull && rep.excludedHullTriangles > 0) {
-    char hullBuf[96];
-    std::snprintf(hullBuf, sizeof(hullBuf), "%.0f %s (excluded)",
-                  std::max(0.0, rep.totalArea - rep.evaluatedArea), AreaUnitSuffix(insUnits).c_str());
+    const double hullArea = std::max(0.0, rep.totalArea - rep.evaluatedArea);
     table.cells.push_back("Excluded Hull");
     table.cells.push_back("Boundary");
     table.cells.push_back(std::to_string(rep.excludedHullTriangles));
-    table.cells.push_back(hullBuf);
+    table.cells.push_back(FormatAdaptiveScalar(hullArea, 0) + " " + AreaUnitSuffix(insUnits) + " (excluded)");
   }
 
   if (const TextStyle* ts = ActiveTextStyle(st)) table.fontFamily = ts->fontFamily;

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace {
@@ -35,22 +36,36 @@ inline double ComputeMetricValue(SurfaceCoverageMetric metric, double e0, double
     case SurfaceCoverageMetric::MaxEdgeLength:
       return maxE;
     case SurfaceCoverageMetric::Circumradius: {
-      // Exact maximum 2D distance from any point inside the triangle to its nearest vertex:
-      // circumradius for acute triangles, half the longest edge for right/obtuse triangles.
-      const double s0 = e0 * e0, s1 = e1 * e1, s2 = e2 * e2;
-      const bool obtuseOrRight = (s0 + s1 <= s2) || (s1 + s2 <= s0) || (s2 + s0 <= s1);
-      if (obtuseOrRight || area <= 1e-12) return 0.5 * maxE;
-      return (e0 * e1 * e2) / (4.0 * area);
+      // Exact maximum 2D distance from any point inside the triangle to its nearest vertex
+      // (clipped Voronoi covering radius of the triangle).
+      // Sort edge lengths so a <= b <= c (c is the longest edge opposite the largest angle).
+      double a = e0, b = e1, c = e2;
+      if (a > b) std::swap(a, b);
+      if (b > c) std::swap(b, c);
+      if (a > b) std::swap(a, b);
+      const double a2 = a * a, b2 = b * b, c2 = c * c;
+      if (a2 + b2 < c2) {
+        // Obtuse triangle: the circumcenter lies outside the longest edge c, so the two
+        // perpendicular bisectors of sides a and b cross edge c at distinct points at distances
+        // d_a = a^2*c / (a^2 + c^2 - b^2) and d_b = b^2*c / (b^2 + c^2 - a^2) from their
+        // respective endpoints. The larger of those two is the exact Voronoi covering radius.
+        const double denomA = a2 + c2 - b2;
+        const double denomB = b2 + c2 - a2;
+        const double dA = (denomA > 1e-18) ? (a2 * c) / denomA : (0.5 * a);
+        const double dB = (denomB > 1e-18) ? (b2 * c) / denomB : (0.5 * b);
+        return std::max(dA, dB);
+      }
+      if (area <= 1e-12) return 0.5 * c;
+      return (a * b * c) / (4.0 * area);
     }
     case SurfaceCoverageMetric::TriangleArea:
       return area;
     case SurfaceCoverageMetric::AspectRatio: {
       // Dimensionless quality ratio R / (2 * r) = a*b*c*(a+b+c) / (16 * Area^2).
-      // Equals 1.0 for an equilateral triangle and grows rapidly for thin slivers.
-      if (area <= 1e-12) return 1000.0;
+      // Equals 1.0 for an equilateral triangle and grows unboundedly for thin slivers.
+      if (area <= 1e-12) return std::numeric_limits<double>::infinity();
       const double perim = e0 + e1 + e2;
-      const double ratio = (e0 * e1 * e2 * perim) / (16.0 * area * area);
-      return std::min(ratio, 1000.0);
+      return (e0 * e1 * e2 * perim) / (16.0 * area * area);
     }
   }
   return maxE;
@@ -65,6 +80,102 @@ double RingSignedArea2D(const std::vector<std::array<double, 3>>& ring) {
     sum += a[0] * b[1] - b[0] * a[1];
   }
   return 0.5 * sum;
+}
+
+double VertexLoopSignedArea2D(const std::vector<double>& vertsXyz, const std::vector<std::uint32_t>& loop) {
+  if (loop.size() < 3) return 0.0;
+  double sum = 0.0;
+  for (std::size_t i = 0; i < loop.size(); ++i) {
+    const std::uint32_t a = loop[i];
+    const std::uint32_t b = loop[(i + 1) % loop.size()];
+    sum += vertsXyz[a * 3u] * vertsXyz[b * 3u + 1u] - vertsXyz[b * 3u] * vertsXyz[a * 3u + 1u];
+  }
+  return 0.5 * sum;
+}
+
+std::vector<std::vector<std::uint32_t>> TraceBoundaryVertexLoops(
+    const std::vector<double>& vertsXyz,
+    const std::unordered_map<std::uint64_t, int>& halfEdgeMultiplicity) {
+  std::vector<std::vector<std::uint32_t>> vertLoops;
+  if (halfEdgeMultiplicity.empty()) return vertLoops;
+
+  struct OutEdge {
+    std::uint32_t to = 0;
+    bool used = false;
+  };
+  std::unordered_map<std::uint32_t, std::vector<OutEdge>> outgoing;
+  std::vector<std::uint32_t> startVertices;
+  outgoing.reserve(halfEdgeMultiplicity.size());
+  std::size_t totalHalfEdges = 0;
+  for (const auto& [key, count] : halfEdgeMultiplicity) {
+    if (count <= 0) continue;
+    const auto u = static_cast<std::uint32_t>(key >> 32);
+    const auto v = static_cast<std::uint32_t>(key & 0xFFFFFFFFu);
+    auto& list = outgoing[u];
+    if (list.empty()) startVertices.push_back(u);
+    for (int k = 0; k < count; ++k) list.push_back({v, false});
+    totalHalfEdges += static_cast<std::size_t>(count);
+  }
+  std::sort(startVertices.begin(), startVertices.end());
+
+  auto chooseNextEdge = [&](std::uint32_t prevV, std::uint32_t curV, std::vector<OutEdge>& edges) -> int {
+    int chosen = -1;
+    double bestTurn = std::numeric_limits<double>::infinity();
+    const double cx = vertsXyz[curV * 3u], cy = vertsXyz[curV * 3u + 1u];
+    const double inAng = std::atan2(cy - vertsXyz[prevV * 3u + 1u], cx - vertsXyz[prevV * 3u]);
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+      if (edges[i].used) continue;
+      if (edges.size() == 1u) return static_cast<int>(i);
+      const std::uint32_t nxt = edges[i].to;
+      const double outAng = std::atan2(vertsXyz[nxt * 3u + 1u] - cy, vertsXyz[nxt * 3u] - cx);
+      constexpr double kCoveragePi = 3.14159265358979323846;
+      double turn = inAng + kCoveragePi - outAng;
+      while (turn <= 0.0) turn += 2.0 * kCoveragePi;
+      while (turn > 2.0 * kCoveragePi) turn -= 2.0 * kCoveragePi;
+      if (turn < bestTurn) {
+        bestTurn = turn;
+        chosen = static_cast<int>(i);
+      }
+    }
+    return chosen;
+  };
+
+  for (std::uint32_t startV : startVertices) {
+    auto sIt = outgoing.find(startV);
+    if (sIt == outgoing.end()) continue;
+    for (std::size_t ei = 0; ei < sIt->second.size(); ++ei) {
+      if (sIt->second[ei].used) continue;
+      sIt->second[ei].used = true;
+
+      std::vector<std::uint32_t> vertLoop;
+      vertLoop.push_back(startV);
+      std::uint32_t prevV = startV;
+      std::uint32_t curV = sIt->second[ei].to;
+      const std::size_t maxSteps = totalHalfEdges + 4u;
+      std::size_t steps = 0;
+      bool closed = false;
+
+      while (steps++ < maxSteps) {
+        if (curV == startV) {
+          closed = true;
+          break;
+        }
+        vertLoop.push_back(curV);
+        auto it = outgoing.find(curV);
+        if (it == outgoing.end()) break;
+        const int nextIdx = chooseNextEdge(prevV, curV, it->second);
+        if (nextIdx < 0) break;
+        it->second[static_cast<std::size_t>(nextIdx)].used = true;
+        prevV = curV;
+        curV = it->second[static_cast<std::size_t>(nextIdx)].to;
+      }
+
+      if (closed && vertLoop.size() >= 3u) {
+        vertLoops.push_back(std::move(vertLoop));
+      }
+    }
+  }
+  return vertLoops;
 }
 
 }  // namespace
@@ -127,19 +238,42 @@ SurfaceCoverageReport EvaluateSurfaceCoverage(
   rep.triangleTiers.assign(triCount, SurfaceCoverageTier::Excluded);
   rep.triangleValues.assign(triCount, 0.0);
 
-  // Pass 1: count undirected edge incidence so outer-hull boundary triangles are identified exactly.
-  std::unordered_map<std::uint64_t, int> edgeCounts;
+  // Pass 1: trace external boundary loops via CCW directed half-edge cancellation so outer-hull
+  // perimeter edges (CCW, positive signed area) are separated from internal holes / hide boundaries
+  // (CW, negative signed area).
+  std::unordered_set<std::uint64_t> outerHullEdges;
   if (settings.excludeOuterHull) {
-    edgeCounts.reserve(triCount * 2u);
+    std::unordered_map<std::uint64_t, int> boundaryHalfEdges;
+    boundaryHalfEdges.reserve(triCount * 2u);
+    auto addHalfEdge = [&](std::uint32_t u, std::uint32_t v) {
+      const std::uint64_t rev = DirectedEdgeKey(v, u);
+      if (const auto rIt = boundaryHalfEdges.find(rev); rIt != boundaryHalfEdges.end() && rIt->second > 0) {
+        --rIt->second;
+        if (rIt->second == 0) boundaryHalfEdges.erase(rIt);
+        return;
+      }
+      ++boundaryHalfEdges[DirectedEdgeKey(u, v)];
+    };
     for (std::size_t t = 0; t < triCount; ++t) {
-      const std::uint32_t ia = indices[t * 3u + 0u];
-      const std::uint32_t ib = indices[t * 3u + 1u];
-      const std::uint32_t ic = indices[t * 3u + 2u];
+      std::uint32_t ia = indices[t * 3u + 0u];
+      std::uint32_t ib = indices[t * 3u + 1u];
+      std::uint32_t ic = indices[t * 3u + 2u];
       if (!ValidVertex(vertsXyz, ia) || !ValidVertex(vertsXyz, ib) || !ValidVertex(vertsXyz, ic)) continue;
       if (ia == ib || ib == ic || ic == ia) continue;
-      ++edgeCounts[UndirectedEdgeKey(ia, ib)];
-      ++edgeCounts[UndirectedEdgeKey(ib, ic)];
-      ++edgeCounts[UndirectedEdgeKey(ic, ia)];
+      const double cross = Cross2D(vertsXyz[ia * 3u], vertsXyz[ia * 3u + 1u],
+                                   vertsXyz[ib * 3u], vertsXyz[ib * 3u + 1u],
+                                   vertsXyz[ic * 3u], vertsXyz[ic * 3u + 1u]);
+      if (cross < 0.0) std::swap(ib, ic);
+      addHalfEdge(ia, ib);
+      addHalfEdge(ib, ic);
+      addHalfEdge(ic, ia);
+    }
+    const auto loops = TraceBoundaryVertexLoops(vertsXyz, boundaryHalfEdges);
+    for (const auto& loop : loops) {
+      if (VertexLoopSignedArea2D(vertsXyz, loop) <= 1e-9) continue;  // Internal hole (CW) — do not exclude.
+      for (std::size_t i = 0; i < loop.size(); ++i) {
+        outerHullEdges.insert(UndirectedEdgeKey(loop[i], loop[(i + 1) % loop.size()]));
+      }
     }
   }
 
@@ -172,9 +306,9 @@ SurfaceCoverageReport EvaluateSurfaceCoverage(
 
     bool isHull = false;
     if (settings.excludeOuterHull) {
-      isHull = (edgeCounts[UndirectedEdgeKey(ia, ib)] <= 1) ||
-               (edgeCounts[UndirectedEdgeKey(ib, ic)] <= 1) ||
-               (edgeCounts[UndirectedEdgeKey(ic, ia)] <= 1);
+      isHull = (outerHullEdges.count(UndirectedEdgeKey(ia, ib)) > 0) ||
+               (outerHullEdges.count(UndirectedEdgeKey(ib, ic)) > 0) ||
+               (outerHullEdges.count(UndirectedEdgeKey(ic, ia)) > 0);
     }
     if (isHull) {
       rep.triangleTiers[t] = SurfaceCoverageTier::Excluded;
@@ -267,88 +401,15 @@ std::vector<std::vector<std::array<double, 3>>> ExtractSurfaceCoveragePoorBounda
 
   if (halfEdgeMultiplicity.empty()) return loops;
 
-  // Build adjacency list of remaining boundary half-edges.
-  struct OutEdge {
-    std::uint32_t to = 0;
-    bool used = false;
-  };
-  std::unordered_map<std::uint32_t, std::vector<OutEdge>> outgoing;
-  std::vector<std::uint32_t> startVertices;
-  outgoing.reserve(halfEdgeMultiplicity.size());
-  std::size_t totalHalfEdges = 0;
-  for (const auto& [key, count] : halfEdgeMultiplicity) {
-    if (count <= 0) continue;
-    const auto u = static_cast<std::uint32_t>(key >> 32);
-    const auto v = static_cast<std::uint32_t>(key & 0xFFFFFFFFu);
-    auto& list = outgoing[u];
-    if (list.empty()) startVertices.push_back(u);
-    for (int k = 0; k < count; ++k) list.push_back({v, false});
-    totalHalfEdges += static_cast<std::size_t>(count);
-  }
-  std::sort(startVertices.begin(), startVertices.end());
-
-  auto chooseNextEdge = [&](std::uint32_t prevV, std::uint32_t curV, std::vector<OutEdge>& edges) -> int {
-    int chosen = -1;
-    double bestTurn = std::numeric_limits<double>::infinity();
-    const double cx = vertsXyz[curV * 3u], cy = vertsXyz[curV * 3u + 1u];
-    const double inAng = std::atan2(cy - vertsXyz[prevV * 3u + 1u], cx - vertsXyz[prevV * 3u]);
-    for (std::size_t i = 0; i < edges.size(); ++i) {
-      if (edges[i].used) continue;
-      if (edges.size() == 1u) return static_cast<int>(i);
-      const std::uint32_t nxt = edges[i].to;
-      const double outAng = std::atan2(vertsXyz[nxt * 3u + 1u] - cy, vertsXyz[nxt * 3u] - cx);
-      // Prefer the sharpest right turn (smallest CW angle from reversed incoming vector) to keep loops non-crossing.
-      constexpr double kCoveragePi = 3.14159265358979323846;
-      double turn = inAng + kCoveragePi - outAng;
-      while (turn <= 0.0) turn += 2.0 * kCoveragePi;
-      while (turn > 2.0 * kCoveragePi) turn -= 2.0 * kCoveragePi;
-      if (turn < bestTurn) {
-        bestTurn = turn;
-        chosen = static_cast<int>(i);
-      }
+  const auto vertLoops = TraceBoundaryVertexLoops(vertsXyz, halfEdgeMultiplicity);
+  for (const auto& vertLoop : vertLoops) {
+    std::vector<std::array<double, 3>> ring;
+    ring.reserve(vertLoop.size());
+    for (std::uint32_t vid : vertLoop) {
+      ring.push_back({vertsXyz[vid * 3u + 0u], vertsXyz[vid * 3u + 1u], vertsXyz[vid * 3u + 2u]});
     }
-    return chosen;
-  };
-
-  for (std::uint32_t startV : startVertices) {
-    auto sIt = outgoing.find(startV);
-    if (sIt == outgoing.end()) continue;
-    for (std::size_t ei = 0; ei < sIt->second.size(); ++ei) {
-      if (sIt->second[ei].used) continue;
-      sIt->second[ei].used = true;
-
-      std::vector<std::uint32_t> vertLoop;
-      vertLoop.push_back(startV);
-      std::uint32_t prevV = startV;
-      std::uint32_t curV = sIt->second[ei].to;
-      const std::size_t maxSteps = totalHalfEdges + 4u;
-      std::size_t steps = 0;
-      bool closed = false;
-
-      while (steps++ < maxSteps) {
-        if (curV == startV) {
-          closed = true;
-          break;
-        }
-        vertLoop.push_back(curV);
-        auto it = outgoing.find(curV);
-        if (it == outgoing.end()) break;
-        const int nextIdx = chooseNextEdge(prevV, curV, it->second);
-        if (nextIdx < 0) break;
-        it->second[static_cast<std::size_t>(nextIdx)].used = true;
-        prevV = curV;
-        curV = it->second[static_cast<std::size_t>(nextIdx)].to;
-      }
-
-      if (!closed || vertLoop.size() < 3u) continue;
-      std::vector<std::array<double, 3>> ring;
-      ring.reserve(vertLoop.size());
-      for (std::uint32_t vid : vertLoop) {
-        ring.push_back({vertsXyz[vid * 3u + 0u], vertsXyz[vid * 3u + 1u], vertsXyz[vid * 3u + 2u]});
-      }
-      if (std::fabs(RingSignedArea2D(ring)) > 1e-9) {
-        loops.push_back(std::move(ring));
-      }
+    if (std::fabs(RingSignedArea2D(ring)) > 1e-9) {
+      loops.push_back(std::move(ring));
     }
   }
 

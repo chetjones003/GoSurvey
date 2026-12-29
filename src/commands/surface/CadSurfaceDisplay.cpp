@@ -606,23 +606,25 @@ void RefreshSurfaceDisplayGeometry(AppCommandState& st) {
     const EntityAttributes& attr = st.drawing.cadSurfaceAttrs[si];
 
     if (st.surfaceCoverage.active && id == st.surfaceCoverage.surfaceId) {
-      // Traffic-light coverage shading (Good = emerald, Marginal = amber, Poor = red).
+      // Traffic-light coverage shading (Good = calm emerald, Marginal = warm amber, Poor = coral red).
+      // Band fills render opaque (GL_BLEND disabled), so alpha MUST stay 1.0f to avoid premultiplied-alpha
+      // FBO overflow during QOpenGLWidget compositing.
       if (st.surfaceCoverage.settings.shadeGoodTriangles && !st.surfaceCoverage.goodTriVerts.empty()) {
         SurfaceTriangleBatch tb;
         tb.verts = &st.surfaceCoverage.goodTriVerts;
-        tb.rgba[0] = 0.13f; tb.rgba[1] = 0.77f; tb.rgba[2] = 0.37f; tb.rgba[3] = 0.34f;
+        tb.rgba[0] = 0.11f; tb.rgba[1] = 0.34f; tb.rgba[2] = 0.22f; tb.rgba[3] = 1.0f;
         st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
       }
       if (!st.surfaceCoverage.marginalTriVerts.empty()) {
         SurfaceTriangleBatch tb;
         tb.verts = &st.surfaceCoverage.marginalTriVerts;
-        tb.rgba[0] = 0.96f; tb.rgba[1] = 0.62f; tb.rgba[2] = 0.04f; tb.rgba[3] = 0.56f;
+        tb.rgba[0] = 0.76f; tb.rgba[1] = 0.49f; tb.rgba[2] = 0.09f; tb.rgba[3] = 1.0f;
         st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
       }
       if (!st.surfaceCoverage.poorTriVerts.empty()) {
         SurfaceTriangleBatch tb;
         tb.verts = &st.surfaceCoverage.poorTriVerts;
-        tb.rgba[0] = 0.94f; tb.rgba[1] = 0.27f; tb.rgba[2] = 0.27f; tb.rgba[3] = 0.72f;
+        tb.rgba[0] = 0.78f; tb.rgba[1] = 0.22f; tb.rgba[2] = 0.22f; tb.rgba[3] = 1.0f;
         st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
       }
     } else {

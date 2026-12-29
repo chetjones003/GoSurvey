@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 
 namespace {
 
@@ -60,21 +61,32 @@ QString CovAreaSuffix(int insUnits) {
   }
 }
 
+QString CovFormatScalar(double val, int defaultDecimals) {
+  if (!std::isfinite(val)) return QStringLiteral("inf");
+  const double a = std::fabs(val);
+  if (a == 0.0) return QString::number(0.0, 'f', defaultDecimals);
+  if (a < 1.0) return QString::number(val, 'g', 4);
+  if (a < 10.0 && defaultDecimals < 2) return QString::number(val, 'f', 2);
+  if (a < 100.0 && defaultDecimals < 1) return QString::number(val, 'f', 1);
+  return QString::number(val, 'f', defaultDecimals);
+}
+
 QString CovFormatMetric(SurfaceCoverageMetric metric, double val, int insUnits) {
   switch (metric) {
     case SurfaceCoverageMetric::MaxEdgeLength:
     case SurfaceCoverageMetric::Circumradius:
-      return QString::number(val, 'f', 1) + CovLinearSuffix(insUnits);
+      return CovFormatScalar(val, 1) + CovLinearSuffix(insUnits);
     case SurfaceCoverageMetric::TriangleArea:
-      return QString::number(val, 'f', 0) + CovAreaSuffix(insUnits);
+      return CovFormatScalar(val, 0) + CovAreaSuffix(insUnits);
     case SurfaceCoverageMetric::AspectRatio:
-      return QString::number(val, 'f', 2) + QStringLiteral(":1");
+      if (!std::isfinite(val)) return QStringLiteral("inf:1");
+      return CovFormatScalar(val, (std::fabs(val) >= 100.0) ? 0 : 2) + QStringLiteral(":1");
   }
-  return QString::number(val, 'f', 1);
+  return CovFormatScalar(val, 1);
 }
 
 QString CovFormatArea(double area, int insUnits) {
-  return QString::number(area, 'f', 0) + CovAreaSuffix(insUnits);
+  return CovFormatScalar(area, 0) + CovAreaSuffix(insUnits);
 }
 
 QWidget* MakeColorSwatch(const QColor& color, QWidget* parent) {
@@ -177,6 +189,7 @@ struct SurfaceCoverageDockController final : public QObject {
   std::uint64_t selectedSurfaceId = 0;
   std::int64_t lastGpuRevision = -1;
   std::uint32_t lastDrawingUid = 0;
+  int lastInsUnits = -1;
   std::uint64_t lastCoverageRevision = 0;
 
   SurfaceCoverageDockController(AppCommandState& st, std::vector<std::string>& lg,
@@ -203,46 +216,57 @@ struct SurfaceCoverageDockController final : public QObject {
 
   void ConfigureThresholdSpinboxes(bool resetToDefaults) {
     const int insUnits = state.drawing.drawingInsUnits;
-    const QSignalBlocker b1(goodSpin);
-    const QSignalBlocker b2(poorSpin);
-    switch (settings.metric) {
-      case SurfaceCoverageMetric::MaxEdgeLength:
-      case SurfaceCoverageMetric::Circumradius:
-        goodSpin->setDecimals(1);
-        poorSpin->setDecimals(1);
-        goodSpin->setRange(0.1, 100000.0);
-        poorSpin->setRange(0.1, 100000.0);
-        goodSpin->setSingleStep(5.0);
-        poorSpin->setSingleStep(10.0);
-        goodSpin->setSuffix(CovLinearSuffix(insUnits));
-        poorSpin->setSuffix(CovLinearSuffix(insUnits));
-        break;
-      case SurfaceCoverageMetric::TriangleArea:
-        goodSpin->setDecimals(0);
-        poorSpin->setDecimals(0);
-        goodSpin->setRange(1.0, 100000000.0);
-        poorSpin->setRange(1.0, 100000000.0);
-        goodSpin->setSingleStep(100.0);
-        poorSpin->setSingleStep(500.0);
-        goodSpin->setSuffix(CovAreaSuffix(insUnits));
-        poorSpin->setSuffix(CovAreaSuffix(insUnits));
-        break;
-      case SurfaceCoverageMetric::AspectRatio:
-        goodSpin->setDecimals(2);
-        poorSpin->setDecimals(2);
-        goodSpin->setRange(1.0, 100.0);
-        poorSpin->setRange(1.0, 100.0);
-        goodSpin->setSingleStep(0.5);
-        poorSpin->setSingleStep(0.5);
-        goodSpin->setSuffix(QStringLiteral(":1"));
-        poorSpin->setSuffix(QStringLiteral(":1"));
-        break;
-    }
+    const SurfaceCoverageSettings def = DefaultSurfaceCoverageSettingsForDrawing(state, settings.metric);
     if (resetToDefaults) {
-      const SurfaceCoverageSettings def = DefaultSurfaceCoverageSettingsForDrawing(state, settings.metric);
       settings.goodThreshold = def.goodThreshold;
       settings.poorThreshold = def.poorThreshold;
     }
+
+    auto chooseDecimals = [](SurfaceCoverageMetric metric, double refMin) {
+      if (refMin > 0.0 && refMin < 1e-4) return 7;
+      if (refMin > 0.0 && refMin < 1e-2) return 5;
+      if (refMin > 0.0 && refMin < 1.0) return 4;
+      if (refMin > 0.0 && refMin < 10.0) return 2;
+      if (metric == SurfaceCoverageMetric::TriangleArea) return 0;
+      if (metric == SurfaceCoverageMetric::AspectRatio) return 2;
+      return 1;
+    };
+
+    double refMin = std::numeric_limits<double>::infinity();
+    for (double v : {def.goodThreshold, def.poorThreshold, settings.goodThreshold, settings.poorThreshold}) {
+      if (std::isfinite(v) && v > 0.0) refMin = std::min(refMin, v);
+    }
+    if (!std::isfinite(refMin)) refMin = 1.0;
+
+    const int decimals = chooseDecimals(settings.metric, refMin);
+    const double minVal = (settings.metric == SurfaceCoverageMetric::AspectRatio) ? 1.0 : 0.0;
+    const double maxTarget = std::max({def.poorThreshold * 1000.0,
+                                       std::isfinite(settings.goodThreshold) ? settings.goodThreshold * 10.0 : 0.0,
+                                       std::isfinite(settings.poorThreshold) ? settings.poorThreshold * 10.0 : 0.0,
+                                       1e12});
+    const double stepGood = (settings.metric == SurfaceCoverageMetric::AspectRatio)
+                                ? 0.5
+                                : std::max(std::pow(10.0, -decimals), def.goodThreshold * 0.1);
+    const double stepPoor = (settings.metric == SurfaceCoverageMetric::AspectRatio)
+                                ? 0.5
+                                : std::max(std::pow(10.0, -decimals), def.poorThreshold * 0.1);
+
+    const QString suffix = (settings.metric == SurfaceCoverageMetric::TriangleArea)
+                               ? CovAreaSuffix(insUnits)
+                               : (settings.metric == SurfaceCoverageMetric::AspectRatio)
+                                     ? QStringLiteral(":1")
+                                     : CovLinearSuffix(insUnits);
+
+    const QSignalBlocker b1(goodSpin);
+    const QSignalBlocker b2(poorSpin);
+    goodSpin->setDecimals(decimals);
+    poorSpin->setDecimals(decimals);
+    goodSpin->setRange(minVal, maxTarget);
+    poorSpin->setRange(minVal, maxTarget);
+    goodSpin->setSingleStep(stepGood);
+    poorSpin->setSingleStep(stepPoor);
+    goodSpin->setSuffix(suffix);
+    poorSpin->setSuffix(suffix);
     goodSpin->setValue(settings.goodThreshold);
     poorSpin->setValue(settings.poorThreshold);
   }
@@ -288,6 +312,7 @@ struct SurfaceCoverageDockController final : public QObject {
   void ApplyAndRefreshReport() {
     lastGpuRevision = state.cadGpuRevision;
     lastDrawingUid = ActiveDrawingUid();
+    lastInsUnits = state.drawing.drawingInsUnits;
 
     settings.metric = static_cast<SurfaceCoverageMetric>(metricCombo->currentData().toInt());
     settings.goodThreshold = goodSpin->value();
@@ -377,17 +402,37 @@ struct SurfaceCoverageDockController final : public QObject {
     lastCoverageRevision = ov.revision;
   }
 
+  void SyncDrawingAndUnitsBeforeApply() {
+    const std::uint32_t curUid = ActiveDrawingUid();
+    const int curUnits = state.drawing.drawingInsUnits;
+    const bool drawingChanged = (lastDrawingUid != curUid);
+    const bool unitsChanged = (lastInsUnits != curUnits);
+    const bool cliChanged = (lastCoverageRevision != state.surfaceCoverage.revision);
+    const bool activeMatchesDrawing =
+        state.surfaceCoverage.active &&
+        (state.surfaceCoverage.drawingUid == 0u || curUid == 0u || state.surfaceCoverage.drawingUid == curUid);
+
+    if (drawingChanged || unitsChanged) {
+      if (drawingChanged) selectedSurfaceId = 0;
+      if (activeMatchesDrawing) {
+        PullExternalCoverageState();
+      } else {
+        ConfigureThresholdSpinboxes(/*resetToDefaults=*/true);
+      }
+      lastDrawingUid = curUid;
+      lastInsUnits = curUnits;
+    } else if (cliChanged) {
+      PullExternalCoverageState();
+    }
+  }
+
   void HandleSync() {
     if (!dock || !dock->isVisible()) return;
     const bool drawingChanged = (lastDrawingUid != ActiveDrawingUid());
-    const bool cliChanged = (!drawingChanged && lastCoverageRevision != state.surfaceCoverage.revision);
-    if (drawingChanged || cliChanged || lastGpuRevision != state.cadGpuRevision) {
-      if (drawingChanged) {
-        selectedSurfaceId = 0;
-        ConfigureThresholdSpinboxes(/*resetToDefaults=*/true);
-      } else if (cliChanged) {
-        PullExternalCoverageState();
-      }
+    const bool unitsChanged = (lastInsUnits != state.drawing.drawingInsUnits);
+    const bool cliChanged = (lastCoverageRevision != state.surfaceCoverage.revision);
+    if (drawingChanged || unitsChanged || cliChanged || lastGpuRevision != state.cadGpuRevision) {
+      SyncDrawingAndUnitsBeforeApply();
       PopulateSurfaceList();
       ApplyAndRefreshReport();
     }
@@ -403,9 +448,7 @@ void EditorWindow::ShowSurfaceCoverageDock() {
     dock->raise();
     if (auto* ctrl = static_cast<SurfaceCoverageDockController*>(
             dock->findChild<QObject*>("surfaceCoverageController"))) {
-      if (m_State.surfaceCoverage.active && ctrl->lastCoverageRevision != m_State.surfaceCoverage.revision) {
-        ctrl->PullExternalCoverageState();
-      }
+      ctrl->SyncDrawingAndUnitsBeforeApply();
       ctrl->PopulateSurfaceList();
       ctrl->ApplyAndRefreshReport();
     }
@@ -572,9 +615,13 @@ void EditorWindow::ShowSurfaceCoverageDock() {
   scroll->setWidget(panel);
   dock->setWidget(scroll);
   addDockWidget(Qt::RightDockWidgetArea, dock);
-  dock->setMinimumWidth(310);
+  if (m_ToolspaceDock && !m_ToolspaceDock->isFloating()) {
+    tabifyDockWidget(m_ToolspaceDock, dock);
+  }
+  dock->setMinimumWidth(330);
   dock->show();
   dock->raise();
+  resizeDocks({dock}, {360}, Qt::Horizontal);
 
   if (m_State.surfaceCoverage.active) {
     ctrl->PullExternalCoverageState();
@@ -618,9 +665,7 @@ void EditorWindow::ShowSurfaceCoverageDock() {
   });
   QObject::connect(dock, &QDockWidget::visibilityChanged, ctrl, [ctrl](bool visible) {
     if (visible) {
-      if (ctrl->state.surfaceCoverage.active && ctrl->lastCoverageRevision != ctrl->state.surfaceCoverage.revision) {
-        ctrl->PullExternalCoverageState();
-      }
+      ctrl->SyncDrawingAndUnitsBeforeApply();
       ctrl->PopulateSurfaceList();
       ctrl->ApplyAndRefreshReport();
     } else {

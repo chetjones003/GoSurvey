@@ -362,4 +362,68 @@ TEST_CASE("Surface coverage map detects sparse regions, excludes hull, and merge
   CHECK(pFt == Approx(100.0));
   CHECK(gM == Approx(15.0));
   CHECK(pM == Approx(30.0));
+
+  // 7. Obtuse triangle nearest-vertex distance uses clipped Voronoi covering radius (~25.01, not 50).
+  {
+    const std::vector<double> ov = {0.0, 0.0, 0.0, 100.0, 0.0, 0.0, 50.0, 1.0, 0.0};
+    const std::vector<std::uint32_t> oi = {0, 1, 2};
+    SurfaceCoverageSettings sObtuse;
+    sObtuse.metric = SurfaceCoverageMetric::Circumradius;
+    sObtuse.goodThreshold = 30.0;
+    sObtuse.poorThreshold = 40.0;
+    sObtuse.excludeOuterHull = false;
+    const SurfaceCoverageReport rObtuse = EvaluateSurfaceCoverage(ov, oi, sObtuse);
+    CHECK(rObtuse.worstValue == Approx(25.01).margin(1e-4));
+    CHECK(rObtuse.goodTriangles == 1);
+    CHECK(rObtuse.poorTriangles == 0);
+  }
+
+  // 8. Aspect ratio is NOT artificially capped at 1000 (right triangle with legs 10000 and 1 has ratio > 5000).
+  {
+    const std::vector<double> sv = {0.0, 0.0, 0.0, 10000.0, 0.0, 0.0, 0.0, 1.0, 0.0};
+    const std::vector<std::uint32_t> si = {0, 1, 2};
+    SurfaceCoverageSettings sSliver;
+    sSliver.metric = SurfaceCoverageMetric::AspectRatio;
+    sSliver.goodThreshold = 1500.0;
+    sSliver.poorThreshold = 2000.0;
+    sSliver.excludeOuterHull = false;
+    const SurfaceCoverageReport rSliver = EvaluateSurfaceCoverage(sv, si, sSliver);
+    CHECK(rSliver.worstValue > 5000.0);
+    CHECK(rSliver.poorTriangles == 1);
+    CHECK(rSliver.goodTriangles == 0);
+  }
+
+  // 9. Internal hole / hide boundary edges are NOT excluded by excludeOuterHull (only CCW outer perimeter is).
+  {
+    // 5x5 uniform 10 ft grid (4x4 cells) with the center 2x2 cells removed to form an internal hole:
+    //  - Outer perimeter has 14 triangles owning an outer-hull edge (excluded).
+    //  - Center 2x2 hole (8 triangles removed) leaves 10 interior triangles bordering the hole (evaluated!).
+    std::vector<double> hv;
+    for (int j = 0; j < 5; ++j) {
+      for (int i = 0; i < 5; ++i) {
+        hv.push_back(i * 10.0);
+        hv.push_back(j * 10.0);
+        hv.push_back(100.0);
+      }
+    }
+    std::vector<std::uint32_t> hi;
+    auto hvid = [](int i, int j) -> std::uint32_t { return static_cast<std::uint32_t>(j * 5 + i); };
+    for (int j = 0; j < 4; ++j) {
+      for (int i = 0; i < 4; ++i) {
+        if ((i == 1 || i == 2) && (j == 1 || j == 2)) continue;  // internal hide-boundary hole
+        hi.insert(hi.end(), {hvid(i, j), hvid(i + 1, j), hvid(i + 1, j + 1),
+                             hvid(i, j), hvid(i + 1, j + 1), hvid(i, j + 1)});
+      }
+    }
+    SurfaceCoverageSettings sHole;
+    sHole.metric = SurfaceCoverageMetric::MaxEdgeLength;
+    sHole.goodThreshold = 20.0;
+    sHole.poorThreshold = 40.0;
+    sHole.excludeOuterHull = true;
+    const SurfaceCoverageReport rHole = EvaluateSurfaceCoverage(hv, hi, sHole);
+    CHECK(rHole.totalTriangles == 24);
+    CHECK(rHole.excludedHullTriangles == 14);
+    CHECK(rHole.evaluatedTriangles == 10);
+    CHECK(rHole.goodTriangles == 10);
+  }
 }

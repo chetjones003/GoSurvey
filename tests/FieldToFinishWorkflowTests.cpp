@@ -2210,4 +2210,17 @@ TEST_CASE("Surface Coverage Map shades sparse region, places legend, and exports
   ProcessCommandLineSubmit(offCmd, sizeof(offCmd), st, log);
   CHECK_FALSE(st.surfaceCoverage.active);
   CHECK(st.surfaceCoverage.poorTriVerts.empty());
+
+  // 7. Small drawing units (km) preserve significant digits instead of rounding nonzero thresholds/areas to 0.
+  st.drawing.drawingInsUnits = 7;  // Kilometers
+  const SurfaceCoverageSettings kmDef = DefaultSurfaceCoverageSettingsForDrawing(st, SurfaceCoverageMetric::MaxEdgeLength);
+  CHECK(kmDef.goodThreshold < 0.02);
+  CHECK(kmDef.poorThreshold < 0.04);
+  const std::size_t kmTablesBefore = st.drawing.cadTables.size();
+  REQUIRE(PlaceSurfaceCoverageLegendTable(st, 0, kmDef, true, 150.0, 100.0, log));
+  REQUIRE(st.drawing.cadTables.size() == kmTablesBefore + 1);
+  const auto& kmCells = st.drawing.cadTables.back().cells;
+  REQUIRE(kmCells.size() >= 18u);
+  CHECK(kmCells[9].find("0.0 km") == std::string::npos);
+  CHECK(kmCells[17].find("0.0 km") == std::string::npos);
 }
