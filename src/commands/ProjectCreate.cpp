@@ -78,7 +78,7 @@ std::vector<SurveyPoint> PointsFor(AppCommandState& st, const File& f, size_t* r
   *renumbered = 0;
   for (SurveyPoint& p : points) {
     const auto [at, fresh] = first.emplace(p.id, &p);
-    if (fresh || projpts::SamePoint(*at->second, p) || last == std::numeric_limits<int>::max()) continue;
+    if (fresh || projpts::SamePointIgnoringShotOrder(*at->second, p) || last == std::numeric_limits<int>::max()) continue;
     p.id = ++last;
     ++*renumbered;
   }

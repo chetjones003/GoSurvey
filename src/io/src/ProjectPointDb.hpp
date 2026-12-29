@@ -66,6 +66,10 @@ bool Save(const std::filesystem::path& file, const Db& db, std::string* err);
 /// 1e-7, so converting local->world->local after a document-origin rebase is not read as an edit.
 bool SamePoint(const SurveyPoint& a, const SurveyPoint& b);
 
+/// SamePoint, apart from the shot order. Every row of a point file gets its own shot order, so this is
+/// the test for a point that is given twice: by a repeated row, or by a file or drawing added again.
+bool SamePointIgnoringShotOrder(const SurveyPoint& a, const SurveyPoint& b);
+
 /// True when \p local, shifted by (\p ox, \p oy) into world coordinates, is exactly \p baseWorld point
 /// for point and in order. The common "nothing changed this frame" case — no allocation.
 bool EqualsWorld(const std::vector<SurveyPoint>& local, double ox, double oy, const std::vector<SurveyPoint>& baseWorld);

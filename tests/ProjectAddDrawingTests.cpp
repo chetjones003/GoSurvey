@@ -108,6 +108,23 @@ TEST_CASE("req378 each conflict choice does what it says", "[req378]") {
   CHECK(o.shownIds == std::vector<int>{2, 11});
 }
 
+TEST_CASE("req378 a point read in another order is shared, one shot at another time is not", "[req378]") {
+  SurveyPoint have = Pt(1, 10, 10, 1);
+  have.shotOrder = 1;
+  have.capturedAtIso = "2026-12-28 08:00:00";
+  projpts::Db db = DbWith({have});
+  SurveyPoint in = have;
+  in.shotOrder = 5;
+  CHECK(projadd::Analyze(db, {in}).identical == 1);
+  const projadd::Outcome o = projadd::Apply(&db, {in}, {}, "Drawings/New.dwg", 1.0);
+  CHECK(o.shared == 1);
+  CHECK(db.points[0].point.shotOrder == 1);  // the project keeps its own order
+  CHECK_FALSE(db.dirty);
+  CHECK_FALSE(projpts::SamePoint(have, in));  // still an edit when the drawing itself changes it
+  in.capturedAtIso = "2026-12-28 09:00:00";
+  CHECK(projadd::Analyze(db, {in}).differing == 1);
+}
+
 TEST_CASE("req378 a conflict with no choice is skipped, never overwritten", "[req378]") {
   projpts::Db db = DbWith({Pt(1, 10, 10, 1)});
   const projadd::Outcome o = projadd::Apply(&db, {Pt(1, 99, 99, 9)}, {}, "Drawings/New.dwg", 1.0);

@@ -23,7 +23,7 @@ Summary Analyze(const projpts::Db& db, const std::vector<SurveyPoint>& incomingW
     const auto it = have.find(p.id);
     if (it == have.end()) {
       ++s.fresh;
-    } else if (projpts::SamePoint(*it->second, p)) {
+    } else if (projpts::SamePointIgnoringShotOrder(*it->second, p)) {
       ++s.identical;
     } else {
       ++s.differing;
@@ -64,7 +64,7 @@ Outcome Apply(projpts::Db* db, const std::vector<SurveyPoint>& incomingWorld,
       continue;
     }
     projpts::Entry& existing = db->points[d->second];
-    if (projpts::SamePoint(existing.point, p)) {
+    if (projpts::SamePointIgnoringShotOrder(existing.point, p)) {
       o.shownIds.push_back(p.id);
       ++o.shared;
       continue;

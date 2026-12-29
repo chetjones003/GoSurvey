@@ -149,13 +149,16 @@ bool Save(const fs::path& file, const Db& db, std::string* err) {
   return true;
 }
 
-bool SamePoint(const SurveyPoint& a, const SurveyPoint& b) {
+bool SamePointIgnoringShotOrder(const SurveyPoint& a, const SurveyPoint& b) {
   return a.id == b.id && NearlyEqual(a.easting, b.easting) && NearlyEqual(a.northing, b.northing) &&
          NearlyEqual(a.elevation, b.elevation) && a.description == b.description &&
          a.rawDescription == b.rawDescription && a.layer == b.layer && a.color == b.color &&
          a.labelStyle == b.labelStyle && a.labelSuppressed == b.labelSuppressed &&
-         a.capturedAtIso == b.capturedAtIso && a.shotOrder == b.shotOrder &&
-         a.setupNumber == b.setupNumber;
+         a.capturedAtIso == b.capturedAtIso && a.setupNumber == b.setupNumber;
+}
+
+bool SamePoint(const SurveyPoint& a, const SurveyPoint& b) {
+  return a.shotOrder == b.shotOrder && SamePointIgnoringShotOrder(a, b);
 }
 
 bool EqualsWorld(const std::vector<SurveyPoint>& local, double ox, double oy, const std::vector<SurveyPoint>& baseWorld) {
