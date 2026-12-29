@@ -524,7 +524,12 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
     add("3D area", QString::fromStdString(FormatLinear(stats.area3d, 3)));
     add("Slope", QString("%1% to %2% (mean %3%)").arg(QString::fromStdString(FormatLinear(stats.minSlopePct, 2))).arg(QString::fromStdString(FormatLinear(stats.maxSlopePct, 2))).arg(QString::fromStdString(FormatLinear(stats.meanSlopePct, 2))));
     add("Slope (deg)", QString("%1 to %2 (mean %3)").arg(QString::fromStdString(FormatLinear(stats.minSlopeDeg, 2))).arg(QString::fromStdString(FormatLinear(stats.maxSlopeDeg, 2))).arg(QString::fromStdString(FormatLinear(stats.meanSlopeDeg, 2))));
-    if (s.isVolumeSurface()) add(QString("Volume (%1)").arg(QString(AreaUnitLabel(m_State.drawing.drawingInsUnits)).replace('2', '3')), QString("cut %1  fill %2").arg(QString::fromStdString(FormatLinear(stats.volumeCutFt3, 3))).arg(QString::fromStdString(FormatLinear(stats.volumeFillFt3, 3))));
+    if (s.isVolumeSurface()) {
+      const int units = m_State.drawing.drawingInsUnits;
+      const auto volume = [&](double v) { return Q(FormatLinear(VolumeInCountedUnit(v, units), 3)); };
+      add(QString("Volume (%1)").arg(VolumeUnitLabel(units)),
+          QString("cut %1  fill %2").arg(volume(stats.volumeCutFt3), volume(stats.volumeFillFt3)));
+    }
   };
   // Analysis edits apply immediately and undoably (as in 0.7.4); they may copy a shared style, which
   // moves this surface to the copy, so the staged style follows when the user had not changed it.

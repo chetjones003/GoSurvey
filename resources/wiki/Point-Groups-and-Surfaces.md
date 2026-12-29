@@ -103,7 +103,8 @@ other surface display components.*
 
 Open **Surfaces** from the Survey ribbon or Toolspace to see every surface, its point/triangle
 counts, elevation range, and the groups it was built from. **Surface Properties → Statistics**
-reports the same numbers in full.
+reports the same numbers in full. For a volume surface it also reports cut and fill, in cubic yards for a
+drawing in feet or inches and in cubic metres for a metric drawing.
 
 ![Surface Properties — Statistics](wiki-img:09c-surfaces-list.png)
 
