@@ -37,7 +37,7 @@ class ScanShapeWindow final : public ToolWindow {
   ScanShapeWindow(AppCommandState& state, const ScanShapeTool& tool, std::function<void(const QString&)> run, std::function<void()> cancel, QWidget* parent)
       : ToolWindow(parent, "scanShapeWindow", Q(tool.title)), m_State(state), m_Tool(tool), m_Run(std::move(run)), m_Cancel(std::move(cancel)) {
     const std::vector<ScanShapeOption> options = ScanShapeOptions(state);
-    resize(410, 420);
+    resize(410, 560);
     m_Title = new QLabel(this);
     m_Title->setObjectName("scanShapeTitle");
     m_Title->setWordWrap(true);

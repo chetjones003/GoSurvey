@@ -222,6 +222,9 @@ gosurvey_library(gosurvey_pointcloud GoSurvey::PointCloud INCLUDE src/pointcloud
           src/pointcloud/src/PipeSquare.cpp
     src/pointcloud/src/Deviation.cpp
     src/pointcloud/src/PlaneFit.cpp
+    src/pointcloud/src/CircleFit.cpp
+    src/pointcloud/src/PoleFinder.cpp
+    src/pointcloud/src/ScanFit.cpp
     src/pointcloud/src/FlatFace.cpp
     src/pointcloud/src/SteelFinder.cpp
     src/pointcloud/src/EdgeFinder.cpp
@@ -359,7 +362,9 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/pointcloud/CadPointCloudCommands.cpp
   src/commands/pointcloud/CadPointCloudCompare.cpp
   src/commands/pointcloud/CadPointCloudFaces.cpp
+  src/commands/pointcloud/CadPointCloudFit.cpp
   src/commands/pointcloud/CadPointCloudPipes.cpp
+  src/commands/pointcloud/CadPointCloudPoles.cpp
   src/commands/pointcloud/CadPointCloudSteel.cpp
   src/commands/pointcloud/CadPointCloudTanks.cpp
   src/commands/pointcloud/CadScanDesign.cpp

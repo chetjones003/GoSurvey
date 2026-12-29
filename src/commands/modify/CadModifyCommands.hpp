@@ -205,3 +205,6 @@ bool CadSelectionTakesTransform(SelectedEntity::Type type, GoSurvey::Document::E
 
 /// The placement the commit gives a PDF underlay under \p xf (insertion, rotation, scale).
 void CadTransformPdfUnderlayPlacement(PdfAttachment& att, const GoSurvey::Document::SimilarityTransform& xf);
+
+/// \p pc with its placement and its preview moved by \p xf. The scan file and its cache stay as they are.
+std::shared_ptr<const CadPointCloud> TransformedPointCloud(const CadPointCloud& pc, const GoSurvey::Document::SimilarityTransform& xf);

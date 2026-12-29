@@ -408,6 +408,8 @@ private:
   void ShowPointCloudCompare();
   void ShowPointCloudClash();
   void ServicePointCloudChecks();
+  /// The window of POINTCLOUDFIT.
+  void ServicePointCloudFit();
   void ShowSettings();
   void ShowSurveyPointDisplay();
   void SyncSurveyPointDisplay();

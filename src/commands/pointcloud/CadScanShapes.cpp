@@ -17,6 +17,7 @@
 #include <unordered_map>
 
 using namespace pointcloudcmd;
+using scanshape::Upper;
 using ray3d::Add;
 using ray3d::Normalize;
 using ray3d::Scale;
@@ -107,13 +108,6 @@ class ScanNear {
 
 std::string Lower(const std::string& s) { return StringUtil::toLowerAsciiCopy(s); }
 
-std::string Upper(std::string s) {
-  for (char& c : s)
-    if (c >= 'a' && c <= 'z')
-      c = static_cast<char>(c - 'a' + 'A');
-  return s;
-}
-
 /// \p sentence with a small first letter, to go on after the name of the command.
 std::string GoingOn(const std::string& sentence) { return Lower(sentence.substr(0, 1)) + sentence.substr(1); }
 
@@ -146,6 +140,37 @@ std::string Usage(const ScanShapeOption& o) {
 }  // namespace
 
 namespace scanshape {
+
+std::string Upper(std::string s) {
+  for (char& c : s)
+    if (c >= 'a' && c <= 'z')
+      c = static_cast<char>(c - 'a' + 'A');
+  return s;
+}
+
+double WholeInchRadius(double radius) { return std::max(1.0, std::floor(24.0 * radius + 0.5)) / 24.0; }
+
+std::string LeanText(const Vec3& along, int precision) {
+  const double over = std::hypot(along.x, along.y);
+  double toward = std::atan2(along.x, along.y) * 180.0 / kPi;
+  if (toward < 0.0)
+    toward += 360.0;
+  return FormatLinear(over, precision) + " over its height" + (over > 0.5 * std::pow(10.0, -precision) ? Text(", toward azimuth %.0f", toward) : "");
+}
+
+CadSolidPtr SolidRoundAxis(const Vec3& from, const Vec3& axis, const std::vector<Vec3>& outside) {
+  brep::Profile profile;
+  const Vec3 side = Normalize(ray3d::Cross(std::fabs(axis.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{0, 1, 0}, axis));
+  profile.plane = {from, side, axis, ray3d::Cross(side, axis)};
+  for (const Vec3& p : outside)
+    profile.vertices.push_back(Add(from, Add(Scale(side, p.x), Scale(axis, p.y))));
+  profile.edges.resize(profile.vertices.size());
+  brep::Solid solid;
+  brep::Problem why = brep::Problem::Ok;
+  if (!brep::Revolve(profile, from, axis, 2.0 * kPi, &solid, &why))
+    return nullptr;
+  return std::make_shared<const brep::Solid>(std::move(solid));
+}
 
 bool MayDraw(const AppCommandState& st, const char* verb, std::vector<std::string>& log) {
   const char* const why = st.activeSpaceIndex != kModelSpaceIndex ? "switch to model space first."
@@ -395,7 +420,7 @@ void ScanShapeSession::onViewportPick(AppCommandState& st, const StepPickInput& 
   if (!MayAddShape(st, verb(), log) || !NoScanJobRunning(st, verb(), log))
     return;
   auto run = std::make_unique<ShapeJob>();
-  if (!pick.pickRay || !ScanPointUnder(st, *pick.pickRay, &run->at)) {
+  if (!ScanPointUnder(st, SightOf(pick), &run->at)) {
     log.push_back(std::string(verb()) + " - there is no scan point there.");
     return;
   }

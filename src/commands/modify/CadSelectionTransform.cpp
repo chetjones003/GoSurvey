@@ -234,6 +234,8 @@ void TransformSelectedFeatureLines(AppCommandState& st, const doc::SimilarityTra
 
 // --- Point clouds (PointCloud owns the cache; the drawing holds a placement) ----------------------
 
+}  // namespace
+
 /// AutoCAD 2025 (tools/autocad-transform-oracle/, issue #1700): MOVE, ROTATE, ROTATE3D and SCALE
 /// change only the attachment's placement (POINTCLOUDEX groups 12, 210/211/212): the origin maps,
 /// and the axes turn and scale with the transform. ROTATE 30 about 0,0 takes origin (16,12,0) to
@@ -265,6 +267,8 @@ std::shared_ptr<const CadPointCloud> TransformedPointCloud(const CadPointCloud& 
     }
   return out;
 }
+
+namespace {
 
 void TransformSelectedPointClouds(AppCommandState& st, const doc::SimilarityTransform& xf, bool duplicate) {
   for (int i : UniqueSelectedIndices(st, SelectedEntity::Type::PointCloud, st.drawing.cadPointClouds.size())) {

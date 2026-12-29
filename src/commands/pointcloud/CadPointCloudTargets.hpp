@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CadCommands.hpp"
+#include "engine/CommandSession.hpp"
 
 #include <GoSurvey/Math/ray3d.hpp>
 
@@ -36,8 +37,13 @@ namespace pointcloudcmd {
 /// being read, or no cloud.
 [[nodiscard]] std::vector<std::uint64_t> StartOn(AppCommandState& st, const char* verb, std::vector<std::string>& log);
 
-/// The visible scan point under the cursor that is nearest the eye. False when there is none.
-[[nodiscard]] bool ScanPointUnder(AppCommandState& st, const ray3d::Ray& ray, ray3d::Vec3* at);
+/// The line of sight through a click. In plan the viewport gives none; it is straight down.
+[[nodiscard]] ray3d::Ray SightOf(const stepengine::StepPickInput& pick);
+
+/// The visible scan point under the cursor that is nearest the eye, and the index of its cloud. Only of the clouds \p reads is
+/// true for, when it is given. False when there is none.
+[[nodiscard]] bool ScanPointUnder(AppCommandState& st, const ray3d::Ray& ray, ray3d::Vec3* at, int* cloud = nullptr,
+                                  const std::function<bool(int cloud)>& reads = nullptr);
 
 /// Reads the preview sample of a scan: about \p previewCap of the points \p cache shows, spread over all of it. This reads
 /// the whole cache, so \p leavesRead and \p totalLeaves report how far it is, and \p cancel stops it.

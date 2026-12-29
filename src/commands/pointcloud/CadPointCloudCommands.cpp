@@ -435,15 +435,16 @@ static void ReadExtractCenterlineNeighborhood(const pointcloudcache::OpenCache& 
 /// them, at the scan's full density; a cloud without a cache gives its preview. This is for what the cursor is on, so only
 /// a slice's own points while there is one; what is then fitted is read without it. False when a cache failed to open.
 static bool ForEachScanPointNear(AppCommandState& st, const ray3d::Ray& ray, double radius,
-                                 const std::function<void(int cloud, const ray3d::Vec3&)>& use) {
+                                 const std::function<void(int cloud, const ray3d::Vec3&)>& use,
+                                 const std::function<bool(int cloud)>& reads = nullptr) {
   constexpr int kMaxLeaves = 24;
   const pointcloud::Slice& slice = st.pointCloudDisplay.slice;
   bool allOpened = true;
   for (size_t pci = 0; pci < st.drawing.cadPointClouds.size(); ++pci) {
     const std::shared_ptr<const CadPointCloud> pc = st.drawing.cadPointClouds[pci];
-    if (!pc || !PointCloudVisible(st, pci))
-      continue;
     const int cloud = static_cast<int>(pci);
+    if (!pc || !PointCloudVisible(st, pci) || (reads && !reads(cloud)))
+      continue;
     const auto useAll = [&](const std::vector<double>& xyz) {
       for (size_t i = 0; i + 2 < xyz.size(); i += 3)
         if (const ray3d::Vec3 p{xyz[i], xyz[i + 1], xyz[i + 2]}; slice.shows(p))
@@ -481,18 +482,26 @@ static bool ForEachScanPointNear(AppCommandState& st, const ray3d::Ray& ray, dou
   return allOpened;
 }
 
-bool pointcloudcmd::ScanPointUnder(AppCommandState& st, const ray3d::Ray& ray, ray3d::Vec3* at) {
+ray3d::Ray pointcloudcmd::SightOf(const stepengine::StepPickInput& pick) {
+  constexpr double kAboveAll = 1.0e6;
+  return pick.pickRay && pick.pickRay->valid() ? *pick.pickRay : ray3d::Ray{{pick.localX, pick.localY, kAboveAll}, {0.0, 0.0, -1.0}};
+}
+
+bool pointcloudcmd::ScanPointUnder(AppCommandState& st, const ray3d::Ray& ray, ray3d::Vec3* at, int* cloud,
+                                     const std::function<bool(int cloud)>& reads) {
   if (!ray.valid())
     return false;
   const double within = CadHoverEntityPickTolWorld(st);
   double nearest = std::numeric_limits<double>::infinity();
-  (void)ForEachScanPointNear(st, ray, within, [&](int, const ray3d::Vec3& p) {
+  (void)ForEachScanPointNear(st, ray, within, [&](int i, const ray3d::Vec3& p) {
     const double along = ray3d::Dot(ray3d::Sub(p, ray.origin), ray.dir);
     if (along < nearest && ray3d::RayPointDistance(ray, p) <= within) {
       nearest = along;
       *at = p;
+      if (cloud)
+        *cloud = i;
     }
-  });
+  }, reads);
   return std::isfinite(nearest);
 }
 

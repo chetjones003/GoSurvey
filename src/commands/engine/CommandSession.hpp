@@ -135,6 +135,8 @@ enum class CadCommandKind : std::uint8_t {
   PointCloudEdge,
   PointCloudSteel,
   PointCloudTank,
+  PointCloudPole,
+  PointCloudFit,
   SurfaceLabelPick,
   SurfaceLegendPick,
   SurfaceVisibilityPick,

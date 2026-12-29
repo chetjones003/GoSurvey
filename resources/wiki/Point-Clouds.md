@@ -12,6 +12,11 @@ visible one when none is selected.
 [[Commands/pointcloudattach]] reads E57, LAS, LAZ, PTS and PTX files. To write points out, use
 [[Commands/exportlas]], [[Commands/exportlaz]], [[Commands/exportpts]] or [[Commands/exportptx]].
 
+## Put a scan where it belongs
+
+[[Commands/pointcloudfit]] moves a scan onto control points, or onto another scan, and tells how far off it is at each. Do this
+before you take anything from the scan.
+
 ## Show only part of a scan
 
 | Tool | What it does |
@@ -51,6 +56,7 @@ For a surface of the ground: press **Find Ground**, check the colors, correct wh
 | [[Commands/pointcloudtank]] | Click a tank or vessel for its size, lean, out-of-round and volume by height |
 | [[Commands/pointcloudface]] | Click a wall, slab or plate to outline it, and draw where faces meet |
 | [[Commands/pointcloudedge]] | Click a curb, pavement edge or break in the ground to follow it |
+| [[Commands/pointcloudpole]] | Click a pole, tree or sign for its height, thickness and lean, with a survey point at its foot |
 | [[Commands/extractcenterline]] | Place a centerline along a scanned pipe, pole or column |
 
 All but the centerline are drawn exactly as scanned, unless you turn on **Square up**. Either way a report tells how far
