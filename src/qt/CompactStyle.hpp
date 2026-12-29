@@ -17,6 +17,5 @@ public:
 ///   and select the full numeric value on double-click (even across decimal points).
 void InstallWheelNeedsFocus();
 
-/// Polishes menus and QComboBox dropdown popups across the application with clean translucent rounded corners,
-/// per-pixel scrolling, and QStyledItemDelegate item rendering so QSS hover/selection pills apply everywhere.
-void InstallPopupPolish();
+/// Applies popup styling and finalizes styled list row positions before their first paint.
+void InstallWidgetPolish();
