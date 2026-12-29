@@ -2360,6 +2360,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         for (const auto& g : el["sourcePointGroups"])
           if (g.is_string())
             s.sourcePointGroups.push_back(g.get<std::string>());
+      s.autoSpots = ReadSurfaceAutoSpotSettings(el);
       s.fieldToFinishBreaklines = el.contains("fieldToFinishBreaklines") &&
                                   el["fieldToFinishBreaklines"].is_boolean() &&
                                   el["fieldToFinishBreaklines"].get<bool>();

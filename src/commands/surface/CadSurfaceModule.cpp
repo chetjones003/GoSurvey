@@ -728,7 +728,7 @@ void RegisterSurfaceCommands(CommandRegistry& reg) {
              RunSurfaceCrossings(st, args, log);
            }});
   reg.Add({"surflabel", "",
-           "Place spot, slope, contour or watershed labels on a surface: SURFLABEL <surface>, ...",
+           "Place automatic spots, spot, slope, contour or watershed labels: SURFLABEL <surface>, ...",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              RunSurfaceLabel(st, args, log);

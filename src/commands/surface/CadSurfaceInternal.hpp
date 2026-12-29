@@ -361,6 +361,11 @@ void StartSurfacePickCommand(AppCommandState& st, const std::string& surfaceName
                              const std::string& legendKind, std::vector<std::string>& log);
 /// The contour elevations \p surface's style draws, lowest first: all of them, or only the major ones.
 std::vector<double> SurfaceDisplayedContourLevels(const AppCommandState& st, const CadSurface& surface, bool majorOnly);
+inline constexpr std::uint8_t kAutoSpotLabelKind = 5;
+bool IsFieldBreakline(const EntityAttributes& attr, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib);
+bool RefreshAutomaticSurfaceSpots(AppCommandState& st, const CadSurface& surface, std::uint64_t id);
+void RunAutomaticSurfaceSpots(AppCommandState& st, CadSurface& surface,
+                              const std::vector<std::string>& fields, std::vector<std::string>& log);
 void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceLegend(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceCrossings(AppCommandState& st, const std::string& args, std::vector<std::string>& log);

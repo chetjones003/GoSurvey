@@ -1714,6 +1714,7 @@ json BuildRoot(const AppCommandState& st) {
       if (!s.styleName.empty())
         o["styleName"] = s.styleName;
       o["sourcePointGroups"] = s.sourcePointGroups;
+      WriteSurfaceAutoSpotSettings(o, s.autoSpots);
       if (s.fieldToFinishBreaklines) o["fieldToFinishBreaklines"] = true;
       if (s.fieldToFinishPoints) o["fieldToFinishPoints"] = true;
       // REQ-086: linked point files travel with their layout, because a point file does not describe
