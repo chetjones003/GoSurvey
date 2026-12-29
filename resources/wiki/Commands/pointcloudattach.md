@@ -19,7 +19,6 @@ Click the cloud to open the **Point Cloud** tab: point size, detail, coloring by
 - An E57 with several setups is put together by the position each setup has in the file.
 - PTS, PTX, LAS and LAZ files do not reliably say their units, so their numbers are used as they are. For one in meters, use
   `SCALE` about 0,0 in a drawing in feet.
-
 - An E57 that was attached with an earlier version stays where it was, in meters. Attach the file again and erase the old one.
 
 ## Move it afterwards
