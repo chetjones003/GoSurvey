@@ -347,6 +347,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/properties/CadPropertyCommands.cpp
   src/commands/surface/CadSurfaceDisplay.cpp
   src/commands/surface/CadSurfaceCoverageCommands.cpp
+  src/commands/surface/CadSurfaceAutoSpots.cpp
   src/commands/surface/CadSurfaceBuildCommands.cpp
   src/commands/surface/CadSurfaceManageCommands.cpp
   src/commands/surface/CadSurfaceDrapeCommands.cpp

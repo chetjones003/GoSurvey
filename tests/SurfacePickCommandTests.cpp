@@ -9,6 +9,7 @@
 #include "CadCommands.hpp"
 #include "CadSurfaceEdit.hpp"
 #include "HandMathJob.hpp"
+#include "SurveyPointActions.hpp"
 #include "engine/StepEngine.hpp"
 
 namespace {
@@ -240,4 +241,77 @@ TEST_CASE("A volume comparison waits when its limit is gone, and stays with its 
   RestoreDocumentFromSnapshot(st, 1);
   CHECK(st.volumeDashboard.baseSurfaceId == 900);
   CHECK(st.volumeDashboard.rows.size() == 1);
+}
+
+TEST_CASE("Automatic surface spots label a known peak and pit", "[surface][autospot]") {
+  Job job = Hillside();
+  auto tin = std::make_shared<CadTin>();
+  tin->vertsXyz = {0, 0, 10, 10, 0, 0, 5, 5, 5, 5, -5, 5};
+  tin->indices = {0, 2, 3, 1, 3, 2};
+  job.st.drawing.cadSurfaces[0].tin = tin;
+  job.Run("SURFLABEL Ground, AUTO, 1, 2, 5, HIGH+LOW");
+  const auto& labels = job.st.drawing.cadAnnotations;
+  REQUIRE(labels.size() == 2);
+  CHECK(labels[0].text.find("10") != std::string::npos);
+  CHECK(labels[1].insX == 10);
+  job.Run("SURFLABEL Ground, AUTO, 1, 2, 11, HIGH+LOW");
+  REQUIRE(labels.size() == 1);
+  job.Run("SURFLABEL Ground, AUTO, OFF");
+  CHECK(labels.empty());
+}
+
+TEST_CASE("Automatic grade-break spots follow the rebuilt breakline", "[surface][autospot]") {
+  static const int none[2] = {-1, -1};
+  Job job({{2000000000, 1000000000, 100000}, {2000010000, 1000000000, 100000},
+           {2000020000, 1000000000, 102000}, {2000000000, 1000010000, 100000},
+           {2000020000, 1000010000, 102000}}, none);
+  auto& drawing = job.st.drawing;
+  drawing.userPolylineOffsets = {0, 3};
+  drawing.pushVertex(CadPolyVertex{0, 0, 100});
+  drawing.pushVertex(CadPolyVertex{10, 0, 100});
+  drawing.pushVertex(CadPolyVertex{20, 0, 102});
+  EntityAttributes attrs;
+  attrs.id = 701;
+  drawing.userPolylineAttrs.push_back(attrs);
+  CadSurfaceBreakline source;
+  source.entityId = attrs.id;
+  drawing.cadSurfaces[0].breaklines.push_back(source);
+
+  job.Run("SURFLABEL Ground, AUTO, 0, 5, 0, BREAK");
+  REQUIRE(drawing.cadAnnotations.size() == 1);
+  CHECK(drawing.cadAnnotations.front().insX == 10);
+  CHECK(handmath::After(drawing.cadAnnotations.front().text, "Elev ") == 100);
+
+  job.Run("SURFLABEL Ground, AUTO, 0, 25, 0, BREAK");
+  CHECK(drawing.cadAnnotations.empty());
+  job.Run("SURFLABEL Ground, AUTO, 0, 5, 0, BREAK");
+  drawing.cadSurfaces[0].breaklines.clear();
+  job.Run("SURFACEREBUILD");
+  CHECK(drawing.cadAnnotations.empty());
+}
+
+TEST_CASE("Automatic spots skip visible shot elevations with a document origin", "[surface][autospot]") {
+  Job job = Hillside();
+  auto& drawing = job.st.drawing;
+  auto tin = std::make_shared<CadTin>();
+  tin->vertsXyz = {0, 0, 10, 10, 0, 0, 5, 5, 5, 5, -5, 5};
+  tin->indices = {0, 2, 3, 1, 3, 2};
+  drawing.cadSurfaces[0].tin = tin;
+  SurveyPoint point;
+  point.id = 44;
+  point.elevation = 10;
+  point.labelStyle = SurveyPointLabelStyle::ElevOnly;
+  drawing.surveyPoints.push_back(point);
+  EnsureSurveyPointLabelMtext(job.st, 0, nullptr);
+  REQUIRE(drawing.cadAnnotations.size() == 1);
+
+  job.Run("SURFLABEL Ground, AUTO, 1, 2, 0, HIGH");
+  CHECK(drawing.cadAnnotations.size() == 1);
+
+  drawing.surveyPoints[0].labelStyle = SurveyPointLabelStyle::NumberOnly;
+  EnsureSurveyPointLabelMtext(job.st, 0, nullptr);
+  job.Run("SURFLABEL Ground, AUTO");
+  REQUIRE(drawing.cadAnnotations.size() == 2);
+  CHECK(handmath::After(drawing.cadAnnotations.back().text, "Elev ") == 10);
+  CHECK(drawing.cadAnnotationAttrs.back().id != 0);
 }

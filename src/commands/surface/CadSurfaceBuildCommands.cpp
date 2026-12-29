@@ -576,6 +576,14 @@ bool BuildCorridorSurface(AppCommandState& st, CadSurface& surface, std::vector<
 
 } // namespace
 
+/// A line Field to Finish keeps up to date, whose code the library marks as a breakline.
+bool IsFieldBreakline(const EntityAttributes& attr, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib) {
+  if (attr.fieldToFinishKey.empty() || attr.id == 0) return false;
+  const std::string_view key(attr.fieldToFinishKey);
+  const GoSurvey::Survey::f2f::FieldCodeEntry* entry = lib.Find(key.substr(0, key.find(':')));
+  return entry && entry->breakline;
+}
+
 bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, bool invalidateCache = true) {
   const auto surfaceIt = std::find_if(st.drawing.cadSurfaces.begin(), st.drawing.cadSurfaces.end(),
                                      [&](const CadSurface& candidate) { return &candidate == &surface; });
@@ -587,9 +595,9 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
   auto elevation = [&](double x, double y, double* z) {
     return hasBuiltTin && TinElevationAt(surface.tin->vertsXyz, surface.tin->indices, x, y, z);
   };
-  bool changed = false;
+  bool changed = RefreshAutomaticSurfaceSpots(st, surface, id);
   for (CadAnnotation& label : st.drawing.cadAnnotations) {
-    if (label.surfaceLabelForId != id) continue;
+    if (label.surfaceLabelForId != id || label.surfaceLabelKind == kAutoSpotLabelKind) continue;
     if (!hasBuiltTin) {
       const std::string unavailable = "Surface value unavailable";
       if (label.text != unavailable) { label.text = unavailable; changed = true; }
@@ -1012,7 +1020,13 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
     }
   }
   bool invalidatedMissingLabel = false;
-  for (CadAnnotation& label : st.drawing.cadAnnotations) {
+  for (std::size_t i = st.drawing.cadAnnotations.size(); i-- > 0;) {
+    CadAnnotation& label = st.drawing.cadAnnotations[i];
+    if (label.surfaceLabelKind == kAutoSpotLabelKind && !presentSurfaceIds.count(label.surfaceLabelForId)) {
+      EraseCadAnnotationAtIndex(st, i);
+      invalidatedMissingLabel = true;
+      continue;
+    }
     if (label.surfaceLabelForId != 0 && presentSurfaceIds.find(label.surfaceLabelForId) == presentSurfaceIds.end() &&
         label.text != "Surface value unavailable") {
       label.text = "Surface value unavailable";
@@ -1516,13 +1530,6 @@ std::shared_ptr<CadTin> BuildGradingGroupTin(const std::vector<CadGradingGroupMe
   return tin;
 }
 
-/// A line Field to Finish keeps up to date, whose code the library marks as a breakline.
-static bool IsFieldBreakline(const EntityAttributes& attr, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib) {
-  if (attr.fieldToFinishKey.empty() || attr.id == 0) return false;
-  const std::string_view key(attr.fieldToFinishKey);
-  const GoSurvey::Survey::f2f::FieldCodeEntry* entry = lib.Find(key.substr(0, key.find(':')));
-  return entry && entry->breakline;
-}
 
 int SurfaceBreaklineCount(const AppCommandState& st, const CadSurface& surface) {
   int count = static_cast<int>(surface.breaklines.size());

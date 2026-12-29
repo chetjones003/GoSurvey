@@ -1857,15 +1857,22 @@ void RunSurfaceVisibility(AppCommandState& st, const std::string& args, std::vec
 void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::vector<std::string> f = SplitCommaFields(args);
   if (f.size() < 2) {
-    log.push_back("SURFLABEL — usage: SURFLABEL <surface>, SPOT, x, y | SLOPE, x1, y1, x2, y2 | CONTOUR, elevation, x, y | CONTOUR, elevation|MAJOR, GUIDE, x1, y1, ... | WATERSHED. Leave the coordinates off to click them.");
+    log.push_back("SURFLABEL — usage: SURFLABEL <surface>, SPOT, x, y | SLOPE, x1, y1, x2, y2 | CONTOUR, elevation, x, y | CONTOUR, elevation|MAJOR, GUIDE, x1, y1, ... | WATERSHED | AUTO. Leave the coordinates off to click them.");
     return;
   }
   const int si = FindSurfaceIndex(st, StringUtil::trimCopy(f[0]));
   if (si < 0) { log.push_back("SURFLABEL — no surface named \"" + f[0] + "\"."); return; }
   CadSurface& surface = st.drawing.cadSurfaces[static_cast<size_t>(si)];
-  if (!surface.tin || surface.tin->indices.empty()) { log.push_back("SURFLABEL — surface \"" + surface.name + "\" has no built TIN."); return; }
   if (RefuseReadOnlyProject(st, "SURFLABEL", log)) return;
   const std::string kind = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(f[1]));
+  if (kind == "auto") {
+    RunAutomaticSurfaceSpots(st, surface, f, log);
+    return;
+  }
+  if (!surface.tin || surface.tin->indices.empty()) {
+    log.push_back("SURFLABEL � the surface has no built TIN.");
+    return;
+  }
   const bool guideWord = f.size() == 3 && StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(f[2])) == "guide";
   if ((f.size() == 2 && (kind == "spot" || kind == "slope" || kind == "contour")) || (kind == "contour" && guideWord)) {
     using Mode = stepengine::SurfacePickMode;

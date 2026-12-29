@@ -1433,6 +1433,7 @@ bool CheckSetFromJson(const json& o, alignment::AlignmentCheckSet* s) {
   return true;
 }
 
+#include "GsSurfaceAutoSpotJson.inl"
 #include "GsDocumentJsonWrite.inl"
 
 bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {

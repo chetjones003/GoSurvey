@@ -2117,7 +2117,16 @@ struct CadSurfaceScan {
 /// Surfaces are **not written to DXF**; **DWG** writes a built TIN as `POLYLINE_PFACE` (issue #611).
 /// A surface without a triangulation stays in the export loss list (ADR-028 (f), REQ-201).
 /// Grading groups additionally own per-member baked strips.
+struct SurfaceAutoSpotSettings {
+  bool enabled = false;
+  bool highs = true, lows = true, gradeBreaks = true;
+  double minimumRelief = 0.5;
+  double minimumSlopeChangePercent = 2.0;
+  double minimumSpacing = 10.0;
+};
+
 struct CadSurface {
+  SurfaceAutoSpotSettings autoSpots;
   bool gradingGroup = false;
   /// REQ-514: a project data shortcut is a local read-only reference to another drawing's surface.
   bool dataShortcutReadOnly = false;
