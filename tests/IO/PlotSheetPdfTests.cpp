@@ -4,6 +4,7 @@
 // The placement rules themselves are in PlotSheetTests.cpp.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "commands/CadCommands.hpp"
@@ -1843,19 +1844,29 @@ TEST_CASE("A dimension on a sheet plots its lines, arrowheads and value", "[plot
   CHECK(plot.inkIn.top > 4.0 - 0.1);
 }
 
-TEST_CASE("A survey point label plots its border and dragged leader", "[plot][labels]") {
+TEST_CASE("A survey point label plots its borders and dragged leader", "[plot][labels]") {
   Viewport vp;
   AppCommandState st = SheetWithViewport(&vp);
   SurveyPointLabelStyleDefinition style;
   style.name = "Callout";
   style.fontFamily = "Arial";
-  SurveyPointLabelComponent part;
-  part.name = "Name";
-  part.contents = "OAK";
-  part.textHeightPlottedInches = 0.1f;
-  style.components = {part};
+  SurveyPointLabelComponent name, elevation, blank;
+  name.name = "Name";
+  name.contents = "OAK";
+  name.textHeightPlottedInches = 0.1f;
+  elevation = name;
+  elevation.name = "Elevation";
+  elevation.contents = "101.5";
+  elevation.anchorComponent = "Name";
+  elevation.yOffsetInches = -0.5;
+  elevation.borderVisible = true;
+  elevation.rotationDeg = GENERATE(0.0, 90.0);
+  blank = name;
+  blank.name = "Blank";
+  blank.contents = "";
+  blank.borderVisible = true;
+  style.components = {name, elevation, blank};
   style.leaderArrowSizeInches = 0.2;
-  style.draggedBorderVisible = true;
   st.drawing.surveyPointLabelStyles.push_back(style);
   SurveyPoint point;
   point.id = 1;
@@ -1864,31 +1875,37 @@ TEST_CASE("A survey point label plots its border and dragged leader", "[plot][la
   st.drawing.surveyPoints = {point};
   EnsureSurveyPointLabelMtext(st, 0, nullptr);
   REQUIRE(st.drawing.cadAnnotations.size() == 1);
-  const auto bare = PlottedSegments(st, "callout-bare");
+  const double px = vp.paperXIn + 0.5 * vp.paperWIn, py = vp.paperYIn + 0.5 * vp.paperHIn;
 
+  // Only the elevation has a border, round its own text at its own angle.
+  const auto parts = PlaceSurveyPointLabelParts(st, point, style, st.drawing.cadAnnotations[0], 0.0);
+  REQUIRE(parts.size() == 2);
+  const auto& part = parts[1];
+  const double alongX = part.rotationDeg == 0.0 ? 0.025 : 0.01, alongY = part.rotationDeg == 0.0 ? 0.01 : 0.025;
+  const double x0 = px + part.minX - alongX, x1 = px + part.maxX + alongX;
+  const double y0 = py + part.minY - alongY, y1 = py + part.maxY + alongY;
+  auto segs = PlottedSegments(st, "callout");
+  CHECK(segs.size() >= 4);
+  CHECK(HasSegment(segs, x0, y0, x1, y0));
+  CHECK(HasSegment(segs, x1, y0, x1, y1));
+  CHECK(HasSegment(segs, x1, y1, x0, y1));
+  CHECK(HasSegment(segs, x0, y1, x0, y0));
+  const size_t bordered = segs.size();
+
+  // Dragged two sheet inches east, it gets a leader back to the point.
   CadAnnotation& label = st.drawing.cadAnnotations[0];
   label.surveyLabelHasUserOffset = true;
-  label.surveyLabelUserOffsetEast = 10.0;  // one sheet inch east, level with the point
+  label.surveyLabelUserOffsetEast = 20.0;
   RepositionSurveyLabelMtextForPoint(st, 0);
-  const double px = vp.paperXIn + 0.5 * vp.paperWIn, py = vp.paperYIn + 0.5 * vp.paperHIn;
-  const double gap = 0.045, top = py + (std::max)(label.boxMinY, label.boxMaxY) / 10.0 + gap;
-  const double bottom = top - 0.1 - 2.0 * gap, left = px + label.boxMinX / 10.0 - gap, right = px + label.boxMaxX / 10.0 + gap;
-  const auto hasBorder = [&](const auto& segs) {
-    return HasSegment(segs, left, top, right, top) && HasSegment(segs, right, top, right, bottom) &&
-           HasSegment(segs, right, bottom, left, bottom) && HasSegment(segs, left, bottom, left, top);
-  };
-  const double elbow = left - 0.2 / 2.36 * 1.6, mid = 0.5 * (top + bottom);
-  auto segs = PlottedSegments(st, "callout");
-  CHECK_FALSE(hasBorder(bare));
-  CHECK(hasBorder(segs));
+  const double left = px + label.boxMinX / 10.0, mid = py + 0.5 * (label.boxMinY + label.boxMaxY) / 10.0;
+  const double elbow = left - 0.2 / 2.36 * 1.6;
+  segs = PlottedSegments(st, "callout-dragged");
   CHECK(HasSegment(segs, left, mid, elbow, mid));
   CHECK(HasSegment(segs, elbow, mid, px, py));
 
-  // The style's switches turn each off.
-  st.drawing.surveyPointLabelStyles.back().draggedBorderVisible = false;
-  segs = PlottedSegments(st, "callout-noborder");
-  CHECK_FALSE(hasBorder(segs));
-  CHECK(HasSegment(segs, elbow, mid, px, py));
+  // The style's switches: a border on every dragged component, and no leader.
   st.drawing.surveyPointLabelStyles.back().leaderVisible = false;
-  CHECK(PlottedSegments(st, "callout-plain").size() == bare.size());
+  CHECK(PlottedSegments(st, "callout-noleader").size() == bordered);
+  st.drawing.surveyPointLabelStyles.back().draggedBorderVisible = true;
+  CHECK(PlottedSegments(st, "callout-allborders").size() > bordered);
 }

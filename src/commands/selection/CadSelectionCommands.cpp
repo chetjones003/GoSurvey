@@ -707,13 +707,7 @@ std::optional<SurveyLabelLeader> BuildSurveyLabelLeader(
   const auto lo = project(label.boxMinX, label.boxMinY, label.insZ);
   const auto hi = project(label.boxMaxX, label.boxMaxY, label.insZ);
   const auto tip = project(point.easting, point.northing, point.elevation);
-  if (tip.x >= std::min(lo.x, hi.x) && tip.x <= std::max(lo.x, hi.x) &&
-      tip.y >= std::min(lo.y, hi.y) && tip.y <= std::max(lo.y, hi.y)) return std::nullopt;
-  const double side = tip.x < (lo.x + hi.x) * .5 ? -1 : 1;
-  const ray3d::Vec3 start{side < 0 ? std::min(lo.x, hi.x) : std::max(lo.x, hi.x), (lo.y + hi.y) * .5, 0};
-  const double distance = std::hypot(tip.x - start.x, tip.y - start.y);
   const double pixel = camera ? 1.0 : 2.0 * CadViewCamera(st).orthoHalfH / (height > 0 ? height : 700.f);
-  if (!std::isfinite(distance) || distance <= pixel) return std::nullopt;
   double halfWidth = st.drawing.display.surveyLabelLeaderArrowPx * pixel;
   if (style != styles.end()) {
     const auto right = camera ? camera->RightWorld() : ray3d::Vec3{1, 0, 0};
@@ -722,13 +716,10 @@ std::optional<SurveyLabelLeader> BuildSurveyLabelLeader(
                               point.elevation + right.z * size);
     halfWidth = std::hypot(edge.x - tip.x, edge.y - tip.y) / 2.36;
   }
-  const double landing = std::min(std::max(4.0 * pixel, halfWidth * 1.6), distance * .25);
-  const ray3d::Vec3 elbow{start.x + side * landing, start.y, 0};
-  const double stem = std::hypot(tip.x - elbow.x, tip.y - elbow.y);
-  const auto unit = ray3d::Scale(ray3d::Sub(tip, elbow), 1.0 / stem);
-  const auto base = ray3d::Sub(tip, ray3d::Scale(unit, std::min(halfWidth * 2.36, stem)));
-  const ray3d::Vec3 wing{-unit.y * halfWidth, unit.x * halfWidth, 0};
-  return SurveyLabelLeader{start, elbow, tip, ray3d::Add(base, wing), ray3d::Sub(base, wing)};
+  const auto shape = ShapeSurveyPointLabelLeader({lo.x, lo.y}, {hi.x, hi.y}, {tip.x, tip.y}, halfWidth, pixel);
+  if (!shape) return std::nullopt;
+  const auto at = [](const std::array<double, 2>& p) { return ray3d::Vec3{p[0], p[1], 0}; };
+  return SurveyLabelLeader{at(shape->label), at(shape->elbow), at(shape->tip), at(shape->arrowLeft), at(shape->arrowRight)};
 }
 
 static bool SurveyLeaderLabelVisible(const AppCommandState& st, const SurveyPoint& point, int index, bool plan) {

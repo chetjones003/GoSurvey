@@ -7,6 +7,7 @@
 #include <GoSurvey/Survey/SurveyPoints.hpp>
 
 struct AppCommandState;
+struct CadAnnotation;
 struct DrawingContent;
 
 /// The index in \p pts of the point numbered \p id, or -1.
@@ -78,6 +79,11 @@ void RemoveSurveyPointAt(AppCommandState& st, size_t index);
 
 void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::vector<std::string>* log);
 
+/// The components of \p label, point \p p's label in the named \p style, in plotted inches from the point.
+/// \p orientationDegrees is how far the label's own axes are turned from the reader's.
+[[nodiscard]] std::vector<SurveyPointLabelPlacedPart> PlaceSurveyPointLabelParts(
+    const AppCommandState& st, const SurveyPoint& p, const SurveyPointLabelStyleDefinition& style,
+    const CadAnnotation& label, double orientationDegrees);
 void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex);
 bool CanResetSelectedSurveyLabelPositions(const AppCommandState& st);
 void ResetSelectedSurveyLabelPositions(AppCommandState& st);
