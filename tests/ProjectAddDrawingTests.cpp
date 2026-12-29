@@ -120,6 +120,10 @@ TEST_CASE("req378 a point read in another order is shared, one shot at another t
   CHECK(o.shared == 1);
   CHECK(db.points[0].point.shotOrder == 1);  // the project keeps its own order
   CHECK_FALSE(db.dirty);
+  db.points[0].point.shotOrder = 0;  // saved before shot orders were kept
+  CHECK(projadd::Apply(&db, {in}, {}, "Drawings/New.dwg", 1.0).shared == 1);
+  CHECK(db.points[0].point.shotOrder == 5);
+  CHECK(db.dirty);
   CHECK_FALSE(projpts::SamePoint(have, in));  // still an edit when the drawing itself changes it
   in.capturedAtIso = "2026-12-28 09:00:00";
   CHECK(projadd::Analyze(db, {in}).differing == 1);

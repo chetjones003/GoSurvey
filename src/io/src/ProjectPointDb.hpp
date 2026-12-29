@@ -70,6 +70,9 @@ bool SamePoint(const SurveyPoint& a, const SurveyPoint& b);
 /// the test for a point that is given twice: by a repeated row, or by a file or drawing added again.
 bool SamePointIgnoringShotOrder(const SurveyPoint& a, const SurveyPoint& b);
 
+/// Gives \p have the shot order of \p in, the same point given again, when it has none. True when it did.
+bool TakeMissingShotOrder(SurveyPoint* have, const SurveyPoint& in);
+
 /// True when \p local, shifted by (\p ox, \p oy) into world coordinates, is exactly \p baseWorld point
 /// for point and in order. The common "nothing changed this frame" case — no allocation.
 bool EqualsWorld(const std::vector<SurveyPoint>& local, double ox, double oy, const std::vector<SurveyPoint>& baseWorld);

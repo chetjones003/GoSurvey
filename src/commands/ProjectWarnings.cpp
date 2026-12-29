@@ -77,7 +77,7 @@ PointEditRisks FindPointEditRisks(const std::vector<SurveyPoint>& baseWorld, con
     if (baseIds.count(p.id))
       continue;
     const auto d = dbById.find(p.id);
-    if (d != dbById.end() && !projpts::SamePoint(*d->second, p))
+    if (d != dbById.end() && !projpts::SamePointIgnoringShotOrder(*d->second, p))
       r.conflicts.push_back(p.id);
   }
   return r;

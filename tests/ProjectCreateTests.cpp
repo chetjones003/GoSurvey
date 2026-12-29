@@ -220,8 +220,8 @@ TEST_CASE("[issue1931] the column order of a point file is guessed from its head
 
 TEST_CASE("[issue1931] a number used twice in a point file and text that is not UTF-8 are both kept", "[issue1931]") {
   TempDir tmp("repeat");
-  // Windows-1252: 0xB0 is the degree sign and 0x93 a curly quote. The last row repeats the first exactly.
-  const std::string csv = WriteText(tmp.path / "in" / "f.csv", "7,10.5,20.5,1,90\xB0 \x93IP\n7,11.5,21.5,2,EP\n7,10.5,20.5,1,90\xB0 \x93IP\n");
+  // Windows-1252: 0xB0 is the degree sign and 0x93 a curly quote. The last two rows repeat the first two exactly.
+  const std::string csv = WriteText(tmp.path / "in" / "f.csv", "7,10.5,20.5,1,90\xB0 \x93IP\n7,11.5,21.5,2,EP\n7,10.5,20.5,1,90\xB0 \x93IP\n7,11.5,21.5,2,EP\n");
   auto files = Read({csv});
   const auto request = Request(tmp.path);
   CheckNewProjectFiles(request.settings, &files);

@@ -74,13 +74,27 @@ std::vector<SurveyPoint> PointsFor(AppCommandState& st, const File& f, size_t* r
     last = std::max(last, p.id);
   }
   for (const projpts::Entry& e : st.openProjects[0].points->points) last = std::max(last, e.point.id);
-  std::unordered_map<int, const SurveyPoint*> first;
+  struct Kept {
+    SurveyPoint asInFile;
+    int id;  // the number the project gives it
+  };
+  std::unordered_map<int, std::vector<Kept>> keptByNumber;  // by the number in the file
   *renumbered = 0;
   for (SurveyPoint& p : points) {
-    const auto [at, fresh] = first.emplace(p.id, &p);
-    if (fresh || projpts::SamePointIgnoringShotOrder(*at->second, p) || last == std::numeric_limits<int>::max()) continue;
-    p.id = ++last;
-    ++*renumbered;
+    std::vector<Kept>& kept = keptByNumber[p.id];
+    const auto same = std::find_if(kept.begin(), kept.end(), [&](const Kept& k) {
+      return projpts::SamePointIgnoringShotOrder(k.asInFile, p);
+    });
+    if (same != kept.end()) {
+      p.id = same->id;  // a repeated row: its number is now taken twice, and only the first counts
+      continue;
+    }
+    const SurveyPoint asInFile = p;
+    if (!kept.empty() && last < std::numeric_limits<int>::max()) {
+      p.id = ++last;
+      ++*renumbered;
+    }
+    kept.push_back({asInFile, p.id});
   }
   return points;
 }

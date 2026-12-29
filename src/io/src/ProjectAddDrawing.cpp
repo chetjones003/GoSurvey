@@ -67,6 +67,8 @@ Outcome Apply(projpts::Db* db, const std::vector<SurveyPoint>& incomingWorld,
     if (projpts::SamePointIgnoringShotOrder(existing.point, p)) {
       o.shownIds.push_back(p.id);
       ++o.shared;
+      if (projpts::TakeMissingShotOrder(&existing.point, p))
+        changed = true;
       continue;
     }
     const auto c = choices.find(p.id);
