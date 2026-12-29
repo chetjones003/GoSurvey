@@ -147,7 +147,8 @@ Region::Overlap Region::overlap(const Bounds& box) const {
 
 bool PointSet::consistent() const {
   return xyz.size() % 3 == 0 && (colorsRgb.empty() || colorsRgb.size() == xyz.size()) &&
-         (intensity.empty() || intensity.size() == count()) && (classes.empty() || classes.size() == count());
+         (intensity.empty() || intensity.size() == count()) && (classes.empty() || classes.size() == count()) &&
+         (deviations.empty() || deviations.size() == count());
 }
 
 void PointSet::clear() {
@@ -155,6 +156,7 @@ void PointSet::clear() {
   colorsRgb.clear();
   intensity.clear();
   classes.clear();
+  deviations.clear();
 }
 
 void PointSet::append(const PointSet& from, std::size_t i) {
@@ -167,6 +169,8 @@ void PointSet::append(const PointSet& from, std::size_t i) {
     intensity.push_back(from.intensity[i]);
   if (!from.classes.empty())
     classes.push_back(from.classes[i]);
+  if (!from.deviations.empty())
+    deviations.push_back(from.deviations[i]);
 }
 
 bool ScanView::empty() const {

@@ -444,7 +444,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     ServiceTurnoverCheck();
     const auto before = m_State.cadGpuRevision;
     const auto logSize = m_Log.size();
-    TickSurfaceRebuilds(m_State, m_Log); ServicePointCloudImport(); ServicePointCloudTools(); ServicePointCloudShapes(); TickVolumeDashboard(m_State);
+    TickSurfaceRebuilds(m_State, m_Log); ServicePointCloudImport(); ServicePointCloudTools(); ServicePointCloudShapes(); ServicePointCloudChecks(); TickVolumeDashboard(m_State);
     RefreshProjects();
     if (before != m_State.cadGpuRevision || logSize != m_Log.size()) Refresh();
     else ServiceUiRequests();

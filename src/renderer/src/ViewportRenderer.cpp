@@ -35,13 +35,20 @@ namespace {
 /// `hasSourceRgb`/`srcR,G,B` is the point's own scanned colour (may be absent); `hasIntensity`/
 /// `intensityVal` is its 0..1 intensity sample (may be absent); `fallbackR,G,B` is the resolved
 /// layer/entity colour used whenever a scheme can't produce something better; `z`/`cloudMinZ`/
-/// `cloudMaxZ` drive the Elevation ramp; `cls` is its ASPRS class (null when it has none). Writes into `outRgb[3]`.
+/// `cloudMaxZ` drive the Elevation ramp; `cls` is its ASPRS class (null when it has none); `compared` is its color for
+/// Comparison (null when the cloud was not compared). Writes into `outRgb[3]`.
 void ResolvePointCloudVertexColor(PointCloudColorScheme scheme, bool hasSourceRgb, float srcR,
                                    float srcG, float srcB, bool hasIntensity, float intensityVal,
                                    float fallbackR, float fallbackG, float fallbackB, float z,
                                    float cloudMinZ, float cloudMaxZ, const std::uint8_t* cls,
-                                   float outRgb[3]) {
+                                   const std::array<float, 3>* compared, float outRgb[3]) {
   switch (scheme) {
+    case PointCloudColorScheme::Comparison:
+      if (compared) {
+        std::copy(compared->begin(), compared->end(), outRgb);
+        return;
+      }
+      break;
     case PointCloudColorScheme::Classification: {
       // A scan without classes reads as never classified.
       const std::array<float, 3> c = pointcloud::ClassColor(cls ? *cls : std::uint8_t{0});
@@ -80,16 +87,16 @@ void ResolvePointCloudVertexColor(PointCloudColorScheme scheme, bool hasSourceRg
       [[fallthrough]];  // no intensity channel on this cloud — behave like Rgb below.
     case PointCloudColorScheme::Rgb:
     default:
-      if (hasSourceRgb) {
-        outRgb[0] = srcR;
-        outRgb[1] = srcG;
-        outRgb[2] = srcB;
-      } else {
-        outRgb[0] = fallbackR;
-        outRgb[1] = fallbackG;
-        outRgb[2] = fallbackB;
-      }
-      return;
+      break;
+  }
+  if (hasSourceRgb) {
+    outRgb[0] = srcR;
+    outRgb[1] = srcG;
+    outRgb[2] = srcB;
+  } else {
+    outRgb[0] = fallbackR;
+    outRgb[1] = fallbackG;
+    outRgb[2] = fallbackB;
   }
 }
 }  // namespace
@@ -979,7 +986,26 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       // A colour-scheme change is not a camera event, so it must force a rebuild on its own —
       // otherwise flipping the ribbon's combo would sit invisible until the anchor happened to
       // drift (TASK-270 part 14 bugfix).
-      const bool colorSchemeStale = !entry->lastColorSchemeValid || entry->lastColorScheme != colorScheme;
+      const ScanDeviations* const deviations =
+          pointCloudDisplay && colorScheme == PointCloudColorScheme::Comparison ? pointCloudDisplay->deviations.get() : nullptr;
+      const ScanDeviations::Cloud* const compared = deviations ? deviations->of(pc) : nullptr;
+      const double tolerance = pointCloudDisplay ? pointCloudDisplay->deviationTolerance : 0.0;
+      const bool comparisonStale = deviations != entry->lastDeviations.get() || (compared && tolerance != entry->lastDeviationTolerance);
+      if (const auto file = compared ? compared->file : nullptr; entry->diskCacheTried && file != entry->diskCacheTriedWith) {
+        // The worker reads the leaves with their deviations, or without: it starts again below.
+        entry->prefetch.reset();
+        entry->diskCache = {};
+        entry->diskCacheTried = false;
+      }
+      if (comparisonStale) {
+        entry->lastDeviations = deviations ? pointCloudDisplay->deviations : nullptr;
+        entry->lastDeviationTolerance = tolerance;
+      }
+      const auto comparedColor = [&](const std::vector<pointcloud::Deviation>& of, std::size_t point) {
+        return pointcloud::DeviationColor(point < of.size() ? of[point] : pointcloud::kNotCompared, deviations->farthest, tolerance);
+      };
+      const bool colorSchemeStale =
+          !entry->lastColorSchemeValid || entry->lastColorScheme != colorScheme || comparisonStale;
       if (anchorStale || colorSchemeStale) {
         const bool haveColor = pc->hasColor() && pc->colorsRgb.size() == pc->pointsXyz.size();
         const bool haveIntensity = pc->hasIntensity() && pc->intensity.size() == pc->pointsXyz.size() / 3;
@@ -998,13 +1024,14 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           const float z = static_cast<float>(pc->pointsXyz[v * 3 + 2]);
           o[2] = z;  // Z is absolute (ADR-025 D2)
           float rgb[3];
+          const std::array<float, 3> off = compared ? comparedColor(*compared->preview, v) : std::array<float, 3>{};
           ResolvePointCloudVertexColor(colorScheme, haveColor,
                                         haveColor ? pc->colorsRgb[v * 3] : 0.f,
                                         haveColor ? pc->colorsRgb[v * 3 + 1] : 0.f,
                                         haveColor ? pc->colorsRgb[v * 3 + 2] : 0.f, haveIntensity,
                                         haveIntensity ? pc->intensity[v] : 0.f, fallbackRgba[0],
                                         fallbackRgba[1], fallbackRgba[2], z, cloudMinZ, cloudMaxZ,
-                                        haveClasses ? &pc->classes[v] : nullptr, rgb);
+                                        haveClasses ? &pc->classes[v] : nullptr, compared ? &off : nullptr, rgb);
           o[3] = rgb[0];
           o[4] = rgb[1];
           o[5] = rgb[2];
@@ -1060,9 +1087,11 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       if (pc->hasOutOfCoreCache()) {
         if (!entry->diskCacheTried) {
           entry->diskCacheTried = true;
+          entry->diskCacheTriedWith = compared ? compared->file : nullptr;
           pointcloudcache::OpenResult openResult = pointcloudcache::Open(pc->cloudCachePath, pc->view);
           if (openResult.ok) {
             entry->diskCache = std::move(openResult.cache);
+            entry->diskCache.deviations = entry->diskCacheTriedWith;
             // TASK-270 §14 part 17: every leaf read for THIS cloud goes through one background
             // worker from here on — the render thread only ever requests and drains, never blocks.
             entry->prefetch = std::make_unique<PointCloudGpuEntry::LeafPrefetch>();
@@ -1259,12 +1288,13 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
               const float z = static_cast<float>(r.points.xyz[v * 3 + 2]);
               o[2] = z;
               float rgb[3];
+              const std::array<float, 3> off = compared ? comparedColor(r.points.deviations, v) : std::array<float, 3>{};
               ResolvePointCloudVertexColor(
                   colorScheme, leafHasColor, leafHasColor ? r.points.colorsRgb[v * 3] : 0.f,
                   leafHasColor ? r.points.colorsRgb[v * 3 + 1] : 0.f, leafHasColor ? r.points.colorsRgb[v * 3 + 2] : 0.f,
                   leafHasIntensity, leafHasIntensity ? r.points.intensity[v] : 0.f, fallbackRgba[0],
                   fallbackRgba[1], fallbackRgba[2], z, cloudMinZ, cloudMaxZ,
-                  leafHasClasses ? &r.points.classes[v] : nullptr, rgb);
+                  leafHasClasses ? &r.points.classes[v] : nullptr, compared ? &off : nullptr, rgb);
               o[3] = rgb[0];
               o[4] = rgb[1];
               o[5] = rgb[2];

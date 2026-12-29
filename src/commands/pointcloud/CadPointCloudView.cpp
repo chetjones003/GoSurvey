@@ -5,6 +5,7 @@
 #include "engine/CommandRegistry.hpp"
 #include "engine/StepEngine.hpp"
 #include "pointcloud/CadPointCloudClassify.hpp"
+#include "pointcloud/CadPointCloudCompare.hpp"
 #include "pointcloud/CadPointCloudFaces.hpp"
 #include "pointcloud/CadPointCloudPipes.hpp"
 #include "pointcloud/CadPointCloudSteel.hpp"
@@ -82,7 +83,8 @@ std::vector<std::uint64_t> Changeable(const AppCommandState& st, const char* ver
 }
 
 bool NoScanJobRunning(const AppCommandState& st, const char* verb, std::vector<std::string>& log) {
-  if (!st.pointCloudClassifyAsync && !st.pointCloudSurfaceAsync && !st.pointCloudGridAsync && !st.pointCloudShapeAsync)
+  if (!st.pointCloudClassifyAsync && !st.pointCloudSurfaceAsync && !st.pointCloudGridAsync && !st.pointCloudShapeAsync &&
+      !st.pointCloudCompareAsync)
     return true;
   log.push_back(std::string(verb) + " - wait for the scan being read to finish, or cancel it.");
   return false;
@@ -1002,6 +1004,14 @@ void RegisterPointCloudViewCommands(CommandRegistry& reg) {
            CadCommandKind::PointCloudSteel, true, true, RunPointCloudSteel});
   reg.Add({"pointcloudtank", "pctank", "Draw the tank or vessel clicked on a scan, with its lean, roundness and volumes: POINTCLOUDTANK",
            CadCommandKind::PointCloudTank, true, true, RunPointCloudTank});
+  reg.Add({"pointcloudcompare", "pccompare",
+           "Color a point cloud by how far it is from a surface or from solids and pipes, with a report: POINTCLOUDCOMPARE "
+           "[SURFACE <name>|OBJECTS][, TOLERANCE <distance>][, WITHIN <distance>], or HIGHEST, LOWEST or OFF",
+           CadCommandKind::None, false, true, RunPointCloudCompare});
+  reg.Add({"pointcloudclash", "pcclash",
+           "Find where solids and pipes run into a point cloud or come too close: POINTCLOUDCLASH [CLEARANCE <distance>] "
+           "[OVERLAP <distance>], or SHOW <row>, DRAW or OFF",
+           CadCommandKind::None, false, true, RunPointCloudClash});
 }
 
 }  // namespace stepengine

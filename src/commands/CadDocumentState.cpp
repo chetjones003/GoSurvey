@@ -113,7 +113,8 @@ const EntityKind kEntityKindsInSweepOrder[] = {
     EntityKind::Polyline,       EntityKind::Annotation,     EntityKind::FilledRegion, EntityKind::Mesh,
     EntityKind::FeatureLine,    EntityKind::Surface,        EntityKind::Table,     EntityKind::BlockRef,
     EntityKind::Solid,          EntityKind::PointCloud,     EntityKind::PositionMarker,
-    EntityKind::Multileader,    EntityKind::Spline,         EntityKind::Point};
+    EntityKind::Multileader,    EntityKind::Spline,         EntityKind::Point,
+    EntityKind::PipeRun};
 
 template <typename StateT>
 auto* AttrsForKind(StateT& st, EntityKind k) {
@@ -206,6 +207,8 @@ void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
   doc.viewPrevious = cmd.viewPrevious;
   doc.activeViewName = cmd.activeViewName;
   doc.pointCloudSlice = cmd.pointCloudDisplay.slice;
+  doc.pointCloudComparison = cmd.pointCloudComparison;
+  doc.pointCloudClashes = cmd.pointCloudClashes;
   doc.pointCloudUcsBeforeSlice = cmd.pointCloudUcsBeforeSlice;
   doc.ucsFollow = cmd.ucsFollow;
   doc.content = static_cast<const DrawingContent&>(cmd.drawing);
@@ -268,6 +271,7 @@ void RestoreDocumentFromSnapshot(AppCommandState& cmd, int idx) {
   cmd.ucsFollow = doc.ucsFollow;
   cmd.drawing = doc.content;
   FillEmptyDrawingContentTables(cmd.drawing);
+  ResumePointCloudCompare(cmd, doc.pointCloudComparison, doc.pointCloudClashes);
   cmd.dwgImportedLights = doc.dwgImportedLights;
   cmd.dwgImportedSun = doc.dwgImportedSun;
   cmd.dwgImportedSunPresent = doc.dwgImportedSunPresent;
@@ -619,6 +623,7 @@ void ClearCadGeometry(AppCommandState& st) {
   st.drawing.clearCadGeometry();
   st.activeUcs = ucs::Ucs{};
   st.pointCloudDisplay.slice = {};
+  EndPointCloudCompare(st);
   st.ucsPrevious.clear();
   st.viewPrevious.clear();
   ++st.viewHistoryMutationSerial;
