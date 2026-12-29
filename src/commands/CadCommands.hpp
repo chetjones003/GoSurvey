@@ -833,7 +833,27 @@ constexpr int kRibbonTabGeolocationCtx = 12;
 
 /// REQ-171 point-cloud vertex colour source, chosen by the user (session-global — see
 /// `AppCommandState::pointCloudDisplay`).
-enum class PointCloudColorScheme : std::uint8_t { Rgb = 0, Solid = 1, Elevation = 2, Intensity = 3, Classification = 4 };
+enum class PointCloudColorScheme : std::uint8_t { Rgb = 0, Solid = 1, Elevation = 2, Intensity = 3, Classification = 4, Comparison = 5 };
+
+/// How far the points of scans are from what they were compared with (issue #1953), to color them by.
+struct ScanDeviations {
+  struct Cloud {
+    std::shared_ptr<const CadPointCloud> cloud;
+    std::shared_ptr<const pointcloudcache::DeviationFile> file;        ///< for the points of its cache
+    std::shared_ptr<const std::vector<pointcloud::Deviation>> preview;  ///< for those of its preview
+  };
+  std::vector<Cloud> clouds;
+  double farthest = 1.0;  ///< the distance the largest deviation stands for
+
+  /// The one for exactly \p cloud, or null.
+  [[nodiscard]] const Cloud* of(const std::shared_ptr<const CadPointCloud>& cloud) const {
+    for (const Cloud& c : clouds)
+      if (c.cloud == cloud) return &c;
+    return nullptr;
+  }
+};
+struct ScanComparison;  // CadPointCloudCompare.hpp
+struct ScanClashes;
 
 /// REQ-171 point-cloud display settings (session-global, not per-cloud — `CadPointCloud`'s payload
 /// is immutable, architecture §11.5, so mutable display prefs live here instead, same reasoning as
@@ -843,6 +863,8 @@ struct PointCloudDisplaySettings {
   int lodTargetPoints = 800000;             // was the file-local kTargetLodPoints constant
   PointCloudColorScheme colorScheme = PointCloudColorScheme::Rgb;
   pointcloud::Slice slice;  ///< of the active drawing; `DrawingDocument` keeps those of the others (issue #1953)
+  std::shared_ptr<const ScanDeviations> deviations;  ///< of the active drawing, for PointCloudColorScheme::Comparison
+  double deviationTolerance = 0.1;
 };
 
 /// What the gizmo DOES — chosen by the user, unlike \ref CadGizmoMode which is derived (REQ-060
@@ -1693,6 +1715,7 @@ inline void CadCircleGripPoint(double cx, double cy, double r, int which, double
 
 
 #include "pointcloud/CadPointCloudCommands.hpp"
+#include "pointcloud/CadPointCloudCompare.hpp"
 
 
 void EnsureEntityIds(AppCommandState& st);

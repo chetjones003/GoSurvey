@@ -113,7 +113,8 @@ const EntityKind kEntityKindsInSweepOrder[] = {
     EntityKind::Polyline,       EntityKind::Annotation,     EntityKind::FilledRegion, EntityKind::Mesh,
     EntityKind::FeatureLine,    EntityKind::Surface,        EntityKind::Table,     EntityKind::BlockRef,
     EntityKind::Solid,          EntityKind::PointCloud,     EntityKind::PositionMarker,
-    EntityKind::Multileader,    EntityKind::Spline,         EntityKind::Point};
+    EntityKind::Multileader,    EntityKind::Spline,         EntityKind::Point,
+    EntityKind::PipeRun};
 
 template <typename StateT>
 auto* AttrsForKind(StateT& st, EntityKind k) {
@@ -239,6 +240,7 @@ void RestoreDocumentFromSnapshot(AppCommandState& cmd, int idx) {
   if (idx < 0 || static_cast<size_t>(idx) >= cmd.documents.size()) return;
   RestoreSurfaceResults(cmd, idx);
   CancelScanJobs(cmd);
+  EndPointCloudCompare(cmd);
   const DrawingDocument& doc = cmd.documents[static_cast<size_t>(idx)];
   cmd.currentViewportZoomScaleIndex = doc.currentViewportZoomScaleIndex;
   cmd.currentAnnotationScaleIndex = doc.currentAnnotationScaleIndex;
@@ -619,6 +621,7 @@ void ClearCadGeometry(AppCommandState& st) {
   st.drawing.clearCadGeometry();
   st.activeUcs = ucs::Ucs{};
   st.pointCloudDisplay.slice = {};
+  EndPointCloudCompare(st);
   st.ucsPrevious.clear();
   st.viewPrevious.clear();
   ++st.viewHistoryMutationSerial;

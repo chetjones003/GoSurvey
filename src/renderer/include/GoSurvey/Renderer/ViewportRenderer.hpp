@@ -395,6 +395,9 @@ private:
     /// failed" so a missing/corrupt cache is not retried every frame.
     bool diskCacheTried = false;
     pointcloudcache::OpenCache diskCache;
+    /// What the vertices are colored with for PointCloudColorScheme::Comparison (issue #1953).
+    std::shared_ptr<const ScanDeviations> lastDeviations;
+    double lastDeviationTolerance = 0.0;
 
     struct LeafGpuEntry {
       std::int32_t leafNodeIndex = -1;
