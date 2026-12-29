@@ -16,11 +16,46 @@
 
 namespace {
 
-enum class SpotKind { SurveyShot, Extremum, GradeBreak };
+enum class SpotKind { Extremum, GradeBreak };
 
 struct AutoSpotCandidate {
   double x, y, z, strength;
   SpotKind kind;
+};
+
+constexpr double kCoincidentSpotTolerance = 1.e-6;
+
+class SpotSpacingGrid {
+public:
+  explicit SpotSpacingGrid(double cellWidth) : m_cellWidth(cellWidth) {}
+
+  void Add(const AutoSpotCandidate& spot) {
+    m_cells[CellAt(spot.x, spot.y)].push_back(spot);
+  }
+
+  template <typename Matches>
+  bool HasNearby(const AutoSpotCandidate& spot, Matches matches) const {
+    const auto [x, y] = CellAt(spot.x, spot.y);
+    for (int dx = -1; dx <= 1; ++dx) {
+      for (int dy = -1; dy <= 1; ++dy) {
+        const auto cell = m_cells.find({x + dx, y + dy});
+        if (cell == m_cells.end()) continue;
+        for (const auto& other : cell->second)
+          if (matches(other)) return true;
+      }
+    }
+    return false;
+  }
+
+private:
+  using Cell = std::pair<double, double>;
+
+  Cell CellAt(double x, double y) const {
+    return {std::floor(x / m_cellWidth), std::floor(y / m_cellWidth)};
+  }
+
+  double m_cellWidth;
+  std::map<Cell, std::vector<AutoSpotCandidate>> m_cells;
 };
 
 std::vector<AutoSpotCandidate> SurfaceAutoSpotCandidates(const AppCommandState& st, const CadSurface& surface) {
@@ -108,7 +143,7 @@ bool RefreshAutomaticSurfaceSpots(AppCommandState& st, const CadSurface& surface
   };
   std::vector<AutoSpotCandidate> selected;
   const auto candidates = SurfaceAutoSpotCandidates(st, surface);
-  std::multimap<double, AutoSpotCandidate> occupied;
+  SpotSpacingGrid shots(kCoincidentSpotTolerance);
   if (!candidates.empty()) {
     std::unordered_set<int> visibleLabels;
     for (std::size_t i = 0; i < st.drawing.cadAnnotations.size(); ++i) {
@@ -144,25 +179,22 @@ bool RefreshAutomaticSurfaceSpots(AppCommandState& st, const CadSurface& surface
       probe.elevation += 1000.0;
       const std::string body = render(point);
       if (body.empty() || body == render(probe)) continue;
-      occupied.emplace(point.easting,
-                       AutoSpotCandidate{point.easting, point.northing, point.elevation, 0, SpotKind::SurveyShot});
+      shots.Add({point.easting, point.northing, point.elevation, 0, SpotKind::Extremum});
     }
     const double spacing = surface.autoSpots.minimumSpacing;
+    SpotSpacingGrid generated(std::max(spacing, kCoincidentSpotTolerance));
     for (const auto& candidate : candidates) {
-      const double window = std::max(spacing, 1.e-6);
-      bool skip = false;
-      for (auto it = occupied.lower_bound(candidate.x - window);
-           it != occupied.end() && it->first <= candidate.x + window; ++it) {
-        const auto& other = it->second;
-        const double distance = std::hypot(candidate.x - other.x, candidate.y - other.y);
-        if ((other.kind == SpotKind::SurveyShot && distance <= 1.e-6 && std::abs(candidate.z - other.z) <= 1.e-6) ||
-            (other.kind != SpotKind::SurveyShot && (distance <= 1.e-6 || distance < spacing))) {
-          skip = true;
-          break;
-        }
-      }
-      if (skip) continue;
-      occupied.emplace(candidate.x, candidate);
+      const auto distance = [&](const AutoSpotCandidate& other) {
+        return std::hypot(candidate.x - other.x, candidate.y - other.y);
+      };
+      if (shots.HasNearby(candidate, [&](const auto& other) {
+            return distance(other) <= kCoincidentSpotTolerance &&
+                   std::abs(candidate.z - other.z) <= kCoincidentSpotTolerance;
+          }) || generated.HasNearby(candidate, [&](const auto& other) {
+            const double gap = distance(other);
+            return gap <= kCoincidentSpotTolerance || gap < spacing;
+          })) continue;
+      generated.Add(candidate);
       selected.push_back(candidate);
     }
   }

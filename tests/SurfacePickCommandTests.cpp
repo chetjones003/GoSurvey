@@ -315,3 +315,19 @@ TEST_CASE("Automatic spots skip visible shot elevations with a document origin",
   CHECK(handmath::After(drawing.cadAnnotations.back().text, "Elev ") == 10);
   CHECK(drawing.cadAnnotationAttrs.back().id != 0);
 }
+
+TEST_CASE("Spot spacing compares nearby northings even across spacing cells", "[surface][autospot]") {
+  Job job = Hillside();
+  auto tin = std::make_shared<CadTin>();
+  for (const double y : {-11.0, -9.0, 30.0}) {
+    const auto first = static_cast<std::uint32_t>(tin->vertsXyz.size() / 3);
+    tin->vertsXyz.insert(tin->vertsXyz.end(), {0, y, 10, -1, y + 0.25, 0, 1, y + 0.25, 0});
+    tin->indices.insert(tin->indices.end(), {first, first + 2, first + 1});
+  }
+  job.st.drawing.cadSurfaces[0].tin = tin;
+  job.Run("SURFLABEL Ground, AUTO, 1, 2, 10, HIGH");
+  const auto& labels = job.st.drawing.cadAnnotations;
+  REQUIRE(labels.size() == 2);
+  CHECK(labels[0].insY == -11);
+  CHECK(labels[1].insY == 30);
+}
