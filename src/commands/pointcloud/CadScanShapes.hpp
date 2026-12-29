@@ -32,6 +32,9 @@ inline constexpr double kPi = 3.14159265358979323846;
 /// The place on the straight from \p a to \p b that is nearest \p p.
 [[nodiscard]] ray3d::Vec3 NearestOn(const ray3d::Vec3& a, const ray3d::Vec3& b, const ray3d::Vec3& p);
 
+/// Model space of a drawing that may be changed. Otherwise false, after telling why.
+[[nodiscard]] bool MayDraw(const AppCommandState& st, const char* verb, std::vector<std::string>& log);
+
 /// Model space of a drawing in feet that may be changed and shows a scan. Otherwise false, after telling why.
 [[nodiscard]] bool MayAddShape(const AppCommandState& st, const char* verb, std::vector<std::string>& log);
 

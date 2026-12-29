@@ -57,6 +57,15 @@ All but the centerline are drawn exactly as scanned, unless you turn on **Square
 it is from the scan, and from level, plumb, 45 and 90 degrees and standard sizes where it has them. Nothing is added to the
 drawing until you press **Place**.
 
+## Check the design against a scan
+
+| Tool | What it does |
+|---|---|
+| [[Commands/pointcloudcompare]] | Color the scan by how far it is from a surface, solids or pipes, with a tolerance and a report |
+| [[Commands/pointcloudclash]] | List what runs into the scan or comes too close to it, and the closest gap of the rest |
+
+Hide stray points first. Both only look: nothing is saved with the drawing.
+
 ---
 
 ## What hiding means

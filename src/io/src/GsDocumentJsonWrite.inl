@@ -2018,6 +2018,9 @@ json BuildRoot(const AppCommandState& st) {
     v["hidden"] = projpts::IdsToText(r.hidden);
     doc["pointVisibility"] = std::move(v);
   }
+  if (json looks = PointLooksToJson(st.drawing.pointLooks, ProjectOwnsActiveTabPoints(st) ? st.drawing.surveyPoints : noPoints);
+      !looks.empty())
+    doc["pointLooks"] = std::move(looks);
   json cpo;
   CreatePointsOptionsToJson(st.drawing.createPointsOpts, cpo);
   doc["createPointsOptions"] = std::move(cpo);

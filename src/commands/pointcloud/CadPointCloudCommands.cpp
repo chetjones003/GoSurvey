@@ -757,7 +757,7 @@ bool ExportPointCloudsToFile(AppCommandState& st, PointCloudExportFormat format,
 
   const std::set<int> resolved = ResolvePointCloudsForExport(st);
   const pointcloud::PointSet points = CollectPointCloudsForExport(st, resolved);
-  const auto& [xyz, colors, intensity, classes] = points;
+  const auto& [xyz, colors, intensity, classes, deviations] = points;
 
   if (xyz.empty()) {
     log.push_back(name + " — the selected point cloud(s) have no points to export.");

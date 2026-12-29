@@ -169,6 +169,9 @@ struct DrawingContent : CadDrawingEntityStore {
   /// REQ-377 (#696 P4): which points of the project database this drawing shows. Undoable with the
   /// drawing (ProjectAddFlow and HIDE set it); empty in a standalone drawing.
   projpts::Rules pointVisibility;
+  /// The styles and labels this drawing gives project points it does not hold right now. A point the
+  /// drawing holds carries its own.
+  projpts::PointLooks pointLooks;
   /// Point numbering (REQ-067 / issue #1557 phase 1b): the Create Points options and the next free
   /// number. Undoable, so undoing a point creation also rewinds the number it used.
   CreatePointsOptions createPointsOpts;

@@ -483,6 +483,26 @@ std::string FormatSurveyPointWithLabelStyle(const SurveyPoint& p,
   return combined;
 }
 
+std::optional<SurveyPointLabelLeader> ShapeSurveyPointLabelLeader(
+    std::array<double, 2> a, std::array<double, 2> b, std::array<double, 2> tip, double arrowHalfWidth, double unit) {
+  const double x0 = std::min(a[0], b[0]), x1 = std::max(a[0], b[0]);
+  const double y0 = std::min(a[1], b[1]), y1 = std::max(a[1], b[1]);
+  if (tip[0] >= x0 && tip[0] <= x1 && tip[1] >= y0 && tip[1] <= y1) return std::nullopt;
+  const double side = tip[0] < (x0 + x1) * .5 ? -1.0 : 1.0;
+  const std::array<double, 2> start{side < 0 ? x0 : x1, (y0 + y1) * .5};
+  const double distance = std::hypot(tip[0] - start[0], tip[1] - start[1]);
+  if (!std::isfinite(distance) || distance <= unit) return std::nullopt;
+  const double landing = std::min(std::max(4.0 * unit, arrowHalfWidth * 1.6), distance * .25);
+  const std::array<double, 2> elbow{start[0] + side * landing, start[1]};
+  const double stem = std::hypot(tip[0] - elbow[0], tip[1] - elbow[1]);
+  const double ux = (tip[0] - elbow[0]) / stem, uy = (tip[1] - elbow[1]) / stem;
+  const double length = std::min(arrowHalfWidth * 2.36, stem);
+  const double baseX = tip[0] - ux * length, baseY = tip[1] - uy * length;
+  return SurveyPointLabelLeader{start, elbow, tip,
+                                {baseX - uy * arrowHalfWidth, baseY + ux * arrowHalfWidth},
+                                {baseX + uy * arrowHalfWidth, baseY - ux * arrowHalfWidth}};
+}
+
 std::vector<SurveyPointLabelPlacedPart> LayoutSurveyPointLabelComponents(
     const SurveyPoint& p, const SurveyPointLabelStyleDefinition& style, double markerHalfInches,
     int defaultPrecision, double worldOriginX, double worldOriginY,
@@ -587,6 +607,8 @@ std::vector<SurveyPointLabelPlacedPart> LayoutSurveyPointLabelComponents(
     }
     part.attachX = attachX;
     part.attachY = attachY;
+    part.width = e.w;
+    part.height = e.h;
     part.textHeightIn = e.heightIn;
     part.rotationDeg = rotation;
     part.color = !comp.color.empty() ? comp.color : style.color;

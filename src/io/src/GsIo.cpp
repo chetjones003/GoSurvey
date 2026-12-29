@@ -1,6 +1,7 @@
 #include "GsIo.hpp"
 #include "LinetypeIo.hpp"
 #include "GsAnnotationJson.hpp"
+#include "GsPointLooksJson.hpp"
 #include "GsFieldPhotosJson.hpp"
 #include "GoSurvey/IO/PdfPlacementJson.hpp"
 #include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
@@ -1855,7 +1856,7 @@ bool SaveGoSurveyTemplateFile(const AppCommandState& st, const char* pathUtf8, s
              "multileaderAttrs", "cadPoints", "cadPointAttrs", "blockRefs", "blockRefAttrs", "filledRegions",
              "filledRegionAttrs", "meshes", "meshAttrs", "pointClouds",
              "pointCloudAttrs", "solids", "solidAttrs", "pipeRuns", "pipeRunAttrs", "pipingSystems", "alignments", "viewFrameGroups", "sampleLines", "designProfiles", "surfaceProfiles", "surfaces",
-             "surfaceAttrs", "surveyPoints", "modelImages", "pdfAttachments", "blockFavorites", "blockRecent"})
+             "surfaceAttrs", "surveyPoints", "pointLooks", "modelImages", "pdfAttachments", "blockFavorites", "blockRecent"})
       doc[key] = json::array();
     // Captured map tiles are source-drawing imagery, not reusable template settings.
     if (doc.contains("drawingSettings") && doc["drawingSettings"].is_object())

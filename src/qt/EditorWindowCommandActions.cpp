@@ -212,6 +212,8 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   else if (verb == "POINTCLOUDSURFACE" || verb == "PCSURFACE") ShowPointCloudSurface();
   else if (verb == "POINTCLOUDPOINT" || verb == "PCPOINT") ShowPointCloudPoint();
   else if (verb == "POINTCLOUDSLICE" || verb == "PCSLICE") ShowPointCloudSlice();
+  else if (verb == "POINTCLOUDCOMPARE" || verb == "PCCOMPARE") ShowPointCloudCompare();
+  else if (verb == "POINTCLOUDCLASH" || verb == "PCCLASH") ShowPointCloudClash();
   else if (verb == "POINTCLOUDGRID" || verb == "PCGRID") ShowPointCloudGrid();
   else if (verb == "EXPORTPTS") ShowPointCloudExport(0);
   else if (verb == "EXPORTPTX") ShowPointCloudExport(1);
