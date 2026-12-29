@@ -739,6 +739,18 @@ void RegisterSurfaceCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              RunSurfaceLegend(st, args, log);
            }});
+  reg.Add({"surfcoverage", "coverage",
+           "Surface coverage map — shade sparse/poor triangles, show report, place legend, or export poor-area boundaries",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             RunSurfaceCoverageCommand(st, args, log);
+           }});
+  reg.Add({"surfacecoverage", "",
+           "Surface coverage map — shade sparse/poor triangles, show report, place legend, or export poor-area boundaries",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             RunSurfaceCoverageCommand(st, args, log);
+           }});
   reg.Add({"createprofilefromsurface", "",
            "Sample a surface profile along an alignment: CREATEPROFILEFROMSURFACE ...",
            CadCommandKind::None, false, true,

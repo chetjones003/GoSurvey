@@ -157,6 +157,7 @@ gosurvey_library(gosurvey_terrain GoSurvey::Terrain INCLUDE src/terrain/include
     src/terrain/src/gradingrules.cpp
     src/terrain/src/gridsurface.cpp
     src/terrain/src/surfaceanalysis.cpp
+    src/terrain/src/surfacecoverage.cpp
     src/terrain/src/surfacequery.cpp
     src/terrain/src/surfacestats.cpp
     src/terrain/src/surfacevolume.cpp
@@ -333,6 +334,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/solid/CadSolidSectionCommands.cpp
   src/commands/properties/CadPropertyCommands.cpp
   src/commands/surface/CadSurfaceDisplay.cpp
+  src/commands/surface/CadSurfaceCoverageCommands.cpp
   src/commands/surface/CadSurfaceBuildCommands.cpp
   src/commands/surface/CadSurfaceManageCommands.cpp
   src/commands/surface/CadSurfaceDrapeCommands.cpp

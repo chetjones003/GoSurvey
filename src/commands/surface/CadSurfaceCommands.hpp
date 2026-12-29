@@ -229,3 +229,23 @@ void StartDesignateContourCommand(AppCommandState& st, const std::string& surfac
 /// surface, applied in the order it was added. Same refuse-before-pick rule as above.
 void StartDesignateBoundaryCommand(AppCommandState& st, const std::string& surfaceName, CadBoundaryKind kind,
                                    std::vector<std::string>& log);
+
+// --- Surface Coverage Map (issue #1870) ---
+[[nodiscard]] SurfaceCoverageSettings DefaultSurfaceCoverageSettingsForDrawing(
+    const AppCommandState& st, SurfaceCoverageMetric metric = SurfaceCoverageMetric::MaxEdgeLength);
+[[nodiscard]] bool AnalyzeSurfaceCoverage(const AppCommandState& st, size_t surfaceIndex,
+                                          const SurfaceCoverageSettings& settings,
+                                          SurfaceCoverageReport* outReport);
+bool SetSurfaceCoverageOverlay(AppCommandState& st, size_t surfaceIndex,
+                               const SurfaceCoverageSettings& settings, bool active);
+void ClearSurfaceCoverageOverlay(AppCommandState& st);
+bool PlaceSurfaceCoverageLegendTable(AppCommandState& st, size_t surfaceIndex,
+                                     const SurfaceCoverageSettings& settings,
+                                     bool hasExplicitWorldPos, double worldX, double worldY,
+                                     std::vector<std::string>& log);
+int ExportSurfaceCoveragePoorBoundaries(AppCommandState& st, size_t surfaceIndex,
+                                        const SurfaceCoverageSettings& settings,
+                                        const std::string& layerName,
+                                        std::vector<std::string>& log);
+void RunSurfaceCoverageCommand(AppCommandState& st, const std::string& args,
+                               std::vector<std::string>& log);

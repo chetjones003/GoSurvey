@@ -363,6 +363,8 @@ private:
   void ShowQuickProfile();
   void ShowVolumes();
   void ShowSurfaceCrossings(int surfaceIndex);
+  void ShowSurfaceCoverageDock();
+  void SyncSurfaceCoverageDock();
   void ShowSurfaceStyles(const QString& focusName, bool surfacesTitle);
   void ShowLayoutManager();
   void ShowPageSetupManager(int layoutIndex = -1);

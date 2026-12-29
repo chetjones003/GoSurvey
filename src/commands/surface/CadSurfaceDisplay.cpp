@@ -532,6 +532,61 @@ void RefreshSurfaceDisplayGeometry(AppCommandState& st) {
   for (const double v : st.lastCatchmentPathXyz)
     st.catchmentPreviewLines.push_back(static_cast<float>(v));
 
+  // Issue #1870: keep live Surface Coverage Map GPU buffers synced with the targeted surface's TIN & settings.
+  if (st.surfaceCoverage.active) {
+    const std::uint32_t curDrawingUid =
+        (st.activeDrawingIdx >= 0 && static_cast<size_t>(st.activeDrawingIdx) < st.drawingTabs.size())
+            ? st.drawingTabs[static_cast<size_t>(st.activeDrawingIdx)].uid
+            : 0u;
+    const bool wrongTab = (st.surfaceCoverage.drawingUid != 0u && curDrawingUid != 0u &&
+                           st.surfaceCoverage.drawingUid != curDrawingUid);
+    const int covSi = wrongTab ? -1 : FindSurfaceIndexById(st, st.surfaceCoverage.surfaceId);
+    if (covSi < 0 || static_cast<size_t>(covSi) >= st.drawing.cadSurfaces.size()) {
+      st.surfaceCoverage.active = false;
+      st.surfaceCoverage.drawingUid = 0u;
+      st.surfaceCoverage.goodTriVerts.clear();
+      st.surfaceCoverage.marginalTriVerts.clear();
+      st.surfaceCoverage.poorTriVerts.clear();
+      st.surfaceCoverage.builtFrom.reset();
+    } else {
+      const auto& covTin = st.drawing.cadSurfaces[static_cast<size_t>(covSi)].tin;
+      if (!covTin) {
+        st.surfaceCoverage.goodTriVerts.clear();
+        st.surfaceCoverage.marginalTriVerts.clear();
+        st.surfaceCoverage.poorTriVerts.clear();
+        st.surfaceCoverage.report = {};
+        st.surfaceCoverage.builtFrom.reset();
+      } else if (st.surfaceCoverage.builtFrom.lock() != covTin ||
+                 st.surfaceCoverage.builtSettings != st.surfaceCoverage.settings) {
+        st.surfaceCoverage.builtFrom = covTin;
+        st.surfaceCoverage.builtSettings = st.surfaceCoverage.settings;
+        st.surfaceCoverage.report =
+            EvaluateSurfaceCoverage(covTin->vertsXyz, covTin->indices, st.surfaceCoverage.settings);
+        st.surfaceCoverage.goodTriVerts.clear();
+        st.surfaceCoverage.marginalTriVerts.clear();
+        st.surfaceCoverage.poorTriVerts.clear();
+        const size_t triCount = std::min(covTin->indices.size() / 3u, st.surfaceCoverage.report.triangleTiers.size());
+        for (size_t t = 0; t < triCount; ++t) {
+          const SurfaceCoverageTier tier = st.surfaceCoverage.report.triangleTiers[t];
+          if (tier == SurfaceCoverageTier::Excluded) continue;
+          std::vector<float>* dst = nullptr;
+          if (tier == SurfaceCoverageTier::Good) dst = &st.surfaceCoverage.goodTriVerts;
+          else if (tier == SurfaceCoverageTier::Marginal) dst = &st.surfaceCoverage.marginalTriVerts;
+          else if (tier == SurfaceCoverageTier::Poor) dst = &st.surfaceCoverage.poorTriVerts;
+          if (!dst) continue;
+          const std::uint32_t ia = covTin->indices[t * 3u + 0u];
+          const std::uint32_t ib = covTin->indices[t * 3u + 1u];
+          const std::uint32_t ic = covTin->indices[t * 3u + 2u];
+          for (std::uint32_t vi : {ia, ib, ic}) {
+            dst->push_back(static_cast<float>(covTin->vertsXyz[vi * 3u + 0u]));
+            dst->push_back(static_cast<float>(covTin->vertsXyz[vi * 3u + 1u]));
+            dst->push_back(static_cast<float>(covTin->vertsXyz[vi * 3u + 2u]));
+          }
+        }
+      }
+    }
+  }
+
   // Assemble what the renderer is handed. Cheap by construction: the batches BORROW the buffers
   // above (see SurfaceDisplayBatch), so this pass copies pointers and colours, never vertices, and
   // is therefore safe to redo every frame — which it must be, because layer visibility and isolation
@@ -550,19 +605,41 @@ void RefreshSurfaceDisplayGeometry(AppCommandState& st) {
       continue;
     const EntityAttributes& attr = st.drawing.cadSurfaceAttrs[si];
 
-    // REQ-072 band fills, FIRST — see CadSurfaceDisplayGeometry::bandTriangles. Bucket
-    // `it->style.bands.size()` is the "unbanded" overflow (TASK-086 §6 (2)); it takes the plain
-    // triangle style's colour rather than being dropped, so a table that does not span the surface's
-    // full range does not silently blank the part above it.
-    for (size_t bi = 0; bi < it->bandTriangleBuffers.size(); ++bi) {
-      const std::vector<float>& buf = it->bandTriangleBuffers[bi];
-      if (buf.empty())
-        continue;
-      const std::string& colorStr = bi < it->style.bands.size() ? it->style.bands[bi].color : it->style.triangles.color;
-      SurfaceTriangleBatch tb;
-      tb.verts = &buf;
-      ResolveSurfaceStoredColorRgba(st, attr, colorStr, tb.rgba);
-      st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
+    if (st.surfaceCoverage.active && id == st.surfaceCoverage.surfaceId) {
+      // Traffic-light coverage shading (Good = emerald, Marginal = amber, Poor = red).
+      if (st.surfaceCoverage.settings.shadeGoodTriangles && !st.surfaceCoverage.goodTriVerts.empty()) {
+        SurfaceTriangleBatch tb;
+        tb.verts = &st.surfaceCoverage.goodTriVerts;
+        tb.rgba[0] = 0.13f; tb.rgba[1] = 0.77f; tb.rgba[2] = 0.37f; tb.rgba[3] = 0.34f;
+        st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
+      }
+      if (!st.surfaceCoverage.marginalTriVerts.empty()) {
+        SurfaceTriangleBatch tb;
+        tb.verts = &st.surfaceCoverage.marginalTriVerts;
+        tb.rgba[0] = 0.96f; tb.rgba[1] = 0.62f; tb.rgba[2] = 0.04f; tb.rgba[3] = 0.56f;
+        st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
+      }
+      if (!st.surfaceCoverage.poorTriVerts.empty()) {
+        SurfaceTriangleBatch tb;
+        tb.verts = &st.surfaceCoverage.poorTriVerts;
+        tb.rgba[0] = 0.94f; tb.rgba[1] = 0.27f; tb.rgba[2] = 0.27f; tb.rgba[3] = 0.72f;
+        st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
+      }
+    } else {
+      // REQ-072 band fills, FIRST — see CadSurfaceDisplayGeometry::bandTriangles. Bucket
+      // `it->style.bands.size()` is the "unbanded" overflow (TASK-086 §6 (2)); it takes the plain
+      // triangle style's colour rather than being dropped, so a table that does not span the surface's
+      // full range does not silently blank the part above it.
+      for (size_t bi = 0; bi < it->bandTriangleBuffers.size(); ++bi) {
+        const std::vector<float>& buf = it->bandTriangleBuffers[bi];
+        if (buf.empty())
+          continue;
+        const std::string& colorStr = bi < it->style.bands.size() ? it->style.bands[bi].color : it->style.triangles.color;
+        SurfaceTriangleBatch tb;
+        tb.verts = &buf;
+        ResolveSurfaceStoredColorRgba(st, attr, colorStr, tb.rgba);
+        st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
+      }
     }
 
     // Draw order: triangles, then contours, then the border, so an outline stays readable over its
