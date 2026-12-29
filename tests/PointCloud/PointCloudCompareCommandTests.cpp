@@ -4,6 +4,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -168,6 +170,38 @@ TEST_CASE("POINTCLOUDCOMPARE measures to solids from outside and inside", "[poin
   CHECK(s.lowest()->at.x == Approx(20.25));
   CHECK(d.shownAt(23.25, 20.25) == Approx(1.0).margin(0.01));
   CHECK(d.shownAt(1.25, 1.25) == 99.0);
+}
+
+TEST_CASE("A scan that was turned and moved is measured where it is, in the preview as in the cache", "[pointcloud][compare]") {
+  Drawing d("pc-compare-moved.las");
+  auto moved = std::make_shared<CadPointCloud>(d.cloud());
+  moved->placement.origin[0] = 40.0;  // a quarter turn, then moved, and 0.1 up
+  moved->placement.origin[2] = 0.1;
+  moved->placement.xAxis[0] = moved->placement.yAxis[1] = 0.0;
+  moved->placement.xAxis[1] = 1.0;
+  moved->placement.yAxis[0] = -1.0;
+  for (std::size_t i = 0; i < moved->pointsXyz.size(); i += 3) {
+    double p[3];
+    moved->placement.toDrawing(moved->pointsXyz[i], moved->pointsXyz[i + 1], moved->pointsXyz[i + 2], p);
+    std::copy(p, p + 3, &moved->pointsXyz[i]);
+  }
+  d.st.drawing.cadPointClouds.front() = moved;
+  d.addSurface("EG", 10.0);
+  d.run("POINTCLOUDCOMPARE");
+  const auto& s = d.st.pointCloudComparison->summary;
+  CHECK(s.highest()->distance == Approx(0.4));
+  CHECK(s.lowest()->distance == Approx(-0.4));
+  CHECK(s.lowest()->at.x == Approx(29.75));  // it was at 5.25, 10.25
+  CHECK(s.lowest()->at.y == Approx(5.25));
+  std::int64_t compared = 0;
+  std::array<std::int64_t, pointcloud::kDeviationBands> shown{};
+  for (const pointcloud::Deviation off : *d.st.pointCloudDisplay.deviations->clouds.front().preview)
+    if (off != pointcloud::kNotCompared) {
+      ++compared;
+      ++shown[pointcloud::DeviationBandOf(pointcloud::ToDistance(off, s.farthest()), 0.2)];
+    }
+  CHECK(compared == s.compared());  // the preview of so small a scan is all of it
+  CHECK(shown == s.inBands(0.2));
 }
 
 TEST_CASE("A comparison comes back with its drawing", "[pointcloud][compare]") {
