@@ -1,3 +1,4 @@
+#include "f2f/CadFieldLegendCommands.hpp"
 #include "f2f/CadFieldToFinishCommands.hpp"
 
 #include "CadCommandsInternal.hpp"
@@ -524,6 +525,9 @@ FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vecto
   }
 
   summary.unmatchedPoints = built.unmatchedPointIds.size();
+
+  // Keep any placed automatic code legend block in sync with active drawing codes (issue #1871).
+  (void)RefreshDrawingLegend(st);
 
   EnsureEntityIds(st);
   BumpCadGpuCache(st);
@@ -1580,6 +1584,13 @@ void RegisterFieldToFinishCommands(CommandRegistry& reg) {
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              PlaceTreeTable(st, args, log);
+           }});
+
+  reg.Add({"legend", "f2flegend,autolegend",
+           "Place or update an automatic legend built from the codes currently used in the drawing",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             RunDrawingLegendCommand(st, args, log);
            }});
 
   reg.Add({"f2fconnectpipe", "connectpipe,f2fpipe",
