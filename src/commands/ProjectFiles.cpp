@@ -1,5 +1,6 @@
 #include "ProjectFiles.hpp"
 
+#include "GoSurvey/IO/E57Setups.hpp"
 #include "GoSurvey/IO/PdfPlacementJson.hpp"
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
 #include "io/src/DwgIo.hpp"
@@ -53,7 +54,7 @@ std::shared_ptr<const CadPointCloud> PointCloudAt(const CadPointCloud& pc, const
                                                   std::vector<std::string>& log) {
   auto moved = std::make_shared<CadPointCloud>(pc);
   moved->sourcePath = file;
-  moved->cloudCachePath = file + ".gscloud";
+  moved->cloudCachePath = file + (pointcloud_e57::IsPlacedCache(pc.cloudCachePath) ? pointcloud_e57::kPlacedCacheSuffix : ".gscloud");
   moved->octree = {};
   const pointcloudcache::OpenResult opened = pointcloudcache::Open(moved->cloudCachePath, moved->view);
   if (opened.ok) {

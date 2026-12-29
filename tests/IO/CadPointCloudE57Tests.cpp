@@ -168,8 +168,10 @@ TEST_CASE("ReadE57File: an empty path is refused without crashing", "[pointcloud
 
 TEST_CASE("An attached E57 is where its scans stood, in the units of the drawing", "[pointcloud][e57]") {
   const auto path = TempE57Path("gosurvey_test_fixture_poses.e57");
-  const auto cache = std::filesystem::path(path.string() + ".gscloud");
+  const auto cache = std::filesystem::path(path.string() + pointcloud_e57::kPlacedCacheSuffix);
+  const auto older = std::filesystem::path(path.string() + ".gscloud");
   RemoveWithRetry(cache);
+  RemoveWithRetry(older);
   // The second one is turned a quarter to the left. Point i of a scan is at i, 2i, 3i of its own.
   e57::RigidBodyTransform first, second;
   first.translation = {88000.0, 434000.0, 7.0};
@@ -181,30 +183,33 @@ TEST_CASE("An attached E57 is where its scans stood, in the units of the drawing
   AppCommandState st;
   st.drawing.drawingInsUnits = unit == 1.0 ? 6 : 2;
   const double unitUsed = unit == 1.0 ? 1.0 : 1.0 / GoSurvey::Core::MetersPerInsUnit(2, CadUsSurveyFoot(st));
-  const auto inPlace = [&](const CadPointCloud &cloud) {
+  const auto inPlace = [&](const AppCommandState &in, const CadPointCloud &cloud) {
     CHECK(cloud.pointCount() == 40);
-    CHECK(HasPointAt(st, cloud, 88010.0 * unitUsed, 434020.0 * unitUsed, 37.0 * unitUsed));
-    CHECK(HasPointAt(st, cloud, 88080.0 * unitUsed, 434060.0 * unitUsed, 39.0 * unitUsed));
+    CHECK(HasPointAt(in, cloud, 88010.0 * unitUsed, 434020.0 * unitUsed, 37.0 * unitUsed));
+    CHECK(HasPointAt(in, cloud, 88080.0 * unitUsed, 434060.0 * unitUsed, 39.0 * unitUsed));
   };
   Attach(st, path);
-  inPlace(*st.drawing.cadPointClouds.front());
+  inPlace(st, *st.drawing.cadPointClouds.front());
   CHECK(std::fabs(st.drawing.cadPointClouds.front()->placement.origin[1]) < 1000.0);  // near the drawing's own origin
   CHECK(st.pendingZoomExtents);
 
-  // Into a drawing that already keeps its numbers about some other place, and from a cache with the scans left on top of
-  // each other, as they were written before.
-  {
-    std::fstream file(cache, std::ios::binary | std::ios::in | std::ios::out);
-    file.seekp(31);
-    file.put(0);
-  }
-  REQUIRE_FALSE(pointcloudcache::Open(cache.string()).cache.scansPlaced);
+  // Into a drawing that already keeps its numbers about some other place, and has the scan from before its setups were put in
+  // place. Work can be drawn on that one, so it stays as it is, and so does its cache.
+  std::filesystem::rename(cache, older);
+  auto before = std::make_shared<CadPointCloud>(*st.drawing.cadPointClouds.front());
+  before->cloudCachePath = older.string();
+  st.drawing.cadPointClouds.front() = before;
+  st.pointCloudOpenCaches.clear();
+  const auto written = std::filesystem::last_write_time(older);
   st.pendingZoomExtents = false;
   CadCoord::ApplyDocumentOriginRebase(st, 5000.0, 6000.0, nullptr);
   Attach(st, path);
   REQUIRE(st.drawing.cadPointClouds.size() == 2);
-  inPlace(*st.drawing.cadPointClouds.back());
-  CHECK(pointcloudcache::Open(cache.string()).cache.scansPlaced);
+  inPlace(st, *st.drawing.cadPointClouds.back());
+  CHECK(st.drawing.cadPointClouds.back()->cloudCachePath == cache.string());
+  CHECK(st.drawing.cadPointClouds.front()->cloudCachePath == older.string());
+  CHECK_FALSE(st.drawing.cadPointClouds.front()->sampleStale);
+  CHECK(std::filesystem::last_write_time(older) == written);
   CHECK_FALSE(st.pendingZoomExtents);
 
   // Undone, the drawing is as empty as it was.
@@ -218,6 +223,7 @@ TEST_CASE("An attached E57 is where its scans stood, in the units of the drawing
 
   // While a command holds a point the drawing stays under it.
   AppCommandState busy;
+  busy.drawing.drawingInsUnits = st.drawing.drawingInsUnits;
   const auto type = [&](const char *line) {
     char buf[64]{};
     std::snprintf(buf, sizeof(buf), "%s", line);
@@ -227,7 +233,13 @@ TEST_CASE("An attached E57 is where its scans stood, in the units of the drawing
   type("1,2");
   Attach(busy, path);
   CHECK(busy.drawing.worldDocumentOriginX == 0.0);
-  CHECK(busy.originShiftWaiting);
+  CHECK_FALSE(busy.pendingZoomExtents);
+  CancelActiveCommand(busy, log);
+  TickPointCloudImport(busy, log);
+  CHECK(busy.drawing.worldDocumentOriginX != 0.0);
+  CHECK(busy.pendingZoomExtents);
+  inPlace(busy, *busy.drawing.cadPointClouds.back());
   RemoveWithRetry(path);
   RemoveWithRetry(cache);
+  RemoveWithRetry(older);
 }

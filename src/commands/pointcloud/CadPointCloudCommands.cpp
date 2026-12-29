@@ -77,15 +77,15 @@ void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job) {
   std::string errorMessage;
   bool built = true;
   using SourceFormat = AppCommandState::PointCloudImportAsync::SourceFormat;
-  bool reuse = pointcloudcache::MatchesSource(job->cachePath, job->sourcePath);
-  if (reuse && (job->format == SourceFormat::Las || job->format == SourceFormat::Laz))
-    reuse = pointcloudcache::Open(job->cachePath).cache.hasClasses;  // built before caches kept classes
   if (job->format == SourceFormat::E57) {
     const pointcloud_e57::Setups setups = pointcloud_e57::ReadSetups(job->sourcePath);
     job->firstSetup = setups.first;
-    if (reuse && setups.apart)
-      reuse = pointcloudcache::Open(job->cachePath).cache.scansPlaced;  // built when they were left on top of each other
+    if (setups.apart)
+      job->cachePath = job->sourcePath + pointcloud_e57::kPlacedCacheSuffix;
   }
+  bool reuse = pointcloudcache::MatchesSource(job->cachePath, job->sourcePath);
+  if (reuse && (job->format == SourceFormat::Las || job->format == SourceFormat::Laz))
+    reuse = pointcloudcache::Open(job->cachePath).cache.hasClasses;  // built before caches kept classes
   if (!reuse) {
     job->cacheRebuilt = true;
     std::vector<std::string> buildLog;  // human-readable lines; not surfaced yet (numeric progress
@@ -161,9 +161,24 @@ void PlaceNewCloud(const AppCommandState& st, const AppCommandState::PointCloudI
   placed.mapToDrawing(cloud->pointsXyz);
 }
 
+/// The first thing in a drawing can stand anywhere on the earth: the drawing keeps its numbers small about it, and the view goes
+/// there. Waits for a command that holds points, and for its drawing when another one is in front.
+void ShowFirstCloud(AppCommandState& st, std::vector<std::string>& log) {
+  const std::shared_ptr<const CadPointCloud> cloud = st.firstCloudToShow.lock();
+  if (!cloud || stepengine::HoldsPoints(st))
+    return;
+  const auto& clouds = st.drawing.cadPointClouds;
+  if (std::find(clouds.begin(), clouds.end(), cloud) == clouds.end())
+    return;
+  st.firstCloudToShow.reset();
+  (void)CadCoord::MaybeRebaseLargeCoordinates(st, &log);
+  RequestZoomExtents(st);
+}
+
 }  // namespace
 
 void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
+  ShowFirstCloud(st, log);
   if (!st.pointCloudImportAsync) return;
   AppCommandState::PointCloudImportAsync& job = *st.pointCloudImportAsync;
   if (!job.done.load(std::memory_order_acquire)) return;
@@ -217,13 +232,8 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
   st.drawing.cadPointClouds.push_back(cloud);
   st.drawing.cadPointCloudAttrs.push_back(MakeNewEntityAttrs(st));
   BumpCadGpuCache(st);
-  // The first thing in a drawing can stand anywhere on the earth, and decides where the drawing keeps its numbers small.
-  if (first && stepengine::HoldsPoints(st)) {
-    st.originShiftWaiting = true;
-  } else if (first) {
-    (void)CadCoord::MaybeRebaseLargeCoordinates(st, &log);
-    RequestZoomExtents(st);
-  }
+  if (first)
+    st.firstCloudToShow = cloud;
 
   char msg[384];
   std::snprintf(msg, sizeof(msg),
@@ -233,6 +243,7 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
                 static_cast<long long>(cloud->pointCount()));
   log.push_back(msg);
   st.pointCloudImportAsync.reset();
+  ShowFirstCloud(st, log);
   if (st.bench.pointCloudImportPending)
     InstallPointCloudBenchScene(st, log);  // BENCH POINTCLOUD was waiting on this import
 }

@@ -24,14 +24,13 @@ namespace pointcloudcache {
 
 /// Format-neutral out-of-core cache construction. The reader streams bounded chunks synchronously;
 /// each view is valid only during its callback. The caller supplies the established no-points error.
-/// \p scansPlaced marks the cache of a file whose scans stand apart as having each in its place.
 [[nodiscard]] bool BuildFromStreamedSource(
     const std::string &sourcePath, const std::string &cachePath,
     std::vector<std::string> &progressLog, std::string *errorMessage,
     std::atomic<std::int64_t> *pointsStreamedOut,
     std::atomic<std::int64_t> *pointsFinalizedOut,
     const std::atomic<bool> *cancelRequested, const pointcloud::StreamedPointReader &reader,
-    const char *zeroPointsMessage, bool scansPlaced = false);
+    const char *zeroPointsMessage);
 
 /// Header stamp (ADR-060 (b)): identifies the source file this cache was built from, so a stale or
 /// mismatched cache is detected and rebuilt rather than silently trusted.
@@ -39,8 +38,7 @@ struct SourceStamp {
   std::uint64_t sizeBytes = 0;
   /// Opaque `std::filesystem::file_time_type` tick count — never a real calendar time (that would
   /// need `clock_cast`, whose MSVC support is uneven). Only ever compared to another tick count
-  /// read the same way, on the same machine, which is all a staleness check needs. One bit of it is turned over when
-  /// \ref OpenCache::scansPlaced is set.
+  /// read the same way, on the same machine, which is all a staleness check needs.
   std::int64_t mtimeTicks = 0;
 };
 
@@ -73,9 +71,6 @@ struct OpenCache {
   bool hasClasses = false;
   std::int64_t totalPointCount = 0;
   SourceStamp stamp;
-  /// The scans of a file with several were put where each stands. Caches written before that was done have them all on
-  /// top of the first.
-  bool scansPlaced = false;
   /// Which points exist for the drawing. Every read of the cache goes through it, so a hidden point reaches nobody. When
   /// the class file it names is lost, this is the view without it: its painted regions are back in `classEdits`.
   std::shared_ptr<const pointcloud::ScanView> view;

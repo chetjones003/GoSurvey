@@ -246,7 +246,7 @@ bool BuildFromStreamedSourceImpl(const std::string &sourcePath, const std::strin
                              std::atomic<std::int64_t> *pointsFinalizedOut,
                              const std::atomic<bool> *cancelRequested,
                              const pointcloud::StreamedPointReader &streamFn,
-                             const char *zeroPointsMessage, bool scansPlaced) {
+                             const char *zeroPointsMessage) {
   const auto fail = [&](const std::string &msg) {
     if (errorMessage) *errorMessage = msg;
     return false;
@@ -424,7 +424,7 @@ bool BuildFromStreamedSourceImpl(const std::string &sourcePath, const std::strin
       WritePod(out, static_cast<std::uint8_t>(hasColor ? 1 : 0));
       WritePod(out, static_cast<std::uint8_t>(hasIntensity ? 1 : 0));
       WritePod(out, static_cast<std::uint8_t>(hasClasses ? 1 : 0));
-      const std::uint8_t pad[5] = {static_cast<std::uint8_t>(scansPlaced ? 1 : 0), 0, 0, 0, 0};
+      const std::uint8_t pad[5] = {0, 0, 0, 0, 0};
       out.write(reinterpret_cast<const char *>(pad), sizeof(pad));
       WritePod(out, static_cast<std::uint32_t>(nodes.size()));
       WritePod(out, static_cast<std::int64_t>(totalCount));
@@ -500,17 +500,11 @@ bool BuildFromStreamedSource(const std::string &sourcePath, const std::string &c
                              std::atomic<std::int64_t> *pointsFinalizedOut,
                              const std::atomic<bool> *cancelRequested,
                              const pointcloud::StreamedPointReader &reader,
-                             const char *zeroPointsMessage, bool scansPlaced) {
+                             const char *zeroPointsMessage) {
   return BuildFromStreamedSourceImpl(sourcePath, cachePath, progressLog, errorMessage,
                                  pointsStreamedOut, pointsFinalizedOut, cancelRequested, reader,
-                                 zeroPointsMessage, scansPlaced);
+                                 zeroPointsMessage);
 }
-
-namespace {
-/// The stamp of a source whose scans were put in place differs from the one its cache had before: what was worked out for
-/// that one, such as a class layer, does not fit this one. Undoes itself.
-std::int64_t TicksWithLayout(std::int64_t mtimeTicks, bool scansPlaced) { return mtimeTicks ^ static_cast<std::int64_t>(scansPlaced); }
-}  // namespace
 
 OpenResult Open(const std::string &cachePath) {
   OpenResult res;
@@ -582,8 +576,7 @@ OpenResult Open(const std::string &cachePath) {
   res.cache.hasClasses = version == kVersionClasses && hasClassesByte != 0;
   res.cache.totalPointCount = totalPointCount;
   res.cache.stamp.sizeBytes = srcSize;
-  res.cache.scansPlaced = pad[0] != 0;
-  res.cache.stamp.mtimeTicks = TicksWithLayout(srcMtime, res.cache.scansPlaced);
+  res.cache.stamp.mtimeTicks = srcMtime;
   return res;
 }
 
@@ -800,8 +793,7 @@ bool MatchesSource(const std::string &cachePath, const std::string &sourcePath) 
   const auto srcMtime = fs::last_write_time(sourcePath, ec);
   if (ec) return false;
   return res.cache.stamp.sizeBytes == static_cast<std::uint64_t>(srcSize) &&
-        res.cache.stamp.mtimeTicks ==
-            TicksWithLayout(static_cast<std::int64_t>(srcMtime.time_since_epoch().count()), res.cache.scansPlaced);
+        res.cache.stamp.mtimeTicks == static_cast<std::int64_t>(srcMtime.time_since_epoch().count());
 }
 
 }  // namespace pointcloudcache

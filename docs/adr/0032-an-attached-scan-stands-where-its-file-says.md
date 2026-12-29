@@ -14,14 +14,15 @@ other (issue #1986). A large scan is only read once: its points are kept in a `.
    ADR 042 to leave each as it is in the file.
 2. **Where the first setup stands and the units go into the placement of the cloud in the drawing**, not into the cache. The cache stays the
    same for a drawing in feet and one in meters, and its numbers stay small.
-3. **A cache says whether that was done**, in a byte that was always zero before. An older one is written again when the scan is attached, but only
-   for a file whose setups stand apart, so caches of a single setup stay good. A class layer made for the older one does not fit the new one.
-4. **A cloud that is already in a drawing is not moved.** Work may have been drawn on it. The drawing says so when it is opened and its setups are
-   on top of each other.
+3. **Such a cache has a name of its own**, `<file>.gscloud.setups.gscloud`, when the setups of the file stand apart. The older one at
+   `<file>.gscloud`, with the setups on top of each other, is neither used for a new attachment nor written over. Files with a single setup keep
+   the name and the cache they have.
+4. **A cloud that is already in a drawing is not moved, and keeps the cache it was read from.** Work may have been drawn on it. The drawing says
+   so when it is opened and its setups are on top of each other.
 5. **Only E57 is scaled.** The standard says it is in meters. PTS, PTX and LAS files do not reliably say what they are in.
-6. **The first thing in a drawing sets its origin and the view**, as the first typed point does, unless a command holds points at that moment.
+6. **The first thing in a drawing sets its origin and the view**, as the first typed point does, but not before a command that holds points has ended.
 
 ## Consequences
 
-- The same E57 attached before and after stands in two places. The old one has to be erased.
+- The same E57 attached before and after stands in two places. The old one has to be erased, and its cache can then be deleted.
 - An error between setups is in the cache. One setup cannot be moved by itself.
