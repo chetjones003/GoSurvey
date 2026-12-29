@@ -314,6 +314,13 @@ bool EditorWindow::ActiveDrawingReadOnly() const {
   return false;
 }
 
+bool EditorWindow::RefuseReadOnlyEdit() {
+  if (!ActiveDrawingReadOnly()) return false;
+  m_Log.push_back("The drawing is read-only; nothing was changed.");
+  Refresh();  // puts the control that was clicked back to the drawing's value
+  return true;
+}
+
 void EditorWindow::CutSelection() {
   // Cut erases what it copies, so a read-only drawing refuses it (REQ-382). DELETE does not check this yet.
   if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "Objects cannot be cut from a read-only drawing."); return; }

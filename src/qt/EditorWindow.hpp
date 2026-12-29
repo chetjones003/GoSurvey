@@ -373,6 +373,8 @@ private:
   void ShowViewportScale();
   void ShowViewportsManager();
   bool ActiveDrawingReadOnly() const;
+  /// True, with a line in the command history, when the active drawing is read-only and must not be edited.
+  bool RefuseReadOnlyEdit();
   void CutSelection();  // Cut (issue #805): ribbon, context menu and Ctrl+X share the read-only guard.
   /// LandXML import (REQ-506): asks Overwrite or Offset for point numbers that already exist.
   void AskLandXmlPointConflicts();

@@ -1349,7 +1349,7 @@ void EditorWindow::BuildRibbonPages() {
       };
       if (name == "Home" && panelName == "Layers") {
         auto* layer = combo("ribbonLayer", {}); layer->setMinimumWidth(180); layer->setMaximumWidth(220); layer->setFixedHeight(22); layer->view()->setMinimumWidth(260);
-        connect(layer, &QComboBox::textActivated, this, [this](const QString& value) { CadRibbonPickLayer(m_State, value.toUtf8().toStdString(), m_Log); Refresh(); });
+        connect(layer, &QComboBox::textActivated, this, [this, layer](const QString& value) { layer->clearFocus(); if (RefuseReadOnlyEdit()) return; CadRibbonPickLayer(m_State, value.toUtf8().toStdString(), m_Log); Refresh(); });
         auto* togglesRow = new QWidget(panel);
         auto* toggles = new QHBoxLayout(togglesRow);
         toggles->setContentsMargins(0, 0, 0, 0); toggles->setSpacing(4);
@@ -1360,6 +1360,7 @@ void EditorWindow::BuildRibbonPages() {
           btn->setIcon(CadCommandIcon(iconFile)); btn->setProperty("cadIcon", iconFile);
           btn->setToolTip(tip);
           connect(btn, &QToolButton::clicked, this, [this, isFreeze, mutate] {
+            if (RefuseReadOnlyEdit()) return;
             const std::string target = CadSelectionLayer(m_State).empty() ? m_State.drawing.currentLayer : CadSelectionLayer(m_State);
             for (auto& row : m_State.drawing.drawingLayerTable) {
               if (_stricmp(row.name.c_str(), target.c_str()) == 0) {
@@ -1388,7 +1389,7 @@ void EditorWindow::BuildRibbonPages() {
         color->setStyleSheet(PopupComboStyleSheet());
         color->setIconSize(QSize(12, 12));
         for (int i = 2; i < color->count(); ++i) color->setItemIcon(i, RibbonLayerSwatchIcon(QColor(color->itemText(i))));
-        connect(color, &QComboBox::textActivated, this, [this](const QString& value) { CadRibbonPickColor(m_State, value.toUtf8().toStdString(), m_Log); Refresh(); });
+        connect(color, &QComboBox::textActivated, this, [this, color](const QString& value) { color->clearFocus(); if (RefuseReadOnlyEdit()) return; CadRibbonPickColor(m_State, value.toUtf8().toStdString(), m_Log); Refresh(); });
         toggles->addWidget(color, 1);
         // Two rows centred beside the three-row Layers button.
         auto* selectors = new QWidget(panel);
@@ -1738,6 +1739,7 @@ void EditorWindow::ApplyRibbonAppearance() {
 }
 
 void EditorWindow::PickRibbonAnnotStyle(const QString& galleryObjectName, const QString& styleName) {
+  if (RefuseReadOnlyEdit()) return;
   const std::string name = styleName.toUtf8().toStdString();
   if (galleryObjectName == QStringLiteral("ribbonTextStyleGallery")) {
     if (TextStyles::Find(m_State.drawing.textStyles, name) == nullptr)
@@ -2071,10 +2073,7 @@ void EditorWindow::RefreshRibbon() {
 }
 
 void EditorWindow::EditRibbonHatch(const QString& field, const QString& value) {
-  if (m_State.activeDrawingIdx > 0 && m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size())) {
-    const auto uid = m_State.drawingTabs[m_State.activeDrawingIdx].projectUid;
-    for (const auto& project : m_State.openProjects) if (project.uid == uid && project.readOnly) { Refresh(); return; }
-  }
+  if (RefuseReadOnlyEdit()) return;
   std::vector<int> selected;
   for (const auto& item : m_State.selection) if (item.type == SelectedEntity::Type::FilledRegion && item.index >= 0 && item.index < static_cast<int>(m_State.drawing.cadFilledRegions.size())) selected.push_back(item.index);
   if (!selected.empty()) {
@@ -2102,14 +2101,7 @@ void EditorWindow::EditRibbonHatch(const QString& field, const QString& value) {
 }
 
 void EditorWindow::EditRibbonPdf(const QString& field, const QString& value) {
-  if (m_State.activeDrawingIdx > 0 && m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size())) {
-    const auto uid = m_State.drawingTabs[m_State.activeDrawingIdx].projectUid;
-    for (const auto& project : m_State.openProjects)
-      if (project.uid == uid && project.readOnly) {
-        Refresh();
-        return;
-      }
-  }
+  if (RefuseReadOnlyEdit()) return;
   std::vector<int> selected;
   for (const auto& item : m_State.selection)
     if (item.type == SelectedEntity::Type::PdfUnderlay && item.index >= 0 &&
@@ -2139,6 +2131,10 @@ void EditorWindow::EditRibbonPdf(const QString& field, const QString& value) {
 void EditorWindow::RunRibbonAction(const QString& id) {
   QString command = id;
   for (const auto& item : qtribbon::kButtons) if (Text(item.id) == id) { if (item.placeholder) return; command = Text(item.command); break; }
+  // These edit the drawing on the click itself, with no command in between.
+  static const QStringList kEditsOnClick = {"@removeLeader", "@geoRemove", "@removeCaptures", "@surfaceLodLow", "@surfaceLodHigh",
+                                            "@moveBlocksToSurface", "@pdfBackground", "@pdfVectorize", "@pdfSnap"};
+  if (kEditsOnClick.contains(command) && RefuseReadOnlyEdit()) return;
   const int surface = SelectedSurface(m_State);
   const std::string surfaceName = surface >= 0 ? m_State.drawing.cadSurfaces[surface].name : std::string{};
   const std::string surfaceField = StringUtil::commaField(surfaceName);  // for commands that split on commas
