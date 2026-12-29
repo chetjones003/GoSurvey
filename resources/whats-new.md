@@ -1,4 +1,43 @@
-# GoSurvey 0.8.84
+# GoSurvey 0.9.0
+
+## New in 0.9.0
+
+### Survey and points
+
+- **Field to Finish:** Survey codes draw your linework, buildings, trees, utilities and pipes, and keep them up to date.
+- **Field Review:** Find survey mistakes and fix many of them with one click.
+- **Code libraries:** Import Carlson and Civil 3D codes, or start from a template.
+- **Field photos and replay:** Link photos to points and replay the field day.
+- **Least squares:** Networks use every check measurement.
+- **Surveyor Calculator:** Press Ctrl+8.
+
+### Surfaces and grading
+
+- **Grading Optimization:** Balance cut and fill with slope rules, locks and drainage.
+- **Surface tools:** Labels, volumes, quick profiles, automatic spot elevations and a coverage map.
+
+### 3D modeling
+
+- **Point clouds:** Clean up scans, find the ground, and turn scanned pipes, steel, tanks and curbs into drawing objects.
+- **Scan checks:** Compare a scan with the design, find clashes, and fit scans to control.
+- **Pipe fittings:** Place standard fittings, or have PIPERUN add them.
+
+### Files, import and export
+
+- **Projects:** A Home page for every project, turnover packages, and sharing as one file.
+- **DXF and DWG:** Drawings carry over more accurately to and from AutoCAD.
+
+### Drafting and editing
+
+- **ZOOM and selection:** All the ZOOM options, smoother movement and lasso selection.
+
+### Sheets and plotting
+
+- **Sheets:** Dimensions, text and hatches display and plot more accurately.
+
+### Interface and performance
+
+- **New look:** New icons, a labeled ribbon and a matching PDF viewer.
 
 ## New in 0.8.84
 
@@ -107,4 +146,4 @@
 - See clearer input focus, command history, selection feedback, and PDF workflow guidance in the editor and panels.
 - The start screen shows update-checking progress before an available update is offered.
 
-See the [0.8.84 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.84) for the full list of changes.
+See the [0.9.0 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.9.0) for the full list of changes.
