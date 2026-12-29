@@ -192,7 +192,7 @@ StepSubmitResult PointCloudSliceSession::onBlankEnter(AppCommandState&, std::vec
 
 void PointCloudSliceSession::onViewportPick(AppCommandState& st, const StepPickInput& pick, std::vector<std::string>& log) {
   Vec3 at{pick.localX, pick.localY, CadCommitElevation(st)};
-  if (!vertical_ && !st.viewportSnapPickValid && !(pick.pickRay && ScanPointUnder(st, *pick.pickRay, &at))) {
+  if (!vertical_ && !st.viewportSnapPickValid && !ScanPointUnder(st, SightOf(pick), &at)) {
     log.push_back("POINTCLOUDSLICE - there is no scan point there. Click the scan at the height you want, or type an elevation.");
     return;
   }

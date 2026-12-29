@@ -237,6 +237,13 @@ inside. Shown in color. Not saved with the drawing. See ADR 0030.
 **Clash**: Scan points inside an object of the design, deeper than the **overlap allowed**. An object that is nearer to the scan than the
 **clearance** is too close, not a clash.
 
+**Shaft**: The pole, trunk or post itself, without arms, leaves or signs. Its **foot** is its middle at the ground.
+
+**Fit** (of a scan): Moving and turning a whole scan by least squares to where it belongs, without changing its size or its file. See ADR 0031.
+_Avoid_: registration, alignment (a road's centerline).
+
+**Pair** (of a fit): A place on a scan and where it belongs. One that is not **used** only checks the fit.
+
 **Slice**: A thin flat piece of a scan, shown and clicked by itself while something is drawn on it. Not a clip: it is not
 saved, and extraction, surfaces and exports take no notice of it.
 

@@ -420,11 +420,13 @@ for a compact list inside the program.
 | `POINTCLOUDCOMPARE` | `PCCOMPARE` | Color a scan by how far it is from a surface, solids or pipes, with a report | [[Commands/pointcloudcompare]] |
 | `POINTCLOUDEDGE` | `PCEDGE` | Follow a curb, a pavement edge or a break in the ground in a scan | [[Commands/pointcloudedge]] |
 | `POINTCLOUDFACE` | `PCFACE` | Outline a flat face in a scan, and draw where faces meet | [[Commands/pointcloudface]] |
+| `POINTCLOUDFIT` | `PCFIT` | Move a scan onto control points or onto another scan, with a report | [[Commands/pointcloudfit]] |
 | `POINTCLOUDFLANGE` | `PCFLANGE` | Place a standard flange or nozzle on a scanned one | [[Commands/pointcloudflange]] |
 | `POINTCLOUDGRID` | `PCGRID` | Make survey points from a scan at the crossings of a grid | [[Commands/pointcloudgrid]] |
 | `POINTCLOUDGROUND` | `PCGROUND` | Find the ground in a scan | [[Commands/pointcloudground]] |
 | `POINTCLOUDPIPE` | `PCPIPE` | Follow a scanned pipe and draw it as a pipe run with its flanges | [[Commands/pointcloudpipe]] |
 | `POINTCLOUDPOINT` | `PCPOINT` | Make a survey point at each scan point clicked | [[Commands/pointcloudpoint]] |
+| `POINTCLOUDPOLE` | `PCPOLE` | Measure a scanned pole, tree or sign, draw it and put a survey point at its foot | [[Commands/pointcloudpole]] |
 | `POINTCLOUDSLICE` | `PCSLICE` | Show only a thin slice of the scans, to draw on | [[Commands/pointcloudslice]] |
 | `POINTCLOUDSTEEL` | `PCSTEEL` | Find the AISC shape of a scanned member and draw it | [[Commands/pointcloudsteel]] |
 | `POINTCLOUDSTRAY` | `PCSTRAY` | Find stray scan points, mark them as Noise and hide them | [[Commands/pointcloudstray]] |
@@ -538,11 +540,13 @@ for a compact list inside the program.
 | `POINTCLOUDCOMPARE` | `PCCOMPARE` | [[Commands/pointcloudcompare]] |
 | `POINTCLOUDEDGE` | `PCEDGE` | [[Commands/pointcloudedge]] |
 | `POINTCLOUDFACE` | `PCFACE` | [[Commands/pointcloudface]] |
+| `POINTCLOUDFIT` | `PCFIT` | [[Commands/pointcloudfit]] |
 | `POINTCLOUDFLANGE` | `PCFLANGE` | [[Commands/pointcloudflange]] |
 | `POINTCLOUDGRID` | `PCGRID` | [[Commands/pointcloudgrid]] |
 | `POINTCLOUDGROUND` | `PCGROUND` | [[Commands/pointcloudground]] |
 | `POINTCLOUDPIPE` | `PCPIPE` | [[Commands/pointcloudpipe]] |
 | `POINTCLOUDPOINT` | `PCPOINT` | [[Commands/pointcloudpoint]] |
+| `POINTCLOUDPOLE` | `PCPOLE` | [[Commands/pointcloudpole]] |
 | `POINTCLOUDSLICE` | `PCSLICE` | [[Commands/pointcloudslice]] |
 | `POINTCLOUDSTEEL` | `PCSTEEL` | [[Commands/pointcloudsteel]] |
 | `POINTCLOUDSTRAY` | `PCSTRAY` | [[Commands/pointcloudstray]] |

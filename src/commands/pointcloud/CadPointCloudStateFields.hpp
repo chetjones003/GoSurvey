@@ -27,6 +27,11 @@
   double pointCloudClashClearanceFeet = 0.0;
   double pointCloudClashOverlapFeet = 0.0;
   double pointCloudTankInterval = 1.0;              ///< feet between the heights of a volume table
+  bool pointCloudPoleSolid = true;                  ///< POINTCLOUDPOLE draws what it found
+  bool pointCloudPolePoint = true;                  ///< and puts a survey point at its foot
+  std::array<std::string, 3> pointCloudPoleCodes;   ///< of that point, by `pointcloud::PoleKind`; empty for the default
+  double pointCloudFitReachFeet = 0.0;              ///< how far off a scan is looked for on another; 0 for the default
+  bool pointCloudFitLevel = true;                   ///< a scan that is fitted stays level
 
   /// A one-shot worker reading a scan, as \ref PointCloudImportAsync is. It touches only its own struct, and a Tick
   /// function reaps it.
@@ -136,6 +141,20 @@
   std::vector<double> pointCloudMark;  ///< the place one of them points out in the drawing, two points a segment
   PointCloudColorScheme pointCloudColorsBeforeComparison = PointCloudColorScheme::Rgb;
   std::optional<std::uint32_t> pointCloudChecksRevision;  ///< `cadGpuRevision` the two were last checked against
+
+  /// A scan being laid on the others by POINTCLOUDFIT, reaped by \ref TickPointCloudFit.
+  struct PointCloudFitAsync : PointCloudJob {
+    std::vector<std::shared_ptr<const CadPointCloud>> clouds;  ///< the one to move, then those it is laid on
+    pointcloud::RigidMove start;
+    pointcloud::ScanFitSettings settings;
+    double cube = 0.25;  ///< the finest pieces it is cut into
+    // Results.
+    pointcloud::ScanFit fit;
+    std::string error;
+
+    ~PointCloudFitAsync() { finishWorker(); }
+  };
+  std::unique_ptr<PointCloudFitAsync> pointCloudFitAsync;
 
   /// Previews being read again from their scans (`CadPointCloud::sampleStale`), started and reaped by
   /// \ref TickPointCloudRefresh.

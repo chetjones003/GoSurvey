@@ -367,6 +367,7 @@ void CancelScanJobs(AppCommandState& st) {
   cancel(st.pointCloudGridAsync);
   cancel(st.pointCloudShapeAsync);
   cancel(st.pointCloudCompareAsync);
+  cancel(st.pointCloudFitAsync);
 }
 
 void TickPointCloudSurfaces(AppCommandState& st, std::vector<std::string>& log) {

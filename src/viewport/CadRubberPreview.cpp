@@ -956,7 +956,9 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
   };
   if (const std::vector<double>* found = ScanShapePreview(cmd))
     pushSegments(*found);
-  // The place POINTCLOUDCOMPARE or POINTCLOUDCLASH points out.
+  // POINTCLOUDFIT: its pairs, and where the scan would be.
+  pushSegments(ScanFitPreview(cmd));
+  // The place POINTCLOUDCOMPARE, POINTCLOUDCLASH or POINTCLOUDFIT points out.
   pushSegments(cmd.pointCloudMark);
 
   // EXTRACTCENTERLINE (REQ-347): the preview is exactly the hover's already-computed fit — no

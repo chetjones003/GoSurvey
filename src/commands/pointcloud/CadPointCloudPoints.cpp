@@ -207,7 +207,7 @@ void PointCloudPointSession::onViewportPick(AppCommandState& st, const StepPickI
   if (!MayAddPoints(st, "POINTCLOUDPOINT", log))
     return;
   ray3d::Vec3 at;
-  if (!pick.pickRay || !ScanPointUnder(st, *pick.pickRay, &at)) {
+  if (!ScanPointUnder(st, SightOf(pick), &at)) {
     log.push_back("POINTCLOUDPOINT - there is no scan point there.");
     return;
   }

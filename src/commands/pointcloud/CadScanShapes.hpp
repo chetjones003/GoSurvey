@@ -46,6 +46,21 @@ void AddEdges(const CadSolidPtr& solid, std::vector<double>* out);
 void AddCircle(const ray3d::Vec3& centre, const ray3d::Vec3& axis, double radius, std::vector<double>* out);
 void AddLine(const std::vector<ray3d::Vec3>& line, bool closed, std::vector<double>* out);
 
+/// The solid that \p outside makes when it goes round \p axis from \p from: x is out from the axis and y along it, from one end to
+/// the other. Null when it makes none.
+[[nodiscard]] CadSolidPtr SolidRoundAxis(const ray3d::Vec3& from, const ray3d::Vec3& axis, const std::vector<ray3d::Vec3>& outside);
+
+/// The radius nearest \p radius that is a whole number of inches across, for a drawing in feet.
+[[nodiscard]] double WholeInchRadius(double radius);
+
+/// How far the top of something that stands is from above its foot, and which way: "0.30 over its height, toward azimuth 90".
+[[nodiscard]] std::string LeanText(const ray3d::Vec3& along, int precision);
+
+/// The azimuth of a level line that has no direction, in whole degrees, 0 to 179.
+[[nodiscard]] int TwoWayAzimuth(const ray3d::Vec3& way);
+
+[[nodiscard]] std::string Upper(std::string s);
+
 /// Puts what was made in the drawing. The caller has taken the undo snapshot.
 void PlaceSolid(AppCommandState& st, CadSolidPtr solid);
 void PlacePolyline(AppCommandState& st, const std::vector<ray3d::Vec3>& line, bool closed);

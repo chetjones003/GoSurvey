@@ -7,10 +7,8 @@
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
-#include <QClipboard>
 #include <QComboBox>
 #include <QFormLayout>
-#include <QGuiApplication>
 #include <QLabel>
 #include <QLocale>
 #include <QMessageBox>
@@ -38,38 +36,10 @@ class CheckWindow : public ToolWindow {
     m_Title->setWordWrap(true);
   }
 
-  QDoubleSpinBox* length(const char* name, const QString& tip) {
-    QDoubleSpinBox* box = number(name, 0.001, 1.0e6, tip);
-    box->setStepType(QAbstractSpinBox::AdaptiveDecimalStepType);
-    return box;
-  }
   [[nodiscard]] QString text(double length) const { return Q(FormatLinear(length, m_State.displayLinearPrecision)); }
-  static QString Plain(double length) { return QString::number(length, 'g', 10); }
   static QString Changed(bool changed) {
     return changed ? QString("<br><b>Out of date:</b> the scan or the design changed since. Run it again.") : QString();
   }
-  /// Shows \p used, the length used last, when it is not what it was: after a typed command, or in another drawing. What is
-  /// being set in the box stays otherwise.
-  static void Follow(QDoubleSpinBox* box, double used) {
-    if (box->property("used").toDouble() == used) return;
-    box->setProperty("used", used);
-    Show(box, used);
-  }
-  /// Copies the titles and rows of \p tables, to paste into a spreadsheet.
-  static void Copy(std::initializer_list<const QTreeWidget*> tables) {
-    QStringList lines;
-    for (const QTreeWidget* table : tables) {
-      const auto line = [&](const QTreeWidgetItem* item) {
-        QStringList cells;
-        for (int c = 0; c < table->columnCount(); ++c) cells.push_back(item->text(c));
-        lines.push_back(cells.join('\t'));
-      };
-      line(table->headerItem());
-      for (int i = 0; i < table->topLevelItemCount(); ++i) line(table->topLevelItem(i));
-    }
-    QGuiApplication::clipboard()->setText(lines.join('\n'));
-  }
-
   AppCommandState& m_State;
   std::function<void(const QString&)> m_Run;
   QLabel* m_Title;

@@ -269,7 +269,7 @@ std::string PlaceNewSurveyPoints(AppCommandState& st, const std::vector<double>&
   if (st.drawing.createPointsOpts.sequentialNumbering)
     st.drawing.createPointsNextId = last + step;
   RebuildFieldToFinish(st, nullptr);
-  return "numbers " + std::to_string(first) + " to " + std::to_string(last);
+  return first == last ? "number " + std::to_string(first) : "numbers " + std::to_string(first) + " to " + std::to_string(last);
 }
 
 bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, double elevation,
