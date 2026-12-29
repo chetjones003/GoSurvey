@@ -2968,10 +2968,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
     CadAnnotation& a = st.drawing.cadAnnotations[ai];
     if (a.surveyPointLabelForId < 0)
       continue;
-    // A project drawing's points come from the project later; keep which label is whose until then.
+    // No points here: in a project they arrive later, so keep whose label this is until then.
     if (st.drawing.surveyPoints.empty() && a.kind == CadAnnotation::Kind::Mtext)
-      st.drawing.pointLooks.try_emplace(a.surveyPointLabelForId, projpts::LookOf(SurveyPoint{}))
-          .first->second.labelMtextAnnId = st.drawing.cadAnnotationAttrs[ai].id;
+      RememberPointLabel(st.drawing.pointLooks, a.surveyPointLabelForId, st.drawing.cadAnnotationAttrs[ai].id);
     const int pi = SurveyPointIndexForId(st, a.surveyPointLabelForId);
     if (pi < 0 || st.drawing.surveyPoints[static_cast<size_t>(pi)].labelMtextAnnId != st.drawing.cadAnnotationAttrs[ai].id)
       a.surveyPointLabelForId = -1;

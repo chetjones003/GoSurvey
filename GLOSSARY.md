@@ -42,6 +42,11 @@ text and position are derived from the line and refreshed whenever the drawing c
 erased with the line. Like a surface label, it is drawing data. It is not a dimension.
 _Avoid_: segment label (Civil 3D's object name), dimension.
 
+**Point look**: How one project drawing shows one shared survey point: its point style, label style, what
+the label shows and the label itself (`projpts::PointLook`). The point belongs to the project; its look
+belongs to the drawing and is saved in it, by point number.
+_Avoid_: point style (one part of a look).
+
 ## Field-to-Finish
 
 **Code library**: The drawing-owned table of field code rules (`FieldCodeLibrary`) mapping field

@@ -10,6 +10,7 @@
 #include "ProjectWarnings.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -514,7 +515,7 @@ void StyledPoints(AppCommandState& st, std::vector<std::string>& log) {
   SyncProjectPoints(st, log, 0.1);
 }
 
-/// Writes tab 1, changes the text with \p change, and opens it again as a drawing of the same project.
+/// Writes tab 1 and opens it again as a drawing of the same project.
 void ReopenTab(AppCommandState& st, std::vector<std::string>& log, double now) {
   const std::string json = SerializeGoSurveyJson(st);
   REQUIRE(LoadGoSurveyFromJsonUtf8(st, json, log));
@@ -601,6 +602,8 @@ TEST_CASE("Two drawings of a project keep their own point styles", "[project][la
   SyncProjectPoints(st, log, 1.0);
   REQUIRE(st.drawing.surveyPoints.size() == 2);
   st.drawing.surveyPoints[0].styleName = "Shrub";
+  st.drawing.surveyPoints[0].labelStyle = SurveyPointLabelStyle::None;  // no label in this drawing
+  st.drawing.surveyPoints[1].labelSuppressed = true;
   st.drawing.surveyPoints[1].elevation = 5.0;  // an edit both drawings see
   SyncProjectPoints(st, log, 1.1);
 
@@ -611,6 +614,8 @@ TEST_CASE("Two drawings of a project keep their own point styles", "[project][la
   SwitchTo(st, 2);
   SyncProjectPoints(st, log, 1.3);
   CHECK(st.drawing.surveyPoints[0].styleName == "Shrub");
+  CHECK(st.drawing.surveyPoints[0].labelStyle == SurveyPointLabelStyle::None);
+  CHECK(st.drawing.surveyPoints[1].labelSuppressed);
 }
 
 TEST_CASE("A point hidden in a drawing comes back in its style", "[project][labels]") {
@@ -728,4 +733,87 @@ TEST_CASE("A drawing added to a project keeps its point styles and labels", "[pr
     REQUIRE(label >= 0);
     CHECK(st.drawing.cadAnnotations[static_cast<size_t>(label)].surveyLabelHasUserOffset == (p.id == renumbered));
   }
+}
+
+TEST_CASE("A deleted project point that stays in the project keeps its style", "[project][labels]") {
+  using Answer = AppCommandState::PointEditPrompt::Answer;
+  TempDir d("looks-delete");
+  AppCommandState st;
+  TwoTabProject(st, d.path);
+  std::vector<std::string> log;
+  SwitchTo(st, 2);
+  SyncProjectPoints(st, log, 0.0);  // the other drawing shows every point, so a delete asks first
+  SwitchTo(st, 1);
+  StyledPoints(st, log);
+  ReloadProjectPoints(st, log);
+  ReopenTab(st, log, 1.0);
+
+  Answer answer = Answer::Cancel;
+  SECTION("cancelled") {}
+  SECTION("hidden in this drawing only") { answer = Answer::HideHere; }
+  RemoveSurveyPointAt(st, 1);
+  SyncAnswering(st, log, 1.1, answer);
+  st.drawing.pointVisibility.hidden.clear();
+  SyncProjectPoints(st, log, 1.2);
+  CheckStyledPoints(st);
+}
+
+TEST_CASE("A point renumbered over another takes its style along", "[project][labels]") {
+  TempDir d("looks-overwrite");
+  AppCommandState st;
+  TwoTabProject(st, d.path);
+  std::vector<std::string> log;
+  StyledPoints(st, log);
+  st.drawing.surveyPoints.push_back(Pt(12, 50, 50, 5));
+  st.drawing.surveyPoints.back().labelStyle = SurveyPointLabelStyle::NumberDesc;
+  EnsureSurveyPointLabelMtext(st, 2, nullptr);
+  SyncProjectPoints(st, log, 1.0);
+  const bool hidden = GENERATE(false, true);
+  if (hidden) {
+    st.selectedSurveyPointIndices = {1};
+    REQUIRE(HideSelectedPointsHere(st) == 1);
+    SyncProjectPoints(st, log, 1.1);
+  }
+  auto& conflict = st.surveyPointGridConflict;
+  conflict.active = true;
+  conflict.oldNumber = 2;
+  conflict.newNumber = 12;
+  conflict.pendingValues = Pt(12, 20, 20, 2);
+  ResolveGridNumberConflict(st, GridConflictAnswer::Overwrite, 1.2, log);
+  st.drawing.pointVisibility.hidden.clear();
+  SyncProjectPoints(st, log, 1.3);
+  CheckStyledPoints(st);
+  CHECK(st.drawing.surveyPoints[1].id == 12);
+}
+
+TEST_CASE("A renumbered point stays in a drawing that lists its points by number", "[project][labels]") {
+  TempDir d("looks-list");
+  AppCommandState st;
+  TwoTabProject(st, d.path);
+  std::vector<std::string> log;
+  StyledPoints(st, log);
+  st.drawing.pointVisibility = projadd::RulesShowing({1, 2});
+  SyncProjectPoints(st, log, 1.0);
+  SurveyPoint values = st.openProjects[0].points->points[0].point;
+  values.id = 50;
+  REQUIRE(EditDatabasePoint(st, 1, values, 1.0, log).status == EditDatabasePointStatus::Applied);
+  SyncProjectPoints(st, log, 1.1);
+  CheckStyledPoints(st);
+}
+
+TEST_CASE("A new point refused a hidden number leaves that point's style alone", "[project][labels]") {
+  using Answer = AppCommandState::PointEditPrompt::Answer;
+  TempDir d("looks-refused");
+  AppCommandState st;
+  TwoTabProject(st, d.path);
+  std::vector<std::string> log;
+  StyledPoints(st, log);
+  st.selectedSurveyPointIndices = {1};
+  REQUIRE(HideSelectedPointsHere(st) == 1);
+  SyncProjectPoints(st, log, 1.0);
+  st.drawing.surveyPoints.push_back(Pt(2, 90, 90, 9));  // in the Standard style
+  SyncAnswering(st, log, 1.1, Answer::Proceed, Answer::Cancel);
+  st.drawing.pointVisibility.hidden.clear();
+  SyncProjectPoints(st, log, 1.2);
+  CheckStyledPoints(st);
 }

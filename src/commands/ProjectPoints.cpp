@@ -73,7 +73,8 @@ void StashLooks(AppCommandState& st, const projpts::Db& db, const std::unordered
   projpts::PointLooks& looks = st.drawing.pointLooks;
   for (const SurveyPoint& p : st.drawing.surveyPoints)
     if (!shown.count(p.id))
-      looks[p.id] = {p.styleName, p.labelStyleName, 0};  // its label is erased with it
+      if (const auto kept = looks.try_emplace(p.id, projpts::LookOf(p)); kept.second)  // else it was refused a hidden number
+        kept.first->second.labelMtextAnnId = 0;  // its label is erased with it
   for (auto it = looks.begin(); it != looks.end();) {
     if (!shown.count(it->first)) {
       if (const int label = UnclaimedLabelIndex(st, it->second); label >= 0)
@@ -84,30 +85,59 @@ void StashLooks(AppCommandState& st, const projpts::Db& db, const std::unordered
   }
 }
 
-/// Moves what \p drawing shows for point \p from to its new number \p to, before the next pull.
+/// Carries what \p drawing shows for point \p from over to its new number \p to, before the next pull.
 void RenumberLook(DrawingContent& drawing, int from, int to) {
+  projpts::Rules& rules = drawing.pointVisibility;
   const int fi = FindSurveyPointIndexById(drawing.surveyPoints, from);
   const int ti = FindSurveyPointIndexById(drawing.surveyPoints, to);
+  if (projpts::HasId(rules.hidden, from)) {
+    projpts::RemoveId(&rules.hidden, from);
+    projpts::AddId(&rules.hidden, to);
+  } else {
+    projpts::RemoveId(&rules.hidden, to);  // the point that was hidden under this number is gone
+    if (projpts::HasId(rules.shown, from) || (fi >= 0 && !rules.idRanges.empty()))
+      projpts::AddId(&rules.shown, to);
+  }
+  projpts::RemoveId(&rules.shown, from);
+
   projpts::PointLook look;
   if (fi >= 0) {
     SurveyPoint& p = drawing.surveyPoints[static_cast<size_t>(fi)];
+    const std::uint64_t replaced = ti >= 0 ? drawing.surveyPoints[static_cast<size_t>(ti)].labelMtextAnnId : 0;
     look = projpts::LookOf(p);
-    if (ti >= 0) {  // the point that had the number was overwritten: this one's styles take its place
-      drawing.surveyPoints[static_cast<size_t>(ti)].styleName = look.styleName;
-      drawing.surveyPoints[static_cast<size_t>(ti)].labelStyleName = look.labelStyleName;
-      return;
-    }
-    p.labelMtextAnnId = 0;
-    for (CadAnnotation& a : drawing.cadAnnotations)
+    p.labelMtextAnnId = replaced;  // goes with the old number at the next pull
+    for (CadAnnotation& a : drawing.cadAnnotations) {
       if (a.surveyPointLabelForId == from)
-        a.surveyPointLabelForId = -1;
+        a.surveyPointLabelForId = ti >= 0 ? to : -1;
+      else if (a.surveyPointLabelForId == to)
+        a.surveyPointLabelForId = from;
+    }
   } else if (const auto it = drawing.pointLooks.find(from); it != drawing.pointLooks.end()) {
     look = it->second;
     drawing.pointLooks.erase(it);
   } else {
     return;
   }
-  drawing.pointLooks[to] = std::move(look);
+  if (ti < 0) {
+    drawing.pointLooks[to] = std::move(look);
+    return;
+  }
+  // The point that had this number was overwritten; its place in the drawing takes the new look.
+  SurveyPoint& taken = drawing.surveyPoints[static_cast<size_t>(ti)];
+  projpts::ApplyLook(look, &taken);
+  if (fi >= 0)
+    taken.labelMtextAnnId = look.labelMtextAnnId;
+}
+
+/// Keeps the styles of the points in \p base that the drawing no longer holds, for when they come back.
+void RememberMissing(AppCommandState& st, const std::vector<SurveyPoint>& base) {
+  std::unordered_set<int> held;
+  held.reserve(st.drawing.surveyPoints.size());
+  for (const SurveyPoint& p : st.drawing.surveyPoints)
+    held.insert(p.id);
+  for (const SurveyPoint& p : base)
+    if (!held.count(p.id))
+      st.drawing.pointLooks[p.id] = projpts::LookOf(p);
 }
 
 /// Makes the tab's points exactly what the database holds AND the drawing's rules show (REQ-377).
@@ -140,7 +170,6 @@ void Pull(AppCommandState& st, Tab& tab, const projpts::Db& db) {
   int maxId = 0;
   for (const projpts::Entry* ep : shown) {
     const projpts::Entry& e = *ep;
-    base.push_back(e.point);
     SurveyPoint p = e.point;
     p.easting -= ox;
     p.northing -= oy;
@@ -150,15 +179,13 @@ void Pull(AppCommandState& st, Tab& tab, const projpts::Db& db) {
       SurveyPoint ow = *o->second;
       ow.easting += ox;
       ow.northing += oy;
-      p.styleName = o->second->styleName;
-      p.labelStyleName = o->second->labelStyleName;
+      projpts::ApplyLook(projpts::LookOf(*o->second), &p);
       p.labelMtextAnnId = o->second->labelMtextAnnId;
       if (!projpts::SamePoint(ow, e.point))
         relabel.push_back(next.size());
     } else {
       if (const auto look = st.drawing.pointLooks.find(p.id); look != st.drawing.pointLooks.end()) {
-        p.styleName = look->second.styleName;
-        p.labelStyleName = look->second.labelStyleName;
+        projpts::ApplyLook(look->second, &p);
         if (const int label = UnclaimedLabelIndex(st, look->second); label >= 0) {
           p.labelMtextAnnId = look->second.labelMtextAnnId;
           st.drawing.cadAnnotations[static_cast<size_t>(label)].surveyPointLabelForId = p.id;
@@ -167,6 +194,8 @@ void Pull(AppCommandState& st, Tab& tab, const projpts::Db& db) {
       relabel.push_back(next.size());
     }
     st.drawing.pointLooks.erase(p.id);  // the point carries it now
+    base.push_back(e.point);
+    projpts::ApplyLook(projpts::LookOf(p), &base.back());
     next.push_back(std::move(p));
   }
   st.drawing.surveyPoints = std::move(next);
@@ -278,6 +307,7 @@ void SyncProjectPoints(AppCommandState& st, std::vector<std::string>& log, doubl
   if (!projpts::EqualsWorld(st.drawing.surveyPoints, ox, oy, tab.pointsBaseWorld)) {
     if (s->readOnly) {
       log.push_back("Project " + s->project.name + " is open read-only; the point change was undone.");
+      RememberMissing(st, tab.pointsBaseWorld);
       Pull(st, tab, db);
       return;
     }
@@ -308,6 +338,7 @@ void SyncProjectPoints(AppCommandState& st, std::vector<std::string>& log, doubl
         log.push_back("Project " + s->project.name + " - point number " + std::to_string(risks.conflicts.front()) +
                       " already exists in the project (hidden in this drawing); the change was cancelled.");
         ask = {};
+        RememberMissing(st, tab.pointsBaseWorld);
         Pull(st, tab, db);
         return;
       }
@@ -345,6 +376,7 @@ void SyncProjectPoints(AppCommandState& st, std::vector<std::string>& log, doubl
           log.push_back("Project " + s->project.name + " - the delete was cancelled; " +
                         std::to_string(risks.removed.size()) + " point(s) stay in the project.");
           ask = {};
+          RememberMissing(st, tab.pointsBaseWorld);
           Pull(st, tab, db);
           return;
         }
@@ -354,6 +386,7 @@ void SyncProjectPoints(AppCommandState& st, std::vector<std::string>& log, doubl
             if (keep.count(p.id))
               keptForDb.push_back(p);
           hideIds = risks.removed;
+          RememberMissing(st, tab.pointsBaseWorld);
         }
       }
     }
@@ -403,8 +436,11 @@ void SyncProjectPoints(AppCommandState& st, std::vector<std::string>& log, doubl
     tab.pointsBaseWorld = std::move(cur);
     if (upToDate)
       tab.pointsRevision = db.revision;
-  } else if (st.pointEditPrompt.active) {
-    st.pointEditPrompt = {};  // the edit that raised the question is gone (undone, or the drawing was reloaded)
+  } else {
+    for (size_t i = 0; i < tab.pointsBaseWorld.size(); ++i)  // same points in the same order
+      projpts::ApplyLook(projpts::LookOf(st.drawing.surveyPoints[i]), &tab.pointsBaseWorld[i]);
+    if (st.pointEditPrompt.active)
+      st.pointEditPrompt = {};  // the edit that raised the question is gone (undone, or the drawing was reloaded)
   }
   if (tab.pointsRevision != db.revision || tab.pointsRulesApplied != st.drawing.pointVisibility)
     Pull(st, tab, db);
