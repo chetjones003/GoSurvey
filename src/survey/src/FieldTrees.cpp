@@ -308,6 +308,10 @@ ParsedTreeAttributes ParseTreeAttributes(std::string_view notes, const std::vect
       continue;
     }
 
+    // A height, as POINTCLOUDPOLE writes it: "HT25.1". It stays in the description, and is no part of the species.
+    double height = 0.0;
+    if (u.rfind("HT", 0) == 0 && ParseTreePositiveDouble(std::string_view(u).substr(2), kTreeMaxCanopy, &height)) continue;
+
     // Explicit condition keyword: "COND GOOD", "CONDITION DEAD"
     if ((u == "COND" || u == "CONDITION") && i + 1 < rawToks.size()) {
       const std::string matched = MatchConditionKeyword(upperToks[i + 1]);

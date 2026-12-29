@@ -1,6 +1,6 @@
 #include "GoSurvey/PointCloud/PlaneFit.hpp"
 
-#include "Jacobi3x3.hpp"
+#include "Jacobi.hpp"
 #include "PointMath.hpp"
 
 namespace pointcloud {
@@ -22,7 +22,7 @@ Spread SpreadSum::spread() const {
   for (auto& row : m)
     for (double& v : row)
       v /= size;
-  JacobiEigenSymmetric3x3(m, axes);
+  JacobiEigenSymmetric(m, axes);
   std::array<std::size_t, 3> order{0, 1, 2};
   std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return m[a][a] < m[b][b]; });
   for (std::size_t i = 0; i < 3; ++i) {

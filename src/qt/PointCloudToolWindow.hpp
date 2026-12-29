@@ -2,8 +2,10 @@
 
 // What the windows of the Point Cloud tab's tools share (issue #1953): they stay open beside the drawing while it is worked in.
 #include <QBoxLayout>
+#include <QClipboard>
 #include <QDialog>
 #include <QDoubleSpinBox>
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -11,7 +13,14 @@
 
 #include <algorithm>
 #include <functional>
+#include <initializer_list>
 #include <utility>
+
+template <class Box, class Value>
+void Show(Box* box, Value value) {
+  const QSignalBlocker block(box);
+  box->setValue(value);
+}
 
 /// A small window beside the drawing that leaves the keyboard to it.
 class ToolWindow : public QDialog {
@@ -45,6 +54,12 @@ class ToolWindow : public QDialog {
     box->setToolTip(tip);
     return box;
   }
+  QDoubleSpinBox* length(const char* name, const QString& tip) {
+    QDoubleSpinBox* box = number(name, 0.001, 1.0e6, tip);
+    box->setStepType(QAbstractSpinBox::AdaptiveDecimalStepType);
+    return box;
+  }
+  static QString Plain(double length) { return QString::number(length, 'g', 10); }
   QTreeWidget* tree(const char* name, int columns) {
     auto* t = new QTreeWidget(this);
     t->setObjectName(name);
@@ -70,6 +85,28 @@ class ToolWindow : public QDialog {
     }
   }
 
+  /// Shows \p used, the length used last, when it is not what it was: after a typed command, or in another drawing. What is
+  /// being set in the box stays otherwise.
+  static void Follow(QDoubleSpinBox* box, double used) {
+    if (box->property("used").toDouble() == used) return;
+    box->setProperty("used", used);
+    Show(box, used);
+  }
+  /// Copies the titles and rows of \p tables, to paste into a spreadsheet.
+  static void Copy(std::initializer_list<const QTreeWidget*> tables) {
+    QStringList lines;
+    for (const QTreeWidget* table : tables) {
+      const auto line = [&](const QTreeWidgetItem* item) {
+        QStringList cells;
+        for (int c = 0; c < table->columnCount(); ++c) cells.push_back(item->text(c));
+        lines.push_back(cells.join('\t'));
+      };
+      line(table->headerItem());
+      for (int i = 0; i < table->topLevelItemCount(); ++i) line(table->topLevelItem(i));
+    }
+    QGuiApplication::clipboard()->setText(lines.join('\n'));
+  }
+
   QVBoxLayout* root;
 };
 
@@ -77,10 +114,4 @@ class ToolWindow : public QDialog {
 inline void ShowBesideDrawing(QDialog* window, const QWidget* drawing) {
   if (!window->isVisible()) window->move(drawing->mapToGlobal(QPoint(12, 12)));
   window->show();
-}
-
-template <class Box, class Value>
-void Show(Box* box, Value value) {
-  const QSignalBlocker block(box);
-  box->setValue(value);
 }

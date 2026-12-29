@@ -35,12 +35,9 @@ double LengthOf(const ScannedTank& tank) { return Length(Sub(tank.to, tank.from)
 Vec3 AxisOf(const ScannedTank& tank) { return Normalize(Sub(tank.to, tank.from)); }
 bool Stands(const ScannedTank& tank) { return AxisOf(tank).z > 0.7; }
 
-/// The radius of the tank a whole number of inches across that is nearest.
-double WholeInch(double radius) { return std::max(1.0, std::floor(24.0 * radius + 0.5)) / 24.0; }
-
 /// Turned round its axis: its shell as scanned at every height, and its heads.
 CadSolidPtr SolidOf(const ScannedTank& tank) {
-  // Its outside from the lower end to the upper: x is out from the axis, y along it.
+  // Its outside from the lower end to the upper: x is out from the axis, y along it, for \ref pointcloud::SimplifyLine.
   const double length = LengthOf(tank);
   std::vector<Vec3> shell{{pointcloud::RadiusAt(tank, 0.0), 0.0, 0.0}};
   for (const pointcloud::TankRing& r : tank.rings)
@@ -65,17 +62,7 @@ CadSolidPtr SolidOf(const ScannedTank& tank) {
   const std::vector<Vec3> top = head(1);
   outside.insert(outside.end(), top.rbegin(), top.rend());
 
-  brep::Profile profile;
-  const Vec3 axis = AxisOf(tank), side = Normalize(Cross(std::fabs(axis.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{0, 1, 0}, axis));
-  profile.plane = {tank.from, side, axis, Cross(side, axis)};
-  for (const Vec3& p : outside)
-    profile.vertices.push_back(Add(tank.from, Add(Scale(side, p.x), Scale(axis, p.y))));
-  profile.edges.resize(profile.vertices.size());
-  brep::Solid solid;
-  brep::Problem why = brep::Problem::Ok;
-  if (!brep::Revolve(profile, tank.from, axis, 2.0 * kPi, &solid, &why))
-    return nullptr;
-  return std::make_shared<const brep::Solid>(std::move(solid));
+  return SolidRoundAxis(tank.from, AxisOf(tank), outside);
 }
 
 }  // namespace
@@ -142,7 +129,7 @@ ScannedTank PointCloudTankSession::drawnTank(const AppCommandState& st) const {
   const ScanShapeSquare squared = square(st);
   ScannedTank tank = tank_;
   if (squared.on) {  // to a whole inch across
-    tank = pointcloud::SquareTank(tank_, squared.tolerance, WholeInch(tank_.radius));
+    tank = pointcloud::SquareTank(tank_, squared.tolerance, WholeInchRadius(tank_.radius));
     for (TankHead& h : tank.heads)
       for (const double standard : {0.5 * tank.radius, tank.radius})
         if (h.shape == TankEnd::Elliptical && std::fabs(h.depth - standard) < 0.1 * standard)
@@ -172,16 +159,11 @@ void PointCloudTankSession::addShapeRows(const AppCommandState& st, const Scanne
     off.push_back(std::fabs(Length(Sub(d, Scale(along, t))) - pointcloud::RadiusAt(drawn, std::clamp(t, 0.0, LengthOf(drawn)))));
   }
   addRow("Off the scan", OffTheScan(st, off));
-  addRow("Diameter", feet(2.0 * tank_.radius) + " measured, " + feet(2.0 * WholeInch(tank_.radius)) + " to a whole inch");
+  addRow("Diameter", feet(2.0 * tank_.radius) + " measured, " + feet(2.0 * WholeInchRadius(tank_.radius)) + " to a whole inch");
   addRow(Stands(tank_) ? "Shell height" : "Shell length", feet(length));
   review_.report.push_back(SlopeRow(Sub(tank_.to, tank_.from), square(st).tolerance));
-  if (Stands(tank_)) {
-    const double over = length * std::hypot(axis.x, axis.y);
-    double toward = std::atan2(axis.x, axis.y) * 180.0 / kPi;
-    if (toward < 0.0)
-      toward += 360.0;
-    addRow("Lean", feet(over) + " over its height" + (over > 0.5 * std::pow(10.0, -st.displayLinearPrecision) ? Text(", toward azimuth %.0f", toward) : ""));
-  }
+  if (Stands(tank_))
+    addRow("Lean", LeanText(Scale(axis, length), st.displayLinearPrecision));
   if (!tank_.rings.empty()) {
     const auto spread = [](const pointcloud::TankRing& r) { return r.most - r.least; };
     const auto worst = std::max_element(tank_.rings.begin(), tank_.rings.end(), [&](const auto& a, const auto& b) { return spread(a) < spread(b); });

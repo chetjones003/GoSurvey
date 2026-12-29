@@ -52,7 +52,7 @@ bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, d
 
 /// Adds a survey point at each of \p xyz (drawing coordinates), described \p description, on the Create Points layer.
 /// Numbers go on from Create Points' next number and skip the ones in use. The caller makes the undo step. Returns which
-/// numbers they got, as in "numbers 101 to 140".
+/// numbers they got, as in "numbers 101 to 140" or "number 101".
 std::string PlaceNewSurveyPoints(AppCommandState& st, const std::vector<double>& xyz, const std::string& description);
 
 /// Copies viewport-selected survey rows by (\p dx, \p dy, \p dz), applying \p policy when IDs collide

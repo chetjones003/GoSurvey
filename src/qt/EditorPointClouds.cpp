@@ -666,6 +666,8 @@ void EditorWindow::ServicePointCloudTools() {
   clouds = check ? check->check->clouds : decltype(clouds){};
   ServiceJobProgress(this, m_State.pointCloudCompareAsync, "pointCloudCompare",
                      check ? check->check->working : "", clouds, "Working on the result");
+  clouds = m_State.pointCloudFitAsync ? m_State.pointCloudFitAsync->clouds : decltype(clouds){};
+  ServiceJobProgress(this, m_State.pointCloudFitAsync, "pointCloudFit", "Fitting the Scan", clouds, "Laying the scan on the others");
   if (auto* classes = findChild<QDialog*>("pointCloudClassesDialog"))
     static_cast<PointCloudClassesWindow*>(classes)->Sync();
 }

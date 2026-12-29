@@ -1568,6 +1568,10 @@ TEST_CASE("F2F trees from attribute codes, scaled symbols, canopies, species tab
     CHECK_FALSE(a.conifer);
 
     // Order-independent: species first, diameter second, explicit canopy and condition.
+    const ParsedTreeAttributes scanned = ParseTreeAttributes("13.8IN D7.9 HT25.1", lib.treeSpecies);
+    CHECK(scanned.effectiveDbh == Catch::Approx(13.8));
+    CHECK(scanned.canopyRadius == Catch::Approx(7.9));
+    CHECK(scanned.speciesName.empty());
     const ParsedTreeAttributes b = ParseTreeAttributes("LO 24\" D28 GOOD", lib.treeSpecies);
     CHECK(b.effectiveDbh == Catch::Approx(24.0));
     CHECK(b.speciesCode == "LO");

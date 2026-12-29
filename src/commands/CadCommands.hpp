@@ -49,6 +49,7 @@
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
 #include "GoSurvey/PointCloud/GroundFinder.hpp"
 #include "GoSurvey/PointCloud/PointsNear.hpp"
+#include "GoSurvey/PointCloud/ScanFit.hpp"
 #include "GoSurvey/PointCloud/Slice.hpp"
 #include "DwgIo.hpp"
 #include "GoSurvey/Pdf/PdfAttach.hpp"
@@ -1058,6 +1059,8 @@ struct AppCommandState {
     case Kind::PointCloudEdge:     return "POINTCLOUDEDGE";
     case Kind::PointCloudSteel:    return "POINTCLOUDSTEEL";
     case Kind::PointCloudTank:     return "POINTCLOUDTANK";
+    case Kind::PointCloudPole:     return "POINTCLOUDPOLE";
+    case Kind::PointCloudFit:      return "POINTCLOUDFIT";
     case Kind::Move3d:             return "3DMOVE";
     case Kind::Rotate3d:           return "3DROTATE";
     case Kind::Scale3d:            return "3DSCALE";
@@ -1722,6 +1725,7 @@ inline void CadCircleGripPoint(double cx, double cy, double r, int which, double
 
 #include "pointcloud/CadPointCloudCommands.hpp"
 #include "pointcloud/CadPointCloudCompare.hpp"
+#include "pointcloud/CadPointCloudFit.hpp"
 
 
 void EnsureEntityIds(AppCommandState& st);

@@ -116,6 +116,7 @@ struct ScanShapeOption {
   std::vector<std::string> choices;  ///< as shown; any case can be typed. `ON` and `OFF` make a switch
   std::string value;                 ///< the choice now; can be empty while nothing was found
   bool afterFound = false;           ///< only means something once a shape was found
+  bool free = false;                 ///< any other word will do as well
 };
 [[nodiscard]] inline bool IsSwitch(const ScanShapeOption& o) { return o.choices.size() == 2 && o.choices[0] == "ON" && o.choices[1] == "OFF"; }
 /// The switch every one of them has: drawn as scanned, or put right where it is nearly right.

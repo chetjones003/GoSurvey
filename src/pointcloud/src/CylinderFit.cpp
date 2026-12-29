@@ -1,6 +1,6 @@
 #include "GoSurvey/PointCloud/CylinderFit.hpp"
 
-#include "Jacobi3x3.hpp"
+#include "Jacobi.hpp"
 
 #include <algorithm>
 #include <array>
@@ -45,7 +45,7 @@ FitResult FitCylinderAxisLeastSquares(const std::vector<double> &pointsXyz,
     for (double &v : row) v /= n;
 
   std::array<std::array<double, 3>, 3> eigenvectors{};
-  pointcloud::detail::JacobiEigenSymmetric3x3(cov, eigenvectors);
+  pointcloud::detail::JacobiEigenSymmetric(cov, eigenvectors);
 
   int dominant = 0;
   for (int i = 1; i < 3; ++i)

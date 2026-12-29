@@ -7,7 +7,9 @@
 #include "pointcloud/CadPointCloudClassify.hpp"
 #include "pointcloud/CadPointCloudCompare.hpp"
 #include "pointcloud/CadPointCloudFaces.hpp"
+#include "pointcloud/CadPointCloudFit.hpp"
 #include "pointcloud/CadPointCloudPipes.hpp"
+#include "pointcloud/CadPointCloudPoles.hpp"
 #include "pointcloud/CadPointCloudSteel.hpp"
 #include "pointcloud/CadPointCloudTanks.hpp"
 #include "pointcloud/CadPointCloudSlice.hpp"
@@ -84,7 +86,7 @@ std::vector<std::uint64_t> Changeable(const AppCommandState& st, const char* ver
 
 bool NoScanJobRunning(const AppCommandState& st, const char* verb, std::vector<std::string>& log) {
   if (!st.pointCloudClassifyAsync && !st.pointCloudSurfaceAsync && !st.pointCloudGridAsync && !st.pointCloudShapeAsync &&
-      !st.pointCloudCompareAsync)
+      !st.pointCloudCompareAsync && !st.pointCloudFitAsync)
     return true;
   log.push_back(std::string(verb) + " - wait for the scan being read to finish, or cancel it.");
   return false;
@@ -100,19 +102,21 @@ std::vector<std::uint64_t> StartOn(AppCommandState& st, const char* verb, std::v
 }
 
 bool ReadScan(const pointcloudcache::OpenCache& cache, AppCommandState::PointCloudJob* job, std::string* error,
-              const std::function<bool(const pointcloud::PointSet&)>& use) {
+              const std::function<bool(const pointcloud::PointSet&)>& use, const std::function<bool(const pointcloud::Bounds&)>& wanted) {
   pointcloud::PointSet leaf;
   for (std::size_t i = 0; i < cache.octree.nodes.size(); ++i) {
     if (!cache.octree.nodes[i].isLeaf() || cache.octree.nodes[i].pointCount == 0)
       continue;
     if (job->stopped())
       return false;
-    if (!pointcloudcache::ReadLeaf(cache, static_cast<int>(i), &leaf)) {
-      *error = "the scan's cache could not be read.";
-      return false;
+    if (!wanted || wanted(cache.octree.nodes[i].bounds)) {
+      if (!pointcloudcache::ReadLeaf(cache, static_cast<int>(i), &leaf)) {
+        *error = "the scan's cache could not be read.";
+        return false;
+      }
+      if (!use(leaf))
+        return false;
     }
-    if (!use(leaf))
-      return false;
     job->pointsRead.fetch_add(cache.octree.nodes[i].pointCount, std::memory_order_relaxed);
   }
   return true;
@@ -946,8 +950,8 @@ StepSubmitResult PointCloudRegionSession::onBlankEnter(AppCommandState& st, std:
 void PointCloudRegionSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                              std::vector<std::string>& log) {
   Vec3 at{pick.localX, pick.localY, CadCommitElevation(st)};
-  if (shape_ == PointCloudShape::Box && outline_.size() == 2 && !st.viewportSnapPickValid && pick.pickRay &&
-      !ScanPointUnder(st, *pick.pickRay, &at)) {
+  if (shape_ == PointCloudShape::Box && outline_.size() == 2 && !st.viewportSnapPickValid &&
+      !ScanPointUnder(st, SightOf(pick), &at)) {
     log.push_back(std::string(verb()) + " - there is no scan point there. Click the scan at the height you want, or "
                   "type an elevation.");
     return;
@@ -1004,6 +1008,11 @@ void RegisterPointCloudViewCommands(CommandRegistry& reg) {
            CadCommandKind::PointCloudSteel, true, true, RunPointCloudSteel});
   reg.Add({"pointcloudtank", "pctank", "Draw the tank or vessel clicked on a scan, with its lean, roundness and volumes: POINTCLOUDTANK",
            CadCommandKind::PointCloudTank, true, true, RunPointCloudTank});
+  reg.Add({"pointcloudpole", "pcpole", "Draw the pole, tree or sign clicked on a scan, with a survey point for its size and height: POINTCLOUDPOLE",
+           CadCommandKind::PointCloudPole, true, true, RunPointCloudPole});
+  reg.Add({"pointcloudfit", "pcfit",
+           "Move a scan onto control points or onto another scan, with a report of what is left over: POINTCLOUDFIT",
+           CadCommandKind::PointCloudFit, true, true, RunPointCloudFit});
   reg.Add({"pointcloudcompare", "pccompare",
            "Color a point cloud by how far it is from a surface or from solids and pipes, with a report: POINTCLOUDCOMPARE "
            "[SURFACE <name>|OBJECTS][, TOLERANCE <distance>][, WITHIN <distance>], or HIGHEST, LOWEST or OFF",

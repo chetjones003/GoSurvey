@@ -435,15 +435,16 @@ static void ReadExtractCenterlineNeighborhood(const pointcloudcache::OpenCache& 
 /// them, at the scan's full density; a cloud without a cache gives its preview. This is for what the cursor is on, so only
 /// a slice's own points while there is one; what is then fitted is read without it. False when a cache failed to open.
 static bool ForEachScanPointNear(AppCommandState& st, const ray3d::Ray& ray, double radius,
-                                 const std::function<void(int cloud, const ray3d::Vec3&)>& use) {
+                                 const std::function<void(int cloud, const ray3d::Vec3&)>& use,
+                                 const std::function<bool(int cloud)>& reads = nullptr) {
   constexpr int kMaxLeaves = 24;
   const pointcloud::Slice& slice = st.pointCloudDisplay.slice;
   bool allOpened = true;
   for (size_t pci = 0; pci < st.drawing.cadPointClouds.size(); ++pci) {
     const std::shared_ptr<const CadPointCloud> pc = st.drawing.cadPointClouds[pci];
-    if (!pc || !PointCloudVisible(st, pci))
-      continue;
     const int cloud = static_cast<int>(pci);
+    if (!pc || !PointCloudVisible(st, pci) || (reads && !reads(cloud)))
+      continue;
     const auto useAll = [&](const std::vector<double>& xyz) {
       for (size_t i = 0; i + 2 < xyz.size(); i += 3)
         if (const ray3d::Vec3 p{xyz[i], xyz[i + 1], xyz[i + 2]}; slice.shows(p))
@@ -481,19 +482,61 @@ static bool ForEachScanPointNear(AppCommandState& st, const ray3d::Ray& ray, dou
   return allOpened;
 }
 
-bool pointcloudcmd::ScanPointUnder(AppCommandState& st, const ray3d::Ray& ray, ray3d::Vec3* at) {
+ray3d::Ray pointcloudcmd::SightOf(const stepengine::StepPickInput& pick) {
+  constexpr double kAboveAll = 1.0e6;
+  return pick.pickRay && pick.pickRay->valid() ? *pick.pickRay : ray3d::Ray{{pick.localX, pick.localY, kAboveAll}, {0.0, 0.0, -1.0}};
+}
+
+bool pointcloudcmd::ScanPointUnder(AppCommandState& st, const ray3d::Ray& ray, ray3d::Vec3* at, int* cloud,
+                                     const std::function<bool(int cloud)>& reads, bool measured) {
   if (!ray.valid())
     return false;
   const double within = CadHoverEntityPickTolWorld(st);
+  struct Under {
+    double along, off;
+    ray3d::Vec3 at;
+    int cloud;
+  };
+  std::vector<Under> under;
   double nearest = std::numeric_limits<double>::infinity();
-  (void)ForEachScanPointNear(st, ray, within, [&](int, const ray3d::Vec3& p) {
-    const double along = ray3d::Dot(ray3d::Sub(p, ray.origin), ray.dir);
-    if (along < nearest && ray3d::RayPointDistance(ray, p) <= within) {
-      nearest = along;
-      *at = p;
+  (void)ForEachScanPointNear(st, ray, within, [&](int i, const ray3d::Vec3& p) {
+    if (const double off = ray3d::RayPointDistance(ray, p); off <= within) {
+      under.push_back({ray3d::Dot(ray3d::Sub(p, ray.origin), ray.dir), off, p, i});
+      nearest = std::min(nearest, under.back().along);
     }
-  });
-  return std::isfinite(nearest);
+  }, reads);
+  // Of what is in front, sloping away from the eye or not, the one the cursor is on.
+  const double inFront = measured ? 3.0 * within : 0.0;
+  const Under* best = nullptr;
+  for (const Under& u : under)
+    if (u.along <= nearest + inFront && (!best || u.off < best->off))
+      best = &u;
+  if (!best)
+    return false;
+  *at = best->at;
+  if (cloud)
+    *cloud = best->cloud;
+  return true;
+}
+
+int pointcloudcmd::ScanWithPointAt(AppCommandState& st, const ray3d::Vec3& place) {
+  constexpr double kSame = 1e-6;
+  for (std::size_t i = 0; i < st.drawing.cadPointClouds.size(); ++i) {
+    const std::shared_ptr<const CadPointCloud> pc = st.drawing.cadPointClouds[i];
+    if (!pc || !PointCloudVisible(st, i))
+      continue;
+    std::vector<double> there;
+    if (const pointcloudcache::OpenCache* cache = pc->hasOutOfCoreCache() ? GetOrOpenPointCloudCache(st, static_cast<int>(i)) : nullptr) {
+      ReadExtractCenterlineNeighborhood(*cache, pc->placement, place.x, place.y, place.z, kSame, there);
+    } else {
+      for (std::size_t k = 0; there.empty() && k + 2 < pc->pointsXyz.size(); k += 3)
+        if (const ray3d::Vec3 p{pc->pointsXyz[k], pc->pointsXyz[k + 1], pc->pointsXyz[k + 2]}; ray3d::Length(ray3d::Sub(p, place)) <= kSame)
+          there = {p.x, p.y, p.z};
+    }
+    if (!there.empty())
+      return static_cast<int>(i);
+  }
+  return -1;
 }
 
 void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
