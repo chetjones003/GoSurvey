@@ -295,7 +295,6 @@ bool LookAtHead(const Shells& shells, double* end, double way, const PointsNear&
     return true;
   head->seen = true;
   double best = std::numeric_limits<double>::infinity(), moved = 0.0;
-  const bool nearAxis = seen.front().q < 0.5;
   for (const TankEnd shape : {TankEnd::Flat, TankEnd::Cone, TankEnd::Elliptical}) {
     const auto part = [&](double q) { return shape == TankEnd::Flat ? 0.0 : shape == TankEnd::Cone ? 1.0 - q : std::sqrt(1.0 - q * q); };
     // h = start + depth part
@@ -308,9 +307,6 @@ bool LookAtHead(const Shells& shells, double* end, double way, const PointsNear&
     // The shell was followed this far, so the head does not begin much before it, or after.
     if (std::fabs(from) > 0.12 * r)
       from = std::clamp(from, -0.12 * r, 0.12 * r), depth = pp > 0.0 ? (ph - from * p) / pp : 0.0;
-    // A reducer goes in like a cone, and on as something narrower: a cone has to be seen to its point.
-    if (shape == TankEnd::Cone && !nearAxis)
-      continue;
     if (depth < 0.0 || (shape != TankEnd::Flat && depth < 0.01 * r))
       continue;
     double off = 0.0;
@@ -322,8 +318,10 @@ bool LookAtHead(const Shells& shells, double* end, double way, const PointsNear&
   if (!std::isfinite(best))
     return true;
   head->off = std::sqrt(best / static_cast<double>(seen.size()));
-  if (head->off > 0.05 + 0.02 * r) {
-    head->other = true;
+  // A reducer goes in like a cone, and on as something narrower: a cone has to be seen near its point.
+  const bool nearAxis = seen.front().q < 0.5;
+  if (head->off > 0.05 + 0.02 * r || (head->shape == TankEnd::Cone && !nearAxis)) {
+    head->notAnEnd = true;
     head->shape = TankEnd::Flat;
     head->depth = 0.0;
     return true;

@@ -23,6 +23,8 @@ constexpr double kSlab = 0.5;
 /// A point this near an outline is on it. A scanner that is carried can put every face half an inch out, and is given more when nothing
 /// fits closely.
 constexpr double kOnClosely = 0.03, kOnLoosely = 0.055;
+/// The finest squares a cross-section is evened out by, for each of those.
+constexpr double kFinestStep = 0.01, kFinestLooseStep = 0.0196;
 
 /// How far from the steel points can be in the inside corners of a shape \p x by \p y in size. There is a fillet, and a scanner that
 /// is carried rounds them off much more, over a good part of a flange.
@@ -170,7 +172,7 @@ struct Agreement {
 };
 Agreement Agree(const Outline& o, const Section& section) {
   Agreement a;
-  const double step = section.step, reachOn = section.on;
+  const double step = section.step, onWithin = section.on;
   // In the shape's own directions, as the outline can lie a little turned.
   const Place2 way{(o[1].x - o[0].x) / Size(o[1] - o[0]), (o[1].y - o[0].y) / Size(o[1] - o[0])};
   const auto own = [&](const Place2& p) { return Place2{p.x * way.x + p.y * way.y, p.y * way.x - p.x * way.y}; };
@@ -190,7 +192,7 @@ Agreement Agree(const Outline& o, const Section& section) {
   }
   const double filletReach = FilletReach(high.x - low.x, high.y - low.y);
   // Taken loosely a shape can be turned a little, and what goes on beyond it is then farther out of line.
-  const double lineWithin = reachOn > kOnClosely ? reachOn : 0.5 * reachOn;
+  const double lineWithin = onWithin > kOnClosely ? onWithin : 0.5 * onWithin;
   const auto inLine = [lineWithin](const std::vector<double>& lines, double at) {
     return std::any_of(lines.begin(), lines.end(), [&](double line) { return std::fabs(line - at) < lineWithin; });
   };
@@ -199,13 +201,13 @@ Agreement Agree(const Outline& o, const Section& section) {
   std::set<std::pair<int, int>> beside;
   std::vector<double> beyond[4];  // the ends of the sides along y, and along x
   int n = 0;
-  const double beyondReach = 5.0 * reachOn;  // far enough past the end to be clearly beyond it
+  const double beyondReach = 5.0 * onWithin;  // far enough past the end to be clearly beyond it
   for (const Place2& at : section.points) {
     const Place2 p = own(at);
     if (p.x < low.x - beyondReach || p.x > high.x + beyondReach || p.y < low.y - beyondReach || p.y > high.y + beyondReach)
       continue;
     const Nearest nearest = NearestOn(o, at);
-    if (nearest.distance <= reachOn) {
+    if (nearest.distance <= onWithin) {
       double along = nearest.along;
       const std::size_t side = other[nearest.side];
       if (side != nearest.side) {
@@ -252,7 +254,7 @@ Section Evened(const std::vector<Place2>& all, double on) {
   constexpr double kNear = 0.7;
   Section s;
   s.on = on;
-  for (s.step = on > kOnClosely ? 0.0196 : 0.01;; s.step *= 1.4) {
+  for (s.step = on > kOnClosely ? kFinestLooseStep : kFinestStep;; s.step *= 1.4) {
     std::map<std::pair<int, int>, std::array<double, 3>> squares;
     for (const Place2& p : all) {
       auto& sum = squares[{static_cast<int>(std::floor(p.x / s.step)), static_cast<int>(std::floor(p.y / s.step))}];
@@ -660,7 +662,7 @@ ScannedSteel FindSteel(const Vec3& at, const std::vector<SteelSection>& shapes, 
   if (seed.fits.empty())
     return steel;
   const SteelFit best = seed.fits.front();
-  const double withinOn = steel.within = seed.section.on;
+  const double onWithin = steel.within = seed.section.on;
   const SteelSection& shape = shapes[best.shape];
   Frame f = seed.f;
   double reach = 0.0;
@@ -681,7 +683,7 @@ ScannedSteel FindSteel(const Vec3& at, const std::vector<SteelSection>& shapes, 
       xyz.clear();
       if (!pointsNear(guess, std::hypot(reach, 0.5 * kSlab), &xyz))
         return steel;
-      const auto s = Look(xyz, guess, f, shape, best, reach, seen, withinOn);
+      const auto s = Look(xyz, guess, f, shape, best, reach, seen, onWithin);
       if (!s) {
         gap += kSlab;
         if (gap > settings.longestGap)
@@ -752,7 +754,7 @@ ScannedSteel FindSteel(const Vec3& at, const std::vector<SteelSection>& shapes, 
     for (std::size_t i = 0; i < xyz.size() / 3; ++i) {
       const Vec3 p = PointAt(xyz, i), d = Sub(p, on);
       const double w = Dot(d, dir);
-      if (std::fabs(w - t) > half || NearestOn(o, {Dot(d, axes.u), Dot(d, axes.v)}).distance > withinOn)
+      if (std::fabs(w - t) > half || NearestOn(o, {Dot(d, axes.u), Dot(d, axes.v)}).distance > onWithin)
         continue;
       if (out)
         Append(out, p);

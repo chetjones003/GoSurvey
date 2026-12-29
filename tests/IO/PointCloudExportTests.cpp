@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "CadCoordinateFrame.hpp"
 #include "CadCommands.hpp"
 #include "HeadlessFileDialogs.hpp"
 #include "io/src/CadPointCloudLas.hpp"
@@ -111,6 +112,17 @@ TEST_CASE("ExportPointCloudsToFile writes each format and the points re-read wit
   CHECK(pointcloud_pts::ReadPtsFile(pts).pointsXyz.size() == 15);
 
   for (const auto& path : {pts, ptx, las, laz}) std::filesystem::remove(path);
+}
+
+TEST_CASE("Points are exported in world coordinates", "[pointcloud][export]") {
+  AppCommandState st;
+  AddCloud(st, kCloudA, "a.pts");
+  CadCoord::ApplyDocumentOriginRebase(st, 5000.0, 6000.0, nullptr);
+  std::vector<std::string> log;
+  const auto pts = TempFile("gosurvey_world_export.pts").string();
+  REQUIRE(ExportPointCloudsToFile(st, PointCloudExportFormat::Pts, pts, log));
+  CheckSame(pointcloud_pts::ReadPtsFile(pts).pointsXyz, kCloudA);
+  std::filesystem::remove(pts);
 }
 
 TEST_CASE("ExportPointCloudsToFile refuses honestly and writes nothing",

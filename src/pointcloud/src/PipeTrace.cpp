@@ -643,7 +643,7 @@ Trace TracePipe(const Vec3& at, const Settings& settings, const PointsNear& poin
 Piece PieceOfPipe(const Vec3& at, double reach, const std::vector<double>& xyz) {
   Settings settings;
   settings.largestRadius = reach;
-  settings.smallestRadius = std::min(settings.smallestRadius, 0.1 * reach);
+  settings.smallestRadius = std::min(settings.smallestRadius, 0.015 * reach);
   const auto seed = FindSeed(at, settings, [&](const Vec3& middle, double radius, std::vector<double>* out) {
     for (std::size_t i = 0; i + 2 < xyz.size(); i += 3)
       if (Length(Sub({xyz[i], xyz[i + 1], xyz[i + 2]}, middle)) <= radius)

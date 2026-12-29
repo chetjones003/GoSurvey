@@ -68,6 +68,22 @@ TEST_CASE("A leaning tank with a cone roof is measured from one side", "[pointcl
   CHECK(pointcloud::TankVolume(tank).below(19.0) == 0.0);
 }
 
+TEST_CASE("What closes only like the beginning of a cone is not taken for a head", "[pointcloud][tank]") {
+  TankScan scan;
+  scan.tank({0, 0, 0}, {0, 0, 24}, 15.0, {0, -1, 0}, 1.4, TankEnd::Cone, 2.5, 0.08);
+  std::vector<double> left;  // the middle was not seen
+  for (std::size_t i = 0; i < scan.xyz.size(); i += 3)
+    if (scan.xyz[i + 2] < 23.9 || std::hypot(scan.xyz[i], scan.xyz[i + 1]) > 0.52 * 15.0)
+      left.insert(left.end(), scan.xyz.begin() + i, scan.xyz.begin() + i + 3);
+  scan.xyz = std::move(left);
+  const auto tank = Find(scan, {0, -15, 10});
+  REQUIRE(tank.ok);
+  CHECK(tank.heads[1].seen);
+  CHECK(tank.heads[1].notAnEnd);
+  CHECK(tank.heads[1].shape == TankEnd::Flat);
+  CHECK(tank.heads[1].depth == 0.0);
+}
+
 TEST_CASE("A horizontal vessel is found with its dished head", "[pointcloud][tank][issue1953]") {
   TankScan scan;
   scan.tank({0, 0, 8}, {18, 2, 8}, 3.0, {0, -1, 0.5}, 1.6, TankEnd::Elliptical, 1.5, 0.04);

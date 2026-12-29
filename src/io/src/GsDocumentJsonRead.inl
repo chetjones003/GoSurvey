@@ -1668,6 +1668,10 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           if (pc->scanVersion != 0 && pc->scanVersion != version)
             pc->sampleStale = true;
           pc->scanVersion = version;
+          if (!reopened.cache.scansPlaced && std::filesystem::u8path(pc->sourcePath).extension() == ".e57" &&
+              pointcloud_e57::ReadSetups(pc->sourcePath).apart)
+            log.push_back("Point cloud " + std::to_string(cloudIdx) +
+                          " - its setups are on top of each other, as an earlier version read them. Attach the file again and erase this one.");
           if (const std::string lost = pointcloudcache::MissingClassLayer(reopened.cache); !lost.empty()) {
             log.push_back("Point cloud " + std::to_string(cloudIdx) + " - " + lost);
             pc->view = reopened.cache.view;

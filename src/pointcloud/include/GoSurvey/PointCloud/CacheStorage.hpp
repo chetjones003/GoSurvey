@@ -39,7 +39,8 @@ struct SourceStamp {
   std::uint64_t sizeBytes = 0;
   /// Opaque `std::filesystem::file_time_type` tick count — never a real calendar time (that would
   /// need `clock_cast`, whose MSVC support is uneven). Only ever compared to another tick count
-  /// read the same way, on the same machine, which is all a staleness check needs.
+  /// read the same way, on the same machine, which is all a staleness check needs. One bit of it is turned over when
+  /// \ref OpenCache::scansPlaced is set.
   std::int64_t mtimeTicks = 0;
 };
 

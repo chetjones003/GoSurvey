@@ -194,6 +194,9 @@ _Avoid_: transmittal.
 
 **Scan**: The file a point cloud was attached from, and the `.gscloud` cache built from it. Never changed by a drawing.
 
+**Setup**: One place the scanner stood, with the points taken from there. A file can have several. An E57 says where each
+stood; they are put together in the frame of the first one. See ADR 0032.
+
 **Scan view**: What of a scan exists for the drawing: its clips, classes and thinning, applied to every point read from
 the cache. A point the view hides is not drawn, snapped to, extracted from or exported. See ADR 0026.
 

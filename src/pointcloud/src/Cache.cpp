@@ -506,6 +506,12 @@ bool BuildFromStreamedSource(const std::string &sourcePath, const std::string &c
                                  zeroPointsMessage, scansPlaced);
 }
 
+namespace {
+/// The stamp of a source whose scans were put in place differs from the one its cache had before: what was worked out for
+/// that one, such as a class layer, does not fit this one. Undoes itself.
+std::int64_t TicksWithLayout(std::int64_t mtimeTicks, bool scansPlaced) { return mtimeTicks ^ static_cast<std::int64_t>(scansPlaced); }
+}  // namespace
+
 OpenResult Open(const std::string &cachePath) {
   OpenResult res;
   std::ifstream in(cachePath, std::ios::binary);
@@ -577,8 +583,7 @@ OpenResult Open(const std::string &cachePath) {
   res.cache.totalPointCount = totalPointCount;
   res.cache.stamp.sizeBytes = srcSize;
   res.cache.scansPlaced = pad[0] != 0;
-  // What belongs to the cache as it was before its scans were put in place does not belong to this one.
-  res.cache.stamp.mtimeTicks = srcMtime ^ static_cast<std::int64_t>(res.cache.scansPlaced);
+  res.cache.stamp.mtimeTicks = TicksWithLayout(srcMtime, res.cache.scansPlaced);
   return res;
 }
 
@@ -795,8 +800,8 @@ bool MatchesSource(const std::string &cachePath, const std::string &sourcePath) 
   const auto srcMtime = fs::last_write_time(sourcePath, ec);
   if (ec) return false;
   return res.cache.stamp.sizeBytes == static_cast<std::uint64_t>(srcSize) &&
-        (res.cache.stamp.mtimeTicks ^ static_cast<std::int64_t>(res.cache.scansPlaced)) ==
-            static_cast<std::int64_t>(srcMtime.time_since_epoch().count());
+        res.cache.stamp.mtimeTicks ==
+            TicksWithLayout(static_cast<std::int64_t>(srcMtime.time_since_epoch().count()), res.cache.scansPlaced);
 }
 
 }  // namespace pointcloudcache

@@ -206,6 +206,28 @@ TEST_CASE("An attached E57 is where its scans stood, in the units of the drawing
   inPlace(*st.drawing.cadPointClouds.back());
   CHECK(pointcloudcache::Open(cache.string()).cache.scansPlaced);
   CHECK_FALSE(st.pendingZoomExtents);
+
+  // Undone, the drawing is as empty as it was.
+  AppCommandState fresh;
+  Attach(fresh, path);
+  REQUIRE(fresh.drawing.worldDocumentOriginX != 0.0);
+  std::vector<std::string> log;
+  DoUndo(fresh, log);
+  CHECK(fresh.drawing.cadPointClouds.empty());
+  CHECK(fresh.drawing.worldDocumentOriginX == 0.0);
+
+  // While a command holds a point the drawing stays under it.
+  AppCommandState busy;
+  const auto type = [&](const char *line) {
+    char buf[64]{};
+    std::snprintf(buf, sizeof(buf), "%s", line);
+    ProcessCommandLineSubmit(buf, static_cast<int>(sizeof(buf)), busy, log);
+  };
+  type("LINE");
+  type("1,2");
+  Attach(busy, path);
+  CHECK(busy.drawing.worldDocumentOriginX == 0.0);
+  CHECK(busy.originShiftWaiting);
   RemoveWithRetry(path);
   RemoveWithRetry(cache);
 }

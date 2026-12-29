@@ -8,6 +8,7 @@
 #include <GoSurvey/IO/ModelImport.hpp>
 #include "DwgMeshConvert.hpp"
 #include "DwgIo.hpp"
+#include "engine/StepEngine.hpp"
 #include "pointcloud/CadPointCloudTargets.hpp"
 #include "pointcloud/CadPointCloudView.hpp"
 #include <GoSurvey/UI/FileDialogs.hpp>
@@ -36,7 +37,6 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -82,7 +82,7 @@ void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job) {
     reuse = pointcloudcache::Open(job->cachePath).cache.hasClasses;  // built before caches kept classes
   if (job->format == SourceFormat::E57) {
     const pointcloud_e57::Setups setups = pointcloud_e57::ReadSetups(job->sourcePath);
-    job->stands = setups.first;
+    job->firstSetup = setups.first;
     if (reuse && setups.apart)
       reuse = pointcloudcache::Open(job->cachePath).cache.scansPlaced;  // built when they were left on top of each other
   }
@@ -141,11 +141,10 @@ void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job) {
 namespace {
 
 /// Puts a scan just read where its file says it stands: in the units of the drawing, about the drawing's own origin.
-/// \p first: there is nothing else in the drawing yet.
-void PlaceNewCloud(AppCommandState& st, const AppCommandState::PointCloudImportAsync& job, bool first, CadPointCloud* cloud,
+void PlaceNewCloud(const AppCommandState& st, const AppCommandState::PointCloudImportAsync& job, CadPointCloud* cloud,
                    std::vector<std::string>& log) {
   pointcloud::Placement& placed = cloud->placement;
-  placed = job.stands;
+  placed = job.firstSetup;
   if (job.format == AppCommandState::PointCloudImportAsync::SourceFormat::E57) {
     const double scale = 1.0 / (FeetPerUnit(st) * GoSurvey::Core::MetersPerInsUnit(2, CadUsSurveyFoot(st)));
     for (double* part : {placed.origin, placed.xAxis, placed.yAxis, placed.zAxis})
@@ -160,27 +159,6 @@ void PlaceNewCloud(AppCommandState& st, const AppCommandState::PointCloudImportA
   placed.origin[0] -= st.drawing.worldDocumentOriginX;
   placed.origin[1] -= st.drawing.worldDocumentOriginY;
   placed.mapToDrawing(cloud->pointsXyz);
-
-  // The first thing in a drawing decides where its numbers are kept small, as the first typed point does.
-  if (!first || st.drawing.worldDocumentOriginX != 0.0 || st.drawing.worldDocumentOriginY != 0.0)
-    return;
-  double low[2], high[2];
-  for (std::size_t i = 0; i + 2 < cloud->pointsXyz.size(); i += 3)
-    for (std::size_t k = 0; k < 2; ++k) {
-      const double v = cloud->pointsXyz[i + k];
-      low[k] = i == 0 ? v : std::min(low[k], v);
-      high[k] = i == 0 ? v : std::max(high[k], v);
-    }
-  const double middle[2] = {std::round(0.5 * (low[0] + high[0])), std::round(0.5 * (low[1] + high[1]))};
-  const double farthest = std::max(std::fabs(middle[0]), std::fabs(middle[1]));
-  if (!(farthest >= CadCoord::kLargeCoordinateRebaseThreshold) || farthest > CadCoord::kMaxEstablishableOriginMagnitude)
-    return;
-  CadCoord::ApplyDocumentOriginRebase(st, middle[0], middle[1], &log);
-  for (std::size_t k = 0; k < 2; ++k)
-    placed.origin[k] -= middle[k];
-  for (std::size_t i = 0; i + 2 < cloud->pointsXyz.size(); i += 3)
-    for (std::size_t k = 0; k < 2; ++k)
-      cloud->pointsXyz[i + k] -= middle[k];
 }
 
 }  // namespace
@@ -212,8 +190,9 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
   cloud->sourceClasses = std::move(job.preview.classes);
   cloud->prioritySample = true;
   double extent[4] = {};
-  const bool first = !ComputeWorldExtents(st, &extent[0], &extent[1], &extent[2], &extent[3]);
-  PlaceNewCloud(st, job, first, cloud.get(), log);
+  // BENCH has set the rest of the drawing aside, and brings it back as it was.
+  const bool first = !st.bench.pointCloudImportPending && !ComputeWorldExtents(st, &extent[0], &extent[1], &extent[2], &extent[3]);
+  PlaceNewCloud(st, job, cloud.get(), log);
 
   PushUndoSnapshot(st, "Import point cloud");
   if (job.cacheRebuilt)
@@ -238,8 +217,13 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
   st.drawing.cadPointClouds.push_back(cloud);
   st.drawing.cadPointCloudAttrs.push_back(MakeNewEntityAttrs(st));
   BumpCadGpuCache(st);
-  if (first && !st.bench.pointCloudImportPending)
-    RequestZoomExtents(st);  // it can stand anywhere on the earth
+  // The first thing in a drawing can stand anywhere on the earth, and decides where the drawing keeps its numbers small.
+  if (first && stepengine::HoldsPoints(st)) {
+    st.originShiftWaiting = true;
+  } else if (first) {
+    (void)CadCoord::MaybeRebaseLargeCoordinates(st, &log);
+    RequestZoomExtents(st);
+  }
 
   char msg[384];
   std::snprintf(msg, sizeof(msg),
@@ -621,7 +605,7 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
   // fit neighborhood around it. One radius for both is deliberate — step 1 only has to land
   // anywhere on the same pipe for step 2's neighborhood (centred on step 1's own answer) to still
   // cover real cylinder surface. Ribbon-exposed (Point Cloud tab, "Centerline" section).
-  const double radius = std::max(0.05, st.extractCenterlineSearchRadiusFt);
+  const double radius = std::max(0.05, st.extractCenterlineSearchRadiusFt) / FeetPerUnit(st);
   const double r2 = radius * radius;
   const cylinderfit::FitParams fitParams{12, std::max(0.01, st.extractCenterlineMaxResidualRatio)};
 
@@ -640,7 +624,10 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
   double bestX = 0, bestY = 0, bestZ = 0;
   bool anyCacheOpenFailed = false;
   if (ray3d::Vec3 front; pointcloudcmd::ScanPointUnder(st, ray, &front, &bestCloud)) {
-    std::tie(bestX, bestY, bestZ, bestD2) = std::make_tuple(front.x, front.y, front.z, 0.0);
+    bestX = front.x;
+    bestY = front.y;
+    bestZ = front.z;
+    bestD2 = 0.0;
   } else {
     anyCacheOpenFailed = !ForEachScanPointNear(st, ray, radius, [&](int cloud, const ray3d::Vec3& p) {
       const double d = ray3d::RayPointDistance(ray, p);
@@ -718,8 +705,12 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
   if (const pipetrace::Piece piece = pipetrace::PieceOfPipe({cx, cy, cz}, radius, neighborhood);
       piece.ok && piece.noise <= fitParams.maxResidualToRadiusRatio * piece.radius) {
     sess->hoverValid = true;
-    std::tie(sess->p0X, sess->p0Y, sess->p0Z) = std::tie(piece.from.x, piece.from.y, piece.from.z);
-    std::tie(sess->p1X, sess->p1Y, sess->p1Z) = std::tie(piece.to.x, piece.to.y, piece.to.z);
+    sess->p0X = piece.from.x;
+    sess->p0Y = piece.from.y;
+    sess->p0Z = piece.from.z;
+    sess->p1X = piece.to.x;
+    sess->p1Y = piece.to.y;
+    sess->p1Z = piece.to.z;
     sess->radius = piece.radius;
     return;
   }

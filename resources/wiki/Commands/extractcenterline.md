@@ -11,7 +11,8 @@ so you can see the size it found. Click to place the line. The command line give
 fitted pipe. Keep clicking for more centerlines. **Esc** ends the command.
 
 The scan does not have to reach all the way round the pipe. About 135 degrees of it is enough to find
-the true centre. The tool picks out the pipe under the cursor, so other things near it do not matter.
+the true centre. The tool picks out the pipe under the cursor from what else is near it. Where the scan is thin it
+needs the pipe to stand clear.
 
 | Ribbon setting | What it does |
 | --- | --- |
