@@ -52,61 +52,6 @@ const SurfaceStyle* ResolveStyleForSurface(const AppCommandState& st, const CadS
   return st.drawing.surfaceStyles.empty() ? nullptr : &st.drawing.surfaceStyles.front();
 }
 
-void ComputeBlockLocalBounds(const std::vector<CadBlockDefinition>& defs,
-                             const CadBlockDefinition& def,
-                             bool* haveBounds,
-                             double* minX, double* minY, double* maxX, double* maxY,
-                             int depth = 0) {
-  if (depth > 4) return;
-  auto grow = [&](double x, double y) {
-    if (!std::isfinite(x) || !std::isfinite(y)) return;
-    if (!*haveBounds) {
-      *minX = *maxX = x;
-      *minY = *maxY = y;
-      *haveBounds = true;
-    } else {
-      *minX = std::min(*minX, x);
-      *maxX = std::max(*maxX, x);
-      *minY = std::min(*minY, y);
-      *maxY = std::max(*maxY, y);
-    }
-  };
-  const auto& c = def.content;
-  for (std::size_t i = 0; i + 2u < c.userLinesFlat.size(); i += 3u) {
-    grow(c.userLinesFlat[i], c.userLinesFlat[i + 1u]);
-  }
-  for (std::size_t i = 0; i + 2u < c.userPolylineVerts.size(); i += 3u) {
-    grow(c.userPolylineVerts[i], c.userPolylineVerts[i + 1u]);
-  }
-  for (std::size_t i = 0; i + 3u < c.userCirclesCxCyZR.size(); i += 4u) {
-    const double cx = c.userCirclesCxCyZR[i];
-    const double cy = c.userCirclesCxCyZR[i + 1u];
-    const double r = std::fabs(c.userCirclesCxCyZR[i + 3u]);
-    grow(cx - r, cy - r);
-    grow(cx + r, cy + r);
-  }
-  for (const CadArc& a : c.userArcs) {
-    const double r = std::fabs(a.r);
-    grow(a.cx - r, a.cy - r);
-    grow(a.cx + r, a.cy + r);
-  }
-  for (const CadBlockNested& n : c.nested) {
-    if (f2f::CodeEqualsIgnoreCase(n.defName, def.name)) continue;
-    const int childIdx = CadBlockFindDef(defs, n.defName);
-    if (childIdx < 0) continue;
-    bool chHave = false;
-    double cMinX = 0, cMinY = 0, cMaxX = 0, cMaxY = 0;
-    ComputeBlockLocalBounds(defs, defs[static_cast<std::size_t>(childIdx)], &chHave,
-                            &cMinX, &cMinY, &cMaxX, &cMaxY, depth + 1);
-    if (chHave) {
-      const double sx = std::fabs(n.xf.sx);
-      const double sy = std::fabs(n.xf.sy);
-      grow(n.xf.x + cMinX * sx, n.xf.y + cMinY * sy);
-      grow(n.xf.x + cMaxX * sx, n.xf.y + cMaxY * sy);
-    }
-  }
-}
-
 void AddBlockLine(CadBlockDefinition& def, double x0, double y0, double x1, double y1,
                   const EntityAttributes& attr) {
   def.content.userLinesFlat.insert(def.content.userLinesFlat.end(), {x0, y0, 0.0, x1, y1, 0.0});
@@ -135,7 +80,11 @@ void AddBlockMtext(CadBlockDefinition& def, const std::string& text,
   a.insZ = 0.0;
   a.rotationRad = 0.0;
   a.mtextAttach = attach;
-  a.plottedHeightInches = localHeightIn / std::max(mup, 1.0e-6);
+  // Keep each label in a single row. Budget one em per byte to allow for wide glyphs.
+  std::replace(a.text.begin(), a.text.end(), '\n', ' ');
+  std::replace(a.text.begin(), a.text.end(), '\r', ' ');
+  const double fittedHeight = std::min(localHeightIn, frameWidthIn / std::max<std::size_t>(1, a.text.size()));
+  a.plottedHeightInches = fittedHeight / std::max(mup, 1.0e-6);
   a.fontFamily = fontFamily;
   CadMtextPlaceFrame(a, std::max(frameWidthIn, 0.25), std::max(frameHeightIn, localHeightIn * 1.2));
   def.content.cadAnnotations.push_back(std::move(a));
@@ -360,39 +309,40 @@ CadBlockDefinition BuildAutoLegendBlockDefinition(const AppCommandState& st,
       sampleAttr.layer = entry.layer.empty() ? "0" : entry.layer;
       sampleAttr.color = entry.color.empty() ? "ByLayer" : entry.color;
       sampleAttr.linetype = entry.linetype.empty() ? "ByLayer" : entry.linetype;
+      if (f2f::CodeEqualsIgnoreCase(sampleAttr.color, "ByLayer")) {
+        if (const CadLayerRow* lr = FindDrawingLayerRowCi(st, sampleAttr.layer);
+            lr && !lr->color.empty() && !f2f::CodeEqualsIgnoreCase(lr->color, "ByLayer")) {
+          sampleAttr.color = lr->color;
+        }
+      }
 
       if (entry.sampleKind == f2f::LegendSampleKind::LineSample) {
         DrawStyledLineSample(def, sx0 + 0.04, sx1 - 0.04, ry, sampleAttr);
       } else if (entry.sampleKind == f2f::LegendSampleKind::SymbolBlock) {
-        bool placedNested = false;
+        std::vector<CadBlockWorldSeg> segments;
         if (!entry.blockName.empty() && !f2f::CodeEqualsIgnoreCase(entry.blockName, kAutoLegendBlockName)) {
-          const int bIdx = CadBlockFindDef(st.drawing.blockDefs, entry.blockName);
-          if (bIdx >= 0) {
-            bool haveBounds = false;
-            double bMinX = 0, bMinY = 0, bMaxX = 0, bMaxY = 0;
-            ComputeBlockLocalBounds(st.drawing.blockDefs, st.drawing.blockDefs[static_cast<std::size_t>(bIdx)],
-                                    &haveBounds, &bMinX, &bMinY, &bMaxX, &bMaxY);
-            if (haveBounds) {
-              const double bw = std::max(bMaxX - bMinX, 1.0e-6);
-              const double bh = std::max(bMaxY - bMinY, 1.0e-6);
-              const double fitScale = std::min(0.36 / bw, 0.17 / bh);
-              const double bCx = 0.5 * (bMinX + bMaxX);
-              const double bCy = 0.5 * (bMinY + bMaxY);
-              CadBlockNested nested;
-              nested.defName = st.drawing.blockDefs[static_cast<std::size_t>(bIdx)].name;
-              nested.xf.x = sxCenter - bCx * fitScale;
-              nested.xf.y = ry - bCy * fitScale;
-              nested.xf.z = 0.0;
-              nested.xf.sx = fitScale;
-              nested.xf.sy = fitScale;
-              nested.xf.sz = fitScale;
-              nested.attrs = sampleAttr;
-              def.content.nested.push_back(std::move(nested));
-              placedNested = true;
-            }
-          }
+          CadBlockRef symbol;
+          symbol.defName = entry.blockName;
+          CadBlockCollectWorldLines(st.drawing.blockDefs, symbol, sampleAttr, &segments);
         }
-        if (!placedNested) {
+        if (!segments.empty()) {
+          double minX = segments.front().x0, maxX = minX;
+          double minY = segments.front().y0, maxY = minY;
+          for (const CadBlockWorldSeg& segment : segments) {
+            minX = std::min({minX, segment.x0, segment.x1});
+            maxX = std::max({maxX, segment.x0, segment.x1});
+            minY = std::min({minY, segment.y0, segment.y1});
+            maxY = std::max({maxY, segment.y0, segment.y1});
+          }
+          const double scale = std::min(0.36 / std::max(maxX - minX, 1.0e-6),
+                                        0.17 / std::max(maxY - minY, 1.0e-6));
+          const double centerX = (minX + maxX) * 0.5;
+          const double centerY = (minY + maxY) * 0.5;
+          for (const CadBlockWorldSeg& segment : segments) {
+            AddBlockLine(def, sxCenter + (segment.x0 - centerX) * scale, ry + (segment.y0 - centerY) * scale,
+                         sxCenter + (segment.x1 - centerX) * scale, ry + (segment.y1 - centerY) * scale, segment.attr);
+          }
+        } else {
           DrawFallbackSymbolGlyph(def, entry, sxCenter, ry, sampleAttr);
         }
       } else {
@@ -461,7 +411,7 @@ void DefaultLegendInsertionPoint(const AppCommandState& st, const PaperLayout* p
   for (std::size_t i = 0; i + 2u < st.drawing.userPolylineVerts.size(); i += 3u) {
     grow(st.drawing.userPolylineVerts[i], st.drawing.userPolylineVerts[i + 1u]);
   }
-  const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1.0);
+  const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1.0e-6);
   if (!haveBounds) {
     *outX = 0.0;
     *outY = heightIn * mup;
@@ -613,7 +563,7 @@ bool PlaceDrawingLegend(AppCommandState& st,
   ref.xf.x = insX;
   ref.xf.y = insY;
   ref.xf.z = inPaper ? 0.0 : CadCommitElevation(st);
-  const double scale = inPaper ? 1.0 : std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1.0);
+  const double scale = inPaper ? 1.0 : std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1.0e-6);
   ref.xf.sx = scale;
   ref.xf.sy = scale;
   ref.xf.sz = scale;
@@ -734,7 +684,9 @@ void RunDrawingLegendCommand(AppCommandState& st,
     return;
   }
   if (firstLower.rfind("title", 0) == 0) {
-    std::string valStr = (fields.size() > 1) ? fields[1] : StringUtil::trimCopy(fields[0].substr(5));
+    std::string valStr = StringUtil::trimCopy(StringUtil::trimCopy(args).substr(5));
+    if (!valStr.empty() && valStr.front() == ',')
+      valStr = StringUtil::trimCopy(valStr.substr(1));
     if (valStr.empty()) {
       log.push_back("LEGEND — usage: LEGEND TITLE <text>.");
       return;

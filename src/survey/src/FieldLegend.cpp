@@ -98,6 +98,7 @@ std::vector<LegendEntry> BuildDrawingLegendEntries(
   struct CodeUsage {
     const FieldCodeEntry* entry = nullptr;
     int count = 0;
+    std::string speciesName;
     bool hasConifer = false;
     bool hasDeciduous = false;
   };
@@ -119,15 +120,21 @@ std::vector<LegendEntry> BuildDrawingLegendEntries(
       }
       if (!entry) continue;
 
-      const std::string canonKey = LegendUpperAscii(entry->code);
-      CodeUsage& u = usedByCode[canonKey];
-      u.entry = entry;
-      ++u.count;
-
+      std::string usageKey = LegendUpperAscii(entry->code);
+      ParsedTreeAttributes tree;
       if (entry->treeFeature) {
-        const ParsedTreeAttributes ta = ParseTreeAttributes(act.notes, library.treeSpecies);
-        if (ta.conifer) u.hasConifer = true;
-        else u.hasDeciduous = true;
+        tree = ParseTreeAttributes(act.notes, library.treeSpecies);
+        usageKey += ":" + LegendLowerAscii(tree.speciesName);
+      }
+
+      CodeUsage& usage = usedByCode[usageKey];
+      usage.entry = entry;
+      ++usage.count;
+      if (entry->treeFeature) {
+        if (usage.speciesName.empty() || tree.speciesName < usage.speciesName)
+          usage.speciesName = tree.speciesName;
+        if (tree.conifer) usage.hasConifer = true;
+        else usage.hasDeciduous = true;
       }
     }
   }
@@ -135,13 +142,14 @@ std::vector<LegendEntry> BuildDrawingLegendEntries(
   std::vector<LegendEntry> rows;
   rows.reserve(usedByCode.size() + 4u);
 
-  for (const auto& [canonKey, usage] : usedByCode) {
+  for (const auto& [usageKey, usage] : usedByCode) {
     if (!usage.entry || usage.count <= 0) continue;
     const FieldCodeEntry& e = *usage.entry;
+    const std::string canonKey = LegendUpperAscii(e.code);
     const std::string layerUpper = LegendUpperAscii(e.layer);
 
     LegendEntry row;
-    row.key = "CODE:" + canonKey;
+    row.key = "CODE:" + usageKey;
     row.code = e.code;
     row.label = FormatEntryLabel(e);
     row.layer = e.layer.empty() ? "0" : e.layer;
@@ -152,6 +160,7 @@ std::vector<LegendEntry> BuildDrawingLegendEntries(
 
     if (e.treeFeature) {
       row.category = LegendCategory::Trees;
+      if (!usage.speciesName.empty()) row.label = usage.speciesName;
       row.sampleKind = LegendSampleKind::SymbolBlock;
       if (!e.blockName.empty()) {
         row.blockName = e.blockName;

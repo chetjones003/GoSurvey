@@ -2295,8 +2295,19 @@ TEST_CASE("Automatic Legend builds from active codes, updates live, and supports
   };
   CHECK(legendDefContainsText("(EP)"));
   CHECK(legendDefContainsText("(MH)"));
-  CHECK(legendDefContainsText("Tree"));
+  CHECK(legendDefContainsText("Oak"));
   CHECK_FALSE(legendDefContainsText("(FNC)"));
+
+  addPt(8, 65.0, 30.0, 100.8, "TREE 16 PINE");
+  addPt(9, 70.0, 30.0, 100.8, "TREE 12 oak");
+  addPt(10, 75.0, 30.0, 100.8, "TREE 10");
+  RebuildFieldToFinish(st, nullptr, /*forceEvenIfAutoOff=*/true);
+  CHECK(legendDefContainsText("Pine"));
+  CHECK(legendDefContainsText("Tree"));
+  const auto speciesEntries = CollectDrawingLegendEntries(st, st.drawing.fieldToFinish.legendOptions);
+  CHECK(std::count_if(speciesEntries.begin(), speciesEntries.end(), [](const f2f::LegendEntry& entry) {
+    return entry.label == "Oak" && entry.usageCount == 2;
+  }) == 1);
 
   // 4. Live auto-update: adding FNC shots and rebuilding automatically adds FNC to the legend block.
   addPt(6, 0.0, 50.0, 100.0, "FNC1 B");
@@ -2312,7 +2323,7 @@ TEST_CASE("Automatic Legend builds from active codes, updates live, and supports
   RebuildFieldToFinish(st, nullptr, /*forceEvenIfAutoOff=*/true);
   CHECK_FALSE(legendDefContainsText("(MH)"));
   CHECK(legendDefContainsText("(EP)"));
-  CHECK(legendDefContainsText("Tree"));
+  CHECK(legendDefContainsText("Oak"));
   CHECK(legendDefContainsText("(FNC)"));
 
   // 6. Layout option commands update columns, sort order, and title live.
@@ -2322,10 +2333,10 @@ TEST_CASE("Automatic Legend builds from active codes, updates live, and supports
   char sortCmd[32] = "LEGEND SORT ALPHA";
   ProcessCommandLineSubmit(sortCmd, sizeof(sortCmd), st, log);
   CHECK(st.drawing.fieldToFinish.legendOptions.sortOrder == f2f::LegendSortOrder::Alphabetical);
-  char titleCmd[64] = "LEGEND TITLE SITE LEGEND";
+  char titleCmd[64] = "LEGEND TITLE SITE, LEGEND";
   ProcessCommandLineSubmit(titleCmd, sizeof(titleCmd), st, log);
-  CHECK(st.drawing.fieldToFinish.legendOptions.title == "SITE LEGEND");
-  CHECK(legendDefContainsText("SITE LEGEND"));
+  CHECK(st.drawing.fieldToFinish.legendOptions.title == "SITE, LEGEND");
+  CHECK(legendDefContainsText("SITE, LEGEND"));
 
   // 7. Optional non-code items (contours + boundary lines) appear only when enabled AND present.
   auto tin = std::make_shared<CadTin>();
@@ -2368,4 +2379,10 @@ TEST_CASE("Automatic Legend builds from active codes, updates live, and supports
   // 9. Undo removes the Paper Space legend cleanly.
   REQUIRE(DoUndo(st, log));
   CHECK(st.drawing.paperLayouts[0].paperBlockRefs.size() == paperRefsBefore);
+  st.activeSpaceIndex = -1;
+  st.drawing.modelUnitsPerPlottedInch = 0.5f;
+  char fractionalPlaceCmd[64] = "LEGEND PLACE, 150, 80";
+  ProcessCommandLineSubmit(fractionalPlaceCmd, sizeof(fractionalPlaceCmd), st, log);
+  CHECK(st.drawing.cadBlockRefs.back().xf.sx == Catch::Approx(0.5));
+  CHECK(st.drawing.cadBlockRefs.back().xf.sy == Catch::Approx(0.5));
 }

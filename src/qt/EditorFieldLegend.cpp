@@ -36,7 +36,7 @@ QString TargetSpaceSummary(const AppCommandState& st) {
         .arg(QString::number(L.sheetWidthIn(), 'f', 1))
         .arg(QString::number(L.sheetHeightIn(), 'f', 1));
   }
-  const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1.0);
+  const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1.0e-6);
   return QStringLiteral("Target: Model Space (scaled to 1\" = %1 drawing units)")
       .arg(QString::number(mup, 'g', 4));
 }
