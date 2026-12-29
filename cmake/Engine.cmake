@@ -289,6 +289,7 @@ set(GOSURVEY_IO_SOURCES
     src/io/src/AcadMtextCodes.cpp
     src/io/src/DxfIo.cpp
     src/io/src/DwgIo.cpp
+    src/io/src/DwgLossNames.cpp
     src/io/src/DwgProbe.cpp
     src/io/src/FileLockInfo.cpp
     src/io/src/LibreDwg.cpp

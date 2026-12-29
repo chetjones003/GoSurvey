@@ -1122,10 +1122,7 @@ TEST_CASE("F2F Issue #1863: rebuild drawing through a second client standard, pr
   std::filesystem::create_directories(tempDir);
   const std::filesystem::path activeDwg = tempDir / "site_active.dxf";
   st.activeDocFilePath = activeDwg.u8string();
-  {
-    bool loss = false;
-    REQUIRE(SaveDrawingDocument(st, activeDwg.u8string().c_str(), log, &loss));
-  }
+  REQUIRE(SaveDrawingDocument(st, activeDwg.u8string().c_str(), log));
   const std::filesystem::path muniOut = tempDir / "site_municipal.dxf";
 
   StandardRebuildOptions exportOpts;

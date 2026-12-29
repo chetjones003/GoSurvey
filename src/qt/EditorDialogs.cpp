@@ -2573,7 +2573,7 @@ std::string SerializeInactiveDocumentJson(DrawingDocument& doc) {
   temp->blockFavorites = doc.blockFavorites;
   temp->floatingUcsSwapActive = false;
 
-  return SerializeGoSurveyJson(*temp);
+  return SerializeGoSurveyJson(*temp, /*preserveNativeDwgObjects=*/true);
 }
 
 std::string ProjectFilePathForUid(const AppCommandState& st, std::uint32_t projectUid) {
@@ -2664,7 +2664,7 @@ bool EditorWindow::AutosaveTabAtIndex(int index) {
 
   std::string payload;
   try {
-    payload = isActive ? SerializeGoSurveyJson(m_State)
+    payload = isActive ? SerializeGoSurveyJson(m_State, /*preserveNativeDwgObjects=*/true)
                        : SerializeInactiveDocumentJson(
                              m_State.documents[static_cast<std::size_t>(index)]);
   } catch (const std::exception& e) {

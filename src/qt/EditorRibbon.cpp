@@ -2311,7 +2311,8 @@ void EditorWindow::RunRibbonAction(const QString& id) {
     const bool dxf = command == "@exportDxf";
     const auto path = QFileDialog::getSaveFileName(this, "Export drawing", {}, dxf ? "DXF (*.dxf)" : "DWG (*.dwg)");
     if (!path.isEmpty()) {
-      const bool proceed = dxf || ConfirmDwgExport(path);
+      const auto dxfLosses = dxf ? SaveLosses(path, m_State.dwgExportVersion) : std::vector<DwgExportLoss>{};
+      const bool proceed = dxf ? dxfLosses.empty() || ConfirmSaveLosses(this, path, dxfLosses) : ConfirmDwgExport(path);
       if (proceed) RefreshLineLabels(m_State);
       if (proceed) { if (dxf) ExportDxfFile(m_State, path.toUtf8().constData(), m_Log); else ExportDwgFile(m_State, path.toUtf8().constData(), m_Log); }
     }
@@ -2435,7 +2436,7 @@ bool EditorWindow::ConfirmDwgExport(const QString& path) {
   scroll->setWidget(details);
   auto updateDetails = [&, details](int index) {
     const auto version = static_cast<DwgSaveVersion>(format->itemData(index).toInt());
-    const auto losses = ComputeDwgExportLosses(m_State, version);
+    const auto losses = DescribeDwgExportLosses(ComputeDwgExportLosses(m_State, version));
     QStringList lines;
     if (!losses.empty()) {
       lines.append(QString("This export drops or changes (as %1):").arg(Text(DwgSaveVersionAcTag(version))));

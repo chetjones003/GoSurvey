@@ -135,7 +135,9 @@ Autodesk's object enabler. No third-party reader can reach them.
 - Blocks are saved as blocks, wherever they are turned, tilted, mirrored or stretched, and AutoCAD can explode them.
 - Dimension text that AutoCAD stores with formatting codes, such as an angular dimension's `90°01'33"`, opens as the text AutoCAD shows and saves back with the same formatting. Text below the dimension line (`\X`) opens as a second line.
 - Supported AutoCAD 2010 and later tables open with their cell text and row and column sizes. Saving a flat imported table as an AutoCAD 2018 DWG keeps it editable. Older DWG formats and DXF use grid lines and cell text.
-- Before saving a drawing with unsupported Civil 3D or AutoCAD Architecture objects, table content, or other known source losses, GoSurvey shows a warning. **Show Details** lists affected classes and counts. Choose **Cancel** to keep the original file untouched. The command log records those details after a save.
+- An object's transparency, and a layer's, is the same number in GoSurvey and AutoCAD, and ByLayer objects stay ByLayer. A DWG saved by GoSurvey 0.9.0 or older opens with the transparency it had; save it once more so AutoCAD shows it too.
+- GoSurvey cannot write Civil 3D objects. What it shows of them (points with their numbers and descriptions, feature lines, surfaces, tables) is saved as plain blocks, lines, meshes and text, which AutoCAD and Civil 3D do not treat as Civil objects or labels.
+- Before a save that would lose Civil 3D, AutoCAD Architecture or table data, GoSurvey lists what will be lost, such as `36 feature lines`. **Show Details** gives the exact classes. To keep the original, choose **Cancel** and save under a new name. A drawing restored after a crash gives the same warning, and so do a DXF export, a rebuilt deliverable copy and a drawing that is converted when you add it to a project. The command log records the details after a save.
 
 During Test Block, run `BCLOSE` to return to the block editor and again to return to the drawing before saving.
 

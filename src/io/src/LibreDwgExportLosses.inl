@@ -45,9 +45,10 @@ std::vector<DwgExportLoss> ComputeDwgExportLossesImpl(const AppCommandState& st,
       ++nColorRounded;
   };
   auto countTransparencyLoss = [&](const EntityAttributes& a, const CadLayerRow* layer) {
-    if (r2004Write)
+    if (r2004Write || a.transparency < 0.f)
       return;
-    if (EffectiveEntityTransparency01(a, layer) > 1.e-5f)
+    // The object falls back to its layer's transparency, which every version keeps.
+    if (std::fabs(a.transparency - (layer != nullptr ? layer->transparency : 0.f)) > 1.e-5f)
       ++nTransparency;
   };
   for (const std::vector<EntityAttributes>* v : attrSets) {

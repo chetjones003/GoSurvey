@@ -3,12 +3,7 @@
 bool AppendAcadAnnotativeEntityEed(Dwg_Data* dwg, Dwg_Object_Entity* ent) {
   if (dwg == nullptr || ent == nullptr)
     return false;
-  BITCODE_H appid = dwg_find_tablehandle(dwg, "AcadAnnotative", "APPID");
-  if (appid == nullptr) {
-    if (dwg_add_APPID(dwg, "AcadAnnotative") == nullptr)
-      return false;
-    appid = dwg_find_tablehandle(dwg, "AcadAnnotative", "APPID");
-  }
+  const BITCODE_H appid = EnsureAppid(dwg, "AcadAnnotative");
   if (appid == nullptr)
     return false;
   const BITCODE_RLL eedAppRef = appid->absolute_ref;
@@ -88,9 +83,7 @@ void AppendDimensionOverrideEed(Dwg_Data* dwg, Dwg_Object_Entity* ent, const Cad
   addColor(kDimClrD, own.dimLineColor);
   if (dwg == nullptr || ent == nullptr || pairs.empty())
     return;
-  BITCODE_H appid = dwg_find_tablehandle(dwg, "ACAD", "APPID");
-  if (appid == nullptr && dwg_add_APPID(dwg, "ACAD") != nullptr)
-    appid = dwg_find_tablehandle(dwg, "ACAD", "APPID");
+  const BITCODE_H appid = EnsureAppid(dwg, "ACAD");
   if (appid == nullptr)
     return;
   constexpr std::string_view kTag = "DSTYLE";

@@ -647,7 +647,69 @@ TEST_CASE("R2004 DWG round-trips entity transparency (issue #620)", "[dwg][libre
   CHECK(in.drawing.userLineAttrs[0].transparency == Catch::Approx(0.6f).margin(0.02f));
 }
 
-TEST_CASE("R2018 DWG writes ByLayer transparency from layer table (issue #620)",
+TEST_CASE("Transparencies set in AutoCAD open, save and reopen unchanged (issue #1957)", "[dwg][dxf][libredwg][issue1957]") {
+  // Made in AutoCAD 2026: lines at y = 0 to 3 on PLAIN with 0, 25, 50 and 90 %, and a ByLayer one at y = 4 on T30 (30 %).
+  const auto check = [](const AppCommandState& st) {
+    REQUIRE(st.drawing.userLineAttrs.size() == 5);
+    for (size_t i = 0; i < 5; ++i) {
+      const int y = static_cast<int>(std::lround(st.drawing.userLinesFlat[i * 6 + 1] + st.drawing.worldDocumentOriginY));
+      INFO("line at y = " << y);
+      REQUIRE((y >= 0 && y <= 4));
+      constexpr float kExpected[] = {0.f, .25f, .5f, .9f, -1.f};
+      CHECK(st.drawing.userLineAttrs[i].transparency == Catch::Approx(kExpected[y]));
+    }
+    const CadLayerRow* plain = FindDrawingLayerRowCi(st, "PLAIN");
+    const CadLayerRow* t30 = FindDrawingLayerRowCi(st, "T30");
+    REQUIRE((plain != nullptr && t30 != nullptr));
+    CHECK(plain->transparency == 0.f);
+    CHECK(t30->transparency == Catch::Approx(.3f));
+  };
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportDwgFile(st, SamplePath("autocad-r2018-transparency.dwg").c_str(), log));
+  check(st);
+
+  ScratchDir dir("dwg-acad-transparency");
+  for (const DwgSaveVersion version : {DwgSaveVersion::R2004, DwgSaveVersion::R2010, DwgSaveVersion::R2018}) {
+    st.dwgExportVersion = version;
+    INFO("version: " << DwgSaveVersionDisplayName(version));
+    const auto path = (dir.path / (std::string(DwgSaveVersionAcTag(version)) + ".dwg")).string();
+    REQUIRE(ExportLibreCadFile(st, path.c_str(), log, /*asDxf=*/false));
+    AppCommandState back;
+    REQUIRE(ImportLibreCadFile(back, path.c_str(), log, /*asDxf=*/false));
+    check(back);
+  }
+  const auto dxf = (dir.path / "libredwg.dxf").string();
+  REQUIRE(ExportLibreCadFile(st, dxf.c_str(), log, /*asDxf=*/true));
+  AppCommandState back;
+  REQUIRE(ImportDxfFile(back, dxf.c_str(), log));
+  check(back);
+}
+
+TEST_CASE("A DWG written by GoSurvey 0.9.0 or older keeps its transparency (issue #1957)", "[dwg][libredwg][issue1957]") {
+  ScratchDir dir("dwg-legacy-transparency");
+  const auto path = (dir.path / "legacy.dwg").string();
+  Dwg_Data* dwg = dwg_new_Document(R_2018, 0, 0);
+  REQUIRE(dwg != nullptr);
+  const dwg_point_3d a{0, 0, 0}, b{10, 0, 0};
+  Dwg_Entity_LINE* line = dwg_add_LINE(dwg_model_space_object(dwg)->tio.object->tio.BLOCK_HEADER, &a, &b);
+  REQUIRE(line != nullptr);
+  line->parent->color.index = 256;
+  line->parent->color.flag = 0x20;
+  line->parent->color.alpha_type = 3;  // what those versions wrote: transparency, not opacity
+  line->parent->color.alpha = 64;
+  LibreDwgLinkBlockEntities(dwg);
+  REQUIRE(dwg_write_file(path.c_str(), dwg) == 0);
+  dwg_free(dwg);
+  std::free(dwg);
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportDwgFile(st, path.c_str(), log));
+  REQUIRE(st.drawing.userLineAttrs.size() == 1);
+  CHECK(st.drawing.userLineAttrs[0].transparency == Catch::Approx(.25f));
+}
+
+TEST_CASE("R2018 DWG keeps an object ByLayer on a transparent layer (issue #620)",
           "[dwg][libredwg][issue620]") {
   ScratchDir dir("dwg-layer-transparency");
   const auto p = (dir.path / "layer-tr.dwg").string();
@@ -665,7 +727,10 @@ TEST_CASE("R2018 DWG writes ByLayer transparency from layer table (issue #620)",
   AppCommandState in;
   REQUIRE(ImportLibreCadFile(in, p.c_str(), log, /*asDxf=*/false));
   REQUIRE(in.drawing.userLineAttrs.size() == 1);
-  CHECK(in.drawing.userLineAttrs[0].transparency == Catch::Approx(0.3f).margin(0.02f));
+  CHECK(in.drawing.userLineAttrs[0].transparency == -1.f);
+  const CadLayerRow* layer = FindDrawingLayerRowCi(in, "C-TOPO");
+  REQUIRE(layer != nullptr);
+  CHECK(layer->transparency == Catch::Approx(0.3f));
 }
 
 TEST_CASE("DWG export loss lists transparency only for R2000 (issue #620 / #614)",
