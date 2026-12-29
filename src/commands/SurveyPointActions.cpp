@@ -155,14 +155,14 @@ void RefreshSurveyPointTableValues(AppCommandState& st) {
   }
 }
 
-namespace {
-
 int FindSurveyPointIndexById(const std::vector<SurveyPoint>& pts, int id) {
   for (size_t i = 0; i < pts.size(); ++i)
     if (pts[i].id == id)
       return static_cast<int>(i);
   return -1;
 }
+
+namespace {
 
 bool SurveyIdExists(const std::vector<SurveyPoint>& pts, int id) {
   return FindSurveyPointIndexById(pts, id) >= 0;

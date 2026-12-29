@@ -2760,6 +2760,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
     r.shown = projpts::IdsFromText(v.value("shown", std::string()));
     r.hidden = projpts::IdsFromText(v.value("hidden", std::string()));
   }
+  st.drawing.pointLooks = PointLooksFromJson(doc);
   if (doc.contains("createPointsOptions") && doc["createPointsOptions"].is_object())
     st.drawing.createPointsOpts = CreatePointsOptionsFromJson(doc["createPointsOptions"]);
   else
@@ -2967,6 +2968,10 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
     CadAnnotation& a = st.drawing.cadAnnotations[ai];
     if (a.surveyPointLabelForId < 0)
       continue;
+    // A project drawing's points come from the project later; keep which label is whose until then.
+    if (st.drawing.surveyPoints.empty() && a.kind == CadAnnotation::Kind::Mtext)
+      st.drawing.pointLooks.try_emplace(a.surveyPointLabelForId, projpts::LookOf(SurveyPoint{}))
+          .first->second.labelMtextAnnId = st.drawing.cadAnnotationAttrs[ai].id;
     const int pi = SurveyPointIndexForId(st, a.surveyPointLabelForId);
     if (pi < 0 || st.drawing.surveyPoints[static_cast<size_t>(pi)].labelMtextAnnId != st.drawing.cadAnnotationAttrs[ai].id)
       a.surveyPointLabelForId = -1;

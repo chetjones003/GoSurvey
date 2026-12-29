@@ -52,9 +52,67 @@ const PointGroupRule* RuleGroupOf(const AppCommandState& st) {
   return gi >= 0 ? &st.drawing.pointGroups[static_cast<size_t>(gi)].rule : nullptr;
 }
 
+/// The index of the label MTEXT that \p look names, or -1 when it is gone or belongs to a point already.
+int UnclaimedLabelIndex(const AppCommandState& st, const projpts::PointLook& look) {
+  if (look.labelMtextAnnId == 0)
+    return -1;
+  const EntityRef r = FindEntityById(st, look.labelMtextAnnId);
+  if (!r.valid() || r.kind != EntityKind::Annotation)
+    return -1;
+  const CadAnnotation& a = st.drawing.cadAnnotations[static_cast<size_t>(r.index)];
+  return a.kind == CadAnnotation::Kind::Mtext && a.surveyPointLabelForId < 0 ? r.index : -1;
+}
+
+/// Keeps the styles of points that leave the view but stay in the project, and drops the looks and labels
+/// of points that are not coming back.
+void StashLooks(AppCommandState& st, const projpts::Db& db, const std::unordered_map<int, size_t>& shown) {
+  std::unordered_set<int> known;
+  known.reserve(db.points.size());
+  for (const projpts::Entry& e : db.points)
+    known.insert(e.point.id);
+  projpts::PointLooks& looks = st.drawing.pointLooks;
+  for (const SurveyPoint& p : st.drawing.surveyPoints)
+    if (!shown.count(p.id))
+      looks[p.id] = {p.styleName, p.labelStyleName, 0};  // its label is erased with it
+  for (auto it = looks.begin(); it != looks.end();) {
+    if (!shown.count(it->first)) {
+      if (const int label = UnclaimedLabelIndex(st, it->second); label >= 0)
+        EraseCadAnnotationAtIndex(st, static_cast<size_t>(label));
+      it->second.labelMtextAnnId = 0;
+    }
+    it = known.count(it->first) ? std::next(it) : looks.erase(it);
+  }
+}
+
+/// Moves what \p drawing shows for point \p from to its new number \p to, before the next pull.
+void RenumberLook(DrawingContent& drawing, int from, int to) {
+  const int fi = FindSurveyPointIndexById(drawing.surveyPoints, from);
+  const int ti = FindSurveyPointIndexById(drawing.surveyPoints, to);
+  projpts::PointLook look;
+  if (fi >= 0) {
+    SurveyPoint& p = drawing.surveyPoints[static_cast<size_t>(fi)];
+    look = projpts::LookOf(p);
+    if (ti >= 0) {  // the point that had the number was overwritten: this one's styles take its place
+      drawing.surveyPoints[static_cast<size_t>(ti)].styleName = look.styleName;
+      drawing.surveyPoints[static_cast<size_t>(ti)].labelStyleName = look.labelStyleName;
+      return;
+    }
+    p.labelMtextAnnId = 0;
+    for (CadAnnotation& a : drawing.cadAnnotations)
+      if (a.surveyPointLabelForId == from)
+        a.surveyPointLabelForId = -1;
+  } else if (const auto it = drawing.pointLooks.find(from); it != drawing.pointLooks.end()) {
+    look = it->second;
+    drawing.pointLooks.erase(it);
+  } else {
+    return;
+  }
+  drawing.pointLooks[to] = std::move(look);
+}
+
 /// Makes the tab's points exactly what the database holds AND the drawing's rules show (REQ-377).
 /// Points that are no longer shown go (with their label MTEXT); new and changed ones get their label
-/// rebuilt; everything else keeps its label link.
+/// rebuilt; everything else keeps its label link. Styles are the drawing's own (projpts::PointLook).
 void Pull(AppCommandState& st, Tab& tab, const projpts::Db& db) {
   const double ox = st.drawing.worldDocumentOriginX;
   const double oy = st.drawing.worldDocumentOriginY;
@@ -63,6 +121,7 @@ void Pull(AppCommandState& st, Tab& tab, const projpts::Db& db) {
   inDb.reserve(shown.size());
   for (size_t i = 0; i < shown.size(); ++i)
     inDb[shown[i]->point.id] = i;
+  StashLooks(st, db, inDb);
 
   for (size_t i = st.drawing.surveyPoints.size(); i-- > 0;)
     if (!inDb.count(st.drawing.surveyPoints[i].id))
@@ -91,12 +150,23 @@ void Pull(AppCommandState& st, Tab& tab, const projpts::Db& db) {
       SurveyPoint ow = *o->second;
       ow.easting += ox;
       ow.northing += oy;
+      p.styleName = o->second->styleName;
+      p.labelStyleName = o->second->labelStyleName;
       p.labelMtextAnnId = o->second->labelMtextAnnId;
       if (!projpts::SamePoint(ow, e.point))
         relabel.push_back(next.size());
     } else {
+      if (const auto look = st.drawing.pointLooks.find(p.id); look != st.drawing.pointLooks.end()) {
+        p.styleName = look->second.styleName;
+        p.labelStyleName = look->second.labelStyleName;
+        if (const int label = UnclaimedLabelIndex(st, look->second); label >= 0) {
+          p.labelMtextAnnId = look->second.labelMtextAnnId;
+          st.drawing.cadAnnotations[static_cast<size_t>(label)].surveyPointLabelForId = p.id;
+        }
+      }
       relabel.push_back(next.size());
     }
+    st.drawing.pointLooks.erase(p.id);  // the point carries it now
     next.push_back(std::move(p));
   }
   st.drawing.surveyPoints = std::move(next);
@@ -411,6 +481,15 @@ EditDatabasePointResult EditDatabasePoint(AppCommandState& st, int pointNumber, 
   it->point.description = newValues.description;
   it->point.rawDescription = newValues.rawDescription;
   MigrateFieldToFinishPointId(st, oldId, newValues.id);
+  if (oldId != newValues.id)
+    for (size_t i = 1; i < st.drawingTabs.size(); ++i) {
+      if (st.drawingTabs[i].projectUid != s->uid || st.drawingTabs[i].pointsMode != Tab::PointsMode::Shared)
+        continue;
+      if (static_cast<int>(i) == st.activeDrawingIdx)
+        RenumberLook(st.drawing, oldId, newValues.id);
+      else if (i < st.documents.size())
+        RenumberLook(st.documents[i].content, oldId, newValues.id);
+    }
   ++db.revision;
   if (!db.dirty) {
     db.dirty = true;

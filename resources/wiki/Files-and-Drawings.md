@@ -58,6 +58,9 @@ another coordinate system or unit is converted as it is copied. If a file cannot
 If anything fails while the project is being created, nothing is left behind and the form keeps what you typed.
 Change the job number, client or location later under **Details** in [[Commands/projectsettings]].
 
+Every drawing of a project shows the same points, but **each drawing keeps its own point styles, label styles and
+label positions**. Restyling a point in one drawing leaves the others as they are.
+
 Opening a project shows its **Home** page. No drawing is created, and the project stays open until you close
 its Home tab.
 

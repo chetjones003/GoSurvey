@@ -9,6 +9,9 @@
 struct AppCommandState;
 struct DrawingContent;
 
+/// The index in \p pts of the point numbered \p id, or -1.
+[[nodiscard]] int FindSurveyPointIndexById(const std::vector<SurveyPoint>& pts, int id);
+
 /// Resolve a survey point's label link to an index into \c st.drawing.cadAnnotations, or -1 if there is none.
 ///
 /// The link is stored as a stable entity id (REQ-076), so this is the one place that turns it back
