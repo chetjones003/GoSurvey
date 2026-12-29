@@ -69,6 +69,223 @@ json BuildRoot(const AppCommandState& st) {
     }
     doc["pointGroups"] = std::move(groups);
   }
+  // Field-to-Finish (issue #1860): drawing-owned code library, auto-rebuild toggle, detached keys,
+  // and auto-expanded descriptions. Additive section; older readers ignore it.
+  {
+    const auto& f2fState = st.drawing.fieldToFinish;
+    json f2fObj = json::object();
+    f2fObj["autoRebuild"] = f2fState.autoRebuild;
+    json libObj = json::object();
+    libObj["name"] = f2fState.library.name;
+    json entriesArr = json::array();
+    for (const auto& e : f2fState.library.entries) {
+      if (e.code.empty()) continue;
+      json eo = json::object();
+      eo["code"] = e.code;
+      if (!e.fullDescription.empty()) eo["fullDescription"] = e.fullDescription;
+      if (!e.layer.empty()) eo["layer"] = e.layer;
+      if (!e.color.empty() && e.color != "ByLayer") eo["color"] = e.color;
+      if (!e.linetype.empty() && e.linetype != "ByLayer") eo["linetype"] = e.linetype;
+      eo["kind"] = (e.kind == GoSurvey::Survey::f2f::FeatureKind::Line) ? "line" : "point";
+      if (e.breakline) eo["breakline"] = true;
+      if (!e.connect3d) eo["connect3d"] = false;
+      if (e.arcFit != GoSurvey::Survey::f2f::ArcFit::Off) eo["arcFit"] = f2fio::ArcFitName(e.arcFit);
+      if (e.squareCorners) eo["squareCorners"] = true;
+      if (e.utilityStructure) eo["utilityStructure"] = true;
+      if (e.treeFeature) eo["treeFeature"] = true;
+      if (!e.pointStyleName.empty()) eo["pointStyleName"] = e.pointStyleName;
+      if (!e.labelStyleName.empty()) eo["labelStyleName"] = e.labelStyleName;
+      if (!e.blockName.empty()) eo["blockName"] = e.blockName;
+      if (e.blockScale != 1.0) eo["blockScale"] = e.blockScale;
+      entriesArr.push_back(std::move(eo));
+    }
+    libObj["entries"] = std::move(entriesArr);
+    if (!f2fState.library.aliases.empty()) {
+      json aliasArr = json::array();
+      for (const auto& a : f2fState.library.aliases) {
+        if (a.fromCode.empty() || a.toCode.empty()) continue;
+        json ao = json::object();
+        ao["from"] = a.fromCode;
+        ao["to"] = a.toCode;
+        aliasArr.push_back(std::move(ao));
+      }
+      if (!aliasArr.empty()) libObj["aliases"] = std::move(aliasArr);
+    }
+    if (!f2fState.library.treeSpecies.empty()) {
+      json spArr = json::array();
+      for (const auto& sp : f2fState.library.treeSpecies) {
+        if (sp.code.empty() || sp.fullName.empty()) continue;
+        json so = {{"code", sp.code}, {"name", sp.fullName}};
+        if (sp.conifer) so["conifer"] = true;
+        spArr.push_back(std::move(so));
+      }
+      if (!spArr.empty()) libObj["treeSpecies"] = std::move(spArr);
+    }
+    if (std::isfinite(f2fState.library.treeCanopyRatio) && f2fState.library.treeCanopyRatio >= 0.0 &&
+        f2fState.library.treeCanopyRatio != 1.0) {
+      libObj["treeCanopyRatio"] = std::min(f2fState.library.treeCanopyRatio, 20.0);
+    }
+    if (!f2fState.library.treeShowLabel) libObj["treeShowLabel"] = false;
+    if (f2fState.library.treeShowPointLabel) libObj["treeShowPointLabel"] = true;
+    f2fObj["library"] = std::move(libObj);
+    if (!f2fState.pointCodeOverrides.empty()) {
+      json ovObj = json::object();
+      for (const auto& [ptId, code] : f2fState.pointCodeOverrides) {
+        ovObj[std::to_string(ptId)] = code;
+      }
+      if (!ovObj.empty()) f2fObj["pointCodeOverrides"] = std::move(ovObj);
+    }
+    if (!f2fState.detachedKeys.empty()) f2fObj["detachedKeys"] = f2fState.detachedKeys;
+    if (!f2fState.detachedEntityIds.empty()) f2fObj["detachedEntityIds"] = f2fState.detachedEntityIds;
+    if (!f2fState.autoExpandedDescriptions.empty()) {
+      json expObj = json::object();
+      for (const auto& [ptId, desc] : f2fState.autoExpandedDescriptions)
+        expObj[std::to_string(ptId)] = desc;
+      f2fObj["autoExpandedDescriptions"] = std::move(expObj);
+    }
+    if (!f2fState.autoSuppressedPointLabels.empty()) {
+      json supArr = json::array();
+      for (int ptId : f2fState.autoSuppressedPointLabels) supArr.push_back(ptId);
+      f2fObj["autoSuppressedPointLabels"] = std::move(supArr);
+    }
+    if (f2fState.customReviewThresholds) {
+      const auto& rt = f2fState.reviewThresholds;
+      json rtObj = json::object();
+      rtObj["rodHeightJump"] = rt.rodHeightJump;
+      rtObj["zigZagTurnDeg"] = rt.zigZagTurnDeg;
+      rtObj["crossingElevDelta"] = rt.crossingElevDelta;
+      rtObj["duplicateTolerance"] = rt.duplicateTolerance;
+      rtObj["surfaceSpikeGradePct"] = rt.surfaceSpikeGradePct;
+      rtObj["surfaceSpikeNeighborRatio"] = rt.surfaceSpikeNeighborRatio;
+      rtObj["arcTolerance"] = rt.arcTolerance;
+      rtObj["arcMinRadius"] = rt.arcMinRadius;
+      rtObj["arcMaxRadius"] = rt.arcMaxRadius;
+      rtObj["buildingSquareAngleDeg"] = rt.buildingSquareAngleDeg;
+      rtObj["buildingSquareMaxMove"] = rt.buildingSquareMaxMove;
+      if (!rt.codeOverrides.empty()) {
+        json ovArr = json::array();
+        for (const auto& ov : rt.codeOverrides) {
+          json ovo = json::object();
+          ovo["code"] = ov.code;
+          if (ov.rodHeightJump > 0.0) ovo["rodHeightJump"] = ov.rodHeightJump;
+          if (ov.zigZagTurnDeg > 0.0) ovo["zigZagTurnDeg"] = ov.zigZagTurnDeg;
+          ovArr.push_back(std::move(ovo));
+        }
+        rtObj["codeOverrides"] = std::move(ovArr);
+      }
+      f2fObj["reviewThresholds"] = std::move(rtObj);
+    }
+    f2fObj["curveLabels"] = static_cast<int>(f2fState.curveLabels);
+    if (!f2fState.straightSpans.empty()) {
+      json spans = json::array();
+      for (const auto& s : f2fState.straightSpans)
+        spans.push_back({{"code", s.code}, {"string", s.stringNumber}, {"points", s.pointIds}});
+      f2fObj["straightSpans"] = std::move(spans);
+    }
+    if (!f2fState.unsquaredBuildings.empty()) {
+      json bldgs = json::array();
+      for (const auto& b : f2fState.unsquaredBuildings)
+        bldgs.push_back({{"code", b.code}, {"string", b.stringNumber}, {"points", b.pointIds}});
+      f2fObj["unsquaredBuildings"] = std::move(bldgs);
+    }
+    if (!f2fState.utilityPipeLinks.empty()) {
+      json links = json::array();
+      for (const auto& l : f2fState.utilityPipeLinks) {
+        json lo = {{"from", l.fromPointId}, {"to", l.toPointId}};
+        if (l.sizeInches > 0.0) lo["sizeInches"] = l.sizeInches;
+        if (!l.material.empty()) lo["material"] = l.material;
+        links.push_back(std::move(lo));
+      }
+      f2fObj["utilityPipeLinks"] = std::move(links);
+    }
+    if (!f2fState.dismissedReviewKeys.empty()) {
+      f2fObj["dismissedReviewKeys"] = f2fState.dismissedReviewKeys;
+    }
+    if (f2fState.legendOptions != GoSurvey::Survey::f2f::DrawingLegendOptions{}) {
+      const auto& lo = f2fState.legendOptions;
+      f2fObj["legendOptions"] = {
+          {"title", lo.title}, {"columns", lo.columns},
+          {"sortOrder", static_cast<int>(lo.sortOrder)}, {"showCategoryHeaders", lo.showCategoryHeaders},
+          {"includeContours", lo.includeContours}, {"includeUtilityPipes", lo.includeUtilityPipes},
+          {"includeBoundaryLines", lo.includeBoundaryLines}};
+    }
+    if (!f2fState.rawObservations.empty() || !f2fState.rawObservations.auditTrail.empty()) {
+      const auto& raw = f2fState.rawObservations;
+      json rawObj = json::object();
+      rawObj["sourceFileName"] = raw.sourceFileName;
+      rawObj["metersPerUnit"] = raw.metersPerUnit;
+      rawObj["scaleFactor"] = raw.scaleFactor;
+      rawObj["refractionCoeff"] = raw.refractionCoeff;
+      if (!raw.knownPoints.empty()) {
+        json arr = json::array();
+        for (const auto& kp : raw.knownPoints) {
+          arr.push_back({{"name", kp.name}, {"pointId", kp.pointId}, {"e", kp.easting}, {"n", kp.northing},
+                         {"z", kp.elevation}, {"hasZ", kp.hasElevation}, {"rawCode", kp.rawCode},
+                         {"line", kp.sourceLine}, {"ts", kp.timestampIso}});
+        }
+        rawObj["knownPoints"] = std::move(arr);
+      }
+      if (!raw.setups.empty()) {
+        json arr = json::array();
+        for (const auto& s : raw.setups) {
+          arr.push_back({{"setupNumber", s.setupNumber}, {"occupiedName", s.occupiedName},
+                         {"occupiedPointId", s.occupiedPointId}, {"hasExplicitCoords", s.hasExplicitCoords},
+                         {"e", s.explicitEasting}, {"n", s.explicitNorthing}, {"z", s.explicitElevation},
+                         {"hasZ", s.hasExplicitElevation}, {"backsightName", s.backsightName},
+                         {"hasBsAz", s.hasBacksightAzimuth}, {"bsAz", s.backsightAzimuthDeg},
+                         {"bsCircle", s.backsightCircleDeg}, {"origHi", s.origInstrumentHeight},
+                         {"hi", s.instrumentHeight}, {"hasHi", s.hasInstrumentHeight}, {"line", s.sourceLine},
+                         {"ts", s.timestampIso}});
+        }
+        rawObj["setups"] = std::move(arr);
+      }
+      if (!raw.shots.empty()) {
+        json arr = json::array();
+        for (const auto& sh : raw.shots) {
+          arr.push_back({{"pointId", sh.pointId}, {"pointName", sh.pointName}, {"rawCode", sh.rawCode},
+                         {"kind", static_cast<int>(sh.kind)}, {"setupIndex", sh.setupIndex}, {"line", sh.sourceLine},
+                         {"order", sh.shotOrder}, {"ts", sh.timestampIso},
+                         {"hz", sh.horizAngleDeg}, {"hasHz", sh.hasHorizAngle}, {"va", sh.vertAngleDeg},
+                         {"isZenith", sh.isZenithAngle}, {"hasVa", sh.hasVertAngle}, {"sd", sh.slopeDist},
+                         {"hasSd", sh.hasSlopeDist}, {"hd", sh.horizDist}, {"hasHd", sh.hasHorizDist},
+                         {"pc", sh.prismConstant}, {"hasPc", sh.hasPrismConstant}, {"curvRef", sh.curvRefEnabled},
+                         {"baseE", sh.baseEasting}, {"baseN", sh.baseNorthing}, {"baseZ", sh.baseElevation},
+                         {"usesSetupHi", sh.usesSetupInstrumentHeight}, {"origHi", sh.origInstrumentHeight},
+                         {"hi", sh.instrumentHeight}, {"hasHi", sh.hasInstrumentHeight},
+                         {"origHr", sh.origRodHeight}, {"hr", sh.rodHeight}, {"hasHr", sh.hasRodHeight},
+                         {"lastE", sh.lastAppliedEasting}, {"lastN", sh.lastAppliedNorthing},
+                         {"lastZ", sh.lastAppliedElevation}, {"hasLast", sh.hasLastApplied}});
+        }
+        rawObj["shots"] = std::move(arr);
+      }
+      if (!raw.auditTrail.empty()) {
+        json arr = json::array();
+        for (const auto& ae : raw.auditTrail) {
+          json pts = json::array();
+          for (const auto& d : ae.affectedPoints) {
+            pts.push_back({{"pointId", d.pointId}, {"shotIndex", d.shotIndex}, {"pointName", d.pointName},
+                           {"previousHeight", d.previousHeight}, {"hasPreviousHeight", d.hasPreviousHeight},
+                           {"dE", d.dE}, {"dN", d.dN}, {"dZ", d.dZ}, {"dist3d", d.dist3d},
+                           {"skippedHandEdited", d.skippedHandEdited}});
+          }
+          arr.push_back({{"timestampIso", ae.timestampIso}, {"userName", ae.userName}, {"field", ae.field},
+                         {"scopeLabel", ae.scopeLabel}, {"originalValue", ae.originalValue},
+                         {"newValue", ae.newValue}, {"affectedPoints", std::move(pts)}});
+        }
+        rawObj["auditTrail"] = std::move(arr);
+      }
+      if (!raw.lastAppliedByPointId.empty()) {
+        json baseObj = json::object();
+        for (const auto& [ptId, base] : raw.lastAppliedByPointId) {
+          baseObj[std::to_string(ptId)] = {{"e", base.easting}, {"n", base.northing}, {"z", base.elevation}};
+        }
+        rawObj["lastAppliedByPointId"] = std::move(baseObj);
+      }
+      f2fObj["rawObservations"] = std::move(rawObj);
+    }
+    doc["fieldToFinish"] = std::move(f2fObj);
+  }
+  gsio::WriteFieldPhotosJson(st.drawing.fieldPhotos, doc);
   doc["modelUnitsPerPlottedInch"] = st.drawing.modelUnitsPerPlottedInch;
   doc["drawingInsUnits"] = st.drawing.drawingInsUnits;
   const auto& source = st.drawing.sourceDrawing;
@@ -96,7 +313,7 @@ json BuildRoot(const AppCommandState& st) {
       o["heightInches"] = s.heightInches;
       if (!s.props.empty()) o["props"] = s.props;
       o["widthFactor"] = s.widthFactor;
-      if (s.obliqueDeg != 0.f) o["obliqueDeg"] = s.obliqueDeg;
+      if (s.obliqueDeg != 0.0) o["obliqueDeg"] = s.obliqueDeg;
       if (s.bold)   o["bold"] = true;
       if (s.italic) o["italic"] = true;
       styles.push_back(std::move(o));
@@ -299,6 +516,7 @@ json BuildRoot(const AppCommandState& st) {
       if (!ds.props.empty()) o["props"] = ds.props;
       doc["dimensionStyle"] = std::move(o);
     }
+    doc["dimensionFeetInchesFrom"] = "inches";  // what Architectural and Engineering take a scaled length to be
     json all = json::array();
     std::vector<DimensionStyle> styles =
         st.drawing.dimensionStyles.empty() ? DimensionStyles::DefaultStyles() : st.drawing.dimensionStyles;
@@ -558,19 +776,8 @@ json BuildRoot(const AppCommandState& st) {
         o["paperPolyClosed"] = std::move(pc);
         o["paperPolyAttrs"] = attrsToJson(l.paperPolyAttrs);
         json pfills = json::array();
-        for (const CadFilledRegion& fr : l.paperFilledRegions) {
-          json fo;
-          // Paper fills are 2D by definition (ADR-025 (g)) — write the XY pairs the schema has
-          // always held and no Z sidecar, so these entries stay byte-identical to older files.
-          json pv = json::array();
-          for (size_t i = 0; i + 2 < fr.vertsXyz.size(); i += 3) {
-            pv.push_back(fr.vertsXyz[i + 0]);
-            pv.push_back(fr.vertsXyz[i + 1]);
-          }
-          fo["verts"] = std::move(pv);
-          fo["loops"] = fr.loopStart;
-          pfills.push_back(std::move(fo));
-        }
+        for (const CadFilledRegion& fr : l.paperFilledRegions)
+          pfills.push_back(FilledRegionToJson(fr));
         o["paperFilledRegions"] = std::move(pfills);
         o["paperFilledRegionAttrs"] = attrsToJson(l.paperFilledRegionAttrs);
         json pbr = json::array();
@@ -600,6 +807,23 @@ json BuildRoot(const AppCommandState& st) {
           ppt.push_back({p.x, p.y, p.z});
         o["paperPoints"] = std::move(ppt);
         o["paperPointAttrs"] = attrsToJson(l.paperPointAttrs);
+        if (!l.paperMultileaders.empty()) {
+          json leaders = json::array();
+          for (const CadMultileader& ml : l.paperMultileaders)
+            leaders.push_back(CadMultileaderToJson(ml));
+          o["paperMultileaders"] = std::move(leaders);
+          o["paperMultileaderAttrs"] = attrsToJson(l.paperMultileaderAttrs);
+        }
+        if (!l.paperTables.empty()) {
+          json sheetTables = json::array();
+          for (const CadTable& t : l.paperTables) {
+            json table;
+            CadTableToJson(t, table);
+            sheetTables.push_back(std::move(table));
+          }
+          o["paperTables"] = std::move(sheetTables);
+          o["paperTableAttrs"] = attrsToJson(l.paperTableAttrs);
+        }
       }
       layouts.push_back(o);
     }
@@ -650,13 +874,13 @@ json BuildRoot(const AppCommandState& st) {
       cxyr.push_back(c.cy);
       cxyr.push_back(c.r);  // radius
       cz.push_back(c.cz);   // z
-      anyZ = anyZ || c.cz != 0.f;
+      anyZ = anyZ || c.cz != 0.0;
       // The plane normal (REQ-312), in an additive "circlesN" of 3 floats per circle — the same
       // shape and the same bargain as "circlesZ" above. Omitted when every circle is flat, which is
       // every drawing that predates the field, so those still save byte-identically.
-      float nx = kFlatNormalX;
-      float ny = kFlatNormalY;
-      float nz = kFlatNormalZ;
+      double nx = kFlatNormalX;
+      double ny = kFlatNormalY;
+      double nz = kFlatNormalZ;
       CircleNormalAt(st.drawing.userCircleNormals, ci, &nx, &ny, &nz);
       cn.push_back(nx);
       cn.push_back(ny);
@@ -713,8 +937,8 @@ json BuildRoot(const AppCommandState& st) {
   // is actually curved, so a drawing with no arcs re-saves byte-identically to a pre-ADR-047 file.
   {
     bool anyBulge = false;
-    for (float b : st.drawing.userPolylineVertsBulge)
-      if (b != 0.0f) { anyBulge = true; break; }
+    for (double b : st.drawing.userPolylineVertsBulge)
+      if (b != 0.0) { anyBulge = true; break; }
     if (anyBulge)
       doc["polylineVertsBulge"] = st.drawing.userPolylineVertsBulge;
   }
@@ -881,31 +1105,7 @@ json BuildRoot(const AppCommandState& st) {
 
   json multileaders = json::array();
   for (const CadMultileader& ml : st.drawing.cadMultileaders) {
-    json o;
-    o["path"] = ml.pathXyz;
-    o["arrowSizeWorld"] = ml.arrowSizeWorld;
-    o["labelWidthWorld"] = ml.labelWidthWorld;
-    o["labelHeightWorld"] = ml.labelHeightWorld;
-    if (ml.annotative)
-      o["annotative"] = true;
-    if (ml.splinePath)
-      o["splinePath"] = true;
-    if (!ml.showArrow)
-      o["showArrow"] = false;
-    if (!ml.styleName.empty())
-      o["styleName"] = ml.styleName;
-    if (!ml.annotativeVisibleScaleNames.empty())
-      o["annotativeVisibleScaleNames"] = ml.annotativeVisibleScaleNames;
-    if (!ml.extraLeaderPaths.empty()) {
-      json extras = json::array();
-      for (const std::vector<float>& branch : ml.extraLeaderPaths)
-        extras.push_back(branch);
-      o["extraPaths"] = std::move(extras);
-    }
-    json label;
-    CadAnnotationToJson(ml.label, label);
-    o["label"] = std::move(label);
-    multileaders.push_back(std::move(o));
+    multileaders.push_back(CadMultileaderToJson(ml));
   }
   if (!multileaders.empty())
     doc["multileaders"] = std::move(multileaders);
@@ -976,41 +1176,8 @@ json BuildRoot(const AppCommandState& st) {
 
   // Filled regions (ADR-011): each is {verts:[x,y,…], loops:[startPairIdx,…]} + a parallel attribute object.
   json fills = json::array();
-  for (const auto& fr : st.drawing.cadFilledRegions) {
-    json o;
-    // The in-memory store is interleaved XYZ (ADR-025 (a)), but the ON-DISK schema keeps the
-    // long-standing XY "verts" array and adds Z as an additive "vertsZ" sidecar (the ADR-020 (d)
-    // tolerant-key pattern, no kGsFormatVersion bump). That is deliberate and is NOT a §11.8
-    // violation — §11.8 governs in-memory geometry stores, not the wire format. Splitting here
-    // buys both directions: an older build still reads "verts" and gets correct flat geometry,
-    // and a newer build reads the Z back. "vertsZ" is omitted entirely when every Z is 0, so
-    // existing drawings continue to serialize byte-identically.
-    json xy = json::array();
-    json zs = json::array();
-    bool anyZ = false;
-    for (size_t i = 0; i + 2 < fr.vertsXyz.size(); i += 3) {
-      xy.push_back(fr.vertsXyz[i + 0]);
-      xy.push_back(fr.vertsXyz[i + 1]);
-      zs.push_back(fr.vertsXyz[i + 2]);
-      anyZ = anyZ || fr.vertsXyz[i + 2] != 0.f;
-    }
-    o["verts"] = std::move(xy);
-    if (anyZ)
-      o["vertsZ"] = std::move(zs);
-    o["loops"] = fr.loopStart;
-    if (!fr.patternName.empty()) {  // omit for solid fills so legacy files stay byte-identical (ADR-018)
-      o["pattern"] = fr.patternName;
-      o["patAngle"] = fr.patternAngleDeg;
-      o["patScale"] = fr.patternScale;
-    }
-    if (fr.annotative)
-      o["annotative"] = true;
-    if (!fr.annotativeVisibleScaleNames.empty())
-      o["annotativeVisibleScaleNames"] = fr.annotativeVisibleScaleNames;
-    if (!hatchgeom::IsFlat(fr))  // omitted in plan, so a flat drawing's file is unchanged
-      o["normal"] = {fr.nx, fr.ny, fr.nz};
-    fills.push_back(std::move(o));
-  }
+  for (const auto& fr : st.drawing.cadFilledRegions)
+    fills.push_back(FilledRegionToJson(fr));
   doc["filledRegions"] = std::move(fills);
 
   if (!st.drawing.linetypes.empty()) LinetypesToJson(st.drawing.linetypes, &doc["linetypes"]);
@@ -1145,11 +1312,32 @@ json BuildRoot(const AppCommandState& st) {
         c["colors"] = pc->colorsRgb;
       if (!pc->intensity.empty())
         c["intensity"] = pc->intensity;
+      if (!pc->sourceClasses.empty())
+        c["sourceClasses"] = pc->sourceClasses;
+      if (pc->classes != pc->sourceClasses)
+        c["classes"] = pc->classes;
+      if (pc->view)
+        c["view"] = gsio::ScanViewToJson(*pc->view);
+      if (pc->shownPointCount > 0)
+        c["shownPointCount"] = pc->shownPointCount;
+      if (pc->previewFromLeaves)
+        c["previewFromLeaves"] = true;
+      if (pc->prioritySample)
+        c["prioritySample"] = true;
+      if (pc->sampleStale)
+        c["sampleStale"] = true;
+      if (const pointcloud::PointSet& hidden = pc->hiddenPreview; !hidden.xyz.empty())
+        c["hidden"] = {{"points", hidden.xyz},
+                       {"colors", hidden.colorsRgb},
+                       {"intensity", hidden.intensity},
+                       {"classes", hidden.classes}};
       if (!pc->sourcePath.empty())
         c["source"] = pc->sourcePath;
       if (!pc->cloudCachePath.empty())
         c["cloudCache"] = pc->cloudCachePath;
       c["totalPointCount"] = pc->totalPointCount;
+      if (pc->scanVersion != 0)
+        c["scanVersion"] = pc->scanVersion;
       if (!pc->placement.isIdentity()) {  // omitted for an unplaced cloud, so its file is unchanged (issue #1700)
         const pointcloud::Placement& pl = pc->placement;
         c["placement"] = {{"origin", {pl.origin[0], pl.origin[1], pl.origin[2]}},
@@ -1208,6 +1396,12 @@ json BuildRoot(const AppCommandState& st) {
       // unaffected (ADR-020 (d), additive).
       if (r.wallThicknessIn > 0.0)
         o["wallThicknessIn"] = r.wallThicknessIn;
+      if (r.exactBends)  // issue #1953, likewise only when they say something
+        o["exactBends"] = true;
+      if (r.measuredOdIn > 0.0)
+        o["measuredOdIn"] = r.measuredOdIn;
+      if (r.bendRadiusFt > 0.0)
+        o["bendRadiusFt"] = r.bendRadiusFt;
       if (!r.pressureClassTag.empty())
         o["pressureClassTag"] = r.pressureClassTag;
       pipeRuns.push_back(std::move(o));
@@ -1406,6 +1600,19 @@ json BuildRoot(const AppCommandState& st) {
     doc["surfaceProfiles"] = std::move(profiles);
   }
 
+  // Issue #1783: drains, drawing-local. Omitted when there are none, so older readers see nothing new.
+  if (!st.drawing.drains.empty()) {
+    json drains = json::array();
+    for (const CadDrain& d : st.drawing.drains) {
+      json o = {{"name", d.name}, {"x", d.x}, {"y", d.y}};
+      if (d.rim == CadDrain::Rim::Fixed) o["rimFt"] = d.rimFt;
+      if (d.rim == CadDrain::Rim::Free && d.hasRange) o["rimRangeFt"] = {d.rimMinFt, d.rimMaxFt};
+      if (d.sumpDepthFt > 0.0) o["sumpFt"] = {d.sumpDepthFt, d.sumpRadiusFt};
+      drains.push_back(std::move(o));
+    }
+    doc["drains"] = std::move(drains);
+  }
+
   // Piping networks (issue #486 increment B3 / REQ-345). Additive and omitted when there are none,
   // same ADR-020 (d) shape as pipeRuns just above — a network is metadata only (a name plus indices
   // into pipeRuns), never geometry.
@@ -1444,7 +1651,62 @@ json BuildRoot(const AppCommandState& st) {
           json row = {{"gradingId", member.gradingId},
                       {"strips", member.strips ? json(*member.strips) : json::array()}};
           if (member.infill) row["infill"] = true;
+          if (member.spots && !member.spots->empty()) row["spots"] = *member.spots;
+          if (!member.outlets.empty()) row["outlets"] = member.outlets;
+          if (member.breaklines && !member.breaklines->empty()) {
+            row["breaklines"] = *member.breaklines;
+            row["breaklineIds"] = member.breaklineIds;
+            if (member.valleyLines > 0) row["valleyLines"] = member.valleyLines;
+          }
+          // ADR-0019: written only when not the default, so older groups keep their exact bytes.
+          if (member.mode != CadGradingGroupMember::Mode::Auto) row["mode"] = GradingModeName(member.mode).word;
+          if (member.edge != CadGradingGroupMember::Edge::Slope) row["edge"] = GradingEdgeName(member.edge).word;
           o["gradingMembers"].push_back(std::move(row));
+        }
+        const CadGradingOptimizeSettings defaults;
+        const CadGradingOptimizeSettings& g = s.gradingOptimize;
+        if (g.toleranceFt3 != defaults.toleranceFt3 || g.pondingMinDepthFt != defaults.pondingMinDepthFt ||
+            g.rigid != defaults.rigid || g.searchSeconds != defaults.searchSeconds ||
+            g.drainage != defaults.drainage || g.drainageSpacingFt != defaults.drainageSpacingFt ||
+            g.drainageSmoothness != defaults.drainageSmoothness) {
+          o["gradingOptimize"] = {{"toleranceFt3", g.toleranceFt3},
+                                  {"pondingMinDepthFt", g.pondingMinDepthFt},
+                                  {"rigid", g.rigid},
+                                  {"searchSeconds", g.searchSeconds}};
+          // Issue #1784: written only when not the default, so level B groups keep their exact bytes.
+          if (g.drainage != defaults.drainage || g.drainageSpacingFt != defaults.drainageSpacingFt ||
+              g.drainageSmoothness != defaults.drainageSmoothness) {
+            o["gradingOptimize"]["drainage"] = g.drainage;
+            o["gradingOptimize"]["drainageSpacingFt"] = g.drainageSpacingFt;
+            o["gradingOptimize"]["drainageSmoothness"] = g.drainageSmoothness;
+          }
+        }
+        if (!s.gradingLocks.empty()) {
+          json locks = json::array();
+          for (const CadGradingVertexLock& lock : s.gradingLocks)
+            locks.push_back({{"lineId", lock.lineId}, {"x", lock.x}, {"y", lock.y}});
+          o["gradingLocks"] = std::move(locks);
+        }
+        if (!s.gradingAreas.empty()) {
+          json areas = json::array();
+          for (const CadGradingDrainageArea& a : s.gradingAreas) areas.push_back({{"lineId", a.lineId}, {"drain", a.drain}});
+          o["gradingAreas"] = std::move(areas);
+        }
+        // Issue #1783: written only once GRADINGRULE has edited them; until then a group has Must drain alone.
+        if (s.gradingRulesSet) {
+          json rules = json::array();
+          for (const CadGradingRule& r : s.gradingRules) {
+            json row = {{"kind", GradingRuleKindWord(r.kind)}, {"must", r.must}};
+            if (r.a != 0) row["a"] = r.a;
+            if (r.b != 0) row["b"] = r.b;
+            if (r.x1 != 0.0 || r.y1 != 0.0) row["p1"] = {r.x1, r.y1};
+            if (r.x2 != 0.0 || r.y2 != 0.0) row["p2"] = {r.x2, r.y2};
+            if (r.v1 != 0.0 || r.v2 != 0.0) row["v"] = {r.v1, r.v2};
+            if (r.points) row["points"] = true;
+            if (!r.drain.empty()) row["drain"] = r.drain;
+            rules.push_back(std::move(row));
+          }
+          o["gradingRules"] = std::move(rules);
         }
       }
       // REQ-070: the style is a reference by name, and it is omitted when empty so a surface that
@@ -1452,6 +1714,9 @@ json BuildRoot(const AppCommandState& st) {
       if (!s.styleName.empty())
         o["styleName"] = s.styleName;
       o["sourcePointGroups"] = s.sourcePointGroups;
+      WriteSurfaceAutoSpotSettings(o, s.autoSpots);
+      if (s.fieldToFinishBreaklines) o["fieldToFinishBreaklines"] = true;
+      if (s.fieldToFinishPoints) o["fieldToFinishPoints"] = true;
       // REQ-086: linked point files travel with their layout, because a point file does not describe
       // its own column order and a link that re-guessed would swap northing for easting on reload.
       json pointFiles = json::array();
@@ -1463,6 +1728,8 @@ json BuildRoot(const AppCommandState& st) {
         pointFiles.push_back(std::move(pfo));
       }
       o["sourcePointFiles"] = std::move(pointFiles);
+      if (s.scan.linked())
+        o["scan"] = gsio::SurfaceScanToJson(s.scan);
       // REQ-069: breaklines/boundaries are stored by stable entity id (REQ-076), never index —
       // the same rule every other cross-object reference in this file follows.
       //
@@ -1653,6 +1920,9 @@ json BuildRoot(const AppCommandState& st) {
     o["labelStyleName"] = p.labelStyleName;
     o["labelSuppressed"] = p.labelSuppressed;
     o["labelMtextAnnId"] = p.labelMtextAnnId;  // annotation entity id since REQ-076, not an index
+    if (!p.capturedAtIso.empty()) o["capturedAtIso"] = p.capturedAtIso;
+    if (p.shotOrder > 0) o["shotOrder"] = p.shotOrder;
+    if (p.setupNumber > 0) o["setupNumber"] = p.setupNumber;
     survey.push_back(std::move(o));
   }
   doc["surveyPoints"] = std::move(survey);
@@ -1713,9 +1983,9 @@ json BuildRoot(const AppCommandState& st) {
         item["orientationReference"] = style.orientationReference;
       if (!style.planReadable) item["planReadable"] = false;
       if (!style.leaderVisible) item["leaderVisible"] = false;
-      if (std::fabs(style.leaderArrowSizeInches - 0.10f) > 1e-6f) item["leaderArrowSizeInches"] = style.leaderArrowSizeInches;
+      if (std::fabs(style.leaderArrowSizeInches - 0.10) > 1e-6) item["leaderArrowSizeInches"] = style.leaderArrowSizeInches;
       if (!style.leaderColor.empty() && style.leaderColor != "ByBlock") item["leaderColor"] = style.leaderColor;
-      if (std::fabs(style.draggedTextHeightInches - 0.10f) > 1e-6f) item["draggedTextHeightInches"] = style.draggedTextHeightInches;
+      if (std::fabs(style.draggedTextHeightInches - 0.10) > 1e-6) item["draggedTextHeightInches"] = style.draggedTextHeightInches;
       if (style.draggedBorderVisible) item["draggedBorderVisible"] = true;
       if (!style.components.empty()) {
         json comps = json::array();
@@ -1749,6 +2019,9 @@ json BuildRoot(const AppCommandState& st) {
     v["hidden"] = projpts::IdsToText(r.hidden);
     doc["pointVisibility"] = std::move(v);
   }
+  if (json looks = PointLooksToJson(st.drawing.pointLooks, ProjectOwnsActiveTabPoints(st) ? st.drawing.surveyPoints : noPoints);
+      !looks.empty())
+    doc["pointLooks"] = std::move(looks);
   json cpo;
   CreatePointsOptionsToJson(st.drawing.createPointsOpts, cpo);
   doc["createPointsOptions"] = std::move(cpo);
@@ -1787,7 +2060,7 @@ json BuildRoot(const AppCommandState& st) {
   auto writeUcs = [](const ucs::Ucs& u) { return UcsFrameToJson(u); };
   // REQ-155: while floating model space is entered, st.activeUcs is a VIEWPORT's frame — the
   // drawing's own UCS is parked in the stash. Persist the drawing-scoped one.
-  const ucs::Ucs& drawUcs = CadDrawingScopedUcs(st);
+  const ucs::Ucs& drawUcs = CadUcsToSave(st);
   if (!ucs::IsWorld(drawUcs)) {
     view["ucs"] = writeUcs(drawUcs);
     // A pure elevation change — world axes, origin only in Z — is exactly what the old key meant,

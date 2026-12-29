@@ -7,6 +7,8 @@
 
 Insert MTEXT of the last volume report: VOLREPORT [TABLE]
 
+The text and the table both show the newest result from VOLUMES or the Volume Dashboard.
+
 See [[Point Groups and Surfaces]] for related tools and workflows.
 
 ---

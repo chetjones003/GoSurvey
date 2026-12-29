@@ -1,48 +1,50 @@
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <GoSurvey/Survey/AlignmentGroundModel.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
-#include <GoSurvey/Terrain/tinbuild.hpp>
 
 #include <cmath>
 #include <vector>
 
-TEST_CASE("Quick profile midpoint on plane Z=X is 5", "[req145][profile]") {
-  const std::vector<double> v{0.f, 0.f, 0.f, 10.f, 0.f, 10.f, 0.f, 10.f, 0.f};
-  const std::vector<std::uint32_t> idx{0, 1, 2};
-  TinSurfaceQuery q(v, idx);
-  std::vector<SurfaceProfileSample> s;
-  REQUIRE(SampleSurfaceProfileLine(q, 0.0, 0.0, 10.0, 0.0, 1.0, 4096, &s));
-  REQUIRE(s.size() >= 2);
-  bool found = false;
-  double midZ = 0.0;
-  for (const SurfaceProfileSample& p : s) {
-    if (p.onSurface && std::fabs(p.station - 5.0) < 0.01) {
-      found = true;
-      midZ = p.z;
-      break;
-    }
+namespace {
+
+std::vector<alignment::GroundPoint> Profile(const std::vector<double>& xyz, const std::vector<std::uint32_t>& faces,
+                                            const alignment::Alignment& a, double interval) {
+  const TinSurfaceQuery q(xyz, faces);
+  std::vector<alignment::GroundPoint> samples;
+  std::string err;
+  REQUIRE(alignment::SampleGround(a, q, interval, 1000, &samples, &err));
+  alignment::AddGroundBreaks(a, xyz, faces, [&q](double x, double y, double* z) { return q.elevationAt(x, y, z); }, &samples);
+  return samples;
+}
+
+alignment::Alignment East(double x, double y, double length) {
+  alignment::Alignment a;
+  REQUIRE(a.AppendTangent({x, y}, alignment::kPi / 2.0, length));
+  return a;
+}
+
+}  // namespace
+
+TEST_CASE("A profile holds the ridge between two samples", "[req145][profile][issue1908]") {
+  // A ridge along x = 3.7, 5 ft up; one sample a hundred feet would step over it.
+  const std::vector<double> v{0, 0, 100, 3.7, 0, 105, 10, 0, 100, 10, 10, 100, 3.7, 10, 105, 0, 10, 100};
+  const std::vector<std::uint32_t> f{0, 1, 4, 0, 4, 5, 1, 2, 3, 1, 3, 4};
+  double high = 0.0;
+  for (const auto& p : Profile(v, f, East(0.0, 2.0, 10.0), 100.0)) {
+    REQUIRE(p.hasGround);
+    if (p.ground > high) high = p.ground;
   }
-  REQUIRE(found);
-  REQUIRE_THAT(midZ, Catch::Matchers::WithinAbs(5.0, 0.01));
+  CHECK(high == Catch::Approx(105.0).epsilon(1e-13));
 }
 
-TEST_CASE("Quick profile miss does not invent elevations", "[req145][profile]") {
-  const std::vector<double> v{0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f, 0.f};
-  const std::vector<std::uint32_t> idx{0, 1, 2};
-  TinSurfaceQuery q(v, idx);
-  std::vector<SurfaceProfileSample> s;
-  REQUIRE(SampleSurfaceProfileLine(q, 50.0, 50.0, 60.0, 50.0, 1.0, 4096, &s));
-  REQUIRE_FALSE(s.empty());
-  for (const SurfaceProfileSample& p : s)
-    REQUIRE_FALSE(p.onSurface);
-}
-
-TEST_CASE("Quick profile zero length is refused", "[req145][profile]") {
-  const std::vector<double> v{0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f, 0.f};
-  const std::vector<std::uint32_t> idx{0, 1, 2};
-  TinSurfaceQuery q(v, idx);
-  std::vector<SurfaceProfileSample> s;
-  REQUIRE_FALSE(SampleSurfaceProfileLine(q, 1.0, 1.0, 1.0, 1.0, 1.0, 4096, &s));
-  REQUIRE(s.empty());
+TEST_CASE("A profile off the surface has no ground, and a gap is not bridged", "[req145][profile][issue1908]") {
+  const std::vector<double> v{0, 0, 1, 1, 0, 1, 0, 1, 1, 1.5, 0, 2, 3, 0, 2, 1.5, 1, 2};
+  const std::vector<std::uint32_t> f{0, 1, 2, 3, 4, 5};
+  for (const auto& p : Profile(v, f, East(50.0, 50.0, 10.0), 1.0)) CHECK_FALSE(p.hasGround);
+  bool open = false;
+  for (const auto& p : Profile(v, f, East(0.1, 0.1, 2.0), 100.0))
+    if (p.point.x > 0.9 && p.point.x < 1.5) open = open || !p.hasGround;
+  CHECK(open);
 }

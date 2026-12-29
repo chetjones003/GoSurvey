@@ -1,6 +1,7 @@
 #include "CadCommandsInternal.hpp"
 #include "draw/CadDrawInternal.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Document/HatchGeom.hpp>
 #include "HatchPattern.hpp"
 #include <GoSurvey/Geometry/HatchBoundary.hpp>
@@ -37,8 +38,8 @@
 #include <utility>
 #include <vector>
 
-bool ComputeCircumcircle(float ax, float ay, float bx, float by, float cx, float cy, float* ox, float* oy,
-                         float* r) {
+bool ComputeCircumcircle(double ax, double ay, double bx, double by, double cx, double cy, double* ox, double* oy,
+                         double* r) {
   const double dax = static_cast<double>(ax);
   const double day = static_cast<double>(ay);
   const double dbx = static_cast<double>(bx);
@@ -55,9 +56,9 @@ bool ComputeCircumcircle(float ax, float ay, float bx, float by, float cx, float
   const double uy = (a2 * (dcx - dbx) + b2 * (dax - dcx) + c2 * (dbx - dax)) / d;
   const double dx = ux - dax;
   const double dy = uy - day;
-  *ox = static_cast<float>(ux);
-  *oy = static_cast<float>(uy);
-  *r = static_cast<float>(std::sqrt(dx * dx + dy * dy));
+  *ox = ux;
+  *oy = uy;
+  *r = std::sqrt(dx * dx + dy * dy);
   return true;
 }
 
@@ -67,28 +68,27 @@ bool ComputeCircumcircle(float ax, float ay, float bx, float by, float cx, float
 // CadWorkPlaneAnchoredAt / CadActiveDrawPlaneNormal (REQ-312). The rubber-band preview has to
 // resolve the same plane the commit will, and it lives in another translation unit.
 
-void CommitCircle(AppCommandState& st, float cx, float cy, float cz, float r, float nx, float ny, float nz,
+void CommitCircle(AppCommandState& st, double cx, double cy, double cz, double r, double nx, double ny, double nz,
                   std::vector<std::string>& log) {
-  // The radius is DERIVED from the distance between two points the user supplied, so it can overflow
-  // float while both of those points are perfectly representable: a centre at state-plane magnitude
-  // and a picked point far from it make dx*dx + dy*dy infinite, and sqrt(inf) is inf. Issue #59,
+  // The radius is DERIVED from the distance between two points the user supplied, so it can be out of
+  // range while the typed text parsed: a garbage centre at 1e38 gives a 1e38 radius. Issue #59,
   // REQ-204 ("no coordinate is NaN or infinite") and REQ-201 (the refusal is reported, not swallowed).
   //
   // This must come BEFORE the radius-too-small test, which cannot do the job: `inf < 1e-5f` is false
   // and every comparison against NaN is false, so both slipped straight through it into the store.
-  if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(r)) {
-    log.push_back("Circle rejected — the center or radius is not a finite number.");
+  if (!CadCoord::IsStorablePoint(cx, cy) || !CadCoord::IsStorableMagnitude(r)) {
+    log.push_back("Circle rejected — the center or radius is not a finite number in the supported range.");
     return;
   }
   // The plane gets the same treatment, and for the same reason: a normal that is NaN or zero-length
   // does not fail loudly, it makes `ucs::FromNormal` refuse and every consumer silently fall back to
   // a different plane than the one the user drew on (REQ-201).
   if (!std::isfinite(cz) || !std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz) ||
-      (nx * nx + ny * ny + nz * nz) < 1e-12f) {
+      (nx * nx + ny * ny + nz * nz) < 1e-12) {
     log.push_back("Circle rejected — the work plane is not a valid plane.");
     return;
   }
-  if (r < 1e-5f) {
+  if (r < 1e-5) {
     log.push_back("Circle radius too small.");
     return;
   }
@@ -114,29 +114,30 @@ void CommitCircle(AppCommandState& st, float cx, float cy, float cz, float r, fl
 
 
 
-bool ParseRadiusOrDiameter(const std::string& raw, float* radiusOut, std::vector<std::string>& log) {
+bool ParseRadiusOrDiameter(const std::string& raw, double* radiusOut, std::vector<std::string>& log,
+                           int insUnits = 2, bool usSurveyFoot = false) {
   std::string s = StringUtil::trimCopy(raw);
   if (s.empty())
     return false;
   std::string low = StringUtil::toLowerAsciiCopy(s);
   if (!low.empty() && low[0] == 'd') {
-    float dia = 0.f;
-    if (!ParseOneFloat(low.substr(1), &dia)) {
+    double dia = 0.0;
+    if (!ParseOneFloat(low.substr(1), &dia, insUnits, usSurveyFoot)) {
       log.push_back("Expected diameter after D (e.g. D 40 or D40).");
       return false;
     }
-    if (dia <= 0.f) {
+    if (dia <= 0.0) {
       log.push_back("Diameter must be positive.");
       return false;
     }
-    *radiusOut = dia * 0.5f;
+    *radiusOut = dia * 0.5;
     return true;
   }
-  if (!ParseOneFloat(s, radiusOut)) {
+  if (!ParseOneFloat(s, radiusOut, insUnits, usSurveyFoot)) {
     log.push_back("Expected a radius (number) or D + diameter.");
     return false;
   }
-  if (*radiusOut <= 0.f) {
+  if (*radiusOut <= 0.0) {
     log.push_back("Radius must be positive.");
     return false;
   }
@@ -206,9 +207,9 @@ bool HandleCircleTextInput(const std::string& lineIn, AppCommandState& st, std::
       log.push_back("Three-point circle — specify first point.");
       return true;
     }
-    float px = 0.f;
-    float py = 0.f;
-    if (!ParseStoragePoint(st, line, &px, &py, false, 0.f, 0.f))
+    double px = 0.0;
+    double py = 0.0;
+    if (!ParseStoragePoint(st, line, &px, &py, false, 0.0, 0.0))
       return false;
     cs->cx = px;
     cs->cy = py;
@@ -218,10 +219,10 @@ bool HandleCircleTextInput(const std::string& lineIn, AppCommandState& st, std::
     return true;
   }
   case stepengine::CirclePhase::WaitRadius: {
-    float rad = 0.f;
-    if (!ParseRadiusOrDiameter(line, &rad, log))
+    double rad = 0.0;
+    if (!ParseRadiusOrDiameter(line, &rad, log, st.drawing.drawingInsUnits, CadUsSurveyFoot(st)))
       return false;
-    float nx = 0.f, ny = 0.f, nz = 1.f;
+    double nx = 0.0, ny = 0.0, nz = 1.0;
     const bool flat = CadWorkPlaneIsWorldXy(st);
     if (!flat)
       CadActiveDrawPlaneNormal(st, &nx, &ny, &nz);
@@ -229,9 +230,9 @@ bool HandleCircleTextInput(const std::string& lineIn, AppCommandState& st, std::
     return true;
   }
   case stepengine::CirclePhase::ThreeP_WaitP1: {
-    float px = 0.f;
-    float py = 0.f;
-    if (!ParseStoragePoint(st, line, &px, &py, false, 0.f, 0.f))
+    double px = 0.0;
+    double py = 0.0;
+    if (!ParseStoragePoint(st, line, &px, &py, false, 0.0, 0.0))
       return false;
     cs->c3p1x = px;
     cs->c3p1y = py;
@@ -241,9 +242,9 @@ bool HandleCircleTextInput(const std::string& lineIn, AppCommandState& st, std::
     return true;
   }
   case stepengine::CirclePhase::ThreeP_WaitP2: {
-    float px = 0.f;
-    float py = 0.f;
-    if (!ParseStoragePoint(st, line, &px, &py, false, 0.f, 0.f))
+    double px = 0.0;
+    double py = 0.0;
+    if (!ParseStoragePoint(st, line, &px, &py, false, 0.0, 0.0))
       return false;
     cs->c3p2x = px;
     cs->c3p2y = py;
@@ -253,9 +254,9 @@ bool HandleCircleTextInput(const std::string& lineIn, AppCommandState& st, std::
     return true;
   }
   case stepengine::CirclePhase::ThreeP_WaitP3: {
-    float px = 0.f;
-    float py = 0.f;
-    if (!ParseStoragePoint(st, line, &px, &py, false, 0.f, 0.f))
+    double px = 0.0;
+    double py = 0.0;
+    if (!ParseStoragePoint(st, line, &px, &py, false, 0.0, 0.0))
       return false;
     if (!CommitCircleThreePoints(st, cs->c3p1x, cs->c3p1y, cs->c3p1z, cs->c3p2x, cs->c3p2y, cs->c3p2z, px, py,
                                  CadCommitElevation(st), log))
@@ -307,31 +308,31 @@ void SampleEllipseWorld(std::vector<ray3d::Vec3>& out, const CadEllipse& e, int 
 // only way to guarantee that is for both to ask the same function.
 // ---------------------------------------------------------------------------------------------
 
-CadCircleSolution CadSolveCircleFromRimPick(const AppCommandState& st, float cx, float cy, float cz, float px,
-                                            float py, float pz) {
+CadCircleSolution CadSolveCircleFromRimPick(const AppCommandState& st, double cx, double cy, double cz, double px,
+                                            double py, double pz) {
   CadCircleSolution s;
   s.cx = cx;
   s.cy = cy;
-  const float dx = px - cx;
-  const float dy = py - cy;
+  const double dx = px - cx;
+  const double dy = py - cy;
   if (CadWorkPlaneIsWorldXy(st)) {
     s.cz = CadCommitElevation(st);
     s.r = std::sqrt(dx * dx + dy * dy);
     return s;
   }
   CadActiveDrawPlaneNormal(st, &s.nx, &s.ny, &s.nz);
-  const float dz = pz - cz;
+  const double dz = pz - cz;
   s.cz = cz;
   s.r = std::sqrt(dx * dx + dy * dy + dz * dz);
   return s;
 }
 
-bool CadSolveCircleThreePoints(const AppCommandState& st, float ax, float ay, float az, float bx, float by,
-                               float bz, float cx, float cy, float cz, CadCircleSolution* out) {
+bool CadSolveCircleThreePoints(const AppCommandState& st, double ax, double ay, double az, double bx, double by,
+                               double bz, double cx, double cy, double cz, CadCircleSolution* out) {
   if (!out)
     return false;
   CadCircleSolution s;
-  float ox = 0.f, oy = 0.f, r = 0.f;
+  double ox = 0.0, oy = 0.0, r = 0.0;
   if (CadWorkPlaneIsWorldXy(st)) {
     if (!ComputeCircumcircle(ax, ay, bx, by, cx, cy, &ox, &oy, &r))
       return false;
@@ -345,29 +346,29 @@ bool CadSolveCircleThreePoints(const AppCommandState& st, float ax, float ay, fl
   const ucs::Ucs plane = CadWorkPlaneAnchoredAt(st, ax, ay, az);
   const ucs::Point2D pb = ucs::WorldToPlane(plane, {bx, by, static_cast<double>(bz)});
   const ucs::Point2D pc = ucs::WorldToPlane(plane, {cx, cy, static_cast<double>(cz)});
-  if (!ComputeCircumcircle(0.f, 0.f, static_cast<float>(pb.x), static_cast<float>(pb.y),
-                           static_cast<float>(pc.x), static_cast<float>(pc.y), &ox, &oy, &r))
+  if (!ComputeCircumcircle(0.0, 0.0, pb.x, pb.y,
+                           static_cast<double>(pc.x), pc.y, &ox, &oy, &r))
     return false;
   const ray3d::Vec3 centre = ucs::PlaneToWorld(plane, {ox, oy});
-  s.cx = static_cast<float>(centre.x);
-  s.cy = static_cast<float>(centre.y);
-  s.cz = static_cast<float>(centre.z);
+  s.cx = centre.x;
+  s.cy = centre.y;
+  s.cz = centre.z;
   s.r = r;
   CadActiveDrawPlaneNormal(st, &s.nx, &s.ny, &s.nz);
   *out = s;
   return true;
 }
 
-bool CadSolveArcThreePoints(const AppCommandState& st, float ax, float ay, float az, float bx, float by, float bz,
-                            float cx, float cy, float cz, CadArc* out) {
+bool CadSolveArcThreePoints(const AppCommandState& st, double ax, double ay, double az, double bx, double by, double bz,
+                            double cx, double cy, double cz, CadArc* out) {
   if (!out)
     return false;
   const bool flat = CadWorkPlaneIsWorldXy(st);
-  float ox = 0.f, oy = 0.f, r = 0.f;
+  double ox = 0.0, oy = 0.0, r = 0.0;
   CadArc arc{};
 
   if (flat) {
-    if (!ComputeCircumcircle(ax, ay, bx, by, cx, cy, &ox, &oy, &r) || r < 1e-8f)
+    if (!ComputeCircumcircle(ax, ay, bx, by, cx, cy, &ox, &oy, &r) || r < 1e-8)
       return false;
     double sr = 0.;
     double sw = 0.;
@@ -375,8 +376,8 @@ bool CadSolveArcThreePoints(const AppCommandState& st, float ax, float ay, float
     arc.cx = ox;
     arc.cy = oy;
     arc.r = r;
-    arc.startRad = static_cast<float>(sr);
-    arc.sweepRad = static_cast<float>(sw);
+    arc.startRad = sr;
+    arc.sweepRad = sw;
     // The work plane's elevation (REQ-058), set here rather than by the caller so the solver hands
     // back a COMPLETE arc -- the rubber preview draws what it returns and has no second chance to
     // remember which field the commit was going to fill in afterwards. Paper space overrides it to
@@ -389,9 +390,9 @@ bool CadSolveArcThreePoints(const AppCommandState& st, float ax, float ay, float
     const ucs::Ucs plane = CadWorkPlaneAnchoredAt(st, ax, ay, az);
     const ucs::Point2D pb = ucs::WorldToPlane(plane, {bx, by, static_cast<double>(bz)});
     const ucs::Point2D pc = ucs::WorldToPlane(plane, {cx, cy, static_cast<double>(cz)});
-    if (!ComputeCircumcircle(0.f, 0.f, static_cast<float>(pb.x), static_cast<float>(pb.y),
-                             static_cast<float>(pc.x), static_cast<float>(pc.y), &ox, &oy, &r) ||
-        r < 1e-8f)
+    if (!ComputeCircumcircle(0.0, 0.0, pb.x, pb.y,
+                             static_cast<double>(pc.x), pc.y, &ox, &oy, &r) ||
+        r < 1e-8)
       return false;
     const ray3d::Vec3 centre = ucs::PlaneToWorld(plane, {ox, oy});
 
@@ -408,12 +409,12 @@ bool CadSolveArcThreePoints(const AppCommandState& st, float ax, float ay, float
     double sr = 0.;
     double sw = 0.;
     ComputeArcSweepRad(0., 0., fa.x, fa.y, fb.x, fb.y, fc.x, fc.y, &sr, &sw);
-    arc.cx = static_cast<float>(centre.x);
-    arc.cy = static_cast<float>(centre.y);
+    arc.cx = centre.x;
+    arc.cy = centre.y;
     arc.r = r;
-    arc.startRad = static_cast<float>(sr);
-    arc.sweepRad = static_cast<float>(sw);
-    arc.z = static_cast<float>(centre.z);
+    arc.startRad = sr;
+    arc.sweepRad = sw;
+    arc.z = centre.z;
     CadActiveDrawPlaneNormal(st, &arc.nx, &arc.ny, &arc.nz);
   }
 
@@ -444,7 +445,7 @@ void StartPolylineCommand(AppCommandState& st, std::vector<std::string>& log) {
   st.selectedSurveyPointIndices.clear();
   stepengine::BeginSession(st, std::make_unique<stepengine::PolylineSession>(false), /*recordAsLastCommand=*/true);
   log.push_back("POLYLINE — click points; click the FIRST point to close, Enter to finish open. "
-                "(CLOSE/CL, END still work.) A / 2P bearing lock; ortho; ESC cancels.");
+                "(C to close, END still work.) A / 2P bearing lock; ortho; ESC cancels.");
 }
 
 
@@ -454,7 +455,7 @@ void StartPolyline3dCommand(AppCommandState& st, std::vector<std::string>& log) 
   stepengine::BeginSession(st, std::make_unique<stepengine::PolylineSession>(true), /*recordAsLastCommand=*/false);
   log.push_back("3DPOLY — vertices carry their own elevation: type X,Y,Z (or @dx,dy,dz), or snap. "
                 "X,Y alone uses the snapped point's elevation, else ELEV. Click the FIRST point to "
-                "close, Enter to finish open. (CLOSE/CL, END still work.) ESC cancels.");
+                "close, Enter to finish open. (C to close, END still work.) ESC cancels.");
 }
 
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log) {
@@ -488,17 +489,17 @@ void StartRectCommand(AppCommandState& st, std::vector<std::string>& log) {
 
 namespace stepengine {
 
-bool CadRectCorners(const AppCommandState& st, float x1, float y1, float x2, float y2, float outX[4], float outY[4],
+bool CadRectCorners(const AppCommandState& st, double x1, double y1, double x2, double y2, double outX[4], double outY[4],
                     double* length, double* width) {
   // Square to the UCS only where one turned about Z is in force; the storage-axis path stays exact.
   const bool turned = !CadUcsIsWorld(st) && CadWorkPlaneIsWorldXy(st) && !ActivePaperGeometryTarget(st);
   if (!turned) {
-    const float mnX = std::min(x1, x2);
-    const float mxX = std::max(x1, x2);
-    const float mnY = std::min(y1, y2);
-    const float mxY = std::max(y1, y2);
-    const float xs[4] = {mnX, mxX, mxX, mnX};
-    const float ys[4] = {mnY, mnY, mxY, mxY};
+    const double mnX = std::min(x1, x2);
+    const double mxX = std::max(x1, x2);
+    const double mnY = std::min(y1, y2);
+    const double mxY = std::max(y1, y2);
+    const double xs[4] = {mnX, mxX, mxX, mnX};
+    const double ys[4] = {mnY, mnY, mxY, mxY};
     std::copy(xs, xs + 4, outX);
     std::copy(ys, ys + 4, outY);
     *length = static_cast<double>(mxX - mnX);
@@ -512,8 +513,8 @@ bool CadRectCorners(const AppCommandState& st, float x1, float y1, float x2, flo
     const double us[4] = {u0, u1, u1, u0};
     const double vs[4] = {v0, v0, v1, v1};
     for (int i = 0; i < 4; ++i) {
-      outX[i] = static_cast<float>(x1 + u.xAxis.x * us[i] + u.yAxis.x * vs[i]);
-      outY[i] = static_cast<float>(y1 + u.xAxis.y * us[i] + u.yAxis.y * vs[i]);
+      outX[i] = x1 + u.xAxis.x * us[i] + u.yAxis.x * vs[i];
+      outY[i] = y1 + u.xAxis.y * us[i] + u.yAxis.y * vs[i];
     }
     *length = u1 - u0;
     *width = v1 - v0;
@@ -523,7 +524,7 @@ bool CadRectCorners(const AppCommandState& st, float x1, float y1, float x2, flo
   const auto degenerate = [&](double side, const ray3d::Vec3& axis) {
     if (!turned)
       return side < 1.e-9;
-    const double halfUlp = 0.5 * std::numeric_limits<float>::epsilon();
+    const double halfUlp = 0.5 * std::numeric_limits<double>::epsilon();
     const double rounding = halfUlp * (std::abs(axis.x * x2) + std::abs(axis.y * y2));
     return side <= std::max(1.e-7, rounding);
   };
@@ -532,9 +533,9 @@ bool CadRectCorners(const AppCommandState& st, float x1, float y1, float x2, flo
 
 }  // namespace stepengine
 
-void CommitRectangle(AppCommandState& st, float x1, float y1, float x2, float y2,
+void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, double y2, double z,
                      std::vector<std::string>& log) {
-  float xs[4], ys[4];
+  double xs[4], ys[4];
   double length = 0.0, width = 0.0;
   if (!stepengine::CadRectCorners(st, x1, y1, x2, y2, xs, ys, &length, &width)) {
     log.push_back("RECT — corners give a zero-width or zero-height rectangle; pick again.");
@@ -549,7 +550,7 @@ void CommitRectangle(AppCommandState& st, float x1, float y1, float x2, float y2
     for (int i = 0; i < 4; ++i) {
       L->paperPolyVerts.push_back(xs[i]);
       L->paperPolyVerts.push_back(ys[i]);
-      L->paperPolyVerts.push_back(0.f);
+      L->paperPolyVerts.push_back(0.0);
     }
     if (L->paperPolyOffsets.empty())
       L->paperPolyOffsets.push_back(baseVert);
@@ -561,7 +562,7 @@ void CommitRectangle(AppCommandState& st, float x1, float y1, float x2, float y2
       st.drawing.userPolylineOffsets.push_back(0);
     const int baseVert = st.drawing.userPolylineOffsets.back();
     for (int i = 0; i < 4; ++i)
-      st.drawing.pushVertex(CadPolyVertex{xs[i], ys[i], CadCommitElevation(st)});
+      st.drawing.pushVertex(CadPolyVertex{xs[i], ys[i], z});
     st.drawing.userPolylineOffsets.push_back(baseVert + 4);
     SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
     SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());
@@ -620,12 +621,12 @@ static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<ha
       return;
     const double x0 = st.drawing.vertex(a).x, y0 = st.drawing.vertex(a).y;
     const double x1 = st.drawing.vertex(b).x, y1 = st.drawing.vertex(b).y;
-    const float bulge = a < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[a] : 0.f;
+    const double bulge = a < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[a] : 0.0;
     const auto& normals = st.drawing.userPolylineVertsNormal;
-    if (std::fabs(bulge) > 1e-6f && a * 3 + 2 < normals.size() &&
-        std::hypot(normals[a * 3], normals[a * 3 + 1]) > 1e-6f)
+    if (std::fabs(bulge) > 1e-6 && a * 3 + 2 < normals.size() &&
+        std::hypot(normals[a * 3], normals[a * 3 + 1]) > 1e-6)
       return;
-    const BulgeArcSpan span = std::fabs(bulge) > 1e-6f ? BulgeArc(x0, y0, x1, y1, bulge) : BulgeArcSpan{};
+    const BulgeArcSpan span = std::fabs(bulge) > 1e-6 ? BulgeArc(x0, y0, x1, y1, bulge) : BulgeArcSpan{};
     if (!span.valid) {
       out->push_back({x0, y0, x1, y1});
       return;
@@ -735,24 +736,24 @@ bool CadHatchTraceAt(const AppCommandState& st, double wx, double wy, CadFilledR
     return false;
   std::vector<hatchboundary::Seg> segs;
   CadCollectBoundarySegments(st, &segs);
-  std::vector<float> outer;
+  std::vector<double> outer;
   if (!hatchboundary::TraceEnclosingLoop(segs, wx, wy, &outer))
     return false;
   *out = CadFilledRegion{};
   // The loops are flat local x,y pairs; the store is interleaved x,y,z (ADR-025 (a)). The region lands on
   // the work plane like every other created entity (REQ-058).
   const double z = CadCommitElevation(st);
-  const auto addLoop = [&](const std::vector<float>& loop) {
+  const auto addLoop = [&](const std::vector<double>& loop) {
     out->loopStart.push_back(static_cast<int>(out->vertsXyz.size() / 3));
     for (size_t i = 0; i + 1 < loop.size(); i += 2)
       out->vertsXyz.insert(out->vertsXyz.end(), {loop[i], loop[i + 1], z});
   };
   addLoop(outer);
-  for (const std::vector<float>& island : hatchboundary::TraceIslands(segs, outer))
+  for (const std::vector<double>& island : hatchboundary::TraceIslands(segs, outer))
     addLoop(island);
   out->patternName = st.hatchPatternName;  // "" / "SOLID" = solid; else a line pattern (ADR-018)
   out->patternAngleDeg = st.hatchAngleDeg;
-  out->patternScale = std::max(0.01f, st.hatchScale);
+  out->patternScale = std::max(0.01, st.hatchScale);
   return true;
 }
 
@@ -762,7 +763,7 @@ void CadHatchUpdateHover(AppCommandState& st, double wx, double wy) {
     return;
   const bool sameLook = hs->hoverRegion.patternName == st.hatchPatternName &&
                         hs->hoverRegion.patternAngleDeg == st.hatchAngleDeg &&
-                        hs->hoverRegion.patternScale == std::max(0.01f, st.hatchScale);
+                        hs->hoverRegion.patternScale == std::max(0.01, st.hatchScale);
   if (hs->hoverRevision == st.cadGpuCacheRevision) {
     if (hs->hoverValid && sameLook && hatchgeom::ContainsPoint(hs->hoverRegion, wx, wy))
       return;
@@ -829,7 +830,7 @@ void StartElevCommand(AppCommandState& st, std::vector<std::string>& log) {
   ClearPendingViewportZoom(st);
   stepengine::BeginSession(st, std::make_unique<stepengine::ElevSession>(), /*recordAsLastCommand=*/false);
   char buf[160];
-  std::snprintf(buf, sizeof(buf), "Specify new default elevation <%.4f>:  (W = back to world Z 0)",
+  PrintRounded(buf, sizeof(buf), "Specify new default elevation <%.4f>:  (W = back to world Z 0)",
                 static_cast<double>(CadWorkPlaneElevation(st)));
   log.push_back(buf);
 }
@@ -847,7 +848,7 @@ bool ApplyElevValue(AppCommandState& st, double z, std::vector<std::string>& log
   raised.origin.z = z;
   SetActiveUcs(st, raised, log);
   char buf[128];
-  std::snprintf(buf, sizeof(buf), "Elevation = %.4f — new geometry is drawn on this plane.", z);
+  PrintRounded(buf, sizeof(buf), "Elevation = %.4f — new geometry is drawn on this plane.", z);
   log.push_back(buf);
   return true;
 }
@@ -858,7 +859,7 @@ bool ApplyElevValue(AppCommandState& st, double z, std::vector<std::string>& log
 // placed at file scope so it is NOT itself swept into that anonymous namespace. Unqualified lookup of
 // CommitCircle still finds it: an unnamed namespace injects an implicit using-directive into its
 // enclosing (here, global) scope for the rest of the translation unit.
-void CommitCircleExternal(AppCommandState& st, float cx, float cy, float cz, float r, float nx, float ny, float nz,
+void CommitCircleExternal(AppCommandState& st, double cx, double cy, double cz, double r, double nx, double ny, double nz,
                           std::vector<std::string>& log) {
   CommitCircle(st, cx, cy, cz, r, nx, ny, nz, log);
 }
@@ -887,10 +888,10 @@ bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::
   if (PaperLayout* L = ActivePaperGeometryTarget(st)) {
     L->paperLines.push_back(st.anchorX);
     L->paperLines.push_back(st.anchorY);
-    L->paperLines.push_back(0.f);
+    L->paperLines.push_back(0.0);
     L->paperLines.push_back(x);
     L->paperLines.push_back(y);
-    L->paperLines.push_back(0.f);
+    L->paperLines.push_back(0.0);
     L->paperLineAttrs.push_back(MakeNewEntityAttrs(st));
   } else {
     st.drawing.pushLine(CadLineRecord{st.anchorX, st.anchorY, st.anchorZ, x, y, CadCommitElevation(st)});
@@ -906,13 +907,13 @@ bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::
   return true;
 }
 
-float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, double y) {
+double CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, double y) {
   const auto* pl = st.sessionAs<stepengine::PolylineSession>();
   if (!pl || !pl->arcMode)
-    return 0.f;
+    return 0.0;
   const size_t nv = pl->draftVerts.size() / 3;
   if (nv < 1)
-    return 0.f;
+    return 0.0;
   const size_t li = nv - 1;
   const double ax = pl->draftVerts[li * 3 + 0];
   const double ay = pl->draftVerts[li * 3 + 1];
@@ -920,7 +921,7 @@ float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, dou
   const double chy = y - ay;
   const double chord = std::hypot(chx, chy);
   if (chord < 1e-9)
-    return 0.f;
+    return 0.0;
   constexpr double kPi = 3.14159265358979323846;
 
   double dx = 0.0, dy = 0.0;
@@ -928,7 +929,7 @@ float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, dou
   if (nv >= 2) {
     const double px = pl->draftVerts[(li - 1) * 3 + 0];
     const double py = pl->draftVerts[(li - 1) * 3 + 1];
-    const float pb = (li - 1) < pl->draftBulge.size() ? pl->draftBulge[li - 1] : 0.f;
+    const double pb = (li - 1) < pl->draftBulge.size() ? pl->draftBulge[li - 1] : 0.0;
     const BulgeArcSpan prev = BulgeArc(px, py, ax, ay, static_cast<double>(pb));
     if (prev.valid) {
       const double endA = prev.startAngle + prev.sweep;
@@ -949,9 +950,9 @@ float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, dou
   double theta = 0.0;
   if (pl->arcAngleValid) {
     const double mag = std::fabs(static_cast<double>(pl->arcAngleDeg)) * kPi / 180.0;
-    const double flip = pl->arcAngleDeg < 0.f ? -1.0 : 1.0;
+    const double flip = pl->arcAngleDeg < 0.0 ? -1.0 : 1.0;
     theta = mag * flip * (haveDir ? sgn : 1.0);
-  } else if (pl->arcRadius > 1e-9f) {
+  } else if (pl->arcRadius > 1e-9) {
     const double r = static_cast<double>(pl->arcRadius);
     const double s = std::min(1.0, chord / (2.0 * r));
     theta = 2.0 * std::asin(s) * (haveDir ? sgn : 1.0);
@@ -959,11 +960,11 @@ float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, dou
     const double alpha = std::atan2(dx * chy - dy * chx, dx * chx + dy * chy);
     theta = 2.0 * alpha;
   } else {
-    return 0.f;
+    return 0.0;
   }
   if (std::fabs(theta) < 1e-9)
-    return 0.f;
-  return static_cast<float>(std::tan(theta / 4.0));
+    return 0.0;
+  return std::tan(theta / 4.0);
 }
 
 bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
@@ -981,7 +982,7 @@ bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<s
     return false;
   }
 
-  float vz = CadCommitElevation(st);
+  double vz = CadCommitElevation(st);
   if (st.polylineTypedZValid) {
     vz = st.polylineTypedZRelative ? st.anchorZ + st.polylineTypedZ : st.polylineTypedZ;
     st.polylineTypedZValid = false;
@@ -994,7 +995,7 @@ bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<s
     pl->draftVerts.push_back(x);
     pl->draftVerts.push_back(y);
     pl->draftVerts.push_back(vz);
-    pl->draftBulge.assign(1, 0.f);
+    pl->draftBulge.assign(1, 0.0);
     st.anchorX = x;
     st.anchorZ = vz;
     st.anchorY = y;
@@ -1004,7 +1005,7 @@ bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<s
     pl->phase = stepengine::PolylinePhase::NeedNextPoint;
     if (pl->draft3d) {
       char buf[96];
-      std::snprintf(buf, sizeof(buf), "3DPOLY first vertex at elevation %.3f.", static_cast<double>(vz));
+      PrintRounded(buf, sizeof(buf), "3DPOLY first vertex at elevation %.3f.", static_cast<double>(vz));
       log.push_back(buf);
     }
     log.push_back(std::string(who) +
@@ -1014,8 +1015,9 @@ bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<s
   }
 
   constexpr double kCloseEps = 1e-4;
+  // Elevation counts: in an upright UCS a vertex straight above the first one is a different point.
   if (pl->draftVerts.size() >= 9 && std::fabs(x - pl->firstX) <= kCloseEps &&
-      std::fabs(y - pl->firstY) <= kCloseEps) {
+      std::fabs(y - pl->firstY) <= kCloseEps && std::fabs(vz - pl->draftVerts[2]) <= kCloseEps) {
     if (!pl->draftBulge.empty())
       pl->draftBulge.back() = CadPolylineDraftBulgeForNextPoint(st, pl->firstX, pl->firstY);
     CommitPolylineDraft(st, true, log);
@@ -1023,24 +1025,24 @@ bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<s
   }
 
   {
-    const float b = CadPolylineDraftBulgeForNextPoint(st, x, y);
+    const double b = CadPolylineDraftBulgeForNextPoint(st, x, y);
     if (!pl->draftBulge.empty())
       pl->draftBulge.back() = b;
-    pl->arcRadius = 0.f;
+    pl->arcRadius = 0.0;
     pl->arcAngleValid = false;
-    pl->arcAngleDeg = 0.f;
+    pl->arcAngleDeg = 0.0;
   }
   pl->draftVerts.push_back(x);
   pl->draftVerts.push_back(y);
   pl->draftVerts.push_back(vz);
-  pl->draftBulge.push_back(0.f);
+  pl->draftBulge.push_back(0.0);
   ++pl->draftSegments;
   st.anchorX = x;
   st.anchorZ = vz;
   st.anchorY = y;
   if (pl->draft3d) {
     char buf[96];
-    std::snprintf(buf, sizeof(buf), "3DPOLY vertex added at elevation %.3f.", static_cast<double>(vz));
+    PrintRounded(buf, sizeof(buf), "3DPOLY vertex added at elevation %.3f.", static_cast<double>(vz));
     log.push_back(buf);
   } else {
     log.push_back("POLYLINE vertex added.");
@@ -1057,7 +1059,33 @@ std::uint64_t HashBytes(std::uint64_t h, const void* data, std::size_t size) {
   for (std::size_t i = 0; i < size; ++i) { h ^= bytes[i]; h *= 1099511628211ull; }
   return h;
 }
+/// Everything a region's pattern lines come from. Never 0, which marks "no pattern".
+std::uint64_t HatchPatternKey(std::uint64_t librarySig, const CadFilledRegion& region) {
+  std::uint64_t key = HashBytes(librarySig, region.vertsXyz.data(), region.vertsXyz.size() * sizeof(double));
+  key = HashBytes(key, region.loopStart.data(), region.loopStart.size() * sizeof(int));
+  key = HashBytes(key, region.patternName.data(), region.patternName.size());
+  key = HashBytes(key, &region.patternScale, sizeof(region.patternScale));
+  key = HashBytes(key, &region.patternAngleDeg, sizeof(region.patternAngleDeg));
+  key = HashBytes(key, &region.nx, sizeof(region.nx));  // its plane (issue #1700)
+  key = HashBytes(key, &region.ny, sizeof(region.ny));
+  key = HashBytes(key, &region.nz, sizeof(region.nz));
+  return key | 1;
+}
 } // namespace
+
+const std::vector<double>& CachedHatchPatternLines(AppCommandState& st, const CadFilledRegion& region) {
+  auto& kept = st.hatchDisplayGeometry.byKey;
+  const std::uint64_t key = HatchPatternKey(st.hatchPatternLibrarySig, region);
+  if (const auto found = kept.find(key); found != kept.end())
+    return found->second;
+  if (kept.size() >= st.hatchDisplayGeometry.byKeyLimit) {  // edited hatches leave their old lines behind
+    kept.clear();
+    st.hatchDisplayGeometry.byKeyLimit *= 2;  // so a sheet with more hatches than this keeps them all
+  }
+  std::vector<double>& lines = kept[key];
+  hatchpattern::BuildLines(st.hatchPatternLibrary, region, &lines);
+  return lines;
+}
 
 void SetHatchPatternLibrary(AppCommandState& st, const std::string& patSource) {
   const std::uint64_t sig = HashBytes(1469598103934665603ull, patSource.data(), patSource.size());
@@ -1080,22 +1108,13 @@ void RefreshHatchDisplayGeometry(AppCommandState& st, std::uint64_t renderRevisi
     const CadFilledRegion& region = regions[i];
     std::uint64_t key = 0;
     if (!region.isSolid()) {
-      key = HashBytes(st.hatchPatternLibrarySig, region.vertsXyz.data(), region.vertsXyz.size() * sizeof(double));
-      key = HashBytes(key, region.loopStart.data(), region.loopStart.size() * sizeof(int));
-      key = HashBytes(key, region.patternName.data(), region.patternName.size());
-      key = HashBytes(key, &region.patternScale, sizeof(region.patternScale));
-      key = HashBytes(key, &region.patternAngleDeg, sizeof(region.patternAngleDeg));
-      key = HashBytes(key, &region.nx, sizeof(region.nx));  // its plane (issue #1700)
-      key = HashBytes(key, &region.ny, sizeof(region.ny));
-      key = HashBytes(key, &region.nz, sizeof(region.nz));
-      key |= 1;  // never 0, which marks "no pattern"
+      key = HatchPatternKey(st.hatchPatternLibrarySig, region);
     }
     if (key == cache.keys[i]) continue;
     cache.keys[i] = key;
     cache.segments[i].clear();
     if (key != 0)
-      if (const hatchpat::Def* pattern = hatchpat::Find(st.hatchPatternLibrary, region.patternName))
-        hatchpattern::BuildSegmentsInPlane(region, *pattern, &cache.segments[i]);
+      hatchpattern::BuildLines(st.hatchPatternLibrary, region, &cache.segments[i]);
     changed = true;
   }
   if (changed) ++cache.revision;

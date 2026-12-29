@@ -51,7 +51,7 @@ inline constexpr double kEntityNoHitDistSq = 1e300;
 
 /// Plan hit of a Position Marker: inside its circle (radius \p r) or its label box. Moved from
 /// Commands unchanged.
-[[nodiscard]] inline bool PositionMarkerHit(const CadPositionMarker& m, double r, double x, double y, float tolWorld,
+[[nodiscard]] inline bool PositionMarkerHit(const CadPositionMarker& m, double r, double x, double y, double tolWorld,
                                             double* distSq) {
   const double dx = x - m.x;
   const double dy = y - m.y;
@@ -71,11 +71,11 @@ inline constexpr double kEntityNoHitDistSq = 1e300;
 
 /// Plan hit of a multileader: near a leader path or inside its label box. Moved from Commands
 /// unchanged.
-[[nodiscard]] inline bool CadMultileaderHit(const CadMultileader& ml, double x, double y, float tolWorld,
-                                            double* distSq, float annotationFactor = 1.f) {
+[[nodiscard]] inline bool CadMultileaderHit(const CadMultileader& ml, double x, double y, double tolWorld,
+                                            double* distSq, double annotationFactor = 1.0) {
   const double tol2 = static_cast<double>(tolWorld) * static_cast<double>(tolWorld);
   double best = 1e300;
-  auto walkPath = [&](const std::vector<float>& path) {
+  auto walkPath = [&](const std::vector<double>& path) {
     for (std::size_t i = 0; i + 5 < path.size(); i += 3) {
       const double ax = static_cast<double>(path[i]);
       const double ay = static_cast<double>(path[i + 1]);
@@ -85,7 +85,7 @@ inline constexpr double kEntityNoHitDistSq = 1e300;
     }
   };
   walkPath(ml.pathXyz);
-  for (const std::vector<float>& branch : ml.extraLeaderPaths)
+  for (const std::vector<double>& branch : ml.extraLeaderPaths)
     walkPath(branch);
   {
     // The label's frame as it shows in plan, turned by its angle and in its own plane when tilted
@@ -152,9 +152,9 @@ inline double SolidEdgesDistSq(const brep::Solid& solid, const EntityHitProbe& p
     ray3d::Vec3 prev = toWorld(brep::EdgePointAt(solid, ed, 0.0));
     for (int i = 1; i <= steps; ++i) {
       const ray3d::Vec3 next = toWorld(brep::EdgePointAt(solid, ed, static_cast<double>(i) / steps));
-      d2 = std::min(d2, probe.d2Segment(static_cast<float>(prev.x), static_cast<float>(prev.y),
-                                        static_cast<float>(prev.z), static_cast<float>(next.x),
-                                        static_cast<float>(next.y), static_cast<float>(next.z)));
+      d2 = std::min(d2, probe.d2Segment(prev.x, prev.y,
+                                        static_cast<double>(prev.z), next.x,
+                                        static_cast<double>(next.y), next.z));
       prev = next;
     }
   }
@@ -163,6 +163,49 @@ inline double SolidEdgesDistSq(const brep::Solid& solid, const EntityHitProbe& p
 
 inline double SolidEdgesDistSq(const brep::Solid& solid, const EntityHitProbe& probe) {
   return SolidEdgesDistSq(solid, probe, [](const ray3d::Vec3& p) { return p; });
+}
+
+/// Least distance squared to the curve \p at (fraction 0..1): the nearest of 48 samples, then closed in on, so a
+/// click squarely on the curve is a hit at any zoom.
+template <class At>
+inline double CurveDistSq(const At& at, const EntityHitProbe& probe) {
+  constexpr int n = 48;
+  const auto d2 = [&](double u) {
+    const ray3d::Vec3 p = at(u);
+    return probe.d2Point(p.x, p.y, p.z);
+  };
+  int nearest = 0;
+  double best = kEntityNoHitDistSq;
+  for (int i = 0; i <= n; ++i) {
+    const double d = d2(static_cast<double>(i) / n);
+    if (d < best) {
+      best = d;
+      nearest = i;
+    }
+  }
+  const auto closeIn = [&](double lo, double hi) {
+    for (int k = 0; k < 40; ++k) {
+      const double a = hi - 0.6180339887498949 * (hi - lo), b = lo + 0.6180339887498949 * (hi - lo);
+      if (d2(a) < d2(b)) hi = b; else lo = a;
+    }
+    best = std::min(best, d2(0.5 * (lo + hi)));
+  };
+  closeIn(std::max(0.0, (nearest - 1.0) / n), std::min(1.0, (nearest + 1.0) / n));
+  if (nearest == 0 || nearest == n)  // a closed curve goes on round past its first sample
+    closeIn(nearest == 0 ? 1.0 - 1.0 / n : 0.0, nearest == 0 ? 1.0 : 1.0 / n);
+  return best;
+}
+
+/// \ref CurveDistSq of an arc in the plane through \p centre facing \p normal.
+inline double PlaneArcDistSq(const ray3d::Vec3& centre, const ray3d::Vec3& normal, double r, double start, double sweep,
+                             const EntityHitProbe& probe) {
+  ucs::Ucs plane;
+  const bool tilted = !IsFlatNormal(normal.x, normal.y, normal.z) && ucs::FromNormal(centre, normal, &plane);
+  return CurveDistSq([&](double u) {
+    const double a = start + sweep * u;
+    return tilted ? ucs::PointOnPlaneCircle(plane, r, a)
+                  : ray3d::Vec3{centre.x + r * std::cos(a), centre.y + r * std::sin(a), centre.z};
+  }, probe);
 }
 
 inline double CircleDistSq(const CadDrawingEntityStore& store, std::size_t ci, const EntityHitProbe& probe) {
@@ -175,30 +218,15 @@ inline double CircleDistSq(const CadDrawingEntityStore& store, std::size_t ci, c
     const double dr = std::hypot(probe.wx - cx, probe.wy - cy) - r;
     return dr * dr;
   }
-  // Orbited: sample the circumference in the circle's own plane, tilted or flat.
-  double best = kEntityNoHitDistSq;
-  constexpr int n = 48;
+  // Orbited: along the circumference in the circle's own plane, tilted or flat.
   const std::size_t nIdx = ci * 3;
-  float nx = 0.f, ny = 0.f, nz = 1.f;
+  double nx = 0.0, ny = 0.0, nz = 1.0;
   if (nIdx + 2 < store.userCircleNormals.size()) {
     nx = store.userCircleNormals[nIdx];
     ny = store.userCircleNormals[nIdx + 1];
     nz = store.userCircleNormals[nIdx + 2];
   }
-  ucs::Ucs plane;
-  const bool tilted =
-      !IsFlatNormal(nx, ny, nz) &&
-      ucs::FromNormal({cx, cy, cz}, {static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(nz)}, &plane);
-  for (int i = 0; i < n; ++i) {
-    const double ang = entitysnap_detail::kTwoPi * static_cast<double>(i) / static_cast<double>(n);
-    if (tilted) {
-      const ucs::Vec3 p = ucs::PointOnPlaneCircle(plane, r, ang);
-      best = std::min(best, probe.d2Point(p.x, p.y, p.z));
-    } else {
-      best = std::min(best, probe.d2Point(cx + r * std::cos(ang), cy + r * std::sin(ang), cz));
-    }
-  }
-  return best;
+  return PlaneArcDistSq({cx, cy, cz}, {nx, ny, nz}, r, 0.0, entitysnap_detail::kTwoPi, probe);
 }
 
 inline double ArcDistSq(const CadArc& a, const EntityHitProbe& probe) {
@@ -213,43 +241,14 @@ inline double ArcDistSq(const CadArc& a, const EntityHitProbe& probe) {
     span.sweep = a.sweepRad;
     return PointArcDistanceSq(probe.wx, probe.wy, span);
   }
-  ucs::Ucs plane;
-  const bool tilted =
-      !IsFlatNormal(a.nx, a.ny, a.nz) &&
-      ucs::FromNormal({a.cx, a.cy, a.z}, {static_cast<double>(a.nx), static_cast<double>(a.ny), static_cast<double>(a.nz)},
-                      &plane);
-  double best = kEntityNoHitDistSq;
-  constexpr int n = 36;
-  for (int i = 0; i <= n; ++i) {
-    const double u = static_cast<double>(i) / static_cast<double>(n);
-    const double ang = static_cast<double>(a.startRad) + static_cast<double>(a.sweepRad) * u;
-    if (tilted) {
-      const ucs::Vec3 p = ucs::PointOnPlaneCircle(plane, a.r, ang);
-      best = std::min(best, probe.d2Point(p.x, p.y, p.z));
-    } else {
-      best = std::min(best, probe.d2Point(static_cast<double>(a.cx) + static_cast<double>(a.r) * std::cos(ang),
-                                          static_cast<double>(a.cy) + static_cast<double>(a.r) * std::sin(ang),
-                                          static_cast<double>(a.z)));
-    }
-  }
-  return best;
+  return PlaneArcDistSq({a.cx, a.cy, a.z}, {a.nx, a.ny, a.nz}, a.r, a.startRad, a.sweepRad, probe);
 }
 
-/// Against the chords between 36 samples of the drawn span, so a click squarely on the curve
-/// between two samples still hits.
 inline double EllipseDistSq(const CadEllipse& el, const EntityHitProbe& probe) {
   const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
   if (ma < 1e-8)
     return kEntityNoHitDistSq;
-  double best = kEntityNoHitDistSq;
-  constexpr int n = 36;
-  ray3d::Vec3 prev = EllipseWorldPointAt(el, EllipseSpanAngleAt(el, 0.0));
-  for (int i = 1; i <= n; ++i) {
-    const ray3d::Vec3 p = EllipseWorldPointAt(el, EllipseSpanAngleAt(el, static_cast<double>(i) / n));
-    best = std::min(best, probe.d2Segment(prev.x, prev.y, prev.z, p.x, p.y, p.z));
-    prev = p;
-  }
-  return best;
+  return CurveDistSq([&](double u) { return EllipseWorldPointAt(el, EllipseSpanAngleAt(el, u)); }, probe);
 }
 
 /// One polyline segment: its chord, or for a bulge the arc it draws (REQ-316 / ADR-047), flat or
@@ -257,30 +256,26 @@ inline double EllipseDistSq(const CadEllipse& el, const EntityHitProbe& probe) {
 inline double PolylineSegmentDistSq(const CadDrawingEntityStore& store, int va, int vb, const EntityHitProbe& probe) {
   const std::size_t A = static_cast<std::size_t>(va), B = static_cast<std::size_t>(vb);
   const CadPolyVertex pa = store.vertex(A), pb = store.vertex(B);
-  const float bulge = A < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[A] : 0.f;
+  const double bulge = A < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[A] : 0.0;
   const auto chordD2 = [&]() { return probe.d2Segment(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z); };
-  if (bulge == 0.f)
+  if (bulge == 0.0)
     return chordD2();
-  float nx = 0.f, ny = 0.f, nz = 1.f;
+  double nx = 0.0, ny = 0.0, nz = 1.0;
   if (A * 3 + 2 < store.userPolylineVertsNormal.size()) {
     nx = store.userPolylineVertsNormal[A * 3];
     ny = store.userPolylineVertsNormal[A * 3 + 1];
     nz = store.userPolylineVertsNormal[A * 3 + 2];
   }
-  constexpr int ns = 24;
   if (IsFlatNormal(nx, ny, nz)) {
     const BulgeArcSpan arc = BulgeArc(pa.x, pa.y, pb.x, pb.y, static_cast<double>(bulge));
     if (!arc.valid)
       return chordD2();
     if (!probe.useRay())
       return PointArcDistanceSq(probe.wx, probe.wy, arc);  // exact
-    double d2 = kEntityNoHitDistSq;
-    const double za = static_cast<double>(pa.z);
-    for (int s = 0; s <= ns; ++s) {
-      const double u = arc.startAngle + arc.sweep * (static_cast<double>(s) / ns);
-      d2 = std::min(d2, probe.d2Point(arc.cx + arc.radius * std::cos(u), arc.cy + arc.radius * std::sin(u), za));
-    }
-    return d2;
+    return CurveDistSq([&](double u) {
+      const double t = arc.startAngle + arc.sweep * u;
+      return ray3d::Vec3{arc.cx + arc.radius * std::cos(t), arc.cy + arc.radius * std::sin(t), pa.z + (pb.z - pa.z) * u};
+    }, probe);
   }
   const ray3d::Vec3 p0{pa.x, pa.y, pa.z};
   const ray3d::Vec3 p1{pb.x, pb.y, pb.z};
@@ -292,14 +287,10 @@ inline double PolylineSegmentDistSq(const CadDrawingEntityStore& store, int va, 
   const BulgeArcSpan arc = BulgeArc(0.0, 0.0, p1Local.x, p1Local.y, static_cast<double>(bulge));
   if (!arc.valid)
     return chordD2();
-  double d2 = kEntityNoHitDistSq;
-  for (int s = 0; s <= ns; ++s) {
-    const double u = arc.startAngle + arc.sweep * (static_cast<double>(s) / ns);
-    const ray3d::Vec3 wp =
-        ucs::PlaneToWorld(plane, ucs::Point2D{arc.cx + arc.radius * std::cos(u), arc.cy + arc.radius * std::sin(u)});
-    d2 = std::min(d2, probe.d2Point(wp.x, wp.y, wp.z));
-  }
-  return d2;
+  return CurveDistSq([&](double u) {
+    const double t = arc.startAngle + arc.sweep * u;
+    return ucs::PlaneToWorld(plane, ucs::Point2D{arc.cx + arc.radius * std::cos(t), arc.cy + arc.radius * std::sin(t)});
+  }, probe);
 }
 
 inline double PolylineDistSq(const CadDrawingEntityStore& store, std::size_t pi, const EntityHitProbe& probe) {
@@ -322,16 +313,16 @@ inline double PolylineDistSq(const CadDrawingEntityStore& store, std::size_t pi,
 
 /// Inside the table is a hit; outside, the distance to its outline.
 inline double TableDistSq(const CadTable& t, const EntityHitProbe& probe) {
-  const float tw = std::max(t.width, 1.e-3f);
-  const float th = std::max(t.height, 1.e-3f);
-  const float lxs[4] = {0.f, tw, tw, 0.f}, lys[4] = {0.f, 0.f, th, th};
+  const double tw = std::max(t.width, 1.0e-3);
+  const double th = std::max(t.height, 1.0e-3);
+  const double lxs[4] = {0.0, tw, tw, 0.0}, lys[4] = {0.0, 0.0, th, th};
   ray3d::Vec3 q[4];  // the corners where they stand: in its plane when tilted (issue #1700)
   for (int i = 0; i < 4; ++i)
     q[i] = CadTableLocalToPoint3(t, lxs[i], lys[i]);
   if (!CadTableTilted(t)) {
-    float lx = 0.f, ly = 0.f;
-    CadTableWorldToLocal(t, static_cast<float>(probe.wx), static_cast<float>(probe.wy), &lx, &ly);
-    if (lx >= 0.f && lx <= tw && ly >= 0.f && ly <= th)
+    double lx = 0.0, ly = 0.0;
+    CadTableWorldToLocal(t, probe.wx, probe.wy, &lx, &ly);
+    if (lx >= 0.0 && lx <= tw && ly >= 0.0 && ly <= th)
       return 0.0;
   } else {
     // Inside the plan outline of the tilted table (a sliver when it stands edge-on).
@@ -366,6 +357,7 @@ inline double BlockRefDistSq(const CadDrawingEntityStore& store, std::size_t bi,
   const EntityAttributes attrs = bi < store.cadBlockRefAttrs.size() ? store.cadBlockRefAttrs[bi] : EntityAttributes{};
   std::vector<CadBlockWorldSeg> segs;
   CadBlockCollectWorldLines(store.blockDefs, br, attrs, &segs);
+  CadBlockAppendFillEdges(store.blockDefs, br, attrs, &segs);
   double d2 = probe.d2Segment(br.xf.x, br.xf.y, br.xf.z, br.xf.x, br.xf.y, br.xf.z);
   for (const CadBlockWorldSeg& s : segs)
     d2 = std::min(d2, probe.d2Segment(s.x0, s.y0, s.z0, s.x1, s.y1, s.z1));
@@ -443,14 +435,14 @@ inline double BlockRefDistSq(const CadDrawingEntityStore& store, std::size_t bi,
     double d2 = 0.0;
     return i < store.cadPositionMarkers.size() &&
                    PositionMarkerHit(store.cadPositionMarkers[i], static_cast<double>(ctx.positionMarkerRadius),
-                                     probe.wx, probe.wy, static_cast<float>(probe.tolWorld), &d2)
+                                     probe.wx, probe.wy, probe.tolWorld, &d2)
                ? d2
                : kEntityNoHitDistSq;
   }
   case EntityKind::Multileader: {
     double d2 = 0.0;
     return i < store.cadMultileaders.size() && CadMultileaderHit(store.cadMultileaders[i], probe.wx, probe.wy,
-                                                                 static_cast<float>(probe.tolWorld), &d2, ctx.annotationFactor)
+                                                                 static_cast<double>(probe.tolWorld), &d2, ctx.annotationFactor)
                ? d2
                : kEntityNoHitDistSq;
   }
@@ -515,9 +507,9 @@ inline void PolylineSelectPath(const CadDrawingEntityStore& store, std::size_t p
   const auto edge = [&](int ia, int ib) {
     const std::size_t A = static_cast<std::size_t>(ia);
     const ray3d::Vec3 pa = at(ia), pb = at(ib);
-    const float bulge = A < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[A] : 0.f;
-    if (bulge != 0.f) {
-      float nx = 0.f, ny = 0.f, nz = 1.f;
+    const double bulge = A < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[A] : 0.0;
+    if (bulge != 0.0) {
+      double nx = 0.0, ny = 0.0, nz = 1.0;
       if (A * 3 + 2 < store.userPolylineVertsNormal.size()) {
         nx = store.userPolylineVertsNormal[A * 3];
         ny = store.userPolylineVertsNormal[A * 3 + 1];
@@ -585,9 +577,9 @@ inline void EntitySelectShapeOf(const CadDrawingEntityStore& store, const Entity
     if (!store.circleStoreWellFormed() || i >= store.circleCount())
       return;
     const CadCircleRecord c = store.circle(i);
-    float cnx = 0.f, cny = 0.f, cnz = 1.f;
+    double cnx = 0.0, cny = 0.0, cnz = 1.0;
     CircleNormalAt(store.userCircleNormals, i, &cnx, &cny, &cnz);
-    if (!orbited && cnx == 0.f && cny == 0.f) {  // +Z or -Z: the plan shape is the circle itself
+    if (!orbited && cnx == 0.0 && cny == 0.0) {  // +Z or -Z: the plan shape is the circle itself
       // Plan view keeps the exact analytic tests; a tessellation would be a step backwards.
       out->form = Form::PlanCircle;
       out->a = {c.cx, c.cy, c.cz};
@@ -606,7 +598,7 @@ inline void EntitySelectShapeOf(const CadDrawingEntityStore& store, const Entity
   case EntityKind::Arc:
     if (i < store.userArcs.size()) {
       const CadArc& a = store.userArcs[i];
-      if (!(a.r > 1e-12f))
+      if (!(a.r > 1e-12))
         return;
       SampleCurveWorld(out->path, CurvePlane(a), static_cast<double>(a.r), static_cast<double>(a.startRad),
                        static_cast<double>(a.sweepRad), SelectCurveSegmentCount(static_cast<double>(a.sweepRad)));
@@ -649,28 +641,28 @@ inline void EntitySelectShapeOf(const CadDrawingEntityStore& store, const Entity
     return;
   case EntityKind::Table:
     if (i < store.cadTables.size()) {
-      float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+      double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
       CadTableWorldAabb(store.cadTables[i], &mnX, &mnY, &mxX, &mxY);
       d::SetBox(out, mnX, mnY, mxX, mxY);
     }
     return;
   case EntityKind::PositionMarker:  // REQ-359: marker and label
     if (i < store.cadPositionMarkers.size()) {
-      float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+      double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
       CadPositionMarkerBox(store.cadPositionMarkers[i], ctx.positionMarkerRadius, &mnX, &mnY, &mxX, &mxY);
       d::SetBox(out, mnX, mnY, mxX, mxY);
     }
     return;
   case EntityKind::Multileader:  // REQ-367: paths and label
     if (i < store.cadMultileaders.size()) {
-      float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+      double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
       CadMultileaderLocalBox(store.cadMultileaders[i], &mnX, &mnY, &mxX, &mxY, ctx.annotationFactor);
       d::SetBox(out, mnX, mnY, mxX, mxY);
     }
     return;
   case EntityKind::BlockRef:
     if (i < store.cadBlockRefs.size()) {
-      float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+      double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
       CadBlockWorldAabb(store.blockDefs, store.cadBlockRefs[i], &mnX, &mnY, &mxX, &mxY);
       d::SetBox(out, mnX, mnY, mxX, mxY);
     }
@@ -681,13 +673,13 @@ inline void EntitySelectShapeOf(const CadDrawingEntityStore& store, const Entity
     if (i < store.cadSolids.size() && store.cadSolids[i]) {
       const brep::Bounds bb = brep::ComputeBounds(*store.cadSolids[i]);
       if (bb.valid)
-        d::SetBox(out, static_cast<float>(bb.mn.x), static_cast<float>(bb.mn.y), static_cast<float>(bb.mx.x),
-                  static_cast<float>(bb.mx.y));
+        d::SetBox(out, bb.mn.x, bb.mn.y, bb.mx.x,
+                  static_cast<double>(bb.mx.y));
     }
     return;
   case EntityKind::FilledRegion:  // REQ-042: the outer loop's box
     if (i < store.cadFilledRegions.size()) {
-      float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+      double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
       if (hatchgeom::OuterBounds(store.cadFilledRegions[i], &mnX, &mnY, &mxX, &mxY))
         d::SetBox(out, mnX, mnY, mxX, mxY);
     }

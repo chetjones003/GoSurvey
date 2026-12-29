@@ -275,7 +275,7 @@ TEST_CASE("DWG import reads a tilted CIRCLE's extrusion and OCS centre (issue #4
   CHECK(in.drawing.userCirclesCxCyZR[0] + in.drawing.worldDocumentOriginX == Catch::Approx(7.0).margin(1e-4));
   CHECK(in.drawing.userCirclesCxCyZR[1] + in.drawing.worldDocumentOriginY == Catch::Approx(-3.0).margin(1e-4));
   CHECK(in.drawing.userCirclesCxCyZR[2] == Catch::Approx(12.0).margin(1e-4));
-  float nx = 0, ny = 0, nz = 0;
+  double nx = 0, ny = 0, nz = 0;
   CircleNormalAt(in.drawing.userCircleNormals, 0, &nx, &ny, &nz);
   CHECK(nx == Catch::Approx(0.6f).margin(1e-6));
   CHECK(ny == Catch::Approx(0.0f).margin(1e-6));
@@ -376,7 +376,7 @@ TEST_CASE("DWG round-trips a tilted CIRCLE via GoSurvey export/import (issue #43
   CHECK(in.drawing.userCirclesCxCyZR[0] + in.drawing.worldDocumentOriginX == Catch::Approx(20.f).margin(0.01));
   CHECK(in.drawing.userCirclesCxCyZR[1] + in.drawing.worldDocumentOriginY == Catch::Approx(30.f).margin(0.01));
   CHECK(in.drawing.userCirclesCxCyZR[2] == Catch::Approx(15.f).margin(0.01));
-  float nx = 0, ny = 0, nz = 0;
+  double nx = 0, ny = 0, nz = 0;
   CircleNormalAt(in.drawing.userCircleNormals, 0, &nx, &ny, &nz);
   CHECK(nx == Catch::Approx(0.6f).margin(1e-5));
   CHECK(ny == Catch::Approx(0.0f).margin(1e-5));
@@ -1632,6 +1632,11 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   angular.dimExt1X = 20.f; angular.dimExt1Y = 10.f;   // 0 rad from vertex
   angular.dimExt2X = 10.f; angular.dimExt2Y = 20.f;   // pi/2 rad from vertex
   angular.dimSignedOffset = 12.f;                     // arc radius
+  angular.dimOverrides = {"#FF0000", "#00FFFF", "ByLayer", 1, 4};  // its own colors and whole seconds
+  st.drawing.cadAnnotations.push_back(angular);
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  angular.dimAngReflex = true;  // the same arms the long way round, 270 degrees (issue #1908)
+  angular.insZ = 7.0;
   st.drawing.cadAnnotations.push_back(angular);
   st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
 
@@ -1652,6 +1657,15 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
     if (l.find("REQ-366") != std::string::npos && l.find("export") != std::string::npos)
       loggedDims = true;
   CHECK(loggedDims);
+
+  {  // GoSurvey's own data keeps the angular dimensions' overrides too
+    AppCommandState own;
+    std::vector<std::string> ownLog;
+    REQUIRE(ImportDwgFile(own, p.c_str(), ownLog));
+    REQUIRE(own.drawing.cadAnnotations.size() == 6);
+    CHECK(own.drawing.cadAnnotations[4].dimOverrides.dimLineColor == "#00FFFF");
+    CHECK(own.drawing.cadAnnotations[4].dimOverrides.angularPrecision == 4);
+  }
 
   // Strip the GoSurvey JSON trailer (ADR-044) so the import below is FORCED through the real DWG
   // DIMENSION entities this test exists to verify, not GoSurvey's own lossless trailer shortcut
@@ -1686,7 +1700,7 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   for (const CadAnnotation& a : in.drawing.cadAnnotations)
     if (CadAnnotationIsDimension(a))
       dims.push_back(&a);
-  REQUIRE(dims.size() == 5);
+  REQUIRE(dims.size() == 6);
 
   auto findLinear = [&](double rotation) -> const CadAnnotation* {
     for (const CadAnnotation* a : dims)
@@ -1706,6 +1720,8 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   const CadAnnotation* ba = findKind(CadAnnotation::Kind::DimAligned, false);
   REQUIRE(ba != nullptr);
   CHECK(ba->dimensionStyleName == "GSDIM");
+  CHECK(ba->dimOverrides.textColor.empty());
+  CHECK(ba->dimOverrides.angularUnit == -1);
   CHECK(ba->dimExt1X + in.drawing.worldDocumentOriginX == Catch::Approx(0.0).margin(0.02));
   CHECK(ba->dimExt1Y + in.drawing.worldDocumentOriginY == Catch::Approx(0.0).margin(0.02));
   CHECK(ba->dimExt2X + in.drawing.worldDocumentOriginX == Catch::Approx(30.0).margin(0.02));
@@ -1736,12 +1752,60 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   CHECK(bg->dimExt2Y + in.drawing.worldDocumentOriginY == Catch::Approx(20.0).margin(0.02));
   CHECK(bg->dimSignedOffset == Catch::Approx(12.0).margin(0.05));
   CHECK(!bg->text.empty());
+  int between = 0, outside = 0;
+  for (const CadAnnotation& a : in.drawing.cadAnnotations) {
+    if (a.kind != CadAnnotation::Kind::DimAngular)
+      continue;
+    (a.dimAngReflex ? outside : between)++;
+    CHECK(a.text == (a.dimAngReflex ? "270\xC2\xB0" "00'00\"" : "90\xC2\xB0" "00'00\""));
+    CHECK(a.dimOverrides.textColor == "#FF0000");
+    CHECK(a.dimOverrides.dimLineColor == "#00FFFF");
+    CHECK(a.dimOverrides.extLineColor == "ByLayer");
+    CHECK(a.dimOverrides.angularUnit == 1);
+    CHECK(a.dimOverrides.angularPrecision == 4);
+  }
+  CHECK(between == 1);
+  CHECK(outside == 1);
 
   bool loggedImportDims = false;
   for (const auto& l : log)
     if (l.find("REQ-366") != std::string::npos && l.find("import") != std::string::npos)
       loggedImportDims = true;
   CHECK(loggedImportDims);
+}
+
+TEST_CASE("An angular dimension's own unit and precision fill in from its style", "[issue1926][annotate]") {
+  CadAnnotation a;
+  a.kind = CadAnnotation::Kind::DimAngular;
+  a.dimSignedOffset = 5.0;
+  a.dimExt1X = 10.0;
+  const double radians = (45.0 + 40.0 / 60.0 + 50.0 / 3600.0) * 3.14159265358979323846 / 180.0;
+  a.dimExt2X = 10.0 * std::cos(radians);
+  a.dimExt2Y = 10.0 * std::sin(radians);
+  DimensionStyle style;
+  const AngleDisplaySettings drawing{AngleDisplayType::DecimalDegrees, 3};
+  const auto shown = [&](int unit, int precision) {
+    a.dimOverrides.angularUnit = unit;
+    a.dimOverrides.angularPrecision = precision;
+    CadDimRefreshMeasurementText(&a, style, drawing);
+    return a.text;
+  };
+  CHECK(shown(-1, -1) == "45.681\xC2\xB0");
+  CHECK(shown(1, 0) == "46\xC2\xB0");
+  CHECK(shown(1, 1) == "45\xC2\xB0" "41'");
+  CHECK(shown(1, 2) == "45\xC2\xB0" "41'");
+  CHECK(shown(1, 3) == "45\xC2\xB0" "40'50\"");
+  CHECK(shown(1, 5) == "45\xC2\xB0" "40'50.0\"");
+  CHECK(shown(-1, 1) == "45.7\xC2\xB0");  // the style says nothing, so the drawing's unit
+  CHECK(shown(2, 2) == "50.76g");
+  CHECK(shown(3, 4) == "0.7973r");
+  style.props["angularFormat"] = "Radians";
+  CHECK(shown(-1, 3) == "0.797r");
+  style.props["angularFormat"] = "Degrees Minutes Seconds";
+  style.props["angularPrecision"] = "0d00'";
+  CHECK(shown(-1, -1) == "45.681\xC2\xB0");  // no override: the drawing's format, as before
+  CHECK(shown(-1, 4) == "45\xC2\xB0" "40'50\"");
+  CHECK(shown(1, -1) == "45\xC2\xB0" "41'");
 }
 
 TEST_CASE("Annotate Center Mark and Centerline ribbon commands create drawing geometry", "[issue804][annotate]") {
@@ -1800,4 +1864,56 @@ TEST_CASE("DWG import falls back an unsupported DIMENSION subtype to a skip log,
   CHECK(radiusLines == 1);  // aggregated, not one line per instance
   for (const CadAnnotation& a : in.drawing.cadAnnotations)
     CHECK_FALSE(CadAnnotationIsDimension(a));  // never mapped to a GoSurvey dimension kind
+}
+
+TEST_CASE("A 2-line angular DWG dimension opens as an angular dimension, and turned text keeps reading its way",
+          "[dwg][libredwg]") {
+  constexpr double kPi = 3.14159265358979323846;
+  ScratchDir dir("dim-ang2ln");
+  const auto p = (dir.path / "ang.dwg").string();
+  Dwg_Data* nd = dwg_new_Document(R_2000, /*imperial=*/0, /*loglevel=*/0);
+  REQUIRE(nd != nullptr);
+  Dwg_Object_BLOCK_HEADER* hdr = dwg_model_space_object(nd)->tio.object->tio.BLOCK_HEADER;
+  // Two crossing lines through (5, 5); the arc point picks the angle between +X and +Y.
+  dwg_point_3d a0{0.0, 5.0, 0.0}, a1{8.0, 5.0, 0.0}, b0{5.0, 0.0, 0.0}, b1{5.0, 15.0, 0.0}, text{8.0, 8.0, 0.0};
+  Dwg_Entity_DIMENSION_ANG2LN* angular = dwg_add_DIMENSION_ANG2LN(hdr, &b1, &a1, &b1, &text);
+  REQUIRE(angular != nullptr);
+  angular->xline1start_pt = {a0.x, a0.y, 0.0};
+  angular->xline1end_pt = {a1.x, a1.y, 0.0};
+  angular->xline2start_pt = {b0.x, b0.y, 0.0};
+  angular->xline2end_pt = {b1.x, b1.y, 0.0};
+  angular->def_pt.x = 8.0;
+  angular->def_pt.y = 9.0;  // radius 5
+  // A vertical line dimensioned in a UCS turned 58 degrees: its text runs down the drawing's page.
+  dwg_point_3d p1{20.0, 0.0, 0.0}, p2{20.0, 10.0, 0.0}, line{22.0, 0.0, 0.0};
+  const double ucsAngle = -58.0 * kPi / 180.0;
+  Dwg_Entity_DIMENSION_LINEAR* linear = dwg_add_DIMENSION_LINEAR(hdr, &p1, &p2, &line, kPi / 2.0);
+  REQUIRE(linear != nullptr);
+  linear->horiz_dir = -ucsAngle;
+  REQUIRE(dwg_write_file(p.c_str(), nd) == 0);
+  dwg_free(nd);
+  std::free(nd);
+
+  AppCommandState in;
+  std::vector<std::string> log;
+  REQUIRE(ImportDwgFile(in, p.c_str(), log));
+  REQUIRE(in.drawing.cadAnnotations.size() == 2);
+  const double ox = in.drawing.worldDocumentOriginX, oy = in.drawing.worldDocumentOriginY;
+  const CadAnnotation& ang = in.drawing.cadAnnotations[0];
+  REQUIRE(ang.kind == CadAnnotation::Kind::DimAngular);
+  CHECK(ang.dimAngVertexX + ox == Catch::Approx(5.0));
+  CHECK(ang.dimAngVertexY + oy == Catch::Approx(5.0));
+  CHECK(ang.dimSignedOffset == Catch::Approx(5.0));
+  CHECK(ang.dimExt1X + ox == Catch::Approx(8.0));   // the line stops short of the arc
+  CHECK(ang.dimExt2Y + oy == Catch::Approx(10.0));  // the line crosses the arc
+  CHECK(std::cos(in.drawing.cadAnnotations[1].rotationRad + kPi / 2.0) == Catch::Approx(1.0));
+
+  const auto again = (dir.path / "again.dwg").string();
+  REQUIRE(ExportDwgFile(in, again.c_str(), log));
+  AppCommandState back;
+  REQUIRE(ImportDwgFile(back, again.c_str(), log));
+  bool turned = false;
+  for (const CadAnnotation& a : back.drawing.cadAnnotations)
+    if (a.kind == CadAnnotation::Kind::DimLinear) turned = std::cos(a.rotationRad + kPi / 2.0) > 0.999;
+  CHECK(turned);
 }

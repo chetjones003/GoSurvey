@@ -17,7 +17,7 @@
 
 // MIRROR's commit (CadCommandsInternal.hpp, which holds internal-linkage helpers a test should not
 // pull in). Declared here so the degenerate-line guard can be driven directly.
-void FinishMirrorTransform(AppCommandState& st, float x0, float y0, float z0, float x1, float y1, float z1,
+void FinishMirrorTransform(AppCommandState& st, double x0, double y0, double z0, double x1, double y1, double z1,
                            bool eraseSource, std::vector<std::string>& log);
 // The one transform path every modify command commits through (modify/CadModifyInternal.hpp).
 void TransformSelection(AppCommandState& st, const GoSurvey::Document::SimilarityTransform& xf,

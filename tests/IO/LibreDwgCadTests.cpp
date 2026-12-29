@@ -65,7 +65,7 @@ TEST_CASE("Duplicated layouts and viewport controls persist through DWG and DXF 
       for (BITCODE_BL i = 0; i < raw.num_objects; ++i) {
         Dwg_Object* object = &raw.object[i];
         if (object->fixedtype == DWG_TYPE_VIEWPORT && object->tio.entity != nullptr &&
-            object->tio.entity->tio.VIEWPORT != nullptr) {
+            object->tio.entity->tio.VIEWPORT != nullptr && object->tio.entity->tio.VIEWPORT->id > 1) {  // 1 is the sheet
           rawViewportFlags = object->tio.entity->tio.VIEWPORT->status_flag;
           break;
         }

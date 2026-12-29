@@ -42,10 +42,10 @@ struct Ucs {
 /// Used for the status readout and for the "is this worth saving to `internal document payload`?" test, so it compares
 /// the whole frame rather than just the origin — a UCS rotated in place is emphatically not World.
 [[nodiscard]] inline bool IsWorld(const Ucs& u, double tol = 1e-9) {
-  auto near = [tol](double a, double b) { return std::fabs(a - b) <= tol; };
-  return near(u.origin.x, 0.0) && near(u.origin.y, 0.0) && near(u.origin.z, 0.0) && near(u.xAxis.x, 1.0) &&
-         near(u.xAxis.y, 0.0) && near(u.xAxis.z, 0.0) && near(u.yAxis.x, 0.0) && near(u.yAxis.y, 1.0) &&
-         near(u.yAxis.z, 0.0) && near(u.zAxis.x, 0.0) && near(u.zAxis.y, 0.0) && near(u.zAxis.z, 1.0);
+  auto same = [tol](double a, double b) { return std::fabs(a - b) <= tol; };
+  return same(u.origin.x, 0.0) && same(u.origin.y, 0.0) && same(u.origin.z, 0.0) && same(u.xAxis.x, 1.0) &&
+         same(u.xAxis.y, 0.0) && same(u.xAxis.z, 0.0) && same(u.yAxis.x, 0.0) && same(u.yAxis.y, 1.0) &&
+         same(u.yAxis.z, 0.0) && same(u.zAxis.x, 0.0) && same(u.zAxis.y, 0.0) && same(u.zAxis.z, 1.0);
 }
 
 /// True when the frame is orthonormal and right-handed to within \p tol.
@@ -72,10 +72,10 @@ struct Ucs {
 /// matters: a saved UCS and the active one can share an origin and differ only in rotation, and
 /// ticking that name would tell the user they are working in a frame they are not.
 [[nodiscard]] inline bool FramesMatch(const Ucs& a, const Ucs& b, double tol = 1e-6) {
-  auto near = [tol](const Vec3& p, const Vec3& q) {
+  auto same = [tol](const Vec3& p, const Vec3& q) {
     return std::fabs(p.x - q.x) <= tol && std::fabs(p.y - q.y) <= tol && std::fabs(p.z - q.z) <= tol;
   };
-  return near(a.origin, b.origin) && near(a.xAxis, b.xAxis) && near(a.yAxis, b.yAxis) && near(a.zAxis, b.zAxis);
+  return same(a.origin, b.origin) && same(a.xAxis, b.xAxis) && same(a.yAxis, b.yAxis) && same(a.zAxis, b.zAxis);
 }
 
 // ---------------------------------------------------------------------------------------------

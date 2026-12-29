@@ -12,17 +12,17 @@
 
 namespace {
 
-void AppendPathPoint(CadMultileader* ml, float x, float y, float z) {
+void AppendPathPoint(CadMultileader* ml, double x, double y, double z) {
   ml->pathXyz.push_back(x);
   ml->pathXyz.push_back(y);
   ml->pathXyz.push_back(z);
 }
 
-void InitMultileaderLabelAtLanding(CadMultileader* ml, float landX, float landY, float landZ,
+void InitMultileaderLabelAtLanding(CadMultileader* ml, double landX, double landY, double landZ,
                                    AppCommandState& st) {
-  const float mup = std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
-  const float plotH = std::max(st.drawing.activeMultileaderStyle.textSizeInches, 0.01f);
-  const float h = plotH * mup;
+  const double mup = std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
+  const double plotH = std::max(st.drawing.activeMultileaderStyle.textSizeInches, 0.01);
+  const double h = plotH * mup;
   CadAnnotation& a = ml->label;
   a.kind = CadAnnotation::Kind::Mtext;
   a.plottedHeightInches = plotH;
@@ -32,7 +32,7 @@ void InitMultileaderLabelAtLanding(CadMultileader* ml, float landX, float landY,
   a.insZ = landZ;
   // The frame from the insertion at the landing and the label's attachment, as every transform
   // reads it (a box placed above the landing jumped 2.6 heights on the first ROTATE).
-  CadMtextPlaceFrame(a, 22.f * h, 2.6f * h);
+  CadMtextPlaceFrame(a, 22.0 * h, 2.6 * h);
   a.text = StyleProperty(st.drawing.activeMultileaderStyle.props, "defaultText", "Multileader");
   StampActiveTextStyleOnNewText(st, a);
 }
@@ -88,11 +88,11 @@ void OpenMultileaderLabelEditor(AppCommandState& st, int multileaderIndex, bool 
   st.mtextRichEditorFocusRequest = true;
 }
 
-void CommitMleaderLandingAt(AppCommandState& st, float landX, float landY, std::vector<std::string>& log) {
+void CommitMleaderLandingAt(AppCommandState& st, double landX, double landY, std::vector<std::string>& log) {
   auto* mlSess = st.sessionAs<stepengine::MleaderSession>();
   if (!mlSess || mlSess->phase != stepengine::MleaderPhase::WaitLanding)
     return;
-  const float landZ = CadCommitElevation(st);
+  const double landZ = CadCommitElevation(st);
   PushUndoSnapshot(st, "MLEADER");
   CadMultileader ml;
   ml.styleName = st.drawing.activeMultileaderStyle.name;
@@ -173,7 +173,7 @@ void RemoveLeaderFromSelectedMultileader(AppCommandState& st, std::vector<std::s
   log.push_back("Remove Leader — multileader has only one branch.");
 }
 
-void CommitMleaderAddLeaderAt(AppCommandState& st, float tipX, float tipY, std::vector<std::string>& log) {
+void CommitMleaderAddLeaderAt(AppCommandState& st, double tipX, double tipY, std::vector<std::string>& log) {
   auto* addSess = st.sessionAs<stepengine::MleaderAddLeaderSession>();
   if (!addSess || addSess->editIndex < 0)
     return;
@@ -183,11 +183,11 @@ void CommitMleaderAddLeaderAt(AppCommandState& st, float tipX, float tipY, std::
   CadMultileader& ml = st.drawing.cadMultileaders[mi];
   if (ml.pathXyz.size() < 3)
     return;
-  float landX = 0.f;
-  float landY = 0.f;
-  float landZ = 0.f;
+  double landX = 0.0;
+  double landY = 0.0;
+  double landZ = 0.0;
   CadMultileaderLandingLocal(ml, &landX, &landY, &landZ);
-  const float tipZ = CadCommitElevation(st);
+  const double tipZ = CadCommitElevation(st);
   PushUndoSnapshot(st, "Add Leader");
   ml.extraLeaderPaths.push_back({tipX, tipY, tipZ, landX, landY, landZ});
   BumpCadGpuCache(st);

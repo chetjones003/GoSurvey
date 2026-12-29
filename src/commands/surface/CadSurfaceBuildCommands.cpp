@@ -1,11 +1,13 @@
 #include "CadCommandsInternal.hpp"
 #include "surface/CadSurfaceInternal.hpp"
 #include "CadCoordinateFrame.hpp"
+#include "ContentHash.hpp"
 #include <GoSurvey/Terrain/gridsurface.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
 #include <GoSurvey/Terrain/surfacestats.hpp>
 #include <GoSurvey/Terrain/surfacevolume.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
+#include <GoSurvey/Geometry/geom2d.hpp>
 #include <GoSurvey/Terrain/tinvolume.hpp>
 #include "GoSurvey/Survey/AlignmentGroundModel.hpp"
 #include <GoSurvey/IO/SurveyCsv.hpp>
@@ -74,14 +76,21 @@ bool ResolveDefinitionChain(const AppCommandState& st, std::uint64_t id, bool re
     const int vBegin = st.drawing.userPolylineOffsets[pi], vEnd = st.drawing.userPolylineOffsets[pi + 1];
     if (vEnd - vBegin < 2)
       return false;
-    for (int v = vBegin; v < vEnd; ++v) {
-      const size_t base = static_cast<size_t>(v);
-      if (base >= st.drawing.vertexCount())
-        return false;
-      out.verts.push_back({static_cast<double>(st.drawing.vertex(base).x) + st.drawing.worldDocumentOriginX,
-                           static_cast<double>(st.drawing.vertex(base).y) + st.drawing.worldDocumentOriginY,
-                           static_cast<double>(st.drawing.vertex(base).z)});
+    if (static_cast<size_t>(vEnd) > st.drawing.vertexCount())
+      return false;
+    std::vector<double> corners, bulges;
+    for (size_t v = static_cast<size_t>(vBegin); v < static_cast<size_t>(vEnd); ++v) {
+      corners.insert(corners.end(), {st.drawing.vertex(v).x, st.drawing.vertex(v).y, st.drawing.vertex(v).z});
+      bulges.push_back(v < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[v] : 0.0);
     }
+    // Curved segments follow the arc (issue #1908), not its chord.
+    std::vector<ray3d::Vec3> path;
+    SamplePlanBulgeChain(corners.data(), bulges.size(), closed, &bulges, path);
+    if (closed && path.size() > 1)
+      path.pop_back();  // the repeated first point
+    for (const auto& point : path)
+      out.verts.push_back({point.x + st.drawing.worldDocumentOriginX, point.y + st.drawing.worldDocumentOriginY,
+                           point.z});
     out.closed = closed;
     return true;
   }
@@ -150,6 +159,34 @@ bool VolumeClipRingLocalXy(const AppCommandState& st, std::uint64_t entityId,
   out->clear();
   if (entityId == 0)
     return true;
+  // A polyline's arcs become chords whose middle corners sit just outside the arc, by exactly enough that the ring's
+  // area is the true area: a curved clip gives the hand-math volume (issue #1908).
+  if (const EntityRef ref = FindEntityById(st, entityId); ref.valid() && ref.kind == EntityKind::Polyline) {
+    const auto pi = static_cast<size_t>(ref.index);
+    const auto& d = st.drawing;
+    if (pi + 1 < d.userPolylineOffsets.size() && pi < d.userPolylineClosed.size() && d.userPolylineClosed[pi]) {
+      const auto begin = static_cast<size_t>(d.userPolylineOffsets[pi]);
+      const auto end = std::min(static_cast<size_t>(d.userPolylineOffsets[pi + 1]), d.vertexCount());
+      for (size_t v = begin; v < end; ++v) {
+        const auto from = d.vertex(v), to = d.vertex(v + 1 < end ? v + 1 : begin);
+        out->push_back({from.x, from.y});
+        const double bulge = v < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[v] : 0.0;
+        const BulgeArcSpan arc = BulgeArc(from.x, from.y, to.x, to.y, bulge);
+        if (!arc.valid)
+          continue;
+        const int pieces = PlanBulgeArcSegmentCount(arc);
+        const double half = 0.5 * arc.sweep / pieces;
+        const double outer = arc.radius * half / std::sin(half);
+        for (int k = 1; k < 2 * pieces; ++k) {
+          const double angle = arc.startAngle + half * k, r = k % 2 ? outer : arc.radius;
+          out->push_back({arc.cx + r * std::cos(angle), arc.cy + r * std::sin(angle)});
+        }
+      }
+      if (out->size() >= 3)
+        return true;
+      out->clear();
+    }
+  }
   ResolvedChain chain;
   if (!ResolveDefinitionChain(st, entityId, /*requireClosed=*/true, chain) || chain.verts.size() < 3) {
     if (err)
@@ -294,6 +331,16 @@ TinBuildResult RunSurfaceBuild(const SurfaceBuildInputs& in) {
     return BuildTinVolumeSurface(in.volumeBaseVertsXyz, in.volumeBaseIndices, in.volumeCompVertsXyz,
                                  in.volumeCompIndices, in.originX, in.originY);
   TinBuildResult r = BuildTin(in.pts, in.constraints);
+  if (!in.flatRings.empty()) {
+    // A boundary drawn with no elevation says where the surface stops, not how high it is there (issue #1908):
+    // lay it on the ground the points make, then build again with it as an edge.
+    std::vector<TinConstraint> edges = in.constraints;
+    for (const auto& ring : in.flatRings) {
+      const std::vector<TinConstraint> laid = r.ok() ? TinRingOnSurface(r, ring) : TinRingAtDatum(ring);
+      edges.insert(edges.end(), laid.begin(), laid.end());
+    }
+    r = BuildTin(in.pts, edges);
+  }
   if (r.ok())
     TinCullByBoundaries(r.indices, r.vertsXyz, in.cullLoops);
   return r;
@@ -495,7 +542,7 @@ bool BuildCorridorSurface(AppCommandState& st, CadSurface& surface, std::vector<
       continue;
     kept.push_back(fl);
     for (const auto& v : chain.verts)
-      in.pts.push_back({v[0], v[1], static_cast<float>(v[2])});
+      in.pts.push_back({v[0], v[1], v[2]});
     AppendChainConstraints(chain, /*forceClosed=*/false, in.constraints, &in.constraintSourceIds, fl.entityId);
   }
   surface.corridorFeatureLines = std::move(kept);
@@ -529,6 +576,14 @@ bool BuildCorridorSurface(AppCommandState& st, CadSurface& surface, std::vector<
 
 } // namespace
 
+/// A line Field to Finish keeps up to date, whose code the library marks as a breakline.
+bool IsFieldBreakline(const EntityAttributes& attr, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib) {
+  if (attr.fieldToFinishKey.empty() || attr.id == 0) return false;
+  const std::string_view key(attr.fieldToFinishKey);
+  const GoSurvey::Survey::f2f::FieldCodeEntry* entry = lib.Find(key.substr(0, key.find(':')));
+  return entry && entry->breakline;
+}
+
 bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, bool invalidateCache = true) {
   const auto surfaceIt = std::find_if(st.drawing.cadSurfaces.begin(), st.drawing.cadSurfaces.end(),
                                      [&](const CadSurface& candidate) { return &candidate == &surface; });
@@ -540,9 +595,9 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
   auto elevation = [&](double x, double y, double* z) {
     return hasBuiltTin && TinElevationAt(surface.tin->vertsXyz, surface.tin->indices, x, y, z);
   };
-  bool changed = false;
+  bool changed = RefreshAutomaticSurfaceSpots(st, surface, id);
   for (CadAnnotation& label : st.drawing.cadAnnotations) {
-    if (label.surfaceLabelForId != id) continue;
+    if (label.surfaceLabelForId != id || label.surfaceLabelKind == kAutoSpotLabelKind) continue;
     if (!hasBuiltTin) {
       const std::string unavailable = "Surface value unavailable";
       if (label.text != unavailable) { label.text = unavailable; changed = true; }
@@ -580,7 +635,7 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
         if (dx * dx + dy * dy < nearestD2) { nearestD2 = dx * dx + dy * dy; nearest = &basin; }
       }
       if (nearest && nearestD2 < 1.e-6) {
-        label.text = "Watershed " + FormatLinear(nearest->area2d, st.displayLinearPrecision) + " sq ft";
+        label.text = "Watershed " + FormatLinear(nearest->area2d, st.displayLinearPrecision) + " " + AreaUnitLabel(st.drawing.drawingInsUnits);
         changed = true; valueAvailable = true;
       }
     }
@@ -593,23 +648,20 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
   auto legendCells = [&](const std::string& kind) {
     std::vector<std::string> cells = {"Range", "Upper bound", "Color"};
     if (!hasBuiltTin) return std::vector<std::string>{"Analysis", "Surface value unavailable", "—"};
-    const SurfaceStyle* style = SurfaceStyles::Find(st.drawing.surfaceStyles, surface.styleName);
+    const SurfaceStyle* style = SurfaceStyles::Resolve(st.drawing.surfaceStyles, surface.styleName);
     if (kind == "watershed") {
       const WatershedResult result = ComputeWatershed(surface.tin->vertsXyz, surface.tin->indices);
       for (const WatershedBasin& basin : result.basins) {
         cells.push_back("Basin " + std::to_string(basin.id));
-        cells.push_back(FormatLinear(basin.area2d, st.displayLinearPrecision) + " sq ft");
+        cells.push_back(FormatLinear(basin.area2d, st.displayLinearPrecision) + " " + AreaUnitLabel(st.drawing.drawingInsUnits));
         cells.push_back(basin.drain == DrainKind::Depression ? "depression" : basin.drain == DrainKind::Flat ? "flat" : "boundary");
       }
     } else if (kind == "contour" && style) {
       const SurfaceStats stats = ComputeSurfaceStats(surface.tin->vertsXyz, surface.tin->indices,
                                                       static_cast<int>(surface.breaklines.size()), surface.isVolumeSurface());
       std::vector<double> levels = style->userContourFt;
-      if (levels.empty() && style->minorIntervalFt > 0.0 && stats.built) {
-        const int first = static_cast<int>(std::ceil(stats.minZ / style->minorIntervalFt));
-        const int last = static_cast<int>(std::floor(stats.maxZ / style->minorIntervalFt));
-        if (last - first < 1000) for (int n = first; n <= last; ++n) levels.push_back(n * style->minorIntervalFt);
-      }
+      if (levels.empty() && stats.built && ContourLevelCount(stats.minZ, stats.maxZ, style->minorIntervalFt) <= 1000.0)
+        ContourLevels(stats.minZ, stats.maxZ, style->minorIntervalFt, &levels);
       for (double level : levels) { cells.push_back("Contour"); cells.push_back(FormatLinear(level, st.displayLinearPrecision)); cells.push_back("—"); }
     } else if (style) {
       const bool arrows = kind == "slopearrow";
@@ -633,11 +685,40 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
       table.cells = std::move(cells);
       table.cols = 3;
       if (table.cells.size() > 3) CadTableFitToContent(&table, st.drawing.modelUnitsPerPlottedInch);
+      table.cellAlignments.assign(table.cells.size(), kCadTableMiddleCenter);
       changed = true;
     }
   }
   if (changed && invalidateCache) BumpCadGpuCache(st);
   return changed;
+}
+
+/// What a surface linked to a scan is built from, as `CadSurface::builtInputs`. 0 for any other: those are small enough
+/// to be built again whenever the drawing changes.
+static std::uint64_t HashOfInputs(const CadSurface& surface, const SurfaceBuildInputs& in) {
+  if (!surface.scan.linked())
+    return 0;
+  ContentHash hash;
+  hash.add(in.pts.size()).add(in.constraints.size());
+  for (const TinInputPoint& p : in.pts)
+    hash.add(p.x).add(p.y).add(p.z);
+  for (const TinConstraint& c : in.constraints)
+    hash.add(c.ax).add(c.ay).add(c.az).add(c.bx).add(c.by).add(c.bz);
+  const auto addPairs = [&hash](const std::vector<std::pair<double, double>>& pairs) {
+    hash.add(pairs.size());
+    for (const auto& p : pairs)
+      hash.add(p.first).add(p.second);
+  };
+  for (const TinBoundaryLoop& loop : in.cullLoops) {
+    hash.add(loop.kind);
+    addPairs(loop.ring);
+  }
+  hash.add(in.flatRings.size());
+  for (const auto& ring : in.flatRings)
+    addPairs(ring);
+  addPairs(surface.swappedEdgePicks);
+  addPairs(surface.deletedEdgePicks);
+  return hash.value();
 }
 
 static bool BuildSurfaceFromSourcesImpl(AppCommandState& st, CadSurface& surface, std::vector<std::string>& log) {
@@ -724,6 +805,7 @@ static bool BuildSurfaceFromSourcesImpl(AppCommandState& st, CadSurface& surface
 
   // Replace the pointer, never write through it (architecture §11.5).
   surface.tin = std::move(tin);
+  surface.builtInputs = HashOfInputs(surface, in);
   ApplyDefinitionEdgeSwaps(surface);
   surface.lastBuildMessage = r.message;
 
@@ -745,6 +827,15 @@ bool BuildSurfaceFromSources(AppCommandState& st, CadSurface& surface, std::vect
   const bool built = BuildSurfaceFromSourcesImpl(st, surface, log);
   if (built) { RefreshSurfaceLabelValues(st, surface); RefreshSurfaceProfilesForSurface(st, surface); }
   return built;
+}
+
+void RebuildSurfaceFromSources(AppCommandState& st, size_t index, std::vector<std::string>& log) {
+  BuildSurfaceFromSources(st, st.drawing.cadSurfaces[index], log);
+  ReDrapeLinkedToSurface(st, index, log);  // ADR-069 (b)
+}
+
+std::uint64_t SurfaceIdAt(const AppCommandState& st, size_t index) {
+  return index < st.drawing.cadSurfaceAttrs.size() ? st.drawing.cadSurfaceAttrs[index].id : 0;
 }
 
 void RefreshSurfaceLegendTablesForStyle(AppCommandState& st, const std::string& styleName) {
@@ -782,6 +873,25 @@ void RefreshSurfaceProfilesForAlignment(AppCommandState& st, std::uint64_t align
   }
 }
 
+int AddSurface(AppCommandState& st, CadSurface s, std::vector<std::string>& log) {
+  // Bumped before the build (not after, as every other surface-mutating call site here does) so the
+  // freshly built surface's builtAtRevision already matches the revision this creation settles at —
+  // otherwise the very next TickSurfaceRebuilds tick would see it one revision stale and redispatch
+  // a redundant rebuild of a surface that was just built moments ago.
+  BumpCadGpuCache(st);
+  const bool built = BuildSurfaceFromSources(st, s, log);
+  if (!built && s.lastBuildMessage.empty())
+    s.lastBuildMessage = "Not built.";
+  if (!s.hasDefinition() && !s.tin)
+    log.push_back("Surface \"" + s.name + "\" created (empty — add points, breaklines or files, then rebuild).");
+
+  st.drawing.cadSurfaces.push_back(std::move(s));
+  AppendNewObjectAttrs(st, st.drawing.cadSurfaceAttrs, st.drawing.cadSurfaces.size(), ObjectLayerKind::Surface,
+                       st.drawing.cadSurfaces.back().name);  // REQ-361
+  EnsureAttrCounts(st);  // owns attribute-array growth for every entity type, surfaces included
+  return static_cast<int>(st.drawing.cadSurfaces.size()) - 1;
+}
+
 int CreateSurfaceFromPointGroups(AppCommandState& st, const std::string& name,
                                  const std::vector<std::string>& groupNames,
                                  std::vector<std::string>& log) {
@@ -793,25 +903,10 @@ int CreateSurfaceFromPointGroups(AppCommandState& st, const std::string& name,
     log.push_back("A surface named \"" + name + "\" already exists.");
     return -1;
   }
-  // Bumped before the build (not after, as every other surface-mutating call site here does) so the
-  // freshly built surface's builtAtRevision already matches the revision this creation settles at —
-  // otherwise the very next TickSurfaceRebuilds tick would see it one revision stale and redispatch
-  // a redundant rebuild of a surface that was just built moments ago.
-  BumpCadGpuCache(st);
   CadSurface s;
   s.name = name;
   s.sourcePointGroups = groupNames;
-  const bool built = BuildSurfaceFromSources(st, s, log);
-  if (!built && s.lastBuildMessage.empty())
-    s.lastBuildMessage = "Not built.";
-  if (groupNames.empty() && !s.tin)
-    log.push_back("Surface \"" + name + "\" created (empty — add points, breaklines or files, then rebuild).");
-
-  st.drawing.cadSurfaces.push_back(std::move(s));
-  AppendNewObjectAttrs(st, st.drawing.cadSurfaceAttrs, st.drawing.cadSurfaces.size(), ObjectLayerKind::Surface,
-                       st.drawing.cadSurfaces.back().name);  // REQ-361
-  EnsureAttrCounts(st);  // owns attribute-array growth for every entity type, surfaces included
-  return static_cast<int>(st.drawing.cadSurfaces.size()) - 1;
+  return AddSurface(st, std::move(s), log);
 }
 
 int CreateSurfaceFromVolumeParents(AppCommandState& st, const std::string& name, const std::string& baseName,
@@ -925,7 +1020,13 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
     }
   }
   bool invalidatedMissingLabel = false;
-  for (CadAnnotation& label : st.drawing.cadAnnotations) {
+  for (std::size_t i = st.drawing.cadAnnotations.size(); i-- > 0;) {
+    CadAnnotation& label = st.drawing.cadAnnotations[i];
+    if (label.surfaceLabelKind == kAutoSpotLabelKind && !presentSurfaceIds.count(label.surfaceLabelForId)) {
+      EraseCadAnnotationAtIndex(st, i);
+      invalidatedMissingLabel = true;
+      continue;
+    }
     if (label.surfaceLabelForId != 0 && presentSurfaceIds.find(label.surfaceLabelForId) == presentSurfaceIds.end() &&
         label.text != "Surface value unavailable") {
       label.text = "Surface value unavailable";
@@ -968,6 +1069,7 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
       std::shared_ptr<CadTin> tin = ToLocalTin(r, job.originX, job.originY);
       if (tin) {
         surface.tin = std::move(tin);  // replace the pointer, never write through it (§11.5)
+        surface.builtInputs = job.inputs;
         ApplyDefinitionEdgeSwaps(surface);
         surface.lastBuildMessage = r.message;
         std::string msg = "Surface \"" + surface.name + "\": " + std::to_string(surface.vertexCount()) +
@@ -1035,19 +1137,20 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
 
     // A fixed triangulation (a TIN imported from a Civil 3D DWG) has no sources to rebuild from, so a
     // revision change must leave it alone rather than "rebuild" it from nothing.
-    if (surface.tin && !surface.isVolumeSurface() && surface.sourcePointGroups.empty() &&
-        surface.sourcePointFiles.empty() && surface.addedPointXyz.empty() && surface.breaklines.empty() &&
-        surface.contourSources.empty() && surface.boundaries.empty() && surface.movedPoints.empty() &&
-        surface.corridorFeatureLines.empty()) {
+    const auto keepTriangulation = [&] {
       const bool refreshedLabels = RefreshSurfaceLabelValues(st, surface, false);
       const bool refreshedProfiles = RefreshSurfaceProfilesForSurface(st, surface, false);
       if (refreshedLabels || refreshedProfiles) BumpCadGpuCacheOnly(st);
       surface.builtAtRevision = st.cadGpuRevision;
+    };
+    if (surface.tin && !surface.isVolumeSurface() && !surface.hasDefinition()) {
+      keepTriangulation();
       continue;
     }
 
     std::vector<std::string> resolveLog;
     SurfaceBuildInputs inputs;
+    std::uint64_t inputsHash = 0;
     if (surface.isVolumeSurface()) {
       std::string why;
       if (!FillVolumeSurfaceInputs(st, surface, /*waitForParentsCurrent=*/true, &inputs, &why)) {
@@ -1081,6 +1184,12 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
       surface.lastBuildMessage = "Not rebuilt: " + inputs.incompleteReason + ".";
       continue;
     }
+    inputsHash = HashOfInputs(surface, inputs);
+    if (surface.scan.linked() && surface.tin && surface.builtInputs == inputsHash) {
+      keepTriangulation();
+      surface.lastBuildIncomplete = false;
+      continue;
+    }
     }
 
     auto job = std::make_unique<SurfaceJob>();
@@ -1088,6 +1197,7 @@ void TickSurfaceRebuilds(AppCommandState& st, std::vector<std::string>& log) {
     job->generation = st.cadGpuRevision;
     job->originX = st.drawing.worldDocumentOriginX;
     job->originY = st.drawing.worldDocumentOriginY;
+    job->inputs = inputsHash;
     SurfaceJob* jobPtr = job.get();
     jobPtr->thread = std::thread([jobPtr, in = std::move(inputs)]() {
       if (jobPtr->cancel.load(std::memory_order_acquire)) {
@@ -1115,6 +1225,9 @@ bool VolumeDashboardReady(const AppCommandState& st, std::uint64_t baseId, std::
       *whyNot = "a picked surface no longer exists";
     return false;
   }
+  std::vector<std::pair<double, double>> clip;
+  if (!VolumeClipRingLocalXy(st, st.volumeDashboard.clipEntityId, &clip, whyNot))
+    return false;
   const CadSurface& baseSurf = st.drawing.cadSurfaces[static_cast<size_t>(baseIx)];
   const CadSurface& compSurf = st.drawing.cadSurfaces[static_cast<size_t>(compIx)];
   if (baseSurf.builtAtRevision != st.cadGpuRevision || compSurf.builtAtRevision != st.cadGpuRevision) {
@@ -1155,7 +1268,7 @@ void TickVolumeDashboard(AppCommandState& st) {
       dash.mapCutTrianglesXyz = std::move(dash.job->cutTrianglesXyz);
       dash.mapFillTrianglesXyz = std::move(dash.job->fillTrianglesXyz);
       RememberVolumeResult(st, dash.lastResult, SurfaceNameForId(st, dash.baseSurfaceId),
-                           SurfaceNameForId(st, dash.comparisonSurfaceId));
+                           SurfaceNameForId(st, dash.comparisonSurfaceId), dash.resultForClipEntityId, true);
     }
     dash.job.reset();
   }
@@ -1214,55 +1327,235 @@ void TickVolumeDashboard(AppCommandState& st) {
   dash.job = std::move(job);
 }
 
+namespace {
+
+bool OnGradingEdge(double x, double y, double ax, double ay, double bx, double by) {
+  const double dx = bx - ax, dy = by - ay;
+  const double length = dx * dx + dy * dy;
+  const double t = length > 0.0 ? std::clamp(((x - ax) * dx + (y - ay) * dy) / length, 0.0, 1.0) : 0.0;
+  return std::hypot(x - (ax + t * dx), y - (ay + t * dy)) <= kTinPlanEpsilon;
+}
+
+}  // namespace
+
+bool GradingMemberContainsSpot(const CadGradingGroupMember& member, double x, double y) {
+  if (!member.infill || !member.strips) return false;
+  for (const auto& strip : *member.strips) {
+    if (strip.size() < 9 || strip.size() % 3 != 0) continue;
+    std::vector<std::pair<double, double>> ring;
+    ring.reserve(strip.size() / 3);
+    for (size_t i = 0; i < strip.size(); i += 3) ring.emplace_back(strip[i], strip[i + 1]);
+    if (!TinPointInPolygon(x, y, ring)) continue;
+    for (size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+      const auto [ax, ay] = ring[j];
+      const auto [bx, by] = ring[i];
+      if (OnGradingEdge(x, y, ax, ay, bx, by)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool GradingMemberContainsOutlet(const CadGradingGroupMember& member, const std::array<double, 4>& outlet) {
+  if (!member.infill || !member.strips) return false;
+  const auto [x1, y1, x2, y2] = outlet;
+  if (x1 == x2 && y1 == y2 && GradingMemberContainsSpot(member, x1, y1)) return true;
+  for (const auto& strip : *member.strips) {
+    if (strip.size() < 9 || strip.size() % 3 != 0) continue;
+    for (size_t i = 0, j = strip.size() - 3; i < strip.size(); j = i, i += 3) {
+      const double ax = strip[j], ay = strip[j + 1], bx = strip[i], by = strip[i + 1];
+      if (OnGradingEdge(x1, y1, ax, ay, bx, by) && OnGradingEdge(x2, y2, ax, ay, bx, by)) return true;
+    }
+  }
+  return false;
+}
+
+bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members, SurfaceBuildInputs& in,
+                              std::string* why) {
+  const auto refuse = [why](std::string reason) {
+    if (why) *why = std::move(reason);
+    return false;
+  };
+  for (const auto& member : members) {
+    if (!member.strips) return refuse("missing baked grading strips");
+    for (const auto& strip : *member.strips) {
+      if (((member.infill && (strip.size() < 9 || strip.size() % 3 != 0)) ||
+           (!member.infill && strip.size() != 12)) ||
+          !std::all_of(strip.begin(), strip.end(), [](double v) { return std::isfinite(v); }))
+        return refuse("invalid baked grading strip");
+      if (member.infill) {
+        std::string polygonError;
+        if (!IsSimpleInfillPolygon(strip, &polygonError)) return refuse("infill " + polygonError);
+      }
+      ResolvedChain chain;
+      TinBoundaryLoop loop;
+      loop.kind = TinBoundaryKind::Clip;
+      for (size_t v = 0; v < strip.size(); v += 3) {
+        const double x = strip[v] + in.originX, y = strip[v + 1] + in.originY;
+        chain.verts.push_back({x, y, strip[v + 2]});
+        loop.ring.emplace_back(x, y);
+      }
+      AppendChainConstraints(chain, true, in.constraints, &in.constraintSourceIds, member.gradingId);
+      in.cullLoops.push_back(std::move(loop));
+    }
+    if (member.breaklines)  // ADR-0020: ridge and valley lines hold the regraded surface's folds
+      for (const auto& line : *member.breaklines) {
+        if (line.size() < 6 || line.size() % 3 != 0 ||
+            !std::all_of(line.begin(), line.end(), [](double v) { return std::isfinite(v); }))
+          return refuse("invalid grading ridge or valley line");
+        ResolvedChain chain;
+        for (size_t v = 0; v < line.size(); v += 3) chain.verts.push_back({line[v] + in.originX, line[v + 1] + in.originY, line[v + 2]});
+        AppendChainConstraints(chain, false, in.constraints, &in.constraintSourceIds, member.gradingId);
+      }
+    if (!member.spots) continue;
+    const auto& spots = *member.spots;
+    if (spots.size() % 3 != 0 || !std::all_of(spots.begin(), spots.end(), [](double v) { return std::isfinite(v); }))
+      return refuse("invalid grading spot elevations");
+    for (size_t i = 0; i < spots.size(); i += 3) {
+      if (!GradingMemberContainsSpot(member, spots[i], spots[i + 1]))
+        return refuse("a spot must be strictly inside the member");
+      in.pts.push_back({spots[i] + in.originX, spots[i + 1] + in.originY, spots[i + 2]});
+    }
+  }
+  if (!TinFindCrossingConflicts(in.constraints).empty())
+    return refuse("grading strips cross at different elevations");
+  return true;
+}
+
+void SinkGradingSumps(const std::vector<CadDrain>& drains, SurfaceBuildInputs& in) {
+  std::vector<const CadDrain*> sumps;
+  for (const CadDrain& d : drains)
+    if (d.sumpDepthFt > 0.0 && d.sumpRadiusFt > 0.0) sumps.push_back(&d);
+  if (sumps.empty()) return;
+  const TinBuildResult first = RunSurfaceBuild(in);
+  const std::shared_ptr<CadTin> plain = first.ok() ? ToLocalTin(first, in.originX, in.originY) : nullptr;
+  if (!plain) return;  // the real build reports why
+  const TinSurfaceQuery grade(plain->vertsXyz, plain->indices);
+  struct Sump {
+    double x, y, depth, radius;  // world plan position
+  };
+  std::vector<Sump> on;
+  for (const CadDrain* d : sumps)
+    if (double z = 0.0; grade.elevationAt(d->x, d->y, &z))  // a drain off this group leaves it alone
+      on.push_back({d->x + in.originX, d->y + in.originY, d->sumpDepthFt, d->sumpRadiusFt});
+  if (on.empty()) return;
+  // How far the sumps sink the grade at world (x, y): each one's depth at its drain, nothing past its radius.
+  const auto dip = [&on](double x, double y) {
+    double sum = 0.0;
+    for (const Sump& s : on) sum += s.depth * std::max(0.0, 1.0 - std::hypot(x - s.x, y - s.y) / s.radius);
+    return sum;
+  };
+  // The strips' edges are breaklines, which would hold the grade up through a sump, so each edge is split where it
+  // crosses a sump's rim and where it passes nearest the drain, and every vertex inside a sump sinks with it.
+  std::vector<TinConstraint> split;
+  std::vector<std::uint64_t> splitIds;
+  std::vector<std::array<double, 2>> nodes;  // every constraint vertex, so a sump point never lands on one
+  for (size_t i = 0; i < in.constraints.size(); ++i) {
+    const TinConstraint& c = in.constraints[i];
+    const double dx = c.bx - c.ax, dy = c.by - c.ay, len2 = dx * dx + dy * dy;
+    std::vector<double> ts;  // where along the edge, 0 to 1, it crosses a rim or passes nearest a drain
+    for (const Sump& s : on) {
+      if (len2 <= 0.0) break;
+      // |a + t d - drain| = radius: t = -b -/+ sqrt(disc), and -b is the point nearest the drain.
+      const double fx = c.ax - s.x, fy = c.ay - s.y, b = (fx * dx + fy * dy) / len2;
+      const double disc = b * b - (fx * fx + fy * fy - s.radius * s.radius) / len2;
+      if (disc <= 0.0) continue;  // the edge misses the sump
+      for (const double t : {-b, -b - std::sqrt(disc), -b + std::sqrt(disc)}) ts.push_back(t);
+    }
+    std::sort(ts.begin(), ts.end());
+    const double minStep = len2 > 0.0 ? kTinPlanEpsilon / std::sqrt(len2) : 1.0;
+    std::vector<double> keep{0.0};
+    for (const double t : ts)
+      if (t - keep.back() > minStep && 1.0 - t > minStep) keep.push_back(t);
+    keep.push_back(1.0);
+    const auto at = [&](double t) {
+      const double x = c.ax + t * dx, y = c.ay + t * dy;
+      return std::array<double, 3>{x, y, c.az + t * (c.bz - c.az) - dip(x, y)};
+    };
+    for (size_t k = 0; k + 1 < keep.size(); ++k) {
+      const auto a = at(keep[k]), b = at(keep[k + 1]);
+      split.push_back({a[0], a[1], a[2], b[0], b[1], b[2]});
+      if (i < in.constraintSourceIds.size()) splitIds.push_back(in.constraintSourceIds[i]);
+      nodes.push_back({a[0], a[1]});
+    }
+    nodes.push_back({c.bx, c.by});
+  }
+  in.constraints = std::move(split);
+  if (!in.constraintSourceIds.empty()) in.constraintSourceIds = std::move(splitIds);
+  // Explicit grading spots describe the grade a sump is cut into, as the breaklines do (ADR-0020), so they sink with
+  // it. A generated sump point at a spot would compete with it.
+  const auto authoredSpots = in.pts.size();
+  for (TinInputPoint& p : in.pts) p.z -= dip(p.x, p.y);
+  const auto onNode = [&nodes](double x, double y) {
+    return std::any_of(nodes.begin(), nodes.end(), [x, y](const std::array<double, 2>& n) {
+      return std::hypot(n[0] - x, n[1] - y) <= kTinPlanEpsilon;
+    });
+  };
+  // Each sump's drain and rim, unless a breakline vertex already stands there and carries the sunk grade.
+  const auto add = [&](double x, double y) {
+    double z = 0.0;
+    const bool atSpot = std::any_of(in.pts.begin(), in.pts.begin() + static_cast<std::ptrdiff_t>(authoredSpots),
+                                    [x, y](const TinInputPoint& p) {
+                                      return std::abs(p.x - x) <= kTinPlanEpsilon && std::abs(p.y - y) <= kTinPlanEpsilon;
+                                    });
+    if (!atSpot && !onNode(x, y) && grade.elevationAt(x - in.originX, y - in.originY, &z))
+      in.pts.push_back({x, y, z - dip(x, y)});
+  };
+  const double turn = 2.0 * std::acos(-1.0) / kGradingSumpRimPoints;
+  for (const Sump& s : on) {
+    add(s.x, s.y);
+    for (int k = 0; k < kGradingSumpRimPoints; ++k) add(s.x + s.radius * std::cos(k * turn), s.y + s.radius * std::sin(k * turn));
+  }
+}
+
+std::shared_ptr<CadTin> BuildGradingGroupTin(const std::vector<CadGradingGroupMember>& members,
+                                             const std::vector<CadDrain>& drains, double originX, double originY,
+                                             std::string* why) {
+  SurfaceBuildInputs in;
+  in.originX = originX;
+  in.originY = originY;
+  if (!AppendGradingGroupInputs(members, in, why)) return nullptr;
+  SinkGradingSumps(drains, in);
+  const TinBuildResult r = RunSurfaceBuild(in);
+  if (r.conflictingDuplicates > 0 || r.constraintsUnresolved > 0) {
+    if (why) *why = "conflicting grading elevations or unresolved grading boundary edges";
+    return nullptr;
+  }
+  if (!r.ok()) {
+    if (why) *why = r.message;
+    return nullptr;
+  }
+  auto tin = ToLocalTin(r, originX, originY);
+  if (!tin && why) *why = "boundaries left no surface";
+  return tin;
+}
+
+
+int SurfaceBreaklineCount(const AppCommandState& st, const CadSurface& surface) {
+  int count = static_cast<int>(surface.breaklines.size());
+  if (!surface.fieldToFinishBreaklines) return count;
+  for (const EntityAttributes& attr : st.drawing.userPolylineAttrs)
+    if (IsFieldBreakline(attr, st.drawing.fieldToFinish.library) &&
+        std::none_of(surface.breaklines.begin(), surface.breaklines.end(),
+                     [&](const CadSurfaceBreakline& b) { return b.entityId == attr.id; }))
+      ++count;
+  return count;
+}
+
 SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface, std::vector<std::string>& log) {
   SurfaceBuildInputs in;
   in.originX = st.drawing.worldDocumentOriginX;
   in.originY = st.drawing.worldDocumentOriginY;
 
   if (surface.gradingGroup) {
-    for (const auto& member : surface.gradingMembers) {
-      if (!member.strips) {
-        in.inputsIncomplete = true;
-        in.incompleteReason = "missing baked grading strips";
-        log.push_back("Surface \"" + surface.name + "\": " + in.incompleteReason);
-        return in;
-      }
-      for (const auto& strip : *member.strips) {
-        if (((member.infill && (strip.size() < 9 || strip.size() % 3 != 0)) ||
-             (!member.infill && strip.size() != 12)) ||
-            !std::all_of(strip.begin(), strip.end(),
-                         [](double v) { return std::isfinite(v); })) {
-          in.inputsIncomplete = true;
-          in.incompleteReason = "invalid baked grading strip";
-          log.push_back("Surface \"" + surface.name + "\": " + in.incompleteReason);
-          return in;
-        }
-        if (member.infill) {
-          std::string polygonError;
-          if (!IsSimpleInfillPolygon(strip, &polygonError)) {
-            in.inputsIncomplete = true;
-            in.incompleteReason = "infill " + polygonError;
-            log.push_back("Surface \"" + surface.name + "\": " + in.incompleteReason);
-            return in;
-          }
-        }
-        ResolvedChain chain;
-        TinBoundaryLoop loop;
-        loop.kind = TinBoundaryKind::Clip;
-        for (size_t v = 0; v < strip.size(); v += 3) {
-          const double x = strip[v] + in.originX, y = strip[v + 1] + in.originY;
-          chain.verts.push_back({x, y, strip[v + 2]});
-          loop.ring.emplace_back(x, y);
-        }
-        AppendChainConstraints(chain, true, in.constraints, &in.constraintSourceIds, member.gradingId);
-        in.cullLoops.push_back(std::move(loop));
-      }
-    }
-    if (!TinFindCrossingConflicts(in.constraints).empty()) {
+    std::string why;
+    if (!AppendGradingGroupInputs(surface.gradingMembers, in, &why)) {
       in.inputsIncomplete = true;
-      in.incompleteReason = "grading strips cross at different elevations";
+      in.incompleteReason = why;
       log.push_back("Surface \"" + surface.name + "\": " + in.incompleteReason);
+      return in;
     }
+    SinkGradingSumps(st.drawing.drains, in);
     return in;
   }
 
@@ -1277,7 +1570,7 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
     for (int pi : ResolvePointGroup(st, st.drawing.pointGroups[static_cast<size_t>(gi)], &log)) {
       const SurveyPoint& p = st.drawing.surveyPoints[static_cast<size_t>(pi)];
       in.pts.push_back({p.easting + st.drawing.worldDocumentOriginX, p.northing + st.drawing.worldDocumentOriginY,
-                        static_cast<float>(p.elevation)});
+                        static_cast<double>(p.elevation)});
     }
   }
   (void)unresolvedGroups;
@@ -1301,9 +1594,39 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
       in.pts.push_back({p.easting, p.northing, p.elevation});
   }
 
+  if (surface.scan.points)
+    for (size_t i = 0; i + 2 < surface.scan.points->size(); i += 3) {
+      const double* p = surface.scan.points->data() + i;
+      in.pts.push_back({p[0] + in.originX, p[1] + in.originY, p[2]});
+    }
+
+  if (surface.fieldToFinishPoints) {
+    namespace f2f = GoSurvey::Survey::f2f;
+    const f2f::FieldCodeLibrary& lib = st.drawing.fieldToFinish.library;
+    for (const SurveyPoint& p : st.drawing.surveyPoints) {
+      const auto actions = f2f::ParseFieldRawDescription(p.rawDescription, lib);
+      bool matchedAny = false;
+      bool includePoint = false;
+      for (const f2f::ParsedCodeAction& act : actions) {
+        const f2f::FieldCodeEntry* entry = lib.Find(act.code);
+        if (!entry) continue;
+        matchedAny = true;
+        if (entry->connect3d && (entry->breakline || entry->kind == f2f::FeatureKind::Point)) {
+          includePoint = true;
+          break;
+        }
+      }
+      if (!matchedAny || includePoint) {
+        in.pts.push_back({p.easting + st.drawing.worldDocumentOriginX, p.northing + st.drawing.worldDocumentOriginY,
+                          static_cast<double>(p.elevation)});
+      }
+    }
+  }
+
   ApplyDefinitionPointEdits(surface, in);
 
   std::vector<CadSurfaceBreakline> resolvedBreaklines;
+  std::unordered_set<std::uint64_t> seenBreaklineIds;
   int droppedBreaklines = 0;
   for (const CadSurfaceBreakline& bl : surface.breaklines) {
     ResolvedChain chain;
@@ -1312,12 +1635,26 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
       continue;
     }
     resolvedBreaklines.push_back(bl);
+    seenBreaklineIds.insert(bl.entityId);
     AppendChainConstraints(chain, /*forceClosed=*/false, in.constraints, &in.constraintSourceIds, bl.entityId);
   }
   surface.breaklines = std::move(resolvedBreaklines);
   if (droppedBreaklines > 0)
     log.push_back("Surface \"" + surface.name + "\": " + std::to_string(droppedBreaklines) +
                   " breakline(s) no longer exist and were removed from the definition.");
+
+  // Issue #1860 Slice 3: live Field-to-Finish breaklines (all managed polylines whose code has breakline == true).
+  if (surface.fieldToFinishBreaklines) {
+    namespace f2f = GoSurvey::Survey::f2f;
+    const f2f::FieldCodeLibrary& lib = st.drawing.fieldToFinish.library;
+    for (const EntityAttributes& attr : st.drawing.userPolylineAttrs) {
+      if (seenBreaklineIds.count(attr.id) != 0 || !IsFieldBreakline(attr, lib)) continue;
+      ResolvedChain chain;
+      if (!ResolveDefinitionChain(st, attr.id, /*requireClosed=*/false, chain)) continue;
+      seenBreaklineIds.insert(attr.id);
+      AppendChainConstraints(chain, /*forceClosed=*/false, in.constraints, &in.constraintSourceIds, attr.id);
+    }
+  }
 
   std::vector<CadSurfaceBreakline> resolvedContours;
   int droppedContours = 0;
@@ -1344,7 +1681,6 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
       continue;
     }
     resolvedBoundaries.push_back(b);
-    AppendChainConstraints(chain, /*forceClosed=*/true, in.constraints, &in.constraintSourceIds, b.entityId);
     TinBoundaryLoop loop;
     loop.kind = b.kind == CadBoundaryKind::Outer ? TinBoundaryKind::Outer
               : b.kind == CadBoundaryKind::Hide  ? TinBoundaryKind::Hide
@@ -1353,6 +1689,17 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
                                                  : TinBoundaryKind::Clip;
     for (const auto& v : chain.verts)
       loop.ring.push_back({v[0], v[1]});
+    if (std::all_of(chain.verts.begin(), chain.verts.end(), [](const auto& v) { return v[2] == 0.0; })) {
+      std::vector<std::pair<double, double>> ring;
+      if (VolumeClipRingLocalXy(st, b.entityId, &ring, nullptr)) {  // holds the true area where the boundary curves
+        for (auto& p : ring)
+          p = {p.first + in.originX, p.second + in.originY};
+        loop.ring = std::move(ring);
+      }
+      in.flatRings.push_back(loop.ring);
+    } else {
+      AppendChainConstraints(chain, /*forceClosed=*/true, in.constraints, &in.constraintSourceIds, b.entityId);
+    }
     in.cullLoops.push_back(std::move(loop));
   }
   surface.boundaries = std::move(resolvedBoundaries);
@@ -1366,7 +1713,8 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
       if (loop.kind == TinBoundaryKind::Clip)
         clips.push_back(&loop);
     }
-    if (!clips.empty()) {
+    // A clip with no elevation needs the shots outside it too: they give the ground along its edge.
+    if (!clips.empty() && in.flatRings.empty()) {
       std::vector<TinInputPoint> kept;
       kept.reserve(in.pts.size());
       for (const TinInputPoint& p : in.pts) {

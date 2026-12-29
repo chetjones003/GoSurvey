@@ -168,37 +168,38 @@ struct StretchWindow {
   bool planWindow = true;
 };
 
-/// Re-centres \p arc on its moved endpoints, keeping its sweep (D-2026-08-24-d).
+/// Refits \p arc through its moved endpoints, keeping its height over its chord as AutoCAD does (issue #1908).
 ///
-/// C' = M' - (1/2)·cot(s/2)·Rot90CW(V'), where M' is the midpoint of the new endpoints, V' the new
-/// chord and s the sweep. Returns false, leaving the arc unchanged and adding the reason to \p log,
-/// if the sweep is degenerate, the endpoints would coincide, or the radius would collapse. Not for a
+/// The height is (c/2)·tan(s/4) for chord c and sweep s, so tan(s'/4) = tan(s/4)·c/c'. Then C' = M' - (1/2)·cot(s'/2)·Rot90CW(V'),
+/// where M' is the midpoint of the new endpoints and V' the new chord. Returns false, leaving the arc unchanged and adding
+/// the reason to \p log, if the sweep is degenerate, the endpoints would coincide, or the radius would collapse. Not for a
 /// full-circle sweep, whose endpoints coincide (see \ref StretchArc).
-inline bool RecomputeArcFromEndpoints(CadArc& arc, float newStartX, float newStartY, float newEndX, float newEndY,
+inline bool RecomputeArcFromEndpoints(CadArc& arc, double newStartX, double newStartY, double newEndX, double newEndY,
                                       std::vector<std::string>* log) {
-  const float s = arc.sweepRad;
-  const float halfS = 0.5f * s;
-  const float sinHalf = std::sin(halfS);
-  if (std::fabs(sinHalf) < 1e-6f) {
-    if (log)
-      log->push_back("STRETCH — arc endpoint stretch skipped (degenerate sweep); object unchanged.");
-    return false;
-  }
-  const float vx = newEndX - newStartX, vy = newEndY - newStartY;
-  const float chordLen = std::hypot(vx, vy);
-  if (chordLen < 1e-4f) {
+  const double chordWas = 2.0 * arc.r * std::fabs(std::sin(0.5 * arc.sweepRad));
+  const double chordLen = std::hypot(newEndX - newStartX, newEndY - newStartY);
+  if (chordLen < 1e-4) {
     if (log)
       log->push_back("STRETCH — arc endpoints would coincide; object left unchanged.");
     return false;
   }
-  const float mx = 0.5f * (newStartX + newEndX);
-  const float my = 0.5f * (newStartY + newEndY);
-  const float rvx = vy, rvy = -vx;  // Rot90CW(V')
-  const float cotHalf = std::cos(halfS) / sinHalf;
-  const float cx = mx - 0.5f * cotHalf * rvx;
-  const float cy = my - 0.5f * cotHalf * rvy;
-  const float r = std::hypot(newStartX - cx, newStartY - cy);
-  if (r < 1e-4f) {
+  const double s = 4.0 * std::atan2(std::tan(0.25 * arc.sweepRad) * chordWas, chordLen);
+  const double halfS = 0.5 * s;
+  const double sinHalf = std::sin(halfS);
+  if (std::fabs(sinHalf) < 1e-6) {
+    if (log)
+      log->push_back("STRETCH — arc endpoint stretch skipped (degenerate sweep); object unchanged.");
+    return false;
+  }
+  const double vx = newEndX - newStartX, vy = newEndY - newStartY;
+  const double mx = 0.5 * (newStartX + newEndX);
+  const double my = 0.5 * (newStartY + newEndY);
+  const double rvx = vy, rvy = -vx;  // Rot90CW(V')
+  const double cotHalf = std::cos(halfS) / sinHalf;
+  const double cx = mx - 0.5 * cotHalf * rvx;
+  const double cy = my - 0.5 * cotHalf * rvy;
+  const double r = std::hypot(newStartX - cx, newStartY - cy);
+  if (r < 1e-4) {
     if (log)
       log->push_back("STRETCH — arc stretch would collapse its radius; object left unchanged.");
     return false;
@@ -207,7 +208,8 @@ inline bool RecomputeArcFromEndpoints(CadArc& arc, float newStartX, float newSta
   arc.cy = cy;
   arc.r = r;
   arc.startRad = std::atan2(newStartY - cy, newStartX - cx);
-  return true;  // the sweep is unchanged by design
+  arc.sweepRad = s;
+  return true;
 }
 
 /// What \ref StretchArc did to an arc.
@@ -221,30 +223,35 @@ enum class ArcStretchResult {
 /// the arc is refit through them (\ref RecomputeArcFromEndpoints). A full-circle sweep has no distinct
 /// endpoints and moves whole when its centre is inside, as a circle does. Elevation is not changed;
 /// the caller applies a Z displacement only on \ref ArcStretchResult::MovedWhole.
-inline ArcStretchResult StretchArc(CadArc& arc, const std::function<bool(const ray3d::Vec3&)>& contains, float dx,
-                                   float dy, std::vector<std::string>* log) {
-  constexpr float kTwoPi = 6.28318530717958647692f;
+inline ArcStretchResult StretchArc(CadArc& arc, const std::function<bool(const ray3d::Vec3&)>& contains, double dx,
+                                   double dy, std::vector<std::string>* log) {
+  constexpr double kTwoPi = 6.28318530717958647692;
   const double z = arc.z;
-  if (std::fabs(std::fabs(arc.sweepRad) - kTwoPi) < 1e-4f) {
-    if (!contains({static_cast<double>(static_cast<float>(arc.cx)), static_cast<double>(static_cast<float>(arc.cy)), z}))
+  if (std::fabs(std::fabs(arc.sweepRad) - kTwoPi) < 1e-4) {
+    if (!contains({static_cast<double>(arc.cx), static_cast<double>(arc.cy), z}))
       return ArcStretchResult::Unchanged;
     arc.cx += dx;
     arc.cy += dy;
     return ArcStretchResult::MovedWhole;
   }
-  const float sx = static_cast<float>(arc.cx + arc.r * std::cos(arc.startRad));
-  const float sy = static_cast<float>(arc.cy + arc.r * std::sin(arc.startRad));
-  const float endAng = arc.startRad + arc.sweepRad;
-  const float ex = static_cast<float>(arc.cx + arc.r * std::cos(endAng));
-  const float ey = static_cast<float>(arc.cy + arc.r * std::sin(endAng));
+  const double sx = arc.cx + arc.r * std::cos(arc.startRad);
+  const double sy = arc.cy + arc.r * std::sin(arc.startRad);
+  const double endAng = arc.startRad + arc.sweepRad;
+  const double ex = arc.cx + arc.r * std::cos(endAng);
+  const double ey = arc.cy + arc.r * std::sin(endAng);
   const bool startIn = contains({sx, sy, z});
   const bool endIn = contains({ex, ey, z});
   if (!startIn && !endIn)
     return ArcStretchResult::Unchanged;  // nothing to move, as in AutoCAD
+  if (startIn && endIn) {
+    arc.cx += dx;
+    arc.cy += dy;
+    return ArcStretchResult::MovedWhole;
+  }
   if (!RecomputeArcFromEndpoints(arc, startIn ? sx + dx : sx, startIn ? sy + dy : sy, endIn ? ex + dx : ex,
                                  endIn ? ey + dy : ey, log))
     return ArcStretchResult::Unchanged;
-  return startIn && endIn ? ArcStretchResult::MovedWhole : ArcStretchResult::Refit;
+  return ArcStretchResult::Refit;
 }
 
 namespace entityedit_detail {
@@ -255,7 +262,7 @@ void AddTo(T* v, double d) {
 }
 
 /// Every XYZ triplet inside the window moves. Returns whether any did.
-inline bool StretchXyzTriplets(std::vector<float>& xyz, const StretchWindow& w) {
+inline bool StretchXyzTriplets(std::vector<double>& xyz, const StretchWindow& w) {
   bool moved = false;
   for (std::size_t i = 0; i + 2 < xyz.size(); i += 3) {
     if (!w.contains({xyz[i], xyz[i + 1], xyz[i + 2]}))
@@ -300,20 +307,94 @@ inline bool StretchSpline(CadSpline& sp, const StretchWindow& w, std::vector<std
   return moved;
 }
 
+/// A dimension under STRETCH, as AutoCAD 2025's: each measured point inside the window moves. The dimension line goes on
+/// through the spot it went through before, which moves too when the line or the text is inside. An arc is held by its
+/// middle. The caller re-measures the text from the style.
+inline bool StretchDimension(CadAnnotation& a, const StretchWindow& w) {
+  const auto in = [&](double x, double y) { return w.contains(CadAnnotationPlaneToLocal(a, x, y)); };
+  double dx = 0.0, dy = 0.0, dz = 0.0;  // in the plane of a tilted dimension (issue #1700)
+  CadAnnotationPlaneDelta(a, w.delta.x, w.delta.y, w.delta.z, &dx, &dy, &dz);
+  const bool in1 = in(a.dimExt1X, a.dimExt1Y), in2 = in(a.dimExt2X, a.dimExt2Y);
+  const bool angular = a.kind == CadAnnotation::Kind::DimAngular;
+  const bool inVertex = angular && in(a.dimAngVertexX, a.dimAngVertexY);
+  CadAnnotation b = a;
+  const auto shift = [&](bool moves, double* x, double* y) {
+    if (moves) {
+      *x += dx;
+      *y += dy;
+    }
+  };
+  shift(in1, &b.dimExt1X, &b.dimExt1Y);
+  shift(in2, &b.dimExt2X, &b.dimExt2Y);
+  if (angular) {
+    double a1 = 0, a2 = 0, sweep = 0, bx = 0, by = 0, theta = 0;
+    if (!CadDimAngularComputeFrame(a, &a1, &a2, &sweep, &bx, &by, &theta))
+      return false;
+    double x = a.dimAngVertexX + a.dimSignedOffset * bx, y = a.dimAngVertexY + a.dimSignedOffset * by;
+    const bool inArc = in(x, y);
+    const bool inOwnText = a.dimTextUserPlaced && in(a.insX, a.insY);  // text put somewhere of its own
+    if (!in1 && !in2 && !inVertex && !inArc && !inOwnText)
+      return false;
+    shift(inOwnText, &b.insX, &b.insY);
+    shift(inArc, &x, &y);
+    shift(inVertex, &b.dimAngVertexX, &b.dimAngVertexY);
+    if (in1 && in2 && inVertex && inArc) {
+      CadAnnotationShiftInPlane(a, dx, dy, dz);
+      return true;
+    }
+    CadDimAngularMeasureSideOf(&b, x, y);
+    b.dimSignedOffset = std::hypot(x - b.dimAngVertexX, y - b.dimAngVertexY);
+    if (!CadDimAngularComputeFrame(b, &a1, &a2, &sweep, &bx, &by, &theta))
+      return false;
+    a = b;
+    return true;
+  }
+  double x1 = 0, y1 = 0, x2 = 0, y2 = 0, tx = 0, ty = 0, nx = 0, ny = 0, length = 0;
+  if (!CadDimAnyGeometry(a, &x1, &y1, &x2, &y2, &tx, &ty, &nx, &ny, &length))
+    return false;
+  const bool inText = in(a.insX, a.insY);
+  const bool inLine = inText || in(x1, y1) || in(x2, y2);
+  if (!in1 && !in2 && !inLine)
+    return false;
+  if (in1 && in2 && inLine) {
+    CadAnnotationShiftInPlane(a, dx, dy, dz);
+    return true;
+  }
+  const double alongN = (a.insX - 0.5 * (x1 + x2)) * nx + (a.insY - 0.5 * (y1 + y2)) * ny;
+  const double alongT = (a.insX - 0.5 * (x1 + x2)) * tx + (a.insY - 0.5 * (y1 + y2)) * ty;
+  shift(inLine, &x2, &y2);
+  if (!CadDimPutLineThrough(&b, x2, y2))
+    return false;
+  if (!CadDimAnyGeometry(b, &x1, &y1, &x2, &y2, &tx, &ty, &nx, &ny, &length))
+    return false;
+  if (inText && !in1 && !in2) {  // the text alone goes where it is put
+    b.insX = a.insX + dx;
+    b.insY = a.insY + dy;
+    b.dimTextUserPlaced = true;
+  } else {
+    b.insX = 0.5 * (x1 + x2) + alongN * nx + alongT * tx;
+    b.insY = 0.5 * (y1 + y2) + alongN * ny + alongT * ty;
+  }
+  if (b.kind == CadAnnotation::Kind::DimAligned)
+    b.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
+  a = b;
+  return true;
+}
+
 /// A multileader under STRETCH, as AutoCAD's: each leader point inside the window moves, and the
 /// label moves with the landing when the landing is inside.
 inline bool StretchMultileader(CadMultileader& ml, const StretchWindow& w) {
   const std::size_t n = ml.pathXyz.size();
   const bool landingIn = n >= 3 && w.contains({ml.pathXyz[n - 3], ml.pathXyz[n - 2], ml.pathXyz[n - 1]});
   bool moved = StretchXyzTriplets(ml.pathXyz, w);
-  for (std::vector<float>& branch : ml.extraLeaderPaths)
+  for (std::vector<double>& branch : ml.extraLeaderPaths)
     moved = StretchXyzTriplets(branch, w) || moved;
   if (landingIn) {
     CadAnnotation& a = ml.label;
     // In the label's plane coordinates when it is tilted (issue #1700).
-    float dx = 0.f, dy = 0.f, dz = 0.f;
-    CadAnnotationPlaneDelta(a, static_cast<float>(w.delta.x), static_cast<float>(w.delta.y),
-                            static_cast<float>(w.delta.z), &dx, &dy, &dz);
+    double dx = 0.0, dy = 0.0, dz = 0.0;
+    CadAnnotationPlaneDelta(a, w.delta.x, w.delta.y,
+                            static_cast<double>(w.delta.z), &dx, &dy, &dz);
     AddTo(&a.insX, dx);
     AddTo(&a.insY, dy);
     AddTo(&a.insZ, dz);
@@ -334,7 +415,7 @@ inline bool StretchMultileader(CadMultileader& ml, const StretchWindow& w) {
 }
 
 /// STRETCH one entity (REQ-103), as AutoCAD 2025 does (`tools/autocad-transform-oracle/`):
-/// - lines, polylines, splines and multileaders move each point inside the window;
+/// - lines, polylines, splines, multileaders and dimensions move each point inside the window;
 /// - an arc moves its endpoints inside the window (see \ref StretchWindow::planWindow);
 /// - circles, ellipses, text, tables, inserts and CAD points move whole when their centre or
 ///   insertion point is inside;
@@ -385,7 +466,7 @@ inline bool StretchEntity(CadDrawingEntityStore& store, const EntityRef& ref, co
       return w.contains({a.cx, a.cy, a.z}) && TransformEntity(store, ref, move);
     // An arc has one elevation: it takes the Z change only when it moves whole, and a refused refit
     // leaves the whole arc unchanged.
-    const ArcStretchResult r = StretchArc(a, w.contains, static_cast<float>(d.x), static_cast<float>(d.y), log);
+    const ArcStretchResult r = StretchArc(a, w.contains, d.x, d.y, log);
     if (r == ArcStretchResult::MovedWhole)
       a.z += d.z;
     return r != ArcStretchResult::Unchanged;
@@ -400,6 +481,18 @@ inline bool StretchEntity(CadDrawingEntityStore& store, const EntityRef& ref, co
     if (ix + 1 >= store.userPolylineOffsets.size())
       return false;
     bool moved = false;
+    const std::size_t first = static_cast<std::size_t>(store.userPolylineOffsets[ix]);
+    const std::size_t end = static_cast<std::size_t>(store.userPolylineOffsets[ix + 1]);
+    const auto chord = [&](std::size_t from) {  // of the segment leaving a corner, in the plane its arc is in
+      const CadPolyVertex a = store.vertex(from), b = store.vertex(from + 1 < end ? from + 1 : first);
+      const std::size_t n = 3 * from;
+      const bool flat = n + 2 >= store.userPolylineVertsNormal.size() ||
+                        IsFlatNormal(store.userPolylineVertsNormal[n], store.userPolylineVertsNormal[n + 1], store.userPolylineVertsNormal[n + 2]);
+      return std::hypot(b.x - a.x, b.y - a.y, flat ? 0.0 : b.z - a.z);
+    };
+    std::vector<double> was;
+    for (std::size_t v = first; v < end; ++v)
+      was.push_back(chord(v));
     for (int vi = store.userPolylineOffsets[ix]; vi < store.userPolylineOffsets[ix + 1]; ++vi) {
       const std::size_t b = static_cast<std::size_t>(vi);
       const CadPolyVertex v = store.vertex(b);
@@ -410,6 +503,10 @@ inline bool StretchEntity(CadDrawingEntityStore& store, const EntityRef& ref, co
       store.vertexComponent(b, CadVertexComponent::Z) += d.z;
       moved = true;
     }
+    // Each arc keeps its height over its chord, as AutoCAD has it; a bulge is that height over half the chord.
+    for (std::size_t v = first; moved && v < end && v < store.userPolylineVertsBulge.size(); ++v)
+      if (const double now = chord(v); now != was[v - first] && now > 1e-4)
+        store.userPolylineVertsBulge[v] *= was[v - first] / now;
     return moved;
   }
   case EntityKind::Annotation: {
@@ -418,6 +515,8 @@ inline bool StretchEntity(CadDrawingEntityStore& store, const EntityRef& ref, co
     if (ix >= store.cadAnnotations.size())
       return false;
     CadAnnotation& a = store.cadAnnotations[ix];
+    if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAngular)
+      return StretchDimension(a, w);
     CadMtextSyncInsertion(a);
     // Where the insertion stands: in a tilted text's own plane (issue #1700).
     return w.contains(CadAnnotationPlaneToLocal(a, a.insX, a.insY)) && TransformEntity(store, ref, move);
@@ -429,7 +528,7 @@ inline bool StretchEntity(CadDrawingEntityStore& store, const EntityRef& ref, co
     // Where the insertion stands, and the move read in the table's plane when tilted (issue #1700).
     if (!w.contains(CadTablePlaneToLocal(t, t.insX, t.insY)))
       return false;
-    CadTableTranslate(&t, static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z));
+    CadTableTranslate(&t, d.x, d.y, d.z);
     return true;
   }
   case EntityKind::FilledRegion: {

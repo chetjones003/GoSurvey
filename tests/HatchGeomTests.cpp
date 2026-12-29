@@ -79,7 +79,7 @@ TEST_CASE("Smallest enclosing region wins on overlap (pick priority)", "[hatch]"
 
 TEST_CASE("OuterBounds reports the outer-loop AABB", "[hatch]") {
   const CadFilledRegion fr = SquareWithHole();
-  float mnX = 0, mnY = 0, mxX = 0, mxY = 0;
+  double mnX = 0, mnY = 0, mxX = 0, mxY = 0;
   REQUIRE(hatchgeom::OuterBounds(fr, &mnX, &mnY, &mxX, &mxY));
   REQUIRE(mnX == 0.f);
   REQUIRE(mnY == 0.f);
@@ -133,7 +133,7 @@ std::vector<Seg> Rect(float x0, float y0, float x1, float y1) {
 
 TEST_CASE("Boundary trace: closed rectangle around the seed", "[hatch][boundary]") {
   const std::vector<Seg> segs = Rect(0, 0, 10, 10);
-  std::vector<float> loop;
+  std::vector<double> loop;
   REQUIRE(hatchboundary::TraceEnclosingLoop(segs, 5.0, 5.0, &loop));
   REQUIRE(loop.size() == 8);  // four corners
   REQUIRE(hatchboundary::detail::LoopContains(loop, 5.0, 5.0));
@@ -143,13 +143,13 @@ TEST_CASE("Boundary trace: closed rectangle around the seed", "[hatch][boundary]
 TEST_CASE("Boundary trace: open boundary (gap) finds no region", "[hatch][boundary]") {
   // Rectangle missing its top edge — no closed loop encloses the seed (REQ-201: place nothing).
   std::vector<Seg> segs = {{0, 0, 10, 0}, {10, 0, 10, 10}, {0, 10, 0, 0}};
-  std::vector<float> loop;
+  std::vector<double> loop;
   REQUIRE_FALSE(hatchboundary::TraceEnclosingLoop(segs, 5.0, 5.0, &loop));
 }
 
 TEST_CASE("Boundary trace: seed outside all geometry finds nothing", "[hatch][boundary]") {
   const std::vector<Seg> segs = Rect(0, 0, 10, 10);
-  std::vector<float> loop;
+  std::vector<double> loop;
   REQUIRE_FALSE(hatchboundary::TraceEnclosingLoop(segs, 50.0, 50.0, &loop));
 }
 
@@ -159,12 +159,12 @@ TEST_CASE("Boundary trace: nested squares pick the smallest enclosing loop", "[h
   segs.insert(segs.end(), inner.begin(), inner.end());
 
   // Seed inside the inner square → traces the inner square (area 16).
-  std::vector<float> loop;
+  std::vector<double> loop;
   REQUIRE(hatchboundary::TraceEnclosingLoop(segs, 5.0, 5.0, &loop));
   REQUIRE(hatchboundary::detail::LoopAreaAbs(loop) == Catch::Approx(16.0));
 
   // Seed between the squares → the inner square does not contain it, so the outer square wins (area 100).
-  std::vector<float> loop2;
+  std::vector<double> loop2;
   REQUIRE(hatchboundary::TraceEnclosingLoop(segs, 1.0, 5.0, &loop2));
   REQUIRE(hatchboundary::detail::LoopAreaAbs(loop2) == Catch::Approx(100.0));
 }
@@ -177,10 +177,10 @@ TEST_CASE("Boundary trace: drawn linework that crosses, overshoots and ends mid-
       {0, 6, 10, 6},                                                       // divider, ends on both sides
       {5, 0, 5, 2},                                                        // tick off the bottom edge
   };
-  std::vector<float> lower;
+  std::vector<double> lower;
   REQUIRE(hatchboundary::TraceEnclosingLoop(segs, 2.0, 3.0, &lower));
   CHECK(hatchboundary::detail::LoopAreaAbs(lower) == Catch::Approx(60.0));
-  std::vector<float> upper;
+  std::vector<double> upper;
   REQUIRE(hatchboundary::TraceEnclosingLoop(segs, 2.0, 8.0, &upper));
   CHECK(hatchboundary::detail::LoopAreaAbs(upper) == Catch::Approx(40.0));
 }
@@ -192,7 +192,7 @@ TEST_CASE("Boundary trace: a stack of long parallel lines beside the area", "[ha
     const double y = 20.0 + i * 0.01;
     segs.push_back({-100000.0, y, 100000.0, y});
   }
-  std::vector<float> loop;
+  std::vector<double> loop;
   REQUIRE(hatchboundary::TraceEnclosingLoop(segs, 5.0, 5.0, &loop));
   CHECK(hatchboundary::detail::LoopAreaAbs(loop) == Catch::Approx(100.0));
 }
@@ -345,7 +345,7 @@ TEST_CASE("Hatch plane helpers: angle range, pattern direction, boundary plane (
   CHECK(hatchgeom::WrapPatternAngleDeg(-180.0) == Catch::Approx(180.0));
   CHECK(hatchgeom::WrapPatternAngleDeg(-75.0) == Catch::Approx(-75.0));
   CHECK(hatchgeom::StoredPatternAngleDeg(-180.0) == 180.f);
-  CHECK(hatchgeom::StoredPatternAngleDeg(-179.999999999) == 180.f);  // rounds to -180.f as a float
+  CHECK(hatchgeom::StoredPatternAngleDeg(-179.999999999) == 180.f);  // a hair off -180 is the same direction
   CHECK(hatchgeom::StoredPatternAngleDeg(-179.5) == -179.5f);
 
   CadFilledRegion fr;  // a square standing in the plane x = 5
@@ -397,7 +397,7 @@ TEST_CASE("TraceIslands: outermost closed linework inside the boundary (issue #1
   rect(30, 0, 40, 10);          // outside
   segs.push_back({0, 9, 1, 9});  // a tick on the boundary
 
-  std::vector<float> outer;
+  std::vector<double> outer;
   REQUIRE(hatchboundary::TraceEnclosingLoop(segs, 10, 5, &outer));
   CHECK(hatchboundary::detail::LoopAreaAbs(outer) == Catch::Approx(200.0));
   const auto islands = hatchboundary::TraceIslands(segs, outer);

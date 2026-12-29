@@ -1,6 +1,9 @@
 #include "SpreadsheetIo.hpp"
 
+#pragma warning(push)
+#pragma warning(disable : 4244)  // int64 -> double inside the vendored header
 #include <OpenXLSX.hpp>
+#pragma warning(pop)
 
 #include <charconv>
 #include <cstdint>

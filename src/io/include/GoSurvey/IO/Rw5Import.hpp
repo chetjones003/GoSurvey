@@ -15,19 +15,22 @@
 /// RW5 is a flat, comma-separated, one-record-per-line ASCII format; each
 /// field is a 2-letter header (1 letter for N/E, which are followed by a
 /// literal space) immediately followed by its value, no separator. Angle
-/// values are plain decimal degrees throughout (no DMS/packed convention, per
-/// the spec's own samples).
+/// values are packed DMS, DDD.MMSSs (57.1630 = 57°16'30").
 ///
 /// Supported records, matching the conventional 2D traverse scope decision
 /// recorded on issue #845:
 ///   JB    — job header; read and ignored.
-///   MO    — mode setup; only the UN (distance unit) field is checked. UN=1
-///           (meters) is a defined gap (this importer assumes feet/US feet).
+///   MO    — mode setup: UN sets the distance unit (0 feet, 1 metres, 2 US
+///           survey feet). South azimuths, grads, a scale factor other than
+///           1 and an EDM offset are defined gaps.
+///   LS    — instrument (HI) and rod (HR) heights, in force until changed;
+///           used only when both are known.
 ///   SP    — a known point's coordinates (PN, N, E, EL), like StarNet's C line.
 ///   OC    — occupies a station (OP), optionally with its own coordinates
 ///           (N, E, EL); the first OC in the file becomes the start station.
 ///   BK    — backsight for the current OC: BP (backsight point) and/or BS
-///           (a plain decimal-degree backsight azimuth/circle reading). Only
+///           (backsight azimuth); BC is the backsight circle reading, taken
+///           off each AR. Only
 ///           the FIRST BK's BS/BP resolves TraverseData::startBearingDeg
 ///           (exactly like FbkImport's backsight circle reading); every
 ///           later BK's BP is instead validated against the station the
@@ -54,5 +57,5 @@
 /// vectors — out of scope per issue #847), any unknown record type, a BK/TR
 /// with no preceding OC, a TR whose OP doesn't match the currently occupied
 /// station or whose backsight doesn't match what the traverse chain expects,
-/// an AZ/BR/DR/DL angle field, a CE vertical field, and MO's UN=1 (meters).
+/// an AZ/BR/DR/DL angle field, a CE vertical field, and the MO settings listed above.
 bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg);

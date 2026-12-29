@@ -22,6 +22,7 @@
     std::atomic<bool>  cancel{false}; ///< cooperative; checked before the worker starts real work
     std::uint32_t      generation = 0;  ///< cadGpuRevision at dispatch — a mismatch on completion means discard
     double             originX = 0.0, originY = 0.0;
+    std::uint64_t      inputs = 0;  ///< becomes CadSurface::builtInputs
     TinBuildResult      result;
 
     /// Joins the worker if it is still running. Without this, destroying a job whose thread is
@@ -65,7 +66,7 @@
     /// Points that have landed in a completed octree leaf during the recursive split (phase 2) —
     /// reaches \ref totalPointsEstimate exactly when the build finishes.
     std::atomic<std::int64_t> pointsFinalized{0};
-    /// Leaves read back while assembling the preview sample (phase 3 — `BuildPreviewFromCache`).
+    /// Leaves read back while assembling the preview sample (phase 3 — `pointcloudcmd::ReadSample`).
     /// This phase reads the WHOLE cache back off disk (every leaf, to subsample it), a full pass
     /// with its own real cost that earlier had no progress reporting at all — the exact cause of
     /// a bar stuck at 100% while the worker was still genuinely working (TASK-270 log).
@@ -89,11 +90,14 @@
     // Worker-produced result — read only after `done` is observed true.
     bool ok = false;
     std::string errorMessage;
-    std::vector<double> previewXyz;
-    std::vector<float> previewColors;
-    std::vector<float> previewIntensity;
+    pointcloud::PointSet preview;
+    /// Where the file says its first setup stands, in the units of the file. The points are given from there.
+    pointcloud::Placement firstSetup;
+    /// The cache was written anew, so whatever was opened from the file before is out of date.
+    bool cacheRebuilt = false;
     pointcloud::Octree octree;
     std::int64_t totalPointCount = 0;
+    std::uint64_t scanVersion = 0;
 
     /// Same reasoning as `SurfaceRebuildAsync`'s own destructor: without this, destroying a job
     /// whose thread is still running calls `std::terminate` (closing the app mid-import would
@@ -143,20 +147,33 @@
     }
   };
 
-  /// The Volume Dashboard's own state (REQ-073 amendment). **UI/session-only** — never in
-  /// \ref DrawingGeometrySnapshot, never in \ref DrawingDocument, never in `internal document payload` — the amendment's
-  /// own rule, matching REQ-075's Surface Manager for the same reason: this is a VIEW onto document
-  /// state (which two surfaces, and their last computed comparison), not document state itself.
-  struct VolumeDashboardState {
-    bool open = false;
-    bool showMap = false;
-
+  /// What the Volume Dashboard compares and the results kept from it: the part that belongs to one drawing.
+  struct VolumeComparison {
     /// 0 = none picked. By stable entity id (REQ-076), never by index or name — the same reason
     /// \ref SurfaceRebuildAsync keys on id rather than a name that a rename could orphan.
     std::uint64_t baseSurfaceId = 0;
     std::uint64_t comparisonSurfaceId = 0;
     /// 0 = no clip (full overlap). Otherwise a closed polyline's entity id (REQ-131).
     std::uint64_t clipEntityId = 0;
+
+    struct AnalysisRow {
+      std::string label;
+      std::uint64_t baseSurfaceId = 0;
+      std::uint64_t comparisonSurfaceId = 0;
+      std::uint64_t clipEntityId = 0;
+      SurfaceVolumeResult result;
+      bool hasResult = false;
+    };
+    std::vector<AnalysisRow> rows;
+  };
+
+  /// The Volume Dashboard's own state (REQ-073 amendment). **UI/session-only** — never in
+  /// \ref DrawingGeometrySnapshot, never in \ref DrawingDocument, never in `internal document payload` — the amendment's
+  /// own rule, matching REQ-075's Surface Manager for the same reason: this is a VIEW onto document
+  /// state (which two surfaces, and their last computed comparison), not document state itself.
+  struct VolumeDashboardState : VolumeComparison {
+    bool open = false;
+    bool showMap = false;
 
     /// The last landed result, and what it was computed FOR — a revision plus the two ids, so a
     /// change to EITHER a surface's triangulation OR the panel's own pick is detected as staleness by
@@ -173,24 +190,18 @@
     std::vector<float> mapCutTrianglesXyz;
     std::vector<float> mapFillTrianglesXyz;
 
-    struct AnalysisRow {
-      std::string label;
-      std::uint64_t baseSurfaceId = 0;
-      std::uint64_t comparisonSurfaceId = 0;
-      std::uint64_t clipEntityId = 0;
-      SurfaceVolumeResult result;
-      bool hasResult = false;
-    };
-    std::vector<AnalysisRow> rows;
-
     std::unique_ptr<VolumeDashboardAsync> job;  ///< null when nothing is in flight
   };
   VolumeDashboardState volumeDashboard;
+  /// What each open drawing compares and has kept, by tab, while another one is showing.
+  std::map<std::uint32_t, VolumeComparison> parkedVolumeDashboards;
   std::string lastVolumeReportText;  ///< Last successful VOLUMES / dashboard numbers for VOLREPORT.
   bool hasLastVolumeResult = false;
   SurfaceVolumeResult lastVolumeResult;
   std::string lastVolumeBaseName;
   std::string lastVolumeComparisonName;
+  std::uint64_t lastVolumeClipEntityId = 0;  ///< The closed polyline it was worked out inside, 0 for none.
+  bool lastVolumeIsLive = false;             ///< The dashboard's, not the VOLUMES command's.
 
   /// REQ-145 Quick Profile — session graph only, never `internal document payload` (same rule as Volume Dashboard).
   struct QuickProfileState {
@@ -248,7 +259,7 @@
     std::vector<float> minorContours;  ///< Minor levels, excluding those that are also major.
     std::vector<float> majorContours;
     struct ContourLabel {
-      float x = 0.f, y = 0.f, z = 0.f;
+      double x = 0.0, y = 0.0, z = 0.0;
       double level = 0.0;
     };
     std::vector<ContourLabel> contourLabels;
@@ -300,12 +311,11 @@
     std::weak_ptr<const CadTin> builtFrom;
     WatershedResult analysis;
     std::vector<float> basinOutlines;
-    std::vector<float> waterDropLines;
-    std::vector<float> catchmentLines;
   };
   std::vector<SurfaceWatershedCacheEntry> surfaceWatershedCache;
-  std::vector<float> lastWaterDropPathXyz;
-  std::vector<float> lastCatchmentPathXyz;
+  std::vector<double> lastWaterDropPathXyz;
+  std::vector<double> lastCatchmentPathXyz;
+  std::vector<std::vector<double>> lastCatchmentRings;  ///< The same outline as closed rings, for CATCHMENT EXTRACT.
   /// GL_LINES preview rebuilt each display pass from the last* paths. Not tied to TIN identity, so
   /// a REQ-069 rebuild cannot erase a water-drop the user just computed (REQ-133).
   std::vector<float> waterDropPreviewLines;
@@ -330,6 +340,22 @@
   /// Live-only and never reset by a document change, so it counts work rather than describing state.
   std::uint64_t surfaceDisplayRegenCount = 0;
 
+  /// Surface Coverage Map live overlay & cache (issue #1870). Session-only; never mutates SurfaceStyle.
+  struct SurfaceCoverageOverlay {
+    bool active = false;
+    std::uint32_t drawingUid = 0;
+    std::uint64_t surfaceId = 0;
+    SurfaceCoverageSettings settings;
+    std::uint64_t revision = 0;
+    std::weak_ptr<const CadTin> builtFrom;
+    SurfaceCoverageSettings builtSettings;
+    SurfaceCoverageReport report;
+    std::vector<float> goodTriVerts;
+    std::vector<float> marginalTriVerts;
+    std::vector<float> poorTriVerts;
+  } surfaceCoverage;
+  bool showSurfaceCoverageDock = false;
+
   // --- HATCH command (REQ-043) ---
   // Live hover boundary preview lives in stepengine::HatchSession.
   /// Live appearance from the HATCH ribbon (ADR-019). color/transparency/layer apply now; angle/scale are
@@ -337,14 +363,14 @@
   float hatchColorRgb[3] = {0.78f, 0.78f, 0.78f};
   float hatchTransparency01 = 0.f;
   std::string hatchLayer;            ///< empty → current layer (MakeNewEntityAttrs default)
-  float hatchAngleDeg = 0.f;
-  float hatchScale = 1.f;
+  double hatchAngleDeg = 0.0;
+  double hatchScale = 1.0;
   std::string hatchPatternName;      ///< "" or "SOLID" = solid fill; e.g. "ANSI31" for a line pattern
   /// The parsed hatch-pattern library (acadiso.pat), loaded once by the frontend with
-  /// ef SetHatchPatternLibrary. Shared by the pattern renderer and the ribbon's pattern gallery.
+  /// \ref SetHatchPatternLibrary. Shared by the pattern renderer and the ribbon's pattern gallery.
   std::vector<hatchpat::Def> hatchPatternLibrary;
   std::uint64_t hatchPatternLibrarySig = 0;
-  /// Pattern linework per filled region; see ef RefreshHatchDisplayGeometry.
+  /// Pattern linework per filled region; see \ref RefreshHatchDisplayGeometry.
   CadHatchDisplayGeometry hatchDisplayGeometry;
   std::uint64_t hatchDisplayRevisionSeen = ~0ull;
 
@@ -352,11 +378,9 @@
   // Active hover fit and neighborhood-query cache live in stepengine::ExtractCenterlineSession.
   /// Session-global, ribbon-exposed fit parameters (Point Cloud contextual tab, "Centerline"
   /// section) — same session-global shape as \ref pointCloudDisplay above, and for the same reason:
-  /// a real scan's pipe size and noise level vary drawing to drawing (field-tested: the shipped
-  /// default of 2.0 ft/0.15 was far too loose on a real 188M-point plant scan, catching 56,238
-  /// points spanning more than one member before it was hand-tuned down to 0.6 ft/0.2 — a value
-  /// that will not fit every scan either).
-  double extractCenterlineSearchRadiusFt = 0.6;
+  /// a real scan's pipe size and noise level vary drawing to drawing. The radius only has to be big
+  /// enough for the pipe: \ref pipetrace::PieceOfPipe leaves out what else is near.
+  double extractCenterlineSearchRadiusFt = 2.0;  // feet, whatever the units of the drawing
   double extractCenterlineMaxResidualRatio = 0.2;
   /// Shared lazy-open `.gscloud` out-of-core cache handles (ADR-060), used by EXTRACTCENTERLINE
   /// and REQ-348 PointCloud object snap (`CadSnap::FindBest`). Keyed by \ref cachePath so a
@@ -365,6 +389,7 @@
     int cloudIndex = -1;
     bool ok = false;
     std::string cachePath;
+    std::shared_ptr<const pointcloud::ScanView> view;
     pointcloudcache::OpenCache cache;
   };
   std::vector<PointCloudOpenCacheEntry> pointCloudOpenCaches;

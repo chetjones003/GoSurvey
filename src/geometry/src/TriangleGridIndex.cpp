@@ -89,4 +89,27 @@ TriangleGridIndex BuildTriangleGridIndex(const std::vector<double>& vertsXyz,
   return idx;
 }
 
+std::vector<std::uint32_t> TrianglesNearBox(const TriangleGridIndex& index, double x0, double y0, double x1,
+                                            double y1) {
+  std::vector<std::uint32_t> out;
+  if (index.empty()) return out;
+  // Clamp in floating point before the cast, so a station far off the TIN cannot overflow the cell index.
+  const auto colOf = [&index](double x) {
+    return static_cast<int>(std::clamp((x - index.minX) / index.cellSize, 0.0, index.cols - 1.0));
+  };
+  const auto rowOf = [&index](double y) {
+    return static_cast<int>(std::clamp((y - index.minY) / index.cellSize, 0.0, index.rows - 1.0));
+  };
+  const int c0 = colOf(std::min(x0, x1)), c1 = colOf(std::max(x0, x1));
+  const int r0 = rowOf(std::min(y0, y1)), r1 = rowOf(std::max(y0, y1));
+  for (int r = r0; r <= r1; ++r)
+    for (int c = c0; c <= c1; ++c) {
+      const auto& cell = index.cells[static_cast<size_t>(r) * static_cast<size_t>(index.cols) + static_cast<size_t>(c)];
+      out.insert(out.end(), cell.begin(), cell.end());
+    }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
 }  // namespace geometry

@@ -55,7 +55,12 @@ void RefreshSurfaceDisplayGeometry(AppCommandState& st);
 /// the rebuild lands." Shared by the Surface Manager and the Volume Dashboard (TASK-095) — both need
 /// the identical current/stale/rebuilding classification for a surface, and it has no UI
 /// dependency, so it lives here rather than in either panel.
-enum class SurfaceState : std::uint8_t { Current, Stale, Rebuilding };
+enum class SurfaceState : std::uint8_t {
+  Current,
+  Stale,
+  Rebuilding,
+  ScanChanged,  ///< the point cloud it was made from shows something else now; waits for a rebuild to be asked for
+};
 
 /// \p surfaceIndex's current/stale/rebuilding state. Both non-`Current` states are already knowable
 /// without any new bookkeeping: a rebuild in flight is an entry in \c surfaceRebuildAsync, and
@@ -77,7 +82,7 @@ void BuildSurfaceHoverRows(const AppCommandState& st, double x, double y,
                            std::vector<SurfaceHoverRow>* out);
 
 /// REQ-127: interpolated Z of the last covering visible surface at plan (x,y), or false if none.
-[[nodiscard]] bool SurfaceSnapElevation(const AppCommandState& st, double x, double y, float* outZ);
+[[nodiscard]] bool SurfaceSnapElevation(const AppCommandState& st, double x, double y, double* outZ);
 
 /// Index of the surface named \p name (case-insensitive), or -1 (REQ-068).
 ///
@@ -85,15 +90,24 @@ void BuildSurfaceHoverRows(const AppCommandState& st, double x, double y,
 /// across time (an in-flight rebuild, a cross-object link), use \ref FindSurfaceIndexById: a name
 /// can be changed, and an erased name can be taken by a different surface.
 [[nodiscard]] int FindSurfaceIndex(const AppCommandState& st, const std::string& name);
+/// The surface a command means when none is named: the one selected surface, or else the drawing's only one. Empty when
+/// that leaves a choice.
+[[nodiscard]] std::string ImpliedSurfaceName(const AppCommandState& st);
+/// What the analysis colours \p t by: feet, percent grade, or degrees. False when the triangle has no value (a flat one
+/// faces no direction).
+[[nodiscard]] bool TriangleAnalysisValue(const struct AnalysisTriangle& t, SurfaceAnalysisMode mode, double* value);
 /// REQ-497: the elevation reader for a built surface, in drawing-local coordinates; null when the surface is not built.
-[[nodiscard]] std::unique_ptr<ISurfaceQuery> MakeSurfaceQueryForCommands(const AppCommandState& st, const CadSurface& surf);
+[[nodiscard]] std::unique_ptr<ISurfaceQuery> MakeSurfaceQueryForCommands(const CadSurface& surf);
+/// Shows the ground along \p a as the Quick Profile. \p along is added to the line it reports.
+void ShowQuickProfile(AppCommandState& st, const CadSurface& s, const alignment::Alignment& a, const std::string& along,
+                      std::vector<std::string>& log);
 /// REQ-512: atomically move selected block references to the sampled surface elevations.
 bool MoveSelectedBlockRefsToSurface(AppCommandState& st, size_t surfaceIndex, std::vector<std::string>& log);
 /// REQ-508: select viewport triangle detail for one surface; records one undoable drawing change.
 bool SetSurfaceDisplayLod(AppCommandState& st, size_t surfaceIndex, bool reduced);
 /// REQ-511: add a readable model-space image attachment with stable identity and drawing placement.
-bool AttachModelRasterImage(AppCommandState& st, const std::string& path, float x, float y,
-                            float width, float height, float rotationRad, std::vector<std::string>& log);
+bool AttachModelRasterImage(AppCommandState& st, const std::string& path, double x, double y,
+                            double width, double height, double rotationRad, std::vector<std::string>& log);
 /// REQ-511: associate a model-space image with a built TIN for clipped terrain draping.
 bool SetModelRasterDrape(AppCommandState& st, size_t imageIndex, size_t surfaceIndex,
                          std::vector<std::string>& log);
@@ -111,6 +125,13 @@ bool SetModelRasterDrape(AppCommandState& st, size_t imageIndex, size_t surfaceI
 ///
 /// Returns true when a surface was produced.
 bool BuildSurfaceFromSources(AppCommandState& st, CadSurface& surface, std::vector<std::string>& log);
+/// \ref BuildSurfaceFromSources for the surface at \p index, then lays what follows it on the new ground.
+void RebuildSurfaceFromSources(AppCommandState& st, size_t index, std::vector<std::string>& log);
+/// SURFACEREBUILD [<name>]: rebuilds one surface, or every one. A surface whose point cloud has changed reads it again
+/// first, in the background, and is rebuilt when that is done.
+void RunSurfaceRebuild(AppCommandState& st, const std::string& name, std::vector<std::string>& log);
+/// The entity id of the surface at \p index, 0 when it has none yet.
+[[nodiscard]] std::uint64_t SurfaceIdAt(const AppCommandState& st, size_t index);
 /// Refresh linked legend rows for surfaces using an edited style's analysis configuration.
 void RefreshSurfaceLegendTablesForStyle(AppCommandState& st, const std::string& styleName);
 /// Refresh linked entities and analysis results after a project-owned surface reference replaces its TIN.
@@ -135,6 +156,9 @@ void ReDrapeLinkedToSurface(AppCommandState& st, size_t si, std::vector<std::str
 /// erased, which are the same thing to the user. The one place the link becomes something a
 /// person reads, so the Properties panel and the `DRAPELINKS` report cannot disagree.
 [[nodiscard]] std::string DrapedOnSurfaceName(const AppCommandState& st, const SelectedEntity& e);
+
+/// Builds \p s and adds it to the drawing. The caller has made the undo step and checked the name. Returns its index.
+int AddSurface(AppCommandState& st, CadSurface s, std::vector<std::string>& log);
 
 /// Create a named surface from \p groupNames and build it. Returns the new surface's index, or -1
 /// when the name is taken or the build produced nothing.
@@ -179,6 +203,18 @@ void StartSurfAddPointCommand(AppCommandState& st, const std::string& surfaceNam
 void StartSurfDelPointCommand(AppCommandState& st, const std::string& surfaceName, std::vector<std::string>& log);
 void StartSurfMovePointCommand(AppCommandState& st, const std::string& surfaceName, std::vector<std::string>& log);
 void StartSurfDelLineCommand(AppCommandState& st, const std::string& surfaceName, std::vector<std::string>& log);
+/// Asks for the lines to drape on \p surfaceName, then links them to it, so they follow its rebuilds.
+void StartDrapePickCommand(AppCommandState& st, const std::string& surfaceName, std::vector<std::string>& log);
+/// True when both surfaces can be compared now; else \p whyNot says what is missing (REQ-073).
+bool VolumeDashboardReady(const AppCommandState& st, std::uint64_t baseId, std::uint64_t compId, std::string* whyNot);
+
+/// Two breaklines that cross at different elevations, in world coordinates (SURFCROSSBL).
+struct SurfaceCrossingRow {
+  double x = 0.0, y = 0.0;
+  double zA = 0.0, zB = 0.0;
+};
+/// The crossings on surface \p si nobody has settled yet.
+[[nodiscard]] std::vector<SurfaceCrossingRow> SurfaceCrossingRows(AppCommandState& st, size_t si);
 void StartQuickProfileCommand(AppCommandState& st, const std::string& surfaceName, std::vector<std::string>& log);
 
 /// REQ-069: designate one picked Line/Polyline as a breakline on the named surface, appended to its
@@ -193,3 +229,23 @@ void StartDesignateContourCommand(AppCommandState& st, const std::string& surfac
 /// surface, applied in the order it was added. Same refuse-before-pick rule as above.
 void StartDesignateBoundaryCommand(AppCommandState& st, const std::string& surfaceName, CadBoundaryKind kind,
                                    std::vector<std::string>& log);
+
+// --- Surface Coverage Map (issue #1870) ---
+[[nodiscard]] SurfaceCoverageSettings DefaultSurfaceCoverageSettingsForDrawing(
+    const AppCommandState& st, SurfaceCoverageMetric metric = SurfaceCoverageMetric::MaxEdgeLength);
+[[nodiscard]] bool AnalyzeSurfaceCoverage(const AppCommandState& st, size_t surfaceIndex,
+                                          const SurfaceCoverageSettings& settings,
+                                          SurfaceCoverageReport* outReport);
+bool SetSurfaceCoverageOverlay(AppCommandState& st, size_t surfaceIndex,
+                               const SurfaceCoverageSettings& settings, bool active);
+void ClearSurfaceCoverageOverlay(AppCommandState& st);
+bool PlaceSurfaceCoverageLegendTable(AppCommandState& st, size_t surfaceIndex,
+                                     const SurfaceCoverageSettings& settings,
+                                     bool hasExplicitWorldPos, double worldX, double worldY,
+                                     std::vector<std::string>& log);
+int ExportSurfaceCoveragePoorBoundaries(AppCommandState& st, size_t surfaceIndex,
+                                        const SurfaceCoverageSettings& settings,
+                                        const std::string& layerName,
+                                        std::vector<std::string>& log);
+void RunSurfaceCoverageCommand(AppCommandState& st, const std::string& args,
+                               std::vector<std::string>& log);

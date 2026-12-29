@@ -15,8 +15,145 @@
 #include <atomic>
 #include <chrono>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace {
+
+/// Point numbers a dynamic point table lists now, before any split: its listed points that still
+/// exist, plus the current members of its point groups (then sorted by point number).
+std::vector<int> SurveyPointTableIds(const AppCommandState& st, const CadTable& table,
+                                     const std::unordered_map<int, const SurveyPoint*>& points) {
+  std::vector<int> ids;
+  for (int id : table.surveyPointIds)
+    if (points.count(id) != 0) ids.push_back(id);
+  if (!table.surveyPointGroups.empty()) {
+    for (const std::string& name : table.surveyPointGroups) {
+      const int group = FindPointGroupIndex(st, name);
+      if (group < 0) continue;
+      for (int index : ResolvePointGroup(st, st.drawing.pointGroups[static_cast<std::size_t>(group)]))
+        ids.push_back(st.drawing.surveyPoints[static_cast<std::size_t>(index)].id);
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+  }
+  return ids;
+}
+
+/// Fills one table (or split segment) with its slice of \p ids.
+void FillSurveyPointTable(const AppCommandState& st, CadTable& table, const CadTableStyle& style,
+                          const std::vector<int>& ids, const std::unordered_map<int, const SurveyPoint*>& points) {
+  const std::size_t first = std::min(ids.size(), static_cast<std::size_t>(std::max(0, table.pointSplit.firstRow)));
+  const std::size_t last = table.pointSplit.maxRows > 0
+      ? std::min(ids.size(), first + static_cast<std::size_t>(table.pointSplit.maxRows)) : ids.size();
+  std::vector<CadTablePointRow> rows;
+  for (std::size_t i = first; i < last; ++i) {
+    const SurveyPoint& point = *points.at(ids[i]);
+    rows.push_back({point.id, point.northing + st.drawing.worldDocumentOriginY,
+                    point.easting + st.drawing.worldDocumentOriginX, point.elevation,
+                    style.civilStyleName.empty() ? point.description : point.rawDescription});
+  }
+  auto cells = CadPointTableCells(style, rows, table.surveyPointPrecision);
+  cells.erase(cells.begin(), cells.begin() + table.cols);  // the style's header row
+  CadPointTableReplaceDataRows(&table, style, cells, st.drawing.modelUnitsPerPlottedInch);
+}
+
+/// Places split segment \p k (0-based) after the \p segments before it. A set made by
+/// ADDPOINTTABLE tiles by its stack settings; an imported one continues its last two segments' spacing.
+void PlaceSplitSegment(CadTable& table, std::size_t k, const std::vector<const CadTable*>& segments,
+                       double maxWidth, double maxHeight) {
+  const CadPointTableSplit& split = table.pointSplit;
+  const CadTable& first = *segments.front();
+  if (split.stack > 0) {
+    const std::size_t stack = k / static_cast<std::size_t>(split.stack), tile = k % static_cast<std::size_t>(split.stack);
+    const auto column = split.tileAcross ? tile : stack, row = split.tileAcross ? stack : tile;
+    table.insX = first.insX + static_cast<double>(column) * (maxWidth + split.gap);
+    table.insY = first.insY - static_cast<double>(row) * (maxHeight + split.gap);
+    return;
+  }
+  const CadTable& last = *segments.back();
+  if (segments.size() >= 2) {
+    const CadTable& before = *segments[segments.size() - 2];
+    table.insX = last.insX + (last.insX - before.insX);
+    table.insY = last.insY + (last.insY - before.insY);
+  } else {
+    table.insX = last.insX + last.width + split.gap;
+    table.insY = last.insY;
+  }
+}
+
+}  // namespace
+
+void RefreshSurveyPointTableValues(AppCommandState& st) {
+  std::unordered_map<int, const SurveyPoint*> points;
+  bool pointsMapped = false;
+  std::vector<std::uint64_t> sets;  // split sets already refreshed
+  for (std::size_t i = 0; i < st.drawing.cadTables.size(); ++i) {
+    CadTable& table = st.drawing.cadTables[i];
+    if (!CadTableIsDynamicPointTable(table) || table.cols <= 0) continue;
+    const auto* style = CadTableFindStyle(st.drawing.tableStyles, table.styleName);
+    if (!style || style->pointColumns.size() != static_cast<std::size_t>(table.cols)) continue;
+    if (!pointsMapped) {
+      for (const auto& point : st.drawing.surveyPoints) points.emplace(point.id, &point);
+      pointsMapped = true;
+    }
+    const std::uint64_t setId = table.pointSplit.setId;
+    if (setId == 0 || table.pointSplit.maxRows <= 0) {
+      FillSurveyPointTable(st, table, *style, SurveyPointTableIds(st, table, points), points);
+      continue;
+    }
+    if (std::find(sets.begin(), sets.end(), setId) != sets.end()) continue;
+    sets.push_back(setId);
+    // A split table: as many segments as its rows need (at least one), each filled with its slice.
+    const std::vector<int> ids = SurveyPointTableIds(st, table, points);
+    const auto limit = static_cast<std::size_t>(table.pointSplit.maxRows);
+    const std::size_t needed = std::max<std::size_t>(1, (ids.size() + limit - 1) / limit);
+    auto segmentIndices = [&] {
+      std::vector<std::size_t> found;
+      for (std::size_t j = 0; j < st.drawing.cadTables.size(); ++j)
+        if (st.drawing.cadTables[j].pointSplit.setId == setId) found.push_back(j);
+      std::sort(found.begin(), found.end(), [&](std::size_t a, std::size_t b) {
+        return st.drawing.cadTables[a].pointSplit.firstRow < st.drawing.cadTables[b].pointSplit.firstRow;
+      });
+      return found;
+    };
+    std::vector<std::size_t> segments = segmentIndices();
+    const std::size_t originalCount = segments.size();
+    while (segments.size() > needed) {  // segments.back() has the highest firstRow
+      const std::size_t drop = segments.back();
+      segments.pop_back();
+      EraseCadTableAtIndex(st, drop);
+      for (auto& index : segments) if (index > drop) --index;
+    }
+    while (segments.size() < needed) {
+      CadTable added = st.drawing.cadTables[segments.back()];
+      added.pointSplit.firstRow = static_cast<int>(segments.size() * limit);
+      const EntityAttributes attrs = segments.back() < st.drawing.cadTableAttrs.size()
+          ? st.drawing.cadTableAttrs[segments.back()] : EntityAttributes{};
+      st.drawing.cadTables.push_back(std::move(added));
+      AppendNewObjectAttrs(st, st.drawing.cadTableAttrs, st.drawing.cadTables.size(), ObjectLayerKind::Table, {});
+      const auto entityId = st.drawing.cadTableAttrs.back().id;  // a copy of the segment's look, with its own id
+      st.drawing.cadTableAttrs.back() = attrs;
+      st.drawing.cadTableAttrs.back().id = entityId;
+      segments.push_back(st.drawing.cadTables.size() - 1);
+    }
+    for (std::size_t index : segments)
+      FillSurveyPointTable(st, st.drawing.cadTables[index], *style, ids, points);
+    if (segments.size() == originalCount) continue;
+    double maxWidth = 0.0, maxHeight = 0.0;
+    for (std::size_t index : segments) {
+      maxWidth = std::max(maxWidth, st.drawing.cadTables[index].width);
+      maxHeight = std::max(maxHeight, st.drawing.cadTables[index].height);
+    }
+    // A set made by ADDPOINTTABLE is retiled; an imported set keeps its segments and places new ones.
+    std::vector<const CadTable*> placed{&st.drawing.cadTables[segments.front()]};
+    for (std::size_t k = 1; k < segments.size(); ++k) {
+      CadTable& segment = st.drawing.cadTables[segments[k]];
+      if (segment.pointSplit.stack > 0 || k >= originalCount) PlaceSplitSegment(segment, k, placed, maxWidth, maxHeight);
+      placed.push_back(&segment);
+    }
+    i = static_cast<std::size_t>(-1);  // tables moved: start over; finished sets are skipped
+  }
+}
 
 int FindSurveyPointIndexById(const std::vector<SurveyPoint>& pts, int id) {
   for (size_t i = 0; i < pts.size(); ++i)
@@ -24,6 +161,8 @@ int FindSurveyPointIndexById(const std::vector<SurveyPoint>& pts, int id) {
       return static_cast<int>(i);
   return -1;
 }
+
+namespace {
 
 bool SurveyIdExists(const std::vector<SurveyPoint>& pts, int id) {
   return FindSurveyPointIndexById(pts, id) >= 0;
@@ -95,6 +234,44 @@ std::string CreatePointsLayer(AppCommandState& st) {
   return EnsureDrawingLayer(st, typed);
 }
 
+/// Adds the point and its label. What the user typed is the raw code too (REQ-066); they diverge only when the description
+/// is edited later.
+static void AppendNewSurveyPoint(AppCommandState& st, int id, double easting, double northing, double elevation,
+                                 const std::string& layer, const std::string& description, std::vector<std::string>* log) {
+  SurveyPoint p{};
+  p.id = id;
+  p.easting = easting;
+  p.northing = northing;
+  p.elevation = elevation;
+  p.layer = layer;
+  p.description = p.rawDescription = description;
+  st.drawing.surveyPoints.push_back(std::move(p));
+  EnsureSurveyPointLabelMtext(st, st.drawing.surveyPoints.size() - 1, log);
+}
+
+std::string PlaceNewSurveyPoints(AppCommandState& st, const std::vector<double>& xyz, const std::string& description) {
+  std::unordered_set<int> used;
+  for (const SurveyPoint& p : st.drawing.surveyPoints)
+    used.insert(p.id);
+  const int offset = st.drawing.createPointsOpts.pointNumberOffset;
+  const int step = offset != 0 ? offset : 1;
+  const std::string layer = CreatePointsLayer(st);
+  int id = st.drawing.createPointsNextId;
+  int first = id, last = id;
+  for (size_t i = 0; i + 2 < xyz.size(); i += 3) {
+    while (!used.insert(id).second)
+      id += step;
+    AppendNewSurveyPoint(st, id, xyz[i], xyz[i + 1], xyz[i + 2], layer, description, nullptr);
+    if (i == 0)
+      first = id;
+    last = id;
+  }
+  if (st.drawing.createPointsOpts.sequentialNumbering)
+    st.drawing.createPointsNextId = last + step;
+  RebuildFieldToFinish(st, nullptr);
+  return first == last ? "number " + std::to_string(first) : "numbers " + std::to_string(first) + " to " + std::to_string(last);
+}
+
 bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, double elevation,
                          std::vector<std::string>& log, bool pushUndo) {
   auto& opts = st.drawing.createPointsOpts;
@@ -110,21 +287,13 @@ bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, d
     // One undo step: the point, its label and any Object Layers layer they create (REQ-361).
     if (pushUndo)
       PushUndoSnapshot(st, "Create point");
-    SurveyPoint p{};
-    p.id = id;
-    p.easting = easting;
-    p.northing = northing;
-    p.elevation = elevation;
-    p.layer = CreatePointsLayer(st);
-    p.description = opts.defaultDescription;
-    // A point created here carries what the user typed, so the raw code is the same string
-    // (REQ-066). They diverge only when the description is later edited.
-    p.rawDescription = opts.defaultDescription;
-    st.drawing.surveyPoints.push_back(std::move(p));
-    log.push_back("Survey point " + std::to_string(id) + " — E " + std::to_string(easting) + " N " +
-                  std::to_string(northing) + " Z " + std::to_string(elevation));
+    log.push_back("Survey point " + std::to_string(id) + " — E " +
+                  FormatLinear(easting + st.drawing.worldDocumentOriginX, st.surveyPointDisplayPrecision) + " N " +
+                  FormatLinear(northing + st.drawing.worldDocumentOriginY, st.surveyPointDisplayPrecision) + " Z " +
+                  FormatLinear(elevation, st.surveyPointDisplayPrecision));
     advanceSequential(id);
-    EnsureSurveyPointLabelMtext(st, st.drawing.surveyPoints.size() - 1, &log);
+    AppendNewSurveyPoint(st, id, easting, northing, elevation, CreatePointsLayer(st), opts.defaultDescription, &log);
+    RebuildFieldToFinish(st, nullptr);
   };
 
   if (!SurveyIdExists(st.drawing.surveyPoints, idTry)) {
@@ -160,6 +329,7 @@ bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, d
     log.push_back("Survey point " + std::to_string(idTry) + " merged (coordinates/description updated).");
     advanceSequential(idTry);
     EnsureSurveyPointLabelMtext(st, static_cast<size_t>(ix), &log);
+    RebuildFieldToFinish(st, nullptr);
     return true;
   }
 
@@ -180,6 +350,7 @@ bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, d
     log.push_back("Survey point " + std::to_string(idTry) + " overwritten.");
     advanceSequential(idTry);
     EnsureSurveyPointLabelMtext(st, static_cast<size_t>(ix), &log);
+    RebuildFieldToFinish(st, nullptr);
     return true;
   }
   }
@@ -649,6 +820,33 @@ void RemoveSurveyPointAt(AppCommandState& st, size_t index) {
   BumpCadGpuCache(st);
 }
 
+std::vector<SurveyPointLabelPlacedPart> PlaceSurveyPointLabelParts(
+    const AppCommandState& st, const SurveyPoint& p, const SurveyPointLabelStyleDefinition& style,
+    const CadAnnotation& label, double orientationDegrees) {
+  const SurveyPointStyleDefinition* markerStyle = FindSurveyPointStyle(st.drawing.surveyPointStyles, p.styleName);
+  const double markerHalfIn =
+      0.5 * static_cast<double>(markerStyle != nullptr && markerStyle->hasExplicitMarkerGeometry
+                                    ? markerStyle->crossSpanPlottedInches
+                                    : st.drawing.display.surveyPointCrossSpanPlottedInches);
+  SurveyPointLabelMeasureFn measureIn;
+  if (st.measureAnnotationText) {
+    measureIn = [&](const std::string& text, double heightIn, double* outW, double* outH) {
+      const std::string& font = style.fontFamily.empty() ? label.fontFamily : style.fontFamily;
+      float pwPart = 0.f, phPart = 0.f;
+      st.measureAnnotationText(kSurveyLabelLayoutCapPixels, text, font, &pwPart, &phPart);
+      const double inchesPerLayoutPx = static_cast<double>(heightIn) / kSurveyLabelLayoutCapPixels;
+      *outW = pwPart * inchesPerLayoutPx;
+      *outH = phPart * inchesPerLayoutPx;
+    };
+  }
+  SurveyPointLabelFormat format = SurveyPointLabelFormatOf(st.drawing);
+  format.orientationDegrees = orientationDegrees;
+  return LayoutSurveyPointLabelComponents(
+      p, style, markerHalfIn, st.surveyPointDisplayPrecision,
+      st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY, measureIn, label.surveyLabelHasUserOffset,
+      format);
+}
+
 void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) {
   if (pointIndex >= st.drawing.surveyPoints.size())
     return;
@@ -660,22 +858,22 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
   if (a.kind != CadAnnotation::Kind::Mtext)
     return;
 
-  const float mup = std::max(AnnotativeModelUnitsPerPlottedInch(
+  const double mup = std::max<double>(AnnotativeModelUnitsPerPlottedInch(
       a, nullptr, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
-      st.currentAnnotationScaleIndex), 1.e-6f);
-  const float hWorld = CadAnnotationHeightWorld(a, mup);
-  const float worldPerLayoutPx = hWorld / kSurveyLabelLayoutCapPixels;
-  float pw = kSurveyLabelLayoutCapPixels * 0.8f;
-  float ph = kSurveyLabelLayoutCapPixels * 1.22f;
+      st.currentAnnotationScaleIndex), 1.0e-6);
+  const double hWorld = CadAnnotationHeightWorld(a, mup);
+  const double worldPerLayoutPx = hWorld / kSurveyLabelLayoutCapPixels;
+  float pw = static_cast<float>(kSurveyLabelLayoutCapPixels * 0.8);
+  float ph = static_cast<float>(kSurveyLabelLayoutCapPixels * 1.22);
   if (st.measureAnnotationText)
     st.measureAnnotationText(kSurveyLabelLayoutCapPixels, a.text, a.fontFamily, &pw, &ph);
 
-  const float bw = pw * worldPerLayoutPx;
-  const float bh = ph * worldPerLayoutPx;
+  const double bw = pw * worldPerLayoutPx;
+  const double bh = ph * worldPerLayoutPx;
 
-  const float minDim = std::max(0.04f * hWorld, 1.e-4f * mup);
-  const float bwClamped = std::max(bw, minDim);
-  const float bhClamped = std::max(bh, minDim);
+  const double minDim = std::max(0.04 * hWorld, 1.0e-4 * mup);
+  const double bwClamped = std::max(bw, minDim);
+  const double bhClamped = std::max(bh, minDim);
 
   const SurveyPointLabelStyleDefinition* namedStyle = nullptr;
   for (const auto& candidate : st.drawing.surveyPointLabelStyles) {
@@ -688,28 +886,7 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
                              (!namedStyle->components.empty() || !namedStyle->civilTextContents.empty());
 
   if (useNamedStyle) {
-    const SurveyPointStyleDefinition* markerStyle = FindSurveyPointStyle(st.drawing.surveyPointStyles, p.styleName);
-    const double markerHalfIn =
-        0.5 * static_cast<double>(markerStyle != nullptr && markerStyle->hasExplicitMarkerGeometry
-                                      ? markerStyle->crossSpanPlottedInches
-                                      : st.drawing.display.surveyPointCrossSpanPlottedInches);
-    SurveyPointLabelMeasureFn measureIn;
-    if (st.measureAnnotationText) {
-      measureIn = [&](const std::string& text, float heightIn, double* outW, double* outH) {
-        const std::string& font = namedStyle->fontFamily.empty() ? a.fontFamily : namedStyle->fontFamily;
-        float pwPart = 0.f, phPart = 0.f;
-        st.measureAnnotationText(kSurveyLabelLayoutCapPixels, text, font, &pwPart, &phPart);
-        const double inchesPerLayoutPx = static_cast<double>(heightIn) / kSurveyLabelLayoutCapPixels;
-        *outW = pwPart * inchesPerLayoutPx;
-        *outH = phPart * inchesPerLayoutPx;
-      };
-    }
-    const auto parts = LayoutSurveyPointLabelComponents(
-        p, *namedStyle, markerHalfIn, st.surveyPointDisplayPrecision,
-        st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY, measureIn, a.surveyLabelHasUserOffset,
-        {GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits,
-            st.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey),
-         &st.drawing.display.surveyLabelTemplates});
+    const auto parts = PlaceSurveyPointLabelParts(st, p, *namedStyle, a, 0.0);
     if (!parts.empty()) {
       double uMinX = parts[0].minX, uMinY = parts[0].minY;
       double uMaxX = parts[0].maxX, uMaxY = parts[0].maxY;
@@ -720,31 +897,31 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
         uMaxY = std::max(uMaxY, part.maxY);
       }
       const double padIn = 0.015;
-      const float bwStyle = std::max(static_cast<float>((uMaxX - uMinX + 2.0 * padIn) * mup), minDim);
-      const float bhStyle = std::max(static_cast<float>((uMaxY - uMinY + 2.0 * padIn) * mup), minDim);
+      const double bwStyle = std::max((uMaxX - uMinX + 2.0 * padIn) * mup, minDim);
+      const double bhStyle = std::max((uMaxY - uMinY + 2.0 * padIn) * mup, minDim);
       if (a.surveyLabelHasUserOffset) {
-        const float ax = static_cast<float>(p.easting) + a.surveyLabelUserOffsetEast;
-        const float cy = static_cast<float>(p.northing) + a.surveyLabelUserOffsetNorth;
+        const double ax = static_cast<double>(p.easting) + a.surveyLabelUserOffsetEast;
+        const double cy = static_cast<double>(p.northing) + a.surveyLabelUserOffsetNorth;
         a.boxMinX = ax;
         a.boxMaxX = ax + bwStyle;
-        a.boxMaxY = cy + bhStyle * 0.5f;
-        a.boxMinY = cy - bhStyle * 0.5f;
+        a.boxMaxY = cy + bhStyle * 0.5;
+        a.boxMinY = cy - bhStyle * 0.5;
       } else {
-        a.boxMinX = static_cast<float>(p.easting + (uMinX - padIn) * mup);
-        a.boxMaxX = static_cast<float>(p.easting + (uMaxX + padIn) * mup);
-        a.boxMinY = static_cast<float>(p.northing + (uMinY - padIn) * mup);
-        a.boxMaxY = static_cast<float>(p.northing + (uMaxY + padIn) * mup);
+        a.boxMinX = p.easting + (uMinX - padIn) * mup;
+        a.boxMaxX = p.easting + (uMaxX + padIn) * mup;
+        a.boxMinY = p.northing + (uMinY - padIn) * mup;
+        a.boxMaxY = p.northing + (uMaxY + padIn) * mup;
       }
       a.insX = a.boxMinX;
       a.insY = a.boxMinY;
-      a.insZ = static_cast<float>(p.elevation);
+      a.insZ = p.elevation;
       return;
     }
   }
 
-  const float offsetE = a.surveyLabelHasUserOffset ? a.surveyLabelUserOffsetEast
+  const double offsetE = a.surveyLabelHasUserOffset ? a.surveyLabelUserOffsetEast
                                                     : st.drawing.display.surveyLabelOffsetEastPlottedIn * mup;
-  const float offsetN = a.surveyLabelHasUserOffset ? a.surveyLabelUserOffsetNorth
+  const double offsetN = a.surveyLabelHasUserOffset ? a.surveyLabelUserOffsetNorth
                                                     : st.drawing.display.surveyLabelOffsetNorthPlottedIn * mup;
   // X anchors the box's LEFT edge; Y centres the box on the point.
   //
@@ -757,19 +934,19 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
   // Annotation boxes are a float store (CadAnnotation, not one of the four core coordinate stores
   // widened by Phase A) — narrow the double survey-point coordinate here, at this established
   // boundary, per ADR-054 (b).
-  const float ax = static_cast<float>(p.easting) + offsetE;
-  const float cy = static_cast<float>(p.northing) + offsetN;
+  const double ax = static_cast<double>(p.easting) + offsetE;
+  const double cy = static_cast<double>(p.northing) + offsetN;
   a.boxMinX = ax;
   a.boxMaxX = ax + bwClamped;
-  a.boxMaxY = cy + bhClamped * 0.5f;
-  a.boxMinY = cy - bhClamped * 0.5f;
+  a.boxMaxY = cy + bhClamped * 0.5;
+  a.boxMinY = cy - bhClamped * 0.5;
   a.insX = a.boxMinX;
   a.insY = a.boxMinY;
   // The label sits at its POINT's elevation (REQ-057/058). Without this, insZ keeps its 0 default —
   // and insZ is absolute (ADR-025 D2), so every label was pinned to the datum while its point moved
   // to real elevation, which is exactly what an orbit made visible. The draw path already reads
   // insZ everywhere; this assignment was the only thing missing.
-  a.insZ = static_cast<float>(p.elevation);
+  a.insZ = p.elevation;
 }
 
 static int ResettableSurveyLabel(const AppCommandState& st, int index) {
@@ -799,7 +976,7 @@ void ResetSelectedSurveyLabelPositions(AppCommandState& st) {
     if (labelIndex < 0) continue;
     auto& label = st.drawing.cadAnnotations[static_cast<size_t>(labelIndex)];
     label.surveyLabelHasUserOffset = false;
-    label.surveyLabelUserOffsetEast = label.surveyLabelUserOffsetNorth = 0.f;
+    label.surveyLabelUserOffsetEast = label.surveyLabelUserOffsetNorth = 0.0;
     RepositionSurveyLabelMtextForPoint(st, static_cast<size_t>(index));
   }
   BumpCadGpuCache(st);
@@ -838,6 +1015,16 @@ void ResolveConflictingWorldSurveyPoints(AppCommandState& st, const std::vector<
     st.drawing.surveyPoints.push_back(sp);
     EnsureSurveyPointLabelMtext(st, st.drawing.surveyPoints.size() - 1, log);
   }
+  if (!conflictsWorld.empty())
+    RebuildFieldToFinish(st, log);
+}
+
+SurveyPointLabelFormat SurveyPointLabelFormatOf(const DrawingContent& drawing) {
+  const bool us = drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey;
+  constexpr int kInches = 1, kFeet = 2;
+  // A drawing in inches is in international ones, twelve to its foot whatever the foot definition.
+  return {GoSurvey::Core::MetersPerInsUnit(drawing.drawingInsUnits, us), &drawing.display.surveyLabelTemplates, 0.0,
+          GoSurvey::Core::MetersPerInsUnit(kFeet, us && drawing.drawingInsUnits != kInches)};
 }
 
 void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::vector<std::string>* log) {
@@ -865,9 +1052,7 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
   const std::string body = useNamedStyle
       ? FormatSurveyPointWithLabelStyle(p, *namedStyle, st.surveyPointDisplayPrecision,
                                         st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY,
-                                        {GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits,
-            st.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey),
-         &st.drawing.display.surveyLabelTemplates})
+                                        SurveyPointLabelFormatOf(st.drawing))
       : FormatSurveyPointLabelPlain(p, p.labelStyle, st.drawing.display.surveyLabelTemplates, st.surveyPointDisplayPrecision,
                                     st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY);
   if (body.empty()) {
@@ -878,11 +1063,11 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
     BumpCadGpuCache(st);
     return;
   }
-  float labelHeightIn = std::max(st.drawing.display.surveyPointLabelPlottedHeightInches, 0.04f);
+  double labelHeightIn = std::max<double>(st.drawing.display.surveyPointLabelPlottedHeightInches, 0.04);
   std::string labelFont;
   std::string labelColor;
   std::string labelLayer;
-  float labelRotationRad = 0.f;
+  double labelRotationRad = 0.0;
   if (useNamedStyle) {
     if (namedStyle->textHeightPlottedInches > 0.f)
       labelHeightIn = std::max(namedStyle->textHeightPlottedInches, 0.02f);
@@ -891,7 +1076,7 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
         if (!comp.visible) continue;
         if (comp.textHeightPlottedInches > 0.f)
           labelHeightIn = std::max(comp.textHeightPlottedInches, 0.02f);
-        labelRotationRad = static_cast<float>(comp.rotationDeg * 3.14159265358979323846 / 180.0);
+        labelRotationRad = comp.rotationDeg * 3.14159265358979323846 / 180.0;
         if (!comp.color.empty() && comp.color != "ByBlock" && comp.color != "ByLayer")
           labelColor = comp.color;
         break;
@@ -910,6 +1095,11 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
       labelLayer = CivilSurveyLabelLayer(p, *namedStyle, marker);
       if (labelColor == "ByLayer")
         labelColor = CivilSurveyLabelColor(*namedStyle, marker);
+      if (labelColor == "ByBlock") {  // the point's own color, whatever layer the label is on
+        labelColor = p.color.empty() ? "ByLayer" : p.color;
+        const CadLayerRow* pointLayer = FindDrawingLayerRowCi(st, p.layer);
+        if (labelColor == "ByLayer" && pointLayer != nullptr && labelLayer != p.layer) labelColor = pointLayer->color;
+      }
     }
   }
   const int existing = FindSurveyLabelAnnIndex(st, p);
@@ -999,10 +1189,14 @@ bool SaveSurveyPointsToJsonFile(const AppCommandState& st, const char* path, std
       if (!ids.insert(point.id).second) throw std::runtime_error("Duplicate point numbers cannot be saved.");
       const int style = static_cast<int>(point.labelStyle);
       if (style < 0 || style > static_cast<int>(SurveyPointLabelStyle::ElevDesc)) throw std::runtime_error("Invalid point label style.");
-      root["points"].push_back({{"id", point.id}, {"easting", PointJsonCoordinate(point.easting)},
+      PointJson row = {{"id", point.id}, {"easting", PointJsonCoordinate(point.easting)},
           {"northing", PointJsonCoordinate(point.northing)}, {"elevation", PointJsonCoordinate(point.elevation)},
           {"description", point.description}, {"rawDescription", point.rawDescription},
-          {"layer", point.layer}, {"labelStyle", style}});
+          {"layer", point.layer}, {"labelStyle", style}};
+      if (!point.capturedAtIso.empty()) row["capturedAtIso"] = point.capturedAtIso;
+      if (point.shotOrder > 0) row["shotOrder"] = point.shotOrder;
+      if (point.setupNumber > 0) row["setupNumber"] = point.setupNumber;
+      root["points"].push_back(std::move(row));
     }
     // Serialize before opening any output: invalid UTF-8 must not damage an existing file.
     const auto bytes = root.dump(2) + "\n";
@@ -1062,6 +1256,10 @@ bool LoadSurveyPointsFromJsonFile(AppCommandState& st, const char* path, std::ve
       const int style = item.contains("labelStyle") ? PointJsonInteger(item.at("labelStyle")) : static_cast<int>(SurveyPointLabelStyle::NumberDesc);
       if (style < 0 || style > static_cast<int>(SurveyPointLabelStyle::ElevDesc)) throw std::runtime_error("Invalid point label style.");
       point.labelStyle = static_cast<SurveyPointLabelStyle>(style);
+      if (item.contains("capturedAtIso") && item["capturedAtIso"].is_string())
+        point.capturedAtIso = item["capturedAtIso"].get<std::string>();
+      point.shotOrder = item.value("shotOrder", 0);
+      point.setupNumber = item.value("setupNumber", 0);
       points.push_back(std::move(point));
     }
   } catch (const std::exception& error) {

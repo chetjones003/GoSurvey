@@ -108,16 +108,14 @@ struct EdgeUseTable {
 /// fillet converts a radius through `r / tan(theta/2)`, the chamfer is handed it).
 struct BlendSpan {
   Vec3 p[2]{};                       ///< the edge's two endpoint positions
-  Vec3 t{};                          ///< unit, `p[0]` -> `p[1]`
-  double length = 0.0;
+  int edge = -1;
   int v[2] = {-1, -1};               ///< the original endpoint indices
   int face[2] = {-1, -1};
-  Vec3 u[2]{};                       ///< in-face unit perpendicular to the edge, INTO the material
-  double setback = 0.0;              ///< how far the blend cuts into each adjacent face
-  double consumed[2] = {0.0, 0.0};   ///< taken off this edge's own LENGTH at each end, by a corner
+  Vec3 cut[2][2]{};                  ///< [face][end]: the ends of the line the blend cuts each face along
+  double shortest = 0.0;             ///< the length of the blend along the edge, where it is least
 };
 
-enum class BlendFit { Ok, EdgeTooShort, Overlaps };
+enum class BlendFit { Ok, EdgeTooShort, Overlaps, RunsOffFace };
 
 /// The right circular solid with a circle of \p rA at \p centreA and one of \p rB at \p centreB,
 /// stated the way `MakeCylinder` / `MakeCone` state it: the LARGER circle is the base (which is what
@@ -244,7 +242,9 @@ bool SolveThreePlanes(const Vec3& n0, double d0, const Vec3& n1, double d1, cons
 std::vector<int> FaceVertexSet(const Solid& s, const Face& f);
 void CompactUnused(Solid* s);
 EdgeUseTable BuildEdgeUseTable(const Solid& s);
-BlendFit BlendsFit(const std::vector<BlendSpan>& spans);
+BlendFit BlendsFit(const Solid& s, const std::vector<BlendSpan>& spans);
+std::vector<int> FacesAtVertex(const Solid& s, int vertex);
+bool LineTurnedRound(const Solid& before, const Edge& was, const Solid& after, const Edge& now);
 bool ConicalBetween(const Vec3& centreA, double rA, const Vec3& centreB, double rB, Conical* out);
 void StampConicalRecipe(Solid* s, const Conical& c);
 bool WeldPlanarSolid(const std::vector<PolyFace>& polys, double scale, Problem complexReason, Solid* out, Problem* outWhy);

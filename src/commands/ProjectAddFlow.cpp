@@ -3,6 +3,7 @@
 #include "ProjectAddFlow.hpp"
 
 #include "ConvertDrawing.hpp"
+#include "f2f/CadFieldToFinishCurveLabels.hpp"
 #include "DwgIo.hpp"
 #include "ProjectSettings.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
@@ -10,6 +11,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <map>
 
 namespace fs = std::filesystem;
 
@@ -34,6 +36,25 @@ Session* FindSessionMut(AppCommandState& st, std::uint32_t uid) {
 std::string FolderOf(const gsproj::Project& p, const char* role, const char* fallback) {
   const auto it = p.layout.find(role);
   return it != p.layout.end() ? it->second : std::string(fallback);
+}
+
+/// Takes the points out of \p d, which will show them from the project. Those it still shows leave their
+/// styles and label behind for the pull that brings them back; the rest go with their label MTEXT.
+void DetachPoints(AppCommandState& d, const projadd::Outcome& outcome) {
+  const std::map<int, int> renumbered(outcome.renumberMap.begin(), outcome.renumberMap.end());
+  projpts::PointLooks looks;
+  for (SurveyPoint& p : d.drawing.surveyPoints) {
+    const auto it = renumbered.find(p.id);
+    const int id = it != renumbered.end() ? it->second : p.id;
+    if (!projpts::HasId(outcome.shownIds, id) || !looks.emplace(id, projpts::LookOf(p)).second)
+      continue;  // a number the drawing holds twice: the first one counts
+    if (const int label = FindSurveyLabelAnnIndex(d, p); label >= 0)
+      d.drawing.cadAnnotations[static_cast<size_t>(label)].surveyPointLabelForId = -1;
+    p.labelMtextAnnId = 0;
+  }
+  for (size_t i = d.drawing.surveyPoints.size(); i-- > 0;)
+    RemoveSurveyPointAt(d, i);
+  d.drawing.pointLooks = std::move(looks);
 }
 
 bool UsSurveyFoot(const DrawingSettings& ds) { return ds.footDefinition == DrawingSettings::FootDefinition::UsSurvey; }
@@ -79,6 +100,33 @@ bool LoadDrawing(const std::string& path, std::unique_ptr<AppCommandState>* out,
 
 }  // namespace
 
+bool LoadAddDrawing(const std::string& dwgPath, AddDrawingPlan* out, std::vector<std::string>& log) {
+  *out = AddDrawingPlan{};
+  out->sourcePath = dwgPath;
+  std::error_code ec;
+  if (dwgPath.empty() || !fs::is_regular_file(fs::u8path(dwgPath), ec))
+    out->error = "Add Drawing to Project - the drawing was not found: " + dwgPath;
+  else if (!LoadDrawing(dwgPath, &out->drawing, log))
+    out->error = "Add Drawing to Project - the drawing could not be read: " + dwgPath;
+  return out->error.empty();
+}
+
+bool CheckAddDrawing(const AppCommandState& st, std::uint32_t projectUid, AddDrawingPlan* plan) {
+  const Session* s = FindSession(st, projectUid);
+  if (!plan->error.empty() || !plan->drawing || !s || !s->points || !s->settings)
+    return false;
+  plan->projectUid = projectUid;
+  plan->projectName = s->project.name;
+  if (!plan->converted) {
+    plan->conversion = geo::PlanConversion(InputFor(*plan->drawing, *s->settings));
+    plan->blockers.clear();
+    if (plan->conversion.Needed())
+      plan->blockers = UnconvertibleKinds(*plan->drawing, plan->conversion.zoneDiffers);
+  }
+  Refresh(st, plan);
+  return true;
+}
+
 void PrepareAddDrawing(const AppCommandState& st, std::uint32_t projectUid, const std::string& dwgPath,
                        AddDrawingPlan* out, std::vector<std::string>& log) {
   *out = AddDrawingPlan{};
@@ -100,19 +148,8 @@ void PrepareAddDrawing(const AppCommandState& st, std::uint32_t projectUid, cons
                  "), so nothing can be added to it.";
     return;
   }
-  std::error_code ec;
-  if (dwgPath.empty() || !fs::is_regular_file(fs::u8path(dwgPath), ec)) {
-    out->error = "Add Drawing to Project - the drawing was not found: " + dwgPath;
-    return;
-  }
-  if (!LoadDrawing(dwgPath, &out->drawing, log)) {
-    out->error = "Add Drawing to Project - the drawing could not be read: " + dwgPath;
-    return;
-  }
-  out->conversion = geo::PlanConversion(InputFor(*out->drawing, *s->settings));
-  if (out->conversion.Needed())
-    out->blockers = UnconvertibleKinds(*out->drawing, out->conversion.zoneDiffers);
-  Refresh(st, out);
+  if (LoadAddDrawing(dwgPath, out, log))
+    CheckAddDrawing(st, projectUid, out);
 }
 
 bool ChooseAddConvert(const AppCommandState& st, AddDrawingPlan* plan, std::vector<std::string>& log) {
@@ -129,6 +166,7 @@ bool ChooseAddConvert(const AppCommandState& st, AddDrawingPlan* plan, std::vect
   // The drawing now speaks the project's coordinate system and unit.
   if (s->settings->insUnits >= 0)
     plan->drawing->drawing.drawingInsUnits = s->settings->insUnits;
+  RefreshFieldToFinishCurveLabels(*plan->drawing);
   if (!s->settings->zoneCode.empty())
     plan->drawing->drawing.drawingSettings.zoneCode = s->settings->zoneCode;
   plan->converted = true;
@@ -174,8 +212,7 @@ bool CommitAddDrawing(AppCommandState& st, AddDrawingPlan& plan, double now, Add
   // The copy's own state: its points live in the database now, it shows exactly what it brought, the
   // settings that differ from the project become overrides, and the project's values are enforced.
   AppCommandState& d = *plan.drawing;
-  for (size_t i = d.drawing.surveyPoints.size(); i-- > 0;)
-    RemoveSurveyPointAt(d, i);  // with their label MTEXT
+  DetachPoints(d, outcome);
   d.drawing.pointVisibility = projadd::RulesShowing(outcome.shownIds);
   const ProjectSettings& ps = *s->settings;
   if (ps.hasDefaults)

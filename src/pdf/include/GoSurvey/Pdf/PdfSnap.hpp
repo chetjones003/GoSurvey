@@ -17,7 +17,8 @@ namespace pdfview {
 
 struct SnapPoint {
   float x = 0.f, y = 0.f;
-  float weight = 1.f; ///< 3 = the end or corner of a real line; 1 = any other kept vertex
+  float weight = 1.f; ///< 3 = the end or corner of a real line; 1 = any other kept vertex; 4 = a circle's center
+  bool linework = true; ///< a line passes through it: a circle's center can also be the corner it marks
 };
 
 class SnapIndex {

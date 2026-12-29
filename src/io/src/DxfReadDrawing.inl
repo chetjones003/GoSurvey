@@ -12,8 +12,6 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
     return false;
   }
 
-  std::unordered_map<std::string, uint32_t> layerRgb;
-  BuildLayerRgbTable(pairs, &layerRgb, log);
   const auto plotStyleNamesByHandle = BuildPlotStyleNamesByHandle(pairs);
 
   std::unordered_map<std::string, std::pair<size_t, size_t>> blockDefs;
@@ -41,8 +39,9 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
   const double oldOriginY = st.drawing.worldDocumentOriginY;
   ResetCadToolStateToIdle(st);
   ClearCadGeometry(st);  // zeroes the document origin and drops all annotations (incl. survey labels)
-  ImportDxfBlockDefinitions(pairs, blockDefs, st, layerRgb, plotStyleNamesByHandle, textStyles, log);
-  ApplyDxfLayerPlotStyles(pairs, plotStyleNamesByHandle, st);
+  ImportDxfBlockDefinitions(pairs, blockDefs, st, plotStyleNamesByHandle, textStyles, log);
+  ApplyDxfLayerTable(pairs, plotStyleNamesByHandle, st, log);
+  ImportDxfTableStyles(pairs, st);
   st.selectedSurveyPointIndices.clear();
   const bool hadExistingPoints = !st.drawing.surveyPoints.empty();
   if (hadExistingPoints) {
@@ -172,7 +171,7 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
   std::vector<SurveyPoint> embeddedPoints;  // GOSURVEY XDATA points, local coords (rel. parse-time origin)
   const Affine2D xfRoot{};
   if (hasEntitiesSec)
-    ParseEntityRegion(pairs, eb, ee, st, layerRgb, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &coordMagMax, &skippedPaper,
+    ParseEntityRegion(pairs, eb, ee, st, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &coordMagMax, &skippedPaper,
                       &skippedViewport, &skipped, &skipHist, &embeddedPoints, &textStyles,
                       &degenerateExtrusions, /*preserveInsertRefs=*/true, nativeDimensions, /*restoreExportedDimensions=*/true);
 
@@ -188,13 +187,13 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
                                          CadAnnotationIsDimension);
   const bool noGeom = noDimensions && st.drawing.userLinesFlat.empty() && st.drawing.userCirclesCxCyZR.empty() &&
                       st.drawing.userPolylineOffsets.empty() && st.drawing.userArcs.empty() && st.drawing.userEllipses.empty() &&
-                      st.drawing.cadSplines.empty() && st.drawing.cadPoints.empty();
+                      st.drawing.cadSplines.empty() && st.drawing.cadPoints.empty() && st.drawing.cadFilledRegions.empty();
   if ((!hasEntitiesSec || noGeom) && hasModelSpace) {
     if (!hasEntitiesSec)
       log.push_back("DXF import — ENTITIES section missing; reading geometry from *MODEL_SPACE block.");
     else if (noGeom)
       log.push_back("DXF import — ENTITIES empty after model-space filter; reading geometry from *MODEL_SPACE block.");
-    ParseEntityRegion(pairs, mb, me, st, layerRgb, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &coordMagMax, &skippedPaper,
+    ParseEntityRegion(pairs, mb, me, st, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &coordMagMax, &skippedPaper,
                       &skippedViewport, &skipped, &skipHist, &embeddedPoints, &textStyles,
                       &degenerateExtrusions, /*preserveInsertRefs=*/true, nativeDimensions, /*restoreExportedDimensions=*/true);
   }
@@ -206,7 +205,7 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
   os << "DXF import — " << nLines << " line segment(s), " << nCirc << " circle(s), " << nPoly
      << " polyline(s).";
   log.push_back(os.str());
-  if (ImportDxfPaperSpace(pairs, st, layerRgb, blockDefs, textStyles, hasEntitiesSec, eb, ee, log) > 0)
+  if (ImportDxfPaperSpace(pairs, st, blockDefs, textStyles, hasEntitiesSec, eb, ee, log, nativeDimensions) > 0)
     skippedPaper = 0;  // read onto their layouts instead (issue #768)
   ActivateDxfCurrentTab(pairs, st);
   if (skippedPaper > 0)
@@ -310,6 +309,10 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
                   " imported survey point ID(s) conflict with existing points; choose overwrite or offset.");
   }
 
+  std::vector<const CadBlockDefinition*> blocks;
+  for (const CadBlockDefinition& def : st.drawing.blockDefs)
+    blocks.push_back(&def);
+  LogMissingHatchPatterns(st, blocks, "DXF import", "show no lines", &log);
   BumpCadGpuCache(st);
   return true;
 }

@@ -63,9 +63,10 @@ if (-not $threw) { throw 'A raw-order PDB GUID with the wrong age was accepted.'
 function Invoke-TestPdbUpload {
   $exitCode = $script:uploadExitCodes.Dequeue()
   if ($exitCode -ne 0) {
-    [Console]::Error.WriteLine('Connection was closed before we received a valid response from endpoint URL.')
+    & cmd.exe /d /c "echo Simulated endpoint disconnect 1>&2 & exit /b $exitCode"
+    return
   }
-  & cmd.exe /d /c "exit $exitCode"
+  & cmd.exe /d /c 'exit /b 0'
 }
 
 $uploadArguments = @{
@@ -82,15 +83,22 @@ function Start-Sleep {
 
 $uploadExitCodes = [Collections.Generic.Queue[int]]::new([int[]] @(1, 0))
 $retryDelays = [Collections.Generic.List[int]]::new()
-Send-ReleasePdb @uploadArguments
+$retryOutput = @(Send-ReleasePdb @uploadArguments 2>&1 3>&1)
 if ($uploadExitCodes.Count -ne 0 -or ($retryDelays -join ',') -ne '5') {
   throw 'A disconnected upload must be retried after a short delay and stop after success.'
+}
+if ($retryOutput.Count -ne 2 -or
+    $retryOutput[0] -isnot [System.Management.Automation.ErrorRecord] -or
+    $retryOutput[1] -isnot [System.Management.Automation.WarningRecord] -or
+    "$($retryOutput[0])".Trim() -cne 'Simulated endpoint disconnect' -or
+    $retryOutput[1].Message -cne 'R2 PDB upload failed with exit code 1. Retrying in 5 seconds.') {
+  throw 'Expected the endpoint error and retry warning after a disconnected upload.'
 }
 
 $uploadExitCodes = [Collections.Generic.Queue[int]]::new([int[]] @(1, 1, 1))
 $retryDelays.Clear()
 $uploadError = $null
-try { Send-ReleasePdb @uploadArguments } catch { $uploadError = $_.Exception.Message }
+try { Send-ReleasePdb @uploadArguments 2>$null 3>$null } catch { $uploadError = $_.Exception.Message }
 if ($uploadError -cne 'R2 PDB upload failed with exit code 1.' -or
     $uploadExitCodes.Count -ne 0 -or ($retryDelays -join ',') -ne '5,10') {
   throw 'A persistently failing upload must stop after three attempts and fail the archive.'

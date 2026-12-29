@@ -21,6 +21,9 @@
 #include <vector>
 
 #include <GoSurvey/Terrain/surfaceanalysis.hpp>
+#include <GoSurvey/Terrain/surfacecoverage.hpp>
+
+#include <cmath>
 
 using Catch::Approx;
 
@@ -249,4 +252,178 @@ TEST_CASE("Downhill aspect is azimuth from +Y toward +X", "[surface][req130][ana
   double untouched = 42.0;
   CHECK_FALSE(TriangleDownhillAspectDeg(flat, kFlatGradePctDefault, &untouched));
   CHECK(untouched == 42.0);
+}
+
+TEST_CASE("Surface coverage map detects sparse regions, excludes hull, and merges boundaries (#1870)",
+          "[surface][coverage][analysis]") {
+  // 5x5 grid with dense 10 ft spacing around the perimeter & one quadrant, plus one known 60x60 ft
+  // interior sparse region (X = {0,10,20,80,90}, Y = {0,10,20,80,90}).
+  // Interior cells (i=1..2, j=1..2):
+  //   (1,1): 10x10 (2 good tris, area=100, maxEdge=14.14)
+  //   (2,1): 60x10 (2 skinny/marginal tris, area=600, maxEdge=60.83, aspect>3)
+  //   (1,2): 10x60 (2 skinny/marginal tris, area=600, maxEdge=60.83, aspect>3)
+  //   (2,2): 60x60 (2 poor tris, area=3600, maxEdge=84.85, circumradius=42.43)
+  const double xs[5] = {0.0, 10.0, 20.0, 80.0, 90.0};
+  const double ys[5] = {0.0, 10.0, 20.0, 80.0, 90.0};
+  std::vector<double> verts;
+  for (int j = 0; j < 5; ++j) {
+    for (int i = 0; i < 5; ++i) {
+      verts.push_back(xs[i]);
+      verts.push_back(ys[j]);
+      verts.push_back(100.0);
+    }
+  }
+  std::vector<std::uint32_t> idx;
+  auto v = [](int i, int j) -> std::uint32_t { return static_cast<std::uint32_t>(j * 5 + i); };
+  for (int j = 0; j < 4; ++j) {
+    for (int i = 0; i < 4; ++i) {
+      idx.insert(idx.end(), {v(i, j), v(i + 1, j), v(i + 1, j + 1), v(i, j), v(i + 1, j + 1), v(i, j + 1)});
+    }
+  }
+
+  // 1. MaxEdgeLength with outer hull excluded: 14 boundary-edge triangles excluded, 18 interior evaluated:
+  //    8 good (10x10 halves, 400 sq ft), 8 marginal (60x10 / 10x60 halves, 2400 sq ft), 2 poor (60x60, 3600 sq ft).
+  SurfaceCoverageSettings sEdge;
+  sEdge.metric = SurfaceCoverageMetric::MaxEdgeLength;
+  sEdge.goodThreshold = 30.0;
+  sEdge.poorThreshold = 70.0;
+  sEdge.excludeOuterHull = true;
+  const SurfaceCoverageReport rEdge = EvaluateSurfaceCoverage(verts, idx, sEdge);
+  CHECK(rEdge.totalTriangles == 32);
+  CHECK(rEdge.excludedHullTriangles == 14);
+  CHECK(rEdge.evaluatedTriangles == 18);
+  CHECK(rEdge.goodTriangles == 8);
+  CHECK(rEdge.marginalTriangles == 8);
+  CHECK(rEdge.poorTriangles == 2);
+  CHECK(rEdge.goodArea == Approx(400.0));
+  CHECK(rEdge.marginalArea == Approx(2400.0));
+  CHECK(rEdge.poorArea == Approx(3600.0));
+  CHECK(rEdge.evaluatedArea == Approx(6400.0));
+  CHECK(rEdge.poorAreaPercent == Approx(100.0 * 3600.0 / 6400.0).margin(1e-6));
+  CHECK(rEdge.worstValue == Approx(std::hypot(60.0, 60.0)).margin(1e-6));
+  CHECK(rEdge.poorRegionCount == 1);
+
+  // Merged poor-area boundary is a single 4-vertex closed square matching the exact 3600 sq ft pocket.
+  const auto loops = ExtractSurfaceCoveragePoorBoundaries(verts, idx, rEdge);
+  REQUIRE(loops.size() == 1);
+  CHECK(loops[0].size() == 4);
+  double polyArea = 0.0;
+  for (std::size_t k = 0; k < loops[0].size(); ++k) {
+    const auto& a = loops[0][k];
+    const auto& b = loops[0][(k + 1) % loops[0].size()];
+    polyArea += a[0] * b[1] - b[0] * a[1];
+  }
+  CHECK(std::fabs(0.5 * polyArea) == Approx(3600.0));
+
+  // 2. Including outer hull evaluates all 32 triangles and picks up the perimeter 60x10 cells too.
+  SurfaceCoverageSettings sAll = sEdge;
+  sAll.excludeOuterHull = false;
+  const SurfaceCoverageReport rAll = EvaluateSurfaceCoverage(verts, idx, sAll);
+  CHECK(rAll.excludedHullTriangles == 0);
+  CHECK(rAll.evaluatedTriangles == 32);
+  CHECK(rAll.totalArea == Approx(8100.0));
+
+  // 3. Circumradius (distance to nearest shot) flags only the 60x60 pocket (radius = 42.43 ft > 35 ft).
+  SurfaceCoverageSettings sDist;
+  sDist.metric = SurfaceCoverageMetric::Circumradius;
+  sDist.goodThreshold = 20.0;
+  sDist.poorThreshold = 35.0;
+  sDist.excludeOuterHull = true;
+  const SurfaceCoverageReport rDist = EvaluateSurfaceCoverage(verts, idx, sDist);
+  CHECK(rDist.poorTriangles == 2);
+  CHECK(rDist.poorArea == Approx(3600.0));
+
+  // 4. TriangleArea metric flags the two 1800 sq ft poor triangles.
+  SurfaceCoverageSettings sArea;
+  sArea.metric = SurfaceCoverageMetric::TriangleArea;
+  sArea.goodThreshold = 200.0;
+  sArea.poorThreshold = 1000.0;
+  sArea.excludeOuterHull = true;
+  const SurfaceCoverageReport rArea = EvaluateSurfaceCoverage(verts, idx, sArea);
+  CHECK(rArea.poorTriangles == 2);
+  CHECK(rArea.goodTriangles == 8);
+
+  // 5. AspectRatio metric flags the eight thin 60x10 slivers while keeping square 10x10 and 60x60 triangles good.
+  SurfaceCoverageSettings sAspect;
+  sAspect.metric = SurfaceCoverageMetric::AspectRatio;
+  sAspect.goodThreshold = 2.0;
+  sAspect.poorThreshold = 3.0;
+  sAspect.excludeOuterHull = true;
+  const SurfaceCoverageReport rAspect = EvaluateSurfaceCoverage(verts, idx, sAspect);
+  CHECK(rAspect.poorTriangles == 8);
+  CHECK(rAspect.poorArea == Approx(2400.0));
+  CHECK(rAspect.goodTriangles == 10);
+
+  // 6. Metric vs Imperial default thresholds scale cleanly.
+  double gFt = 0, pFt = 0, gM = 0, pM = 0;
+  DefaultSurfaceCoverageThresholds(SurfaceCoverageMetric::MaxEdgeLength, 0.3048, &gFt, &pFt);
+  DefaultSurfaceCoverageThresholds(SurfaceCoverageMetric::MaxEdgeLength, 1.0, &gM, &pM);
+  CHECK(gFt == Approx(50.0));
+  CHECK(pFt == Approx(100.0));
+  CHECK(gM == Approx(15.0));
+  CHECK(pM == Approx(30.0));
+
+  // 7. Obtuse triangle nearest-vertex distance uses clipped Voronoi covering radius (~25.01, not 50).
+  {
+    const std::vector<double> ov = {0.0, 0.0, 0.0, 100.0, 0.0, 0.0, 50.0, 1.0, 0.0};
+    const std::vector<std::uint32_t> oi = {0, 1, 2};
+    SurfaceCoverageSettings sObtuse;
+    sObtuse.metric = SurfaceCoverageMetric::Circumradius;
+    sObtuse.goodThreshold = 30.0;
+    sObtuse.poorThreshold = 40.0;
+    sObtuse.excludeOuterHull = false;
+    const SurfaceCoverageReport rObtuse = EvaluateSurfaceCoverage(ov, oi, sObtuse);
+    CHECK(rObtuse.worstValue == Approx(25.01).margin(1e-4));
+    CHECK(rObtuse.goodTriangles == 1);
+    CHECK(rObtuse.poorTriangles == 0);
+  }
+
+  // 8. Aspect ratio is NOT artificially capped at 1000 (right triangle with legs 10000 and 1 has ratio > 5000).
+  {
+    const std::vector<double> sv = {0.0, 0.0, 0.0, 10000.0, 0.0, 0.0, 0.0, 1.0, 0.0};
+    const std::vector<std::uint32_t> si = {0, 1, 2};
+    SurfaceCoverageSettings sSliver;
+    sSliver.metric = SurfaceCoverageMetric::AspectRatio;
+    sSliver.goodThreshold = 1500.0;
+    sSliver.poorThreshold = 2000.0;
+    sSliver.excludeOuterHull = false;
+    const SurfaceCoverageReport rSliver = EvaluateSurfaceCoverage(sv, si, sSliver);
+    CHECK(rSliver.worstValue > 5000.0);
+    CHECK(rSliver.poorTriangles == 1);
+    CHECK(rSliver.goodTriangles == 0);
+  }
+
+  // 9. Internal hole / hide boundary edges are NOT excluded by excludeOuterHull (only CCW outer perimeter is).
+  {
+    // 5x5 uniform 10 ft grid (4x4 cells) with the center 2x2 cells removed to form an internal hole:
+    //  - Outer perimeter has 14 triangles owning an outer-hull edge (excluded).
+    //  - Center 2x2 hole (8 triangles removed) leaves 10 interior triangles bordering the hole (evaluated!).
+    std::vector<double> hv;
+    for (int j = 0; j < 5; ++j) {
+      for (int i = 0; i < 5; ++i) {
+        hv.push_back(i * 10.0);
+        hv.push_back(j * 10.0);
+        hv.push_back(100.0);
+      }
+    }
+    std::vector<std::uint32_t> hi;
+    auto hvid = [](int i, int j) -> std::uint32_t { return static_cast<std::uint32_t>(j * 5 + i); };
+    for (int j = 0; j < 4; ++j) {
+      for (int i = 0; i < 4; ++i) {
+        if ((i == 1 || i == 2) && (j == 1 || j == 2)) continue;  // internal hide-boundary hole
+        hi.insert(hi.end(), {hvid(i, j), hvid(i + 1, j), hvid(i + 1, j + 1),
+                             hvid(i, j), hvid(i + 1, j + 1), hvid(i, j + 1)});
+      }
+    }
+    SurfaceCoverageSettings sHole;
+    sHole.metric = SurfaceCoverageMetric::MaxEdgeLength;
+    sHole.goodThreshold = 20.0;
+    sHole.poorThreshold = 40.0;
+    sHole.excludeOuterHull = true;
+    const SurfaceCoverageReport rHole = EvaluateSurfaceCoverage(hv, hi, sHole);
+    CHECK(rHole.totalTriangles == 24);
+    CHECK(rHole.excludedHullTriangles == 14);
+    CHECK(rHole.evaluatedTriangles == 10);
+    CHECK(rHole.goodTriangles == 10);
+  }
 }

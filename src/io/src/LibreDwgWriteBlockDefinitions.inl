@@ -31,7 +31,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
   for (size_t i = 0; i < nC; ++i) {
     const CadCircleRecord rec = content.circle(i);
     dwg_point_3d c{rec.cx, rec.cy, rec.cz};
-    float nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
+    double nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
     CircleNormalAt(content.userCircleNormals, i, &nx, &ny, &nz);
     dwg_point_3d ext{0.0, 0.0, 1.0};
     if (!IsFlatNormal(nx, ny, nz)) {
@@ -40,7 +40,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
                           &frame)) {
         const ray3d::Vec3 ocs = ucs::WorldToUcs(frame, {c.x, c.y, c.z});
         c = {ocs.x, ocs.y, ocs.z};
-        ext = {static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(nz)};
+        ext = {frame.zAxis.x, frame.zAxis.y, frame.zAxis.z};
       }
     }
     if (Dwg_Entity_CIRCLE* e = dwg_add_CIRCLE(blkhdr, &c, rec.r)) {
@@ -51,7 +51,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
     }
   }
   for (size_t i = 0; i < content.userArcs.size(); ++i) {
-    const CadArc& arc = content.userArcs[i];
+    const CadArc arc = ArcForExchange(content.userArcs[i]);
     dwg_point_3d c{arc.cx, arc.cy, arc.z};
     const double a0 = static_cast<double>(arc.startRad);
     const double a1 = a0 + static_cast<double>(arc.sweepRad);
@@ -63,10 +63,10 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
                           &frame)) {
         const ray3d::Vec3 ocs = ucs::WorldToUcs(frame, {c.x, c.y, c.z});
         c = {ocs.x, ocs.y, ocs.z};
-        ext = {static_cast<double>(arc.nx), static_cast<double>(arc.ny), static_cast<double>(arc.nz)};
+        ext = {frame.zAxis.x, frame.zAxis.y, frame.zAxis.z};
       }
     }
-    if (Dwg_Entity_ARC* e = dwg_add_ARC(blkhdr, &c, static_cast<double>(arc.r), a0, a1)) {
+    if (Dwg_Entity_ARC* e = dwg_add_ARC(blkhdr, &c, arc.r, DwgAngle(a0), DwgAngle(a1))) {
       e->extrusion.x = ext.x;
       e->extrusion.y = ext.y;
       e->extrusion.z = ext.z;
@@ -74,22 +74,14 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
     }
   }
   for (size_t i = 0; i < content.userEllipses.size(); ++i) {
-    const CadEllipse& el = content.userEllipses[i];
+    const CadEllipse el = EllipseForExchange(content.userEllipses[i]);
     dwg_point_3d c{el.cx, el.cy, el.z};
     const double majLen = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
     if (majLen < 1e-12)
       continue;
-    double ratio = static_cast<double>(el.ratio);
-    if (ratio <= 0.0 || ratio > 1.0)
-      ratio = 1.0;
-    if (Dwg_Entity_ELLIPSE* e = dwg_add_ELLIPSE(blkhdr, &c, majLen, ratio)) {
+    if (Dwg_Entity_ELLIPSE* e = dwg_add_ELLIPSE(blkhdr, &c, majLen, el.ratio)) {
       apply(e->parent, AttrAt(content.userEllAttrs, i));
-      e->sm_axis.x = static_cast<double>(el.majVx);
-      e->sm_axis.y = static_cast<double>(el.majVy);
-      e->sm_axis.z = 0.0;
-      e->axis_ratio = ratio;
-      e->start_angle = 0.0;
-      e->end_angle = 2.0 * kPi;
+      SetDwgEllipse(e, el);
     }
   }
   for (size_t i = 0; i + 1 < content.userPolylineOffsets.size(); ++i) {
@@ -98,6 +90,17 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
     const int nv = b - a;
     if (nv < 2)
       continue;
+    if (PolylineIsStraight3d(content.userPolylineVerts, content.userPolylineVertsBulge, a, b)) {
+      std::vector<dwg_point_3d> pts;
+      for (int v = a; v < b; ++v)
+        pts.push_back({content.vertex(v).x, content.vertex(v).y, content.vertex(v).z});
+      if (Dwg_Entity_POLYLINE_3D* pl = dwg_add_POLYLINE_3D(blkhdr, nv, pts.data())) {
+        if (i < content.userPolylineClosed.size() && content.userPolylineClosed[i] != 0)
+          pl->flag = static_cast<BITCODE_RC>(pl->flag | 1);
+        apply(pl->parent, AttrAt(content.userPolylineAttrs, i));
+      }
+      continue;
+    }
     std::vector<dwg_point_2d> pts(static_cast<size_t>(nv));
     for (int v = 0; v < nv; ++v) {
       const size_t k = static_cast<size_t>(a + v);
@@ -118,8 +121,8 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
     std::vector<double> bulges(static_cast<size_t>(nv), 0.0);
     for (int v = 0; v < nv; ++v) {
       const size_t vi = static_cast<size_t>(a + v);
-      const float bg = vi < content.userPolylineVertsBulge.size() ? content.userPolylineVertsBulge[vi] : 0.f;
-      if (bg == 0.f)
+      const double bg = vi < content.userPolylineVertsBulge.size() ? content.userPolylineVertsBulge[vi] : 0.0;
+      if (bg == 0.0)
         continue;
       bulges[static_cast<size_t>(v)] = static_cast<double>(bg);
       anyBulge = true;
@@ -143,17 +146,13 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
     dwg_point_3d p{an.insX, an.insY, an.insZ};
     const EntityAttributes* at = AttrAt(content.cadAnnotationAttrs, i);
     if (an.kind == CadAnnotation::Kind::Mtext) {
-      std::string wire;
-      for (char ch : MtextRichFlattenToPlain(SanitizeDwgTextSymbols(an.text))) {
-        if (ch == '\n')
-          wire += "\\P";
-        else if (ch != '\r')
-          wire += ch;
-      }
+      const std::string wire = DwgMtextWire(an.text, an.fontFamily);
       const double bw = std::max(1.0, static_cast<double>(std::fabs(an.boxMaxX - an.boxMinX)));
-      float insX = an.insX, insY = an.insY;  // issue #1667: the attachment point of the rotated frame
+      double insX = an.insX, insY = an.insY;  // issue #1667: the attachment point of the rotated frame
       CadMtextInsertionFromBox(an, &insX, &insY); p.x = insX; p.y = insY;
       if (Dwg_Entity_MTEXT* e = dwg_add_MTEXT(blkhdr, &p, bw, wire.c_str())) {
+        e->linespace_factor = std::clamp(an.mtextBaselineSpacing * 0.6, 0.25, 4.0);  // always: see the model writer
+        e->linespace_style = an.mtextExactSpacing ? 2 : 1;
         e->text_height = textHeight;
         e->attachment = static_cast<BITCODE_BS>(std::clamp(an.mtextAttach, 1, 9));
         e->x_axis_dir = {std::cos(static_cast<double>(an.rotationRad)), std::sin(static_cast<double>(an.rotationRad)), 0.0};
@@ -164,7 +163,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
           const ray3d::Vec3 d = ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(rot)), ray3d::Scale(ocs.yAxis, std::sin(rot)));
           e->ins_pt = {q.x, q.y, q.z};
           e->x_axis_dir = {d.x, d.y, d.z};
-          e->extrusion = {an.nx, an.ny, an.nz};
+          e->extrusion = {ocs.zAxis.x, ocs.zAxis.y, ocs.zAxis.z};
         }
         if (tw.dwg != nullptr && tw.dwg->header.version >= R_2018) {
           if (an.annotative)
@@ -183,10 +182,11 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
       if (Dwg_Entity_TEXT* e = dwg_add_TEXT(blkhdr, SanitizeDwgTextSymbols(an.text).c_str(), &p, textHeight)) {
         e->rotation = static_cast<double>(an.rotationRad);
         if (CadAnnotationTilted(an)) {  // its plane coordinates are its OCS (issue #1700)
+          const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
           e->ins_pt.x = an.insX;
           e->ins_pt.y = an.insY;
           e->elevation = an.insZ;
-          e->extrusion = {an.nx, an.ny, an.nz};
+          e->extrusion = {ocs.zAxis.x, ocs.zAxis.y, ocs.zAxis.z};
         }
         if (tw.dwg != nullptr && tw.dwg->header.version >= R_2018 && an.annotative && e->parent != nullptr)
           WriteAnnotativeEntityEed(tw.dwg, e->parent, &an.annotativeVisibleScaleNames);
@@ -198,6 +198,22 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
   }
 }
 
+/// Adds an INSERT of \p name standing at \p xf, moved by \p addX and \p addY, in the plane it is tilted to.
+static Dwg_Entity_INSERT* AddDwgInsert(Dwg_Object_BLOCK_HEADER* hdr, const std::string& name, const CadBlockXform& xf,
+                                       double addX, double addY) {
+  dwg_point_3d ins{xf.x + addX, xf.y + addY, xf.z};
+  double rotation = DwgAngle(xf.rotZ);
+  BITCODE_BE normal{0.0, 0.0, 1.0};
+  ray3d::Vec3 ocs;
+  if ((xf.rotX != 0.0 || xf.rotY != 0.0) &&
+      InsertToOcs(xf, ins.x, ins.y, ins.z, &ocs, &normal.x, &normal.y, &normal.z, &rotation))
+    ins = {ocs.x, ocs.y, ocs.z};
+  Dwg_Entity_INSERT* e = dwg_add_INSERT(hdr, &ins, name.c_str(), xf.sx, xf.sy, xf.sz, rotation);
+  if (e != nullptr)
+    e->extrusion = normal;
+  return e;
+}
+
 static void WriteBlockDefinitionNestedInserts(Dwg_Object_BLOCK_HEADER* blkhdr, const CadBlockContent& content,
                                                TableWriter& tw) {
   if (blkhdr == nullptr)
@@ -205,11 +221,7 @@ static void WriteBlockDefinitionNestedInserts(Dwg_Object_BLOCK_HEADER* blkhdr, c
   for (const CadBlockNested& n : content.nested) {
     if (n.defName.empty())
       continue;
-    dwg_point_3d ins{static_cast<double>(n.xf.x), static_cast<double>(n.xf.y), static_cast<double>(n.xf.z)};
-    if (Dwg_Entity_INSERT* e0 =
-            dwg_add_INSERT(blkhdr, &ins, n.defName.c_str(), static_cast<double>(n.xf.sx),
-                           static_cast<double>(n.xf.sy), static_cast<double>(n.xf.sz),
-                           static_cast<double>(n.xf.rotZ)))
+    if (Dwg_Entity_INSERT* e0 = AddDwgInsert(blkhdr, n.defName, n.xf, 0.0, 0.0))
       tw.Apply(e0->parent, n.attrs);
   }
 }
@@ -221,6 +233,7 @@ Dwg_Object_BLOCK_HEADER* EnsureSurveyPointBlockDef(Dwg_Data* dwg, double markerR
   Dwg_Object_BLOCK_HEADER* blkhdr = dwg_add_BLOCK_HEADER(dwg, kSurveyPointBlockName);
   if (blkhdr == nullptr)
     return nullptr;
+  blkhdr->explodable = 1;
   dwg_add_BLOCK(blkhdr, kSurveyPointBlockName);
   dwg_point_3d c{0.0, 0.0, 0.0};
   dwg_add_CIRCLE(blkhdr, &c, markerRadius);
@@ -239,6 +252,7 @@ Dwg_Object_BLOCK_HEADER* EnsureStyledSurveyPointBlockDef(
     const SurveyPointStyleDefinition& style, double radius) {
   auto* header = dwg_add_BLOCK_HEADER(dwg, name.c_str());
   if (header == nullptr) return nullptr;
+  header->explodable = 1;
   dwg_add_BLOCK(header, name.c_str());
   auto inherit = [](Dwg_Object_Entity* entity) {
     if (entity != nullptr) SetEntityColorFromStorage(&entity->color, "ByBlock", true);
@@ -252,7 +266,7 @@ Dwg_Object_BLOCK_HEADER* EnsureStyledSurveyPointBlockDef(
     if (style.markerType == 2 && !style.markerBlockName.empty()) {
       CadBlockRef reference;
       reference.defName = style.markerBlockName;
-      float minX = 0, minY = 0, maxX = 0, maxY = 0;
+      double minX = 0, minY = 0, maxX = 0, maxY = 0;
       CadBlockWorldAabb(state.drawing.blockDefs, reference, &minX, &minY, &maxX, &maxY);
       const double span = std::max(maxX - minX, maxY - minY);
       const double scale = style.markerSizeType == 3 ? 1.0 : span > 1.e-12 ? 2 * radius / span : 1.0;
@@ -353,7 +367,7 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
                                                 const CadDimWorldStrokes& strokes, double z,
                                                 double originX, double originY,
                                                 const std::string& labelText, double labelHeight,
-                                                const CadAnnotation* plane = nullptr) {
+                                                const CadAnnotation* plane = nullptr, BITCODE_H textStyle = nullptr) {
   // Skip names already used: model space and sheets share one block table, and each keeps its own counter.
   std::string name;
   do {
@@ -366,7 +380,7 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
   dwg_add_BLOCK(bh, name.c_str());
   // A tilted dimension's strokes are in its plane's coordinates (issue #1700): placed where they stand.
   const bool tilted = plane != nullptr && CadAnnotationTilted(*plane);
-  auto w = [&](float lx, float ly, dwg_point_3d* p) {
+  auto w = [&](double lx, double ly, dwg_point_3d* p) {
     if (tilted) {
       const ray3d::Vec3 q = CadAnnotationPlaneToLocal(*plane, lx, ly);
       p->x = q.x + originX;
@@ -378,11 +392,17 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
     p->y = static_cast<double>(ly) + originY;
     p->z = z;
   };
+  // The dimension's own colors: AutoCAD shows this block until it next regenerates the dimension.
+  const CadDimOverrides own = plane != nullptr ? plane->dimOverrides : CadDimOverrides{};
+  const auto paint = [](auto* e, const std::string& color) {
+    if (e != nullptr && !color.empty())
+      SetEntityColorFromStorage(&e->parent->color, color, false);
+  };
   for (const CadDimWorldSeg& s : strokes.segs) {
     dwg_point_3d a{}, b{};
     w(s.x0, s.y0, &a);
     w(s.x1, s.y1, &b);
-    dwg_add_LINE(bh, &a, &b);
+    paint(dwg_add_LINE(bh, &a, &b), s.kind == CadDimWorldSeg::Kind::Extension ? own.extLineColor : own.dimLineColor);
   }
   // Arrow triangles: three LINEs per triangle (same primitive set WriteBlockDefinitionGeometry
   // already uses elsewhere — no filled-triangle entity is needed for a correct picture).
@@ -391,22 +411,26 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
     w(t.x0, t.y0, &p0);
     w(t.x1, t.y1, &p1);
     w(t.x2, t.y2, &p2);
-    dwg_add_LINE(bh, &p0, &p1);
-    dwg_add_LINE(bh, &p1, &p2);
-    dwg_add_LINE(bh, &p2, &p0);
+    paint(dwg_add_LINE(bh, &p0, &p1), own.dimLineColor);
+    paint(dwg_add_LINE(bh, &p1, &p2), own.dimLineColor);
+    paint(dwg_add_LINE(bh, &p2, &p0), own.dimLineColor);
   }
   if (strokes.ok && !labelText.empty()) {
     dwg_point_3d lp{};
     w(strokes.labelX, strokes.labelY, &lp);
-    if (Dwg_Entity_TEXT* e = dwg_add_TEXT(bh, SanitizeDwgTextSymbols(labelText).c_str(), &lp,
-                                          std::max(labelHeight, 1e-3))) {
-      e->rotation = strokes.labelRotRad;
-      if (tilted) {  // TEXT keeps its insertion and elevation in the OCS of its extrusion
+    // MTEXT centred on the label point, as AutoCAD writes it, so fractions stack and codes are read.
+    if (Dwg_Entity_MTEXT* e = dwg_add_MTEXT(bh, &lp, 0.0, DwgMtextWire(labelText, plane ? plane->fontFamily : "").c_str())) {
+      e->text_height = std::max(labelHeight, 1e-3);
+      paint(e, own.textColor);
+      e->attachment = 5;
+      e->x_axis_dir = {std::cos(strokes.labelRotRad), std::sin(strokes.labelRotRad), 0.0};
+      if (textStyle != nullptr)
+        e->style = dwg_add_handleref(dwg, 5, textStyle->absolute_ref, nullptr);
+      if (tilted) {  // its point and X direction where they stand, and its plane
         const ucs::Ucs ocs = CadAnnotationPlaneAxes(*plane);
-        const ray3d::Vec3 o = ucs::WorldToUcs(ocs, {lp.x, lp.y, lp.z});
-        e->ins_pt.x = o.x;
-        e->ins_pt.y = o.y;
-        e->elevation = o.z;
+        const ray3d::Vec3 d = ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(strokes.labelRotRad)),
+                                         ray3d::Scale(ocs.yAxis, std::sin(strokes.labelRotRad)));
+        e->x_axis_dir = {d.x, d.y, d.z};
         e->extrusion = {ocs.zAxis.x, ocs.zAxis.y, ocs.zAxis.z};
       }
     }

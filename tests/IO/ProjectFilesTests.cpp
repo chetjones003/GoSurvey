@@ -76,6 +76,15 @@ TEST_CASE("req379 copy is the default: file lands in the role folder, project-re
   CHECK(ReadText(p.Folder() / "PointClouds" / "site.e57.gscloud") == "cache-bytes");  // the cache travels too
   CHECK(fs::last_write_time(plan.dest) == fs::last_write_time(src));  // cache is matched by size + time
   CHECK(ReadText(src) == "scan-bytes");  // the original is left alone
+
+  // Classes worked out for the original since are brought in when its copy is used again.
+  WriteText(root.path / "outside" / "site.e57.gscloud.classes-1.gsclass", "classes");
+  REQUIRE(projfiles::PlanAttach(p, src, projfiles::Role::PointCloud, &plan, &err));
+  REQUIRE(plan.reuseExisting);
+  REQUIRE(projfiles::CopyIn(plan, projfiles::Role::PointCloud, &err));
+  CHECK(ReadText(p.Folder() / "PointClouds" / "site.e57.gscloud.classes-1.gsclass") == "classes");
+  CHECK(projfiles::ScanSidecars(plan.dest).size() == 2);
+  CHECK(projfiles::RoleForFile("site.e57.gscloud.classes-1.gsclass") == projfiles::Role::PointCloud);
 }
 
 TEST_CASE("req379 a file already inside the project is not copied; same name gets a free name; same file is reused",
@@ -262,6 +271,26 @@ TEST_CASE("req379 a different outside file sharing a copied file's name stays it
   CHECK(Find(p, "PDFs/site (2).pdf") != nullptr);
 }
 
+TEST_CASE("issue1931 linked point clouds stay linked when only the other files are copied in", "[req379][issue1931]") {
+  TempDir root("copylinks");
+  gsproj::Project p = MakeProject(root.path / "proj");
+  const fs::path deed = root.path / "elsewhere" / "deed.pdf", scan = root.path / "elsewhere" / "scan.e57";
+  WriteText(deed, "deed");
+  WriteText(scan, "scan");
+  REQUIRE(projfiles::SyncDrawing(&p, "Drawings/EG.dwg", {{scan, {}}}, {{deed, "{}"}}));
+
+  const projfiles::CopyLinksResult without = projfiles::CopyLinksIn(&p, false);
+  CHECK(without.converted == 1);
+  CHECK(without.failed.empty());
+  CHECK(Find(p, "PDFs/deed.pdf") != nullptr);
+  CHECK(projfiles::CheckHealth(p, {}).linked == std::vector<std::string>{fs::weakly_canonical(scan).u8string()});
+  CHECK_FALSE(fs::exists(p.Folder() / "PointClouds" / "scan.e57"));
+
+  CHECK(projfiles::CopyLinksIn(&p).converted == 1);
+  CHECK(fs::exists(p.Folder() / "PointClouds" / "scan.e57"));
+  CHECK(fs::exists(scan));
+}
+
 TEST_CASE("req379 clause 5: TrackFile tracks a PDF on its own, once, and links an outside one", "[req379][issue732]") {
   TempDir root("trackfile");
   gsproj::Project p = MakeProject(root.path / "proj");
@@ -319,4 +348,67 @@ TEST_CASE("RoleForFile: .pts maps to PointCloud, same as .e57 (REQ-172 PTS incre
   CHECK(projfiles::RoleForFile("site.pts") == projfiles::Role::PointCloud);
   CHECK(projfiles::RoleForFile("site.PTS") == projfiles::Role::PointCloud);
   CHECK(projfiles::RoleForFile("site.e57") == projfiles::Role::PointCloud);
+}
+
+TEST_CASE("[issue1931] a missing project file is put back where the project expects it", "[issue1931]") {
+  TempDir tmp("restore");
+  gsproj::Project p = MakeProject(tmp.path);
+  gsproj::TrackedItem item;
+  item.path = "PDFs/plan.pdf";
+  p.items.push_back(item);
+  WriteText(tmp.path / "found.pdf", "%PDF found");
+  WriteText(tmp.path / "found.dwg", "dwg");
+  std::string err;
+  CHECK_FALSE(projfiles::RestoreMissing(&p, "PDFs/plan.pdf", tmp.path / "found.dwg", nullptr, &err));
+  CHECK_FALSE(projfiles::RestoreMissing(&p, "PDFs/plan.pdf", tmp.path / "nowhere.pdf", nullptr, &err));
+  CHECK_FALSE(fs::exists(p.Folder() / "PDFs" / "plan.pdf"));
+
+  REQUIRE(projfiles::RestoreMissing(&p, "PDFs/plan.pdf", tmp.path / "found.pdf", nullptr, &err));
+  CHECK(ReadText(p.Folder() / "PDFs" / "plan.pdf") == "%PDF found");
+  CHECK(ReadText(tmp.path / "found.pdf") == "%PDF found");
+
+  // The file is there now, so a second pick must not overwrite it and it cannot be dropped as missing.
+  WriteText(tmp.path / "other.pdf", "%PDF other");
+  CHECK_FALSE(projfiles::RestoreMissing(&p, "PDFs/plan.pdf", tmp.path / "other.pdf", nullptr, &err));
+  CHECK_FALSE(projfiles::ForgetMissing(&p, "PDFs/plan.pdf", &err));
+  CHECK(ReadText(p.Folder() / "PDFs" / "plan.pdf") == "%PDF found");
+}
+
+TEST_CASE("[issue1931] a missing link becomes a project file without replacing another", "[issue1931]") {
+  TempDir tmp("restore-link");
+  gsproj::Project p = MakeProject(tmp.path);
+  gsproj::TrackedItem item;
+  item.path = (tmp.path / "gone" / "deed.pdf").u8string();
+  item.kind = gsproj::kKindLocalLink;
+  p.items.push_back(item);
+  WriteText(tmp.path / "found.pdf", "%PDF found");
+  WriteText(p.Folder() / "PDFs" / "deed.pdf", "%PDF mine");
+  std::string err;
+  std::pair<std::string, std::string> moved;
+  CHECK_FALSE(projfiles::RestoreMissing(&p, item.path, tmp.path / "found.pdf", &moved, &err));
+  CHECK(ReadText(p.Folder() / "PDFs" / "deed.pdf") == "%PDF mine");
+
+  fs::remove(p.Folder() / "PDFs" / "deed.pdf");
+  REQUIRE(projfiles::RestoreMissing(&p, item.path, tmp.path / "found.pdf", &moved, &err));
+  CHECK(moved.first == item.path);
+  REQUIRE(p.items.size() == 1);
+  CHECK(p.items[0].path == "PDFs/deed.pdf");
+  CHECK(p.items[0].kind == gsproj::kKindInProject);
+  CHECK(ReadText(p.Folder() / "PDFs" / "deed.pdf") == "%PDF found");
+}
+
+TEST_CASE("[issue1931] forgetting a missing file only drops it from the list", "[issue1931]") {
+  TempDir tmp("forget");
+  gsproj::Project p = MakeProject(tmp.path);
+  for (const char* path : {"PDFs/gone.pdf", "PDFs/kept.pdf"}) {
+    gsproj::TrackedItem item;
+    item.path = path;
+    p.items.push_back(item);
+  }
+  WriteText(p.Folder() / "PDFs" / "kept.pdf", "%PDF kept");
+  std::string err;
+  REQUIRE(projfiles::ForgetMissing(&p, "PDFs/gone.pdf", &err));
+  CHECK_FALSE(projfiles::ForgetMissing(&p, "PDFs/kept.pdf", &err));
+  REQUIRE(p.items.size() == 1);
+  CHECK(p.items[0].path == "PDFs/kept.pdf");
 }

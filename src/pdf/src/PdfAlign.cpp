@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <unordered_map>
 
 namespace pdfalign {
 
@@ -120,6 +121,66 @@ std::vector<PixRect> BoxesToPixels(const std::vector<pdfview::ObjBox>& boxes, co
     r.y1 = std::min(h, static_cast<int>(std::ceil((baseHPt - lo[1]) * pxPerPt)) + 1);
     if (r.x1 > r.x0 && r.y1 > r.y0)
       out.push_back(r);
+  }
+  return out;
+}
+
+namespace {
+
+/// Where a run on the revision lies on the base sheet. Its box is square to its own page, so on a turned revision it is
+/// wider and taller than the words; the words' own length and height are worked back out before they are placed.
+pdfview::DimText RunOnBase(const pdfview::DimText& r, const Transform& revToBase) {
+  const Pt mid = revToBase.Apply({(r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0});
+  const double c = std::fabs(revToBase.a), s = std::fabs(revToBase.b), w = std::fabs(r.x1 - r.x0), h = std::fabs(r.y1 - r.y0);
+  const double scaleSq = c * c + s * s, turn = (c * c - s * s) / scaleSq;
+  // Near 45 degrees every run's box is a square and says nothing of its shape: keep the box round the turned corners.
+  const bool readable = std::fabs(turn) > 0.2;
+  const double halfW = std::max(0.0, readable ? (w * c - h * s) / turn : w * c + h * s) / 2.0;
+  const double halfH = std::max(0.0, readable ? (h * c - w * s) / turn : w * s + h * c) / 2.0;
+  pdfview::DimText out;
+  out.x0 = static_cast<float>(mid.x - halfW);
+  out.y0 = static_cast<float>(mid.y - halfH);
+  out.x1 = static_cast<float>(mid.x + halfW);
+  out.y1 = static_cast<float>(mid.y + halfH);
+  return out;
+}
+
+} // namespace
+
+TextChanges FindTextChanges(const std::vector<pdfview::DimText>& base, const std::vector<pdfview::DimText>& revision, const Transform& revToBase) {
+  TextChanges out;
+  // Runs are looked up by where they start: a run that kept its place starts within a point or two of the old one.
+  constexpr double cell = 8.0, startTolPt = 3.0;
+  const auto key = [](double x, double y) {
+    return (static_cast<int64_t>(std::floor(x / cell)) << 32) ^ (static_cast<int64_t>(std::floor(y / cell)) & 0xffffffffLL);
+  };
+  const auto valid = [](const pdfview::DimText& t) { return std::isfinite(t.x0) && std::isfinite(t.y0) && std::isfinite(t.x1) && std::isfinite(t.y1); };
+  std::unordered_multimap<int64_t, size_t> at;
+  for (size_t i = 0; i < base.size(); ++i)
+    if (valid(base[i]))
+      at.emplace(key(base[i].x0, base[i].y0), i);
+  for (const pdfview::DimText& r : revision) {
+    if (!valid(r))
+      continue;
+    const pdfview::DimText on = RunOnBase(r, revToBase);
+    bool same = false;
+    const pdfview::DimText* other = nullptr;
+    for (int dx = -1; dx <= 1; ++dx)
+      for (int dy = -1; dy <= 1; ++dy) {
+        const auto range = at.equal_range(key(on.x0 + dx * cell, on.y0 + dy * cell));
+        for (auto it = range.first; it != range.second; ++it) {
+          const pdfview::DimText& t = base[it->second];
+          // Same start and same height: the same run, whose length may have changed with its text.
+          if (std::hypot(t.x0 - on.x0, t.y0 - on.y0) > startTolPt || std::fabs((t.y1 - t.y0) - (on.y1 - on.y0)) > startTolPt)
+            continue;
+          same = same || t.text == r.text;
+          other = &t;
+        }
+      }
+    if (same || other == nullptr)
+      continue; // unchanged, or new here: new text is ink of its own and the picture finds it
+    out.base.push_back({other->x0, other->y0, other->x1, other->y1});
+    out.revision.push_back({r.x0, r.y0, r.x1, r.y1});
   }
   return out;
 }
@@ -335,7 +396,7 @@ void MarkOnlyIn(const pdfview::Bitmap& sheet, const pdfview::Bitmap& other, cons
         inkN += ink[p];
         onlyN += only[p];
       }
-    const bool changed = (onlyN >= 3 && onlyN * 1000 >= inkN * 25) || strictlyChangedIn(u.x0, u.y0, u.x1, u.y1);
+    const bool changed = u.changed || (onlyN >= 3 && onlyN * 1000 >= inkN * 25) || strictlyChangedIn(u.x0, u.y0, u.x1, u.y1);
     for (int y = u.y0; y < u.y1; ++y)
       for (int x = u.x0; x < u.x1; ++x) {
         const size_t p = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
@@ -521,7 +582,7 @@ struct Fit {
 /// Iterative closest point from start: pair each revision ink point with the nearest base ink point inside a gate
 /// that narrows each round, fit shift + scale + rotation to the pairs, repeat.
 Fit Refine(const Ink2& pts, const std::vector<int32_t>& nn, const pdfview::Bitmap& base, double baseHPt, double ppp, Transform start,
-           const std::function<bool()>& cancel) {
+           const std::function<bool()>& cancel, int rounds = 60) {
   const double kMaxRot = 5.5 * kPi / 180.0;
   const auto nearestFor = [&](const Transform& t, size_t i, double& nx, double& ny, double& dist) {
     const Pt q = t.Apply({pts.x[i], pts.y[i]});
@@ -539,7 +600,7 @@ Fit Refine(const Ink2& pts, const std::vector<int32_t>& nn, const pdfview::Bitma
   Transform t = start;
   double gate = std::max(30.0, 0.02 * std::max(base.w, base.h) / ppp);
   const double finalGate = std::max(2.0, 2.0 / ppp);
-  for (int it = 0; it < 60; ++it) {
+  for (int it = 0; it < rounds; ++it) {
     if (cancel && cancel())
       break;
     gate = std::max(finalGate, gate * 0.85);
@@ -630,6 +691,13 @@ AutoResult AutoAlign(const pdfview::Bitmap& base, double baseHPt, const pdfview:
   if (res.matched)
     res.xf = best.xf; // otherwise the identity: no match is claimed
   return res;
+}
+
+double AlignmentConfidence(const pdfview::Bitmap& base, double baseHPt, const pdfview::Bitmap& rev, double revHPt, double pxPerPt,
+                           const Transform& revToBase) {
+  if (base.w <= 0 || rev.w <= 0 || pxPerPt <= 0.0)
+    return 0.0;
+  return Refine(InkPoints(rev, revHPt, pxPerPt, 60000), NearestInk(base), base, baseHPt, pxPerPt, revToBase, {}, 0).confidence;
 }
 
 } // namespace pdfalign

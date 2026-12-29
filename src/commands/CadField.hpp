@@ -59,5 +59,3 @@ struct CadFieldGoSurveyEntBinding {
 }
 
 [[nodiscard]] CadFieldContext CadFieldContextFromState(const AppCommandState& st);
-
-[[nodiscard]] std::string CadAnnotationResolvedText(const AppCommandState& st, const CadAnnotation& ann);

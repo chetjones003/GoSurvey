@@ -22,8 +22,8 @@ namespace crosshair3d {
 /// Screen Y grows DOWNWARD (the viewport screen convention), which is why the up term
 /// is negated when this is built.
 struct Arm {
-  float dx = 0.f;
-  float dy = 0.f;
+  double dx = 0.0;
+  double dy = 0.0;
   /// False when the axis projects to less than \ref kMinArmPx — it is pointing at (or away from)
   /// the viewer and has collapsed. Drawing a stub there is noise; its absence is the information.
   bool visible = false;
@@ -67,8 +67,8 @@ inline Arm ProjectAxis(const Camera& cam, const ray3d::Vec3& axis, float lenPx) 
   const ray3d::Vec3 right = cam.RightWorld();
   const ray3d::Vec3 up = cam.UpWorld();
   Arm a;
-  a.dx = static_cast<float>(ray3d::Dot(axis, right)) * lenPx;
-  a.dy = -static_cast<float>(ray3d::Dot(axis, up)) * lenPx;
+  a.dx = static_cast<double>(ray3d::Dot(axis, right)) * lenPx;
+  a.dy = -static_cast<double>(ray3d::Dot(axis, up)) * lenPx;
   a.visible = std::sqrt(a.dx * a.dx + a.dy * a.dy) >= kMinArmPx;
   return a;
 }
@@ -106,25 +106,25 @@ inline bool Degenerate(const Triad& t) {
 
 /// The pickbox half-extent along this arm's own screen direction — the length the renderer leaves
 /// clear at the centre so the selection square stays readable, whatever angle the axis arrives at.
-inline float ArmGapPx(const Arm& a, float pickHalfPxX, float pickHalfPxY) {
-  const float len = std::sqrt(a.dx * a.dx + a.dy * a.dy);
-  if (len <= 0.f)
-    return 0.f;
-  const float ux = a.dx / len;
-  const float uy = a.dy / len;
+inline float ArmGapPx(const Arm& a, double pickHalfPxX, double pickHalfPxY) {
+  const double len = std::sqrt(a.dx * a.dx + a.dy * a.dy);
+  if (len <= 0.0)
+    return 0.0;
+  const double ux = a.dx / len;
+  const double uy = a.dy / len;
   return std::sqrt((pickHalfPxX * ux) * (pickHalfPxX * ux) + (pickHalfPxY * uy) * (pickHalfPxY * uy));
 }
 
 /// True when this arm actually renders: it cleared \ref kMinArmPx (\ref Arm::visible) AND its
 /// projection is longer than the pickbox gap it has to bridge.
-inline bool ArmDrawable(const Arm& a, float pickHalfPxX, float pickHalfPxY) {
+inline bool ArmDrawable(const Arm& a, double pickHalfPxX, double pickHalfPxY) {
   return a.visible &&
          std::sqrt(a.dx * a.dx + a.dy * a.dy) > ArmGapPx(a, pickHalfPxX, pickHalfPxY);
 }
 
 /// How many of the three axes will actually be drawn at this pickbox size. Fewer than two and the
 /// triad is not a crosshair any more — the renderer falls back to the 2D arms.
-inline int DrawableCount(const Triad& t, float pickHalfPxX, float pickHalfPxY) {
+inline int DrawableCount(const Triad& t, double pickHalfPxX, double pickHalfPxY) {
   return (ArmDrawable(t.x, pickHalfPxX, pickHalfPxY) ? 1 : 0) +
          (ArmDrawable(t.y, pickHalfPxX, pickHalfPxY) ? 1 : 0) +
          (ArmDrawable(t.z, pickHalfPxX, pickHalfPxY) ? 1 : 0);

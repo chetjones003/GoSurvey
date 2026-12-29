@@ -31,25 +31,25 @@ inline bool BuildTiltedPolylineSegmentArc(const ray3d::Vec3& pA, const ray3d::Ve
     return false;
   const ucs::Point2D sLocal = ucs::WorldToPlane(canon, pA);
   const ucs::Point2D eLocal = ucs::WorldToPlane(canon, pB);
-  const float thetaA = static_cast<float>(std::atan2(sLocal.y, sLocal.x));
-  const float thetaB = static_cast<float>(std::atan2(eLocal.y, eLocal.x));
-  constexpr float kTwoPi = 6.28318530717958647692f;
-  float sweep = thetaB - thetaA;
+  const double thetaA = std::atan2(sLocal.y, sLocal.x);
+  const double thetaB = std::atan2(eLocal.y, eLocal.x);
+  constexpr double kTwoPi = 6.28318530717958647692;
+  double sweep = thetaB - thetaA;
   if (bulge >= 0.0) {
-    while (sweep < 0.f)
+    while (sweep < 0.0)
       sweep += kTwoPi;
   } else {
-    while (sweep > 0.f)
+    while (sweep > 0.0)
       sweep -= kTwoPi;
   }
-  out->cx = static_cast<float>(centerWorld.x);
-  out->cy = static_cast<float>(centerWorld.y);
-  out->z = static_cast<float>(centerWorld.z);
-  out->r = static_cast<float>(arc.radius);
+  out->cx = centerWorld.x;
+  out->cy = centerWorld.y;
+  out->z = centerWorld.z;
+  out->r = arc.radius;
   out->startRad = thetaA;
   out->sweepRad = sweep;
-  out->nx = static_cast<float>(normal.x);
-  out->ny = static_cast<float>(normal.y);
-  out->nz = static_cast<float>(normal.z);
+  out->nx = normal.x;
+  out->ny = normal.y;
+  out->nz = normal.z;
   return true;
 }

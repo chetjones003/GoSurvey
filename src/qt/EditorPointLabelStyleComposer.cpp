@@ -1,4 +1,3 @@
-#include <GoSurvey/Core/Units.hpp>
 // Modal Civil 3D-style Label Style Composer for Point Label Styles (Toolspace -> Settings -> Point -> Label Styles).
 #include "EditorStyleDialogKit.hpp"
 #include "EditorWindow.hpp"
@@ -99,8 +98,8 @@ QIcon MakeToolIcon(ToolGlyph glyph, bool dark) {
   QIcon icon;
   const QColor normal = (glyph == ToolGlyph::Delete)
                             ? (dark ? QColor(232, 122, 114) : QColor(186, 56, 48))
-                            : (dark ? QColor(220, 227, 234) : QColor(42, 50, 60));
-  const QColor disabled = dark ? QColor(QtNeutral(true, 11)) : QColor(168, 176, 186);
+                            : (QColor(QtNeutral(dark, 18)));
+  const QColor disabled = QColor(QtNeutral(dark, 11, 8));
   icon.addPixmap(drawVariant(normal), QIcon::Normal, QIcon::Off);
   icon.addPixmap(drawVariant(disabled), QIcon::Disabled, QIcon::Off);
   return icon;
@@ -173,8 +172,8 @@ class LabelStylePreviewWidget : public QWidget {
                 int highlightedComponent, const AppCommandState& state) {
     m_Style = style;
     m_LegacyTemplates = state.drawing.display.surveyLabelTemplates;
-    m_MetersPerDrawingUnit = GoSurvey::Core::MetersPerInsUnit(state.drawing.drawingInsUnits,
-        state.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey);
+    m_Format = SurveyPointLabelFormatOf(state.drawing);
+    m_Format.legacyTemplates = &m_LegacyTemplates;
     m_Precision = displayPrecision;
     m_DraggedMode = draggedMode;
     m_HighlightedComponent = highlightedComponent;
@@ -301,14 +300,14 @@ class LabelStylePreviewWidget : public QWidget {
     painter.setRenderHint(QPainter::TextAntialiasing, true);
 
     const QRect r = rect();
-    painter.fillRect(r, QColor(22, 27, 34));
+    painter.fillRect(r, QtDefaultModelBackground());
 
     // Projected 3D ground grid on Z = 0 plane.
     constexpr int kExtent = 240;
     constexpr int kStep = 30;
     for (int g = -kExtent; g <= kExtent; g += kStep) {
       const bool major = (g == 0);
-      painter.setPen(QPen(major ? QColor(48, 58, 72) : QColor(33, 40, 50), major ? 1.1 : 1.0));
+      painter.setPen(QPen(major ? QColor(QtNeutral(true, 6)) : QColor(QtNeutral(true, 4)), major ? 1.1 : 1.0));
       painter.drawLine(Project(g, -kExtent, 0.0), Project(g, kExtent, 0.0));
       painter.drawLine(Project(-kExtent, g, 0.0), Project(kExtent, g, 0.0));
     }
@@ -352,10 +351,10 @@ class LabelStylePreviewWidget : public QWidget {
       const QPointF pos = Project(wx, wy, wz);
       if (tilted) {
         const QPointF ground = Project(wx, wy, 0.0);
-        painter.setPen(QPen(QColor(115, 130, 148, 130), 1.0, Qt::DashLine));
+        painter.setPen(QPen(QColor(120, 126, 136, 130), 1.0, Qt::DashLine));
         painter.drawLine(ground, pos);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(115, 130, 148, 150));
+        painter.setBrush(QColor(120, 126, 136, 150));
         painter.drawEllipse(ground, 2.2, 2.2);
       }
 
@@ -371,19 +370,19 @@ class LabelStylePreviewWidget : public QWidget {
       const double pxPerIn = 140.0 * zoomScale;
       const double markerHalfIn = worldArm / pxPerIn;
       const QString fontName = m_Style.fontFamily.empty() ? QStringLiteral("Segoe UI") : Utf8(m_Style.fontFamily);
-      auto measureIn = [&](const std::string& partText, float heightIn, double* outW, double* outH) {
+      auto measureIn = [&](const std::string& partText, double heightIn, double* outW, double* outH) {
         QFont f(fontName);
-        const double px = std::clamp(static_cast<double>(heightIn) * pxPerIn, 9.0, 42.0);
+        const double px = std::clamp(heightIn * pxPerIn, 9.0, 42.0);
         f.setPixelSize(static_cast<int>(std::lround(px)));
         const QFontMetricsF fm(f);
         const QRectF bounds = fm.boundingRect(QRectF(0, 0, 500, 240), Qt::AlignLeft | Qt::AlignTop, Utf8(partText));
         *outW = bounds.width() / pxPerIn;
         *outH = bounds.height() / pxPerIn;
       };
+      SurveyPointLabelFormat format = m_Format;
+      format.orientationDegrees = viewAligned ? 0.0 : m_Camera->yawDeg;
       const auto parts = LayoutSurveyPointLabelComponents(pt, m_Style, markerHalfIn, m_Precision, 0.0, 0.0,
-                                                          measureIn, m_DraggedMode,
-                                                          {m_MetersPerDrawingUnit, &m_LegacyTemplates,
-                                                           viewAligned ? 0.0 : m_Camera->yawDeg});
+                                                          measureIn, m_DraggedMode, format);
       if (parts.empty()) return;
 
       QPointF origin = pos;
@@ -419,7 +418,7 @@ class LabelStylePreviewWidget : public QWidget {
         painter.translate(topLeftLocal);
         const double pad = std::clamp(static_cast<double>(part.borderGapIn) * pxPerIn, 2.5, 12.0);
         const QRectF box(-pad, -pad * 0.45, bounds.width() + pad * 2.0, bounds.height() + pad * 0.9);
-        if (part.backgroundMask) painter.fillRect(box, QColor(22, 27, 34, 240));
+        if (part.backgroundMask) painter.fillRect(box, QtDefaultModelBackground());
         if (part.borderVisible) {
           painter.setPen(QPen(partColor, 1.0));
           painter.drawRect(box);
@@ -444,21 +443,21 @@ class LabelStylePreviewWidget : public QWidget {
     // Interactive ViewCube reset button in top-right corner.
     const QRectF topBadge = ViewCubeRect();
     const bool isTop = m_Camera->IsTopView();
-    painter.setPen(QPen(m_HoverCube ? accentHighlight : QColor(74, 84, 98), 1.1));
-    painter.setBrush(m_HoverCube ? QColor(68, 78, 92, 235) : QColor(48, 56, 66, 215));
+    painter.setPen(QPen(m_HoverCube ? accentHighlight : QColor(QtNeutral(true, 8)), 1.1));
+    painter.setBrush(QColor(QtNeutral(true, m_HoverCube ? 7 : 5)));
     painter.drawRoundedRect(topBadge, 4.0, 4.0);
     QFont badgeFont = font();
     badgeFont.setPointSize(7);
     badgeFont.setBold(true);
     painter.setFont(badgeFont);
-    painter.setPen(m_HoverCube ? QColor(255, 240, 220) : QColor(214, 222, 232));
+    painter.setPen(m_HoverCube ? QColor(255, 240, 220) : QColor(QtNeutral(true, 17)));
     painter.drawText(topBadge, Qt::AlignCenter, isTop ? QStringLiteral("TOP") : QStringLiteral("3D"));
 
     // Bottom overlay: WCS on left, subtle navigation hint on right.
     QFont hudFont = font();
     hudFont.setPointSize(7);
     painter.setFont(hudFont);
-    painter.setPen(QColor(112, 124, 138));
+    painter.setPen(QColor(QtNeutral(true, 10)));
     painter.drawText(r.adjusted(10, 0, -10, -8), Qt::AlignLeft | Qt::AlignBottom, QStringLiteral("WCS"));
     painter.drawText(r.adjusted(10, 0, -10, -8), Qt::AlignRight | Qt::AlignBottom,
                      QStringLiteral("Drag: Pan  •  Right-drag: Orbit  •  Wheel: Zoom"));
@@ -467,7 +466,7 @@ class LabelStylePreviewWidget : public QWidget {
       QFont hintFont = font();
       hintFont.setPointSize(9);
       painter.setFont(hintFont);
-      painter.setPen(QColor(154, 166, 180));
+      painter.setPen(QColor(QtNeutral(true, 13)));
       painter.drawText(r, Qt::AlignCenter, QStringLiteral("Label visibility is False"));
     }
   }
@@ -477,7 +476,7 @@ class LabelStylePreviewWidget : public QWidget {
   std::shared_ptr<PreviewCameraState> m_Camera;
   SurveyPointLabelStyleDefinition m_Style;
   SurveyLabelStyleTemplates m_LegacyTemplates;
-  double m_MetersPerDrawingUnit = 0.0;
+  SurveyPointLabelFormat m_Format;
   int m_Precision = 2;
   bool m_DraggedMode = false;
   int m_HighlightedComponent = -1;
@@ -555,7 +554,7 @@ void UpdatePreviewMeta(QLabel* meta, const SurveyPointLabelStyleDefinition& styl
                     .arg(Utf8(style.layer.empty() ? "0" : style.layer)));
 }
 
-bool RunTextComponentEditor(QWidget* parent, QString* contents, int displayPrecision) {
+bool RunTextComponentEditor(QWidget* parent, QString* contents, int displayPrecision, const SurveyPointLabelFormat& format) {
   const bool dark = IsDarkTheme();
   QDialog dlg(parent);
   dlg.setObjectName(QStringLiteral("pointLabelTextComponentEditor"));
@@ -684,7 +683,7 @@ bool RunTextComponentEditor(QWidget* parent, QString* contents, int displayPreci
     sample.description = "SUBGRADE";
     sample.rawDescription = "SG";
     const std::string rendered =
-        FormatSurveyPointLabelExpression(sample, StdUtf8(editor->toPlainText()), displayPrecision);
+        FormatSurveyPointLabelExpression(sample, StdUtf8(editor->toPlainText()), displayPrecision, 0.0, 0.0, format);
     previewLabel->setText(
         QStringLiteral("Sample output:  ") +
         (rendered.empty() ? QStringLiteral("(empty)") : Utf8(rendered).replace('\n', QStringLiteral("  ↵  "))));
@@ -740,7 +739,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   if (working.orientationReference.empty()) working.orientationReference = "Object";
   if (working.leaderColor.empty()) working.leaderColor = "ByBlock";
   if (working.draggedTextHeightInches <= 0.f)
-    working.draggedTextHeightInches = working.textHeightPlottedInches > 0.f ? working.textHeightPlottedInches : 0.10f;
+    working.draggedTextHeightInches = working.textHeightPlottedInches > 0.f ? working.textHeightPlottedInches : 0.10;
 
   // Track the currently saved name so repeated Apply clicks update the same entry cleanly.
   std::string committedName = originalName;
@@ -793,7 +792,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
 
   auto* validationLabel = new QLabel(infoCard);
   validationLabel->setObjectName(QStringLiteral("lscValidationLabel"));
-  validationLabel->setStyleSheet(QStringLiteral("color:#e06c5c; font-size:11px;"));
+  QtSetTone(validationLabel, "error");
   validationLabel->setVisible(false);
   infoForm->addRow(QString(), validationLabel);
 
@@ -1165,7 +1164,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
       row->setFlags(Qt::ItemIsEnabled);
       row->setSizeHint(0, QSize(0, 27));
       row->setSizeHint(1, QSize(0, 27));
-      row->setForeground(1, dark ? QColor(200, 212, 224) : QColor(42, 52, 64));
+      row->setForeground(1, QColor(QtNeutral(dark, 16)));
     };
     auto* infoCat = AddCategoryRow(summaryTree, QStringLiteral("Information"), dark);
     addSummaryRow(infoCat, QStringLiteral("Name"), Utf8(working.name));
@@ -1335,14 +1334,14 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
       comp.anchorComponent = working.components.back().name;
       comp.anchorPoint = "Bottom Left";
       comp.attachment = "Top Left";
-      comp.xOffsetInches = 0.0f;
-      comp.yOffsetInches = -0.02f;
+      comp.xOffsetInches = 0.0;
+      comp.yOffsetInches = -0.02;
     } else {
       comp.anchorComponent = "<Feature>";
       comp.anchorPoint = "Middle Right";
       comp.attachment = "Middle Left";
-      comp.xOffsetInches = 0.05f;
-      comp.yOffsetInches = 0.0f;
+      comp.xOffsetInches = 0.05;
+      comp.yOffsetInches = 0.0;
     }
     working.components.push_back(std::move(comp));
     activeComponent = static_cast<int>(working.components.size()) - 1;
@@ -1420,7 +1419,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   QObject::connect(compContentsBtn, &QToolButton::clicked, &dialog, [&]() {
     if (auto* cur = currentComp()) {
       QString text = Utf8(cur->contents);
-      if (RunTextComponentEditor(&dialog, &text, state.surveyPointDisplayPrecision)) {
+      if (RunTextComponentEditor(&dialog, &text, state.surveyPointDisplayPrecision, SurveyPointLabelFormatOf(state.drawing))) {
         cur->contents = StdUtf8(text);
         const QSignalBlocker block(compContentsEdit);
         compContentsEdit->setText(text);
@@ -1438,7 +1437,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   });
   QObject::connect(compRotSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
     if (auto* cur = currentComp()) {
-      cur->rotationDeg = static_cast<float>(val);
+      cur->rotationDeg = val;
       refreshPreviews();
     }
   });
@@ -1450,13 +1449,13 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   });
   QObject::connect(compXOffSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
     if (auto* cur = currentComp()) {
-      cur->xOffsetInches = static_cast<float>(val);
+      cur->xOffsetInches = val;
       refreshPreviews();
     }
   });
   QObject::connect(compYOffSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
     if (auto* cur = currentComp()) {
-      cur->yOffsetInches = static_cast<float>(val);
+      cur->yOffsetInches = val;
       refreshPreviews();
     }
   });
@@ -1484,14 +1483,14 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   });
   QObject::connect(compGapSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
     if (auto* cur = currentComp()) {
-      cur->borderGapInches = static_cast<float>(val);
+      cur->borderGapInches = val;
       refreshPreviews();
     }
   });
 
   // --- Wire Dragged State signals ---
   QObject::connect(arrowSizeSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
-    working.leaderArrowSizeInches = static_cast<float>(val);
+    working.leaderArrowSizeInches = val;
     refreshPreviews();
   });
   QObject::connect(leaderVisCombo, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, [&](int idx) {
@@ -1511,7 +1510,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
     refreshPreviews();
   });
   QObject::connect(draggedHeightSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
-    working.draggedTextHeightInches = static_cast<float>(val);
+    working.draggedTextHeightInches = val;
     refreshPreviews();
   });
 

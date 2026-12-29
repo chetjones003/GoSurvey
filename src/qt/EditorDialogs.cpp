@@ -1,3 +1,5 @@
+#include <GoSurvey/Core/NumFormat.hpp>
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorWindow.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "GoSurvey/Qt/PdfWindow.hpp"
@@ -6,7 +8,6 @@
 #include "DwgIo.hpp"
 #include "GsIo.hpp"
 #include "Project.hpp"
-#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorViewport.hpp"
 #include "EditorPointGroups.hpp"
 #include "EditorAlignmentLayout.hpp"
@@ -24,6 +25,7 @@
 #include "GoSurvey/Document/PlotScales.hpp"
 #include "StylePreview.hpp"
 #include "StyleEditors.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include <QDialog>
 #include <QApplication>
 #include <QDialogButtonBox>
@@ -88,6 +90,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -251,7 +254,7 @@ void RunStyleManager(QWidget* parent, const StyleManagerSpec& spec) {
     const auto update = [&] {
       const auto left = spec.properties(first->currentText()), right = spec.properties(second->currentText());
       QMap<QString, QString> keys = left; for (auto it = right.begin(); it != right.end(); ++it) keys.insert(it.key(), it.value());
-      values->setRowCount(keys.size()); int row = 0;
+      values->setRowCount(static_cast<int>(keys.size())); int row = 0;
       for (auto it = keys.begin(); it != keys.end(); ++it, ++row) {
         const QString a = left.value(it.key()), b = right.value(it.key());
         values->setItem(row, 0, new QTableWidgetItem(it.key()));
@@ -407,7 +410,7 @@ void EditorWindow::ShowSettings() {
   layout->addWidget(updatesHeading);
   auto *versionLabel = new QLabel(QString("Version ") + GOSURVEY_VERSION_FULL, dialog);
   versionLabel->setObjectName("updateVersionLabel");
-  versionLabel->setStyleSheet("color:#777f89;");
+  QtSetTone(versionLabel, "secondary");
   layout->addWidget(versionLabel);
   auto *checkEnabled = new QCheckBox("Check for updates on startup", dialog);
   checkEnabled->setObjectName("updateCheckEnabled");
@@ -580,9 +583,11 @@ void EditorWindow::ShowSettings() {
     stageField(value, field, &QSpinBox::value, &QSpinBox::setValue);
     return field;
   };
-  auto floatField = [&](QFormLayout *form, const char *name, const QString &title, float *value, double lo, double hi, double step, int decimals, const QString &suffix = {}) {
-    auto *field = new QDoubleSpinBox(dialog);
-    field->setObjectName(name); field->setRange(lo, hi); field->setDecimals(decimals);
+  auto floatField = [&](QFormLayout *form, const char *name, const QString &title, auto *value, double lo, double hi, double step, int decimals, const QString &suffix = {}) {
+    // OK writes back what the box holds, so a box for a full-precision setting must not round it.
+    constexpr bool exact = std::is_same_v<std::remove_pointer_t<decltype(value)>, double>;
+    QDoubleSpinBox *field = exact ? new FullPrecisionSpinBox(dialog) : new QDoubleSpinBox(dialog);
+    field->setObjectName(name); field->setRange(lo, hi); field->setDecimals(exact ? 12 : decimals);
     field->setMinimumHeight(24);
     field->setSingleStep(step); field->setSuffix(suffix); field->setValue(static_cast<double>(*value));
     field->setKeyboardTracking(false);
@@ -616,33 +621,29 @@ void EditorWindow::ShowSettings() {
   auto* backgroundRow = new QHBoxLayout;
   auto* background = new QPushButton(dialog);
   background->setObjectName("settingsViewportBackground");
-  auto* useThemeColor = new QPushButton("Use theme color", dialog);
-  useThemeColor->setObjectName("settingsResetViewportBackground");
+  auto* resetBackground = new QPushButton("Reset to default", dialog);
+  resetBackground->setObjectName("settingsResetViewportBackground");
   backgroundRow->addWidget(background, 1);
-  backgroundRow->addWidget(useThemeColor);
+  backgroundRow->addWidget(resetBackground);
   displayForm->addRow("Model viewport background", backgroundRow);
-  const auto setBackgroundSwatch = [background, useThemeColor, theme](const QColor& custom) {
-    const QColor color = custom.isValid() ? custom
-        : QtDefaultModelBackground(theme->currentIndex() == 1);
+  const auto setBackgroundSwatch = [background, resetBackground](const QColor& custom) {
+    const QColor color = custom.isValid() ? custom : QtDefaultModelBackground();
     QPixmap swatch(28, 16);
     swatch.fill(color);
     background->setIcon(QIcon(swatch));
     background->setIconSize(swatch.size());
     background->setText(color.name().toUpper());
     background->setProperty("customColor", custom);
-    useThemeColor->setEnabled(custom.isValid());
+    resetBackground->setEnabled(custom.isValid());
   };
   setBackgroundSwatch(m_State.viewportUseCustomBackground ? m_Viewport->ModelBackgroundColor() : QColor());
-  connect(theme, &QComboBox::currentIndexChanged, dialog, [background, setBackgroundSwatch] {
-    setBackgroundSwatch(background->property("customColor").value<QColor>());
-  });
-  connect(background, &QPushButton::clicked, dialog, [background, theme, dialog, setBackgroundSwatch] {
+  connect(background, &QPushButton::clicked, dialog, [background, dialog, setBackgroundSwatch] {
     const QColor custom = background->property("customColor").value<QColor>();
     const QColor picked = QColorDialog::getColor(custom.isValid() ? custom
-        : QtDefaultModelBackground(theme->currentIndex() == 1), dialog, "Model viewport background");
+        : QtDefaultModelBackground(), dialog, "Model viewport background");
     if (picked.isValid()) setBackgroundSwatch(picked);
   });
-  connect(useThemeColor, &QPushButton::clicked, dialog, [setBackgroundSwatch] { setBackgroundSwatch(QColor()); });
+  connect(resetBackground, &QPushButton::clicked, dialog, [setBackgroundSwatch] { setBackgroundSwatch(QColor()); });
   commits->push_back([this, background] {
     const QColor color = background->property("customColor").value<QColor>();
     m_State.viewportUseCustomBackground = color.isValid();
@@ -686,13 +687,16 @@ void EditorWindow::ShowSettings() {
   connect(anglePrecision, &QSpinBox::valueChanged, anglePrecision,
           [anglePrecision, setPrecisionSuffix](int value) { setPrecisionSuffix(anglePrecision, value); });
   auto *clockwise = new QCheckBox("Angles run clockwise", dialog);
+  auto *alwaysDms = new QCheckBox("Always enter DMS (DD.MMSS: 45.3030 = 45\xC2\xB0" "30'30\")", dialog);
+  alwaysDms->setObjectName("settingsAlwaysEnterDms"); alwaysDms->setChecked(m_State.angleInputDdmmss);
+  displayForm->addRow("", alwaysDms); commits->push_back([this, alwaysDms] { m_State.angleInputDdmmss = alwaysDms->isChecked(); });
   clockwise->setObjectName("settingsAngleClockwise");
   clockwise->setChecked(m_State.angleDisplayClockwise);
   displayForm->addRow(new QLabel(QString(), dialog), clockwise);
   commits->push_back([this, clockwise] { m_State.angleDisplayClockwise = clockwise->isChecked(); });
-  auto *angleBase = new QDoubleSpinBox(dialog);
+  auto *angleBase = new FullPrecisionSpinBox(dialog);
   angleBase->setObjectName("settingsAngleBase");
-  angleBase->setRange(0.0, 360.0); angleBase->setDecimals(4); angleBase->setSuffix(" deg");
+  angleBase->setRange(0.0, 360.0); angleBase->setSuffix(" deg");
   angleBase->setMinimumHeight(24);
   angleBase->setValue(m_State.angleDisplayBaseDeg);
   displayForm->addRow("Zero direction (clockwise from north)", angleBase);
@@ -852,11 +856,12 @@ void EditorWindow::ShowSettings() {
   checkField(snapForm, "settingsObjectSnapTracking", "Enable object snap tracking", &m_State.objectSnapTracking);
   floatField(snapForm, "settingsSnapAperture", "Snap aperture", &m_State.objectSnapAperturePx, 4, 64, 1, 0, " px");
   floatField(snapForm, "settingsSnapMarkerSize", "Marker half-size", &m_State.objectSnapGlyphHalfPx, 3, 48, 1, 0, " px");
-  const auto addSnapModes = [&](const char* title, std::initializer_list<std::pair<const char*, bool*>> modes) {
+  const auto addSnapModes = [&](const char* title, const std::vector<ObjectSnapMode>& modes) {
     auto* group = new QGroupBox(title, dialog);
     auto* grid = new QGridLayout(group);
     int index = 0;
-    for (const auto& [label, value] : modes) {
+    for (const auto& [label, on] : modes) {
+      bool* value = &(m_State.*on);
       auto* box = new QCheckBox(label, group);
       box->setChecked(*value);
       grid->addWidget(box, index / 2, index % 2);
@@ -865,21 +870,11 @@ void EditorWindow::ShowSettings() {
     }
     layout->addWidget(group);
   };
-  addSnapModes("Running object snaps", {
-      {"Endpoint", &m_State.objectSnapEndpoint}, {"Midpoint", &m_State.objectSnapMidpoint},
-      {"Center", &m_State.objectSnapCenter}, {"Geometric center", &m_State.objectSnapGeometricCenter},
-      {"Quadrant", &m_State.objectSnapQuadrant}, {"Intersection", &m_State.objectSnapIntersection},
-      {"Apparent intersection", &m_State.objectSnapApparentIntersection}, {"Perpendicular", &m_State.objectSnapPerpendicular},
-      {"Station", &m_State.objectSnapStation}, {"Node", &m_State.objectSnapNode},
-      {"Survey point", &m_State.objectSnapSurveyPoint}, {"Surface", &m_State.objectSnapSurface},
-      {"Point cloud", &m_State.objectSnapPointCloud}});
+  addSnapModes("Running object snaps", kObjectSnapModes);
   auto* snap3d = new QFormLayout;
   layout->addLayout(snap3d);
   checkField(snap3d, "settingsObjectSnap3d", "Enable 3D object snap", &m_State.objectSnap3dEnabled);
-  addSnapModes("Running 3D object snaps", {
-      {"Vertex", &m_State.objectSnap3dVertex}, {"Edge midpoint", &m_State.objectSnap3dMidpointEdge},
-      {"Nearest point on face", &m_State.objectSnap3dNearestFace}, {"Face center", &m_State.objectSnap3dCenterFace},
-      {"Knot", &m_State.objectSnap3dKnot}, {"Perpendicular to face", &m_State.objectSnap3dPerpendicular}});
+  addSnapModes("Running 3D object snaps", kObjectSnap3dModes);
   layout->addStretch();
 
   layout = newPage("MTEXT Editor", "settingsPageTextEditor");
@@ -921,7 +916,7 @@ void EditorWindow::ShowSettings() {
   auto saveStatus = new QLabel(dialog);
   saveStatus->setObjectName("settingsSaveStatus");
   saveStatus->setWordWrap(true);
-  saveStatus->setStyleSheet("color:#c54646;");
+  QtSetTone(saveStatus, "error");
   outer->addWidget(saveStatus);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel, dialog);
   buttons->button(QDialogButtonBox::Ok)->setObjectName("settingsOk");
@@ -1070,7 +1065,7 @@ void EditorWindow::ShowSurveyPointDisplay() {
       defaults = previousDefaults;
     status->setText(saved ? "Preferences saved." :
         "Preferences could not be saved. Check folder permissions and try again. Your current display changes are still active.");
-    status->setStyleSheet(saved ? "color:#8fca9a;" : "color:#f0ad79;");
+    QtSetTone(status, saved ? "good" : "warning");
     status->setMinimumHeight(status->heightForWidth(status->width()));
     dialog->resize(dialog->width(), std::max(dialog->height(), dialog->sizeHint().height()));
     dialog->layout()->activate();
@@ -1088,7 +1083,7 @@ void EditorWindow::ShowAlignResultsDialog() {
   dialog.setObjectName("alignResultsDialog");
   dialog.setWindowTitle("ALIGN — Helmert transformation");
   dialog.setWindowModality(Qt::ApplicationModal);
-  dialog.resize(560, 400);
+  dialog.resize(680, 400);
   auto* layout = new QVBoxLayout(&dialog);
   layout->setContentsMargins(10, 6, 10, 6);
   layout->setSpacing(6);
@@ -1104,7 +1099,9 @@ void EditorWindow::ShowAlignResultsDialog() {
   table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
   table->setColumnWidth(0, 34);
   table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-  table->horizontalHeader()->setStretchLastSection(true);
+  for (int column = 2; column < table->columnCount(); ++column)  // the residuals must show without scrolling
+    table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Stretch);
+  table->verticalHeader()->hide();
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
   table->setEditTriggers(QAbstractItemView::NoEditTriggers);
   layout->addWidget(table, 1);
@@ -1124,7 +1121,7 @@ void EditorWindow::ShowAlignResultsDialog() {
 
   const int linearPrecision = m_State.displayLinearPrecision;
   auto formatLinear = [linearPrecision](double value) {
-    return QString::number(value, 'f', linearPrecision);
+    return QString::fromStdString(FormatLinear(value, linearPrecision));
   };
   std::function<void()> refreshUi;
   refreshUi = [&] {
@@ -1136,8 +1133,8 @@ void EditorWindow::ShowAlignResultsDialog() {
                            .arg(res.nPairs)
                            .arg(QString::number(res.scale, 'f', 8))
                            .arg(QString::fromUtf8(CadFormatBearingCwNorthDegMinSec(res.rotationCwNorthDeg).c_str()))
-                           .arg(formatLinear(res.tx))
-                           .arg(formatLinear(res.ty))
+                           .arg(formatLinear(res.worldTx))
+                           .arg(formatLinear(res.worldTy))
                            .arg(formatLinear(res.rms)));
       apply->setEnabled(true);
     } else if (m_State.alignControlPts.empty()) {
@@ -1151,12 +1148,13 @@ void EditorWindow::ShowAlignResultsDialog() {
     table->setRowCount(static_cast<int>(m_State.alignControlPts.size()));
     for (int i = 0; i < static_cast<int>(m_State.alignControlPts.size()); ++i) {
       const auto& cp = m_State.alignControlPts[static_cast<std::size_t>(i)];
-      const float resid =
-          res.valid && i < static_cast<int>(res.pairResiduals.size()) ? res.pairResiduals[static_cast<std::size_t>(i)] : 0.f;
-      auto* remove = new QPushButton("-", table);
+      const double resid =
+          res.valid && i < static_cast<int>(res.pairResiduals.size()) ? res.pairResiduals[static_cast<std::size_t>(i)] : 0.0;
+      auto* remove = new QToolButton(table);
+      remove->setText(QStringLiteral("−"));
+      remove->setToolTip("Leave this pair out");
       remove->setObjectName(QString("alignResultsRemove_%1").arg(i));
-      remove->setFixedWidth(28);
-      connect(remove, &QPushButton::clicked, &dialog, [&, i] {
+      connect(remove, &QToolButton::clicked, &dialog, [&, i] {
         if (i < 0 || i >= static_cast<int>(m_State.alignControlPts.size()))
           return;
         m_State.alignControlPts.erase(m_State.alignControlPts.begin() + i);
@@ -1171,10 +1169,10 @@ void EditorWindow::ShowAlignResultsDialog() {
         item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         return item;
       };
-      table->setItem(i, 2, makeItem(formatLinear(cp.srcX)));
-      table->setItem(i, 3, makeItem(formatLinear(cp.srcY)));
-      table->setItem(i, 4, makeItem(formatLinear(cp.dstX)));
-      table->setItem(i, 5, makeItem(formatLinear(cp.dstY)));
+      table->setItem(i, 2, makeItem(formatLinear(cp.srcX + m_State.drawing.worldDocumentOriginX)));
+      table->setItem(i, 3, makeItem(formatLinear(cp.srcY + m_State.drawing.worldDocumentOriginY)));
+      table->setItem(i, 4, makeItem(formatLinear(cp.dstX + m_State.drawing.worldDocumentOriginX)));
+      table->setItem(i, 5, makeItem(formatLinear(cp.dstY + m_State.drawing.worldDocumentOriginY)));
       table->setItem(i, 6, makeItem(res.valid ? formatLinear(resid) : QString("—")));
     }
   };
@@ -1254,7 +1252,8 @@ void EditorWindow::ServiceUiRequests() {
     preview->setSelectionMode(QAbstractItemView::NoSelection);
     preview->horizontalHeader()->hide();
     preview->verticalHeader()->hide();
-    preview->setStyleSheet("QTableWidget{background:#202830;color:#e8a61a;border:1px solid #87939b;gridline-color:#e85b24;font:14px monospace;} QTableWidget::item{border:1px solid #e85b24;padding:4px;}");
+    // Drawn as in a drawing, so dark in both appearances.
+    preview->setStyleSheet(QtApplyTheme("QTableWidget{background:@n1@;color:#e8a61a;border:1px solid @n10@;gridline-color:#e85b24;font:14px monospace;} QTableWidget::item{border:1px solid #e85b24;padding:4px;}", true));
     left->addWidget(preview, 1);
     QObject::connect(previewCheck, &QCheckBox::toggled, preview, &QWidget::setVisible);
     auto* right = new QVBoxLayout;
@@ -1331,9 +1330,9 @@ void EditorWindow::ServiceUiRequests() {
         auto* item = new QTableWidgetItem(value);
         item->setTextAlignment(Qt::AlignCenter);
         const QString cellType = cellStyle->currentText();
-        if (cellType == "Title") item->setBackground(QColor("#202830"));
-        else if (cellType == "Header") item->setBackground(QColor("#293239"));
-        else item->setBackground(QColor("#202830"));
+        if (cellType == "Title") item->setBackground(QtDefaultModelBackground());
+        else if (cellType == "Header") item->setBackground(QColor(QtNeutral(true, 4)));
+        else item->setBackground(QtDefaultModelBackground());
         item->setForeground(QColor("#ef5424"));
         preview->setItem(row, col, item);
       };
@@ -1358,8 +1357,8 @@ void EditorWindow::ServiceUiRequests() {
       m_State.tablePendingStyle = style->currentText().toUtf8().toStdString();
       m_State.tablePendingCols = columns->value();
       m_State.tablePendingRows = rows->value() + 2;  // title, header, and requested data rows
-      m_State.tablePendingColumnWidthInches = static_cast<float>(columnWidth->value());
-      m_State.tablePendingRowHeightInches = static_cast<float>(rowHeight->value());
+      m_State.tablePendingColumnWidthInches = columnWidth->value();
+      m_State.tablePendingRowHeightInches = rowHeight->value();
       if (auto* ts = m_State.sessionAs<stepengine::TableSession>())
         ts->stage = 3;
       m_Log.push_back("TABLE — specify the insertion point (upper-left corner):");
@@ -1381,7 +1380,7 @@ void EditorWindow::ServiceUiRequests() {
     const auto editStyle = [this](DimensionStyle* style, bool create) {
       QStringList names;
       for (const auto& text : m_State.drawing.textStyles) names << QString::fromUtf8(text.name.c_str());
-      return EditDimensionStyleDialog(this, style, create, names);
+      return EditDimensionStyleDialog(this, style, create, names, m_State.drawing.drawingInsUnits);
     };
     if (m_State.drawing.dimensionStyles.empty()) m_State.drawing.dimensionStyles = DimensionStyles::DefaultStyles();
     StyleManagerSpec spec;
@@ -1427,7 +1426,17 @@ void EditorWindow::ServiceUiRequests() {
       if (!editStyle(&edited, false)) return false;
       PushUndoSnapshot(m_State, "DIMSTY modify");
       it = std::find_if(m_State.drawing.dimensionStyles.begin(), m_State.drawing.dimensionStyles.end(), [&](const auto& s) { return s.name == n; });
-      if (it != m_State.drawing.dimensionStyles.end()) *it = edited;
+      if (it != m_State.drawing.dimensionStyles.end()) {
+        // A new text placement applies to the style's dimensions, those a file or a drag placed too.
+        const auto placement = [](const DimensionStyle& s) {
+          return std::make_tuple(s.textAlign, StyleProperty(s.props, "textVertical"), StyleProperty(s.props, "textHorizontal"),
+                                 StyleProperty(s.props, "textOffset"));
+        };
+        if (placement(*it) != placement(edited))
+          for (CadAnnotation& a : m_State.drawing.cadAnnotations)
+            if (CadAnnotationIsDimension(a) && a.dimensionStyleName == n) a.dimTextUserPlaced = false;
+        *it = edited;
+      }
       if (m_State.drawing.activeDimensionStyle.name == n) m_State.drawing.activeDimensionStyle = edited;
       return true;
     };
@@ -1621,7 +1630,7 @@ void EditorWindow::ServiceUiRequests() {
   } else if (m_State.addPointTableDialogRequested) {
     m_State.addPointTableDialogRequested = false;
     m_ModalOpen = true;
-    ShowAddPointTableDialog(this, m_State, m_Log);
+    ShowAddPointTableDialog(this, *m_Viewport, m_State, m_Log);
     m_ModalOpen = false;
     Refresh();
   } else if (m_State.showPointGroupManagerWindow) {
@@ -1630,20 +1639,26 @@ void EditorWindow::ServiceUiRequests() {
     ShowPointGroupManager(this, m_State, m_Log);
     m_ModalOpen = false;
     Refresh();
+  } else if (m_State.showFieldToFinishLibraryWindow) { m_State.showFieldToFinishLibraryWindow = false; ShowFieldToFinishLibrary();
+  } else if (m_State.showFieldToFinishTemplateWindow) { m_State.showFieldToFinishTemplateWindow = false; ShowFieldToFinishTemplateCreator();
+  } else if (m_State.showFieldReviewDock) { m_State.showFieldReviewDock = false; ShowFieldReviewDock(); } else if (m_State.showClientStandardWindow) { m_State.showClientStandardWindow = false; ShowClientStandardWindow();
+  } else if (m_State.importRw5DialogRequested) { m_State.importRw5DialogRequested = false; PromptImportRw5RawObservations();
+  } else if (m_State.showRawObservationsWindow) { const int fp = m_State.rawObservationsFocusPointId; m_State.showRawObservationsWindow = false; m_State.rawObservationsFocusPointId = 0; ShowRawObservationsWindow(fp);
+  } else if (m_State.showFieldPhotosDialog) { m_State.showFieldPhotosDialog = false; ShowFieldPhotosDialog(); } else if (m_State.showFieldReplayDock) { m_State.showFieldReplayDock = false; ShowFieldReplayDock(); } else if (m_State.showSurfaceCoverageDock) { m_State.showSurfaceCoverageDock = false; ShowSurfaceCoverageDock(); } else if (m_State.showFieldLegendDialog) { m_State.showFieldLegendDialog = false; ShowFieldLegendDialog();
+  } else if (m_State.fieldPhotoViewerPointId > 0) { const int pid = m_State.fieldPhotoViewerPointId; const std::string fid = m_State.fieldPhotoViewerInitialId; m_State.fieldPhotoViewerPointId = 0; m_State.fieldPhotoViewerInitialId.clear(); ShowFieldPhotoViewer(pid, fid);
   } else if (m_State.showUnitsWindow || m_State.showDrawingSettingsWindow) {
     m_State.showUnitsWindow = false;
     m_State.showDrawingSettingsWindow = false;
     m_State.drawingSettingsShowUnitsAndZone = false;
     ShowUnits();
-  } else if (m_State.showQuickSelectWindow) {
-    m_State.showQuickSelectWindow = false;
-    ShowQuickSelect();
-  } else if (m_State.showSettingsWindow) {
-    m_State.showSettingsWindow = false;  // OPTIONS / the shortcut menu's Options...
-    ShowSettings();
-  } else if (m_State.showSelectionCyclingWindow) {
-    m_State.showSelectionCyclingWindow = false;
-    ShowSelectionList();
+  } else if (m_State.showQuickCalcWindow) { m_State.showQuickCalcWindow = false; ToggleQuickCalc();
+  } else if (m_State.showQuickSelectWindow) { m_State.showQuickSelectWindow = false; ShowQuickSelect();
+  } else if (m_State.showSettingsWindow) { m_State.showSettingsWindow = false; ShowSettings();
+  } else if (m_State.showSelectionCyclingWindow) { m_State.showSelectionCyclingWindow = false; ShowSelectionList();
+  } else if (m_State.pendingOutlierInspector) {
+    auto outliers = std::move(*m_State.pendingOutlierInspector);
+    m_State.pendingOutlierInspector.reset();
+    ShowOutlierInspector(std::move(outliers));
   } else if (m_State.showViewManagerWindow) {
     m_State.showViewManagerWindow = false;
     ShowViewManager();
@@ -1667,6 +1682,11 @@ void EditorWindow::ServiceUiRequests() {
   } else if (m_State.showSurfaceManagerWindow) {
     m_State.showSurfaceManagerWindow = false;
     ShowSurfaceManager();
+  } else if (m_State.quickProfile.open) {
+    m_State.quickProfile.open = false;
+    ShowQuickProfile();
+  } else if (m_State.volumeDashboard.open && !findChild<QDialog*>("volumesDialog")) {
+    ShowVolumes();
   } else if (m_State.showSurfaceStyleWindow) {
     const QString focus = QString::fromUtf8(m_State.surfaceStyleEditorFocusName.c_str());
     const bool surfacesTitle = m_State.surfaceStyleUseSurfacesTitle;
@@ -1693,9 +1713,7 @@ void EditorWindow::ShowViewManager() {
   auto* current = new QLabel(&dialog);
   current->setObjectName("viewManagerCurrentView");
   const bool darkViews = palette().color(QPalette::Window).lightness() < 128;
-  current->setStyleSheet(darkViews
-      ? QtApplyTheme("background:@n3@;color:@n19@;border:1px solid @n5@;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", true)
-      : QtApplyTheme("background:@n1@;color:@n19@;border:1px solid @n4@;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", false));
+  current->setStyleSheet(QtCardRules(darkViews) + QtApplyTheme("color:@n19@; padding:7px 10px; font-weight:600;", darkViews));
   layout->addWidget(current);
 
   auto* tabs = new QTabWidget(&dialog);
@@ -1855,8 +1873,8 @@ void EditorWindow::ShowCreatePoints() {
   auto* layer = new QLineEdit(dialog); layer->setObjectName("pointLayer");
   auto* description = new QPlainTextEdit(dialog); description->setObjectName("pointDescription");
   description->setMaximumHeight(85);
-  auto* elevation = new QDoubleSpinBox(dialog); elevation->setObjectName("pointElevation");
-  elevation->setRange(-1.e9, 1.e9); elevation->setDecimals(6);
+  auto* elevation = new FullPrecisionSpinBox(dialog); elevation->setObjectName("pointElevation");
+  elevation->setRange(-1.e9, 1.e9);
   auto* duplicates = new QComboBox(dialog); duplicates->setObjectName("pointDuplicatePolicy");
   duplicates->addItems({"Notify (skip)", "Renumber (next free)", "Merge (update coordinates)", "Overwrite"});
   auto* sequential = new QCheckBox("Sequential numbering", dialog);
@@ -1871,7 +1889,7 @@ void EditorWindow::ShowCreatePoints() {
   connect(number, &QSpinBox::valueChanged, dialog, [this](int n) { m_State.drawing.createPointsNextId = n; });
   connect(layer, &QLineEdit::textEdited, dialog, [this](const QString& s) { m_State.drawing.createPointsOpts.layer = s.trimmed().toUtf8().toStdString(); });
   connect(description, &QPlainTextEdit::textChanged, dialog, [this, description] { m_State.drawing.createPointsOpts.defaultDescription = description->toPlainText().toUtf8().toStdString(); });
-  connect(elevation, &QDoubleSpinBox::valueChanged, dialog, [this](double z) { m_State.drawing.createPointsOpts.defaultElevation = static_cast<float>(z); });
+  connect(elevation, &QDoubleSpinBox::valueChanged, dialog, [this](double z) { m_State.drawing.createPointsOpts.defaultElevation = z; });
   connect(duplicates, &QComboBox::currentIndexChanged, dialog, [this](int index) { m_State.drawing.createPointsOpts.duplicatePolicy = SurveyDuplicatePolicy(index); });
   connect(sequential, &QCheckBox::toggled, dialog, [this](bool enabled) { m_State.drawing.createPointsOpts.sequentialNumbering = enabled; });
   connect(step, &QSpinBox::valueChanged, dialog, [this](int n) { m_State.drawing.createPointsOpts.pointNumberOffset = n; });
@@ -2046,7 +2064,7 @@ void EditorWindow::ShowUnits() {
   foot->addItems({"US Survey Foot", "International Foot"}); foot->setCurrentIndex(static_cast<int>(staged.footDefinition));
   auto* scale = new QComboBox(unitsPage); scale->setObjectName("drawingScaleChoice");
   auto* customScale = new QDoubleSpinBox(unitsPage); customScale->setObjectName("drawingCustomScale");
-  customScale->setRange(0.000001, 1.e9); customScale->setDecimals(6); customScale->setValue(m_State.drawing.modelUnitsPerPlottedInch);
+  customScale->setRange(0.000001, 1.e9); customScale->setDecimals(6); FillBox(*customScale, m_State.drawing.modelUnitsPerPlottedInch);
   auto fillScales = [scale, customScale](int insUnits, float current) {
     const QSignalBlocker blocker(scale); scale->clear();
     const auto choices = PlotScaleChoicesFor(insUnits);
@@ -2063,16 +2081,17 @@ void EditorWindow::ShowUnits() {
   connect(scale, qOverload<int>(&QComboBox::currentIndexChanged), dialog, [scale, customScale](int index) {
     const bool custom = index >= 0 && scale->currentData().toInt() == -1;
     customScale->setEnabled(custom);
-    if (!custom && index >= 0) customScale->setValue(scale->currentData().toFloat());
+    if (!custom && index >= 0) customScale->setValue(scale->currentData().toDouble());
   });
   auto* scaleRow = new QWidget(unitsPage); auto* scaleRowLayout = new QHBoxLayout(scaleRow); scaleRowLayout->setContentsMargins(0,0,0,0);
   scaleRowLayout->addWidget(scale, 1); scaleRowLayout->addWidget(customScale);
   auto* scaleInserted = new QCheckBox("Scale objects inserted from other drawings", unitsPage);
   scaleInserted->setChecked(staged.scaleInsertedObjects);
-  auto* setVariables = new QCheckBox("Set drawing variables to match", unitsPage);
-  setVariables->setChecked(staged.setDrawingVariables);
+  auto* setVariables = new QCheckBox("Set drawing variables to match", unitsPage); setVariables->setChecked(staged.setDrawingVariables);
+  auto* alwaysEnterDms = new QCheckBox("Always enter DMS (DD.MMSS: 45.3030 = 45\xC2\xB0" "30'30\")", unitsPage);
+  alwaysEnterDms->setObjectName("unitsAlwaysEnterDms"); alwaysEnterDms->setChecked(m_State.angleInputDdmmss);
   unitsForm->addRow("Drawing units (relabels geometry)", units);
-  unitsForm->addRow("Angular units", angular);
+  unitsForm->addRow("Angular units", angular); unitsForm->addRow("", alwaysEnterDms);
   unitsForm->addRow("Imperial to Metric conversion", foot);
   unitsForm->addRow("Plot scale", scaleRow);
   unitsForm->addRow(scaleInserted); unitsForm->addRow(setVariables);
@@ -2085,7 +2104,7 @@ void EditorWindow::ShowUnits() {
   auto* zoneCode = new QLineEdit(zoneGroup); zoneCode->setObjectName("drawingZoneCode");
   auto* zoneDetails = new QLabel(zoneGroup); zoneDetails->setObjectName("drawingZoneDetails"); zoneDetails->setWordWrap(true);
   auto* zoneError = new QLabel(unitsPage); zoneError->setObjectName("drawingZoneError");
-  zoneError->setWordWrap(true); zoneError->setStyleSheet("color:#b23b35;");
+  zoneError->setWordWrap(true); QtSetTone(zoneError, "error");
   zoneError->setText(coordinateSystemsAvailable ? QString() : QString::fromUtf8(geo::DictionaryError().c_str()));
   zoneError->setVisible(!coordinateSystemsAvailable);
   zoneGroup->setEnabled(coordinateSystemsAvailable);
@@ -2146,7 +2165,7 @@ void EditorWindow::ShowUnits() {
   auto* transformOn = new QCheckBox("Apply transform settings", transformPage); transformOn->setChecked(staged.transform.apply);
   auto* seaLevel = new QCheckBox("Apply sea level scale factor", transformPage); seaLevel->setChecked(staged.transform.applySeaLevel);
   auto number = [transformPage](const QString& name, double value) {
-    auto* field = new QDoubleSpinBox(transformPage); field->setObjectName(name); field->setRange(-1.e12, 1.e12); field->setDecimals(8); field->setValue(value);
+    auto* field = new FullPrecisionSpinBox(transformPage); field->setObjectName(name); field->setRange(-1.e12, 1.e12); field->setDecimals(14); field->setValue(value);
     field->setMinimumWidth(90);  // five share a row; their full-range size hints would set the dialog's minimum width
     return field;
   };
@@ -2263,7 +2282,7 @@ void EditorWindow::ShowUnits() {
     staged.footDefinition = static_cast<DrawingSettings::FootDefinition>(foot->currentIndex());
     staged.scaleInsertedObjects = scaleInserted->isChecked(); staged.setDrawingVariables = setVariables->isChecked();
     if (scale->currentData().toInt() == -1 && customScale->value() <= 0) { QMessageBox::warning(dialog, "Drawing Settings", "The custom scale must be a positive number."); return; }
-    const float plotScale = scale->currentData().toInt() == -1 ? static_cast<float>(customScale->value()) : scale->currentData().toFloat();
+    const float plotScale = scale->currentData().toInt() == -1 ? static_cast<float>(UneditedOr(m_State.drawing.modelUnitsPerPlottedInch, *customScale)) : scale->currentData().toFloat();
     auto& transform = staged.transform;
     transform.apply = transformOn->isChecked(); transform.applySeaLevel = seaLevel->isChecked(); transform.elevation = elevation->value();
     transform.spheroidRadiusM = radius->value(); transform.computation = static_cast<DrawingSettings::Transform::Computation>(computation->currentIndex());
@@ -2282,7 +2301,10 @@ void EditorWindow::ShowUnits() {
     }
     if (const auto error = ValidateObjectLayers(staged); !error.empty()) { QMessageBox::warning(dialog, "Object Layers", QString::fromUtf8(error.c_str())); return; }
     if (const auto error = ValidateDrawingTransform(staged); !error.empty()) { QMessageBox::warning(dialog, "Transformation", QString::fromUtf8(error.c_str())); return; }
-    if (ApplyDrawingSettings(m_State, stagedUnits, plotScale, staged, m_Log)) { Refresh(); if (closeAfter) dialog->accept(); }
+    if (ApplyDrawingSettings(m_State, stagedUnits, plotScale, staged, m_Log)) {
+      if (m_State.angleInputDdmmss != alwaysEnterDms->isChecked()) { m_State.angleInputDdmmss = alwaysEnterDms->isChecked(); (void)SaveUserStartupPrefs(m_State); }
+      Refresh(); if (closeAfter) dialog->accept();
+    }
     else Refresh();
   };
   connect(ok, &QPushButton::clicked, dialog, [applySettings] { applySettings(true); });
@@ -2304,11 +2326,11 @@ void EditorWindow::ShowTableStyles() {
   spec.names = [this] { QStringList names; for (const auto& style : m_State.drawing.tableStyles) names << QString::fromUtf8(style.name.c_str()); return names; };
   spec.current = [this] { return QString::fromUtf8(m_State.tablePendingStyle.empty() ? "Standard" : m_State.tablePendingStyle.c_str()); };
   spec.preview = [this](const QString& name, QSize size, qreal dpr) {
-    QPixmap pixmap(size * dpr); pixmap.setDevicePixelRatio(dpr); pixmap.fill(QColor("#202830"));
+    QPixmap pixmap(size * dpr); pixmap.setDevicePixelRatio(dpr); pixmap.fill(QtDefaultModelBackground());
     QPainter painter(&pixmap);
     const auto* style = CadTableFindStyle(m_State.drawing.tableStyles, name.toUtf8().toStdString());
     if (!style) return pixmap;
-    painter.setPen(QColor("#d9e0e5"));
+    painter.setPen(QColor(QtNeutral(true, 17)));
     const QRectF frame(15, 15, size.width() - 30, size.height() - 30);
     painter.drawRect(frame);
     for (int row = 1; row < 4; ++row) painter.drawLine(QPointF(frame.left(), frame.top() + frame.height() * row / 4), QPointF(frame.right(), frame.top() + frame.height() * row / 4));
@@ -2435,8 +2457,8 @@ void EditorWindow::ShowPageSetupManager(int layoutIndex) {
         ? m_State.drawing.savedPageSetups[static_cast<size_t>(selected - 1)] : PageSetupFromLayout(layout, "");
     const QString paper = value.presetIdx >= 0 && value.presetIdx < kPaperSizePresetCount
         ? QString::fromUtf8(kPaperSizePresets[value.presetIdx].name) : "Custom";
-    const float width = value.landscape ? std::max(value.portraitWidthIn, value.portraitHeightIn) : std::min(value.portraitWidthIn, value.portraitHeightIn);
-    const float height = value.landscape ? std::min(value.portraitWidthIn, value.portraitHeightIn) : std::max(value.portraitWidthIn, value.portraitHeightIn);
+    const double width = value.landscape ? std::max(value.portraitWidthIn, value.portraitHeightIn) : std::min(value.portraitWidthIn, value.portraitHeightIn);
+    const double height = value.landscape ? std::min(value.portraitWidthIn, value.portraitHeightIn) : std::max(value.portraitWidthIn, value.portraitHeightIn);
     details->setText(QString("Device\nGoSurvey PDF (vector)\n\nPaper\n%1\n%2 × %3 in · %4\n\nPlot area\nLayout\n\nScale\n%5")
         .arg(paper).arg(width, 0, 'f', 2).arg(height, 0, 'f', 2).arg(value.landscape ? "Landscape" : "Portrait")
         .arg(value.fitToPaper ? "Fit to paper" : "1 : " + QString::number(value.scaleModelPerPaperIn, 'g', 5)));

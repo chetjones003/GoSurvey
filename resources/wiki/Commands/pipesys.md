@@ -3,7 +3,8 @@
 **Command:** `PIPESYS` — aliases: `PIPENET`, `PIPINGSYSTEM`
 **Category overview:** [[Drawing Tools]]
 
-Groups pipe runs into named piping networks.
+Groups pipe runs into named piping networks. In **Properties**, **Piping system** does the same for the selected
+runs: pick one, or type a new name.
 
 | Usage | Effect |
 |---|---|

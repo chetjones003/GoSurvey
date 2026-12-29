@@ -279,6 +279,47 @@ TEST_CASE("Revolve of a right triangle on the axis is a cone", "[brep][req314]")
   REQUIRE(m.surfaceArea == Approx(kPi * r * r + kPi * r * slant).epsilon(1e-9));
 }
 
+TEST_CASE("Each face of a cone standing on its tip lies between its own edges", "[brep][req314][issue1908]") {
+  // A right triangle with its tip at the bottom of the axis, turned all the way round: two half-turn faces.
+  Problem why = Problem::Ok;
+  ucs::Ucs xz;
+  REQUIRE(ucs::FromNormal(Vec3{0, 0, 0}, Vec3{0, 1, 0}, &xz));
+  brep::Profile pr;
+  pr.plane = xz;
+  for (const ucs::Point2D& q : {ucs::Point2D{0, 0}, ucs::Point2D{3, 4}, ucs::Point2D{0, 4}})
+    pr.vertices.push_back(ucs::PlaneToWorld(xz, q));
+  pr.edges.assign(3, brep::ProfileEdge{});
+  Solid rev;
+  REQUIRE(brep::Revolve(pr, Vec3{0, 0, 0}, Vec3{0, 0, 1}, kTwoPiTest, &rev, &why));
+  int cones = 0;
+  for (const brep::Face& f : rev.faces) {
+    if (f.surface.kind != brep::SurfaceKind::Cone) continue;
+    ++cones;
+    int onStart = 0, onEnd = 0;
+    // The rim passes through the middle of the face, not round the other side.
+    for (const brep::EdgeUse& use : f.loops.at(0).uses) {
+      const brep::Edge& e = rev.edges.at(use.edge);
+      if (e.kind != brep::CurveKind::Arc) continue;
+      const Vec3 half = ray3d::Add(ray3d::Scale(e.frame.xAxis, 3 * std::cos(e.sweep / 2)), ray3d::Scale(e.frame.yAxis, 3 * std::sin(e.sweep / 2)));
+      const double middle = 0.5 * (f.uStart + f.uEnd);
+      CHECK(std::fabs(ray3d::Dot(half, f.surface.frame.xAxis) - 3 * std::cos(middle)) < 1e-9);
+      CHECK(std::fabs(ray3d::Dot(half, f.surface.frame.yAxis) - 3 * std::sin(middle)) < 1e-9);
+    }
+    for (const brep::EdgeUse& use : f.loops.at(0).uses)
+      for (const int v : {rev.edges.at(use.edge).v0, rev.edges.at(use.edge).v1}) {
+        const Vec3 d = ray3d::Sub(rev.vertices.at(v).p, f.surface.frame.origin);
+        const double x = ray3d::Dot(d, f.surface.frame.xAxis), y = ray3d::Dot(d, f.surface.frame.yAxis);
+        if (std::hypot(x, y) < 1e-9) continue;  // the tip has no angle
+        const auto at = [&](double u) { return std::hypot(x - 3 * std::cos(u), y - 3 * std::sin(u)) < 1e-9; };
+        CHECK((at(f.uStart) || at(f.uEnd)));
+        onStart += at(f.uStart), onEnd += at(f.uEnd);
+      }
+    CHECK(onStart > 0);
+    CHECK(onEnd > 0);
+  }
+  CHECK(cones == 2);
+}
+
 TEST_CASE("Revolve volume obeys Pappus's theorem, partial and full", "[brep][req314]") {
   Problem why = Problem::Ok;
   ucs::Ucs xz;
@@ -1254,12 +1295,9 @@ TEST_CASE("Sweep with fixed orientation translates the profile without rotating 
   }
 }
 
-// Deliberately no test for "fixed orientation folds over itself, refused by name": there is no such
-// refusal. `brep::SelfIntersects` is a narrow, torus-specific check (ADR-045 (f)), not a general
-// overlap detector, so Sweep cannot and does not catch a fixed-orientation sweep that occupies the
-// same space twice on a sufficiently tight curve or oversized profile — a known, documented
-// limitation (REQ-315 2026-09-04), not a checked-and-refused case. Building a real detector (checking
-// every face against every other) is a separate undertaking, decided against for this task.
+// A fixed-orientation sweep that comes back through the profile's plane is refused by name
+// (`Problem::SweepFoldsBack`, issue #1908); HandMathSolidTests.cpp tests it. One that never comes back
+// cannot overlap itself: each slice square to the profile's normal is the profile, once.
 
 // GAP CHECK (independent review): the mitre shear (applied at a sharp corner) was gated on the
 // corner being mitre-classified, but NOT on `alignToPath` — a fixed-orientation ring at a sharp
@@ -1272,7 +1310,7 @@ TEST_CASE("Sweep with fixed orientation keeps every ring a plain translation thr
   Problem why = Problem::Ok;
   const brep::Profile sq = PolyProfile(World(), {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}});  // flat in XY
   brep::SweepPath path;
-  path.points = {Vec3{0, 0, 0}, Vec3{9, 1, 4}, Vec3{3, 11, -6}, Vec3{-2, 4, 8}};  // open, non-planar
+  path.points = {Vec3{0, 0, 0}, Vec3{9, 1, 4}, Vec3{3, 11, 6}, Vec3{-2, 4, 14}};  // open, non-planar, always rising
   path.segments = {brep::SweepSegment{}, brep::SweepSegment{}, brep::SweepSegment{}};
   brep::SweepOptions opt;
   opt.alignToPath = false;

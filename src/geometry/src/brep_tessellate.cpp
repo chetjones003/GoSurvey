@@ -335,7 +335,56 @@ struct MeshBuilder {
   return !(hasNeg && hasPos);
 }
 
-/// Ear-clip a **CCW** 2D ring into triangles, each a triple of indices into \p ring. O(n^2), which
+/// The points of a 2D ring in square bins, so that an ear is tested only against the points near it. It
+/// matters for a face like a flange's: with 24 bolt holes, its ring has thousands of points.
+class RingPointGrid {
+public:
+  RingPointGrid(const std::vector<ucs::Point2D>& ring, double minX, double minY, double maxX, double maxY)
+      : minX_(minX), minY_(minY) {
+    cells_ = std::clamp(static_cast<int>(std::sqrt(static_cast<double>(ring.size()))), 1, 256);
+    cellSize_ = std::max({maxX - minX, maxY - minY, 1e-300}) / cells_;
+    bins_.resize(static_cast<std::size_t>(cells_) * static_cast<std::size_t>(cells_));
+    for (std::size_t i = 0; i < ring.size(); ++i)
+      BinOf(ring[i]).push_back(static_cast<int>(i));
+  }
+
+  void Remove(const std::vector<ucs::Point2D>& ring, int index) {
+    std::vector<int>& bin = BinOf(ring[static_cast<std::size_t>(index)]);
+    bin.erase(std::find(bin.begin(), bin.end(), index));
+  }
+
+  /// True when \p test accepts any remaining point in a bin that the box touches.
+  template <typename Test>
+  [[nodiscard]] bool AnyNear(double x0, double y0, double x1, double y1, const Test& test) const {
+    const int c0 = CellOf(x0 - minX_), c1 = CellOf(x1 - minX_);
+    const int r0 = CellOf(y0 - minY_), r1 = CellOf(y1 - minY_);
+    for (int row = r0; row <= r1; ++row)
+      for (int col = c0; col <= c1; ++col)
+        for (const int index : bins_[BinIndex(row, col)])
+          if (test(index))
+            return true;
+    return false;
+  }
+
+private:
+  [[nodiscard]] int CellOf(double offset) const {
+    return static_cast<int>(std::clamp(offset / cellSize_, 0.0, static_cast<double>(cells_ - 1)));
+  }
+  [[nodiscard]] std::size_t BinIndex(int row, int col) const {
+    return static_cast<std::size_t>(row) * static_cast<std::size_t>(cells_) + static_cast<std::size_t>(col);
+  }
+  [[nodiscard]] std::vector<int>& BinOf(const ucs::Point2D& p) {
+    return bins_[BinIndex(CellOf(p.y - minY_), CellOf(p.x - minX_))];
+  }
+
+  double minX_ = 0.0;
+  double minY_ = 0.0;
+  double cellSize_ = 1.0;
+  int cells_ = 1;
+  std::vector<std::vector<int>> bins_;
+};
+
+/// Ear-clip a **CCW** 2D ring into triangles, each a triple of indices into \p ring. O(n^2) at worst, which
 /// is ample for a profile cap. A profile is the first thing to hand \ref Tessellate a non-convex
 /// plane face — ADR-045 named that "Phase 4's problem, when a boolean first produces a face that
 /// needs one", and an extruded L-shape needs it now.
@@ -373,6 +422,7 @@ struct MeshBuilder {
   std::vector<int> idx(static_cast<std::size_t>(n));
   for (int i = 0; i < n; ++i)
     idx[static_cast<std::size_t>(i)] = i;
+  RingPointGrid grid(ring, minX, minY, maxX, maxY);
 
   int guard = 0;
   int stallEscalations = 0;
@@ -420,11 +470,14 @@ struct MeshBuilder {
       const double area2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
       if (area2 <= areaEps)
         continue;  // reflex or (numerically) straight — not an ear tip
-      bool contains = false;
-      for (int j = 0; j < m && !contains; ++j) {
-        const int ij = idx[static_cast<std::size_t>(j)];
+      const double boxX0 = std::min({a.x, b.x, c.x}), boxX1 = std::max({a.x, b.x, c.x});
+      const double boxY0 = std::min({a.y, b.y, c.y}), boxY1 = std::max({a.y, b.y, c.y});
+      const auto isInside = [&](int ij) {
         if (ij == i0 || ij == i1 || ij == i2)
-          continue;
+          return false;
+        const ucs::Point2D& q = ring[static_cast<std::size_t>(ij)];
+        if (q.x < boxX0 || q.x > boxX1 || q.y < boxY0 || q.y > boxY1)
+          return false;
         // A point exactly ON the ear's boundary (common right at a bridge slit, where a duplicated
         // vertex from the other side of the slit can sit precisely on this edge) must NOT count as
         // "inside" — that is what made a genuinely valid ear look blocked. `PointInTriangle2D`'s
@@ -432,14 +485,14 @@ struct MeshBuilder {
         // correct; padding the SIGN test itself in `containEps` would instead misclassify a
         // truly-inside point near the edge as outside, so only the containment point's PROXIMITY to
         // each of the triangle's own edges is padded, not the sign test.
-        const ucs::Point2D& q = ring[static_cast<std::size_t>(ij)];
-        const bool onA = ray3d::Length(ray3d::Sub(Vec3{q.x, q.y, 0}, Vec3{a.x, a.y, 0})) < containEps;
-        const bool onB = ray3d::Length(ray3d::Sub(Vec3{q.x, q.y, 0}, Vec3{b.x, b.y, 0})) < containEps;
-        const bool onC = ray3d::Length(ray3d::Sub(Vec3{q.x, q.y, 0}, Vec3{c.x, c.y, 0})) < containEps;
-        if (onA || onB || onC)
-          continue;  // coincides with a triangle corner (a bridge duplicate) — not "inside"
-        contains = PointInTriangle2D(q, a, b, c);
-      }
+        const auto coincides = [&](const ucs::Point2D& corner) {
+          return std::hypot(q.x - corner.x, q.y - corner.y) < containEps;
+        };
+        if (coincides(a) || coincides(b) || coincides(c))
+          return false;  // coincides with a triangle corner (a bridge duplicate) — not "inside"
+        return PointInTriangle2D(q, a, b, c);
+      };
+      const bool contains = grid.AnyNear(boxX0, boxY0, boxX1, boxY1, isInside);
       if (contains)
         continue;
       ++tried;
@@ -461,6 +514,7 @@ struct MeshBuilder {
     if (bestI >= 0) {
       tris->push_back({bestI0, bestI1, bestI2});
       idx.erase(idx.begin() + bestI);
+      grid.Remove(ring, bestI1);
       // Resume next pass's scan right where this clip happened (mod the now-one-shorter ring),
       // instead of jumping back to index 0 — this is what keeps clips walking around the boundary.
       scan = (m > 1) ? bestI % (m - 1) : 0;
@@ -1494,9 +1548,17 @@ bool Tessellate(const Solid& s, double chordTolerance, Tessellation* out, Proble
       // the Intersection edge is in an INNER loop, so the face is `[zFull0, zFull1]` minus a bite
       // `[bz0(u), bz1(u)]`. Drawn as a lower and an upper sub-strip (both collapse where there is no
       // bite).
-      if (sf.kind == SurfaceKind::Cylinder && f.loops.size() > 1 &&
-          !LoopHasIntersectionEdge(s, f.loops.front()) && FaceLoopHasIntersectionEdge(s, f)) {
-        const IsectStrip hStrip = MakeIsectStrip(s, f);
+      // A branch outlet's base is the same shape with a curved outline: `[zFull0, zFull1]` is then a strip
+      // of its own.
+      if (sf.kind == SurfaceKind::Cylinder && f.loops.size() > 1 && FaceLoopHasIntersectionEdge(s, f)) {
+        const bool curvedOutline = LoopHasIntersectionEdge(s, f.loops.front());
+        Face outline;
+        outline.surface = sf;
+        outline.loops = {f.loops.front()};
+        const IsectStrip outer = curvedOutline ? MakeIsectStrip(s, outline) : IsectStrip{};
+        Face hole = f;
+        hole.loops.erase(hole.loops.begin());
+        const IsectStrip hStrip = MakeIsectStrip(s, curvedOutline ? hole : f);
         double zF0 = 1e300;
         double zF1 = -1e300;
         for (const EdgeUse& u : f.loops.front().uses)
@@ -1515,24 +1577,35 @@ bool Tessellate(const Solid& s, double chordTolerance, Tessellation* out, Proble
         for (int i = 0; i <= hnu; ++i) {
           const double t = f.uStart + (f.uEnd - f.uStart) * i / static_cast<double>(hnu);
           const Vec3 nn = ConicalNormal(sf, r0, r0, t);
-          double b0 = zF1;
-          double b1 = zF1;
+          double lo = zF0;
+          double hi = zF1;
+          if (curvedOutline && !IsectStripAt(outer, t, &lo, &hi))
+            lo = hi = 0.5 * (zF0 + zF1);  // the ends of the outline, where it pinches to a point
+          double b0 = hi;
+          double b1 = hi;
           if (hStrip.valid())
             (void)IsectStripAt(hStrip, t, &b0, &b1);
-          b0 = std::clamp(b0, zF0, zF1);
-          b1 = std::clamp(b1, zF0, zF1);
-          rA[static_cast<std::size_t>(i)] = mb.Push(ConicalPoint(sf, r0, r0, t, zF0), nn);
+          b0 = std::clamp(b0, lo, hi);
+          b1 = std::clamp(b1, lo, hi);
+          rA[static_cast<std::size_t>(i)] = mb.Push(ConicalPoint(sf, r0, r0, t, lo), nn);
           rB[static_cast<std::size_t>(i)] = mb.Push(ConicalPoint(sf, r0, r0, t, b0), nn);
           rC[static_cast<std::size_t>(i)] = mb.Push(ConicalPoint(sf, r0, r0, t, b1), nn);
-          rD[static_cast<std::size_t>(i)] = mb.Push(ConicalPoint(sf, r0, r0, t, zF1), nn);
+          rD[static_cast<std::size_t>(i)] = mb.Push(ConicalPoint(sf, r0, r0, t, hi), nn);
         }
         for (int i = 0; i < hnu; ++i) {
           const auto a = static_cast<std::size_t>(i);
           const auto b = static_cast<std::size_t>(i + 1);
-          mb.Tri(rA[a], rA[b], rB[b]);
-          mb.Tri(rA[a], rB[b], rB[a]);
-          mb.Tri(rC[a], rC[b], rD[b]);
-          mb.Tri(rC[a], rD[b], rD[a]);
+          const auto quad = [&](std::uint32_t lo0, std::uint32_t lo1, std::uint32_t hi1, std::uint32_t hi0) {
+            if (sf.inward) {
+              mb.Tri(lo0, hi1, lo1);
+              mb.Tri(lo0, hi0, hi1);
+            } else {
+              mb.Tri(lo0, lo1, hi1);
+              mb.Tri(lo0, hi1, hi0);
+            }
+          };
+          quad(rA[a], rA[b], rB[b], rB[a]);
+          quad(rC[a], rC[b], rD[b], rD[a]);
         }
         break;
       }

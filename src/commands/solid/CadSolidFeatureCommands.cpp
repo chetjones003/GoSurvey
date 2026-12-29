@@ -1,27 +1,27 @@
 #include "CadCommandsInternal.hpp"
 #include "engine/StepEngine.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
 
 void CadExtrudeSelection(AppCommandState& st, const std::string& rest, std::vector<std::string>& log) {
-  std::istringstream iss(rest);
-  std::string tok;
-  if (!(iss >> tok)) {
+  const std::string trimmed = StringUtil::trimCopy(rest);
+  if (trimmed.empty()) {
     log.push_back("Usage: select a closed polyline or circle, then EXTRUDE <height>.");
     return;
   }
-  char* end = nullptr;
-  const double height = std::strtod(tok.c_str(), &end);
-  if (tok.empty() || !end || *end != '\0' || !std::isfinite(height) || height == 0.0) {
+  double height = 0.0;
+  if (!CadParseLinear(st, trimmed, &height) || height == 0.0) {
+    std::istringstream iss(trimmed);
+    std::string tok, extra;
+    if ((iss >> tok) && CadParseLinear(st, tok, &height) && (iss >> extra)) {
+      log.push_back("EXTRUDE — too many values. Usage: EXTRUDE <height>.");
+      return;
+    }
     log.push_back("EXTRUDE — height must be a non-zero number.");
-    return;
-  }
-  std::string extra;
-  if (iss >> extra) {
-    log.push_back("EXTRUDE — too many values. Usage: EXTRUDE <height>.");
     return;
   }
   if (st.selection.empty()) {
@@ -153,26 +153,14 @@ void CadResolveExtrudePick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane
   if (!es)
     return;
   es->heightPickValid = false;
-  if (es->phase != stepengine::ExtrudePhase::WaitHeight || es->profiles.empty())
+  if (es->phase != stepengine::ExtrudePhase::WaitHeight || es->profiles.empty()) {
+    es->heightFrom.reset();
     return;
+  }
 
-  (void)cursorOnPlane;
-  if (!ray || !ray->valid())
-    return;
   const ucs::Ucs& plane = es->profiles.front().plane;
-  const ray3d::Vec3 axisDir = plane.zAxis;
-  const ray3d::Vec3 w0 = ray3d::Sub(plane.origin, ray->origin);
-  const double b = ray3d::Dot(axisDir, ray->dir);
-  const double den = 1.0 - b * b;
-  if (!(den > 1e-9))
-    return;
-  const double dv = ray3d::Dot(axisDir, w0);
-  const double ev = ray3d::Dot(ray->dir, w0);
-  const double h = (b * ev - dv) / den;
-  if (!std::isfinite(h) || std::fabs(h) <= 1e-9)
-    return;
-  es->heightPick = h;
-  es->heightPickValid = true;
+  const ray3d::Vec3 from = CadSolidDragFrom(es->heightFrom, plane.origin, plane.zAxis, ray);
+  es->heightPickValid = CadSolidAxisPick(st, from, plane.zAxis, cursorOnPlane, ray, &es->heightPick);
 }
 
 static void CommitExtrude(AppCommandState& st, double height, std::vector<std::string>& log) {
@@ -218,18 +206,17 @@ bool HandleExtrudeTextInput(const std::string& lineIn, AppCommandState& st, std:
     }
     return true;
   }
-  char* end = nullptr;
-  const double h = std::strtod(line.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(h) || h == 0.0) {
+  double h = 0.0;
+  if (!CadParseLinear(st, line, &h) || h == 0.0) {
     log.push_back("EXTRUDE — \"" + line + "\" is not a height. Type a non-zero number, or ESC.");
     return true;
   }
-  const double signedH = es->heightPickValid ? std::copysign(h, es->heightPick) : h;
+  const double signedH = CadTypedAlongPick(h, es->heightPickValid, es->heightPick);
   CommitExtrude(st, signedH, log);
   return true;
 }
 
-void SubmitExtrudeViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitExtrudeViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   (void)wx;
   (void)wy;
   auto* es = st.sessionAs<stepengine::ExtrudeSession>();
@@ -358,73 +345,21 @@ namespace {
     if (closed) {
       // A closed polyline may or may not repeat its first vertex at the end
       // (ExtrudeProfileFromSelection makes the same check for the same reason).
-      if (pts.size() >= 2 && ray3d::Length(ray3d::Sub(pts.front(), pts.back())) < 1e-7)
+      if (pts.size() > 2 && ray3d::Length(ray3d::Sub(pts.front(), pts.back())) < 1e-7)
         pts.pop_back();
-      if (pts.size() < 3)
-        return false;
     }
     const std::size_t segCount = closed ? pts.size() : pts.size() - 1;
     std::vector<brep::SweepSegment> segs;
     for (std::size_t k = 0; k < segCount; ++k) {
       const std::size_t k1 = (k + 1) % pts.size();
       const std::size_t vi = static_cast<std::size_t>(vB) + k;
-      const float bulge =
-          vi < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[vi] : 0.f;
       brep::SweepSegment seg;
-      if (std::fabs(bulge) > 1e-6f) {
-        // REQ-325 / ADR-053: this segment's own plane, when it is not flat +Z — same construction
-        // issue #373's 3D FILLET solve and REQ-325 increments 1-3 already use. Before this, ANY
-        // bulge segment spanning a change in elevation was refused outright ("not a planar arc"),
-        // even a genuinely tilted-but-planar one from JOIN.
-        float nx = 0.f, ny = 0.f, nz = 1.f;
-        if (vi * 3 + 2 < st.drawing.userPolylineVertsNormal.size()) {
-          nx = st.drawing.userPolylineVertsNormal[vi * 3];
-          ny = st.drawing.userPolylineVertsNormal[vi * 3 + 1];
-          nz = st.drawing.userPolylineVertsNormal[vi * 3 + 2];
-        }
-        if (IsFlatNormal(nx, ny, nz)) {
-          if (std::fabs(pts[k].z - pts[k1].z) > 1e-6)
-            return false;  // a flat-normal bulge spanning different Z is inconsistent data
-          const BulgeArcSpan span =
-              BulgeArc(pts[k].x, pts[k].y, pts[k1].x, pts[k1].y, static_cast<double>(bulge));
-          if (!span.valid)
-            return false;
-          seg.arc = true;
-          seg.centre = {span.cx, span.cy, pts[k].z};
-          seg.normal = {0.0, 0.0, 1.0};
-          seg.sweep = span.sweep;
-        } else {
-          const ray3d::Vec3 nrm{static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(nz)};
-          ucs::Ucs plane{};
-          if (!ucs::FromNormal(pts[k], nrm, &plane))
-            return false;
-          const ucs::Point2D p1Local = ucs::WorldToPlane(plane, pts[k1]);
-          const BulgeArcSpan span = BulgeArc(0.0, 0.0, p1Local.x, p1Local.y, static_cast<double>(bulge));
-          if (!span.valid)
-            return false;
-          const ray3d::Vec3 centreWorld = ucs::PlaneToWorld(plane, ucs::Point2D{span.cx, span.cy});
-          ucs::Ucs canon{};
-          if (!ucs::FromNormal(centreWorld, nrm, &canon))
-            return false;
-          const ucs::Point2D sLocal = ucs::WorldToPlane(canon, pts[k]);
-          const ucs::Point2D eLocal = ucs::WorldToPlane(canon, pts[k1]);
-          const double thetaA = std::atan2(sLocal.y, sLocal.x);
-          const double thetaB = std::atan2(eLocal.y, eLocal.x);
-          constexpr double kTwoPi = 6.28318530717958647692;
-          double sweep = thetaB - thetaA;
-          if (bulge >= 0.f) {
-            while (sweep < 0.0) sweep += kTwoPi;
-          } else {
-            while (sweep > 0.0) sweep -= kTwoPi;
-          }
-          seg.arc = true;
-          seg.centre = centreWorld;
-          seg.normal = nrm;
-          seg.sweep = sweep;
-        }
-      }
+      if (!PolylineArcEdge(st.drawing, vi, pts[k], pts[k1], &seg.arc, &seg.centre, &seg.normal, &seg.sweep))
+        return false;
       segs.push_back(seg);
     }
+    if (closed && pts.size() < 3 && std::none_of(segs.begin(), segs.end(), [](const brep::SweepSegment& s) { return s.arc; }))
+      return false;  // two straights enclose nothing; two arcs, or an arc and its chord, are a ring
     if (closed)
       pts.push_back(pts.front());  // close the path: points[0] == points.back()
     out->points = std::move(pts);
@@ -449,7 +384,7 @@ namespace {
     if (sel.index < 0 || static_cast<std::size_t>(sel.index) >= st.drawing.userArcs.size())
       return false;
     const CadArc& a = st.drawing.userArcs[static_cast<std::size_t>(sel.index)];
-    if (!(a.r > 0.0f) || !(std::fabs(a.sweepRad) > 1e-6f))
+    if (!(a.r > 0.0) || !(std::fabs(a.sweepRad) > 1e-6))
       return false;
     ucs::Ucs frame;
     if (!ucs::FromNormal(ray3d::Vec3{a.cx, a.cy, a.z}, ray3d::Vec3{a.nx, a.ny, a.nz}, &frame))
@@ -600,6 +535,9 @@ static void CommitSweep(AppCommandState& st, std::vector<std::string>& log) {
   st.drawing.cadSolids.push_back(std::make_shared<const brep::Solid>(std::move(solid)));
   st.drawing.cadSolidAttrs.push_back(MakeNewObjectAttrs(st, ObjectLayerKind::Solid, {}));
   log.push_back(SolidCreatedMessage(st.drawing.cadSolids.back()->recipe.kind, mp));
+  if (SweepOptionsFrom(st).twistRad != 0.0)
+    log.push_back("SWEEP — the twisted sides run straight from end to end. This is not a true twist, which holds the "
+                  "profile's area times the path's length: expect a smaller volume, or no twist at whole turns.");
   BumpCadGpuCache(st);
   st.selection.clear();
   stepengine::EndSession(st);
@@ -839,9 +777,9 @@ bool HandleRevolveTextInput(const std::string& lineIn, AppCommandState& st, std:
   if (rvs->phase == RP::WaitAxisStart || rvs->phase == RP::WaitAxisEnd) {
     if (line.empty())
       return true;
-    float lx = 0.f, ly = 0.f;
+    double lx = 0.0, ly = 0.0;
     double wz = 0.0;
-    if (!ParseStoragePointZ(st, line, &lx, &ly, &wz, /*allowRelative=*/false, 0.f, 0.f)) {
+    if (!ParseStoragePointZ(st, line, &lx, &ly, &wz, /*allowRelative=*/false, 0.0, 0.0)) {
       log.push_back("REVOLVE — could not read the point. Use X,Y or X,Y,Z.");
       return true;
     }
@@ -873,7 +811,7 @@ bool HandleRevolveTextInput(const std::string& lineIn, AppCommandState& st, std:
   return true;
 }
 
-void SubmitRevolveViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitRevolveViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* rvs = st.sessionAs<stepengine::RevolveSession>();
   if (!rvs)
     return;

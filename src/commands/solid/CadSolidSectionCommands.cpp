@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "engine/StepEngine.hpp"
 #include "CadCoordinateFrame.hpp"
 
@@ -117,25 +118,25 @@ static void CadSectionSolidsByPlane(AppCommandState& st, const std::vector<int>&
       const ucs::Point2D major2d = ucs::WorldToPlane(
           plane, ray3d::Add(c.ellipseArc.centre, ray3d::Scale(c.ellipseArc.majorDir, c.ellipseArc.majorSemi)));
       CadEllipse el{};
-      float lx = 0.f, ly = 0.f;
+      double lx = 0.0, ly = 0.0;
       CadCoord::LocalFromWorld(st, c.ellipseArc.centre.x, c.ellipseArc.centre.y, &lx, &ly);
       el.cx = static_cast<double>(lx);
       el.cy = static_cast<double>(ly);
       el.z = c.ellipseArc.centre.z;
-      el.majVx = static_cast<float>(major2d.x - centre2d.x);
-      el.majVy = static_cast<float>(major2d.y - centre2d.y);
-      el.ratio = static_cast<float>(c.ellipseArc.minorSemi / std::max(c.ellipseArc.majorSemi, 1e-12));
-      el.nx = static_cast<float>(c.ellipseArc.normal.x);
-      el.ny = static_cast<float>(c.ellipseArc.normal.y);
-      el.nz = static_cast<float>(c.ellipseArc.normal.z);
-      el.startRad = static_cast<float>(c.ellipseArc.startParam);
-      el.sweepRad = static_cast<float>(c.ellipseArc.sweep);
+      el.majVx = major2d.x - centre2d.x;
+      el.majVy = major2d.y - centre2d.y;
+      el.ratio = c.ellipseArc.minorSemi / std::max(c.ellipseArc.majorSemi, 1e-12);
+      el.nx = c.ellipseArc.normal.x;
+      el.ny = c.ellipseArc.normal.y;
+      el.nz = c.ellipseArc.normal.z;
+      el.startRad = c.ellipseArc.startParam;
+      el.sweepRad = c.ellipseArc.sweep;
       st.drawing.userEllipses.push_back(el);
       st.drawing.userEllAttrs.push_back(MakeNewEntityAttrs(st));
-      float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
+      double ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
       CadCoord::LocalFromWorld(st, c.ellipseArc.chordA.x, c.ellipseArc.chordA.y, &ax, &ay);
       CadCoord::LocalFromWorld(st, c.ellipseArc.chordB.x, c.ellipseArc.chordB.y, &bx, &by);
-      st.drawing.pushLine(CadLineRecord{ax, ay, static_cast<float>(c.ellipseArc.chordA.z), bx, by, static_cast<float>(c.ellipseArc.chordB.z)});
+      st.drawing.pushLine(CadLineRecord{ax, ay, c.ellipseArc.chordA.z, bx, by, c.ellipseArc.chordB.z});
       st.drawing.userLineAttrs.push_back(MakeNewEntityAttrs(st));
       made += 2;
       continue;
@@ -149,17 +150,17 @@ static void CadSectionSolidsByPlane(AppCommandState& st, const std::vector<int>&
       const ucs::Point2D centre2d = ucs::WorldToPlane(plane, c.ellipse.centre);
       const ucs::Point2D major2d = ucs::WorldToPlane(
           plane, ray3d::Add(c.ellipse.centre, ray3d::Scale(c.ellipse.majorDir, c.ellipse.majorSemi)));
-      float lx = 0.f, ly = 0.f;
+      double lx = 0.0, ly = 0.0;
       CadCoord::LocalFromWorld(st, c.ellipse.centre.x, c.ellipse.centre.y, &lx, &ly);
       el.cx = static_cast<double>(lx);
       el.cy = static_cast<double>(ly);
       el.z = c.ellipse.centre.z;
-      el.majVx = static_cast<float>(major2d.x - centre2d.x);
-      el.majVy = static_cast<float>(major2d.y - centre2d.y);
-      el.ratio = static_cast<float>(c.ellipse.minorSemi / std::max(c.ellipse.majorSemi, 1e-12));
-      el.nx = static_cast<float>(c.ellipse.normal.x);
-      el.ny = static_cast<float>(c.ellipse.normal.y);
-      el.nz = static_cast<float>(c.ellipse.normal.z);
+      el.majVx = major2d.x - centre2d.x;
+      el.majVy = major2d.y - centre2d.y;
+      el.ratio = c.ellipse.minorSemi / std::max(c.ellipse.majorSemi, 1e-12);
+      el.nx = c.ellipse.normal.x;
+      el.ny = c.ellipse.normal.y;
+      el.nz = c.ellipse.normal.z;
       st.drawing.userEllipses.push_back(el);
       st.drawing.userEllAttrs.push_back(MakeNewEntityAttrs(st));
       ++made;
@@ -167,24 +168,24 @@ static void CadSectionSolidsByPlane(AppCommandState& st, const std::vector<int>&
     }
     for (const brep::Path& loop : c.loops) {
       // The Path is 2D in its own plane; the polyline store is world XYZ.
-      std::vector<float> xyz;
-      std::vector<float> bulges;
+      std::vector<double> xyz;
+      std::vector<double> bulges;
       const ray3d::Vec3 p0 = ucs::PlaneToWorld(c.plane, loop.start);
-      xyz.push_back(static_cast<float>(p0.x));
-      xyz.push_back(static_cast<float>(p0.y));
-      xyz.push_back(static_cast<float>(p0.z));
+      xyz.push_back(p0.x);
+      xyz.push_back(p0.y);
+      xyz.push_back(p0.z);
       // A closed path's last segment returns to `start`, so its END is not a new vertex — but its
       // BULGE belongs to the closing span and has to be carried, or a circular section would come
       // back as a half-circle and a straight chord.
       for (std::size_t i = 0; i + 1 < loop.segs.size(); ++i) {
         const ray3d::Vec3 w = ucs::PlaneToWorld(c.plane, loop.segs[i].end);
-        xyz.push_back(static_cast<float>(w.x));
-        xyz.push_back(static_cast<float>(w.y));
-        xyz.push_back(static_cast<float>(w.z));
+        xyz.push_back(w.x);
+        xyz.push_back(w.y);
+        xyz.push_back(w.z);
       }
       bulges.reserve(loop.segs.size());
       for (const brep::PathSeg& sg : loop.segs)
-        bulges.push_back(static_cast<float>(std::tan(sg.sweep * 0.25)));
+        bulges.push_back(std::tan(sg.sweep * 0.25));
 
       const int before = static_cast<int>(st.drawing.userPolylineOffsets.empty() ? 0 : st.drawing.userPolylineOffsets.back());
       if (AppendXyzPathAsPolyline(st, xyz, /*closed=*/true) != 1) {
@@ -207,9 +208,9 @@ static void CadSectionSolidsByPlane(AppCommandState& st, const std::vector<int>&
         const std::size_t k = (static_cast<std::size_t>(before) + i) * 3;
         if (k + 2 >= st.drawing.userPolylineVertsNormal.size())
           break;
-        st.drawing.userPolylineVertsNormal[k] = static_cast<float>(c.plane.zAxis.x);
-        st.drawing.userPolylineVertsNormal[k + 1] = static_cast<float>(c.plane.zAxis.y);
-        st.drawing.userPolylineVertsNormal[k + 2] = static_cast<float>(c.plane.zAxis.z);
+        st.drawing.userPolylineVertsNormal[k] = c.plane.zAxis.x;
+        st.drawing.userPolylineVertsNormal[k + 1] = c.plane.zAxis.y;
+        st.drawing.userPolylineVertsNormal[k + 2] = c.plane.zAxis.z;
       }
       ++made;
     }
@@ -378,7 +379,7 @@ bool HandleSectionTextInput(const std::string& lineIn, AppCommandState& st, std:
   return true;
 }
 
-void SubmitSectionViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitSectionViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ss = st.sessionAs<stepengine::SectionSession>();
   if (!ss)
     return;
@@ -510,7 +511,7 @@ void CadReportSolids(const AppCommandState& st, std::vector<std::string>& log) {
     char buf[420];
     // Volume and area come from the topology, never from the recipe (ADR-045 (c)) — so a solid whose
     // recipe somehow disagreed with its geometry reports what it actually IS.
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "  [%d] %s on layer %s — volume %.4f, area %.4f, %d vertices, %d edges, %d faces%s",
                   static_cast<int>(i), brep::PrimitiveKindName(sp->recipe.kind), layer, mp.volume,
                   mp.surfaceArea, static_cast<int>(sp->vertices.size()),
@@ -519,23 +520,24 @@ void CadReportSolids(const AppCommandState& st, std::vector<std::string>& log) {
     log.push_back(buf);
     if (mp.valid && mp.centroidValid) {
       char cbuf[220];
-      std::snprintf(cbuf, sizeof(cbuf), "       centroid (%.4f, %.4f, %.4f)", mp.centroid.x,
-                    mp.centroid.y, mp.centroid.z);
+      PrintRounded(cbuf, sizeof(cbuf), "       centroid (%.4f, %.4f, %.4f)",
+                    CadCoord::WorldXFromLocal(st, mp.centroid.x), CadCoord::WorldYFromLocal(st, mp.centroid.y),
+                    mp.centroid.z);
       log.push_back(cbuf);
     }
     if (mp.valid && mp.inertiaValid) {
       char ibuf[420];
-      std::snprintf(ibuf, sizeof(ibuf),
+      PrintRounded(ibuf, sizeof(ibuf),
                     "       inertia about centroid (unit density): Ixx %.4f Iyy %.4f Izz %.4f Ixy %.4f Ixz %.4f Iyz %.4f",
                     mp.Ixx, mp.Iyy, mp.Izz, mp.Ixy, mp.Ixz, mp.Iyz);
       log.push_back(ibuf);
       char pbuf[420];
-      std::snprintf(pbuf, sizeof(pbuf),
+      PrintRounded(pbuf, sizeof(pbuf),
                     "       principal moments %.4f %.4f %.4f", mp.principalI1, mp.principalI2,
                     mp.principalI3);
       log.push_back(pbuf);
       char abuf[420];
-      std::snprintf(abuf, sizeof(abuf),
+      PrintRounded(abuf, sizeof(abuf),
                     "       principal axes: (%.4f,%.4f,%.4f) (%.4f,%.4f,%.4f) (%.4f,%.4f,%.4f)",
                     mp.principalAxis1.x, mp.principalAxis1.y, mp.principalAxis1.z,
                     mp.principalAxis2.x, mp.principalAxis2.y, mp.principalAxis2.z,
@@ -590,32 +592,36 @@ void CadReportMassProperties(const AppCommandState& st, std::vector<std::string>
       continue;
     }
     char vbuf[320];
-    std::snprintf(vbuf, sizeof(vbuf), "       volume %.6f  area %.6f  centroid (%.6f, %.6f, %.6f)%s",
-                  mp.volume, mp.surfaceArea, mp.centroid.x, mp.centroid.y, mp.centroid.z,
-                  mp.centroidValid ? "" : " — centroid unavailable");
+    if (mp.centroidValid)
+      PrintRounded(vbuf, sizeof(vbuf), "       volume %.6f  area %.6f  centroid (%.6f, %.6f, %.6f)", mp.volume,
+                    mp.surfaceArea, CadCoord::WorldXFromLocal(st, mp.centroid.x),
+                    CadCoord::WorldYFromLocal(st, mp.centroid.y), mp.centroid.z);
+    else
+      PrintRounded(vbuf, sizeof(vbuf), "       volume %.6f  area %.6f  centroid unavailable", mp.volume, mp.surfaceArea);
     log.push_back(vbuf);
     if (!mp.inertiaValid) {
       log.push_back("       inertia about centroid: unavailable (face shape not covered in this increment).");
       continue;
     }
     char ibuf[420];
-    std::snprintf(ibuf, sizeof(ibuf),
+    PrintRounded(ibuf, sizeof(ibuf),
                   "       inertia about centroid: Ixx %.6f Iyy %.6f Izz %.6f Ixy %.6f Ixz %.6f Iyz %.6f",
                   mp.Ixx, mp.Iyy, mp.Izz, mp.Ixy, mp.Ixz, mp.Iyz);
     log.push_back(ibuf);
     // Also show tensor about world origin as a demonstration of parallel-axis.
-    const brep::InertiaTensor Io = brep::InertiaAboutPoint(mp, ray3d::Vec3{0, 0, 0});
+    const brep::InertiaTensor Io = brep::InertiaAboutPoint(
+        mp, ray3d::Vec3{-CadCoord::WorldOriginX(st), -CadCoord::WorldOriginY(st), 0});
     char obuf[420];
-    std::snprintf(obuf, sizeof(obuf),
+    PrintRounded(obuf, sizeof(obuf),
                   "       inertia about world origin: Ixx %.6f Iyy %.6f Izz %.6f Ixy %.6f Ixz %.6f Iyz %.6f",
                   Io.xx, Io.yy, Io.zz, Io.xy, Io.xz, Io.yz);
     log.push_back(obuf);
     char pbuf[420];
-    std::snprintf(pbuf, sizeof(pbuf), "       principal moments %.6f %.6f %.6f", mp.principalI1,
+    PrintRounded(pbuf, sizeof(pbuf), "       principal moments %.6f %.6f %.6f", mp.principalI1,
                   mp.principalI2, mp.principalI3);
     log.push_back(pbuf);
     char abuf[420];
-    std::snprintf(abuf, sizeof(abuf),
+    PrintRounded(abuf, sizeof(abuf),
                   "       principal axes (world, orthonormal, right-handed):\n"
                   "         X1 (%.6f, %.6f, %.6f)  X2 (%.6f, %.6f, %.6f)  X3 (%.6f, %.6f, %.6f)",
                   mp.principalAxis1.x, mp.principalAxis1.y, mp.principalAxis1.z,
@@ -727,23 +733,9 @@ bool ApplySectionClipValue(AppCommandState& st, const std::string& raw, std::vec
   // only up to about 16,000 ft — narrowing it here and widening it again on the next line is
   // precisely the one-narrowing-point defect ADR-054 Phase D audited out.
   double parsed = 0.0;
-  {
-    // `strtod` with an end pointer, not `istringstream >> double`: the stream stops at the first
-    // character it cannot use and reports success for whatever it managed to read, so `12abc` set
-    // the offset to 12, `4 8` set it to 4, and `12,5` — an ordinary decimal comma outside the US —
-    // silently set 12 instead of 12.5. Each reported "Section clip = ON at offset ..." as though it
-    // had understood. Every other refusal in this function leaves the previous state alone and says
-    // why; this one committed a wrong number and claimed success.
-    //
-    // The whole token must be consumed, which is the pattern `ParseSolidBasePoint` already uses.
-    const char* first = numTok.c_str();
-    char* end = nullptr;
-    parsed = std::strtod(first, &end);
-    const bool consumedAll = (end != first) && (*end == '\0');
-    if (numTok.empty() || !consumedAll || !std::isfinite(parsed)) {
-      log.push_back("SECTIONCLIP - enter ON, OFF, FLIP, or an offset distance along the UCS Z.");
-      return false;
-    }
+  if (!CadParseLinear(st, numTok, &parsed)) {
+    log.push_back("SECTIONCLIP - enter ON, OFF, FLIP, or an offset distance along the UCS Z.");
+    return false;
   }
   // A non-finite offset would produce a plane constant that clips everything or nothing with no
   // way back, so it is refused above rather than stored (REQ-201).
@@ -935,7 +927,7 @@ void ClearSectionPlanePreview(AppCommandState& st) {
     sp->previewValid = false;
 }
 
-void SubmitSectionPlanePointPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitSectionPlanePointPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* sp = st.sessionAs<stepengine::SectionPlaneSession>();
   if (!sp)
     return;

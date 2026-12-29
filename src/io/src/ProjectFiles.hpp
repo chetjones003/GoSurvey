@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <utility>
 #include <string>
 #include <vector>
@@ -29,6 +30,14 @@ const char* LayoutRole(Role r);
 
 /// The role a file belongs to by its extension (.e57/.gscloud → point cloud, .pdf → PDF, else points).
 Role RoleForFile(const std::filesystem::path& file);
+
+/// Whether \p file goes with a scan rather than being one: its `.gscloud` cache, or a `.gsclass` file of classes.
+bool IsScanSidecar(const std::filesystem::path& file);
+/// The sidecars \p scan has beside it.
+std::vector<std::filesystem::path> ScanSidecars(const std::filesystem::path& scan);
+/// Where \p sidecar of \p scan goes when the scan is copied to \p dest.
+std::filesystem::path SidecarBeside(const std::filesystem::path& sidecar, const std::filesystem::path& scan,
+                                    const std::filesystem::path& dest);
 
 /// True when \p file lies inside the project folder (symlinks and `..` resolved).
 bool IsInsideProject(const gsproj::Project& p, const std::filesystem::path& file);
@@ -51,7 +60,7 @@ bool PlanAttach(const gsproj::Project& p, const std::filesystem::path& source, R
                 std::string* err);
 
 /// Copies the plan's file into the project, keeping its modification time (a point cloud's `.gscloud`
-/// cache is matched to its source by size and time) and, for a point cloud, its cache beside it. A
+/// cache is matched to its source by size and time) and, for a point cloud, its cache and class files beside it. A
 /// failed copy leaves no half-written file. False with \p err on failure.
 bool CopyIn(const AttachPlan& plan, Role role, std::string* err);
 
@@ -114,6 +123,17 @@ void SetPackOmitted(gsproj::Project* p, const std::vector<std::string>& rels);
 /// that is not on disk, so the caller can say "unavailable" instead of "missing".
 bool IsPackOmittedName(const gsproj::Project& p, const std::string& fileName);
 
+/// Puts \p picked in the place of the missing tracked file \p itemPath (#1931). An in-project item gets a copy
+/// at the path the project already records, so every drawing that uses it finds it again; a missing link
+/// becomes a copy in its role's folder under its old file name. \p moved receives (old, new) absolute paths
+/// for a former link. Refused (with \p err, nothing changed) when the item is not missing, the file types
+/// differ, or a different file is in the way. The caller saves the .gsproj.
+bool RestoreMissing(gsproj::Project* p, const std::string& itemPath, const std::filesystem::path& picked,
+                    std::pair<std::string, std::string>* moved, std::string* err);
+
+/// Stops tracking \p itemPath, which must be missing from disk. No file is touched.
+bool ForgetMissing(gsproj::Project* p, const std::string& itemPath, std::string* err);
+
 struct CopyLinksResult {
   size_t                   converted = 0;
   std::vector<std::string> failed;  ///< "<path>: why", REQ-201
@@ -125,7 +145,10 @@ struct CopyLinksResult {
 
 /// "Copy links into the project": each present "local-link" file is copied into its role's folder and
 /// its item becomes "in-project" (associations and placements are kept). A missing file cannot be
-/// copied and is reported in `failed`. The caller saves the .gsproj when `converted` > 0.
-CopyLinksResult CopyLinksIn(gsproj::Project* p);
+/// copied and is reported in `failed`. Linked point clouds stay linked unless \p pointClouds.
+/// \p progress (may be empty) is told each file before it is copied. The caller saves the .gsproj when
+/// `converted` > 0.
+CopyLinksResult CopyLinksIn(gsproj::Project* p, bool pointClouds = true,
+                            const std::function<void(const std::string&)>& progress = {});
 
 }  // namespace projfiles

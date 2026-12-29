@@ -1,8 +1,10 @@
 #pragma once
 
 #include "GoSurvey/Survey/AlignmentModel.hpp"
+#include <GoSurvey/Geometry/TriangleGridIndex.hpp>
 #include <GoSurvey/Survey/ElevationSampler.hpp>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -44,5 +46,11 @@ template <typename Surface>
   };
   return SampleGround(a, sample, interval, maxSamples, out, err);
 }
+
+/// Adds to \p samples (from SampleGround) the exact place and height of every triangle edge the alignment crosses, so a
+/// profile drawn through them holds each ridge, ditch and surface edge instead of stepping over it (issue #1908). A gap
+/// in the surface between two of them gets a sample with no ground.
+void AddGroundBreaks(const Alignment& a, const std::vector<double>& vertsXyz, const std::vector<std::uint32_t>& indices,
+                     const survey::ElevationSampler& sampleElevation, std::vector<GroundPoint>* samples);
 
 }  // namespace alignment

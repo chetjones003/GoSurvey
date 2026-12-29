@@ -53,33 +53,114 @@ namespace {
   return acc;
 }
 
-/// A cheap self-intersection screen: do any two non-adjacent profile CHORDS cross? It misses an
-/// overlap that only the arc bulges create — which is why \ref Validate still gates the result — but
-/// it turns the common figure-eight into a clear message rather than a puzzling topology error.
-[[nodiscard]] bool ProfileChordsCross(const Profile& pr) {
+/// Do any two edges of the profile meet anywhere but at the corner they share? Two straight edges must
+/// properly cross; an arc is met exactly, on its own circle.
+[[nodiscard]] bool ProfileCrossesItself(const Profile& pr) {
+  using ucs::Point2D;
   const ucs::Ucs& fr = pr.plane;
   const int n = static_cast<int>(pr.vertices.size());
-  auto pt = [&](int i) { return ucs::WorldToPlane(fr, pr.vertices[static_cast<std::size_t>(i % n)]); };
-  auto cr = [](const ucs::Point2D& o, const ucs::Point2D& a, const ucs::Point2D& b) {
+  struct Piece {
+    Point2D a, b, c;
+    double r = 0.0, sweep = 0.0;
+    bool arc = false;
+  };
+  std::vector<Piece> pieces;
+  double size = 0.0;
+  for (int i = 0; i < n; ++i) {
+    const ProfileEdge& e = pr.edges[static_cast<std::size_t>(i)];
+    Piece p;
+    p.a = ucs::WorldToPlane(fr, pr.vertices[static_cast<std::size_t>(i)]);
+    p.b = ucs::WorldToPlane(fr, pr.vertices[static_cast<std::size_t>((i + 1) % n)]);
+    p.arc = e.arc;
+    if (e.arc) {
+      p.c = ucs::WorldToPlane(fr, e.centre);
+      p.r = std::hypot(p.a.x - p.c.x, p.a.y - p.c.y);
+      p.sweep = e.sweep;
+    }
+    size = std::max(size, std::hypot(p.a.x - p.b.x, p.a.y - p.b.y));
+    pieces.push_back(p);
+  }
+  const double touch = 1e-6 * size;
+  auto cr = [](const Point2D& o, const Point2D& a, const Point2D& b) {
     return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
   };
-  auto segCross = [&](const ucs::Point2D& p1, const ucs::Point2D& p2, const ucs::Point2D& p3,
-                      const ucs::Point2D& p4) {
-    return ((cr(p3, p4, p1) > 0.0) != (cr(p3, p4, p2) > 0.0)) &&
-           ((cr(p1, p2, p3) > 0.0) != (cr(p1, p2, p4) > 0.0));
+  auto apart = [&](const Point2D& p, const Point2D& q) { return std::hypot(p.x - q.x, p.y - q.y) > touch; };
+  // Whether a point already on the piece's line or circle lies between its ends.
+  auto on = [](const Piece& p, const Point2D& q) {
+    if (!p.arc) {
+      const double ux = p.b.x - p.a.x, uy = p.b.y - p.a.y;
+      const double t = (q.x - p.a.x) * ux + (q.y - p.a.y) * uy;
+      return t >= 0.0 && t <= ux * ux + uy * uy;
+    }
+    double turn = std::atan2(q.y - p.c.y, q.x - p.c.x) - std::atan2(p.a.y - p.c.y, p.a.x - p.c.x);
+    if (p.sweep < 0.0)
+      turn = -turn;
+    while (turn < 0.0)
+      turn += kTwoPi;
+    return turn <= std::fabs(p.sweep);
+  };
+  // Where the line or circle of one meets that of the other; at least one is an arc.
+  auto meet = [&](const Piece& p, const Piece& q, const Point2D* shared) {
+    std::vector<Point2D> at;
+    const Piece& round = p.arc ? p : q;
+    const Piece& other = p.arc ? q : p;
+    Point2D foot;            // the middle of the two meeting points
+    double ux = 0, uy = 0;   // the direction from one to the other
+    double half2 = 0;        // half the distance between them, squared
+    if (!other.arc) {
+      const double len = std::hypot(other.b.x - other.a.x, other.b.y - other.a.y);
+      if (!(len > 0.0))
+        return at;
+      ux = (other.b.x - other.a.x) / len;
+      uy = (other.b.y - other.a.y) / len;
+      const double t = (round.c.x - other.a.x) * ux + (round.c.y - other.a.y) * uy;
+      foot = {other.a.x + t * ux, other.a.y + t * uy};
+    } else {
+      const double dx = other.c.x - round.c.x, dy = other.c.y - round.c.y, d = std::hypot(dx, dy);
+      if (!(d > touch))
+        return at;  // one centre: the same circle, or two that never meet
+      const double t = (d * d + round.r * round.r - other.r * other.r) / (2.0 * d);
+      foot = {round.c.x + t * dx / d, round.c.y + t * dy / d};
+      ux = -dy / d;
+      uy = dx / d;
+    }
+    if (shared) {
+      // One meeting point is the shared corner, so the other is its mirror image. Solving for it instead
+      // would put a tangent arc's single touch at two places a square root of the rounding apart.
+      const double t = (shared->x - foot.x) * ux + (shared->y - foot.y) * uy;
+      at.push_back({shared->x - 2.0 * t * ux, shared->y - 2.0 * t * uy});
+      return at;
+    }
+    const double fx = foot.x - round.c.x, fy = foot.y - round.c.y;
+    half2 = round.r * round.r - (fx * fx + fy * fy);
+    if (half2 > 0.0) {
+      const double h = std::sqrt(half2);
+      at.push_back({foot.x + h * ux, foot.y + h * uy});
+      at.push_back({foot.x - h * ux, foot.y - h * uy});
+    }
+    return at;
   };
   for (int i = 0; i < n; ++i) {
     for (int j = i + 1; j < n; ++j) {
-      if ((i + 1) % n == j || (j + 1) % n == i)
-        continue;  // adjacent chords legitimately share a vertex
-      if (segCross(pt(i), pt(i + 1), pt(j), pt(j + 1)))
-        return true;
+      const Piece& p = pieces[static_cast<std::size_t>(i)];
+      const Piece& q = pieces[static_cast<std::size_t>(j)];
+      const bool endToStart = (i + 1) % n == j, startToEnd = (j + 1) % n == i;
+      if (!p.arc && !q.arc) {
+        if (!endToStart && !startToEnd && (cr(q.a, q.b, p.a) > 0.0) != (cr(q.a, q.b, p.b) > 0.0) &&
+            (cr(p.a, p.b, q.a) > 0.0) != (cr(p.a, p.b, q.b) > 0.0))
+          return true;
+        continue;
+      }
+      for (const Point2D& m : meet(p, q, endToStart ? &q.a : startToEnd ? &p.a : nullptr)) {
+        if ((endToStart && !apart(m, q.a)) || (startToEnd && !apart(m, p.a)))
+          continue;
+        if (on(p, m) && on(q, m))
+          return true;
+      }
     }
   }
   return false;
 }
-
-
 
 // ---------------------------------------------------------------------------------------------
 // Recognising a feature result that IS a cylinder or cone (GitHub issue #515, D-2026-09-16-c).
@@ -300,7 +381,7 @@ bool Extrude(const Profile& profile, double distance, Solid* out, Problem* outWh
     if (ray3d::Length(ray3d::Sub(expectedEnd, profile.vertices[static_cast<std::size_t>((i + 1) % n)])) > planeEps)
       return Fail(Problem::NotClosed, outWhy);
   }
-  if (ProfileChordsCross(profile))
+  if (ProfileCrossesItself(profile))
     return Fail(Problem::ProfileSelfIntersects, outWhy);
 
   const double areaZ = ProfilePlaneSignedArea(profile);
@@ -517,7 +598,7 @@ struct LoftProfilePrep {
     if (ray3d::Length(ray3d::Sub(expectedEnd, pr.vertices[static_cast<std::size_t>((i + 1) % n)])) > planeEps)
       return Fail(Problem::NotClosed, outWhy);
   }
-  if (ProfileChordsCross(pr))
+  if (ProfileCrossesItself(pr))
     return Fail(Problem::ProfileSelfIntersects, outWhy);
   const double areaZ = ProfilePlaneSignedArea(pr);
   if (std::fabs(areaZ) <= lenEps * lenEps)
@@ -791,12 +872,12 @@ namespace {
   if (align) {
     const Vec3 t = ray3d::Normalize(tangent);
     const Vec3 nrm = profilePlane.zAxis;
-    const double d = std::clamp(ray3d::Dot(nrm, t), -1.0, 1.0);
+    const double d = ray3d::Dot(nrm, t);
     Vec3 axis = ray3d::Cross(nrm, t);
     const double al = ray3d::Length(axis);
     if (al > 1e-12) {
       axis = ray3d::Scale(axis, 1.0 / al);
-      const double ang = std::acos(d);
+      const double ang = std::atan2(al, d);
       f.xAxis = RotateAbout(profilePlane.xAxis, axis, ang);
       f.yAxis = RotateAbout(profilePlane.yAxis, axis, ang);
       f.zAxis = RotateAbout(profilePlane.zAxis, axis, ang);
@@ -827,12 +908,12 @@ namespace {
 /// already matches; returns false only if the result fails to stay right-handed orthonormal.
 [[nodiscard]] bool TurnFrameToTangent(ucs::Ucs* f, const Vec3& newTangent) {
   const Vec3 t = ray3d::Normalize(newTangent);
-  const double d = std::clamp(ray3d::Dot(f->zAxis, t), -1.0, 1.0);
+  const double d = ray3d::Dot(f->zAxis, t);
   Vec3 axis = ray3d::Cross(f->zAxis, t);
   const double al = ray3d::Length(axis);
   if (al > 1e-12) {
     axis = ray3d::Scale(axis, 1.0 / al);
-    const double ang = std::acos(d);
+    const double ang = std::atan2(al, d);
     f->xAxis = RotateAbout(f->xAxis, axis, ang);
     f->yAxis = RotateAbout(f->yAxis, axis, ang);
     f->zAxis = RotateAbout(f->zAxis, axis, ang);
@@ -1002,6 +1083,8 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
 
   auto classifyCorner = [&](int ring, const SweepSegGeom& gi, const SweepSegGeom& go,
                             const Vec3& shearTangent) -> bool {
+    if (!options.alignToPath)  // carried without turning, a corner needs no mitre; only doubling back is refused
+      return ray3d::Length(ray3d::Add(gi.endTan, go.startTan)) > 1e-6 || Fail(Problem::SweepMitreCollapsed, outWhy);
     if (gi.arc || go.arc)
       return Fail(Problem::SweepPathCorner, outWhy);
     if (!profileIsPolygon)
@@ -1016,14 +1099,20 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
     return true;
   };
 
+  // A bend too slight to call a corner still turns the path, and a long curve staked as short straights is
+  // made of nothing else (issue #1908). Between straights a polygon mitres however slight the bend; every
+  // other joint turns the frame below.
+  const auto isCorner = [&](const SweepSegGeom& gi, const SweepSegGeom& go) {
+    return ray3d::Dot(gi.endTan, go.startTan) < 1.0 - 1e-6 ||
+           (profileIsPolygon && !gi.arc && !go.arc && ray3d::Length(ray3d::Cross(gi.endTan, go.startTan)) > 1e-12);
+  };
+
   std::vector<SweepSegGeom> seg(static_cast<std::size_t>(np - 1));
   for (int k = 0; k + 1 < np; ++k) {
     if (!SegGeom(work.points[static_cast<std::size_t>(k)], work.points[static_cast<std::size_t>(k + 1)],
                  work.segments[static_cast<std::size_t>(k)], scale, &seg[static_cast<std::size_t>(k)]))
       return Fail(Problem::SweepPathDegenerate, outWhy);
-    if (k > 0 &&
-        ray3d::Dot(seg[static_cast<std::size_t>(k - 1)].endTan, seg[static_cast<std::size_t>(k)].startTan) <
-            1.0 - 1e-6) {
+    if (k > 0 && isCorner(seg[static_cast<std::size_t>(k - 1)], seg[static_cast<std::size_t>(k)])) {
       const SweepSegGeom& gi = seg[static_cast<std::size_t>(k - 1)];
       const SweepSegGeom& go = seg[static_cast<std::size_t>(k)];
       if (!classifyCorner(k, gi, go, gi.endTan))
@@ -1036,10 +1125,35 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
   if (closed) {
     const SweepSegGeom& gi = seg[static_cast<std::size_t>(np - 2)];
     const SweepSegGeom& go = seg[0];
-    if (ray3d::Dot(gi.endTan, go.startTan) < 1.0 - 1e-6) {
+    if (isCorner(gi, go)) {
       if (!classifyCorner(0, gi, go, go.startTan))
         return false;
       closingMitred = true;
+    }
+  }
+
+  // Without turning, the solid is the profile's area times the distance gained square to it, so long as the
+  // path never comes back. Under half a turn an arc's tangent changes side only if its ends disagree. Over a
+  // whole half both ends can run along the profile, and only its middle tells which way it goes.
+  if (!options.alignToPath && !closed) {
+    double ahead = 0.0, back = 0.0;
+    for (const SweepSegGeom& g : seg) {
+      if (g.arc && std::fabs(g.sweep) > kTwoPi / 2.0 + 1e-9)
+        return Fail(Problem::SweepFoldsBack, outWhy);
+      for (const Vec3& t : {g.startTan, g.arc ? RotateAbout(g.startTan, g.axis, 0.5 * g.sweep) : g.startTan, g.endTan}) {
+        ahead = std::max(ahead, ray3d::Dot(t, profile.plane.zAxis));
+        back = std::min(back, ray3d::Dot(t, profile.plane.zAxis));
+      }
+    }
+    if (ahead > 1e-9 && back < -1e-9)
+      return Fail(Problem::SweepFoldsBack, outWhy);
+    if (back < -1e-9) {  // the path leaves from the profile's back: the same outline, faced the other way
+      Profile faced = profile;
+      faced.plane.yAxis = ray3d::Scale(faced.plane.yAxis, -1.0);
+      faced.plane.zAxis = ray3d::Scale(faced.plane.zAxis, -1.0);
+      for (ProfileEdge& e : faced.edges)
+        e.sweep = -e.sweep;
+      return Sweep(faced, path, options, out, outWhy);
     }
   }
 
@@ -1071,21 +1185,36 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
     // incoming frame is itself already rotated away from the profile's own plane (which it is, past
     // the very first leg) — turning the current frame is what keeps this consistent with the shear,
     // the same way arc propagation already turns the frame incrementally instead of re-deriving it.
-    if (mitreAt[static_cast<std::size_t>(k)] && options.alignToPath) {
-      if (!TurnFrameToTangent(&running, seg[static_cast<std::size_t>(k)].startTan))
-        return Fail(Problem::DegenerateFrame, outWhy);
+    if (k + 1 == np || !options.alignToPath)
+      continue;
+    const SweepSegGeom& next = seg[static_cast<std::size_t>(k)];
+    // Where two arcs meet, the ring belongs to both and each turns it about its own axis: it stays as it is.
+    // Slight bends between many arcs still add up; past a corner's worth the profile is no longer square.
+    if (g.arc && next.arc) {
+      if (ray3d::Dot(running.zAxis, next.startTan) < 1.0 - 1e-6)
+        return Fail(Problem::SweepPathCorner, outWhy);
+      continue;
     }
+    if (!TurnFrameToTangent(&running, next.startTan))
+      return Fail(Problem::DegenerateFrame, outWhy);
+    if (next.arc)  // an arc's ring stands square to the arc, whatever slight bend leads into it
+      frame[static_cast<std::size_t>(k)] = running;
   }
   // A closed path must close its frame too: the profile orientation carried all the way around must
   // match the orientation it started with, or the seam ring would be built twice, inconsistently.
-  // A rotation-minimizing frame around a planar closed path closes by construction; this is a
-  // safety net for the general (non-planar) case, refused the same way a sharp corner is — but not
-  // when the seam is deliberately mitred, where a tangent (and so frame) discontinuity is expected.
-  if (closed && !closingMitred) {
+  // A rotation-minimizing frame around a planar closed path closes by construction; a path that climbs
+  // brings it back turned about the tangent, and joining the two would twist the last leg. A mitred seam
+  // turns the frame like any corner, so it is compared after that turn.
+  if (closed) {
     const ucs::Ucs& f0 = frame[0];
-    const ucs::Ucs& fN = frame[static_cast<std::size_t>(np - 1)];
+    ucs::Ucs fN = frame[static_cast<std::size_t>(np - 1)];
+    if (closingMitred && options.alignToPath && !TurnFrameToTangent(&fN, seg[0].startTan))
+      return Fail(Problem::DegenerateFrame, outWhy);
     if (ray3d::Dot(f0.xAxis, fN.xAxis) < 1.0 - 1e-6 || ray3d::Dot(f0.zAxis, fN.zAxis) < 1.0 - 1e-6)
-      return Fail(Problem::SweepPathCorner, outWhy);
+      return Fail(closingMitred ? Problem::SweepSeamTurned : Problem::SweepPathCorner, outWhy);
+    // The seam's ring belongs to an arc that ends there, whatever slight bend leads out of it.
+    if (!closingMitred && options.alignToPath && seg.back().arc && !seg[0].arc)
+      frame[0] = frame[static_cast<std::size_t>(np - 1)];
   }
   // Twist accumulates proportionally to distance travelled (REQ-315 2026-09-04): each ring's own
   // share is its cumulative path length so far, divided by the total — 0 at the start, `twistRad` at
@@ -1154,9 +1283,9 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
   // volume check exists to catch.
   if (closed)
     prep[static_cast<std::size_t>(np - 1)] = prep[0];
-  // Every arc segment: both of its rings must be clear of that segment's axis.
+  // Every arc segment the profile turns with: both of its rings must be clear of that segment's axis.
   for (int k = 0; k + 1 < np; ++k) {
-    if (!seg[static_cast<std::size_t>(k)].arc)
+    if (!seg[static_cast<std::size_t>(k)].arc || !options.alignToPath)
       continue;
     const SweepSegGeom& g = seg[static_cast<std::size_t>(k)];
     for (int side = 0; side < 2; ++side)
@@ -1205,16 +1334,15 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
     for (int j = 0; j < n; ++j) {
       const int a = ringV[static_cast<std::size_t>(k)][static_cast<std::size_t>(j)];
       const int b = ringV[static_cast<std::size_t>(k + 1)][static_cast<std::size_t>(j)];
-      // Fixed orientation (REQ-315 2026-09-04) never rotates, so every vertex's rail is a straight
-      // translation — even through an arc segment: a rigid body under pure translation moves every
-      // point by the identical vector, regardless of the path's own shape. Only the ALIGNED case's
-      // rail through an arc segment is itself an arc (the profile orbiting the path's own axis).
-      if (!g.arc || !options.alignToPath) {
+      // Fixed orientation never rotates: along an arc every vertex follows its own copy of that arc
+      // (issue #1908; it used to cut straight across). An aligned vertex orbits the path's axis.
+      if (!g.arc) {
         railE[static_cast<std::size_t>(k)][static_cast<std::size_t>(j)] = AddLine(&s, a, b);
       } else {
         const Vec3 w = prep[static_cast<std::size_t>(k)].walk[static_cast<std::size_t>(j)];
-        const Vec3 c = ray3d::Add(
-            g.centre, ray3d::Scale(g.axis, ray3d::Dot(ray3d::Sub(w, g.centre), g.axis)));
+        const Vec3 c = options.alignToPath
+                           ? ray3d::Add(g.centre, ray3d::Scale(g.axis, ray3d::Dot(ray3d::Sub(w, g.centre), g.axis)))
+                           : ray3d::Add(g.centre, ray3d::Sub(w, work.points[static_cast<std::size_t>(k)]));
         railE[static_cast<std::size_t>(k)][static_cast<std::size_t>(j)] =
             AddArc(&s, a, b, c, g.axis, g.sweep);
       }
@@ -1252,14 +1380,14 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
                      : nurbs::LineCurve(p0.walk[jj], p0.walk[j1]);
       Face f;
       f.surface.kind = SurfaceKind::Nurbs;
-      // Fixed orientation (REQ-315 2026-09-04): the patch is a ruled surface between c0 and its
-      // rigid translate by the segment's own displacement, even through an arc — the same reason
-      // the rail above is a straight line, not an arc, in this case.
-      if (!g.arc || !options.alignToPath) {
+      if (!g.arc) {
         const nurbs::Curve c1 =
             p1.arc[jj] ? nurbs::ArcCurve(p1.centre[jj], p1.walk[jj], p1.up, p1.sweep[jj])
                        : nurbs::LineCurve(p1.walk[jj], p1.walk[j1]);
         f.surface.patch = nurbs::RuledCurveToCurve(c0, c1);
+      } else if (!options.alignToPath) {
+        f.surface.patch = nurbs::CarryCurve(
+            c0, nurbs::ArcCurve(g.centre, work.points[static_cast<std::size_t>(k)], g.axis, g.sweep));
       } else {
         f.surface.patch = nurbs::RevolveCurve(c0, g.centre, g.axis, g.sweep);
       }
@@ -1283,13 +1411,6 @@ bool Sweep(const Profile& profile, const SweepPath& path, const SweepOptions& op
   const Problem why = Validate(s);
   if (why != Problem::Ok)
     return Fail(why, outWhy);
-  // Fixed orientation on a curved path (REQ-315 2026-09-04) carries no rotation-minimizing guarantee
-  // against the swept envelope folding over itself — unlike every aligned case, where the frame
-  // always turns with the path. Not checked: `SelfIntersects` is a narrow, torus-specific check
-  // (ADR-045 (f)'s tube-larger-than-ring case), not a general overlap detector, and a real one is a
-  // separate undertaking (checking every face against every other). A profile too large, or a path
-  // too tightly curved, for this option can build a solid that occupies the same space twice — a
-  // known, documented limitation (REQ-315 2026-09-04), not a checked-and-refused case.
   *out = std::move(s);
   return Succeed(outWhy);
 }
@@ -1310,29 +1431,11 @@ void ReverseLoopInPlace(Loop* lp, int edgeOffset) {
   }
 }
 
-} // namespace
-
-bool SweepTube(const Profile& outerProfile, const Profile& innerProfile, const SweepPath& path,
-               const SweepOptions& options, Solid* out, Problem* outWhy) {
-  if (!out)
-    return false;
-  // Matching cross-sections, or the two sweeps produce rings that do not correspond and the caps
-  // cannot close into one annulus. Checked before either sweep runs, so the reason reported is this
-  // one rather than whichever sweep happened to fail first for an unrelated cause.
-  if (outerProfile.vertices.size() != innerProfile.vertices.size() ||
-      outerProfile.edges.size() != innerProfile.edges.size() ||
-      outerProfile.vertices.size() != outerProfile.edges.size())
-    return Fail(Problem::ProfileMalformed, outWhy);
-
-  Solid o;
-  if (!Sweep(outerProfile, path, options, &o, outWhy))
-    return false;
-  Solid i;
-  if (!Sweep(innerProfile, path, options, &i, outWhy))
-    return false;
-
-  // Sweep builds an open path's two planar caps FIRST and every side face after (and a closed path
-  // no caps at all). Rather than trust that order, find them: exactly two planar faces, at indices
+/// The tube between two solids skinned alike: the outer one's wall, the inner one's turned inside out, and a
+/// ring at each end.
+bool TubeBetween(const Solid& o, const Solid& i, Solid* out, Problem* outWhy) {
+  // Sweep and Loft build the two planar caps FIRST and every side face after (and a closed path no
+  // caps at all). Rather than trust that order, find them: exactly two planar faces, at indices
   // 0 and 1, is the shape this merge needs — a closed path (no caps) lands here as "not two", which
   // is the documented refusal.
   auto capsAreFirstTwo = [](const Solid& s) {
@@ -1394,6 +1497,41 @@ bool SweepTube(const Profile& outerProfile, const Profile& innerProfile, const S
     return Fail(why, outWhy);
   *out = std::move(s);
   return Succeed(outWhy);
+}
+
+} // namespace
+
+bool SweepTube(const Profile& outerProfile, const Profile& innerProfile, const SweepPath& path,
+               const SweepOptions& options, Solid* out, Problem* outWhy) {
+  if (!out)
+    return false;
+  // Matching cross-sections, or the two sweeps produce rings that do not correspond and the caps
+  // cannot close into one annulus. Checked before either sweep runs, so the reason reported is this
+  // one rather than whichever sweep happened to fail first for an unrelated cause.
+  if (outerProfile.vertices.size() != innerProfile.vertices.size() ||
+      outerProfile.edges.size() != innerProfile.edges.size() ||
+      outerProfile.vertices.size() != outerProfile.edges.size())
+    return Fail(Problem::ProfileMalformed, outWhy);
+
+  Solid o;
+  if (!Sweep(outerProfile, path, options, &o, outWhy))
+    return false;
+  Solid i;
+  if (!Sweep(innerProfile, path, options, &i, outWhy))
+    return false;
+  return TubeBetween(o, i, out, outWhy);
+}
+
+bool LoftTube(const std::vector<Profile>& outer, const std::vector<Profile>& inner, Solid* out, Problem* outWhy) {
+  if (!out)
+    return false;
+  if (outer.size() != inner.size())
+    return Fail(Problem::LoftProfileMismatch, outWhy);
+  Solid o;
+  Solid i;
+  if (!Loft(outer, &o, outWhy) || !Loft(inner, &i, outWhy))
+    return false;
+  return TubeBetween(o, i, out, outWhy);
 }
 
 namespace {
@@ -1460,7 +1598,7 @@ bool Revolve(const Profile& profile, const Vec3& axisPoint, const Vec3& axisDir,
     if (std::fabs(ucs::SignedDistanceToPlane(pl, v)) > planeEps)
       return Fail(Problem::ProfilePointOffPlane, outWhy);
   }
-  if (ProfileChordsCross(profile))
+  if (ProfileCrossesItself(profile))
     return Fail(Problem::ProfileSelfIntersects, outWhy);
 
   // Axis: normalised, sweep sense folded into its direction so `ang` is positive.
@@ -1684,6 +1822,17 @@ bool Revolve(const Profile& profile, const Vec3& axisPoint, const Vec3& axisDir,
         f.surface.inward = h1 < h0;
         f.uStart = static_cast<double>(t) * dth;
         f.uEnd = static_cast<double>(t + 1) * dth;
+        if (axw[static_cast<std::size_t>(h0 <= h1 ? k : k1)]) {
+          // A cone's base is its open end, never its tip. With the tip at the bottom, stand the frame on the
+          // top and look down the axis, so angles run back from the end of the sweep.
+          f.surface.frame.origin = ray3d::Add(axisPoint, ray3d::Scale(adir, std::max(h0, h1)));
+          f.surface.frame.xAxis = ray3d::Add(ray3d::Scale(rad, std::cos(ang)), ray3d::Scale(yc, std::sin(ang)));
+          f.surface.frame.zAxis = ray3d::Scale(adir, -1.0);
+          f.surface.frame.yAxis = ray3d::Cross(f.surface.frame.zAxis, f.surface.frame.xAxis);
+          std::swap(f.surface.radius, f.surface.radius2);
+          f.uStart = static_cast<double>(segs - 1 - t) * dth;
+          f.uEnd = static_cast<double>(segs - t) * dth;
+        }
         Loop lp;
         lp.uses = std::move(uses);
         f.loops.push_back(std::move(lp));

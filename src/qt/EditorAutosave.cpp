@@ -139,10 +139,7 @@ AutosaveRecoveryChoice RunAutosaveRecoveryDialog(QWidget* parent,
   auto* recoverBtn = new QPushButton("Recover Selected", &dialog);
   recoverBtn->setObjectName("autosaveRecoverButton");
   recoverBtn->setDefault(true);
-  recoverBtn->setStyleSheet(
-      "QPushButton { background:palette(highlight); color:palette(highlighted-text); font-weight:600; "
-      "padding:3px 10px; border:0; border-radius:4px; }"
-      "QPushButton:disabled { background:palette(mid); color:palette(window-text); }");
+  recoverBtn->setProperty("primaryAction", true);
   buttonRow->addWidget(recoverBtn);
   layout->addLayout(buttonRow);
 

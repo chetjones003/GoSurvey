@@ -1,7 +1,8 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "CadColor.hpp"
 #include "CadLinetype.hpp"
-#include <GoSurvey/Geometry/spline.hpp>
+#include "CadPropertyEdit.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -61,10 +63,33 @@ auto* AttrsOfSelected(StateT& st, const SelectedEntity& e) {
   }
 }
 
+/// Calls \p fn(attributes, takesLineStyle) for each selected object: the open sheet's own selection in
+/// paper space, the model selection otherwise. Attributes are null for a type that carries none.
+template <typename StateT, typename Fn>
+void ForEachSelectedAttrs(StateT& st, Fn fn) {
+  if (auto* sheet = ActivePaperGeometryTarget(st)) {
+    using P = PaperEntityRef::Type;
+    for (const PaperEntityRef& r : st.selectedPaperEntities)
+      fn(PaperEntityAttrs(*sheet, r), r.type != P::Block && r.type != P::Leader);  // as CadLineStyleApplies
+    return;
+  }
+  for (const SelectedEntity& e : st.selection)
+    fn(AttrsOfSelected(st, e), CadLineStyleApplies(e.type));
+}
+
 } // namespace
 
 const EntityAttributes* CadEditableAttrsForSelected(const AppCommandState& st, const SelectedEntity& e) {
   return AttrsOfSelected(st, e);
+}
+
+std::vector<const EntityAttributes*> CadSelectedAttrs(const AppCommandState& st) {
+  std::vector<const EntityAttributes*> out;
+  ForEachSelectedAttrs(st, [&](const EntityAttributes* a, bool) {
+    if (a)
+      out.push_back(a);
+  });
+  return out;
 }
 
 const EntityAttributes* CadEntityAttrsForSelected(const AppCommandState& st, const SelectedEntity& e) {
@@ -89,22 +114,21 @@ int ApplyAttrFieldToSelection(AppCommandState& st, const V& value, const char* u
   EnsureAttrCounts(st);
   bool pushed = false;
   int changed = 0;
-  for (const SelectedEntity& e : st.selection) {
-    EntityAttributes* a = AttrsOfSelected(st, e);
-    if (lineStyleOnly && (!a || !CadLineStyleApplies(e.type))) {
+  ForEachSelectedAttrs(st, [&](EntityAttributes* a, bool takesLineStyle) {
+    if (lineStyleOnly && (!a || !takesLineStyle)) {
       if (skipped)
         ++*skipped;
-      continue;
+      return;
     }
     if (!a || field(*a) == value)
-      continue;
+      return;
     if (!pushed) {
       PushUndoSnapshot(st, undoLabel);
       pushed = true;
     }
     field(*a) = value;
     ++changed;
-  }
+  });
   if (changed > 0)
     BumpCadGpuCache(st);
   return changed;
@@ -131,16 +155,15 @@ int CadApplyColorToSelection(AppCommandState& st, const std::string& color) {
 
 std::string CadSelectionLayer(const AppCommandState& st) {
   std::string shared;
-  for (const SelectedEntity& e : st.selection) {
-    const EntityAttributes* a = AttrsOfSelected(st, e);
+  ForEachSelectedAttrs(st, [&](const EntityAttributes* a, bool) {
     if (!a)
-      continue;
+      return;
     const std::string layer = a->layer.empty() ? std::string("0") : a->layer;
     if (shared.empty())
       shared = layer;
     else if (shared != layer)
-      return kCadSelectionLayerVaries;
-  }
+      shared = kCadSelectionLayerVaries;
+  });
   return shared;
 }
 
@@ -206,16 +229,15 @@ int CadApplyTransparencyToSelection(AppCommandState& st, float transparency, int
 
 std::string CadSelectionColor(const AppCommandState& st) {
   std::string shared;
-  for (const SelectedEntity& e : st.selection) {
-    const EntityAttributes* a = AttrsOfSelected(st, e);
+  ForEachSelectedAttrs(st, [&](const EntityAttributes* a, bool) {
     if (!a)
-      continue;
+      return;
     const std::string color = a->color.empty() ? std::string("ByLayer") : a->color;
     if (shared.empty())
       shared = color;
     else if (!CadColorStorageMatches(shared, color))
-      return kCadSelectionColorVaries;
-  }
+      shared = kCadSelectionColorVaries;
+  });
   return shared;
 }
 
@@ -451,7 +473,7 @@ bool ChPropApplyValue(AppCommandState& st, const std::string& value, std::vector
     }
     changed = CadApplyLineweightToSelection(st, mm, &skipped);
     char buf[32];
-    std::snprintf(buf, sizeof(buf), mm < 0.f ? "ByLayer" : "%.2f mm", mm);
+    PrintRounded(buf, sizeof(buf), mm < 0.f ? "ByLayer" : "%.2f mm", mm);
     what = std::string("lineweight ") + buf;
     break;
   }
@@ -754,8 +776,8 @@ void ExecuteQuickSelect(AppCommandState& cmd, std::vector<std::string>& log) {
   using QI = AppCommandState::QsInclude;
   using T  = SelectedEntity::Type;
 
-  float numVal = 0.f;
-  try { numVal = std::stof(cmd.qsValueBuf); } catch (...) { // NOLINT(bugprone-empty-catch) - non-numeric input; numVal stays 0, string comparison below still applies
+  double numVal = 0.0;
+  try { numVal = std::stod(cmd.qsValueBuf); } catch (...) { // NOLINT(bugprone-empty-catch) - non-numeric input; numVal stays 0, string comparison below still applies
   }
   const std::string strVal = cmd.qsValueBuf;
 
@@ -767,13 +789,15 @@ void ExecuteQuickSelect(AppCommandState& cmd, std::vector<std::string>& log) {
     default:             return false;
     }
   };
-  auto matchNum = [&](float prop) -> bool {
+  // Within 1e-5 of the typed value counts as equal for every operator, so exactly one of Less than,
+  // Equals and Greater than holds: a computed length of 4.9999999999 is not "less than 5".
+  auto matchNum = [&](double prop) -> bool {
     switch (cmd.qsOperator) {
     case QO::SelectAll:     return true;
-    case QO::Equals:        return std::fabs(prop - numVal) < 1e-5f;
-    case QO::NotEquals:     return std::fabs(prop - numVal) >= 1e-5f;
-    case QO::LessThan:      return prop < numVal;
-    case QO::GreaterThan:   return prop > numVal;
+    case QO::Equals:        return std::fabs(prop - numVal) < 1e-5;
+    case QO::NotEquals:     return std::fabs(prop - numVal) >= 1e-5;
+    case QO::LessThan:      return prop < numVal - 1e-5;
+    case QO::GreaterThan:   return prop > numVal + 1e-5;
     }
     return false;
   };
@@ -858,38 +882,16 @@ void ExecuteQuickSelect(AppCommandState& cmd, std::vector<std::string>& log) {
       return false;
     }
     case QP::Length: {
-      double len = 0.0;
-      if (e.type == T::LineSeg) {
-        const size_t k = (size_t)e.index;
-        if (k < cmd.drawing.lineCount())
-          len = std::hypot(cmd.drawing.line(k).x1 - cmd.drawing.line(k).x0,
-                           cmd.drawing.line(k).y1 - cmd.drawing.line(k).y0);
-      } else if (e.type == T::Polyline) {
-        const int np = (int)cmd.drawing.userPolylineOffsets.size();
-        if (e.index >= 0 && e.index + 1 < np) {
-          const int sv = cmd.drawing.userPolylineOffsets[(size_t)e.index];
-          const int ev = cmd.drawing.userPolylineOffsets[(size_t)e.index + 1];
-          for (int vi = sv; vi + 1 < ev; ++vi) {
-            const size_t nextVi = (size_t)vi + 1;
-            if (nextVi < cmd.drawing.vertexCount())
-              len += std::hypot(cmd.drawing.vertex(nextVi).x - cmd.drawing.vertex(vi).x,
-                                cmd.drawing.vertex(nextVi).y - cmd.drawing.vertex(vi).y);
-          }
-        }
-      } else if (e.type == T::Spline && e.index >= 0 && static_cast<size_t>(e.index) < cmd.drawing.cadSplines.size()) {
-        len = spline::Length(cmd.drawing.cadSplines[static_cast<size_t>(e.index)]);
-      }
-      return matchNum(static_cast<float>(len));
+      // The length Properties shows. What has none, such as text, is never a match for one.
+      const std::optional<double> length = propedit::PlanLength(cmd.drawing, e);
+      return length ? matchNum(*length) : cmd.qsOperator == QO::SelectAll;
     }
     case QP::Radius: {
-      double r = 0.0;
-      if (e.type == T::Spline) return false;
-      if (e.type == T::Circle) {
-        if ((size_t)e.index < cmd.drawing.circleCount()) r = cmd.drawing.circle((size_t)e.index).r;
-      } else if (e.type == T::Arc && (size_t)e.index < cmd.drawing.userArcs.size()) {
-        r = cmd.drawing.userArcs[(size_t)e.index].r;
-      }
-      return matchNum(static_cast<float>(r));
+      if (e.type == T::Circle && (size_t)e.index < cmd.drawing.circleCount())
+        return matchNum(cmd.drawing.circle((size_t)e.index).r);
+      if (e.type == T::Arc && (size_t)e.index < cmd.drawing.userArcs.size())
+        return matchNum(cmd.drawing.userArcs[(size_t)e.index].r);
+      return e.type != T::Spline && cmd.qsOperator == QO::SelectAll;
     }
     case QP::Closed:
       if (e.type == T::Polyline && (size_t)e.index < cmd.drawing.userPolylineClosed.size()) {
@@ -928,13 +930,10 @@ void ExecuteQuickSelect(AppCommandState& cmd, std::vector<std::string>& log) {
     const SurveyPoint& sp = cmd.drawing.surveyPoints[(size_t)spi];
     switch (cmd.qsProperty) {
     case QP::Layer:       return matchStr(sp.layer);
-    case QP::Id:          return matchNum(static_cast<float>(sp.id));
-    // ADR-054 Phase F made these `double` on SurveyPoint; `matchNum` compares against the float
-    // parsed from the QUICKSELECT dialog's text box, so the narrowing is at the comparison and is
-    // upstream's own (#447/#461), carried across the relocation rather than reverted by it.
-    case QP::Elevation:   return matchNum(static_cast<float>(sp.elevation));
-    case QP::Easting:     return matchNum(static_cast<float>(sp.easting));
-    case QP::Northing:    return matchNum(static_cast<float>(sp.northing));
+    case QP::Id:          return matchNum(sp.id);
+    case QP::Elevation:   return matchNum(sp.elevation);
+    case QP::Easting:     return matchNum(CadCoord::WorldXFromLocal(cmd, sp.easting));
+    case QP::Northing:    return matchNum(CadCoord::WorldYFromLocal(cmd, sp.northing));
     case QP::Description: return matchStr(sp.description);
     default:              return cmd.qsOperator == QO::SelectAll;
     }

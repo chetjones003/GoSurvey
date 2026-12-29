@@ -1,3 +1,5 @@
+#include <GoSurvey/Qt/QtTheme.hpp>
+#include <GoSurvey/Qt/ReleaseNotes.hpp>
 #include "EditorWindow.hpp"
 #include "EditorViewFrameDialog.hpp"  // REQ-517.1
 #include "EditorSheetsDialog.hpp"  // REQ-518.1
@@ -5,7 +7,6 @@
 #include "EditorSectionSheetsDialog.hpp"  // REQ-519.3
 #include "DrawingDocumentTabBar.hpp"
 #include "StylePreview.hpp"
-#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorChrome.hpp"
 #include "QtAppearance.hpp"
 #include <QActionGroup>
@@ -40,6 +41,7 @@
 #include "RecentDrawings.hpp"
 #include "WhatsNewLogic.hpp"
 #include "Project.hpp"
+#include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
 #include "update/UpdateService.hpp"
 #include "telemetry/TelemetryService.hpp"
 #include "platform/HttpFetch.hpp"
@@ -113,6 +115,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <exception>
+#include <chrono>
 #include <cstring>
 #include <array>
 #include <cmath>
@@ -121,13 +124,8 @@
 #endif
 
 QString QtAsset(const QString& relative) {
-  QString resolved = relative;
-  if (relative == "icons/New.png") resolved = "icons/New_Drawing.png";
-  else if (relative == "icons/circle.png") resolved = "icons/Circle_Center_Radius.png";
-  else if (relative == "icons/Zoom_Extents.png") resolved = "icons/Zoom_Extensis.png";
-  else if (relative == "icons/Point.png") resolved = "icons/c3d_point.png";
   const auto path = ResolveBundledAssetPath(std::filesystem::path("resources") /
-      std::filesystem::path(resolved.toStdWString()));
+      std::filesystem::path(relative.toStdWString()));
   return QString::fromStdWString(path.wstring());
 }
 
@@ -146,7 +144,7 @@ protected:
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(QColor("#9aabb8"), 1.6, Qt::SolidLine, Qt::RoundCap));
+    painter.setPen(QPen(QColor(QtNeutral(!qApp->property("cadLightTheme").toBool(), 12, 9)), 1.6, Qt::SolidLine, Qt::RoundCap));
     for (int offset : {0, 5, 10})
       painter.drawLine(width() - 4 - offset, height() - 3,
                        width() - 3, height() - 4 - offset);
@@ -191,12 +189,13 @@ QVector<DrawingTemplateChoice> DiscoverDrawingTemplates() {
   return choices;
 }
 
-void QueueRecentDrawing(AppCommandState& state, const std::string& path) {
-  if (path.empty()) return;
+void QueueRecentDrawing(AppCommandState& state, const std::string& path, int tabIndex) {
+  if (path.empty() || tabIndex < 0 || tabIndex >= static_cast<int>(state.drawingTabs.size())) return;
   const auto dataDir = UserDataDirectory().empty() ? std::filesystem::path(".") : UserDataDirectory();
   recent::Note(dataDir / "gosurvey-recent.json", path, "", QDateTime::currentSecsSinceEpoch());
+  // Captured the next time this tab is drawn: later, when a background save finishes on another tab.
   state.pendingThumbnailPath = path;
-  state.pendingThumbnailTabIdx = state.activeDrawingIdx;
+  state.pendingThumbnailTabUid = state.drawingTabs[static_cast<std::size_t>(tabIndex)].uid;
 }
 }
 
@@ -321,11 +320,30 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   };
   m_Viewport->textEntered = [this](const QString& text) { if (m_CommandBar->isHidden()) m_CommandBar->ToggleVisible(); m_Command->setFocus(); m_Command->insert(text); };
   m_Viewport->cursorChanged = [this](double x, double y, double z) {
+    // PIPERUN's compass locks the point it takes, not the crosshair; read out the point it will take.
+    if (const auto compass = CadPipeRunCompassPlane(m_State); compass && !m_State.viewportSnapPickValid) {
+      const ray3d::Vec3& last = compass->point;
+      ApplyPipeRunCompassFromAnchor(m_State, last.x, last.y, &x, &y, true, last.z, z, &z);
+    }
     m_DynamicCursor = {x + m_State.drawing.worldDocumentOriginX, y + m_State.drawing.worldDocumentOriginY, z};
     const auto local = ucs::WorldToTypedPoint(m_State.activeUcs, m_DynamicCursor);  // as typed (#1797)
-    const QString readout = QString("%1  X %2   Y %3   Z %4").arg(CadUcsIsWorld(m_State) ? "WCS" : "UCS")
-        .arg(local.x, 0, 'f', 4).arg(local.y, 0, 'f', 4).arg(local.z, 0, 'f', 4)
-        + (m_State.alignmentCursorReadout.empty() ? QString() : QString("   |   ") + QString::fromUtf8(m_State.alignmentCursorReadout.c_str()));
+    const int prec = std::clamp(m_State.displayLinearPrecision, 0, 8);
+    const QLocale loc;
+    const QString unit = QString::fromUtf8(CadDrawingInsUnitsAbbrev(m_State.drawing.drawingInsUnits));
+    const QString unitSuffix = unit.isEmpty() ? QString() : QStringLiteral(" ") + unit;
+    const bool isWorld = CadUcsIsWorld(m_State);
+    const QString readout = (isWorld
+        ? QString("WCS  N %1   E %2   Z %3%4")
+            .arg(loc.toString(local.y, 'f', prec))
+            .arg(loc.toString(local.x, 'f', prec))
+            .arg(loc.toString(local.z, 'f', prec))
+            .arg(unitSuffix)
+        : QString("UCS  X %1   Y %2   Z %3%4")
+            .arg(loc.toString(local.x, 'f', prec))
+            .arg(loc.toString(local.y, 'f', prec))
+            .arg(loc.toString(local.z, 'f', prec))
+            .arg(unitSuffix))
+        + (m_State.alignmentCursorReadout.empty() ? QString() : QString("   ·   ") + QString::fromUtf8(m_State.alignmentCursorReadout.c_str()));
     // Elided, never clipped: a coordinate missing its first digits would read as a valid one.
     m_Coordinates->setText(m_Coordinates->fontMetrics().elidedText(readout, Qt::ElideRight, m_Coordinates->contentsRect().width()));
     m_Coordinates->setToolTip(readout);
@@ -333,6 +351,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   };
   modelLayout->addWidget(m_Viewport, 1);
   m_Pages->addWidget(modelPage);
+  CreateProjectHomePage();
   centerLayout->addWidget(m_Pages, 1);
   // The layout tabs share the status bar's row, so the drawing keeps the height of a row of their own.
   auto* spaceBar = new QWidget(this);
@@ -373,7 +392,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   statusBar()->setSizeGripEnabled(false);
   BuildDraftingInput();
   auto* grid = new QToolButton(this);
-  grid->setObjectName("draftGrid"); grid->setText("GRID"); grid->setCheckable(true); grid->setChecked(true);
+  grid->setObjectName("draftGrid"); grid->setText("Grid"); grid->setCheckable(true); grid->setChecked(true);
+  grid->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  grid->setIcon(CadCommandIcon("grid.svg"));
+  grid->setIconSize(QSize(14, 14));
+  grid->setProperty("cadIcon", "grid.svg");
   grid->setProperty("draftingMode", true);
   statusBar()->addPermanentWidget(grid);
   connect(grid, &QToolButton::toggled, this, [this](bool on) { m_Viewport->SetGrid(on); });
@@ -394,7 +417,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   // The model-space zoom presets (REQ-458) are replaced by the annotation scale control (D-2026-11-06-a):
   // choosing a scale resizes annotative objects and never moves the view.
   auto* multiSelect = new QToolButton(this);
-  multiSelect->setText("MULTI"); multiSelect->setCheckable(true);
+  multiSelect->setText("Multi"); multiSelect->setCheckable(true);
+  multiSelect->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  multiSelect->setIcon(CadCommandIcon("layers.svg"));
+  multiSelect->setIconSize(QSize(14, 14));
+  multiSelect->setProperty("cadIcon", "layers.svg");
   multiSelect->setProperty("draftingMode", true);
   multiSelect->setChecked(m_State.multiSelectionEnabled);
   multiSelect->setAccessibleName("Multi Selection");
@@ -411,18 +438,20 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   auto* service = new QTimer(this);
   service->setInterval(33);
   connect(service, &QTimer::timeout, this, [this] {
+    ServiceBackgroundSave();
     ServiceTelemetry();
     ServiceUpdate();
+    ServiceTurnoverCheck();
     const auto before = m_State.cadGpuRevision;
     const auto logSize = m_Log.size();
-    TickSurfaceRebuilds(m_State, m_Log); ServicePointCloudImport(); TickVolumeDashboard(m_State);
+    TickSurfaceRebuilds(m_State, m_Log); ServicePointCloudImport(); ServicePointCloudTools(); ServicePointCloudShapes(); ServicePointCloudChecks(); ServicePointCloudFit(); TickVolumeDashboard(m_State);
     RefreshProjects();
     if (before != m_State.cadGpuRevision || logSize != m_Log.size()) Refresh();
     else ServiceUiRequests();
   });
   service->start();
-  connect(m_Tabs, &QTabBar::currentChanged, this, [this](int index) { if (!m_Refreshing) SwitchDrawing(index); });
-  connect(m_Tabs, &QTabBar::tabCloseRequested, this, [this](int index) { CloseDrawing(index); });
+  connect(m_Tabs, &QTabBar::currentChanged, this, [this](int tab) { if (!m_Refreshing) ActivateDocumentTab(tab); });
+  connect(m_Tabs, &QTabBar::tabCloseRequested, this, [this](int tab) { CloseDocumentTab(tab); });
   connect(m_SpaceTabs, &QTabBar::currentChanged, this, [this](int tab) {
     if (m_Refreshing || tab < 0 || m_State.activeDrawingIdx == 0) return;
     const int space = tab == 0 ? kModelSpaceIndex : tab - 1;
@@ -501,7 +530,7 @@ void EditorWindow::InitializeStartup() {
 }
 
 void EditorWindow::MaybeAutoOpenWhatsNew() {
-  if (!m_StartupInitialized || m_WhatsNewAutoOpened || m_State.activeDrawingIdx != 0 ||
+  if (!m_StartupInitialized || m_WhatsNewAutoOpened || m_State.activeDrawingIdx != 0 || m_State.projectHomeUid != 0 ||
       !WhatsNewShouldAutoOpen(GOSURVEY_VERSION_FULL, m_State.whatsNewDismissedVersion, false))
     return;
   m_WhatsNewAutoOpened = true;
@@ -588,10 +617,10 @@ void EditorWindow::ShowViewportsManager() {
     annotationScale->setEnabled(writable && hasViewport && scaleIndex >= 0);
     int drawingScaleIndex = -1;
     if (hasViewport) {
-      const float actual = viewports[static_cast<size_t>(selected)].scaleModelPerPaperIn;
+      const double actual = viewports[static_cast<size_t>(selected)].scaleModelPerPaperIn;
       for (int i = 0; i < static_cast<int>(m_State.drawing.annotationScales.size()); ++i) {
-        const float ratio = CadAnnotationScaleModelUnitsPerPlottedInch(m_State.drawing.annotationScales[static_cast<size_t>(i)]);
-        if (std::fabs(actual - ratio) <= std::max(1.e-5f, std::fabs(ratio) * 1.e-5f)) {
+        const double ratio = CadAnnotationScaleModelUnitsPerPlottedInch(m_State.drawing.annotationScales[static_cast<size_t>(i)]);
+        if (std::fabs(actual - ratio) <= std::max(1.e-5, std::fabs(ratio) * 1.e-5)) {
           drawingScaleIndex = i;
           break;
         }
@@ -637,10 +666,10 @@ void EditorWindow::ShowViewportsManager() {
     const QSignalBlocker drawingScaleBlock(drawingScale);
     int drawingScaleIndex = -1;
     if (hasViewport) {
-      const float actual = viewports[static_cast<size_t>(rowIndex)].scaleModelPerPaperIn;
+      const double actual = viewports[static_cast<size_t>(rowIndex)].scaleModelPerPaperIn;
       for (int i = 0; i < static_cast<int>(m_State.drawing.annotationScales.size()); ++i) {
-        const float ratio = CadAnnotationScaleModelUnitsPerPlottedInch(m_State.drawing.annotationScales[static_cast<size_t>(i)]);
-        if (std::fabs(actual - ratio) <= std::max(1.e-5f, std::fabs(ratio) * 1.e-5f)) { drawingScaleIndex = i; break; }
+        const double ratio = CadAnnotationScaleModelUnitsPerPlottedInch(m_State.drawing.annotationScales[static_cast<size_t>(i)]);
+        if (std::fabs(actual - ratio) <= std::max(1.e-5, std::fabs(ratio) * 1.e-5)) { drawingScaleIndex = i; break; }
       }
     }
     drawingScale->setCurrentIndex(drawingScaleIndex);
@@ -721,7 +750,7 @@ void EditorWindow::showEvent(QShowEvent* event) {
   if (auto* grip = findChild<QSizeGrip*>("editorResizeGrip"))
     grip->setVisible(!isMaximized() && !isFullScreen());
   if (statusBar() != nullptr && statusBar()->layout() != nullptr)
-    statusBar()->layout()->setContentsMargins(2, 1, 2, 1);
+    statusBar()->layout()->setContentsMargins(2, 0, 2, 2); // QStatusBar pads its own top by more than its bottom
   m_Tabs->updateGeometry();
   if (centralWidget()->layout()) centralWidget()->layout()->activate();
   m_Tabs->update();
@@ -732,9 +761,13 @@ void EditorWindow::showEvent(QShowEvent* event) {
 
 void EditorWindow::NewDrawing(std::uint32_t projectUid) {
   RefreshProjects();
-  if (projectUid == 0 && m_State.activeDrawingIdx > 0 &&
-      m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size()))
-    projectUid = m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid;
+  if (projectUid == 0) projectUid = ActiveOrHomeProjectUid(m_State);
+  if (m_State.activeDrawingIdx == 0 &&
+      std::any_of(m_State.openProjects.begin(), m_State.openProjects.end(),
+                  [&](const auto& session) { return session.uid == projectUid && session.readOnly; })) {
+    QMessageBox::information(this, "New drawing", "This project is open read-only, so no drawing can be added to it.");
+    return;
+  }
   if (projectUid == 0) {
     QString templatePath = QString::fromUtf8(m_State.defaultDrawingTemplatePathUtf8);
     if (templatePath.isEmpty()) {
@@ -783,8 +816,197 @@ bool EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QSt
     m_State.activeDocFilePath.clear();
     m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   }
+  // A new drawing has its layer 0 from the start: without the row, objects on it drew in the renderer's
+  // per-type fallback colours until something opened the layer list.
+  SyncDrawingLayerTableWithGeometry(m_State);
+  SeedFieldToFinishLibraryForActiveDrawing(projectUid);
   m_Viewport->InvalidateGeometry();
   Refresh();
+  return true;
+}
+
+void EditorWindow::SeedFieldToFinishLibraryForActiveDrawing(std::uint32_t projectUid) {
+  std::string projectSettingsJson;
+  if (projectUid != 0) {
+    for (const auto& session : m_State.openProjects) {
+      if (session.uid == projectUid) {
+        projectSettingsJson = session.project.settingsJson;
+        break;
+      }
+    }
+  }
+  const std::filesystem::path dir = UserDataDirectory();
+  const std::filesystem::path userFile =
+      !dir.empty() ? (dir / "gosurvey-field-codes.json") : (AppExecutableDirectory() / "gosurvey-field-codes.json");
+  m_State.drawing.fieldToFinish.library = f2fio::SeedLibraryForNewDrawing(projectSettingsJson, userFile);
+}
+
+bool EditorWindow::SaveFieldToFinishLibraryToUserDefault(const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                                         std::string* err) {
+  const std::filesystem::path dir = UserDataDirectory();
+  const std::filesystem::path userFile =
+      !dir.empty() ? (dir / "gosurvey-field-codes.json") : (AppExecutableDirectory() / "gosurvey-field-codes.json");
+  const bool ok = f2fio::SaveLibraryFile(userFile, lib, err);
+  if (ok) m_Log.push_back("Field-to-Finish — saved user default code library.");
+  return ok;
+}
+
+bool EditorWindow::SaveFieldToFinishLibraryToProject(std::uint32_t projectUid,
+                                                     const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                                     std::string* err) {
+  for (auto& session : m_State.openProjects) {
+    if (session.uid != projectUid || session.readOnly) continue;
+    gsproj::Project updated = session.project;
+    updated.settingsJson = f2fio::WriteProjectLibrary(updated.settingsJson, lib);
+    if (gsproj::Save(updated, err)) {
+      session.project = std::move(updated);
+      m_Log.push_back("Field-to-Finish — saved code library to project \"" + session.project.name + "\".");
+      return true;
+    }
+    return false;
+  }
+  if (err) *err = "No writable open project found.";
+  return false;
+}
+
+bool EditorWindow::SyncRememberedAliasDeltas(
+    const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias>& beforeAliases,
+    const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias>& afterAliases, std::string* err) {
+  namespace f2f = GoSurvey::Survey::f2f;
+  std::vector<std::string> removedFrom;
+  std::vector<f2f::FieldCodeAlias> upserted;
+
+  auto findIn = [](const std::vector<f2f::FieldCodeAlias>& list,
+                   std::string_view from) -> const f2f::FieldCodeAlias* {
+    for (const auto& a : list) {
+      if (f2f::CodeEqualsIgnoreCase(a.fromCode, from)) return &a;
+    }
+    return nullptr;
+  };
+  for (const auto& b : beforeAliases) {
+    if (!findIn(afterAliases, b.fromCode)) removedFrom.push_back(b.fromCode);
+  }
+  for (const auto& a : afterAliases) {
+    const auto* prev = findIn(beforeAliases, a.fromCode);
+    if (!prev || !f2f::CodeEqualsIgnoreCase(prev->toCode, a.toCode)) upserted.push_back(a);
+  }
+  if (removedFrom.empty() && upserted.empty()) return true;
+
+  auto applyDelta = [&](f2f::FieldCodeLibrary& target) {
+    for (const std::string& from : removedFrom) target.RemoveAlias(from);
+    for (const auto& a : upserted) target.SetAlias(a.fromCode, a.toCode);
+  };
+
+  bool allOk = true;
+  std::string combinedErr;
+  auto appendErr = [&](const std::string& label, const std::string& msg) {
+    allOk = false;
+    if (!combinedErr.empty()) combinedErr += " ";
+    combinedErr += label + ": " + (msg.empty() ? "unknown error" : msg) + ".";
+  };
+
+  // 1. Update user default library without overwriting its existing feature code entries.
+  const std::filesystem::path dir = UserDataDirectory();
+  const std::filesystem::path userFile =
+      !dir.empty() ? (dir / "gosurvey-field-codes.json") : (AppExecutableDirectory() / "gosurvey-field-codes.json");
+  f2f::FieldCodeLibrary userLib;
+  if (!f2fio::LoadLibraryFile(userFile, &userLib) || userLib.entries.empty()) {
+    userLib = f2f::DefaultFieldCodeLibrary();
+  }
+  applyDelta(userLib);
+  std::string userErr;
+  if (!f2fio::SaveLibraryFile(userFile, userLib, &userErr)) {
+    appendErr("User default library", userErr);
+    m_Log.push_back("Field-to-Finish — failed to save remembered typo fixes to user default: " + userErr);
+  }
+
+  // 2. If the active drawing belongs to a writable open project, merge the alias delta into its project library.
+  const std::uint32_t activeProjUid =
+      (m_State.activeDrawingIdx >= 0 &&
+       static_cast<std::size_t>(m_State.activeDrawingIdx) < m_State.drawingTabs.size())
+          ? m_State.drawingTabs[static_cast<std::size_t>(m_State.activeDrawingIdx)].projectUid
+          : 0u;
+  if (activeProjUid != 0) {
+    for (auto& session : m_State.openProjects) {
+      if (session.uid != activeProjUid || session.readOnly) continue;
+      f2f::FieldCodeLibrary projLib;
+      if (auto existing = f2fio::ReadProjectLibrary(session.project.settingsJson);
+          existing.has_value() && !existing->entries.empty()) {
+        projLib = std::move(*existing);
+      } else {
+        projLib = f2f::DefaultFieldCodeLibrary();
+      }
+      applyDelta(projLib);
+      std::string projErr;
+      gsproj::Project updated = session.project;
+      updated.settingsJson = f2fio::WriteProjectLibrary(updated.settingsJson, projLib);
+      if (gsproj::Save(updated, &projErr)) {
+        session.project = std::move(updated);
+      } else {
+        appendErr("Project library", projErr);
+        m_Log.push_back("Field-to-Finish — failed to save remembered typo fixes to project \"" +
+                        session.project.name + "\": " + projErr);
+      }
+      break;
+    }
+  }
+
+  if (!allOk && err) *err = combinedErr;
+  return allOk;
+}
+
+bool EditorWindow::ImportFieldToFinishLibraryFromFile(const QString& path,
+                                                      GoSurvey::Survey::f2f::FieldCodeLibrary* outLib,
+                                                      QString* outSummary, QString* outErr) {
+  if (!outLib) return false;
+  f2fio::CodeLibraryImportResult res;
+  std::string err;
+  const std::filesystem::path fsPath = std::filesystem::u8path(path.toUtf8().toStdString());
+  if (!f2fio::ImportCodeLibraryFile(fsPath, &res, &err)) {
+    if (outErr) *outErr = QString::fromUtf8(err.c_str());
+    return false;
+  }
+  *outLib = std::move(res.library);
+  QString summary = QString("Imported %1 code(s) from %2.")
+                        .arg(res.importedCount)
+                        .arg(QString::fromUtf8(res.detectedFormat.c_str()));
+  if (res.skippedCount > 0) summary += QString(" (%1 row(s) skipped)").arg(res.skippedCount);
+  for (const std::string& w : res.warnings) {
+    summary += QStringLiteral("\n") + QString::fromUtf8(w.c_str());
+  }
+  if (outSummary) *outSummary = summary;
+  m_Log.push_back("F2FLIBRARY — " + summary.toUtf8().toStdString());
+  return true;
+}
+
+QString EditorWindow::BundledFieldCodeTemplatesDir() const {
+  const auto bundled = ResolveBundledAssetPath(std::filesystem::path("resources") / "field-code-templates");
+  std::error_code ec;
+  if (!bundled.empty() && std::filesystem::exists(bundled, ec)) {
+    return QString::fromStdWString(bundled.wstring());
+  }
+  return {};
+}
+
+bool EditorWindow::ExportFieldToFinishLibraryToFile(const QString& path,
+                                                    const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                                    QString* outErr) {
+  std::string err;
+  const std::filesystem::path fsPath = std::filesystem::u8path(path.toUtf8().toStdString());
+  const QString lower = path.toLower();
+  bool ok = false;
+  if (lower.endsWith(".xlsx")) {
+    ok = f2fio::ExportLibraryToXlsxFile(fsPath, lib, &err);
+  } else if (lower.endsWith(".csv")) {
+    ok = f2fio::ExportLibraryToCsvFile(fsPath, lib, &err);
+  } else {
+    ok = f2fio::SaveLibraryFile(fsPath, lib, &err);
+  }
+  if (!ok) {
+    if (outErr) *outErr = QString::fromUtf8(err.c_str());
+    return false;
+  }
+  m_Log.push_back("F2FLIBRARY — exported code library to \"" + path.toUtf8().toStdString() + "\".");
   return true;
 }
 
@@ -855,6 +1077,7 @@ void EditorWindow::ShowDrawingTemplateChooser() {
 
 void EditorWindow::OpenDrawing(const QString& path) {
   if (RefuseDrawingChangeDuringBlockEdit("Open drawing")) return;
+  WaitForBackgroundSave();
   ++m_DocumentGeneration;
   const auto found = gsproj::FindProjectFor(std::filesystem::path(path.toStdWString()));
   std::uint32_t uid = 0;
@@ -892,7 +1115,7 @@ void EditorWindow::OpenDrawing(const QString& path) {
     std::error_code ec;
     const auto abs = std::filesystem::absolute(std::filesystem::path(path.toStdWString()), ec);
     const auto recentPath = ec ? std::filesystem::path(path.toStdWString()) : abs;
-    QueueRecentDrawing(m_State, QString::fromStdWString(recentPath.wstring()).toUtf8().toStdString());
+    QueueRecentDrawing(m_State, QString::fromStdWString(recentPath.wstring()).toUtf8().toStdString(), m_State.activeDrawingIdx);
     RefreshRecentDrawings();
   }
   m_Viewport->InvalidateGeometry();
@@ -901,6 +1124,10 @@ void EditorWindow::OpenDrawing(const QString& path) {
 
 bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const DrawingSavePrompt* destination) {
   if (m_State.activeDrawingIdx == 0) return true;
+  if (m_BackgroundSave) {
+    statusBar()->showMessage("A drawing save is in progress.", 3000);
+    return false;
+  }
   if (WarnIfDrawingSaveRefused("Save drawing")) return false;
   RefreshProjects();
   const auto projectUid = m_State.drawingTabs[m_State.activeDrawingIdx].projectUid;
@@ -994,38 +1221,131 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
     if (warning.exec() != QMessageBox::Save)
       return false;
   }
+  if (dwgSave && command && mode == DrawingSaveMode::QuickSave && !destination) {
+    try {
+      const auto prevPhotos = m_State.drawing.fieldPhotos;
+      MaterializePendingFieldPhotosForSave(m_State, path.toUtf8().constData(), &m_Log);
+      auto snapshot = CaptureDwgSaveInput(m_State, version);
+      m_State.drawing.fieldPhotos = prevPhotos;  // Applied in FinishDrawingSave only once the save succeeds.
+      auto log = std::make_shared<std::vector<std::string>>();
+      auto work = std::async(std::launch::async, [snapshot, log, file = path.toUtf8(), hasDwgLoss] {
+        return SaveDrawingDocument(*snapshot, file.constData(), *log, hasDwgLoss);
+      });
+      m_BackgroundSave.emplace(BackgroundSave{m_State.drawingTabs[m_State.activeDrawingIdx].uid,
+          m_State.cadGpuRevision, path, hasDwgLoss, std::move(work), std::move(snapshot), std::move(log)});
+      statusBar()->showMessage("Saving drawing…");
+      return true;
+    } catch (const std::exception& error) {
+      QMessageBox::warning(this, "Save drawing", QString::fromUtf8(error.what()));
+      return false;
+    }
+  }
+  const auto prevFieldPhotos = m_State.drawing.fieldPhotos;
+  MaterializePendingFieldPhotosForSave(m_State, path.toUtf8().constData(), &m_Log);
   const auto exportVersion = std::exchange(m_State.dwgExportVersion, version);
   const std::size_t logBefore = m_Log.size();
   const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log, hasDwgLoss);
   m_State.dwgExportVersion = exportVersion;
   if (!saved) {
+    m_State.drawing.fieldPhotos = prevFieldPhotos;
     const QString detail = m_Log.size() > logBefore ? QString::fromUtf8(m_Log.back().c_str()) : QStringLiteral("The drawing could not be saved. See the command log.");
     QMessageBox::warning(this, "Save drawing", detail); Refresh(); return false;
   }
   if (saveCopy) {
+    m_State.drawing.fieldPhotos = prevFieldPhotos;
     Refresh();
     return true;
   }
+  FinishDrawingSave(m_State.activeDrawingIdx, m_State.cadGpuRevision, path, hasDwgLoss, m_State.drawing);
+  return true;
+}
+
+void EditorWindow::WaitForBackgroundSave() {
+  if (!m_BackgroundSave) return;
+  statusBar()->showMessage("Finishing the drawing save…");
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  m_BackgroundSave->work.wait();
+  QApplication::restoreOverrideCursor();
+  ServiceBackgroundSave();
+}
+
+void EditorWindow::ServiceBackgroundSave() {
+  if (!m_BackgroundSave || m_BackgroundSave->work.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return;
+  // BEDIT and Test Block swap a temporary model into the live state. Finish after they end so the
+  // saved-state bookkeeping lands on the real drawing.
+  if (DrawingSaveRefusal(m_State)) return;
+  auto save = std::move(*m_BackgroundSave);
+  m_BackgroundSave.reset();
+  bool ok = false;
+  try {
+    ok = save.work.get();
+  } catch (const std::exception& error) {
+    save.log->push_back(error.what());
+  } catch (...) {
+    save.log->push_back("The DWG writer failed unexpectedly.");
+  }
+  m_Log.insert(m_Log.end(), save.log->begin(), save.log->end());
+  if (!ok) {
+    statusBar()->clearMessage();
+    const QString detail = save.log->empty() ? QStringLiteral("The drawing could not be saved.")
+                                           : QString::fromUtf8(save.log->back().c_str());
+    QMessageBox::warning(this, "Save drawing", detail);
+    Refresh();
+    return;
+  }
+  const auto tab = std::find_if(m_State.drawingTabs.begin(), m_State.drawingTabs.end(),
+                                [&](const auto& candidate) { return candidate.uid == save.uid; });
+  bool newerEdits = false;
+  if (tab != m_State.drawingTabs.end()) {
+    const int index = static_cast<int>(tab - m_State.drawingTabs.begin());
+    const auto currentRevision = index == m_State.activeDrawingIdx ? m_State.cadGpuRevision
+                                                                 : m_State.documents[index].cadGpuRevision;
+    newerEdits = currentRevision != save.revision;
+    FinishDrawingSave(index, save.revision, save.path, save.hasDwgLoss, save.snapshot->drawing);
+  }
+  statusBar()->showMessage(newerEdits ? "Drawing saved. Newer edits are unsaved." : "Drawing saved.", 3000);
+}
+
+void EditorWindow::FinishDrawingSave(int index, std::uint32_t revision, const QString& path, bool hasDwgLoss,
+                                      const DrawingContent& savedContent) {
+  const bool active = index == m_State.activeDrawingIdx;
+  auto& doc = m_State.documents[static_cast<size_t>(index)];
+  auto& tab = m_State.drawingTabs[static_cast<size_t>(index)];
   if (hasDwgLoss) {
-    m_State.drawing.sourceDrawing.skippedClasses.clear();
-    auto& doc = m_State.documents[static_cast<size_t>(m_State.activeDrawingIdx)];
+    if (active) m_State.drawing.sourceDrawing.skippedClasses.clear();
+    doc.content.sourceDrawing.skippedClasses.clear();
     for (auto& snapshot : doc.undoStack)
       snapshot.content.sourceDrawing.skippedClasses.clear();
     for (auto& snapshot : doc.redoStack)
       snapshot.content.sourceDrawing.skippedClasses.clear();
   }
-  m_State.activeDocFilePath = path.toUtf8().toStdString(); m_State.activeDocSavedRevision = m_State.cadGpuRevision;
-  m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.clear(); OnDrawingSaved(m_State.drawingTabs[m_State.activeDrawingIdx].uid);
-  SyncProjectFilesOnSave(m_State, m_State.activeDrawingIdx, path.toUtf8().toStdString(), m_Log);
-  m_State.drawingTabs[m_State.activeDrawingIdx].name = QFileInfo(path).completeBaseName().toUtf8().toStdString();
+  doc.filePath = path.toUtf8().toStdString();
+  doc.savedRevision = revision;
+  if (active) {
+    // Apply any materialized relative photo paths from a completed background save (when revision still matches).
+    if (revision == m_State.cadGpuRevision && m_State.drawing.fieldPhotos.size() == savedContent.fieldPhotos.size()) {
+      for (std::size_t i = 0; i < m_State.drawing.fieldPhotos.size(); ++i) {
+        if (m_State.drawing.fieldPhotos[i].id == savedContent.fieldPhotos[i].id) {
+          m_State.drawing.fieldPhotos[i].relativePath = savedContent.fieldPhotos[i].relativePath;
+        }
+      }
+    }
+    m_State.activeDocFilePath = doc.filePath;
+    m_State.activeDocSavedRevision = revision;
+  }
+  tab.recoverySuggestedPath.clear();
+  if (revision == (active ? m_State.cadGpuRevision : doc.cadGpuRevision)) OnDrawingSaved(tab.uid);
+  SyncProjectFilesOnSave(m_State, index, doc.filePath, savedContent, m_Log);
+  tab.name = QFileInfo(path).completeBaseName().toUtf8().toStdString();
   std::error_code ec;
   const auto abs = std::filesystem::absolute(std::filesystem::path(path.toStdWString()), ec);
   const auto recentPath = ec ? std::filesystem::path(path.toStdWString()) : abs;
-  QueueRecentDrawing(m_State, QString::fromStdWString(recentPath.wstring()).toUtf8().toStdString());
-  SaveDocumentToSnapshot(m_State, m_State.activeDrawingIdx);
+  const auto recentUtf8 = QString::fromStdWString(recentPath.wstring()).toUtf8().toStdString();
+  QueueRecentDrawing(m_State, recentUtf8, index);
+  if (active) SaveDocumentToSnapshot(m_State, index);
   RefreshRecentDrawings();
   Refresh();
-  return true;
 }
 
 bool EditorWindow::SaveDrawingTemplate() {
@@ -1077,6 +1397,11 @@ bool EditorWindow::SaveDrawingTemplate() {
 }
 
 void EditorWindow::CloseDrawing(int index) {
+  if (m_BackgroundSave && index >= 0 && index < static_cast<int>(m_State.drawingTabs.size()) &&
+      m_State.drawingTabs[index].uid == m_BackgroundSave->uid) {
+    statusBar()->showMessage("Wait for the drawing save to finish before closing this tab.", 3000);
+    return;
+  }
   if (index <= 0) return;
   if (RefuseDrawingChangeDuringBlockEdit("Close drawing") || !SwitchDrawing(index)) return;
   if (!ConfirmSave()) return;
@@ -1093,30 +1418,33 @@ void EditorWindow::CloseDrawing(int index) {
   RestoreDocumentFromSnapshot(m_State, next);
   m_State.activeDrawingIdx = next;
   m_State.prevDrawingIdx = next;
-  for (auto it = m_State.openProjects.begin(); it != m_State.openProjects.end();) {
-    const bool used = std::any_of(m_State.drawingTabs.begin(), m_State.drawingTabs.end(),
-        [&](const auto& tab) { return tab.projectUid == it->uid; });
-    if (used) { ++it; continue; }
-    FlushProjectPointDb(*it, m_Log);
-    if (!it->readOnly) gsproj::Release(it->project.file, it->me);
-    it = m_State.openProjects.erase(it);
-  }
+  if (next == 0) m_State.projectHomeUid = uid;  // back to the project's Home page, or Start for a loose drawing
   m_Viewport->InvalidateGeometry();
   Refresh();
 }
 
 void EditorWindow::closeEvent(QCloseEvent* event) {
+  if (m_BackgroundSave) {
+    statusBar()->showMessage("Wait for the drawing save to finish before exiting.", 3000);
+    event->ignore();
+    return;
+  }
   if (RefuseDrawingChangeDuringBlockEdit("Exit GoSurvey")) { event->ignore(); return; }
   for (auto* child : findChildren<QMainWindow*>())
     if (child->parentWidget() == this && !child->close()) { event->ignore(); return; }
   const int previous = m_State.activeDrawingIdx;
+  const auto previousHome = m_State.projectHomeUid;
+  const auto goBack = [&] {
+    if (previous == 0 && previousHome != 0) ShowProjectHome(previousHome);
+    else SwitchDrawing(previous);
+  };
   for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
     SwitchDrawing(i);
-    if (!ConfirmSave()) { SwitchDrawing(previous); event->ignore(); return; }
+    if (!ConfirmSave()) { goBack(); event->ignore(); return; }
   }
   if (!ProjectsWithUnsavedPoints(m_State, 0, m_Log).empty()) {
     QMessageBox::warning(this, "Unsaved project points", "Project points could not be saved. Resolve the write error before exiting.");
-    SwitchDrawing(previous);
+    goBack();
     event->ignore();
     return;
   }
@@ -1132,7 +1460,7 @@ void EditorWindow::closeEvent(QCloseEvent* event) {
     // A declined elevation prompt reports "back to the offer", but the installer is already
     // downloaded and verified: offer Install again, not a second download.
     if (m_Update->phase == update::Phase::UpdateReady) m_Update->phase = update::Phase::ReadyToLaunch;
-    SwitchDrawing(previous);
+    goBack();
     event->ignore();
     return;
   }
@@ -1541,6 +1869,18 @@ void EditorWindow::RefreshToolspace() {
 void EditorWindow::Refresh() {
   if (m_Refreshing) return;
   m_Refreshing = true;
+  if (m_SurfaceWindowsGeneration != m_DocumentGeneration) {  // these measure the drawing they were opened on
+    m_SurfaceWindowsGeneration = m_DocumentGeneration;
+    for (const char* name : {"volumesDialog", "surfaceCrossingsDialog", "quickProfileWindow"})
+      delete findChild<QDialog*>(name);
+  }
+  if (m_State.pendingF2fAliasSync) {
+    const auto beforeAliases = std::move(m_State.pendingF2fAliasesBefore);
+    m_State.pendingF2fAliasesBefore.clear();
+    m_State.pendingF2fAliasSync = false;
+    std::string syncErr;
+    (void)SyncRememberedAliasDeltas(beforeAliases, m_State.drawing.fieldToFinish.library.aliases, &syncErr);
+  }
   if (auto* annotationScale = findChild<QComboBox*>("statusAnnotationScale")) {
     // AutoCAD's Default Scale List, imperial or metric by the drawing's units (D-2026-11-06-a). Only a drawing
     // that has no list gets one; a list the user or a file defined is kept.
@@ -1567,19 +1907,39 @@ void EditorWindow::Refresh() {
   SyncSurveyPointDisplay();
   SyncAlignmentLayout();  // REQ-486: the docked layout table follows undo, grips, commands and tab switches
   SyncAlignmentLayoutTools();  // REQ-485.1: the layout toolbar follows the alignment being laid out
+  SyncFieldReplayDock();  // Issue #1869: timeline dock follows viewport clicks, imports, and tab switches
+  SyncSurfaceCoverageDock();  // Issue #1870: coverage dock follows surface rebuilds and tab switches
   const QSignalBlocker tabBlock(m_Tabs);
-  while (m_Tabs->count() > static_cast<int>(m_State.drawingTabs.size())) m_Tabs->removeTab(m_Tabs->count() - 1);
+  const int homeTabs = static_cast<int>(m_State.openProjects.size());
+  const int tabCount = homeTabs + static_cast<int>(m_State.drawingTabs.size());
+  while (m_Tabs->count() > tabCount) m_Tabs->removeTab(m_Tabs->count() - 1);
+  while (m_Tabs->count() < tabCount) m_Tabs->addTab(QString());
+  const auto setTab = [this](int tab, const QString& title, const QString& tip, const QIcon& icon, const char* close) {
+    if (m_Tabs->tabText(tab) != title) m_Tabs->setTabText(tab, title);
+    m_Tabs->setTabToolTip(tab, tip);
+    m_Tabs->setTabIcon(tab, icon);
+    if (auto* button = m_Tabs->tabButton(tab, QTabBar::RightSide)) {
+      button->setToolTip(close);
+      button->setAccessibleName(close);
+    }
+  };
+  for (int i = 0; i < homeTabs; ++i) {
+    const auto& project = m_State.openProjects[static_cast<size_t>(i)].project;
+    setTab(1 + i, QString::fromUtf8(project.name.c_str()),
+           "Project home\n" + QDir::toNativeSeparators(QString::fromStdWString(project.Folder().wstring())),
+           CadCommandIcon("file-open.svg"), "Close project");
+  }
   for (int i = 0; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
     QString title = QString::fromUtf8(m_State.drawingTabs[i].name.c_str());
     const bool dirty = i == m_State.activeDrawingIdx ? m_State.cadGpuRevision != m_State.activeDocSavedRevision :
         m_State.documents[i].cadGpuRevision != m_State.documents[i].savedRevision;
     if (i > 0 && dirty) title += " *";
-    if (i == m_Tabs->count()) m_Tabs->addTab(title); else m_Tabs->setTabText(i, title);
+    setTab(i == 0 ? 0 : homeTabs + i, title, {}, {}, "Close drawing");
   }
   m_Tabs->setTabButton(0, QTabBar::RightSide, nullptr);
   if (m_Tabs->count() > 0)
     m_Tabs->setTabIcon(0, windowIcon().pixmap(16, 16));
-  m_Tabs->setCurrentIndex(m_State.activeDrawingIdx);
+  m_Tabs->setCurrentIndex(DocumentTabOf(m_State.activeDrawingIdx));
   {
     const QSignalBlocker spaceBlock(m_SpaceTabs);
     while (m_SpaceTabs->count() > static_cast<int>(m_State.drawing.paperLayouts.size()) + 1)
@@ -1596,11 +1956,22 @@ void EditorWindow::Refresh() {
   }
   if (auto* spaceBar = findChild<QWidget*>("paperSpaceBar"))
     spaceBar->setVisible(m_State.activeDrawingIdx > 0);
-  if (auto* drawingTabRow = findChild<QWidget*>("drawingTabRow"))
-    drawingTabRow->setVisible(true);
-  m_Tabs->update();
-  m_Pages->setCurrentIndex(m_State.activeDrawingIdx == 0 ? 0 : 1);
   const bool drawingActive = m_State.activeDrawingIdx > 0;
+  if (auto* drawingTabRow = findChild<QWidget*>("drawingTabRow")) {
+    // The ribbon carries the tabs, and only a drawing has a ribbon: on Start and a project's Home they sit over the page.
+    auto* ribbonLayout = findChild<QVBoxLayout*>("ribbonOuterLayout");
+    auto* pageLayout = qobject_cast<QVBoxLayout*>(m_Pages->parentWidget()->layout());
+    if (auto* host = drawingActive ? ribbonLayout : pageLayout; host && host->indexOf(drawingTabRow) < 0) {
+      (drawingActive ? pageLayout : ribbonLayout)->removeWidget(drawingTabRow);
+      host->insertWidget(drawingActive ? host->count() : 0, drawingTabRow);
+    }
+    drawingTabRow->setVisible(drawingActive || m_Tabs->count() > 1);
+  }
+  m_Tabs->updateGeometry();
+  m_Tabs->update();
+  const bool homeActive = !drawingActive && m_State.projectHomeUid != 0;
+  if (homeActive) RefreshProjectHome();
+  m_Pages->setCurrentIndex(drawingActive ? 1 : homeActive ? 2 : 0);
   if (auto* drawingSettings = findChild<QAction*>("command_DRAWINGSETTINGS"))
     drawingSettings->setEnabled(drawingActive);
   if (auto* ribbon = findChild<QToolBar*>("ribbonBar")) ribbon->setVisible(drawingActive);
@@ -1608,7 +1979,7 @@ void EditorWindow::Refresh() {
   statusBar()->setVisible(drawingActive);
   if (auto* quick = findChild<QWidget*>("titleQuickActions")) quick->setVisible(drawingActive);
   if (auto* title = findChild<QLabel*>("titleActiveDrawing"))
-    title->setText(drawingActive ? m_Tabs->tabText(m_State.activeDrawingIdx) : QString());
+    title->setText(drawingActive || homeActive ? m_Tabs->tabText(m_Tabs->currentIndex()) : QString());
   const bool toolspaceRequested = m_State.toolspaceVisibilityRequested;
   if (toolspaceRequested) {
     m_State.toolspaceVisibilityRequested = false;
@@ -1661,53 +2032,55 @@ void EditorWindow::ShowWhatsNew() {
   dialog->setObjectName("whatsNewDialog");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("What's New in GoSurvey");
-  dialog->resize(680, 500);
+  dialog->resize(760, 540);
   auto* layout = new QVBoxLayout(dialog);
-  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setContentsMargins(14, 12, 14, 12);
   layout->setSpacing(8);
-  auto* heading = new QLabel("What's New", dialog);
+  auto* heading = new QLabel(dialog);
   heading->setObjectName("whatsNewHeading");
-  QFont headingFont = heading->font();
-  headingFont.setPointSize(14);
-  headingFont.setBold(true);
-  heading->setFont(headingFont);
+  heading->setProperty("dialogTitle", true);
   layout->addWidget(heading);
-  auto* version = new QLabel("GoSurvey " + QString::fromUtf8(GOSURVEY_VERSION_FULL), dialog);
-  version->setObjectName("whatsNewVersion");
-  version->setStyleSheet("color:#62758a;");
-  layout->addWidget(version);
-  auto* browser = new QTextBrowser(dialog);
+
+  std::vector<ReleaseNotesPage> pages;
+  if (QFile markdown(QtAsset("whats-new.md")); markdown.open(QIODevice::ReadOnly))
+    pages = SplitReleaseNotes(QString::fromUtf8(markdown.readAll()).remove('\r'));
+  const QString running = QString::fromUtf8(GOSURVEY_VERSION_FULL);
+  if (pages.empty())
+    pages.push_back({running, false,
+                     "What's New content could not be loaded from resources/whats-new.md for GoSurvey " + running +
+                         ". You can view the release notes online below."});
+
+  auto* content = new QHBoxLayout();
+  content->setSpacing(8);
+  auto* versions = new QListWidget(dialog);
+  versions->setObjectName("whatsNewVersions");
+  versions->setAccessibleName("Versions");
+  versions->setVisible(pages.size() > 1);
+  int runningRow = 0;
+  for (const auto& page : pages) {
+    if (page.version == running) runningRow = versions->count();
+    versions->addItem(page.version.isEmpty() ? QString("Feature overview") : page.beta ? page.version + " beta" : page.version);
+  }
+  versions->ensurePolished();
+  versions->setFixedWidth(std::max(136, versions->sizeHintForColumn(0) + 2 * versions->frameWidth() + 8));
+  content->addWidget(versions);
+  auto* card = new QFrame(dialog);
+  card->setProperty("card", true);
+  auto* cardLayout = new QVBoxLayout(card);
+  cardLayout->setContentsMargins(10, 8, 6, 8);
+  auto* browser = new ReleaseNotesBrowser(card);
   browser->setObjectName("whatsNewReleaseNotes");
-  browser->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  QFile markdown(QtAsset("whats-new.md"));
-  QString notes;
-  QStringList imageNames;
-  if (markdown.open(QIODevice::ReadOnly)) {
-    notes = QString::fromUtf8(markdown.readAll());
-    // QTextBrowser has no handler for the Markdown's custom `whats-new:` image URLs.
-    const QRegularExpression imageUrl(R"(whats-new:([A-Za-z0-9_.-]+))");
-    auto match = imageUrl.globalMatch(notes);
-    while (match.hasNext()) {
-      const auto found = match.next();
-      const QString name = found.captured(1);
-      if (!imageNames.contains(name)) imageNames.push_back(name);
-    }
-  }
-  if (notes.trimmed().isEmpty())
-    notes = "What's New content could not be loaded from resources/whats-new.md for GoSurvey " +
-            QString::fromUtf8(GOSURVEY_VERSION_FULL) + ". You can view the release notes online below.";
-  browser->setMarkdown(notes);
-  // setMarkdown clears document resources, so install bundled images afterward. Scaling wide
-  // screenshots keeps them inside the release-notes pane.
-  for (const auto& name : imageNames) {
-    QImage image(QtAsset("whats-new/" + name));
-    if (image.isNull()) continue;
-    if (image.width() > 460) image = image.scaledToWidth(460, Qt::SmoothTransformation);
-    browser->document()->addResource(QTextDocument::ImageResource, QUrl("whats-new:" + name), image);
-  }
-  browser->document()->markContentsDirty(0, browser->document()->characterCount());
-  browser->setOpenExternalLinks(true);
-  layout->addWidget(browser, 1);
+  browser->setAccessibleName("Release notes");
+  cardLayout->addWidget(browser);
+  content->addWidget(card, 1);
+  layout->addLayout(content, 1);
+  connect(versions, &QListWidget::currentRowChanged, dialog, [heading, browser, pages = std::move(pages)](int row) {
+    if (row < 0) return;
+    const auto& page = pages[static_cast<size_t>(row)];
+    heading->setText(page.version.isEmpty() ? QString("What GoSurvey can do") : "What's new in " + page.version);
+    browser->SetNotes(page.markdown);
+  });
+  versions->setCurrentRow(runningRow);
   auto* releases = new QLabel(
       "<a href=\"https://github.com/chetjones003/GoSurvey/releases\">View all GoSurvey releases</a>", dialog);
   releases->setObjectName("whatsNewReleasesLink");
@@ -1739,6 +2112,31 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   }
   if (const QString capture = qEnvironmentVariable("GOSURVEY_CAPTURE_START_PNG"); !capture.isEmpty())
     grab().save(capture);
+  const auto betaPages = SplitReleaseNotes(
+      "# GoSurvey\n\n## New in beta 9.8.7\n\n- A\n\n---\n\n## New in 9.8.6\n\n- B\n\n## Overview\n\n- C\n");
+  if (betaPages.size() != 3 || betaPages[0].version != "9.8.7" || !betaPages[0].beta || betaPages[0].markdown.trimmed() != "- A" ||
+      betaPages[1].version != "9.8.6" || betaPages[1].beta || !betaPages[2].version.isEmpty() || !SplitReleaseNotes("").empty()) {
+    error = "Release notes were not split into one page per version";
+    return false;
+  }
+  ShowWhatsNew();
+  auto* whatsNew = findChild<QDialog*>("whatsNewDialog");
+  auto* whatsNewVersions = whatsNew ? whatsNew->findChild<QListWidget*>("whatsNewVersions") : nullptr;
+  auto* whatsNewNotes = whatsNew ? whatsNew->findChild<QTextBrowser*>("whatsNewReleaseNotes") : nullptr;
+  if (!whatsNewVersions || !whatsNewNotes || whatsNewVersions->count() < 2) {
+    error = "What's New did not list the versions in whats-new.md";
+    return false;
+  }
+  if (const QString capture = qEnvironmentVariable("GOSURVEY_CAPTURE_WHATS_NEW_PNG"); !capture.isEmpty())
+    whatsNew->grab().save(capture);
+  for (int row = 0; row < whatsNewVersions->count(); ++row) {
+    whatsNewVersions->setCurrentRow(row);
+    if (whatsNewNotes->toPlainText().trimmed().isEmpty()) {
+      error = "What's New has an empty page for " + whatsNewVersions->item(row)->text();
+      return false;
+    }
+  }
+  delete whatsNew;  // Not closed: closing saves the user's "Don't show this again" choice.
   auto* cardsButton = findChild<QToolButton*>("recentGridMode");
   auto* listButton = findChild<QToolButton*>("recentListMode");
   if (!cardsButton || !listButton || !cardsButton->isChecked()) {
@@ -2043,8 +2441,8 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
     action();
     return refused;
   };
-  if (!expectBlockEditRefusal([&] { m_Tabs->setCurrentIndex(secondDrawing); }) ||
-      m_Tabs->currentIndex() != 1 || m_State.activeDrawingIdx != 1 || !m_State.blockEditActive) {
+  if (!expectBlockEditRefusal([&] { m_Tabs->setCurrentIndex(DocumentTabOf(secondDrawing)); }) ||
+      m_Tabs->currentIndex() != DocumentTabOf(1) || m_State.activeDrawingIdx != 1 || !m_State.blockEditActive) {
     error = "BEDIT did not keep the active drawing tab selected"; return false;
   }
   if (!expectBlockEditRefusal([&] { CreateDrawingFromTemplate(); }) ||

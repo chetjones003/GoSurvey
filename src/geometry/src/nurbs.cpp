@@ -474,6 +474,24 @@ Patch RuledCurveToCurve(const Curve& a, const Curve& b) {
   return patch;
 }
 
+Patch CarryCurve(const Curve& c, const Curve& path) {
+  Patch patch;
+  if (c.pts.size() < 2 || path.pts.size() < 2)
+    return patch;  // invalid; ValidatePatch will name it
+  patch.degU = c.deg;
+  patch.degV = path.deg;
+  patch.nu = static_cast<int>(c.pts.size());
+  patch.nv = static_cast<int>(path.pts.size());
+  patch.knotsU = c.knots;
+  patch.knotsV = path.knots;
+  for (std::size_t j = 0; j < path.pts.size(); ++j)
+    for (std::size_t i = 0; i < c.pts.size(); ++i) {
+      patch.ctrl.push_back(Add(c.pts[i], Sub(path.pts[j], path.pts[0])));
+      patch.wts.push_back(c.wts[i] * path.wts[j]);
+    }
+  return patch;
+}
+
 Patch RevolveCurve(const Curve& c, const Vec3& axisPoint, const Vec3& axisDir, double sweepRad) {
   Patch patch;
   const int nu = static_cast<int>(c.pts.size());

@@ -36,9 +36,12 @@ the places where a feature is present but not finished.
 ## Surveying
 
 - **[[Survey Points]]** — creating, editing, importing, and exporting the point database
+- **[[Field to Finish]]** — live code-driven 3D linework, breaklines, Field Review QA, Template Creator, and Excel/Google Sheets/Carlson/Civil 3D code libraries
 - **[[Point Groups and Surfaces]]** — rule-based groups and TIN surfaces
 - **[[Traverse Editor]]** — raw observations, Face 1/Face 2, GPS vectors, least-squares closure,
   a command-language editor, and raw-format import (FBK, STAR\*NET, RW5, JobXML)
+- **[[Transparent Commands]]** — mid-command `'BD`, `'AD`, `'SO`, `'PN`, `'BI`, `'DI`, `'CAL` workflows and live surveyor HUDs
+- **[[Surveyor Calculator]]** — `Ctrl+8` ALG/RPN scientific & COGO calculator with live OSNAP picks, `Pick Obj`, and unit conversions
 - **[[Coordinate Alignment]]** — ALIGN, the 2D Helmert fit, control-point tagging
 - **[[Inquiry Commands]]** — ID, INVERSE, SURFELEV
 

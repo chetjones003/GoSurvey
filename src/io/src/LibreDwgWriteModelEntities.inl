@@ -1,6 +1,6 @@
 static bool AppendDwgAnnotationScaleObject(Dwg_Data* dwg, const CadAnnotationScale& entry,
                                          BITCODE_HV* outHandle = nullptr) {
-  if (dwg == nullptr || entry.name.empty() || entry.paperUnits <= 0.f || entry.drawingUnits <= 0.f)
+  if (dwg == nullptr || entry.name.empty() || entry.paperUnits <= 0.0 || entry.drawingUnits <= 0.0)
     return false;
   const int classNumber = EnsureDwgScaleClassNumber(dwg);
   if (classNumber < 0)
@@ -193,7 +193,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     dwg_point_3d c{};
     const CadCircleRecord rec = st.drawing.circle(i);
     world(rec.cx, rec.cy, rec.cz, &c);
-    float nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
+    double nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
     CircleNormalAt(st.drawing.userCircleNormals, i, &nx, &ny, &nz);
     const bool circFlat = IsFlatNormal(nx, ny, nz);
     dwg_point_3d ext{0.0, 0.0, 1.0};
@@ -205,9 +205,9 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         c.x = ocs.x;
         c.y = ocs.y;
         c.z = ocs.z;
-        ext.x = static_cast<double>(nx);
-        ext.y = static_cast<double>(ny);
-        ext.z = static_cast<double>(nz);
+        ext.x = frame.zAxis.x;
+        ext.y = frame.zAxis.y;
+        ext.z = frame.zAxis.z;
       }
     }
     Dwg_Entity_CIRCLE* e = dwg_add_CIRCLE(hdr, &c, static_cast<double>(rec.r));
@@ -221,7 +221,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     }
   }
   for (size_t i = 0; i < st.drawing.userArcs.size(); ++i) {
-    const CadArc& arc = st.drawing.userArcs[i];
+    const CadArc arc = ArcForExchange(st.drawing.userArcs[i]);
     dwg_point_3d c{};
     world(arc.cx, arc.cy, arc.z, &c);
     const double a0 = static_cast<double>(arc.startRad);
@@ -244,12 +244,12 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         c.x = ocs.x;
         c.y = ocs.y;
         c.z = ocs.z;
-        ext.x = static_cast<double>(arc.nx);
-        ext.y = static_cast<double>(arc.ny);
-        ext.z = static_cast<double>(arc.nz);
+        ext.x = frame.zAxis.x;
+        ext.y = frame.zAxis.y;
+        ext.z = frame.zAxis.z;
       }
     }
-    Dwg_Entity_ARC* e = dwg_add_ARC(hdr, &c, static_cast<double>(arc.r), a0, a1);
+    Dwg_Entity_ARC* e = dwg_add_ARC(hdr, &c, arc.r, DwgAngle(a0), DwgAngle(a1));
     if (e != nullptr) {
       e->extrusion.x = ext.x;
       e->extrusion.y = ext.y;
@@ -291,7 +291,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         return false;
       for (int vi = vStart; vi <= vEndIncl; ++vi)
         if (static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size() &&
-            st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.f && (runClosed || vi != vEndIncl))
+            st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0 && (runClosed || vi != vEndIncl))
           return false;
       std::vector<ray3d::Vec3> ocs;
       double size = 0.0;
@@ -385,16 +385,16 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       std::vector<double> bulges(static_cast<size_t>(runNv), 0.0);
       for (int v = 0; v < runNv; ++v) {
         const int vi = vStart + v;
-        const float b2 = static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size()
+        const double b2 = static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size()
                              ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)]
-                             : 0.f;
-        if (b2 == 0.f)
+                             : 0.0;
+        if (b2 == 0.0)
           continue;
         // A run's LAST vertex may be the split point that fed a tilted edge to
         // emitSyntheticArc above (its own stored normal is still tilted) — its bulge describes
         // the segment that got pulled out as that ARC, not a segment left inside this flat run.
         // Writing it would tell a reader this run curves onward to a point that does not exist.
-        float nx = 0.f, ny = 0.f, nz = 1.f;
+        double nx = 0.0, ny = 0.0, nz = 1.0;
         const size_t nk = static_cast<size_t>(vi) * 3;
         if (nk + 2 < st.drawing.userPolylineVertsNormal.size()) {
           nx = st.drawing.userPolylineVertsNormal[nk];
@@ -421,7 +421,8 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       regEnt(lw, atPtr);
     };
 
-    auto emitSyntheticArc = [&](const CadArc& arc) {
+    auto emitSyntheticArc = [&](const CadArc& drawn) {
+      const CadArc arc = ArcForExchange(drawn);
       dwg_point_3d c{};
       world(arc.cx, arc.cy, arc.z, &c);
       const double a0 = static_cast<double>(arc.startRad);
@@ -438,12 +439,12 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
           c.x = ocs.x;
           c.y = ocs.y;
           c.z = ocs.z;
-          ext.x = static_cast<double>(arc.nx);
-          ext.y = static_cast<double>(arc.ny);
-          ext.z = static_cast<double>(arc.nz);
+          ext.x = frame.zAxis.x;
+          ext.y = frame.zAxis.y;
+          ext.z = frame.zAxis.z;
         }
       }
-      Dwg_Entity_ARC* e = dwg_add_ARC(hdr, &c, static_cast<double>(arc.r), a0, a1);
+      Dwg_Entity_ARC* e = dwg_add_ARC(hdr, &c, arc.r, DwgAngle(a0), DwgAngle(a1));
       if (e != nullptr) {
         e->extrusion.x = ext.x;
         e->extrusion.y = ext.y;
@@ -453,27 +454,27 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       }
     };
 
-    auto normalAt = [&](int vi, float* nx, float* ny, float* nz) {
+    auto normalAt = [&](int vi, double* nx, double* ny, double* nz) {
       const size_t k = static_cast<size_t>(vi) * 3;
       if (k + 2 < st.drawing.userPolylineVertsNormal.size()) {
         *nx = st.drawing.userPolylineVertsNormal[k];
         *ny = st.drawing.userPolylineVertsNormal[k + 1];
         *nz = st.drawing.userPolylineVertsNormal[k + 2];
       } else {
-        *nx = 0.f;
-        *ny = 0.f;
-        *nz = 1.f;
+        *nx = 0.0;
+        *ny = 0.0;
+        *nz = 1.0;
       }
     };
-    auto bulgeAt = [&](int vi) -> float {
+    auto bulgeAt = [&](int vi) -> double {
       return static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size()
                  ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)]
-                 : 0.f;
+                 : 0.0;
     };
     auto isTiltedEdge = [&](int vi) {
-      float nx = 0.f, ny = 0.f, nz = 1.f;
+      double nx = 0.0, ny = 0.0, nz = 1.0;
       normalAt(vi, &nx, &ny, &nz);
-      return bulgeAt(vi) != 0.f && !IsFlatNormal(nx, ny, nz);
+      return bulgeAt(vi) != 0.0 && !IsFlatNormal(nx, ny, nz);
     };
 
     bool hasTilted = false;
@@ -495,7 +496,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       if (!isTiltedEdge(vi))
         continue;
       emitPolylineRun(runStart, vi, false);
-      float nx = 0.f, ny = 0.f, nz = 1.f;
+      double nx = 0.0, ny = 0.0, nz = 1.0;
       normalAt(vi, &nx, &ny, &nz);
       const ray3d::Vec3 pA{st.drawing.vertex(vi).x,
                            st.drawing.vertex(vi).y,
@@ -512,7 +513,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     }
     if (closed && nv >= 2 && isTiltedEdge(b - 1)) {
       emitPolylineRun(runStart, b - 1, false);
-      float nx = 0.f, ny = 0.f, nz = 1.f;
+      double nx = 0.0, ny = 0.0, nz = 1.0;
       normalAt(b - 1, &nx, &ny, &nz);
       const ray3d::Vec3 pA{st.drawing.vertex(static_cast<size_t>((b - 1))).x,
                            st.drawing.vertex(static_cast<size_t>((b - 1))).y,
@@ -541,13 +542,13 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     const EntityAttributes* at = AttrAt(st.drawing.cadAnnotationAttrs, i);
     if (CadAnnotationIsDimension(original)) {
       WriteDimensionAnnotation(dwg, hdr, tw, st, original, at, st.drawing.worldDocumentOriginX,
-                               st.drawing.worldDocumentOriginY, r2018Write, annotCtx, dimState);
+                               st.drawing.worldDocumentOriginY, /*onSheet=*/false, r2018Write, annotCtx, dimState);
       ++dimsWritten;
       continue;
     }
     // Issue #1685: AutoCAD reads an annotative object's height and frame at CANNOSCALE, which is written as
     // the active annotation scale, so annotative TEXT/MTEXT is written as it is drawn at that scale.
-    const float writtenMup = AnnotativeModelUnitsPerPlottedInch(original, nullptr, st.drawing.modelUnitsPerPlottedInch,
+    const double writtenMup = AnnotativeModelUnitsPerPlottedInch(original, nullptr, st.drawing.modelUnitsPerPlottedInch,
                                                                &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
     const double h = CadAnnotationHeightWorld(original, writtenMup);
     const CadAnnotation an = CadAnnotationAsDrawn(original, nullptr, st.drawing.modelUnitsPerPlottedInch,
@@ -559,7 +560,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       // row = (attach-1)/3), so a GoSurvey DWG and its DXF sibling place the box identically.
       // Issue #1667: on the rotated frame, not its unrotated box.
       const int attach = std::clamp(an.mtextAttach, 1, 9);
-      float insXl = 0.f, insYl = 0.f;
+      double insXl = 0.0, insYl = 0.0;
       CadMtextInsertionFromBox(an, &insXl, &insYl);
       dwg_point_3d p{};
       const bool tilted = CadAnnotationTilted(an);
@@ -576,10 +577,13 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       const CadFieldContext fctx = CadFieldContextFromState(st);
       const std::string fieldText = CadFieldTextForDwgExport(
           st, an.text, fctx, fldCtx.enabled);
-      std::string wire = AcadMtextWireFromRich(SanitizeDwgTextSymbols(fieldText), an.fontFamily, h);
+      std::string wire = DwgMtextWire(fieldText, an.fontFamily);
       Dwg_Entity_MTEXT* e = dwg_add_MTEXT(hdr, &p, bw, wire.c_str());
       if (e != nullptr) {
         e->text_height = h;
+        // Always written: AutoCAD's default factor 1 reads back as 5/3, not GoSurvey's 1.4.
+        e->linespace_factor = std::clamp(an.mtextBaselineSpacing * 0.6, 0.25, 4.0);
+        e->linespace_style = an.mtextExactSpacing ? 2 : 1;
         if (an.annotative)
           e->rect_height = CadMtextFrameHeight(an);
         e->attachment = static_cast<BITCODE_BS>(attach);
@@ -593,9 +597,9 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
           e->x_axis_dir.x = d.x;
           e->x_axis_dir.y = d.y;
           e->x_axis_dir.z = d.z;
-          e->extrusion.x = an.nx;
-          e->extrusion.y = an.ny;
-          e->extrusion.z = an.nz;
+          e->extrusion.x = ocs.zAxis.x;
+          e->extrusion.y = ocs.zAxis.y;
+          e->extrusion.z = ocs.zAxis.z;
         }
         if (r2018Write) {
           if (an.annotative)
@@ -613,7 +617,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         if (fldCtx.enabled && e->parent != nullptr && CadTextContainsFieldCodes(an.text)) {
           const std::string nativeWire = DwgExportPrepareAnnotationFieldText(
               &fldCtx, dwg, st, an.text, fctx, e->parent, blockOwnerHandle);
-          std::string nativeFlat = AcadMtextWireFromRich(SanitizeDwgTextSymbols(nativeWire), an.fontFamily, h);
+          std::string nativeFlat = DwgMtextWire(nativeWire, an.fontFamily);
           if (!nativeFlat.empty())
             e->text = dwg_add_u8_input(dwg, nativeFlat.c_str());
         }
@@ -629,15 +633,16 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         e->rotation = static_cast<double>(an.rotationRad);
         if (CadAnnotationTilted(an)) {
           // A tilted TEXT (issue #1700): insertion, elevation and angle in the OCS of its extrusion.
+          const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
           const ray3d::Vec3 q = CadAnnotationPlaneToLocal(an, an.insX, an.insY);
           const ray3d::Vec3 w{q.x + st.drawing.worldDocumentOriginX, q.y + st.drawing.worldDocumentOriginY, q.z};
-          const ray3d::Vec3 o = ucs::WorldToUcs(CadAnnotationPlaneAxes(an), w);
+          const ray3d::Vec3 o = ucs::WorldToUcs(ocs, w);
           e->ins_pt.x = o.x;
           e->ins_pt.y = o.y;
           e->elevation = o.z;
-          e->extrusion.x = an.nx;
-          e->extrusion.y = an.ny;
-          e->extrusion.z = an.nz;
+          e->extrusion.x = ocs.zAxis.x;
+          e->extrusion.y = ocs.zAxis.y;
+          e->extrusion.z = ocs.zAxis.z;
         }
         if (r2018Write && an.annotative && e->parent != nullptr)
           WriteAnnotativeEntityEed(dwg, e->parent, &an.annotativeVisibleScaleNames);
@@ -714,7 +719,11 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       continue;
     if (def.dynamicAnonymous)
       bh->anonymous = 1;
+    bh->explodable = 1;  // AutoCAD's own default; without it EXPLODE refuses the block there
     dwg_add_BLOCK(bh, def.name.c_str());
+    for (size_t i = 0; i < def.content.cadFilledRegions.size(); ++i)  // first, so they lie under the linework
+      WriteFilledRegionHatch(dwg, bh, tw, st, def.content.cadFilledRegions[i],
+                             AttrAt(def.content.cadFilledRegionAttrs, i), 0.0, 0.0, r2018Write, annotCtx);
     WriteBlockDefinitionGeometry(bh, def.content, tw, st.drawing.modelUnitsPerPlottedInch);
     for (const CadBlockAttrDef& ad : def.attrDefs) {
       if (ad.tag.empty())
@@ -794,13 +803,20 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       auto resolve = [&]() { return dwg->object[id].tio.entity->tio.INSERT; };
       const bool labelsVisible = SurveyPointLabelVisible(point, st.drawing.surveyPointStyles) &&
                                 SurveyPointNamedLabelVisible(point, st.drawing.surveyPointLabelStyles);
+      // Other CAD programs show only what the point's label style shows.
+      using Label = SurveyPointLabelStyle;
+      const Label shows = point.labelSuppressed ? Label::None : point.labelStyle;
+      const int hideNumber = labelsVisible && shows != Label::None && shows != Label::DescOnly &&
+                             shows != Label::NorthEast && shows != Label::ElevOnly && shows != Label::ElevDesc ? 0 : 1;
+      const int hideDescription = labelsVisible && (shows == Label::NumberDesc || shows == Label::DescOnly ||
+                                  shows == Label::NumberElevDesc || shows == Label::ElevDesc) ? 0 : 1;
       const double textHeight = std::max(radius * .8, 1.e-6);
-      if (auto* attr = dwg_add_ATTRIB(resolve(), textHeight, labelsVisible ? 0 : 1,
+      if (auto* attr = dwg_add_ATTRIB(resolve(), textHeight, hideNumber,
                                      &position, "NUMBER", std::to_string(point.id).c_str()))
-        attr->flags = labelsVisible ? 0 : 1;
-      if (auto* attr = dwg_add_ATTRIB(resolve(), textHeight, labelsVisible ? 0 : 1, &position, "DESCRIPTION",
+        attr->flags = static_cast<BITCODE_RC>(hideNumber);
+      if (auto* attr = dwg_add_ATTRIB(resolve(), textHeight, hideDescription, &position, "DESCRIPTION",
           point.description.empty() ? point.rawDescription.c_str() : point.description.c_str()))
-        attr->flags = labelsVisible ? 0 : 1;
+        attr->flags = static_cast<BITCODE_RC>(hideDescription);
       // LibreDWG's ATTRIB helper overwrites block_header with the owner space. Restore the marker.
       resolve()->block_header = dwg_add_handleref(dwg, 5, block->second, nullptr);
       EntityAttributes attrs;
@@ -809,6 +825,11 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         const auto& component = style->displayComponents[0];
         if (!component.layer.empty() && component.layer != "0") attrs.layer = component.layer;
         attrs.color = style->color;
+        if (attrs.color == "ByBlock") {  // the point's own color; its marker can be on another layer
+          const CadLayerRow* pointLayer = FindDrawingLayerRowCi(st, point.layer);
+          attrs.color = !point.color.empty() && point.color != "ByLayer" ? point.color
+                        : pointLayer != nullptr ? pointLayer->color : std::string("White");
+        }
         attrs.linetype = component.linetype;
       }
       apply(resolve()->parent, &attrs);
@@ -886,26 +907,18 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     }
   }
   for (size_t i = 0; i < st.drawing.userEllipses.size(); ++i) {
-    const CadEllipse& el = st.drawing.userEllipses[i];
+    const CadEllipse el = EllipseForExchange(st.drawing.userEllipses[i]);
     dwg_point_3d c{};
     world(el.cx, el.cy, el.z, &c);
     const double majLen =
         std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
     if (majLen < 1e-12)
       continue;
-    double ratio = static_cast<double>(el.ratio);
-    if (ratio <= 0.0 || ratio > 1.0)
-      ratio = 1.0;
-    Dwg_Entity_ELLIPSE* e = dwg_add_ELLIPSE(hdr, &c, majLen, ratio);
+    Dwg_Entity_ELLIPSE* e = dwg_add_ELLIPSE(hdr, &c, majLen, el.ratio);
     if (e == nullptr)
       continue;
     apply(e->parent, AttrAt(st.drawing.userEllAttrs, i));
-    e->sm_axis.x = static_cast<double>(el.majVx);
-    e->sm_axis.y = static_cast<double>(el.majVy);
-    e->sm_axis.z = 0.0;
-    e->axis_ratio = ratio;
-    e->start_angle = 0.0;
-    e->end_angle = 2.0 * kPi;
+    SetDwgEllipse(e, el);
   }
   // REQ-443 / #803: model-space splines in world coordinates (document origin shift).
   WriteSplineEntities(tw, hdr, st.drawing.cadSplines, st.drawing.cadSplineAttrs, world);

@@ -47,8 +47,8 @@ void RunSurfSwapEdge(AppCommandState& st, const std::string& args, std::vector<s
     log.push_back("SURFSWAPEDGE — x and y must be numbers.");
     return;
   }
-  float lx = 0.f;
-  float ly = 0.f;
+  double lx = 0.0;
+  double ly = 0.0;
   CadCoord::LocalFromWorld(st, wx, wy, &lx, &ly);
   CommitSurfSwapEdgeLocal(st, s, static_cast<double>(lx), static_cast<double>(ly), log);
 }
@@ -81,11 +81,11 @@ void RunSurfMovePoint(AppCommandState& st, const std::string& args, std::vector<
     log.push_back("SURFACEMOVEPOINT — coordinates must be numbers.");
     return;
   }
-  float lx1 = 0.f, ly1 = 0.f, lx2 = 0.f, ly2 = 0.f;
+  double lx1 = 0.0, ly1 = 0.0, lx2 = 0.0, ly2 = 0.0;
   CadCoord::LocalFromWorld(st, w1x, w1y, &lx1, &ly1);
   CadCoord::LocalFromWorld(st, w2x, w2y, &lx2, &ly2);
   CommitSurfMovePointLocal(st, s, static_cast<double>(lx1), static_cast<double>(ly1), static_cast<double>(lx2),
-                           static_cast<double>(ly2), static_cast<float>(w2z), log);
+                           static_cast<double>(ly2), w2z, log);
 }
 
 void RunSurfDelLine(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
@@ -112,8 +112,8 @@ void RunSurfDelLine(AppCommandState& st, const std::string& args, std::vector<st
     log.push_back("SURFDELLINE — x and y must be numbers.");
     return;
   }
-  float lx = 0.f;
-  float ly = 0.f;
+  double lx = 0.0;
+  double ly = 0.0;
   CadCoord::LocalFromWorld(st, wx, wy, &lx, &ly);
   CommitSurfDelLineLocal(st, s, static_cast<double>(lx), static_cast<double>(ly), log);
 }
@@ -175,8 +175,8 @@ void RunSurfDelPoint(AppCommandState& st, const std::string& args, std::vector<s
     log.push_back("SURFACEDELPOINT — x and y must be numbers.");
     return;
   }
-  float lx = 0.f;
-  float ly = 0.f;
+  double lx = 0.0;
+  double ly = 0.0;
   CadCoord::LocalFromWorld(st, wx, wy, &lx, &ly);
   CommitSurfDelPointLocal(st, s, static_cast<double>(lx), static_cast<double>(ly), log);
 }

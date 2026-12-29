@@ -63,9 +63,13 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec4 aColor;
 uniform mat4 uMVP;
 uniform vec4 uClipPlane;
+uniform vec4 uSlice;       // the middle of a point cloud slice, in the space of aPos
+uniform float uSliceHalf;  // half its thickness; 0 draws everything
 out vec4 vColor;
 void main() {
   gl_Position = uMVP * vec4(aPos, 1.0);
+  if (uSliceHalf > 0.0 && abs(dot(uSlice.xyz, aPos) + uSlice.w) > uSliceHalf)
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   gl_ClipDistance[0] = dot(uClipPlane.xyz, aPos) + uClipPlane.w;
   vColor = aColor;
 }
@@ -169,8 +173,9 @@ void main() {
 
 // Diffuse-lit triangles for the Shaded visual style (REQ-064 / ADR-026 (f)).
 //
-// A headlight: the light direction IS the view direction, so a surface facing the camera is fully
-// lit and one turning edge-on falls to ambient. That is what makes an orbit read as shape rather
+// A headlight held over the viewer's left shoulder: a surface facing the camera is nearly fully lit and
+// one turning edge-on falls to ambient. (Straight along the view, an isometric view lit the top and both
+// sides of a box exactly alike, and the solid read as a flat hexagon.) That is what makes an orbit read as shape rather
 // than as a flat silhouette, and it needs no light position, no scene lighting model and no
 // material system — the anti-requirement in ADR-025 (c) still holds.
 //
@@ -198,7 +203,10 @@ const std::string kShadedFs = std::string("#version 330 core\nin vec3 vNormal;\n
                               "uniform vec3 uViewDir;   // world-space direction the camera looks ALONG\n"
                               "uniform float uAmbient;\nout vec4 FragColor;\n") +
                               "void main() {\n  vec3 n = normalize(vNormal);\n"
-                              "  float d = abs(dot(n, normalize(uViewDir)));\n"
+                              "  vec3 v = normalize(uViewDir);\n"
+                              "  vec3 right = abs(v.z) > 0.999 ? vec3(1.0, 0.0, 0.0) : normalize(cross(v, vec3(0.0, 0.0, 1.0)));\n"
+                              "  vec3 light = normalize(v + 0.25 * right - 0.35 * cross(right, v));\n"
+                              "  float d = abs(dot(n, light));\n"
                               "  float i = uAmbient + (1.0 - uAmbient) * d;\n"
                               "  FragColor = vec4(uColor.rgb * i, uColor.a);\n}\n";
 
@@ -479,6 +487,8 @@ bool ViewportRenderer::EnsureShader() {
 
   glGenVertexArrays(1, &vaoGrid_);
   glGenBuffers(1, &vboGrid_);
+  glGenVertexArrays(1, &vaoGuide_);
+  glGenBuffers(1, &vboGuide_);
 
   // Textured quad for PDF underlays
   texProgram_ = BuildProgram({{GL_VERTEX_SHADER, kTexVs}, {GL_FRAGMENT_SHADER, kTexFs}});
@@ -504,6 +514,8 @@ void ViewportRenderer::DestroyShader() {
   if (vboTex_) { glDeleteBuffers(1, &vboTex_); vboTex_ = 0; }
   if (vaoTex_) { glDeleteVertexArrays(1, &vaoTex_); vaoTex_ = 0; }
   if (texProgram_) { glDeleteProgram(texProgram_); texProgram_ = 0; }
+  if (vboGuide_) { glDeleteBuffers(1, &vboGuide_); vboGuide_ = 0; }
+  if (vaoGuide_) { glDeleteVertexArrays(1, &vaoGuide_); vaoGuide_ = 0; }
   if (vboGrid_) {
     glDeleteBuffers(1, &vboGrid_);
     vboGrid_ = 0;

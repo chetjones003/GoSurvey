@@ -191,7 +191,7 @@ class PointStylePreview : public QWidget {
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.fillRect(rect(), QColor(33, 40, 48));
+    painter.fillRect(rect(), QtDefaultModelBackground());
     const auto& marker = m_Style.displayComponents[SurveyPointStyleMarkerComponent(SurveyPointStyleView::Plan)];
     const auto& label = m_Style.displayComponents[SurveyPointStyleLabelComponent(SurveyPointStyleView::Plan)];
     const double half = std::min(width(), height()) * 0.18;
@@ -214,7 +214,7 @@ class PointStylePreview : public QWidget {
       painter.drawText(QPointF(x, origin.y() + QFontMetricsF(font).height()), QStringLiteral("Description"));
     }
     if (!marker.visible && !label.visible) {
-      painter.setPen(QColor(139, 153, 167));
+      painter.setPen(QColor(QtNeutral(true, 12)));
       painter.drawText(rect(), Qt::AlignCenter, QStringLiteral("Marker and label are hidden in plan"));
     }
   }
@@ -229,7 +229,7 @@ QIcon CustomMarkerIcon(unsigned customMarker, unsigned overlay, bool dark) {
   pm.fill(Qt::transparent);
   QPainter painter(&pm);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  painter.setPen(QPen(dark ? QColor(220, 227, 234) : QColor(42, 50, 60), 1.3));
+  painter.setPen(QPen(QColor(QtNeutral(dark, 18)), 1.3));
   painter.translate(14, 14);
   SurveyPointStyleDefinition glyph;
   glyph.markerType = 1;
@@ -333,7 +333,7 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
   infoForm->addRow(QStringLiteral("Name:"), nameEdit);
   auto* validationLabel = new QLabel(infoCard);
   validationLabel->setObjectName(QStringLiteral("psValidationLabel"));
-  validationLabel->setStyleSheet(QStringLiteral("color:#e06c5c; font-size:11px;"));
+  QtSetTone(validationLabel, "error");
   validationLabel->setVisible(false);
   infoForm->addRow(QString(), validationLabel);
   auto* descEdit = new QPlainTextEdit(Utf8(working.description), infoCard);
@@ -672,7 +672,7 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
   for (int r = 0; r < 2; ++r) {
     auto* row = new QTreeWidgetItem(displayTable, {r == 0 ? QStringLiteral("Marker") : QStringLiteral("Label")});
     row->setSizeHint(0, QSize(0, 32));
-    row->setForeground(7, QColor(139, 153, 167));
+    row->setForeground(7, QColor(QtNeutral(dark, 12)));
     row->setText(7, QStringLiteral("ByBlock"));
     row->setToolTip(7, QStringLiteral("Plot styles are not used by GoSurvey."));
     ComponentRow& ui = componentRows[r];
@@ -868,7 +868,7 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
       auto* row = new QTreeWidgetItem(parent, {property, value});
       row->setFlags(Qt::ItemIsEnabled);
       row->setSizeHint(0, QSize(0, 27));
-      row->setForeground(1, dark ? QColor(200, 212, 224) : QColor(42, 52, 64));
+      row->setForeground(1, QColor(QtNeutral(dark, 16)));
     };
     auto* info = AddCategoryRow(summaryTree, QStringLiteral("Information"), dark);
     addRow(info, QStringLiteral("Name"), nameEdit->text());

@@ -66,6 +66,7 @@ struct PipeRunSession final : CommandSession {
 struct PipeFitSession final : CommandSession {
   int runIndex = -1;
   CadPipePartType partType = CadPipePartType::None;
+  std::string secondSize;  ///< the branch's or small end's, when one was given
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::PipeFit; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -102,7 +103,7 @@ struct FeatureLineSession final : CommandSession {
   bool pendingPoint = false;
   double pendingX = 0.0;
   double pendingY = 0.0;
-  float pendingDefaultZ = 0.f;
+  double pendingDefaultZ = 0.0;
   bool nextIsElevPoint = false;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::FeatureLine; }

@@ -7,8 +7,8 @@
 // ORTHO. When \p ortho is FALSE this is a NO-OP: the point keeps its true position so draw commands
 // commit at any angle. That no-op-when-off guarantee is what makes ORTHO disable-able (REQ-047).
 // Pure + header-only so the commit and rubber-band paths share one tested implementation.
-// Generic over the coordinate type: LINE/POLYLINE drafting runs it in double so a locked axis keeps
-// the anchor's exact coordinate (ADR-054); other callers still pass float.
+// Generic over the coordinate type: drafting runs it in double so a locked axis keeps
+// the anchor's exact coordinate (ADR-054); the rubber-band preview may pass float.
 template <class T>
 inline void OrthoConstrainPoint(T anchorX, T anchorY, T* x, T* y, bool ortho) {
   if (!ortho || !x || !y)

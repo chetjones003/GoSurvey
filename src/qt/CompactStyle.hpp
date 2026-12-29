@@ -9,8 +9,12 @@ public:
   int pixelMetric(PixelMetric metric, const QStyleOption* option, const QWidget* widget) const override;
 };
 
-/// For a page of fields that scrolls, marked with the property "wheelNeedsFocus": the wheel passes over a field on to
-/// the page unless the user has chosen that field, so scrolling never changes a value. Installs once per application.
+/// Installs the app-wide input wheel guard and spinbox editing polish once per application:
+/// - Mouse wheel and trackpad scrolling over QAbstractSpinBox, QComboBox (when closed), QSlider, and QDial
+///   never mutates the field value (whether focused or unfocused) and forwards smoothly to the nearest
+///   enclosing scroll area.
+/// - Spinboxes clamp cleanly to the nearest valid value, keep the caret out of trailing suffixes on click,
+///   and select the full numeric value on double-click (even across decimal points).
 void InstallWheelNeedsFocus();
 
 /// Polishes menus and QComboBox dropdown popups across the application with clean translucent rounded corners,

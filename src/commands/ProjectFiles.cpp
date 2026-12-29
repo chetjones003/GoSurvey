@@ -1,6 +1,6 @@
 #include "ProjectFiles.hpp"
 
-#include "io/src/ProjectTurnover.hpp"
+#include "GoSurvey/IO/E57Setups.hpp"
 #include "GoSurvey/IO/PdfPlacementJson.hpp"
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
 #include "io/src/DwgIo.hpp"
@@ -35,11 +35,6 @@ const Session* FindSession(const AppCommandState& st, std::uint32_t uid) {
   return nullptr;
 }
 
-std::uint32_t ActiveProjectUid(const AppCommandState& st) {
-  const int i = st.activeDrawingIdx;
-  return i >= 1 && i < static_cast<int>(st.drawingTabs.size()) ? st.drawingTabs[static_cast<size_t>(i)].projectUid : 0u;
-}
-
 projfiles::Role RoleOf(Kind k) {
   return (k == Kind::Pdf || k == Kind::PdfTrack) ? projfiles::Role::Pdf : projfiles::Role::PointCloud;
 }
@@ -59,12 +54,17 @@ std::shared_ptr<const CadPointCloud> PointCloudAt(const CadPointCloud& pc, const
                                                   std::vector<std::string>& log) {
   auto moved = std::make_shared<CadPointCloud>(pc);
   moved->sourcePath = file;
-  moved->cloudCachePath = file + ".gscloud";
+  moved->cloudCachePath = file + (pointcloud_e57::IsPlacedCache(pc.cloudCachePath) ? pointcloud_e57::kPlacedCacheSuffix : ".gscloud");
   moved->octree = {};
-  const pointcloudcache::OpenResult opened = pointcloudcache::Open(moved->cloudCachePath);
-  if (opened.ok)
+  const pointcloudcache::OpenResult opened = pointcloudcache::Open(moved->cloudCachePath, moved->view);
+  if (opened.ok) {
     moved->octree = opened.cache.octree;
-  else
+    if (const std::string lost = pointcloudcache::MissingClassLayer(opened.cache); !lost.empty()) {
+      log.push_back("Point cloud " + fs::u8path(file).filename().u8string() + " - " + lost);
+      moved->view = opened.cache.view;
+      moved->sampleStale = true;  // its classes came from that file
+    }
+  } else
     log.push_back("Point cloud " + fs::u8path(file).filename().u8string() + " - .gscloud cache unavailable (" +
                   opened.errorMessage + "); showing preview sample only until re-imported.");
   return moved;
@@ -109,6 +109,7 @@ CadSurface MakeLocalSurfaceReference(const CadSurface& source, const AppCommandS
   reference.name = name;
   reference.sourcePointGroups.clear();
   reference.sourcePointFiles.clear();
+  reference.scan = {};
   reference.addedPointXyz.clear();
   reference.deletedPointPicks.clear();
   reference.movedPoints.clear();
@@ -172,7 +173,7 @@ void RepointOpenDrawings(AppCommandState& st, std::uint32_t uid,
 }  // namespace
 
 bool RequestProjectAttach(AppCommandState& st, Kind kind, const std::string& path, std::vector<std::string>&) {
-  const Session* s = FindSession(st, ActiveProjectUid(st));
+  const Session* s = FindSession(st, ActiveOrHomeProjectUid(st));
   if (s == nullptr || s->readOnly || path.empty())
     return false;
   projfiles::AttachPlan plan;
@@ -235,10 +236,10 @@ int TrackProjectFiles(AppCommandState& st, std::uint32_t uid, const std::vector<
 }
 
 bool RefreshProjectFiles(AppCommandState& st, std::vector<std::string>& log) {
-  const std::uint32_t uid = ActiveProjectUid(st);
+  const std::uint32_t uid = ActiveOrHomeProjectUid(st);
   const Session* s = FindSession(st, uid);
   if (s == nullptr) {
-    log.push_back("Refresh - this drawing is not in a project.");
+    log.push_back("Refresh - open a project first.");
     return false;
   }
   if (s->readOnly) {
@@ -261,10 +262,10 @@ bool RefreshProjectFiles(AppCommandState& st, std::vector<std::string>& log) {
 }
 
 bool AddPdfToProject(AppCommandState& st, const std::string& path, std::vector<std::string>& log) {
-  const std::uint32_t uid = ActiveProjectUid(st);
+  const std::uint32_t uid = ActiveOrHomeProjectUid(st);
   const Session* s = FindSession(st, uid);
   if (s == nullptr || path.empty()) {
-    log.push_back("Add PDF - open a project drawing first.");
+    log.push_back("Add PDF - open a project first.");
     return false;
   }
   if (s->readOnly) {
@@ -335,7 +336,7 @@ bool CompleteProjectAttach(AppCommandState& st, AttachAnswer answer, std::vector
 }
 
 void SyncProjectFilesOnSave(AppCommandState& st, int tabIdx, const std::string& savedPath,
-                            std::vector<std::string>& log) {
+                            const DrawingContent& content, std::vector<std::string>& log) {
   if (tabIdx < 1 || tabIdx >= static_cast<int>(st.drawingTabs.size()))
     return;
   Session* s = FindSessionMut(st, st.drawingTabs[static_cast<size_t>(tabIdx)].projectUid);
@@ -345,17 +346,25 @@ void SyncProjectFilesOnSave(AppCommandState& st, int tabIdx, const std::string& 
   if (rel.empty())
     return;
   std::vector<projfiles::Attached> clouds, pdfs;
-  for (const auto& pc : st.drawing.cadPointClouds)
+  for (const auto& pc : content.cadPointClouds)
     if (pc && !pc->sourcePath.empty())
       clouds.push_back({fs::u8path(pc->sourcePath), {}});
   // REQ-511 image paths use the same project-file association lifecycle as point-cloud sources;
   // their placements remain in the drawing trailer's modelImages array.
-  for (const CadRasterImage& image : st.drawing.cadRasterImages)
+  for (const CadRasterImage& image : content.cadRasterImages)
     if (!image.path.empty()) clouds.push_back({fs::u8path(image.path), {}});
-  for (const PdfAttachment& a : st.drawing.pdfAttachments)
+  // Field photos (#1868): track copied Photos/ files alongside the drawing so TURNOVER & PACKPROJECT bundle them.
+  for (const auto& photo : content.fieldPhotos) {
+    if (photo.relativePath.empty()) continue;
+    const fs::path stored = fs::u8path(photo.relativePath);
+    const fs::path resolved = stored.is_absolute() ? stored : (s->project.Folder() / stored);
+    std::error_code ec;
+    if (fs::is_regular_file(resolved, ec)) clouds.push_back({resolved, {}});
+  }
+  for (const PdfAttachment& a : content.pdfAttachments)
     if (!a.filePath.empty())
       pdfs.push_back({fs::u8path(a.filePath),
-                      PdfPlacementToJson(a, st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY).dump()});
+                      PdfPlacementToJson(a, content.worldDocumentOriginX, content.worldDocumentOriginY).dump()});
   if (!projfiles::SyncDrawing(&s->project, rel, clouds, pdfs))
     return;
   std::string err;
@@ -464,49 +473,90 @@ projfiles::Health ProjectHealthFor(const AppCommandState& st, std::uint32_t proj
 bool CopyProjectLinksIn(AppCommandState& st, std::uint32_t projectUid, std::vector<std::string>& log,
                         size_t* converted) {
   *converted = 0;
-  Session* s = FindSessionMut(st, projectUid);
+  const Session* s = FindSession(st, projectUid);
   if (s == nullptr || s->readOnly) {
     log.push_back("Project Health - the project is read-only; nothing was copied.");
     return false;
   }
-  const projfiles::CopyLinksResult r = projfiles::CopyLinksIn(&s->project);
-  for (const std::string& f : r.failed)
-    log.push_back("Project Health - could not copy " + f);
+  gsproj::Project copied = s->project;
+  const projfiles::CopyLinksResult r = projfiles::CopyLinksIn(&copied);
   *converted = r.converted;
-  if (r.converted == 0)
+  return KeepCopiedLinks(st, projectUid, copied, r, log);
+}
+
+bool KeepCopiedLinks(AppCommandState& st, std::uint32_t projectUid, const gsproj::Project& copied,
+                     const projfiles::CopyLinksResult& result, std::vector<std::string>& log) {
+  for (const std::string& f : result.failed)
+    log.push_back("Project Health - could not copy " + f);
+  if (result.converted == 0)
     return true;
+  Session* s = FindSessionMut(st, projectUid);
+  if (s == nullptr || s->readOnly)
+    return false;
+  const std::vector<gsproj::TrackedItem> before = s->project.items;
+  s->project.items = copied.items;
   std::string err;
   if (!gsproj::Save(s->project, &err)) {
+    s->project.items = before;
     log.push_back("Project Health - the project file could not be saved: " + err);
     return false;
   }
-  RepointOpenDrawings(st, projectUid, r.moved, log);
-  log.push_back("Project Health - copied " + std::to_string(r.converted) + " linked file(s) into the project.");
+  RepointOpenDrawings(st, projectUid, result.moved, log);
+  log.push_back("Project Health - copied " + std::to_string(result.converted) + " linked file(s) into the project.");
   return true;
 }
 
-bool CreateProjectTurnover(AppCommandState& st, std::uint32_t projectUid, const std::string& recipient,
-                           const std::vector<std::string>& chosen, bool acknowledged,
-                           std::vector<std::string>& log) {
+bool RestoreMissingProjectFile(AppCommandState& st, std::uint32_t projectUid, const std::string& itemPath,
+                               const std::string& pickedPath, std::vector<std::string>& log) {
   Session* s = FindSessionMut(st, projectUid);
   if (s == nullptr || s->readOnly) {
-    log.push_back("Turnover - the project is read-only; nothing was written.");
+    log.push_back("Project Health - the project is read-only; nothing was changed.");
     return false;
   }
-  projturn::Record rec;
+  const std::vector<gsproj::TrackedItem> before = s->project.items;
+  std::pair<std::string, std::string> moved;
   std::string err;
-  if (!projturn::Create(&s->project, recipient, chosen, static_cast<std::int64_t>(std::time(nullptr)),
-                        ProjectHealthFor(st, projectUid), acknowledged, &rec, &err)) {
-    log.push_back("Turnover - " + err);
+  if (!projfiles::RestoreMissing(&s->project, itemPath, fs::u8path(pickedPath), &moved, &err)) {
+    log.push_back("Project Health - " + err);
     return false;
   }
-  log.push_back("Turnover - recorded " + std::to_string(rec.items.size()) + " file(s) for " + rec.recipient + " on " +
-                rec.date + " (" + rec.file + ").");
+  if (!moved.second.empty()) {
+    if (!gsproj::Save(s->project, &err)) {
+      s->project.items = before;
+      // The copy was made just now; left behind, it would block trying again.
+      std::error_code ec;
+      for (const fs::path& sidecar : projfiles::ScanSidecars(fs::u8path(moved.second)))
+        fs::remove(sidecar, ec);
+      fs::remove(fs::u8path(moved.second), ec);
+      log.push_back("Project Health - the project file could not be saved: " + err);
+      return false;
+    }
+    RepointOpenDrawings(st, projectUid, {moved}, log);
+  }
+  log.push_back("Project Health - '" + itemPath + "' was restored.");
+  return true;
+}
+
+bool ForgetMissingProjectFile(AppCommandState& st, std::uint32_t projectUid, const std::string& itemPath,
+                              std::vector<std::string>& log) {
+  Session* s = FindSessionMut(st, projectUid);
+  if (s == nullptr || s->readOnly) {
+    log.push_back("Project Health - the project is read-only; nothing was changed.");
+    return false;
+  }
+  const std::vector<gsproj::TrackedItem> before = s->project.items;
+  std::string err;
+  if (!projfiles::ForgetMissing(&s->project, itemPath, &err) || !gsproj::Save(s->project, &err)) {
+    s->project.items = before;
+    log.push_back("Project Health - " + err);
+    return false;
+  }
+  log.push_back("Project Health - '" + itemPath + "' was removed from the project's file list.");
   return true;
 }
 
 bool CreateSurfaceDataShortcut(AppCommandState& st, size_t surfaceIndex, std::vector<std::string>& log) {
-  const std::uint32_t uid = ActiveProjectUid(st);
+  const std::uint32_t uid = st.activeDrawingIdx > 0 ? ActiveOrHomeProjectUid(st) : 0u;  // the source is a drawing's surface
   Session* session = FindSessionMut(st, uid);
   if (!session) { log.push_back("Data Shortcut — open a project drawing first."); return false; }
   if (session->readOnly) { log.push_back("Data Shortcut — this project is read-only; no shortcut was created."); return false; }
@@ -546,7 +596,7 @@ save_shortcut:
 bool CreateSurfaceReference(AppCommandState& st, const std::string& requestedSourceRel,
                             std::uint64_t sourceSurfaceId,
                             const std::string& referenceName, std::vector<std::string>& log) {
-  Session* session = FindSessionMut(st, ActiveProjectUid(st));
+  Session* session = FindSessionMut(st, st.activeDrawingIdx > 0 ? ActiveOrHomeProjectUid(st) : 0u);
   if (!session) { log.push_back("Create Surface Reference — open a project drawing first."); return false; }
   if (session->readOnly) { log.push_back("Create Surface Reference — this project is read-only; no reference was created."); return false; }
   if (!sourceSurfaceId || !gsproj::IsSafeRelativePath(requestedSourceRel) || referenceName.empty() ||

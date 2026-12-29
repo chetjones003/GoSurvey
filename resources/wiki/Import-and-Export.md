@@ -6,6 +6,7 @@
 | **DXF** (ASCII) | ✔ | ✔ | File → Import DXF… / Export DXF… |
 | **DWG** | ✔ | ✔ | File → Import DWG… / Export DWG… |
 | **CSV** — survey points | ✔ | ✔ | `IMPORTPOINTS` / `EXPORTPOINTS` |
+| **Excel `.xlsx`, Google Sheets `.csv`, Carlson `.fld`, Civil 3D `.fdb_x`/`.f2f_x`/Desc Keys, GoSurvey `.json`** — Field-to-Finish code libraries & template sets | ✔ | ✔ *(`.xlsx`, `.csv`, `.json`)* | `F2FLIBRARY` / `F2FTEMPLATE` → Import… / Export… |
 | **JSON** — survey point database | ✔ | ✔ | Viewpoints / Create points panel |
 | **FBK** — Autodesk Field Book | ✔ | — | Traverse Editor → Import .fbk… |
 | **STAR\*NET .dat** — MicroSurvey raw data | ✔ | — | Traverse Editor → Import StarNet .dat… |
@@ -37,7 +38,7 @@ independent annotative scale. DXF export uses the R2018 format so this viewport 
 |---|---|
 | **HEADER** | Drawing limits, extents, system variables, `$HANDSEED`, `$INSUNITS` from the `UNITS` insertion-units setting, and — when survey points are present — `$PDMODE` / `$PDSIZE` so POINT entities display as an X |
 | **TABLES** | LAYER (with plot-style pointers), VIEW, UCS, VPORT, APPID, DIMSTYLE, BLOCK_RECORD with canonical `*Model_Space` / `*Paper_Space` names |
-| **ENTITIES** | Lines, circles, arcs, ellipses, polylines, text, mtext, aligned dimensions, with layers, ACI colours, lineweights, and model-space ownership |
+| **ENTITIES** | Lines, circles, arcs, ellipses and elliptical arcs, polylines, text, mtext, aligned dimensions, with layers, colors, lineweights, hatches, and model-space ownership |
 | **OBJECTS** | A minimal named-object dictionary, so hosts like Civil 3D accept the file |
 
 **Survey points** are written as native `POINT` / `AcDbPoint` entities at world coordinates, with
@@ -48,6 +49,16 @@ DXF reader still sees a plain valid POINT.
 **Text** is placed by its baseline, as AutoCAD places it (TEXT group 10), in DXF and DWG alike: in
 model space, in blocks and on sheets, so text read from an AutoCAD file lands where AutoCAD shows it.
 
+**Colors, lineweights and layers** survive in both directions. ByLayer and ByBlock objects stay that way, index
+colors keep their number, and true colors are written exactly. So is an object's transparency. A layer keeps its color,
+linetype, lineweight and plot setting, and stays off, frozen or locked.
+
+**Hatches** keep their pattern, angle and scale in model space, on sheets and inside blocks, and arcs in a hatch's
+boundary are followed. A pattern that is not in GoSurvey's pattern library keeps its name but has no lines, and the log
+names it.
+
+**Dimensions** in model space, on sheets and in blocks are written as described below.
+
 The log reports `DXF export — wrote <path>`. Anything excluded is stated:
 `DXF export — excluded …`.
 
@@ -57,7 +68,7 @@ The log reports `DXF export — wrote <path>`. Anything excluded is stated:
 
 ### Import — File → Import DXF…
 
-Brings in model-space geometry: lines, circles, arcs, ellipses, polylines, and common annotations.
+Brings in model-space geometry: lines, circles, arcs, ellipses and elliptical arcs, polylines, and common annotations.
 
 | Behaviour | Detail |
 |---|---|
@@ -121,6 +132,7 @@ Autodesk's object enabler. No third-party reader can reach them.
 - The save dialog offers the DWG versions supported by GoSurvey's writer. `QSAVE` preserves the version of a named DWG when the writer supports it.
 - Set `FILEDIA` to `0` to use command-line prompts for drawing saves that need a destination. At the format prompt, press Enter to keep the default or enter a supported DWG release year. Paths can contain spaces. Enter `~` to open the save dialog, or set `FILEDIA` back to `1` to use dialogs by default.
 - Saving a DWG that came from AutoCAD or Civil 3D keeps its units (including US Survey Feet), limits, current layer, annotation scale list and current annotation scale, layout names and AutoCAD's standard visual styles. A polyline drawn on a tilted plane is saved as the same tilted polyline.
+- Blocks are saved as blocks, wherever they are turned, tilted, mirrored or stretched, and AutoCAD can explode them.
 - Dimension text that AutoCAD stores with formatting codes, such as an angular dimension's `90°01'33"`, opens as the text AutoCAD shows and saves back with the same formatting. Text below the dimension line (`\X`) opens as a second line.
 - Supported AutoCAD 2010 and later tables open with their cell text and row and column sizes. Saving a flat imported table as an AutoCAD 2018 DWG keeps it editable. Older DWG formats and DXF use grid lines and cell text.
 - Before saving a drawing with unsupported Civil 3D or AutoCAD Architecture objects, table content, or other known source losses, GoSurvey shows a warning. **Show Details** lists affected classes and counts. Choose **Cancel** to keep the original file untouched. The command log records those details after a save.
@@ -129,38 +141,12 @@ During Test Block, run `BCLOSE` to return to the block editor and again to retur
 
 **File → Import DWG… / Export DWG…**
 
-DWG goes through an **external converter**. The menu items stay disabled until one is found:
+GoSurvey reads and writes DWG itself. No AutoCAD, ODA File Converter or other program is needed. The one
+exception is `IMPORTMODEL` on a `.dwg`, which turns 3D solids into a mesh and needs `accoreconsole.exe`
+from an installed AutoCAD, or another converter named by `GOSURVEY_DWG_CONVERTER`.
 
-> *DWG needs a converter: install the free ODA File Converter, or set `GOSURVEY_DWG_CONVERTER` to
-> ODAFileConverter.exe or accoreconsole.exe.*
-
-| Converter | Notes |
-|---|---|
-| **ODA File Converter** | Free, from opendesign.com |
-| **accoreconsole.exe** | Present on machines with AutoCAD installed |
-| **`GOSURVEY_DWG_CONVERTER`** | Environment variable pointing at either executable |
-
-Hovering an enabled menu item shows which converter is in use.
-
-### Export warning
-
-Because DWG is written **through DXF**, export is lossy, and GoSurvey says so before it writes:
-
-> *GoSurvey writes DWG through DXF, so this export drops:*
-> - block definitions and inserts (geometry is written exploded)
-> - elevations, block attributes, multileaders and tables
-> - Civil 3D objects, proxies and anything else GoSurvey does not model
-
-If the target file already exists, the dialog escalates:
-*"\<file\> already exists. Overwriting it will permanently discard the data listed above."* with an
-**Overwrite** button.
-
-Import is subject to the same modelling limits in reverse.
-
-Failures name the cause — a missing converter, a timeout, a file that is not a DWG
-(`is not a DWG file (no AC#### format tag)`), an empty output, or a converter exit code.
-
-> Native DWG reading, with no converter, is planned.
+Anything a DWG cannot hold is listed before the file is written. A failed import names the cause, for example
+`is not a DWG file (no AC#### format tag)`.
 
 ---
 
@@ -232,15 +218,15 @@ Import reads the three kinds of ground data that LandXML carries:
 |---|---|---|
 | `CgPoints/CgPoint` | Survey points | The `name` must be a positive whole number (the point number). `desc` and `code` are kept. |
 | `Surfaces/Surface` with `surfType="TIN"` | TIN surface | Keeps the source triangle faces when supplied and omits faces marked invisible. Point-only surfaces are triangulated on import. A surface whose name already exists is skipped. |
-| `PlanFeatures/PlanFeature` | Feature lines | Consecutive `Line` segments become one feature line. A gap starts a new feature line. A closing segment marks it closed. |
+| `PlanFeatures/PlanFeature` | Feature lines | Consecutive `Line` and circular `Curve` segments become one feature line, with its curves kept as true arcs. A gap starts a new feature line. A closing segment marks it closed. |
 
 - **Units.** The file's `linearUnit` is converted to the drawing's unit (inch, foot, US survey foot, millimeter, meter). A file with no unit, or a unitless drawing, keeps the values as written and says so in the log.
 - **Point numbers that already exist.** Those points are not written at once. The Qt editor asks **Overwrite** (replace the existing point) or **Offset** (keep both, adding the number you enter). Cancel writes none of them.
-- **Skipped items.** Curves, grid or non-TIN surfaces, repeated point numbers, and non-numeric coordinates are skipped. Each one is named in the log, and the rest of the file still imports.
+- **Skipped items.** Spirals, curves with no centre point, grid or non-TIN surfaces, repeated point numbers, and non-numeric coordinates are skipped. Each one is named in the log, and the rest of the file still imports.
 - **Failures.** A file that cannot be read, is not XML, or is not LandXML changes nothing.
 - **Undo.** The import is one undo step. A point-number answer is a separate step.
 
-Export writes the drawing's survey points, built TIN surfaces and feature lines as LandXML 1.2, in northing-easting-elevation order.
+Export writes the drawing's survey points, built TIN surfaces and feature lines as LandXML 1.2, in northing-easting-elevation order. Curves in a feature line are written as true arcs.
 
 ## 3D models — `IMPORTMODEL`
 
@@ -303,8 +289,6 @@ Set the visual style to **Shaded** and use `ORBIT` to look at an imported model.
 | Civil 3D points did not import | They are custom objects, absent from the DXF | Export a PNEZD CSV from Civil 3D |
 | DXF import wiped my points | It should not — points are kept by design | Check the log; if IDs collided you were prompted to overwrite or offset |
 | Some entities did not export | The type has no export branch yet | Read the `DXF export — excluded …` line; see [[Known Limitations]] |
-| DWG menu items are greyed out | No converter found | Install the ODA File Converter, or set `GOSURVEY_DWG_CONVERTER` |
-| DWG export lost blocks | Block definitions and inserts are written as exploded geometry | Recreate blocks in the receiving program if needed |
 | `IMPORTMODEL` refuses the scale | Zero or non-finite | Give a non-zero finite number |
 | A DXF import zoomed out to nothing | An outlier entity at a wild coordinate | The log prints both the full and the outlier-excluded bounding box — find and delete it, then `ZE` |
 | LandXML import asked about point numbers | The file has point numbers already used in this drawing | Choose Overwrite to replace them, or Offset to keep both |

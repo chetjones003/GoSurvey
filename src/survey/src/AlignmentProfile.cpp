@@ -1,4 +1,5 @@
 #include "GoSurvey/Survey/AlignmentProfile.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -36,7 +37,7 @@ ProfileSample CurveSample(const VerticalPoint& pt, double g1, double g2, double 
 std::string Fmt(const char* format, double a) {
   // Two stations near 1e308 print to about 320 characters each, so a message needs room for both.
   char buf[1024];
-  std::snprintf(buf, sizeof(buf), format, a);
+  PrintRounded(buf, sizeof(buf), format, a);
   return buf;
 }
 
@@ -52,7 +53,7 @@ ProfileSample Finish(ProfileSample s) {
 std::string Fmt2(const char* format, double a, double b) {
   // Two stations near 1e308 print to about 320 characters each, so a message needs room for both.
   char buf[1024];
-  std::snprintf(buf, sizeof(buf), format, a, b);
+  PrintRounded(buf, sizeof(buf), format, a, b);
   return buf;
 }
 

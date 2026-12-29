@@ -10,7 +10,7 @@ namespace MultileaderStyles {
 inline void BakeOntoMultileaderLabel(CadAnnotation& label, const MultileaderStyle& sty) {
   if (label.kind != CadAnnotation::Kind::Mtext)
     return;
-  label.plottedHeightInches = std::max(sty.textSizeInches, 0.01f);
+  label.plottedHeightInches = std::max(sty.textSizeInches, 0.01);
   if (!sty.textFont.empty())
     label.fontFamily = sty.textFont;
 }

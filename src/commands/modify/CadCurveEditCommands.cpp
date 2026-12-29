@@ -5,6 +5,8 @@
 #include "modify/CadCurveEditInternal.hpp"
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
+#include <GoSurvey/Document/EntityKindSnap.hpp>
 #include <GoSurvey/Geometry/curveintersect.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include <GoSurvey/Geometry/spline.hpp>
@@ -51,7 +53,7 @@
 
 /// with a stated reason (REQ-201) — mirrors `CommitOffsetSigned`'s `switch(e.type)` shape.
 static bool ApplyLengthenToEntity(AppCommandState& st, const SelectedEntity& e, bool nearFirst,
-                                  float newLength, std::vector<std::string>& log) {
+                                  double newLength, std::vector<std::string>& log) {
   switch (e.type) {
   case SelectedEntity::Type::LineSeg:
     return ApplyLengthenToLine(st, e.index, nearFirst, newLength, log);
@@ -71,17 +73,17 @@ static bool ApplyLengthenToEntity(AppCommandState& st, const SelectedEntity& e, 
 /// which end is nearest the pick" for the identical eligible set (Line, open Polyline,
 /// non-full-circle Arc). \p cmdName names the caller in every refusal message (REQ-201) so EXTEND
 /// doesn't log a misleading "LENGTHEN —" reason while it's the active command.
-static bool LengthenEligibility(const AppCommandState& st, const SelectedEntity& e, float pickX, float pickY,
-                                bool* outNearFirst, float* outCurLen, const char* cmdName,
+static bool LengthenEligibility(const AppCommandState& st, const SelectedEntity& e, double pickX, double pickY,
+                                bool* outNearFirst, double* outCurLen, const char* cmdName,
                                 std::vector<std::string>& log) {
-  constexpr float kTwoPi = 6.28318530717958647692f;
+  constexpr double kTwoPi = 6.28318530717958647692;
   switch (e.type) {
   case SelectedEntity::Type::LineSeg: {
     const size_t k = static_cast<size_t>(e.index);
     if (k >= st.drawing.lineCount())
       return false;
-    const float x0 = static_cast<float>(st.drawing.line(k).x0), y0 = static_cast<float>(st.drawing.line(k).y0);
-    const float x1 = static_cast<float>(st.drawing.line(k).x1), y1 = static_cast<float>(st.drawing.line(k).y1);
+    const double x0 = st.drawing.line(k).x0, y0 = st.drawing.line(k).y0;
+    const double x1 = st.drawing.line(k).x1, y1 = st.drawing.line(k).y1;
     *outNearFirst = NearerToFirstPoint(pickX, pickY, x0, y0, x1, y1);
     *outCurLen = std::hypot(x1 - x0, y1 - y0);
     return true;
@@ -90,16 +92,16 @@ static bool LengthenEligibility(const AppCommandState& st, const SelectedEntity&
     if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userArcs.size())
       return false;
     const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
-    if (std::fabs(std::fabs(a.sweepRad) - kTwoPi) < 1e-4f) {
+    if (std::fabs(std::fabs(a.sweepRad) - kTwoPi) < 1e-4) {
       log.push_back(std::string(cmdName) + " — 1 full-circle arc ignored: a full circle has no end to lengthen from.");
       return false;
     }
-    const float sx = static_cast<float>(a.cx + a.r * std::cos(a.startRad));
-    const float sy = static_cast<float>(a.cy + a.r * std::sin(a.startRad));
-    const float ex = static_cast<float>(a.cx + a.r * std::cos(a.startRad + a.sweepRad));
-    const float ey = static_cast<float>(a.cy + a.r * std::sin(a.startRad + a.sweepRad));
+    const double sx = a.cx + a.r * std::cos(a.startRad);
+    const double sy = a.cy + a.r * std::sin(a.startRad);
+    const double ex = a.cx + a.r * std::cos(a.startRad + a.sweepRad);
+    const double ey = a.cy + a.r * std::sin(a.startRad + a.sweepRad);
     *outNearFirst = NearerToFirstPoint(pickX, pickY, sx, sy, ex, ey);
-    *outCurLen = ArcLengthOf(static_cast<float>(a.r), a.sweepRad);
+    *outCurLen = ArcLengthOf(a.r, a.sweepRad);
     return true;
   }
   case SelectedEntity::Type::Polyline: {
@@ -117,8 +119,8 @@ static bool LengthenEligibility(const AppCommandState& st, const SelectedEntity&
     const size_t a0 = static_cast<size_t>(v0), a1 = (static_cast<size_t>(v1)- 1);
     if (a1 >= st.drawing.vertexCount())
       return false;
-    *outNearFirst = NearerToFirstPoint(pickX, pickY, static_cast<float>(st.drawing.vertex(a0).x), static_cast<float>(st.drawing.vertex(a0).y),
-                                       static_cast<float>(st.drawing.vertex(a1).x), static_cast<float>(st.drawing.vertex(a1).y));
+    *outNearFirst = NearerToFirstPoint(pickX, pickY, st.drawing.vertex(a0).x, st.drawing.vertex(a0).y,
+                                       static_cast<double>(st.drawing.vertex(a1).x), st.drawing.vertex(a1).y);
     *outCurLen = PolylineOpenLengthOf(st, pi);
     return true;
   }
@@ -150,57 +152,32 @@ static bool LengthenEligibility(const AppCommandState& st, const SelectedEntity&
 // those functions already consume.
 // ============================================================================================
 
-/// Appends `e`'s geometry (from the MODEL-space stores) as curveisect boundary shapes. One `Seg`
-/// per Line/Polyline edge, one `Conic` for Circle/Arc/Ellipse. No existing helper produces
-/// curveisect types from a SelectedEntity — TRIM's own `CollectCutSegments` produces raw
-/// tessellated floats, not analytic shapes — so this is new, and (like LENGTHEN's length/endpoint
-/// functions) written for reuse by BREAK/FILLET (steps 4/6).
+static bool PolylineIsClosed(const AppCommandState& st, int pi) {
+  return static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() &&
+         st.drawing.userPolylineClosed[static_cast<size_t>(pi)] != 0;
+}
+
+static bool PaperPolylineIsClosed(const PaperLayout& L, int pi) {
+  return static_cast<size_t>(pi) < L.paperPolyClosed.size() && L.paperPolyClosed[static_cast<size_t>(pi)] != 0;
+}
+
+/// The end segment's new length if it ran on to the nearest boundary; an arc runs on round its own circle.
+static bool FindExtendPolylineTarget(const std::vector<curveisect::Seg>& segs, const std::vector<curveisect::Conic>& conics,
+                                     const PolyVerts& corners, bool nearFirst, double* outNewLength);
+
+/// Appends `e`'s geometry as boundary shapes: straight edges, and flat curves over the part that is drawn.
 static void AppendModelBoundaryShapes(const AppCommandState& st, const SelectedEntity& e,
                                       std::vector<curveisect::Seg>* segs, std::vector<curveisect::Conic>* conics) {
-  using T = SelectedEntity::Type;
-  if (e.type == T::LineSeg) {
-    const size_t k = static_cast<size_t>(e.index);
-    if (k >= st.drawing.lineCount())
-      return;
-    segs->push_back({{st.drawing.line(k).x0, st.drawing.line(k).y0},
-                     {st.drawing.line(k).x1, st.drawing.line(k).y1}});
-  } else if (e.type == T::Circle) {
-    if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.circleCount())
-      return;
-    const CadCircleRecord c = st.drawing.circle(static_cast<size_t>(e.index));
-    conics->push_back(curveisect::MakeCircle(c.cx, c.cy, c.r));
-  } else if (e.type == T::Arc) {
-    if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userArcs.size())
-      return;
-    const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
-    conics->push_back(curveisect::MakeArc(a.cx, a.cy, a.r, a.startRad, a.sweepRad));
-  } else if (e.type == T::Ellipse) {
-    if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userEllipses.size())
-      return;
-    const CadEllipse& el = st.drawing.userEllipses[static_cast<size_t>(e.index)];
-    conics->push_back(curveisect::MakeEllipse(el.cx, el.cy, el.majVx, el.majVy, el.ratio));
-  } else if (e.type == T::Polyline) {
-    const int pi = e.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
-      return;
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-    for (int vi = v0; vi + 1 < v1; ++vi) {
-      const size_t a = static_cast<size_t>(vi), b = (static_cast<size_t>(vi)+ 1);
-      if (b >= st.drawing.vertexCount())
-        break;
-      segs->push_back({{st.drawing.vertex(a).x, st.drawing.vertex(a).y},
-                       {st.drawing.vertex(b).x, st.drawing.vertex(b).y}});
-    }
-    if (static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)] &&
-        v1 - v0 >= 2) {
-      const size_t a = (static_cast<size_t>(v1)- 1), b = static_cast<size_t>(v0);
-      segs->push_back({{st.drawing.vertex(a).x, st.drawing.vertex(a).y},
-                       {st.drawing.vertex(b).x, st.drawing.vertex(b).y}});
-    }
-  }
-  // Annotation/FeatureLine/Surface/Mesh/PdfUnderlay/FilledRegion are refused before this is
-  // called (REQ-201) — matches TRIM's own boundary-edge refusal set.
+  const std::optional<EntityKind> kind = EntityKindForSelection(e.type);
+  if (!kind)
+    return;
+  std::vector<GoSurvey::Document::EntitySnapChord> chords;
+  std::vector<GoSurvey::Document::EntityIntersectionCurve> curves;
+  GoSurvey::Document::CollectEntityIntersectionShapes(st.drawing, EntityRef{*kind, e.index}, &chords, &curves);
+  for (const auto& c : chords)
+    segs->push_back({{c.a.x, c.a.y}, {c.b.x, c.b.y}});
+  for (const auto& k : curves)
+    conics->push_back(k.k);
 }
 
 /// Storage-agnostic: finds the nearest point along the ray from (fixedX,fixedY) through
@@ -212,24 +189,24 @@ static void AppendModelBoundaryShapes(const AppCommandState& st, const SelectedE
 /// the fixed point via \p outNewLength — the same currency ApplyLengthenToLine/ToPolylineEnd
 /// already consume, so the caller just calls them with it.
 static bool FindExtendLineTarget(const std::vector<curveisect::Seg>& segs, const std::vector<curveisect::Conic>& conics,
-                                 float fixedX, float fixedY, float movingX, float movingY, float* outNewLength) {
-  const float dx = movingX - fixedX, dy = movingY - fixedY;
-  const float curLen = std::hypot(dx, dy);
-  if (curLen < 1e-9f)
+                                 double fixedX, double fixedY, double movingX, double movingY, double* outNewLength) {
+  const double dx = movingX - fixedX, dy = movingY - fixedY;
+  const double curLen = std::hypot(dx, dy);
+  if (curLen < 1e-9)
     return false;
-  const float ux = dx / curLen, uy = dy / curLen;
-  constexpr float kExtendLen = 1.0e6f;  // generous relative to any real drawing's coordinate range
+  const double ux = dx / curLen, uy = dy / curLen;
+  constexpr double kExtendLen = 1.0e6;  // generous relative to any real drawing's coordinate range
   const curveisect::Seg query{{fixedX, fixedY}, {fixedX + ux * kExtendLen, fixedY + uy * kExtendLen}};
-  const float curT = curLen / kExtendLen;
-  constexpr float kEpsT = 1e-7f;
+  const double curT = curLen / kExtendLen;
+  constexpr double kEpsT = 1e-6 / kExtendLen;  // a gap smaller than a millionth is already touching
   bool found = false;
-  float bestT = 0.f;
+  double bestT = 0.0;
   std::vector<curveisect::Hit2> hits;
   for (const auto& s : segs) {
     hits.clear();
     curveisect::IntersectSegSeg(query, s, &hits);
     for (const auto& h : hits) {
-      const float t = static_cast<float>(h.tA);
+      const double t = h.tA;
       if (t > curT + kEpsT && (!found || t < bestT)) {
         found = true;
         bestT = t;
@@ -240,7 +217,7 @@ static bool FindExtendLineTarget(const std::vector<curveisect::Seg>& segs, const
     hits.clear();
     curveisect::IntersectSegConic(query, c, &hits);
     for (const auto& h : hits) {
-      const float t = static_cast<float>(h.tA);
+      const double t = h.tA;
       if (t > curT + kEpsT && (!found || t < bestT)) {
         found = true;
         bestT = t;
@@ -261,28 +238,28 @@ static bool FindExtendLineTarget(const std::vector<curveisect::Seg>& segs, const
 /// `ApplyLengthenToArc` already applies). Returns the equivalent `newLength` for that function to
 /// consume directly, so the `startRad`/`sweepRad` update itself is never re-derived here.
 static bool FindExtendArcTarget(const std::vector<curveisect::Seg>& segs, const std::vector<curveisect::Conic>& conics,
-                                float cx, float cy, float r, float startRad, float sweepRad, bool nearFirst,
-                                float* outNewLength) {
-  if (r < 1e-6f)
+                                double cx, double cy, double r, double startRad, double sweepRad, bool nearFirst,
+                                double* outNewLength) {
+  if (r < 1e-6)
     return false;
   const curveisect::Conic full = curveisect::MakeCircle(cx, cy, r);
-  const float reference = nearFirst ? startRad : (startRad + sweepRad);
-  const bool ccwExtend = nearFirst ? (sweepRad <= 0.f) : (sweepRad > 0.f);
-  constexpr float kTwoPi = 6.28318530717958647692f;
-  constexpr float kEpsAngle = 1e-6f;
+  const double reference = nearFirst ? startRad : (startRad + sweepRad);
+  const bool ccwExtend = nearFirst ? (sweepRad <= 0.0) : (sweepRad > 0.0);
+  constexpr double kTwoPi = 6.28318530717958647692;
+  const double kEpsAngle = 1e-6 / r;  // a gap smaller than a millionth is already touching
   bool found = false;
-  float bestD = 0.f;
+  double bestD = 0.0;
   std::vector<curveisect::Hit2> hits;
   auto consider = [&](double thetaD) {
-    const float theta = static_cast<float>(thetaD);
-    float d;
+    const double theta = thetaD;
+    double d;
     if (ccwExtend) {
       d = std::fmod(theta - reference, kTwoPi);
-      if (d <= 0.f)
+      if (d <= 0.0)
         d += kTwoPi;
     } else {
       d = std::fmod(reference - theta, kTwoPi);
-      if (d <= 0.f)
+      if (d <= 0.0)
         d += kTwoPi;
     }
     if (d > kEpsAngle && (!found || d < bestD)) {
@@ -302,18 +279,29 @@ static bool FindExtendArcTarget(const std::vector<curveisect::Seg>& segs, const 
     for (const auto& h : hits)
       consider(h.tB);
   }
-  if (!found)
+  // A crossing on the arc itself is reached only after a full turn: the arc does not get there.
+  if (!found || std::fabs(sweepRad) + bestD > kTwoPi - kEpsAngle)
     return false;
   *outNewLength = r * (std::fabs(sweepRad) + bestD);
   return true;
 }
 
+static bool FindExtendPolylineTarget(const std::vector<curveisect::Seg>& segs, const std::vector<curveisect::Conic>& conics,
+                                     const PolyVerts& corners, bool nearFirst, double* outNewLength) {
+  const PolyVert& a = corners[nearFirst ? 0 : corners.size() - 2];
+  const PolyVert& b = corners[nearFirst ? 1 : corners.size() - 1];
+  if (const BulgeArcSpan arc = BulgeArc(a.x, a.y, b.x, b.y, a.bulge); arc.valid)
+    return FindExtendArcTarget(segs, conics, arc.cx, arc.cy, arc.radius, arc.startAngle, arc.sweep, nearFirst, outNewLength);
+  const PolyVert &fixed = nearFirst ? b : a, &moving = nearFirst ? a : b;
+  return FindExtendLineTarget(segs, conics, fixed.x, fixed.y, moving.x, moving.y, outNewLength);
+}
+
 /// Resolves the current mode+value into one target length. Percent/Total need the entity's
 /// current length (`curLen`); DElta only needs its own typed value.
-static float LengthenResolveTargetLength(const AppCommandState& st, float curLen) {
+static double LengthenResolveTargetLength(const AppCommandState& st, double curLen) {
   switch (st.lengthenMode) {
   case AppCommandState::LengthenMode::Delta:   return curLen + st.lengthenDeltaValue;
-  case AppCommandState::LengthenMode::Percent: return curLen * (st.lengthenPercentValue / 100.f);
+  case AppCommandState::LengthenMode::Percent: return curLen * (st.lengthenPercentValue / 100.0);
   case AppCommandState::LengthenMode::Total:   return st.lengthenTotalValue;
   case AppCommandState::LengthenMode::Dynamic: return curLen;  // unused — Dynamic resolves live, see HandleLengthenViewportPick
   }
@@ -383,7 +371,7 @@ static bool TryLengthenModeToggle(AppCommandState& st, stepengine::LengthenSessi
 
 static void LengthenBeginValuePromptForPick(AppCommandState& st, stepengine::LengthenSession& sess,
                                             const SelectedEntity& hit, bool nearFirst,
-                                            float curLen, std::vector<std::string>& log) {
+                                            double curLen, std::vector<std::string>& log) {
   using LM = AppCommandState::LengthenMode;
   using LP = stepengine::LengthenPhase;
   sess.pendingEntity = hit;
@@ -406,7 +394,7 @@ static void LengthenBeginValuePromptForPick(AppCommandState& st, stepengine::Len
     break;
   }
   char buf[224];
-  std::snprintf(buf, sizeof(buf), "LENGTHEN — current length %.3f. %s — %s",
+  PrintRounded(buf, sizeof(buf), "LENGTHEN — current length %.3f. %s — %s",
                 static_cast<double>(curLen), LengthenModeName(st.lengthenMode), prompt);
   log.push_back(buf);
 }
@@ -415,8 +403,8 @@ static bool LengthenApplyPendingPick(AppCommandState& st, stepengine::LengthenSe
                                      std::vector<std::string>& log) {
   if (!sess.pendingApplyOnValue)
     return false;
-  const float curLen = sess.pendingCurrentLength;
-  const float newLen = LengthenResolveTargetLength(st, curLen);
+  const double curLen = sess.pendingCurrentLength;
+  const double newLen = LengthenResolveTargetLength(st, curLen);
   if (ApplyLengthenToEntity(st, sess.pendingEntity, sess.pendingNearFirst, newLen, log)) {
     log.push_back("LENGTHEN — length " + std::to_string(curLen) + " -> " + std::to_string(newLen) + ".");
     BumpCadGpuCache(st);
@@ -451,7 +439,7 @@ bool HandleLengthenText(AppCommandState& st, const std::string& lineIn, std::vec
     }
   }
   if (sess->phase == LP::WaitDeltaValue) {
-    float v = 0.f;
+    double v = 0.0;
     if (!ParseOneFloat(line, &v) || !std::isfinite(v)) {
       log.push_back("LENGTHEN DElta — must be a finite number (may be negative).");
       return false;
@@ -465,8 +453,8 @@ bool HandleLengthenText(AppCommandState& st, const std::string& lineIn, std::vec
     return true;
   }
   if (sess->phase == LP::WaitPercentValue) {
-    float v = 0.f;
-    if (!ParseOneFloat(line, &v) || !(v > 0.f) || !std::isfinite(v)) {
+    double v = 0.0;
+    if (!ParseOneFloat(line, &v) || !(v > 0.0) || !std::isfinite(v)) {
       log.push_back("LENGTHEN Percent — must be a positive finite number.");
       return false;
     }
@@ -479,8 +467,8 @@ bool HandleLengthenText(AppCommandState& st, const std::string& lineIn, std::vec
     return true;
   }
   if (sess->phase == LP::WaitTotalValue) {
-    float v = 0.f;
-    if (!ParseOneFloat(line, &v) || !(v > 0.f) || !std::isfinite(v)) {
+    double v = 0.0;
+    if (!ParseOneFloat(line, &v) || !(v > 0.0) || !std::isfinite(v)) {
       log.push_back("LENGTHEN Total — must be a positive finite number.");
       return false;
     }
@@ -493,8 +481,8 @@ bool HandleLengthenText(AppCommandState& st, const std::string& lineIn, std::vec
     return true;
   }
   if (sess->phase == LP::WaitDynamicTarget) {
-    float v = 0.f;
-    if (!ParseOneFloat(line, &v) || !(v > 0.f) || !std::isfinite(v)) {
+    double v = 0.0;
+    if (!ParseOneFloat(line, &v) || !(v > 0.0) || !std::isfinite(v)) {
       log.push_back("LENGTHEN DYnamic — must be a positive finite new length, or click in the viewport.");
       return false;
     }
@@ -509,7 +497,7 @@ bool HandleLengthenText(AppCommandState& st, const std::string& lineIn, std::vec
 }
 
 static bool LengthenDynamicTargetLength(const AppCommandState& st, const stepengine::LengthenSession& sess,
-                                        float wx, float wy, float* outLen) {
+                                        double wx, double wy, double* outLen) {
   const SelectedEntity& e = sess.pendingEntity;
   const bool nearFirst = sess.pendingNearFirst;
   switch (e.type) {
@@ -517,55 +505,59 @@ static bool LengthenDynamicTargetLength(const AppCommandState& st, const stepeng
     const size_t k = static_cast<size_t>(e.index);
     if (k >= st.drawing.lineCount())
       return false;
-    const float x0 = static_cast<float>(st.drawing.line(k).x0), y0 = static_cast<float>(st.drawing.line(k).y0);
-    const float x1 = static_cast<float>(st.drawing.line(k).x1), y1 = static_cast<float>(st.drawing.line(k).y1);
-    const float fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
-    const float movingX = nearFirst ? x0 : x1, movingY = nearFirst ? y0 : y1;
-    const float dx = movingX - fixedX, dy = movingY - fixedY;
-    const float curLen = std::hypot(dx, dy);
-    if (curLen < 1e-9f)
+    const double x0 = st.drawing.line(k).x0, y0 = st.drawing.line(k).y0;
+    const double x1 = st.drawing.line(k).x1, y1 = st.drawing.line(k).y1;
+    const double fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
+    const double movingX = nearFirst ? x0 : x1, movingY = nearFirst ? y0 : y1;
+    const double dx = movingX - fixedX, dy = movingY - fixedY;
+    const double curLen = std::hypot(dx, dy);
+    if (curLen < 1e-9)
       return false;
-    const float ux = dx / curLen, uy = dy / curLen;
-    *outLen = std::max((wx - fixedX) * ux + (wy - fixedY) * uy, 1e-6f);
+    const double ux = dx / curLen, uy = dy / curLen;
+    *outLen = std::max((wx - fixedX) * ux + (wy - fixedY) * uy, 1e-6);
     return true;
   }
   case SelectedEntity::Type::Polyline: {
     const int pi = e.index;
     if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
       return false;
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-    if (v1 - v0 < 2)
+    const PolyVerts corners = PolylineVertsOf(st, pi);
+    if (corners.size() < 2)
       return false;
-    const int movingVi = nearFirst ? v0 : (v1 - 1);
-    const int fixedVi = nearFirst ? (v0 + 1) : (v1 - 2);
-    const size_t mIdx = static_cast<size_t>(movingVi), fIdx = static_cast<size_t>(fixedVi);
-    if (mIdx >= st.drawing.vertexCount() || fIdx >= st.drawing.vertexCount())
+    const size_t end = nearFirst ? 0 : corners.size() - 2;
+    const PolyVert &a = corners[end], &b = corners[end + 1];
+    const double segLen = PolySegmentLength(corners, end);
+    if (segLen < 1e-9)
       return false;
-    const float fx = static_cast<float>(st.drawing.vertex(fIdx).x), fy = static_cast<float>(st.drawing.vertex(fIdx).y);
-    const float mx = static_cast<float>(st.drawing.vertex(mIdx).x), my = static_cast<float>(st.drawing.vertex(mIdx).y);
-    const float segLen = std::hypot(mx - fx, my - fy);
-    if (segLen < 1e-9f)
-      return false;
-    const float ux = (mx - fx) / segLen, uy = (my - fy) / segLen;
-    const float proj = (wx - fx) * ux + (wy - fy) * uy;
-    const float curTotal = PolylineOpenLengthOf(st, pi);
-    *outLen = std::max(curTotal - segLen + proj, 1e-6f);
+    double target = 0.0;
+    if (const BulgeArcSpan arc = BulgeArc(a.x, a.y, b.x, b.y, a.bulge); arc.valid) {
+      constexpr double kTwoPi = 6.28318530717958647692;
+      const double fixedAngle = nearFirst ? arc.startAngle + arc.sweep : arc.startAngle;
+      const double way = (arc.sweep >= 0.0) != nearFirst ? 1.0 : -1.0;
+      double turn = std::fmod(way * (std::atan2(wy - arc.cy, wx - arc.cx) - fixedAngle), kTwoPi);
+      if (turn < 0.0)
+        turn += kTwoPi;
+      target = arc.radius * turn;
+    } else {
+      const PolyVert &fixed = nearFirst ? b : a, &moving = nearFirst ? a : b;
+      target = ((wx - fixed.x) * (moving.x - fixed.x) + (wy - fixed.y) * (moving.y - fixed.y)) / segLen;
+    }
+    *outLen = std::max(PolyPlanLength(corners, false) - segLen + target, 1e-6);
     return true;
   }
   case SelectedEntity::Type::Arc: {
     if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userArcs.size())
       return false;
     const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
-    if (a.r < 1e-6f)
+    if (a.r < 1e-6)
       return false;
-    const float pickAngle = static_cast<float>(std::atan2(wy - a.cy, wx - a.cx));
-    const float fixedAngle = nearFirst ? (a.startRad + a.sweepRad) : a.startRad;
+    const double pickAngle = std::atan2(wy - a.cy, wx - a.cx);
+    const double fixedAngle = nearFirst ? (a.startRad + a.sweepRad) : a.startRad;
     // Bounded to a half-circle of drag range either way (NormalizeAngleRadMinusPiToPi) — a
     // deliberately simple, directionally-honest live-preview approximation; a change larger than
     // that is what Total mode's typed value is for.
-    const float delta = static_cast<float>(NormalizeAngleRadMinusPiToPi(pickAngle - fixedAngle));
-    *outLen = static_cast<float>(std::max<double>(a.r * std::fabs(delta), 1e-6));
+    const double delta = NormalizeAngleRadMinusPiToPi(pickAngle - fixedAngle);
+    *outLen = std::max<double>(a.r * std::fabs(delta), 1e-6);
     return true;
   }
   default:
@@ -576,13 +568,13 @@ static bool LengthenDynamicTargetLength(const AppCommandState& st, const stepeng
 /// Model-space + floating-model-space viewport-pick handler for LENGTHEN — called from
 /// SubmitViewportPickImpl, the exact site RECT's history warns a new command must not go missing
 /// from.
-void HandleLengthenViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void HandleLengthenViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* sess = st.sessionAs<stepengine::LengthenSession>();
   if (!sess)
     return;
   using LP = stepengine::LengthenPhase;
   if (sess->phase == LP::WaitDynamicTarget) {
-    float newLen = 0.f;
+    double newLen = 0.0;
     if (!LengthenDynamicTargetLength(st, *sess, wx, wy, &newLen)) {
       log.push_back("LENGTHEN DYnamic — could not resolve a length from that pick; try again.");
       return;
@@ -597,13 +589,13 @@ void HandleLengthenViewportPick(AppCommandState& st, float wx, float wy, std::ve
   if (sess->phase != LP::WaitSelectOrMode)
     return;
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
     log.push_back("LENGTHEN — nothing under cursor; try again.");
     return;
   }
   bool nearFirst = false;
-  float curLen = 0.f;
+  double curLen = 0.0;
   if (!LengthenEligibility(st, hit, wx, wy, &nearFirst, &curLen, "LENGTHEN", log))
     return;
   if (st.lengthenMode == AppCommandState::LengthenMode::Dynamic) {
@@ -618,7 +610,7 @@ void HandleLengthenViewportPick(AppCommandState& st, float wx, float wy, std::ve
     LengthenBeginValuePromptForPick(st, *sess, hit, nearFirst, curLen, log);
     return;
   }
-  const float newLen = LengthenResolveTargetLength(st, curLen);
+  const double newLen = LengthenResolveTargetLength(st, curLen);
   if (ApplyLengthenToEntity(st, hit, nearFirst, newLen, log)) {
     log.push_back("LENGTHEN — length " + std::to_string(curLen) + " -> " + std::to_string(newLen) + ".");
     BumpCadGpuCache(st);
@@ -626,16 +618,16 @@ void HandleLengthenViewportPick(AppCommandState& st, float wx, float wy, std::ve
 }
 
 // Extend the object under (wx, wy), at its end nearest the pick, to the nearest of \p boundaries.
-static void ExtendEntityToBoundaries(AppCommandState& st, float wx, float wy, const std::vector<SelectedEntity>& boundaries,
+static void ExtendEntityToBoundaries(AppCommandState& st, double wx, double wy, const std::vector<SelectedEntity>& boundaries,
                                      std::vector<std::string>& log) {
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
     log.push_back("EXTEND — nothing under cursor; try again.");
     return;
   }
   bool nearFirst = false;
-  float curLen = 0.f;
+  double curLen = 0.0;
   if (!LengthenEligibility(st, hit, wx, wy, &nearFirst, &curLen, "EXTEND", log))
     return;
 
@@ -644,37 +636,24 @@ static void ExtendEntityToBoundaries(AppCommandState& st, float wx, float wy, co
   for (const auto& b : boundaries)
     AppendModelBoundaryShapes(st, b, &segs, &conics);
 
-  float newLen = 0.f;
+  double newLen = 0.0;
   bool found = false;
   if (hit.type == SelectedEntity::Type::Arc) {
     const CadArc& a = st.drawing.userArcs[static_cast<size_t>(hit.index)];
-    found = FindExtendArcTarget(segs, conics, static_cast<float>(a.cx), static_cast<float>(a.cy), static_cast<float>(a.r), a.startRad, a.sweepRad, nearFirst, &newLen);
+    found = FindExtendArcTarget(segs, conics, a.cx, a.cy, a.r, a.startRad, a.sweepRad, nearFirst, &newLen);
   } else if (hit.type == SelectedEntity::Type::LineSeg) {
     const size_t k = static_cast<size_t>(hit.index);
-    const float x0 = static_cast<float>(st.drawing.line(k).x0), y0 = static_cast<float>(st.drawing.line(k).y0);
-    const float x1 = static_cast<float>(st.drawing.line(k).x1), y1 = static_cast<float>(st.drawing.line(k).y1);
-    const float fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
-    const float movingX = nearFirst ? x0 : x1, movingY = nearFirst ? y0 : y1;
+    const double x0 = st.drawing.line(k).x0, y0 = st.drawing.line(k).y0;
+    const double x1 = st.drawing.line(k).x1, y1 = st.drawing.line(k).y1;
+    const double fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
+    const double movingX = nearFirst ? x0 : x1, movingY = nearFirst ? y0 : y1;
     found = FindExtendLineTarget(segs, conics, fixedX, fixedY, movingX, movingY, &newLen);
-  } else {  // Polyline — ray-cast along the LOCAL last-segment's own direction (the two vertices
-            // ApplyLengthenToPolylineEnd itself extends between), not the whole polyline's global
-            // first-to-last chord: for a bent (3+ vertex) polyline those directions differ, and the
-            // chord would find a boundary hit that the actual per-segment mutation then misses.
-    const int pi = hit.index;
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-    const int movingVi = nearFirst ? v0 : (v1 - 1);
-    const int fixedVi = nearFirst ? (v0 + 1) : (v1 - 2);
-    const size_t mIdx = static_cast<size_t>(movingVi), fIdx = static_cast<size_t>(fixedVi);
-    const float fixedX = static_cast<float>(st.drawing.vertex(fIdx).x), fixedY = static_cast<float>(st.drawing.vertex(fIdx).y);
-    const float movingX = static_cast<float>(st.drawing.vertex(mIdx).x), movingY = static_cast<float>(st.drawing.vertex(mIdx).y);
-    const float segLen = std::hypot(movingX - fixedX, movingY - fixedY);
-    float newSegLen = 0.f;
-    found = FindExtendLineTarget(segs, conics, fixedX, fixedY, movingX, movingY, &newSegLen);
+  } else {  // Polyline — run the LAST segment on along its own line or arc, not the first-to-last chord
+    const PolyVerts corners = PolylineVertsOf(st, hit.index);
+    double newSegLen = 0.0;
+    found = FindExtendPolylineTarget(segs, conics, corners, nearFirst, &newSegLen);
     if (found)
-      newLen = curLen - segLen + newSegLen;  // curLen is the polyline's current TOTAL length
-                                              // (LengthenEligibility/PolylineOpenLengthOf) — the
-                                              // currency ApplyLengthenToPolylineEnd expects.
+      newLen = curLen - PolySegmentLength(corners, nearFirst ? 0 : corners.size() - 2) + newSegLen;
   }
   if (!found) {
     log.push_back("EXTEND — 1 object does not reach a boundary edge in that direction.");
@@ -686,7 +665,7 @@ static void ExtendEntityToBoundaries(AppCommandState& st, float wx, float wy, co
   }
 }
 
-void CadExtendEntityAt(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void CadExtendEntityAt(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   std::vector<SelectedEntity> boundaries;
   for (const EntityKind kind : {EntityKind::Line, EntityKind::Polyline, EntityKind::Circle, EntityKind::Arc, EntityKind::Ellipse}) {
     const std::vector<EntityAttributes>* attrs = GoSurvey::Document::EntityAttrsForKind(st.drawing, kind);
@@ -705,14 +684,14 @@ void CadExtendEntityAt(AppCommandState& st, float wx, float wy, std::vector<std:
   ExtendEntityToBoundaries(st, wx, wy, boundaries, log);
 }
 
-void HandleExtendViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void HandleExtendViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ext = st.sessionAs<stepengine::ExtendSession>();
   if (!ext)
     return;
   using EP = stepengine::ExtendPhase;
   if (ext->phase == EP::SelectBoundaries) {
     SelectedEntity hit{};
-    float d2 = 0.f;
+    double d2 = 0.0;
     if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
       log.push_back("EXTEND — no object at pick.");
       return;
@@ -760,17 +739,17 @@ void HandleExtendViewportPick(AppCommandState& st, float wx, float wy, std::vect
 /// paper entity, and which end is nearest the pick", mirroring the model-space
 /// `LengthenEligibility` this same pair shares there. \p cmdName names the caller in refusal
 /// messages (REQ-201).
-static bool PaperLengthenEligibility(const PaperLayout& L, const PaperEntityRef& ref, float pickXIn, float pickYIn,
-                                     bool* outNearFirst, float* outCurLen, const char* cmdName,
+static bool PaperLengthenEligibility(const PaperLayout& L, const PaperEntityRef& ref, double pickXIn, double pickYIn,
+                                     bool* outNearFirst, double* outCurLen, const char* cmdName,
                                      std::vector<std::string>& log) {
-  constexpr float kTwoPi = 6.28318530717958647692f;
+  constexpr double kTwoPi = 6.28318530717958647692;
   switch (ref.type) {
   case PaperEntityRef::Type::Line: {
     const size_t k = static_cast<size_t>(ref.index) * 6;
     if (k + 5 >= L.paperLines.size())
       return false;
-    const float x0 = L.paperLines[k], y0 = L.paperLines[k + 1];
-    const float x1 = L.paperLines[k + 3], y1 = L.paperLines[k + 4];
+    const double x0 = L.paperLines[k], y0 = L.paperLines[k + 1];
+    const double x1 = L.paperLines[k + 3], y1 = L.paperLines[k + 4];
     *outNearFirst = NearerToFirstPoint(pickXIn, pickYIn, x0, y0, x1, y1);
     *outCurLen = std::hypot(x1 - x0, y1 - y0);
     return true;
@@ -779,15 +758,15 @@ static bool PaperLengthenEligibility(const PaperLayout& L, const PaperEntityRef&
     if (ref.index < 0 || static_cast<size_t>(ref.index) >= L.paperArcs.size())
       return false;
     const CadArc& a = L.paperArcs[static_cast<size_t>(ref.index)];
-    if (std::fabs(std::fabs(a.sweepRad) - kTwoPi) < 1e-4f) {
+    if (std::fabs(std::fabs(a.sweepRad) - kTwoPi) < 1e-4) {
       log.push_back(std::string(cmdName) + " — 1 full-circle arc ignored: a full circle has no end to lengthen from.");
       return false;
     }
-    const float sx = static_cast<float>(a.cx + a.r * std::cos(a.startRad)), sy = static_cast<float>(a.cy + a.r * std::sin(a.startRad));
-    const float ex = static_cast<float>(a.cx + a.r * std::cos(a.startRad + a.sweepRad));
-    const float ey = static_cast<float>(a.cy + a.r * std::sin(a.startRad + a.sweepRad));
+    const double sx = a.cx + a.r * std::cos(a.startRad), sy = a.cy + a.r * std::sin(a.startRad);
+    const double ex = a.cx + a.r * std::cos(a.startRad + a.sweepRad);
+    const double ey = a.cy + a.r * std::sin(a.startRad + a.sweepRad);
     *outNearFirst = NearerToFirstPoint(pickXIn, pickYIn, sx, sy, ex, ey);
-    *outCurLen = ArcLengthOf(static_cast<float>(a.r), a.sweepRad);
+    *outCurLen = ArcLengthOf(a.r, a.sweepRad);
     return true;
   }
   case PaperEntityRef::Type::Polyline: {
@@ -807,12 +786,7 @@ static bool PaperLengthenEligibility(const PaperLayout& L, const PaperEntityRef&
       return false;
     *outNearFirst = NearerToFirstPoint(pickXIn, pickYIn, L.paperPolyVerts[a0], L.paperPolyVerts[a0 + 1],
                                        L.paperPolyVerts[a1], L.paperPolyVerts[a1 + 1]);
-    float total = 0.f;
-    for (int vi = v0; vi + 1 < v1; ++vi) {
-      const size_t a = static_cast<size_t>(vi) * 3, b = (static_cast<size_t>(vi)+ 1) * 3;
-      total += std::hypot(L.paperPolyVerts[b] - L.paperPolyVerts[a], L.paperPolyVerts[b + 1] - L.paperPolyVerts[a + 1]);
-    }
-    *outCurLen = total;
+    *outCurLen = PolyPlanLength(PaperPolylineVertsOf(L, pi), false);
     return true;
   }
   default:
@@ -825,7 +799,7 @@ static bool PaperLengthenEligibility(const PaperLayout& L, const PaperEntityRef&
 /// holding the other end fixed — the paper-store equivalent of `ApplyLengthenToLine`/`ToArc`/
 /// `ToPolylineEnd`, used by both paper LENGTHEN and paper EXTEND so the Line/Arc/Polyline math
 
-bool ApplyLengthenToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, float pickXIn, float pickYIn,
+bool ApplyLengthenToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, double pickXIn, double pickYIn,
                                 std::vector<std::string>& log) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
   if (!L)
@@ -836,7 +810,7 @@ bool ApplyLengthenToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, 
     return false;
   }
   bool nearFirst = false;
-  float curLen = 0.f;
+  double curLen = 0.0;
   if (!PaperLengthenEligibility(*L, ref, pickXIn, pickYIn, &nearFirst, &curLen, "LENGTHEN", log))
     return false;
   if (!st.lengthenModeValueSet) {
@@ -845,7 +819,7 @@ bool ApplyLengthenToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, 
     // pick cannot be completed here. It can still be worth something: eligibility now runs FIRST,
     // so the pick at least reports what the object measures instead of being a bare refusal.
     char buf[224];
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "LENGTHEN — current length %.3f in. No %s value set yet; type DE/P/T on the "
                   "model-space command line first, then pick here again.",
                   static_cast<double>(curLen), LengthenModeName(st.lengthenMode));
@@ -853,14 +827,14 @@ bool ApplyLengthenToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, 
     return false;
   }
 
-  const float newLen = LengthenResolveTargetLength(st, curLen);
-  if (!(newLen > 1e-6f) || !std::isfinite(newLen)) {
+  const double newLen = LengthenResolveTargetLength(st, curLen);
+  if (!(newLen > 1e-6) || !std::isfinite(newLen)) {
     log.push_back("LENGTHEN — that change would collapse the object to zero length; refused.");
     return false;
   }
 
-  PushUndoSnapshot(st, "Lengthen paper geometry");
-  ApplyLengthToPaperEntityMutation(L, ref, nearFirst, curLen, newLen);
+  if (!ApplyLengthToPaperEntityMutation(st, L, ref, nearFirst, curLen, newLen, "LENGTHEN", log))
+    return false;
   BumpCadGpuCache(st);
   log.push_back("LENGTHEN — paper object updated (" + std::to_string(curLen) + " -> " +
                 std::to_string(newLen) + ").");
@@ -894,22 +868,13 @@ static void AppendPaperBoundaryShapes(const PaperLayout& L, const PaperEntityRef
       return;
     const CadEllipse& el = L.paperEllipses[static_cast<size_t>(ref.index)];
     conics->push_back(curveisect::MakeEllipse(el.cx, el.cy, el.majVx, el.majVy, el.ratio));
+    conics->back().tStart = el.startRad;
+    conics->back().tSweep = el.sweepRad;
   } else if (ref.type == T::Polyline) {
     const int pi = ref.index;
     if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L.paperPolyOffsets.size())
       return;
-    const int v0 = L.paperPolyOffsets[static_cast<size_t>(pi)];
-    const int v1 = L.paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-    for (int vi = v0; vi + 1 < v1; ++vi) {
-      const size_t a = static_cast<size_t>(vi) * 3, b = (static_cast<size_t>(vi)+ 1) * 3;
-      if (b + 1 >= L.paperPolyVerts.size())
-        break;
-      segs->push_back({{L.paperPolyVerts[a], L.paperPolyVerts[a + 1]}, {L.paperPolyVerts[b], L.paperPolyVerts[b + 1]}});
-    }
-    if (static_cast<size_t>(pi) < L.paperPolyClosed.size() && L.paperPolyClosed[static_cast<size_t>(pi)] && v1 - v0 >= 2) {
-      const size_t a = (static_cast<size_t>(v1)- 1) * 3, b = static_cast<size_t>(v0) * 3;
-      segs->push_back({{L.paperPolyVerts[a], L.paperPolyVerts[a + 1]}, {L.paperPolyVerts[b], L.paperPolyVerts[b + 1]}});
-    }
+    AppendPolylineShapes(PaperPolylineVertsOf(L, pi), PaperPolylineIsClosed(L, pi), segs, conics);
   }
   // Text is refused before this is called (REQ-201) — paper's analogue of Annotation.
 }
@@ -917,13 +882,13 @@ static void AppendPaperBoundaryShapes(const PaperLayout& L, const PaperEntityRef
 /// REQ-103 EXTEND, pure-paper-space path. Unlike LENGTHEN's paper path, EXTEND needs no typed
 /// value at all, so it is NOT simplified away — this mirrors the model-space
 /// `HandleExtendViewportPick`'s target-half exactly, against the paper store.
-bool ApplyExtendToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, float pickXIn, float pickYIn,
+bool ApplyExtendToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, double pickXIn, double pickYIn,
                               std::vector<std::string>& log) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
   if (!L)
     return false;
   bool nearFirst = false;
-  float curLen = 0.f;
+  double curLen = 0.0;
   if (!PaperLengthenEligibility(*L, ref, pickXIn, pickYIn, &nearFirst, &curLen, "EXTEND", log))
     return false;
 
@@ -932,42 +897,32 @@ bool ApplyExtendToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, fl
   for (const auto& b : st.paperExtendBoundaries)
     AppendPaperBoundaryShapes(*L, b, &segs, &conics);
 
-  float newLen = 0.f;
+  double newLen = 0.0;
   bool found = false;
   if (ref.type == PaperEntityRef::Type::Arc) {
     const CadArc& a = L->paperArcs[static_cast<size_t>(ref.index)];
-    found = FindExtendArcTarget(segs, conics, static_cast<float>(a.cx), static_cast<float>(a.cy), static_cast<float>(a.r), a.startRad, a.sweepRad, nearFirst, &newLen);
+    found = FindExtendArcTarget(segs, conics, a.cx, a.cy, a.r, a.startRad, a.sweepRad, nearFirst, &newLen);
   } else if (ref.type == PaperEntityRef::Type::Line) {
     const size_t k = static_cast<size_t>(ref.index) * 6;
-    const float x0 = L->paperLines[k], y0 = L->paperLines[k + 1];
-    const float x1 = L->paperLines[k + 3], y1 = L->paperLines[k + 4];
-    const float fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
-    const float movingX = nearFirst ? x0 : x1, movingY = nearFirst ? y0 : y1;
+    const double x0 = L->paperLines[k], y0 = L->paperLines[k + 1];
+    const double x1 = L->paperLines[k + 3], y1 = L->paperLines[k + 4];
+    const double fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
+    const double movingX = nearFirst ? x0 : x1, movingY = nearFirst ? y0 : y1;
     found = FindExtendLineTarget(segs, conics, fixedX, fixedY, movingX, movingY, &newLen);
-  } else {  // Polyline — LOCAL last-segment direction, matching model-space's own fix above and
-            // ApplyLengthToPaperEntityMutation's own fixedVi/movingVi (not the whole polyline's
-            // global first-to-last chord, which diverges from it once the polyline bends).
-    const int pi = ref.index;
-    const int v0 = L->paperPolyOffsets[static_cast<size_t>(pi)];
-    const int v1 = L->paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-    const int movingVi = nearFirst ? v0 : (v1 - 1);
-    const int fixedVi = nearFirst ? (v0 + 1) : (v1 - 2);
-    const size_t mIdx = static_cast<size_t>(movingVi) * 3, fIdx = static_cast<size_t>(fixedVi) * 3;
-    const float fixedX = L->paperPolyVerts[fIdx], fixedY = L->paperPolyVerts[fIdx + 1];
-    const float movingX = L->paperPolyVerts[mIdx], movingY = L->paperPolyVerts[mIdx + 1];
-    const float segLen = std::hypot(movingX - fixedX, movingY - fixedY);
-    float newSegLen = 0.f;
-    found = FindExtendLineTarget(segs, conics, fixedX, fixedY, movingX, movingY, &newSegLen);
+  } else {  // Polyline — run the LAST segment on along its own line or arc, matching model space
+    const PolyVerts corners = PaperPolylineVertsOf(*L, ref.index);
+    double newSegLen = 0.0;
+    found = FindExtendPolylineTarget(segs, conics, corners, nearFirst, &newSegLen);
     if (found)
-      newLen = curLen - segLen + newSegLen;
+      newLen = curLen - PolySegmentLength(corners, nearFirst ? 0 : corners.size() - 2) + newSegLen;
   }
   if (!found) {
     log.push_back("EXTEND — 1 object does not reach a boundary edge in that direction.");
     return false;
   }
 
-  PushUndoSnapshot(st, "Extend paper geometry");
-  ApplyLengthToPaperEntityMutation(L, ref, nearFirst, curLen, newLen);
+  if (!ApplyLengthToPaperEntityMutation(st, L, ref, nearFirst, curLen, newLen, "EXTEND", log))
+    return false;
   BumpCadGpuCache(st);
   log.push_back("EXTEND — paper object extended to the boundary.");
   return true;
@@ -990,15 +945,15 @@ bool ApplyExtendToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, fl
 /// How far around an Arc's OWN sweep direction (from `startRad`, growing the way `sweepRad`'s sign
 /// already does) you'd travel to reach `theta` — radians, in [0, 2*pi). Same direction-of-travel
 /// rule `FindExtendArcTarget`'s `consider` lambda already applies (CW arcs have negative sweepRad).
-static float ArcSweepParam(float startRad, float sweepRad, float theta) {
-  constexpr float kTwoPi = 6.28318530717958647692f;
-  float d;
-  if (sweepRad >= 0.f) {
+static double ArcSweepParam(double startRad, double sweepRad, double theta) {
+  constexpr double kTwoPi = 6.28318530717958647692;
+  double d;
+  if (sweepRad >= 0.0) {
     d = std::fmod(theta - startRad, kTwoPi);
-    if (d < 0.f) d += kTwoPi;
+    if (d < 0.0) d += kTwoPi;
   } else {
     d = std::fmod(startRad - theta, kTwoPi);
-    if (d < 0.f) d += kTwoPi;
+    if (d < 0.0) d += kTwoPi;
   }
   return d;
 }
@@ -1008,10 +963,10 @@ static float ArcSweepParam(float startRad, float sweepRad, float theta) {
 /// carries no meaning once it is a closed loop, so both cases use this same fixed sense), is
 /// removed; the result starts at `theta2` and sweeps CCW to `theta1`. `theta1==theta2` (a repeated
 /// pick) yields a full `2*pi` sweep — the "break at point" case, not a degenerate zero-length one.
-static void CircleBreakStartSweep(float theta1, float theta2, float* outStart, float* outSweep) {
-  constexpr float kTwoPi = 6.28318530717958647692f;
-  float sweep = std::fmod(theta1 - theta2, kTwoPi);
-  if (sweep <= 1e-7f)
+static void CircleBreakStartSweep(double theta1, double theta2, double* outStart, double* outSweep) {
+  constexpr double kTwoPi = 6.28318530717958647692;
+  double sweep = std::fmod(theta1 - theta2, kTwoPi);
+  if (sweep <= 1e-7)
     sweep += kTwoPi;
   *outStart = theta2;
   *outSweep = sweep;
@@ -1026,24 +981,24 @@ static void CircleBreakStartSweep(float theta1, float theta2, float* outStart, f
 /// class of mistake `project_3d_preview_commit_point` records ("previews read the cursor, picks
 /// commit the snapped point"). One function, two callers, no second implementation. Declared in the
 /// header for the same reason its paper-space sibling `ClosestPointOnPaperEntity` already is.
-bool ClosestPointOnEntity(const AppCommandState& st, const SelectedEntity& e, float px, float py,
+bool ClosestPointOnEntity(const AppCommandState& st, const SelectedEntity& e, double px, double py,
                                  BreakPoint* out) {
   switch (e.type) {
   case SelectedEntity::Type::LineSeg: {
     const size_t k = static_cast<size_t>(e.index);
     if (k >= st.drawing.lineCount())
       return false;
-    const float x0 = static_cast<float>(st.drawing.line(k).x0), y0 = static_cast<float>(st.drawing.line(k).y0);
-    const float x1 = static_cast<float>(st.drawing.line(k).x1), y1 = static_cast<float>(st.drawing.line(k).y1);
+    const double x0 = st.drawing.line(k).x0, y0 = st.drawing.line(k).y0;
+    const double x1 = st.drawing.line(k).x1, y1 = st.drawing.line(k).y1;
     ClosestPointOnSegment(x0, y0, x1, y1, px, py, &out->x, &out->y);
     out->param = std::hypot(out->x - x0, out->y - y0);
     // The cut's elevation, interpolated along the line (issue 01). ApplyBreakToLine already carried
     // the two ENDPOINT elevations through; this makes the cut itself right too, which matters as
     // soon as the line is sloped.
     {
-      const float len = std::hypot(x1 - x0, y1 - y0);
-      const float t = (len > 1e-9f) ? (out->param / len) : 0.f;
-      out->z = static_cast<float>(st.drawing.line(k).z0 + (st.drawing.line(k).z1 - st.drawing.line(k).z0) * t);
+      const double len = std::hypot(x1 - x0, y1 - y0);
+      const double t = (len > 1e-9) ? (out->param / len) : 0.0;
+      out->z = st.drawing.line(k).z0 + (st.drawing.line(k).z1 - st.drawing.line(k).z0) * t;
     }
     return true;
   }
@@ -1051,8 +1006,8 @@ bool ClosestPointOnEntity(const AppCommandState& st, const SelectedEntity& e, fl
     if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.circleCount())
       return false;
     const CadCircleRecord c = st.drawing.circle(static_cast<size_t>(e.index));
-    const float cx = static_cast<float>(c.cx), cy = static_cast<float>(c.cy), r = static_cast<float>(c.r);
-    out->z = static_cast<float>(c.cz);  // the circle's plane (REQ-057 / ADR-025)
+    const double cx = c.cx, cy = c.cy, r = c.r;
+    out->z = c.cz;  // the circle's plane (REQ-057 / ADR-025)
     out->theta = std::atan2(py - cy, px - cx);
     out->x = cx + r * std::cos(out->theta);
     out->y = cy + r * std::sin(out->theta);
@@ -1062,70 +1017,18 @@ bool ClosestPointOnEntity(const AppCommandState& st, const SelectedEntity& e, fl
     if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userArcs.size())
       return false;
     const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
-    out->theta = static_cast<float>(std::atan2(py - a.cy, px - a.cx));
-    out->z = static_cast<float>(a.z);  // the arc's plane (REQ-057 / ADR-025)
-    out->x = static_cast<float>(a.cx + a.r * std::cos(out->theta));
-    out->y = static_cast<float>(a.cy + a.r * std::sin(out->theta));
-    out->param = static_cast<float>(a.r * ArcSweepParam(a.startRad, a.sweepRad, out->theta));
+    out->theta = std::atan2(py - a.cy, px - a.cx);
+    out->z = a.z;  // the arc's plane (REQ-057 / ADR-025)
+    out->x = a.cx + a.r * std::cos(out->theta);
+    out->y = a.cy + a.r * std::sin(out->theta);
+    out->param = a.r * ArcSweepParam(a.startRad, a.sweepRad, out->theta);
     return true;
   }
   case SelectedEntity::Type::Polyline: {
     const int pi = e.index;
     if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
       return false;
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-    const bool closed =
-        static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    bool any = false;
-    float bestD2 = std::numeric_limits<float>::max();
-    float cum = 0.f;
-    for (int vi = v0; vi + 1 < v1; ++vi) {
-      const size_t A = static_cast<size_t>(vi), B = (static_cast<size_t>(vi)+ 1);
-      const float ax = static_cast<float>(st.drawing.vertex(A).x), ay = static_cast<float>(st.drawing.vertex(A).y);
-      const float bx = static_cast<float>(st.drawing.vertex(B).x), by = static_cast<float>(st.drawing.vertex(B).y);
-      const float az = static_cast<float>(st.drawing.vertex(A).z), bz = static_cast<float>(st.drawing.vertex(B).z);
-      float qx = 0.f, qy = 0.f;
-      ClosestPointOnSegment(ax, ay, bx, by, px, py, &qx, &qy);
-      const float d2 = (qx - px) * (qx - px) + (qy - py) * (qy - py);
-      if (d2 < bestD2) {
-        bestD2 = d2;
-        any = true;
-        out->x = qx;
-        out->y = qy;
-        out->param = cum + std::hypot(qx - ax, qy - ay);
-        {  // the cut's elevation, interpolated along this segment (issue 01)
-          const float segLen = std::hypot(bx - ax, by - ay);
-          const float t = (segLen > 1e-9f) ? (std::hypot(qx - ax, qy - ay) / segLen) : 0.f;
-          out->z = az + (bz - az) * t;
-        }
-        out->segIndex = vi - v0;
-      }
-      cum += std::hypot(bx - ax, by - ay);
-    }
-    if (closed && v1 - v0 >= 2) {
-      const size_t A = (static_cast<size_t>(v1)- 1), B = static_cast<size_t>(v0);
-      const float ax = static_cast<float>(st.drawing.vertex(A).x), ay = static_cast<float>(st.drawing.vertex(A).y);
-      const float bx = static_cast<float>(st.drawing.vertex(B).x), by = static_cast<float>(st.drawing.vertex(B).y);
-      const float az = static_cast<float>(st.drawing.vertex(A).z), bz = static_cast<float>(st.drawing.vertex(B).z);
-      float qx = 0.f, qy = 0.f;
-      ClosestPointOnSegment(ax, ay, bx, by, px, py, &qx, &qy);
-      const float d2 = (qx - px) * (qx - px) + (qy - py) * (qy - py);
-      if (d2 < bestD2) {
-        bestD2 = d2; // NOLINT(clang-analyzer-deadcode.DeadStores) - last candidate of this search; nothing reads it after
-        any = true;
-        out->x = qx;
-        out->y = qy;
-        out->param = cum + std::hypot(qx - ax, qy - ay);
-        {  // the cut's elevation, interpolated along this segment (issue 01)
-          const float segLen = std::hypot(bx - ax, by - ay);
-          const float t = (segLen > 1e-9f) ? (std::hypot(qx - ax, qy - ay) / segLen) : 0.f;
-          out->z = az + (bz - az) * t;
-        }
-        out->segIndex = (v1 - v0) - 1;
-      }
-    }
-    return any;
+    return NearestOnPolyline(PolylineVertsOf(st, pi), PolylineIsClosed(st, pi), px, py, out);
   }
   default:
     return false;
@@ -1160,8 +1063,8 @@ static void ApplyBreakToLine(AppCommandState& st, int index, const BreakPoint& p
     const EntityAttributes srcAttrs =
         (static_cast<size_t>(index) < st.drawing.userLineAttrs.size()) ? st.drawing.userLineAttrs[static_cast<size_t>(index)]
                                                                 : EntityAttributes{};
-    const float nx = static_cast<float>(x0 + ux * nearP), ny = static_cast<float>(y0 + uy * nearP);
-    const float fx = static_cast<float>(x0 + ux * farP), fy = static_cast<float>(y0 + uy * farP);
+    const double nx = x0 + ux * nearP, ny = y0 + uy * nearP;
+    const double fx = x0 + ux * farP, fy = y0 + uy * farP;
     st.drawing.lineComponent(k, CadLineComponent::X1) = nx;
     st.drawing.lineComponent(k, CadLineComponent::Y1) = ny;
     st.drawing.pushLine(CadLineRecord{fx, fy, z0, x1, y1, z1});
@@ -1176,16 +1079,16 @@ static void ApplyBreakToCircle(AppCommandState& st, int index, const BreakPoint&
   if (index < 0 || static_cast<size_t>(index) >= st.drawing.circleCount())
     return;
   const CadCircleRecord c = st.drawing.circle(static_cast<size_t>(index));
-  const float cx = static_cast<float>(c.cx), cy = static_cast<float>(c.cy);
-  const float z = static_cast<float>(c.cz), r = static_cast<float>(c.r);
-  float bnx = 0.f, bny = 0.f, bnz = 1.f;   // read before the erase below drops the side-car entry
+  const double cx = c.cx, cy = c.cy;
+  const double z = c.cz, r = c.r;
+  double bnx = 0.0, bny = 0.0, bnz = 1.0;   // read before the erase below drops the side-car entry
   CircleNormalAt(st.drawing.userCircleNormals, static_cast<size_t>(index), &bnx, &bny, &bnz);
-  float startRad = 0.f, sweepRad = 0.f;
+  double startRad = 0.0, sweepRad = 0.0;
   CircleBreakStartSweep(p1.theta, p2.theta, &startRad, &sweepRad);
   const EntityAttributes srcAttrs =
       (static_cast<size_t>(index) < st.drawing.userCircleAttrs.size()) ? st.drawing.userCircleAttrs[static_cast<size_t>(index)]
                                                                 : EntityAttributes{};
-  const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4f;
+  const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4;
   PushUndoSnapshot(st, "Break");
   st.drawing.eraseCircle(static_cast<size_t>(index));
   if (static_cast<size_t>(index) < st.drawing.userCircleAttrs.size())
@@ -1220,12 +1123,12 @@ static void ApplyBreakToArc(AppCommandState& st, int index, const BreakPoint& p1
     return;
   const CadArc src = st.drawing.userArcs[static_cast<size_t>(index)];  // a copy — the push_back below may
                                                                 // reallocate the vector
-  constexpr float kTwoPi = 6.28318530717958647692f;
-  const bool full = std::fabs(std::fabs(src.sweepRad) - kTwoPi) < 1e-4f;
+  constexpr double kTwoPi = 6.28318530717958647692;
+  const bool full = std::fabs(std::fabs(src.sweepRad) - kTwoPi) < 1e-4;
   if (full) {
-    float startRad = 0.f, sweepRad = 0.f;
+    double startRad = 0.0, sweepRad = 0.0;
     CircleBreakStartSweep(p1.theta, p2.theta, &startRad, &sweepRad);
-    const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4f;
+    const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4;
     PushUndoSnapshot(st, "Break");
     st.drawing.userArcs[static_cast<size_t>(index)].startRad = startRad;
     st.drawing.userArcs[static_cast<size_t>(index)].sweepRad = sweepRad;
@@ -1243,10 +1146,10 @@ static void ApplyBreakToArc(AppCommandState& st, int index, const BreakPoint& p1
     log.push_back("BREAK — that would remove the entire arc; refused.");
     return;
   }
-  const float sgn = src.sweepRad >= 0.f ? 1.f : -1.f;
-  const float nearTheta = static_cast<float>(src.startRad + sgn * (nearP / std::max<double>(src.r, 1e-9)));
-  const float farTheta = static_cast<float>(src.startRad + sgn * (farP / std::max<double>(src.r, 1e-9)));
-  const float endRad0 = src.startRad + src.sweepRad;
+  const double sgn = src.sweepRad >= 0.0 ? 1.0 : -1.0;
+  const double nearTheta = src.startRad + sgn * (nearP / std::max<double>(src.r, 1e-9));
+  const double farTheta = src.startRad + sgn * (farP / std::max<double>(src.r, 1e-9));
+  const double endRad0 = src.startRad + src.sweepRad;
   PushUndoSnapshot(st, "Break");
   if (nearIsStart) {
     st.drawing.userArcs[static_cast<size_t>(index)].startRad = farTheta;
@@ -1268,41 +1171,29 @@ static void ApplyBreakToArc(AppCommandState& st, int index, const BreakPoint& p1
   log.push_back("BREAK — arc broken.");
 }
 
-/// One polyline vertex, with its elevation.
-///
-/// Exists because the two rewrite helpers below used to take `std::vector<std::pair<float,float>>`
-/// and write a literal `0.f` into the Z slot: a caller could not pass an elevation because there
-/// was nowhere to put one. That single missing field is why BREAK, FILLET and CHAMFER all flattened
-/// a polyline to datum (issue 01) — four commands, one root cause. Carrying Z here makes every
-/// caller supply it or fail to compile, which is the point.
-/// A polyline vertex being rewritten by FILLET / CHAMFER. Replaces the `std::pair<float, float>`
-/// these helpers used to carry, which had nowhere to put a Z and so discarded every elevation it
-/// touched (issue 01).
-///
-/// `float`, deliberately, and not because the store is: `userPolylineVerts` is `std::vector<double>`
-/// since ADR-054 Phase A, but the X and Y in this record already arrive through `readVert`, which
-/// narrows them. Z rides at the same width as the X and Y it belongs to rather than being the one
-/// wide member of a narrow record — widening this path is ADR-054's own audit to make (REQ-101
-/// Phase D), not this fix's. The casts at the push_back sites are explicit so that decision is
-
 /// Appends a brand-new polyline to the end of the CSR arrays. Precondition: at least one polyline
 /// already exists (BREAK only ever calls this while splitting an already-selected polyline), so
 /// `userPolylineOffsets` is never empty here.
-static void AppendNewPolyline(AppCommandState& st, const std::vector<PolyVert>& verts, bool closed,
-                              EntityAttributes attrs) {
-  const int base = st.drawing.userPolylineOffsets.back();
-  for (const auto& p : verts) {
-    st.drawing.pushVertex(CadPolyVertex{p.x, p.y, p.z});
-  }
-  st.drawing.userPolylineOffsets.push_back(base + static_cast<int>(verts.size()));
-  st.drawing.userPolylineClosed.push_back(closed ? 1u : 0u);
+static void AppendNewPolyline(AppCommandState& st, const PolyVerts& corners, EntityAttributes attrs) {
+  st.drawing.userPolylineOffsets.push_back(st.drawing.userPolylineOffsets.back());
+  st.drawing.userPolylineClosed.push_back(0u);
   st.drawing.userPolylineAttrs.push_back(std::move(attrs));
-  SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());  // REQ-316 / ADR-047
-  SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());  // REQ-325 / ADR-053
+  ReplacePolylineVerts(st, static_cast<int>(st.drawing.userPolylineOffsets.size()) - 2, corners);
 }
+
+/// True, with the reason logged, when a cut falls inside an arc whose plan view is not a circle.
+static bool RefuseTiltedArcCut(const PolyVerts& corners, const BreakPoint& p1, const BreakPoint& p2,
+                               std::vector<std::string>& log) {
+  if (!corners[static_cast<size_t>(p1.segIndex)].TiltedArc() && !corners[static_cast<size_t>(p2.segIndex)].TiltedArc())
+    return false;
+  log.push_back("BREAK — that part of the polyline is an arc tilted out of plan; refused.");
+  return true;
+}
+
 static void ApplyBreakToOpenPolyline(AppCommandState& st, int pi, const BreakPoint& p1, const BreakPoint& p2,
                                      std::vector<std::string>& log) {
-  const double totalLen = PolylineOpenLengthOf(st, pi);
+  const PolyVerts orig = PolylineVertsOf(st, pi);
+  const double totalLen = PolyPlanLength(orig, false);
   constexpr double kTol = 0.002;
   const bool p1First = p1.param <= p2.param;
   const BreakPoint& nearBp = p1First ? p1 : p2;
@@ -1313,92 +1204,29 @@ static void ApplyBreakToOpenPolyline(AppCommandState& st, int pi, const BreakPoi
     log.push_back("BREAK — that would remove the entire polyline; refused.");
     return;
   }
-  const std::vector<PolyVert> orig = PolylineVertsOf(st, pi);
-
-  auto buildPiece = [&](bool fromStart) {
-    std::vector<PolyVert> out;
-    if (fromStart) {
-      for (int i = 0; i <= nearBp.segIndex; ++i)
-        out.push_back(orig[static_cast<size_t>(i)]);
-      const auto& last = out.back();
-      if (std::hypot(last.x - nearBp.x, last.y - nearBp.y) > 1e-6f)
-        out.push_back({nearBp.x, nearBp.y, nearBp.z});
-    } else {
-      out.push_back({farBp.x, farBp.y, farBp.z});
-      for (int i = farBp.segIndex + 1; i < static_cast<int>(orig.size()); ++i)
-        out.push_back(orig[static_cast<size_t>(i)]);
-      if (out.size() >= 2 && std::hypot(out[0].x - out[1].x, out[0].y - out[1].y) < 1e-6f)
-        out.erase(out.begin());
-    }
-    return out;
-  };
-
+  if (RefuseTiltedArcCut(orig, p1, p2, log))
+    return;
+  const PolyVerts nearPiece = PolylineBetween(orig, false, PolylineStart(orig), nearBp);
+  const PolyVerts farPiece = PolylineBetween(orig, false, farBp, PolylineEnd(orig));
   const EntityAttributes srcAttrs =
       (static_cast<size_t>(pi) < st.drawing.userPolylineAttrs.size()) ? st.drawing.userPolylineAttrs[static_cast<size_t>(pi)]
                                                                : EntityAttributes{};
   PushUndoSnapshot(st, "Break");
-  if (nearIsStart) {
-    ReplacePolylineVerts(st, pi, buildPiece(false));
-  } else if (farIsEnd) {
-    ReplacePolylineVerts(st, pi, buildPiece(true));
-  } else {
-    const std::vector<PolyVert> nearPiece = buildPiece(true);
-    const std::vector<PolyVert> farPiece = buildPiece(false);
-    ReplacePolylineVerts(st, pi, nearPiece);
-    AppendNewPolyline(st, farPiece, false, DuplicatedEntityAttrs(srcAttrs));
-  }
+  ReplacePolylineVerts(st, pi, nearIsStart ? farPiece : nearPiece);
+  if (!nearIsStart && !farIsEnd)
+    AppendNewPolyline(st, farPiece, DuplicatedEntityAttrs(srcAttrs));
   BumpCadGpuCache(st);
   log.push_back("BREAK — polyline broken.");
 }
 
 static void ApplyBreakToClosedPolyline(AppCommandState& st, int pi, const BreakPoint& p1, const BreakPoint& p2,
                                        std::vector<std::string>& log) {
-  const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-  const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-  const int n = v1 - v0;  // vertex count == edge count for a closed ring
-  std::vector<float> vparam(static_cast<size_t>(n));
-  float ringLen = 0.f;
-  for (int i = 0; i < n; ++i) {
-    vparam[static_cast<size_t>(i)] = ringLen;
-    const int a = v0 + i, b = v0 + (i + 1) % n;
-    ringLen += static_cast<float>(std::hypot(st.drawing.vertex(b).x - st.drawing.vertex(a).x,
-                              st.drawing.vertex(b).y -
-                              st.drawing.vertex(a).y));
-  }
-  if (ringLen < 1e-9f)
+  const PolyVerts orig = PolylineVertsOf(st, pi);
+  if (PolyPlanLength(orig, true) < 1e-9 || RefuseTiltedArcCut(orig, p1, p2, log))
     return;
-  // Rotate every position so point2's param becomes 0, then collect everything from point2
-  // (inclusive) through point1 (inclusive) in ascending rotated order — "walk forward from point2
-  // to point1, wrapping through the closing edge" expressed as a sort instead of segment-index
-  // bookkeeping, so a same-edge-reversed pick needs no special case.
-  auto rot = [&](float param) {
-    float d = std::fmod(param - p2.param, ringLen);
-    if (d < 0.f) d += ringLen;
-    return d;
-  };
-  const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4f;
-  const float p1Rot = samePoint ? ringLen : rot(p1.param);
-  // Elevation rides along with each kept vertex, and the two cut points bring their own
-  // interpolated Z (issue 01) - this used to rebuild the ring flat at datum.
-  std::vector<PolyVert> outVerts;
-  outVerts.push_back({p2.x, p2.y, p2.z});
-  for (int i = 0; i < n; ++i) {
-    const float r = rot(vparam[static_cast<size_t>(i)]);
-    if (r > 1e-6f && r < p1Rot - 1e-6f) {
-      const size_t o = (static_cast<size_t>(v0)+ i);
-      outVerts.push_back({static_cast<float>(st.drawing.vertex(o).x),
-                          static_cast<float>(st.drawing.vertex(o).y),
-                          static_cast<float>(st.drawing.vertex(o).z)});
-    }
-  }
-  outVerts.push_back({p1.x, p1.y, p1.z});
-  if (outVerts.size() >= 2 &&
-      std::hypot(outVerts[0].x - outVerts[1].x, outVerts[0].y - outVerts[1].y) < 1e-6f)
-    outVerts.erase(outVerts.begin() + 1);
-  if (outVerts.size() >= 2 &&
-      std::hypot(outVerts.back().x - outVerts[outVerts.size() - 2].x,
-                 outVerts.back().y - outVerts[outVerts.size() - 2].y) < 1e-6f)
-    outVerts.pop_back();
+  const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4;
+  // Keep what lies from point 2 forward to point 1, round through the closing segment.
+  const PolyVerts outVerts = PolylineBetween(orig, true, p2, samePoint ? p2 : p1);
   PushUndoSnapshot(st, "Break");
   ReplacePolylineVerts(st, pi, outVerts);
   if (static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size())
@@ -1406,6 +1234,29 @@ static void ApplyBreakToClosedPolyline(AppCommandState& st, int pi, const BreakP
   BumpCadGpuCache(st);
   log.push_back(samePoint ? "BREAK — closed polyline opened at the pick point."
                          : "BREAK — closed polyline broken open.");
+}
+
+std::vector<ray3d::Vec3> BreakRemovedPolylinePath(const AppCommandState& st, int index, const BreakPoint& p1,
+                                                  const BreakPoint& p2) {
+  std::vector<ray3d::Vec3> path;
+  if (index < 0 || static_cast<size_t>(index) + 1 >= st.drawing.userPolylineOffsets.size() || p1.segIndex < 0 ||
+      p2.segIndex < 0)
+    return path;
+  const PolyVerts corners = PolylineVertsOf(st, index);
+  const bool closed = static_cast<size_t>(index) < st.drawing.userPolylineClosed.size() &&
+                      st.drawing.userPolylineClosed[static_cast<size_t>(index)] != 0u;
+  if (corners.size() < 2 || (closed && std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4))
+    return path;
+  // The commit keeps the rest: outside the two points, or on a closed polyline from point 2 round to point 1.
+  const bool forward = closed || p1.param <= p2.param;
+  const PolyVerts span = PolylineBetween(corners, closed, forward ? p1 : p2, forward ? p2 : p1);
+  std::vector<double> xyz, bulges;
+  for (const PolyVert& v : span) {
+    xyz.insert(xyz.end(), {v.x, v.y, v.z});
+    bulges.push_back(v.bulge);
+  }
+  SamplePlanBulgeChain(xyz.data(), span.size(), false, &bulges, path);
+  return path;
 }
 
 static void ApplyBreakToPolyline(AppCommandState& st, int pi, const BreakPoint& p1, const BreakPoint& p2,
@@ -1443,14 +1294,14 @@ void StartBreakCommand(AppCommandState& st, std::vector<std::string>& log) {
   log.push_back("BREAK — select object (the pick is break point 1). ESC cancels.");
 }
 
-void HandleBreakViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void HandleBreakViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* brk = st.sessionAs<stepengine::BreakSession>();
   if (!brk)
     return;
   using BP = stepengine::BreakPhase;
   if (brk->phase == BP::SelectFirstPoint) {
     SelectedEntity hit{};
-    float d2 = 0.f;
+    double d2 = 0.0;
     if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
       log.push_back("BREAK — no object at pick.");
       return;
@@ -1496,7 +1347,7 @@ void HandleBreakViewportPick(AppCommandState& st, float wx, float wy, std::vecto
 
 /// Paper-space equivalent of `ClosestPointOnEntity`, against `PaperLayout`'s stores. Paper circles
 /// are stride 3 (cx,cy,r — paper z is always 0, ADR-025 (g)), unlike the model store's stride 4.
-bool ClosestPointOnPaperEntity(const PaperLayout& L, const PaperEntityRef& ref, float px, float py,
+bool ClosestPointOnPaperEntity(const PaperLayout& L, const PaperEntityRef& ref, double px, double py,
                                BreakPoint* out) {
   using T = PaperEntityRef::Type;
   switch (ref.type) {
@@ -1504,7 +1355,7 @@ bool ClosestPointOnPaperEntity(const PaperLayout& L, const PaperEntityRef& ref, 
     const size_t k = static_cast<size_t>(ref.index) * 6;
     if (k + 5 >= L.paperLines.size())
       return false;
-    const float x0 = L.paperLines[k], y0 = L.paperLines[k + 1];
+    const double x0 = L.paperLines[k], y0 = L.paperLines[k + 1];
     ClosestPointOnSegment(x0, y0, L.paperLines[k + 3], L.paperLines[k + 4], px, py, &out->x, &out->y);
     out->param = std::hypot(out->x - x0, out->y - y0);
     return true;
@@ -1513,7 +1364,7 @@ bool ClosestPointOnPaperEntity(const PaperLayout& L, const PaperEntityRef& ref, 
     const size_t k = static_cast<size_t>(ref.index) * 3;
     if (k + 2 >= L.paperCircles.size())
       return false;
-    const float cx = L.paperCircles[k], cy = L.paperCircles[k + 1], r = L.paperCircles[k + 2];
+    const double cx = L.paperCircles[k], cy = L.paperCircles[k + 1], r = L.paperCircles[k + 2];
     out->theta = std::atan2(py - cy, px - cx);
     out->x = cx + r * std::cos(out->theta);
     out->y = cy + r * std::sin(out->theta);
@@ -1523,57 +1374,17 @@ bool ClosestPointOnPaperEntity(const PaperLayout& L, const PaperEntityRef& ref, 
     if (ref.index < 0 || static_cast<size_t>(ref.index) >= L.paperArcs.size())
       return false;
     const CadArc& a = L.paperArcs[static_cast<size_t>(ref.index)];
-    out->theta = static_cast<float>(std::atan2(py - a.cy, px - a.cx));
-    out->x = static_cast<float>(a.cx + a.r * std::cos(out->theta));
-    out->y = static_cast<float>(a.cy + a.r * std::sin(out->theta));
-    out->param = static_cast<float>(a.r * ArcSweepParam(a.startRad, a.sweepRad, out->theta));
+    out->theta = std::atan2(py - a.cy, px - a.cx);
+    out->x = a.cx + a.r * std::cos(out->theta);
+    out->y = a.cy + a.r * std::sin(out->theta);
+    out->param = a.r * ArcSweepParam(a.startRad, a.sweepRad, out->theta);
     return true;
   }
   case T::Polyline: {
     const int pi = ref.index;
     if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L.paperPolyOffsets.size())
       return false;
-    const int v0 = L.paperPolyOffsets[static_cast<size_t>(pi)];
-    const int v1 = L.paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-    const bool closed =
-        static_cast<size_t>(pi) < L.paperPolyClosed.size() && L.paperPolyClosed[static_cast<size_t>(pi)];
-    bool any = false;
-    float bestD2 = std::numeric_limits<float>::max();
-    float cum = 0.f;
-    for (int vi = v0; vi + 1 < v1; ++vi) {
-      const size_t A = static_cast<size_t>(vi) * 3, B = (static_cast<size_t>(vi)+ 1) * 3;
-      const float ax = L.paperPolyVerts[A], ay = L.paperPolyVerts[A + 1];
-      const float bx = L.paperPolyVerts[B], by = L.paperPolyVerts[B + 1];
-      float qx = 0.f, qy = 0.f;
-      ClosestPointOnSegment(ax, ay, bx, by, px, py, &qx, &qy);
-      const float d2 = (qx - px) * (qx - px) + (qy - py) * (qy - py);
-      if (d2 < bestD2) {
-        bestD2 = d2;
-        any = true;
-        out->x = qx;
-        out->y = qy;
-        out->param = cum + std::hypot(qx - ax, qy - ay);
-        out->segIndex = vi - v0;
-      }
-      cum += std::hypot(bx - ax, by - ay);
-    }
-    if (closed && v1 - v0 >= 2) {
-      const size_t A = (static_cast<size_t>(v1)- 1) * 3, B = static_cast<size_t>(v0) * 3;
-      const float ax = L.paperPolyVerts[A], ay = L.paperPolyVerts[A + 1];
-      const float bx = L.paperPolyVerts[B], by = L.paperPolyVerts[B + 1];
-      float qx = 0.f, qy = 0.f;
-      ClosestPointOnSegment(ax, ay, bx, by, px, py, &qx, &qy);
-      const float d2 = (qx - px) * (qx - px) + (qy - py) * (qy - py);
-      if (d2 < bestD2) {
-        bestD2 = d2; // NOLINT(clang-analyzer-deadcode.DeadStores) - last candidate of this search; nothing reads it after
-        any = true;
-        out->x = qx;
-        out->y = qy;
-        out->param = cum + std::hypot(qx - ax, qy - ay);
-        out->segIndex = (v1 - v0) - 1;
-      }
-    }
-    return any;
+    return NearestOnPolyline(PaperPolylineVertsOf(L, pi), PaperPolylineIsClosed(L, pi), px, py, out);
   }
   default:
     return false;
@@ -1585,11 +1396,11 @@ static bool ApplyBreakToPaperLine(AppCommandState& st, PaperLayout* L, int index
   const size_t k = static_cast<size_t>(index) * 6;
   if (k + 5 >= L->paperLines.size())
     return false;
-  const float x0 = L->paperLines[k], y0 = L->paperLines[k + 1];
-  const float x1 = L->paperLines[k + 3], y1 = L->paperLines[k + 4];
-  const float totalLen = std::hypot(x1 - x0, y1 - y0);
-  constexpr float kTol = 0.01f;
-  const float nearP = std::min(p1.param, p2.param), farP = std::max(p1.param, p2.param);
+  const double x0 = L->paperLines[k], y0 = L->paperLines[k + 1];
+  const double x1 = L->paperLines[k + 3], y1 = L->paperLines[k + 4];
+  const double totalLen = std::hypot(x1 - x0, y1 - y0);
+  constexpr double kTol = 0.01;
+  const double nearP = std::min(p1.param, p2.param), farP = std::max(p1.param, p2.param);
   const bool nearIsStart = nearP <= kTol;
   const bool farIsEnd = farP >= totalLen - kTol;
   if (nearIsStart && farIsEnd) {
@@ -1597,7 +1408,7 @@ static bool ApplyBreakToPaperLine(AppCommandState& st, PaperLayout* L, int index
     return false;
   }
   PushUndoSnapshot(st, "Break paper geometry");
-  const float ux = (x1 - x0) / std::max(totalLen, 1e-9f), uy = (y1 - y0) / std::max(totalLen, 1e-9f);
+  const double ux = (x1 - x0) / std::max(totalLen, 1e-9), uy = (y1 - y0) / std::max(totalLen, 1e-9);
   if (nearIsStart) {
     L->paperLines[k] = x0 + ux * farP;
     L->paperLines[k + 1] = y0 + uy * farP;
@@ -1608,11 +1419,11 @@ static bool ApplyBreakToPaperLine(AppCommandState& st, PaperLayout* L, int index
     const EntityAttributes srcAttrs =
         (static_cast<size_t>(index) < L->paperLineAttrs.size()) ? L->paperLineAttrs[static_cast<size_t>(index)]
                                                                  : EntityAttributes{};
-    const float nx = x0 + ux * nearP, ny = y0 + uy * nearP;
-    const float fx = x0 + ux * farP, fy = y0 + uy * farP;
+    const double nx = x0 + ux * nearP, ny = y0 + uy * nearP;
+    const double fx = x0 + ux * farP, fy = y0 + uy * farP;
     L->paperLines[k + 3] = nx;
     L->paperLines[k + 4] = ny;
-    L->paperLines.insert(L->paperLines.end(), {fx, fy, 0.f, x1, y1, 0.f});
+    L->paperLines.insert(L->paperLines.end(), {fx, fy, 0.0, x1, y1, 0.0});
     L->paperLineAttrs.push_back(srcAttrs);  // paper: id copied verbatim (existing precedent, not a
                                             // new policy — paper entities are outside REQ-076's sweep)
   }
@@ -1625,13 +1436,13 @@ static bool ApplyBreakToPaperCircle(AppCommandState& st, PaperLayout* L, int ind
   const size_t k = static_cast<size_t>(index) * 3;
   if (k + 2 >= L->paperCircles.size())
     return false;
-  const float cx = L->paperCircles[k], cy = L->paperCircles[k + 1], r = L->paperCircles[k + 2];
-  float startRad = 0.f, sweepRad = 0.f;
+  const double cx = L->paperCircles[k], cy = L->paperCircles[k + 1], r = L->paperCircles[k + 2];
+  double startRad = 0.0, sweepRad = 0.0;
   CircleBreakStartSweep(p1.theta, p2.theta, &startRad, &sweepRad);
   const EntityAttributes srcAttrs =
       (static_cast<size_t>(index) < L->paperCircleAttrs.size()) ? L->paperCircleAttrs[static_cast<size_t>(index)]
                                                                  : EntityAttributes{};
-  const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4f;
+  const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4;
   PushUndoSnapshot(st, "Break paper geometry");
   L->paperCircles.erase(L->paperCircles.begin() + static_cast<std::ptrdiff_t>(k),
                         L->paperCircles.begin() + (static_cast<std::ptrdiff_t>(k)+ 3));
@@ -1655,12 +1466,12 @@ static bool ApplyBreakToPaperArc(AppCommandState& st, PaperLayout* L, int index,
   if (index < 0 || static_cast<size_t>(index) >= L->paperArcs.size())
     return false;
   const CadArc src = L->paperArcs[static_cast<size_t>(index)];
-  constexpr float kTwoPi = 6.28318530717958647692f;
-  const bool full = std::fabs(std::fabs(src.sweepRad) - kTwoPi) < 1e-4f;
+  constexpr double kTwoPi = 6.28318530717958647692;
+  const bool full = std::fabs(std::fabs(src.sweepRad) - kTwoPi) < 1e-4;
   if (full) {
-    float startRad = 0.f, sweepRad = 0.f;
+    double startRad = 0.0, sweepRad = 0.0;
     CircleBreakStartSweep(p1.theta, p2.theta, &startRad, &sweepRad);
-    const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4f;
+    const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4;
     PushUndoSnapshot(st, "Break paper geometry");
     L->paperArcs[static_cast<size_t>(index)].startRad = startRad;
     L->paperArcs[static_cast<size_t>(index)].sweepRad = sweepRad;
@@ -1668,19 +1479,19 @@ static bool ApplyBreakToPaperArc(AppCommandState& st, PaperLayout* L, int index,
                            : "BREAK — paper full-circle arc broken.");
     return true;
   }
-  const float totalLen = static_cast<float>(src.r * std::fabs(src.sweepRad));
-  constexpr float kTol = 0.01f;
-  const float nearP = std::min(p1.param, p2.param), farP = std::max(p1.param, p2.param);
+  const double totalLen = src.r * std::fabs(src.sweepRad);
+  constexpr double kTol = 0.01;
+  const double nearP = std::min(p1.param, p2.param), farP = std::max(p1.param, p2.param);
   const bool nearIsStart = nearP <= kTol;
   const bool farIsEnd = farP >= totalLen - kTol;
   if (nearIsStart && farIsEnd) {
     log.push_back("BREAK — that would remove the entire arc; refused.");
     return false;
   }
-  const float sgn = src.sweepRad >= 0.f ? 1.f : -1.f;
-  const float nearTheta = static_cast<float>(src.startRad + sgn * (nearP / std::max<double>(src.r, 1e-9)));
-  const float farTheta = static_cast<float>(src.startRad + sgn * (farP / std::max<double>(src.r, 1e-9)));
-  const float endRad0 = src.startRad + src.sweepRad;
+  const double sgn = src.sweepRad >= 0.0 ? 1.0 : -1.0;
+  const double nearTheta = src.startRad + sgn * (nearP / std::max<double>(src.r, 1e-9));
+  const double farTheta = src.startRad + sgn * (farP / std::max<double>(src.r, 1e-9));
+  const double endRad0 = src.startRad + src.sweepRad;
   PushUndoSnapshot(st, "Break paper geometry");
   if (nearIsStart) {
     L->paperArcs[static_cast<size_t>(index)].startRad = farTheta;
@@ -1703,32 +1514,11 @@ static bool ApplyBreakToPaperArc(AppCommandState& st, PaperLayout* L, int index,
 }
 
 
-/// Paper equivalent of `AppendNewPolyline`. Same precondition (at least one paper polyline already
-/// exists — BREAK only calls this while splitting one).
-static void AppendNewPaperPolyline(PaperLayout* L, const std::vector<std::pair<float, float>>& xy, bool closed,
-                                   EntityAttributes attrs) {
-  const int base = L->paperPolyOffsets.back();
-  for (const auto& p : xy) {
-    L->paperPolyVerts.push_back(p.first);
-    L->paperPolyVerts.push_back(p.second);
-    L->paperPolyVerts.push_back(0.f);
-  }
-  L->paperPolyOffsets.push_back(base + static_cast<int>(xy.size()));
-  L->paperPolyClosed.push_back(closed ? 1u : 0u);
-  L->paperPolyAttrs.push_back(std::move(attrs));
-  SyncPolylineBulge(L->paperPolyVertsBulge, L->paperPolyVerts.size());
-}
-
 static bool ApplyBreakToPaperOpenPolyline(AppCommandState& st, PaperLayout* L, int pi, const BreakPoint& p1,
                                           const BreakPoint& p2, std::vector<std::string>& log) {
-  const int v0 = L->paperPolyOffsets[static_cast<size_t>(pi)];
-  const int v1 = L->paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-  float totalLen = 0.f;
-  for (int vi = v0; vi + 1 < v1; ++vi) {
-    const size_t A = static_cast<size_t>(vi) * 3, B = (static_cast<size_t>(vi)+ 1) * 3;
-    totalLen += std::hypot(L->paperPolyVerts[B] - L->paperPolyVerts[A], L->paperPolyVerts[B + 1] - L->paperPolyVerts[A + 1]);
-  }
-  constexpr float kTol = 0.01f;
+  const PolyVerts orig = PaperPolylineVertsOf(*L, pi);
+  const double totalLen = PolyPlanLength(orig, false);
+  constexpr double kTol = 0.01;
   const bool p1First = p1.param <= p2.param;
   const BreakPoint& nearBp = p1First ? p1 : p2;
   const BreakPoint& farBp = p1First ? p2 : p1;
@@ -1738,43 +1528,18 @@ static bool ApplyBreakToPaperOpenPolyline(AppCommandState& st, PaperLayout* L, i
     log.push_back("BREAK — that would remove the entire polyline; refused.");
     return false;
   }
-  std::vector<std::pair<float, float>> orig;
-  orig.reserve((static_cast<size_t>(v1)- v0));
-  for (int vi = v0; vi < v1; ++vi)
-    orig.push_back({L->paperPolyVerts[static_cast<size_t>(vi) * 3], L->paperPolyVerts[static_cast<size_t>(vi) * 3 + 1]});
-
-  auto buildPiece = [&](bool fromStart) {
-    std::vector<std::pair<float, float>> out;
-    if (fromStart) {
-      for (int i = 0; i <= nearBp.segIndex; ++i)
-        out.push_back(orig[static_cast<size_t>(i)]);
-      const auto& last = out.back();
-      if (std::hypot(last.first - nearBp.x, last.second - nearBp.y) > 1e-6f)
-        out.push_back({nearBp.x, nearBp.y});
-    } else {
-      out.push_back({farBp.x, farBp.y});
-      for (int i = farBp.segIndex + 1; i < static_cast<int>(orig.size()); ++i)
-        out.push_back(orig[static_cast<size_t>(i)]);
-      if (out.size() >= 2 &&
-          std::hypot(out[0].first - out[1].first, out[0].second - out[1].second) < 1e-6f)
-        out.erase(out.begin());
-    }
-    return out;
-  };
-
+  const PolyVerts nearPiece = PolylineBetween(orig, false, PolylineStart(orig), nearBp);
+  const PolyVerts farPiece = PolylineBetween(orig, false, farBp, PolylineEnd(orig));
   const EntityAttributes srcAttrs =
       (static_cast<size_t>(pi) < L->paperPolyAttrs.size()) ? L->paperPolyAttrs[static_cast<size_t>(pi)]
                                                             : EntityAttributes{};
   PushUndoSnapshot(st, "Break paper geometry");
-  if (nearIsStart) {
-    ReplacePaperPolylineVerts(L, pi, buildPiece(false));
-  } else if (farIsEnd) {
-    ReplacePaperPolylineVerts(L, pi, buildPiece(true));
-  } else {
-    std::vector<std::pair<float, float>> nearPiece = buildPiece(true);
-    std::vector<std::pair<float, float>> farPiece = buildPiece(false);
-    ReplacePaperPolylineVerts(L, pi, nearPiece);
-    AppendNewPaperPolyline(L, farPiece, false, srcAttrs);
+  ReplacePaperPolylineVerts(L, pi, nearIsStart ? farPiece : nearPiece);
+  if (!nearIsStart && !farIsEnd) {
+    L->paperPolyOffsets.push_back(L->paperPolyOffsets.back());
+    L->paperPolyClosed.push_back(0u);
+    L->paperPolyAttrs.push_back(srcAttrs);
+    ReplacePaperPolylineVerts(L, static_cast<int>(L->paperPolyOffsets.size()) - 2, farPiece);
   }
   log.push_back("BREAK — paper polyline broken.");
   return true;
@@ -1782,43 +1547,11 @@ static bool ApplyBreakToPaperOpenPolyline(AppCommandState& st, PaperLayout* L, i
 
 static bool ApplyBreakToPaperClosedPolyline(AppCommandState& st, PaperLayout* L, int pi, const BreakPoint& p1,
                                             const BreakPoint& p2, std::vector<std::string>& log) {
-  const int v0 = L->paperPolyOffsets[static_cast<size_t>(pi)];
-  const int v1 = L->paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-  const int n = v1 - v0;
-  std::vector<float> vparam(static_cast<size_t>(n));
-  float ringLen = 0.f;
-  for (int i = 0; i < n; ++i) {
-    vparam[static_cast<size_t>(i)] = ringLen;
-    const int a = v0 + i, b = v0 + (i + 1) % n;
-    ringLen += std::hypot(L->paperPolyVerts[static_cast<size_t>(b) * 3] - L->paperPolyVerts[static_cast<size_t>(a) * 3],
-                          L->paperPolyVerts[static_cast<size_t>(b) * 3 + 1] -
-                              L->paperPolyVerts[static_cast<size_t>(a) * 3 + 1]);
-  }
-  if (ringLen < 1e-9f)
+  const PolyVerts orig = PaperPolylineVertsOf(*L, pi);
+  if (PolyPlanLength(orig, true) < 1e-9)
     return false;
-  auto rot = [&](float param) {
-    float d = std::fmod(param - p2.param, ringLen);
-    if (d < 0.f) d += ringLen;
-    return d;
-  };
-  const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4f;
-  const float p1Rot = samePoint ? ringLen : rot(p1.param);
-  std::vector<std::pair<float, float>> outVerts;
-  outVerts.push_back({p2.x, p2.y});
-  for (int i = 0; i < n; ++i) {
-    const float r = rot(vparam[static_cast<size_t>(i)]);
-    if (r > 1e-6f && r < p1Rot - 1e-6f)
-      outVerts.push_back({L->paperPolyVerts[(static_cast<size_t>(v0)+ i) * 3],
-                          L->paperPolyVerts[(static_cast<size_t>(v0)+ i) * 3 + 1]});
-  }
-  outVerts.push_back({p1.x, p1.y});
-  if (outVerts.size() >= 2 &&
-      std::hypot(outVerts[0].first - outVerts[1].first, outVerts[0].second - outVerts[1].second) < 1e-6f)
-    outVerts.erase(outVerts.begin() + 1);
-  if (outVerts.size() >= 2 &&
-      std::hypot(outVerts.back().first - outVerts[outVerts.size() - 2].first,
-                outVerts.back().second - outVerts[outVerts.size() - 2].second) < 1e-6f)
-    outVerts.pop_back();
+  const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4;
+  const PolyVerts outVerts = PolylineBetween(orig, true, p2, samePoint ? p2 : p1);
   PushUndoSnapshot(st, "Break paper geometry");
   ReplacePaperPolylineVerts(L, pi, outVerts);
   if (static_cast<size_t>(pi) < L->paperPolyClosed.size())
@@ -1828,8 +1561,8 @@ static bool ApplyBreakToPaperClosedPolyline(AppCommandState& st, PaperLayout* L,
   return true;
 }
 
-bool ApplyBreakToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, const BreakPoint& p1, float pickXIn,
-                             float pickYIn, std::vector<std::string>& log) {
+bool ApplyBreakToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, const BreakPoint& p1, double pickXIn,
+                             double pickYIn, std::vector<std::string>& log) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
   if (!L)
     return false;
@@ -1864,15 +1597,15 @@ bool ApplyBreakToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, con
 // STRETCH (REQ-103 step 5, TASK-098)
 // ============================================================================
 
-GoSurvey::Document::StretchWindow CadStretchWindow(const AppCommandState& st, float dx, float dy, float dz, float mnX,
-                                                   float mxX, float mnY, float mxY, bool rectInUcsPlane) {
+GoSurvey::Document::StretchWindow CadStretchWindow(const AppCommandState& st, double dx, double dy, double dz, double mnX,
+                                                   double mxX, double mnY, double mxY, bool rectInUcsPlane) {
   GoSurvey::Document::StretchWindow w;
   w.delta = {dx, dy, dz};
   w.planWindow = !rectInUcsPlane;
   // Stored coordinates are tested as floats, as the window corners are.
   if (!rectInUcsPlane) {
     w.contains = [=](const ray3d::Vec3& p) {
-      return PointInsideClosedRect(static_cast<float>(p.x), static_cast<float>(p.y), mnX, mxX, mnY, mxY);
+      return PointInsideClosedRect(p.x, p.y, mnX, mxX, mnY, mxY);
     };
     return w;
   }
@@ -1880,10 +1613,10 @@ GoSurvey::Document::StretchWindow CadStretchWindow(const AppCommandState& st, fl
   // projected into that frame (WorldToPlane) before the test.
   const ucs::Ucs frame = CadActiveUcsStorage(st);
   w.contains = [=](const ray3d::Vec3& p) {
-    const ucs::Point2D q = ucs::WorldToPlane(frame, {static_cast<double>(static_cast<float>(p.x)),
-                                                     static_cast<double>(static_cast<float>(p.y)),
-                                                     static_cast<double>(static_cast<float>(p.z))});
-    return PointInsideClosedRect(static_cast<float>(q.x), static_cast<float>(q.y), mnX, mxX, mnY, mxY);
+    const ucs::Point2D q = ucs::WorldToPlane(frame, {static_cast<double>(p.x),
+                                                     static_cast<double>(p.y),
+                                                     static_cast<double>(p.z)});
+    return PointInsideClosedRect(q.x, q.y, mnX, mxX, mnY, mxY);
   };
   return w;
 }
@@ -1895,15 +1628,30 @@ bool CadStretchFeatureLine(DrawingContent& d, int fi, const GoSurvey::Document::
   const int v1 = d.featureLineOffsets[static_cast<size_t>(fi) + 1];
   if (v0 < 0 || static_cast<size_t>(v1) * 3 > d.featureLineVerts.size())
     return false;
+  const auto chord = [&](int from) {  // in plan, of the segment leaving a vertex
+    const double* a = d.featureLineVerts.data() + static_cast<size_t>(from) * 3;
+    const double* b = d.featureLineVerts.data() + static_cast<size_t>(from + 1 < v1 ? from + 1 : v0) * 3;
+    return std::hypot(b[0] - a[0], b[1] - a[1]);
+  };
+  std::vector<double> was;
+  for (int vi = v0; vi < v1; ++vi)
+    was.push_back(chord(vi));
   bool moved = false;
   for (int vi = v0; vi < v1; ++vi) {
     const size_t b = static_cast<size_t>(vi) * 3;
     if (!w.contains({d.featureLineVerts[b], d.featureLineVerts[b + 1], d.featureLineVerts[b + 2]}))
       continue;
-    d.featureLineVerts[b] += static_cast<float>(w.delta.x);
-    d.featureLineVerts[b + 1] += static_cast<float>(w.delta.y);
-    d.featureLineVerts[b + 2] += static_cast<float>(w.delta.z);
+    d.featureLineVerts[b] += w.delta.x;
+    d.featureLineVerts[b + 1] += w.delta.y;
+    d.featureLineVerts[b + 2] += w.delta.z;
     moved = true;
+  }
+  // Each arc keeps its height over its chord, as a polyline's does.
+  if (moved && static_cast<size_t>(fi) < d.featureLineInfo.size()) {
+    std::vector<double>& bulges = d.featureLineInfo[static_cast<size_t>(fi)].segmentBulges;
+    for (size_t k = 0; k < was.size() && k < bulges.size(); ++k)
+      if (const double now = chord(v0 + static_cast<int>(k)); now != was[k] && now > 1e-4)
+        bulges[k] *= was[k] / now;
   }
   return moved;
 }
@@ -1913,8 +1661,8 @@ bool CadStretchFeatureLine(DrawingContent& d, int fi, const GoSurvey::Document::
 /// move by (dx,dy,dz), and a kind with one definition point moves whole when that point is inside,
 /// as AutoCAD's STRETCH does. PDF underlays, feature lines and survey points belong to other systems
 /// and are stretched here.
-void ApplyStretchToSelection(AppCommandState& st, float dx, float dy, float dz, float mnX, float mxX,
-                             float mnY, float mxY, bool rectInUcsPlane, std::vector<std::string>& log) {
+void ApplyStretchToSelection(AppCommandState& st, double dx, double dy, double dz, double mnX, double mxX,
+                             double mnY, double mxY, bool rectInUcsPlane, std::vector<std::string>& log) {
   // One check reads every kind's declarations (ADR-0011): a kind STRETCH cannot take is removed and
   // named, never skipped silently (REQ-201).
   RefuseSelectionForTransform(st, GoSurvey::Document::EntityOp::Stretch,
@@ -1940,8 +1688,9 @@ void ApplyStretchToSelection(AppCommandState& st, float dx, float dy, float dz, 
       continue;
     }
     const std::optional<EntityKind> kind = EntityKindForSelection(e.type);
-    if (kind && GoSurvey::Document::HasEntityStretch(*kind))
-      GoSurvey::Document::StretchEntity(st.drawing, {*kind, e.index}, w, &log);
+    if (kind && GoSurvey::Document::HasEntityStretch(*kind) &&
+        GoSurvey::Document::StretchEntity(st.drawing, {*kind, e.index}, w, &log) && *kind == EntityKind::Annotation)
+      RefreshScaledDimension(st, st.drawing.cadAnnotations[static_cast<size_t>(e.index)]);
   }
   {
     std::vector<int> ix = st.selectedSurveyPointIndices;
@@ -1951,8 +1700,8 @@ void ApplyStretchToSelection(AppCommandState& st, float dx, float dy, float dz, 
       if (i < 0 || static_cast<size_t>(i) >= st.drawing.surveyPoints.size())
         continue;
       SurveyPoint& sp = st.drawing.surveyPoints[static_cast<size_t>(i)];
-      if (w.contains({static_cast<float>(sp.easting), static_cast<float>(sp.northing),
-                      static_cast<float>(sp.elevation)})) {
+      if (w.contains({sp.easting, sp.northing,
+                      static_cast<double>(sp.elevation)})) {
         sp.easting += dx;
         sp.northing += dy;
         sp.elevation += dz;

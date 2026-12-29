@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -49,10 +50,11 @@ std::vector<int> SelectedCircleIndices(const AppCommandState& st) {
 }
 
 // If s is a right circular cylinder (2 half-cylinder faces + 2 caps, as built by MakeCylinder/PRESSPULL),
-// extract its axis midpoint, direction and radius. Used to turn a short PRESSPULL cylinder into a
+// extract its axis midpoint, direction, radius and length. Used to turn a short PRESSPULL cylinder into a
 // through-hole cutter when BooleanSubtract would otherwise refuse "only partly enters".
-bool TryGetCylinderInfo(const brep::Solid& s, brep::Vec3* outCentre, brep::Vec3* outNormal, double* outRadius) {
-  if (!outCentre || !outNormal || !outRadius) return false;
+bool TryGetCylinderInfo(const brep::Solid& s, brep::Vec3* outCentre, brep::Vec3* outNormal, double* outRadius,
+                        double* outLength) {
+  if (!outCentre || !outNormal || !outRadius || !outLength) return false;
   if (s.faces.size() != 4 || s.vertices.size() != 4 || s.edges.size() != 6) return false;
   int cylIdx = -1;
   int cylCount = 0, planeCount = 0;
@@ -76,6 +78,7 @@ bool TryGetCylinderInfo(const brep::Solid& s, brep::Vec3* outCentre, brep::Vec3*
   *outCentre = ray3d::Add(base, ray3d::Scale(dir, len*0.5));
   *outNormal = dir;
   *outRadius = r;
+  *outLength = len;
   return true;
 }
 
@@ -277,14 +280,21 @@ void CommitBoolean(AppCommandState& st, CadBooleanOp op, const std::vector<int>&
         std::vector<brep::Solid> r;
         brep::Problem why = brep::Problem::Ok;
         if (!brep::BooleanSubtract(piece, sub, &r, &why)) {
-          // If a short PRESSPULL cylinder only partly enters, retry as a through-hole
-          // using its axis/radius with auto-depth (common UX: user pulls a small nub to
-          // indicate a hole location, not the exact depth).
-          brep::Vec3 cc, nn; double rr;
-          if (why == brep::Problem::BooleanCurvedFace && TryGetCylinderInfo(sub, &cc, &nn, &rr)) {
+          // A cylinder that stands out of the solid and ends inside it is a hole that deep. One that is
+          // flush, buried or not touching only marks a location: retry as a through-hole using its
+          // axis/radius with auto-depth (common UX: user pulls a small nub to show where the hole goes).
+          brep::Vec3 cc, nn; double rr, len;
+          if (why == brep::Problem::BooleanCurvedFace && TryGetCylinderInfo(sub, &cc, &nn, &rr, &len)) {
             brep::Solid cut;
             brep::Problem why2 = brep::Problem::Ok;
+            const brep::Vec3 half = ray3d::Scale(nn, len * 0.5);
+            if (brep::SubtractBlindBore(piece, ray3d::Sub(cc, half), ray3d::Add(cc, half), rr, &cut, &why2)) {
+              next.push_back(std::move(cut));
+              continue;
+            }
             if (brep::SubtractCircleThrough(piece, cc, nn, rr, &cut, &why2)) {
+              log.push_back(verb + " — that cylinder does not stand out of the solid, so it was read as the place for a "
+                                   "hole and cut all the way through.");
               next.push_back(std::move(cut));
               continue;
             }
@@ -725,9 +735,8 @@ void CadPressPull(AppCommandState& st, const std::string& args, std::vector<std:
     log.push_back("Usage: PRESSPULL <distance> - positive moves outward, negative inward.");
     return;
   }
-  char* end = nullptr;
-  const double distance = std::strtod(text.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(distance)) {
+  double distance = 0.0;
+  if (!CadParseLinear(st, text, &distance)) {
     log.push_back("PRESSPULL - \"" + text + "\" is not a number.");
     return;
   }
@@ -871,18 +880,17 @@ bool HandlePressPullTextInput(const std::string& lineIn, AppCommandState& st,
     }
     return true;
   }
-  char* end = nullptr;
-  const double d = std::strtod(line.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(d) || d == 0.0) {
+  double d = 0.0;
+  if (!CadParseLinear(st, line, &d) || d == 0.0) {
     log.push_back("PRESSPULL — \"" + line + "\" is not a distance. Type a non-zero number, or ESC.");
     return true;
   }
-  const double signedD = pp->distPickValid ? std::copysign(d, pp->distPick) : d;
+  const double signedD = CadTypedAlongPick(d, pp->distPickValid, pp->distPick);
   CommitPressPull(st, signedD, log);
   return true;
 }
 
-void SubmitPressPullViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitPressPullViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   (void)wx;
   (void)wy;
   auto* pp = st.sessionAs<stepengine::PressPullSession>();
@@ -902,12 +910,10 @@ void CadResolvePressPullPick(AppCommandState& st, const ray3d::Vec3& cursorOnPla
   if (!pp)
     return;
   pp->distPickValid = false;
-  if (pp->phase != stepengine::PressPullPhase::WaitDistance)
+  if (pp->phase != stepengine::PressPullPhase::WaitDistance) {
+    pp->distFrom.reset();
     return;
-
-  (void)cursorOnPlane;
-  if (!ray || !ray->valid())
-    return;
+  }
 
   ray3d::Vec3 anchor{};
   ray3d::Vec3 axis{};
@@ -918,13 +924,8 @@ void CadResolvePressPullPick(AppCommandState& st, const ray3d::Vec3& cursorOnPla
     anchor = pp->profile.plane.origin;
     axis = pp->profile.plane.zAxis;
   }
-  double d = 0.0;
-  if (!CadAxisDragParam(anchor, axis, *ray, &d))
-    return;
-  if (!std::isfinite(d) || std::fabs(d) <= 1e-9)
-    return;
-  pp->distPick = d;
-  pp->distPickValid = true;
+  const ray3d::Vec3 from = CadSolidDragFrom(pp->distFrom, anchor, axis, ray);
+  pp->distPickValid = CadSolidAxisPick(st, from, axis, cursorOnPlane, ray, &pp->distPick);
 }
 
 bool CadApplyPushPull(AppCommandState& st, const SelectedSubObject& ref, double distance,
@@ -966,10 +967,10 @@ bool CadApplyPushPull(AppCommandState& st, const SelectedSubObject& ref, double 
   const brep::MassProperties mp = brep::ComputeMassProperties(*replaced);
   char msg[240];
   if (mp.valid)
-    std::snprintf(msg, sizeof(msg), "PRESSPULL - face %d of solid %d moved %.4f; volume now %.4f.",
+    PrintRounded(msg, sizeof(msg), "PRESSPULL - face %d of solid %d moved %.4f; volume now %.4f.",
                   ref.index, ref.solidIndex + 1, distance, mp.volume);
   else
-    std::snprintf(msg, sizeof(msg), "PRESSPULL - face %d of solid %d moved %.4f.", ref.index,
+    PrintRounded(msg, sizeof(msg), "PRESSPULL - face %d of solid %d moved %.4f.", ref.index,
                   ref.solidIndex + 1, distance);
   log.push_back(msg);
   return true;
@@ -1004,7 +1005,7 @@ bool CadCommitSolidEdit(AppCommandState& st, const SelectedSubObject& ref, brep:
   const brep::MassProperties mp = brep::ComputeMassProperties(*replaced);
   char msg[240];
   if (mp.valid)
-    std::snprintf(msg, sizeof(msg), "%s - %s %d of solid %d moved; volume now %.4f.", verb,
+    PrintRounded(msg, sizeof(msg), "%s - %s %d of solid %d moved; volume now %.4f.", verb,
                   whatMoved, ref.index, ref.solidIndex + 1, mp.volume);
   else
     std::snprintf(msg, sizeof(msg), "%s - %s %d of solid %d moved.", verb, whatMoved, ref.index,
@@ -1129,11 +1130,11 @@ bool CadApplyFilletToSelectedEdges(AppCommandState& st, double radius,
   const brep::MassProperties mp = brep::ComputeMassProperties(*replaced);
   char msg[256];
   if (mp.valid)
-    std::snprintf(msg, sizeof(msg),
+    PrintRounded(msg, sizeof(msg),
                   "FILLET - %d edge(s) of solid %d rounded at radius %.4f; volume now %.4f.",
                   static_cast<int>(edges.size()), solidIndex + 1, radius, mp.volume);
   else
-    std::snprintf(msg, sizeof(msg), "FILLET - %d edge(s) of solid %d rounded at radius %.4f.",
+    PrintRounded(msg, sizeof(msg), "FILLET - %d edge(s) of solid %d rounded at radius %.4f.",
                   static_cast<int>(edges.size()), solidIndex + 1, radius);
   log.push_back(msg);
   return true;
@@ -1151,7 +1152,7 @@ void CadFilletReportEdgeSelection(AppCommandState& st, std::vector<std::string>&
     return;
   }
   char buf[192];
-  std::snprintf(buf, sizeof(buf),
+  PrintRounded(buf, sizeof(buf),
                 "FILLET - %d solid edge(s) selected. Ctrl+click more, or type a radius <%.4f> and "
                 "Enter to round them.",
                 static_cast<int>(st.subObjectSelection.size()),
@@ -1175,7 +1176,7 @@ void CadFilletSolidEdges(AppCommandState& st, const std::string& args,
   if (text.empty()) {
     stepengine::BeginSession(st, std::make_unique<stepengine::FilletSession>(true), true);
     char buf[160];
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "FILLET - %d edge(s) selected. Specify fillet radius <%.4f>, Enter to accept, "
                   "ESC to cancel:",
                   static_cast<int>(st.subObjectSelection.size()),
@@ -1184,14 +1185,13 @@ void CadFilletSolidEdges(AppCommandState& st, const std::string& args,
     return;
   }
 
-  char* end = nullptr;
-  const double radius = std::strtod(text.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(radius)) {
+  double radius = 0.0;
+  if (!CadParseLinear(st, text, &radius)) {
     log.push_back("FILLET - \"" + text + "\" is not a number.");
     return;
   }
   if (CadApplyFilletToSelectedEdges(st, radius, log))
-    st.filletRadius = static_cast<float>(radius);  // remembered, as the 2D fillet's radius is
+    st.filletRadius = radius;  // remembered, as the 2D fillet's radius is
 }
 
 // --- CHAMFER on a solid EDGE (REQ-331, command half; issue #148 acceptance 5) ---------------------
@@ -1248,11 +1248,11 @@ bool CadApplyChamferToSelectedEdges(AppCommandState& st, double distance,
   const brep::MassProperties mp = brep::ComputeMassProperties(*replaced);
   char msg[256];
   if (mp.valid)
-    std::snprintf(msg, sizeof(msg),
+    PrintRounded(msg, sizeof(msg),
                   "CHAMFER - %d edge(s) of solid %d bevelled at distance %.4f; volume now %.4f.",
                   static_cast<int>(edges.size()), solidIndex + 1, distance, mp.volume);
   else
-    std::snprintf(msg, sizeof(msg), "CHAMFER - %d edge(s) of solid %d bevelled at distance %.4f.",
+    PrintRounded(msg, sizeof(msg), "CHAMFER - %d edge(s) of solid %d bevelled at distance %.4f.",
                   static_cast<int>(edges.size()), solidIndex + 1, distance);
   log.push_back(msg);
   return true;
@@ -1267,7 +1267,7 @@ void CadChamferReportEdgeSelection(AppCommandState& st, std::vector<std::string>
     return;
   }
   char buf[200];
-  std::snprintf(buf, sizeof(buf),
+  PrintRounded(buf, sizeof(buf),
                 "CHAMFER - %d solid edge(s) selected. Ctrl+click more, or type a distance <%.4f> "
                 "and Enter to bevel them.",
                 static_cast<int>(st.subObjectSelection.size()),
@@ -1288,7 +1288,7 @@ void CadChamferSolidEdges(AppCommandState& st, const std::string& args,
   if (text.empty()) {
     stepengine::BeginSession(st, std::make_unique<stepengine::ChamferSession>(true), true);
     char buf[176];
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "CHAMFER - %d edge(s) selected. Specify chamfer distance <%.4f>, Enter to accept, "
                   "ESC to cancel:",
                   static_cast<int>(st.subObjectSelection.size()),
@@ -1297,14 +1297,13 @@ void CadChamferSolidEdges(AppCommandState& st, const std::string& args,
     return;
   }
 
-  char* end = nullptr;
-  const double distance = std::strtod(text.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(distance)) {
+  double distance = 0.0;
+  if (!CadParseLinear(st, text, &distance)) {
     log.push_back("CHAMFER - \"" + text + "\" is not a number.");
     return;
   }
   if (CadApplyChamferToSelectedEdges(st, distance, log))
-    st.chamferDist1 = static_cast<float>(distance);  // remembered, as the 2D chamfer's distance is
+    st.chamferDist1 = distance;  // remembered, as the 2D chamfer's distance is
 }
 
 bool CadSubObjectFaceGrip(const AppCommandState& st, const SelectedSubObject& ref,
@@ -1522,7 +1521,7 @@ bool HandleSliceTextInput(const std::string& lineIn, AppCommandState& st, std::v
   return true;
 }
 
-void SubmitSliceViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitSliceViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ss = st.sessionAs<stepengine::SliceSession>();
   if (!ss)
     return;

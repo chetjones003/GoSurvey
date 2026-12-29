@@ -12,6 +12,8 @@
 #include <catch2/catch_approx.hpp>
 
 #include <cmath>
+#include <cstdint>
+#include <memory>
 #include <vector>
 
 #include <GoSurvey/Terrain/daylight.hpp>
@@ -308,4 +310,29 @@ TEST_CASE("A finer search step does not change the answer", "[daylight][req371][
   REQUIRE(fine.daylighted);
   CHECK(coarse.offset == Approx(fine.offset).margin(kReq101Ft));
   CHECK(fine.offset == Approx(18.75).margin(kReq101Ft));
+}
+
+TEST_CASE("A slope is not carried over a hole in the surface", "[daylight][req371][grading][issue1908]") {
+  // Flat ground at 100, covered from x = 0 to 10 and from 20 to 60. A fill 10 ft up at 3:1 from x = 1 lands 30 ft out,
+  // at x = 31, but over the hole there is no ground to say it had not landed already.
+  for (const bool hole : {true, false}) {
+    std::vector<double> verts;
+    for (const double x : {0.0, 10.0, 20.0, 60.0})
+      for (const double y : {-5.0, 5.0}) verts.insert(verts.end(), {x, y, 100.0});
+    std::vector<std::uint32_t> tris = {0, 2, 3, 0, 3, 1, 4, 6, 7, 4, 7, 5};
+    if (!hole) tris.insert(tris.end(), {2, 4, 5, 2, 5, 3});
+    auto tin = std::make_shared<DaylightTriangles>();
+    tin->index = BuildTinSpatialIndex(verts, tris);
+    tin->vertsXyz = std::make_shared<const std::vector<double>>(verts);
+    tin->indices = std::make_shared<const std::vector<std::uint32_t>>(tris);
+    DaylightSearch search = Search();
+    search.triangles = tin;
+    SideSlopes slopes;
+    slopes.fillRun = 3.0;
+    const PlaneGround ground(-500.0, -500.0, 1000.0, 0.0, 100.0, 0.0);
+    const DaylightPoint d = SolveDaylightPoint(ground, 1.0, 0.3, 110.0, 1.0, 0.0, slopes, search);
+    CHECK(d.daylighted == !hole);
+    if (hole) CHECK(d.why == DaylightFailure::SlopeLeftSurface);
+    else CHECK(std::fabs(d.offset - 30.0) < 1e-9);
+  }
 }

@@ -1,4 +1,6 @@
 #include "EditorAlignmentCreate.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
+#include "QtTheme.hpp"
 
 #include "CadCommands.hpp"
 #include "EditorViewport.hpp"
@@ -41,7 +43,7 @@ constexpr std::array<const char*, 5> kTypeNames = {"Centerline", "Offset", "Curb
 
 QString Q(const std::string& s) { return QString::fromUtf8(s.c_str()); }
 std::string S(const QString& s) { return s.toUtf8().toStdString(); }
-QString Number(double v) { return QString::number(v, 'f', 2); }
+QString Number(double v) { return ExactText(v, 2); }  // the command reads it back
 
 /// A Civil 3D-style field: the caption on its own line above the control.
 QWidget* Captioned(const QString& caption, QWidget* field, QWidget* parent) {
@@ -297,7 +299,7 @@ CreateAlignmentCommands RunCreateAlignmentDialog(QWidget* parent, const AppComma
   column->addWidget(tabs, 1);
   f.error = new QLabel(&dialog);
   f.error->setObjectName("createAlignmentError");
-  f.error->setStyleSheet("color: #d9534f;");
+  QtSetTone(f.error, "error");
   f.error->setWordWrap(true);
   column->addWidget(f.error);
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel |
@@ -491,8 +493,8 @@ AlignmentLayoutTools::AlignmentLayoutTools(AppCommandState& state, std::vector<s
   connect(tangents_, &QToolButton::clicked, this, [this] { StartLayout(state_.alignmentCurveSettings.addCurves); });
   auto* remove = ToolButton(this, "layoutToolsDeleteSubEntity", ToolIcon(3), "Delete Sub-entity");
   auto* grid = ToolButton(this, "layoutToolsGridView", ToolIcon(4), "Alignment Grid View");
-  auto* undo = ToolButton(this, "layoutToolsUndo", CadCommandIcon("undo.png"), "Undo");
-  redo_ = ToolButton(this, "layoutToolsRedo", CadCommandIcon("redo.png"), "Redo");
+  auto* undo = ToolButton(this, "layoutToolsUndo", CadCommandIcon("undo.svg"), "Undo");
+  redo_ = ToolButton(this, "layoutToolsRedo", CadCommandIcon("redo.svg"), "Redo");
   connect(remove, &QToolButton::clicked, this, [this] { DeleteSubEntity(); });
   connect(grid, &QToolButton::clicked, this, [this] { Run("EDITALIGNMENT " + Name()); });
   connect(undo, &QToolButton::clicked, this, [this] {

@@ -157,9 +157,9 @@ void GenerateContours(const std::vector<double>& vertsXyz, const std::vector<std
     std::vector<std::uint8_t> visited(segs.size(), 0);
 
     const auto emit = [&](const Crossing& c) {
-      out->vertsXyz.push_back(static_cast<float>(c.x));
-      out->vertsXyz.push_back(static_cast<float>(c.y));
-      out->vertsXyz.push_back(static_cast<float>(c.z));
+      out->vertsXyz.push_back(c.x);
+      out->vertsXyz.push_back(c.y);
+      out->vertsXyz.push_back(c.z);
     };
 
     // Follows one contour from startSeg, entered at startEdge, until it closes or runs out.
@@ -238,33 +238,46 @@ void ContourLevels(double minZ, double maxZ, double interval, std::vector<double
     return;
 
   // Measured from elevation zero, not from the surface's low point — see the header.
-  const double firstStep = std::ceil(minZ / interval);
-  const double lastStep = std::floor(maxZ / interval);
-  if (firstStep > lastStep)
-    return;
+  double firstStep = 0.0;
+  const double count = ContourLevelCount(minZ, maxZ, interval, &firstStep);
 
   // A hint, not a limit: bounding the interval against the surface's range is the caller's job
   // (REQ-070's rejection happens where the value was typed), so a wild interval must still produce
   // the levels it asks for rather than a quietly truncated list.
-  const double count = lastStep - firstStep + 1.0;
   if (count < 1.0e6)
     out->reserve(static_cast<size_t>(count));
 
-  for (double step = firstStep; step <= lastStep; step += 1.0)
-    out->push_back(step * interval);
+  // 1003 steps of a tenth is 100.30000000000001, a hair above ground shot at 100.3, and the contour around that ground
+  // would be missed (issue #1908). An interval of nine decimals or fewer gives levels of nine decimals or fewer.
+  const double nano = interval * 1.0e9;
+  const bool decimal = std::fabs(nano - std::round(nano)) <= 1.0e-9 * nano;
+  for (double k = 0.0; k < count; k += 1.0) {
+    const double level = (firstStep + k) * interval;
+    out->push_back(decimal && std::fabs(level) < 1.0e6 ? std::round(level * 1.0e9) / 1.0e9 : level);
+  }
+}
+
+double ContourLevelCount(double minZ, double maxZ, double interval, double* firstStep) {
+  if (!std::isfinite(minZ) || !std::isfinite(maxZ) || !std::isfinite(interval) || interval <= 0.0 || maxZ < minZ)
+    return 0.0;
+  constexpr double kSameStep = 1.0e-9;  // 100.3 / 0.1 computes a hair to one side of 1003
+  const double first = std::ceil(minZ / interval - kSameStep), last = std::floor(maxZ / interval + kSameStep);
+  if (firstStep)
+    *firstStep = first;
+  return std::max(0.0, last - first + 1.0);
 }
 
 namespace {
 
-void ChaikinPassOpen(const std::vector<float>& in, std::vector<float>* out) {
+void ChaikinPassOpen(const std::vector<double>& in, std::vector<double>* out) {
   out->clear();
   const int n = static_cast<int>(in.size() / 3);
   if (n < 2)
     return;
   auto push = [&](double x, double y, double z) {
-    out->push_back(static_cast<float>(x));
-    out->push_back(static_cast<float>(y));
-    out->push_back(static_cast<float>(z));
+    out->push_back(x);
+    out->push_back(y);
+    out->push_back(z);
   };
   push(in[0], in[1], in[2]);
   for (int i = 0; i + 1 < n; ++i) {
@@ -281,7 +294,7 @@ void ChaikinPassOpen(const std::vector<float>& in, std::vector<float>* out) {
        in[static_cast<size_t>(n - 1) * 3 + 2]);
 }
 
-void ChaikinPassClosed(const std::vector<float>& in, std::vector<float>* out) {
+void ChaikinPassClosed(const std::vector<double>& in, std::vector<double>* out) {
   out->clear();
   const int n = static_cast<int>(in.size() / 3);
   if (n < 3)
@@ -291,9 +304,9 @@ void ChaikinPassClosed(const std::vector<float>& in, std::vector<float>* out) {
     return static_cast<double>(in[static_cast<size_t>(k) * 3 + static_cast<size_t>(c)]);
   };
   auto push = [&](double x, double y, double z) {
-    out->push_back(static_cast<float>(x));
-    out->push_back(static_cast<float>(y));
-    out->push_back(static_cast<float>(z));
+    out->push_back(x);
+    out->push_back(y);
+    out->push_back(z);
   };
   for (int i = 0; i < n; ++i) {
     const double ax = at(i, 0), ay = at(i, 1), az = at(i, 2);
@@ -315,13 +328,13 @@ void SmoothContoursChaikin(ContourResult* io, int passes) {
   for (int c = 0; c < io->contourCount(); ++c) {
     const int begin = io->offsets[static_cast<size_t>(c)];
     const int end = io->offsets[static_cast<size_t>(c) + 1];
-    std::vector<float> poly;
+    std::vector<double> poly;
     for (int v = begin; v < end; ++v) {
       poly.push_back(io->vertsXyz[static_cast<size_t>(v) * 3 + 0]);
       poly.push_back(io->vertsXyz[static_cast<size_t>(v) * 3 + 1]);
       poly.push_back(io->vertsXyz[static_cast<size_t>(v) * 3 + 2]);
     }
-    std::vector<float> a = std::move(poly), b;
+    std::vector<double> a = std::move(poly), b;
     for (int p = 0; p < passes; ++p) {
       if (c < static_cast<int>(io->closed.size()) && io->closed[static_cast<size_t>(c)] != 0)
         ChaikinPassClosed(a, &b);
@@ -373,9 +386,9 @@ void CollectContourLabels(const ContourResult& major, double spacingFt, std::vec
         if (t > 1.0)
           break;
         ContourLabelPoint p;
-        p.x = static_cast<float>(x0 + t * (x1 - x0));
-        p.y = static_cast<float>(y0 + t * (y1 - y0));
-        p.z = static_cast<float>(z0 + t * (z1 - z0));
+        p.x = x0 + t * (x1 - x0);
+        p.y = y0 + t * (y1 - y0);
+        p.z = z0 + t * (z1 - z0);
         p.level = level;
         out->push_back(p);
         nextAt += spacingFt;

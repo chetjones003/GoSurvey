@@ -10,13 +10,13 @@
 
 namespace {
 
-constexpr float kFlatTol = 1e-6f;
+constexpr double kFlatTol = 1e-6;
 
 /// The plane of an arc / ellipse / bulge segment is "flat" when its normal is +Z, so a turn about the
 /// vertical axis turns its angles by exactly the turn.
-bool NormalIsPlusZ(float nx, float ny, float nz) { return std::fabs(nx) < kFlatTol && std::fabs(ny) < kFlatTol && nz > 0.f; }
+bool NormalIsPlusZ(double nx, double ny, double nz) { return std::fabs(nx) < kFlatTol && std::fabs(ny) < kFlatTol && nz > 0.0; }
 
-bool NormalIsVertical(float nx, float ny) { return std::fabs(nx) < kFlatTol && std::fabs(ny) < kFlatTol; }
+bool NormalIsVertical(double nx, double ny) { return std::fabs(nx) < kFlatTol && std::fabs(ny) < kFlatTol; }
 
 struct Xf {
   double s, c, sn, sz;
@@ -77,7 +77,7 @@ void MoveArcs(std::vector<CadArc>& arcs, const Xf& f, double rotationRad) {
     f.Z(&a.z);
     a.r *= f.s;
     if (f.Turns() && NormalIsVertical(a.nx, a.ny))  // seen from the normal, a turn about +Z is a turn about N·sign(nz)
-      a.startRad += static_cast<float>(a.nz >= 0.f ? rotationRad : -rotationRad);
+      a.startRad += a.nz >= 0.0 ? rotationRad : -rotationRad;
   }
 }
 
@@ -87,8 +87,8 @@ void MoveEllipses(std::vector<CadEllipse>& ellipses, const Xf& f) {
     f.Z(&e.z);
     double mx = 0.0, my = 0.0;  // the major axis is a vector: scaled and turned, not shifted
     f.P(e.majVx, e.majVy, &mx, &my);
-    e.majVx = static_cast<float>(mx);
-    e.majVy = static_cast<float>(my);
+    e.majVx = mx;
+    e.majVy = my;
   }
 }
 
@@ -96,6 +96,23 @@ template <class V> void MovePolylineVerts(V& verts, const Xf& f) {
   for (size_t i = 0; i + 2 < verts.size(); i += 3) {
     f.Pt(&verts[i], &verts[i + 1]);
     f.Z(&verts[i + 2]);
+  }
+}
+
+// A B-spline follows its control and fit points exactly under any move, turn or scale.
+void MoveSplines(std::vector<CadSpline>& splines, const Xf& f) {
+  for (CadSpline& s : splines)
+    spline::MapPoints(&s, [&](spline::Vec3 p) {
+      f.Pt(&p.x, &p.y);
+      f.Z(&p.z);
+      return p;
+    });
+}
+
+void MovePoints(std::vector<CadPoint>& points, const Xf& f) {
+  for (CadPoint& p : points) {
+    f.Pt(&p.x, &p.y);
+    f.Z(&p.z);
   }
 }
 
@@ -107,7 +124,7 @@ void MoveFilledRegions(std::vector<CadFilledRegion>& regions, const Xf& f, doubl
     const bool tilted = !hatchgeom::IsFlat(r);
     ray3d::Vec3 dir = hatchgeom::PatternDirection(r);  // before the boundary moves
     MovePolylineVerts(r.vertsXyz, f);
-    r.patternScale *= static_cast<float>(f.s);
+    r.patternScale *= f.s;
     if (!tilted) {
       r.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(static_cast<double>(r.patternAngleDeg) + rotationRad * 180.0 / kPi);
       continue;
@@ -120,9 +137,9 @@ void MoveFilledRegions(std::vector<CadFilledRegion>& regions, const Xf& f, doubl
     const double len = ray3d::Length(n);
     if (!(len > 1e-12) || !std::isfinite(len))
       continue;
-    r.nx = static_cast<float>(n.x / len);
-    r.ny = static_cast<float>(n.y / len);
-    r.nz = static_cast<float>(n.z / len);
+    r.nx = n.x / len;
+    r.ny = n.y / len;
+    r.nz = n.z / len;
     ucs::Ucs after;
     if (!f.Turns() && f.sz == f.s)
       continue;  // nothing turned: the angle keeps its value
@@ -137,14 +154,14 @@ void MoveAnnotations(std::vector<CadAnnotation>& annotations, const Xf& f, doubl
       continue;  // a point's label is rebuilt from the point
     f.Z(&a.insZ);
     if (a.kind == CadAnnotation::Kind::Mtext) {  // issue #1667: the frame turns and scales about its insertion
-      CadMtextTransform(a, [&](float* x, float* y) { f.Pt(x, y); }, static_cast<float>(rotationRad),
-                        static_cast<float>(f.s));
+      CadMtextTransform(a, [&](double* x, double* y) { f.Pt(x, y); }, rotationRad,
+                        static_cast<double>(f.s));
       continue;
     }
     f.Pt(&a.insX, &a.insY);
-    a.rotationRad += static_cast<float>(rotationRad);
-    float xs[4] = {a.boxMinX, a.boxMaxX, a.boxMaxX, a.boxMinX};
-    float ys[4] = {a.boxMinY, a.boxMinY, a.boxMaxY, a.boxMaxY};
+    a.rotationRad += rotationRad;
+    double xs[4] = {a.boxMinX, a.boxMaxX, a.boxMaxX, a.boxMinX};
+    double ys[4] = {a.boxMinY, a.boxMinY, a.boxMaxY, a.boxMaxY};
     for (int k = 0; k < 4; ++k)
       f.Pt(&xs[k], &ys[k]);
     a.boxMinX = *std::min_element(xs, xs + 4);
@@ -171,9 +188,9 @@ void MoveTables(std::vector<CadTable>& tables, const Xf& f, double rotationRad) 
   for (CadTable& tb : tables) {
     f.Pt(&tb.insX, &tb.insY);
     f.Z(&tb.insZ);
-    tb.rotationRad += static_cast<float>(rotationRad);
-    tb.width *= static_cast<float>(f.s);
-    tb.height *= static_cast<float>(f.s);
+    tb.rotationRad += rotationRad;
+    tb.width *= f.s;
+    tb.height *= f.s;
   }
 }
 
@@ -181,10 +198,10 @@ void MoveBlockRefs(std::vector<CadBlockRef>& refs, const Xf& f, double rotationR
   for (CadBlockRef& b : refs) {
     f.Pt(&b.xf.x, &b.xf.y);
     f.Z(&b.xf.z);
-    b.xf.sx *= static_cast<float>(f.s);
-    b.xf.sy *= static_cast<float>(f.s);
-    b.xf.sz *= static_cast<float>(f.sz);
-    b.xf.rotZ += static_cast<float>(rotationRad);
+    b.xf.sx *= f.s;
+    b.xf.sy *= f.s;
+    b.xf.sz *= f.sz;
+    b.xf.rotZ += rotationRad;
   }
 }
 
@@ -208,6 +225,16 @@ std::vector<std::string> UnconvertibleKinds(const AppCommandState& st, bool rota
     k.push_back(Plural(st.drawing.cadMultileaders.size(), "multileader", "multileaders"));
   if (!st.drawing.pdfAttachments.empty())
     k.push_back(Plural(st.drawing.pdfAttachments.size(), "PDF underlay", "PDF underlays"));
+  if (!st.drawing.alignments.empty())  // with its view frames, sample lines, profiles and stationing
+    k.push_back(Plural(st.drawing.alignments.size(), "alignment", "alignments"));
+  if (!st.drawing.surfaceProfiles.empty())
+    k.push_back(Plural(st.drawing.surfaceProfiles.size(), "surface profile", "surface profiles"));
+  if (!st.drawing.drains.empty())
+    k.push_back(Plural(st.drawing.drains.size(), "drain", "drains"));
+  if (!st.drawing.cadRasterImages.empty())
+    k.push_back(Plural(st.drawing.cadRasterImages.size(), "image", "images"));
+  if (rotates && st.drawing.drawingSettings.transform.apply)  // its coordinates are ground, not the zone's grid
+    k.push_back("a ground-to-grid transformation");
   // A tilted text keeps plane coordinates (issue #1700); the conversion moves plan coordinates.
   const size_t tiltedText = static_cast<size_t>(std::count_if(st.drawing.cadAnnotations.begin(), st.drawing.cadAnnotations.end(),
                                                               [](const CadAnnotation& a) { return CadAnnotationTilted(a); }));
@@ -232,7 +259,7 @@ std::vector<std::string> UnconvertibleKinds(const AppCommandState& st, bool rota
       if (!NormalIsPlusZ(e.nx, e.ny, e.nz))
         ++tiltedArcs;
     for (size_t i = 0; i < st.drawing.userPolylineVertsBulge.size(); ++i) {
-      if (st.drawing.userPolylineVertsBulge[i] == 0.f || i * 3 + 2 >= st.drawing.userPolylineVertsNormal.size())
+      if (st.drawing.userPolylineVertsBulge[i] == 0.0 || i * 3 + 2 >= st.drawing.userPolylineVertsNormal.size())
         continue;
       if (!NormalIsPlusZ(st.drawing.userPolylineVertsNormal[i * 3], st.drawing.userPolylineVertsNormal[i * 3 + 1],
                          st.drawing.userPolylineVertsNormal[i * 3 + 2]))
@@ -269,6 +296,8 @@ void ApplyDrawingConversion(AppCommandState& st, const geo::Similarity& t, std::
   for (size_t i = 0; i + 2 < st.drawing.userPolylineVertsNormal.size(); i += 3)
     f.Dir(&st.drawing.userPolylineVertsNormal[i], &st.drawing.userPolylineVertsNormal[i + 1]);
   MovePolylineVerts(st.drawing.featureLineVerts, f);
+  MoveSplines(st.drawing.cadSplines, f);
+  MovePoints(st.drawing.cadPoints, f);
   MoveFilledRegions(st.drawing.cadFilledRegions, f, t.rotationRad);
   MoveAnnotations(st.drawing.cadAnnotations, f, t.rotationRad);
   MoveTables(st.drawing.cadTables, f, t.rotationRad);
@@ -276,6 +305,19 @@ void ApplyDrawingConversion(AppCommandState& st, const geo::Similarity& t, std::
   for (SurveyPoint& p : st.drawing.surveyPoints) {
     f.Pt(&p.easting, &p.northing);
     f.Z(&p.elevation);
+  }
+
+  // Field Review's own limits are lengths in the old unit; the defaults follow the unit by themselves.
+  if (st.drawing.fieldToFinish.customReviewThresholds) {
+    auto& limits = st.drawing.fieldToFinish.reviewThresholds;
+    limits.rodHeightJump *= t.scaleZ;
+    limits.crossingElevDelta *= t.scaleZ;
+    limits.duplicateTolerance *= t.scale;
+    limits.arcTolerance *= t.scale;
+    limits.arcMinRadius *= t.scale;
+    limits.arcMaxRadius *= t.scale;
+    limits.buildingSquareMaxMove *= t.scale;
+    for (auto& code : limits.codeOverrides) code.rodHeightJump *= t.scaleZ;
   }
 
   // Annotation heights are plotted inches times the scale; keeping the scale in step keeps the text
@@ -287,6 +329,8 @@ void ApplyDrawingConversion(AppCommandState& st, const geo::Similarity& t, std::
   st.drawing.namedViews.clear();
   st.drawing.ucsNamed.clear();
   st.ucsPrevious.clear();
+  st.viewPrevious.clear();
+  ++st.viewHistoryMutationSerial;
   st.activeUcs = ucs::Ucs{};
   st.activeViewName.clear();
   if (views > 0)
@@ -320,6 +364,8 @@ std::vector<std::string> UnconvertibleKinds(const CadClipboard& cb, bool rotates
                                                                 [](const CadTable& t) { return CadTableTilted(t); }));
   if (tiltedTables > 0)
     k.push_back(Plural(tiltedTables, "table in a tilted plane", "tables in tilted planes"));
+  if (rotates && cb.srcTransformApplied)  // its coordinates are ground, not the zone's grid
+    k.push_back("a ground-to-grid transformation");
   if (rotates) {  // the same rule as for a drawing: a turn about the vertical axis cannot tilt an arc exactly
     size_t tilted = 0;
     for (const CadArc& a : cb.content.userArcs)
@@ -358,6 +404,11 @@ bool ClipboardWorldExtents(const CadClipboard& cb, double* minX, double* maxX, d
     add(e.cx, e.cy, std::hypot(static_cast<double>(e.majVx), static_cast<double>(e.majVy)));
   for (size_t vi = 0; vi < cb.content.vertexCount(); ++vi)
     add(cb.content.vertex(vi).x, cb.content.vertex(vi).y);
+  for (const CadSpline& s : cb.content.cadSplines)
+    for (const spline::Vec3& p : s.ctrl)  // the curve stays inside its control points
+      add(p.x, p.y);
+  for (const CadPoint& p : cb.content.cadPoints)
+    add(p.x, p.y);
   for (const CadAnnotation& a : cb.content.cadAnnotations) {
     add(a.insX, a.insY);
     add(a.boxMinX, a.boxMinY);
@@ -396,6 +447,8 @@ void ApplyClipboardConversion(CadClipboard& cb, const geo::Similarity& t, double
   MoveArcs(cb.content.userArcs, f, t.rotationRad);
   MoveEllipses(cb.content.userEllipses, f);
   MovePolylineVerts(cb.content.userPolylineVerts, f);
+  MoveSplines(cb.content.cadSplines, f);
+  MovePoints(cb.content.cadPoints, f);
   MoveFilledRegions(cb.content.cadFilledRegions, f, t.rotationRad);
   MoveAnnotations(cb.content.cadAnnotations, f, t.rotationRad);
   MoveTables(cb.content.cadTables, f, t.rotationRad);

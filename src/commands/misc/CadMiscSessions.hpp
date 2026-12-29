@@ -18,10 +18,15 @@ class PdfAttachSession final : public CommandSession {
  public:
   PdfAttachPhase phase = PdfAttachPhase::WaitDialog;
 
+  [[nodiscard]] bool placing() const {
+    return phase == PdfAttachPhase::WaitInsertPoint || phase == PdfAttachPhase::WaitScaleRef ||
+           phase == PdfAttachPhase::WaitRotationPt;
+  }
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::PdfAttach; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
   StepSubmitResult onText(AppCommandState& st, const std::string& trimmedLine,
                           std::vector<std::string>& log) override;
+  StepSubmitResult onBlankEnter(AppCommandState& st, std::vector<std::string>& log) override;
   void onViewportPick(AppCommandState& st, const StepPickInput& pick,
                       std::vector<std::string>& log) override;
   void onCancel(AppCommandState& st, std::vector<std::string>& log) override;
@@ -31,8 +36,8 @@ class PdfAttachSession final : public CommandSession {
 class PaperRectViewportSession final : public CommandSession {
  public:
   int phase = 0;       ///< 0 = need first corner, 1 = need second
-  float firstXIn = 0.f;
-  float firstYIn = 0.f;
+  double firstXIn = 0.0;
+  double firstYIn = 0.0;
   int mode = 0;        ///< REQ-490: 0 = rectangle, 1 = awaiting closed polyline Object pick
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::PaperRectViewport; }
@@ -71,6 +76,7 @@ class ExtractCenterlineSession final : public CommandSession {
   std::string hoverDiag = "not hovering yet";
   double p0X = 0.0, p0Y = 0.0, p0Z = 0.0;
   double p1X = 0.0, p1Y = 0.0, p1Z = 0.0;
+  double radius = 0.0;
   /// Neighborhood-query hysteresis cache (lives only for the active command session).
   bool lastQueryValid = false;
   int lastQueryCloudIndex = -1;

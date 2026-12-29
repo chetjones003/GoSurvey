@@ -145,7 +145,7 @@ void EditorWindow::ShowDrawingContextMenu(const QPoint& globalPosition) {
   caption("View");
 
   add(menu, "Pan", [this] { StartPanCommand(m_State, m_Log); }, true, "ctxPan");
-  add(menu, "Zoom", [this] { StartZoomWindowCommand(m_State, m_Log); }, true, "ctxZoom");
+  add(menu, "Zoom", [this] { StartZoomCommand(m_State, {}, m_Log); }, true, "ctxZoom");
   add(menu, "Free Orbit", [this] { StartOrbitCommand(m_State, m_Log); }, true, "ctxOrbit");
   caption("Tools");
   // No "Find..." item: GoSurvey has no drawing-wide FIND, and a control that does nothing is what
@@ -270,13 +270,9 @@ void EditorWindow::ShowRightClickCustomization() {
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Right-Click Customization");
   auto* layout = new QVBoxLayout(dialog);
-  {  // graphite banner over bordered cards
-    layout->setContentsMargins(0, 0, 0, 12);
+  {
     auto* banner = new QLabel("<b style='font-size:15px'>Right-Click Customization</b><br>Choose what right-click does, and whether a quick click means ENTER.", dialog);
     banner->setObjectName("rightClickBanner");
-    banner->setStyleSheet(palette().color(QPalette::Window).lightness() < 128
-        ? QtApplyTheme("background:@n5@; color:@n20@; border-bottom:2px solid @strong@; padding:6px 10px; font-size:13px;", true)
-        : QtApplyTheme("background:@hoverTint@; color:@n17@; border-bottom:2px solid @strong@; padding:6px 10px; font-size:13px;", false));
     layout->addWidget(banner);
   }
   // Everything is staged in the widgets; nothing reaches the preferences until Apply & Close.
@@ -314,7 +310,6 @@ void EditorWindow::ShowRightClickCustomization() {
       buttons->addButton(radio, i);
       inner->addWidget(radio);
     }
-    box->setStyleSheet("QGroupBox { border:1px solid palette(mid); border-radius:4px; margin-top:12px; padding:10px 8px 6px 8px; } QGroupBox::title { subcontrol-origin:margin; left:10px; font-weight:bold; }");
     groups->addWidget(box);
     return buttons;
   };

@@ -6,7 +6,7 @@
 /// without a GL context or the GUI stack, which is the standing lesson of TASK-035 §11 and the same
 /// reason `curveintersect`, `gltfimport` and `benchscene` live here.
 ///
-/// **Predicates run in `double`, storage stays `float`** (ADR-028 (d)). Orientation and in-circle
+/// **Predicates and storage are both `double`** (ADR-028 (d), ADR-054). Orientation and in-circle
 /// are the classic float-instability case: a sign flip does not produce a slightly wrong triangle,
 /// it produces a wrong *topology* — a visibly bad face, or an edge-flip loop that never terminates.
 /// REQ-101's ±0.01 ft leaves no margin to absorb that, so coordinates are widened at the predicate
@@ -146,6 +146,13 @@ struct TinBoundaryLoop {
 /// unreferenced, exactly as convex-hull exclusion already works in \ref BuildTin).
 void TinCullByBoundaries(std::vector<std::uint32_t>& indices, const std::vector<double>& vertsXyz,
                          const std::vector<TinBoundaryLoop>& loops);
+
+/// The parts of a closed plan \p ring that lie on \p tin, as edges at the surface's own elevation: one per triangle
+/// crossed, so building with them trims the surface along the ring without changing its shape.
+[[nodiscard]] std::vector<TinConstraint> TinRingOnSurface(const TinBuildResult& tin,
+                                                          const std::vector<std::pair<double, double>>& ring);
+/// The same ring at elevation 0, for a surface that has nothing but its boundary.
+[[nodiscard]] std::vector<TinConstraint> TinRingAtDatum(const std::vector<std::pair<double, double>>& ring);
 
 /// Plan containment by ray casting (winding-independent). Empty ring is outside.
 [[nodiscard]] bool TinPointInPolygon(double px, double py, const std::vector<std::pair<double, double>>& ring);

@@ -793,8 +793,8 @@ alignment::Point2 ArcCenter(const alignment::Entity& e) {
 }
 
 float CivilAlignmentLineweightMm(int16_t raw) {
-  if (raw < 0) return -1.0f;  // -1 = ByLayer, -2 = ByBlock, -3 = Default
-  return static_cast<float>(raw) * 0.01f;
+  if (raw < 0) return -1.f;  // -1 = ByLayer, -2 = ByBlock, -3 = Default
+  return static_cast<float>(raw * 0.01);
 }
 
 std::unordered_map<uint64_t, std::string> ImportCivilAlignmentStyles(AppCommandState& st, Dwg_Data* dwg,

@@ -102,10 +102,13 @@ QIcon PlaceholderIcon(const QColor& line) {
 }
 
 QString RowSubtitle(const CadBlockLibraryEntry& e) {
-  std::string sub(CadPipePartTypeTag(e.partType));
-  if (!e.nominalSize.empty())
-    sub = e.nominalSize + "  " + sub;
-  if (e.pressureClass != CadPipePressureClass::None)
+  std::string sub = e.description.empty() ? std::string(CadPipePartTypeTag(e.partType)) : e.description;
+  std::string size = e.nominalSize;
+  if (!e.secondSize.empty())
+    size += " x " + e.secondSize;
+  if (!size.empty())
+    sub = size + "  " + sub;
+  if (e.pressureClass != CadPipePressureClass::None && e.description.empty())
     sub += "  " + std::string(CadPipePressureClassTag(e.pressureClass));
   return QString::fromUtf8(sub.c_str());
 }
@@ -198,12 +201,12 @@ bool ServicePipeFittingThumbnails(AppCommandState& cmd, ViewportRenderer& render
     std::vector<CadBlockWorldSeg> segs;
     CadBlockCollectWorldLines(*defs, ref, EntityAttributes{}, &segs);
     for (const CadBlockWorldSeg& s : segs) {
-      edgeVerts.push_back(s.x0);
-      edgeVerts.push_back(s.y0);
-      edgeVerts.push_back(s.z0);
-      edgeVerts.push_back(s.x1);
-      edgeVerts.push_back(s.y1);
-      edgeVerts.push_back(s.z1);
+      edgeVerts.push_back(static_cast<float>(s.x0));
+      edgeVerts.push_back(static_cast<float>(s.y0));
+      edgeVerts.push_back(static_cast<float>(s.z0));
+      edgeVerts.push_back(static_cast<float>(s.x1));
+      edgeVerts.push_back(static_cast<float>(s.y1));
+      edgeVerts.push_back(static_cast<float>(s.z1));
     }
 
     std::vector<float> ports;
@@ -211,9 +214,9 @@ bool ServicePipeFittingThumbnails(AppCommandState& cmd, ViewportRenderer& render
     for (const CadBlockConnection& c : def.connections) {
       float rgba[4];
       PortRoleColor(c.role, rgba);
-      ports.push_back(c.x);
-      ports.push_back(c.y);
-      ports.push_back(c.z);
+      ports.push_back(static_cast<float>(c.x));
+      ports.push_back(static_cast<float>(c.y));
+      ports.push_back(static_cast<float>(c.z));
       ports.insert(ports.end(), rgba, rgba + 4);
     }
 
@@ -251,10 +254,7 @@ void EditorWindow::ShowPipeFittingPalette() {
     target->setStyleSheet(QtApplyTheme(darkTheme ? QString::fromLatin1(R"(
       QDialog#pipeFittingPalette { background:@n3@; color:@n19@; }
       QLabel#pipeFittingRun {
-        background:@n4@; color:@n19@; border:1px solid @n5@;
-        border-left:3px solid @strong@;
-        border-top-left-radius:2px; border-bottom-left-radius:2px;
-        border-top-right-radius:5px; border-bottom-right-radius:5px;
+        color:@n19@; background:@n4/1@; border:1px solid @n6/4@; border-radius:6px;
         padding:4px 8px; font-weight:600; font-size:11.5px;
       }
       QTabWidget#pipeFittingTabs::pane {
@@ -277,10 +277,7 @@ void EditorWindow::ShowPipeFittingPalette() {
     )") : QString::fromLatin1(R"(
       QDialog#pipeFittingPalette { background:@n2@; color:@n19@; }
       QLabel#pipeFittingRun {
-        background:@n1@; color:@n19@; border:1px solid @n4@;
-        border-left:3px solid @strong@;
-        border-top-left-radius:2px; border-bottom-left-radius:2px;
-        border-top-right-radius:5px; border-bottom-right-radius:5px;
+        color:@n19@; background:@n4/1@; border:1px solid @n6/4@; border-radius:6px;
         padding:4px 8px; font-weight:600; font-size:11.5px;
       }
       QTabWidget#pipeFittingTabs::pane {
@@ -395,15 +392,16 @@ void EditorWindow::ShowPipeFittingPalette() {
       dialog->restoreGeometry(saved);
   }
   applyPaletteStyle(dialog, dark);
-  if (!dialog->isVisible()) {
+  const bool opening = !dialog->isVisible();
+  if (opening) {
     m_State.pipeFittingLibraryCacheValid = false;  // re-read the library on every open
     dialog->setProperty("fingerprint", QString());
     dialog->show();
   }
-  RefreshPipeFittingPalette(dialog);
+  RefreshPipeFittingPalette(dialog, opening);
 }
 
-void EditorWindow::RefreshPipeFittingPalette(QDialog* dialog) {
+void EditorWindow::RefreshPipeFittingPalette(QDialog* dialog, bool opening) {
   if (dialog == nullptr || m_Viewport == nullptr) return;
   const std::string& size = m_State.pipeRunNominalSize;
   const CadPipePressureClass runClass = ParseCadPipePressureClass(m_State.pipeRunPressureClassTag);
@@ -424,9 +422,18 @@ void EditorWindow::RefreshPipeFittingPalette(QDialog* dialog) {
     m_State.pipeFittingLibraryCacheValid = true;
   }
 
-  const CadPipePaletteCategory category = ActiveCategory(m_State);
+  CadPipePaletteCategory category = ActiveCategory(m_State);
   std::vector<CadBlockLibraryEntry> rows;
   CadPipePaletteCollectRows(m_State.pipeFittingLibraryCache, size, runClass, category, &rows);
+  // Open on a tab that has parts for this size rather than on an empty one.
+  if (opening) {
+    for (int i = 0; rows.empty() && i < kCadPipePaletteCategoryCount; ++i) {
+      CadPipePaletteCollectRows(m_State.pipeFittingLibraryCache, size, runClass, static_cast<CadPipePaletteCategory>(i), &rows);
+      if (rows.empty()) continue;
+      category = static_cast<CadPipePaletteCategory>(i);
+      m_State.pipeFittingPaletteTab = i;
+    }
+  }
 
   // Rebuild only when something the palette shows has changed — Refresh() runs on every command.
   const PartThumbnailImages& images = m_Viewport->PartThumbnails();

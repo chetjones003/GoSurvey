@@ -19,6 +19,15 @@
 #include "CadCommands.hpp"  // complete AppCommandState and the ParseStoragePointZ declaration
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
+#include <GoSurvey/Core/Units.hpp>
+
+[[nodiscard]] inline bool CadUsSurveyFoot(const AppCommandState& st) {
+  return st.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey;
+}
+
+[[nodiscard]] inline bool CadParseLinear(const AppCommandState& st, std::string_view raw, double* out) {
+  return GoSurvey::Core::ParseLinearMeasurement(raw, out, st.drawing.drawingInsUnits, CadUsSurveyFoot(st));
+}
 
 /// A duplicate is a NEW entity, so it takes the source's layer, colour and linetype but NOT its id.
 /// Zero is the "unassigned" marker `MakeNewEntityAttrs` already uses; `EnsureEntityIds` sweeps on the
@@ -26,7 +35,7 @@
 /// duplicate paths did until 2026-08-20 — leaves two entities claiming one identity, and every
 /// id-keyed lookup then resolves to whichever the sweep reaches first. A surface tracking a
 /// breakline by id (REQ-069) would silently follow the wrong line. REQ-076; TASK-079 BUG-1.
-static EntityAttributes DuplicatedEntityAttrs(EntityAttributes a) {
+static inline EntityAttributes DuplicatedEntityAttrs(EntityAttributes a) {
   a.id = 0;
   return a;
 }
@@ -74,9 +83,7 @@ bool ParseSolidBasePoint(AppCommandState& st, const std::string& raw, ray3d::Vec
         c2 == std::string::npos ? std::string("0") : body.substr(c2 + 1)};
     for (int i = 0; i < 3; ++i) {
       const std::string s = StringUtil::trimCopy(parts[i]);
-      char* end = nullptr;
-      d[i] = std::strtod(s.c_str(), &end);
-      if (s.empty() || !end || *end != '\0' || !std::isfinite(d[i])) {
+      if (!CadParseLinear(st, s, &d[i])) {
         log.push_back(std::string(verbUpper) + " — could not read the relative point. Use @dx,dy or @dx,dy,dz.");
         return false;
       }
@@ -101,9 +108,8 @@ bool ParseSolidBasePoint(AppCommandState& st, const std::string& raw, ray3d::Vec
       return false;
     }
     const std::string zText = StringUtil::trimCopy(trimmed.substr(c2 + 1));
-    char* zEnd = nullptr;
-    const double zv = std::strtod(zText.c_str(), &zEnd);
-    if (zText.empty() || !zEnd || *zEnd != '\0' || !std::isfinite(zv)) {
+    double zv = 0.0;
+    if (!CadParseLinear(st, zText, &zv)) {
       log.push_back(std::string(verbUpper) + " — elevation must be a number: X,Y,Z.");
       return false;
     }
@@ -115,10 +121,10 @@ bool ParseSolidBasePoint(AppCommandState& st, const std::string& raw, ray3d::Vec
   // Read in the UCS, the whole point goes to the UCS-aware parser — after the checks above, so a
   // tilted UCS reports a mistyped point the same way the World UCS does.
   const bool wholeInUcs = zInUcs && !ucs::IsWorld(st.activeUcs);
-  float lx = 0.f;
-  float ly = 0.f;
+  double lx = 0.0;
+  double ly = 0.0;
   double worldZ = 0.0;
-  if (!ParseStoragePointZ(st, wholeInUcs ? trimmed : xy, &lx, &ly, &worldZ, /*allowRelative=*/false, 0.f, 0.f)) {
+  if (!ParseStoragePointZ(st, wholeInUcs ? trimmed : xy, &lx, &ly, &worldZ, /*allowRelative=*/false, 0.0, 0.0)) {
     log.push_back(std::string(verbUpper) + " — could not read the base point. Use X,Y or X,Y,Z.");
     return false;
   }
@@ -156,7 +162,7 @@ void StampActiveTextStyleOnNewText(AppCommandState& st, CadAnnotation& a);
 void ResetAllCadDraftTools(AppCommandState& st);
 void WriteUndoHistoryLogLine(const std::string& msg);
 
-static void CommitSurfSwapEdgeLocal(AppCommandState& st, CadSurface& s, double x, double y,
+static inline void CommitSurfSwapEdgeLocal(AppCommandState& st, CadSurface& s, double x, double y,
                                     std::vector<std::string>& log) {
   if (s.dataShortcutReadOnly) {
     log.push_back("SURFSWAPEDGE — surface reference \"" + s.name + "\" is read-only.");
@@ -195,9 +201,7 @@ static bool SurfaceRefusesPointEdits(const CadSurface& s, const char* cmd, std::
 // points, breaklines, contours, boundaries or corridor). Point edits would be rebuilt from the edits alone and
 // replace the imported triangulation, so they are refused rather than silently losing it.
 static bool SurfaceIsImportedFixedTin(const CadSurface& s) {
-  return s.importedFixedTin && s.tin && !s.isVolumeSurface() && s.sourcePointGroups.empty() && s.sourcePointFiles.empty() &&
-         s.addedPointXyz.empty() && s.breaklines.empty() && s.contourSources.empty() && s.boundaries.empty() &&
-         s.movedPoints.empty() && s.corridorFeatureLines.empty();
+  return s.importedFixedTin && s.tin && !s.isVolumeSurface() && !s.hasDefinition();
 }
 
 static bool RefusesImportedTinPointEdit(const CadSurface& s, const char* command, std::vector<std::string>& log) {
@@ -208,7 +212,7 @@ static bool RefusesImportedTinPointEdit(const CadSurface& s, const char* command
   return true;
 }
 
-static void CommitSurfAddPointLocal(AppCommandState& st, CadSurface& s, double x, double y, double z,
+static inline void CommitSurfAddPointLocal(AppCommandState& st, CadSurface& s, double x, double y, double z,
                                     std::vector<std::string>& log) {
   if (SurfaceRefusesPointEdits(s, "SURFACEADDPOINT", log))
     return;
@@ -226,7 +230,7 @@ static void CommitSurfAddPointLocal(AppCommandState& st, CadSurface& s, double x
   log.push_back("SURFACEADDPOINT — added a definition point on \"" + s.name + "\".");
 }
 
-static void CommitSurfDelPointLocal(AppCommandState& st, CadSurface& s, double x, double y,
+static inline void CommitSurfDelPointLocal(AppCommandState& st, CadSurface& s, double x, double y,
                                     std::vector<std::string>& log) {
   if (SurfaceRefusesPointEdits(s, "SURFACEDELPOINT", log))
     return;
@@ -236,8 +240,7 @@ static void CommitSurfDelPointLocal(AppCommandState& st, CadSurface& s, double x
     log.push_back("SURFACEDELPOINT — x and y must be finite numbers.");
     return;
   }
-  const bool hasInputs = !s.sourcePointGroups.empty() || !s.sourcePointFiles.empty() || !s.addedPointXyz.empty();
-  if (!hasInputs) {
+  if (!s.hasDefinitionPoints()) {
     log.push_back("SURFACEDELPOINT — \"" + s.name + "\" has no definition points to delete.");
     return;
   }
@@ -247,7 +250,7 @@ static void CommitSurfDelPointLocal(AppCommandState& st, CadSurface& s, double x
   log.push_back("SURFACEDELPOINT — recorded a point-delete edit on \"" + s.name + "\".");
 }
 
-static void CommitSurfMovePointLocal(AppCommandState& st, CadSurface& s, double x1, double y1, double x2, double y2,
+static inline void CommitSurfMovePointLocal(AppCommandState& st, CadSurface& s, double x1, double y1, double x2, double y2,
                                      double z2, std::vector<std::string>& log) {
   if (SurfaceRefusesPointEdits(s, "SURFACEMOVEPOINT", log))
     return;
@@ -269,7 +272,7 @@ static void CommitSurfMovePointLocal(AppCommandState& st, CadSurface& s, double 
   log.push_back("SURFACEMOVEPOINT — recorded a point-move edit on \"" + s.name + "\".");
 }
 
-static void CommitSurfDelLineLocal(AppCommandState& st, CadSurface& s, double x, double y,
+static inline void CommitSurfDelLineLocal(AppCommandState& st, CadSurface& s, double x, double y,
                                    std::vector<std::string>& log) {
   if (SurfaceRefusesPointEdits(s, "SURFDELLINE", log))
     return;
@@ -292,6 +295,8 @@ void RunSurfMovePoint(AppCommandState& st, const std::string& args, std::vector<
 void RunSurfDelLine(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfAddPoint(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfDelPoint(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
+/// The volume results as a table whose top left corner is at drawing-local \p x, \p y.
+void InsertVolumeTable(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 void RunVolReport(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunVolCsv(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunWatershed(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
@@ -309,19 +314,7 @@ namespace {
 /// kind off the END of the line, which does not generalise to a variable-length group list. Empty
 /// fields are kept rather than skipped so the caller can reject them by name instead of silently
 /// building from a shorter list than the user typed.
-std::vector<std::string> SplitCommaFields(const std::string& s) {
-  std::vector<std::string> out;
-  size_t start = 0;
-  for (;;) {
-    const size_t comma = s.find(',', start);
-    const size_t len = (comma == std::string::npos) ? std::string::npos : comma - start;
-    out.push_back(StringUtil::trimCopy(s.substr(start, len)));
-    if (comma == std::string::npos)
-      break;
-    start = comma + 1;
-  }
-  return out;
-}
+std::vector<std::string> SplitCommaFields(const std::string& s) { return StringUtil::splitCommaFields(s); }
 
 } // namespace
 
@@ -333,36 +326,41 @@ namespace {
   return st.drawing.cadSurfaces[static_cast<size_t>(ix)].name;
 }
 
+/// "cut 1.00 yd3, fill 2.00 yd3, net 1.00 yd3, cut area 30.00 ft2, ..." in the drawing's units.
+std::string VolumeSummary(const AppCommandState& st, const SurfaceVolumeResult& r) {
+  const auto volume = [&st](double v) { return FormatVolume(v, st.drawing.drawingInsUnits, st.displayLinearPrecision); };
+  const auto area = [&st](double a) { return FormatLinear(a, st.displayLinearPrecision) + " " + AreaUnitLabel(st.drawing.drawingInsUnits); };
+  return "cut " + volume(r.cutFt3) + ", fill " + volume(r.fillFt3) + ", net " + volume(r.netFt3) + ", cut area " +
+         area(r.cutAreaFt2) + ", fill area " + area(r.fillAreaFt2) + ", common area " + area(r.commonAreaFt2) + ".";
+}
+
 void RememberVolumeResult(AppCommandState& st, const SurfaceVolumeResult& r, const std::string& baseName,
-                          const std::string& comparisonName) {
+                          const std::string& comparisonName, std::uint64_t clipEntityId, bool live) {
   st.hasLastVolumeResult = true;
   st.lastVolumeResult = r;
   st.lastVolumeBaseName = baseName;
   st.lastVolumeComparisonName = comparisonName;
-  const int p = st.displayLinearPrecision;
-  char buf[512];
-  std::snprintf(buf, sizeof(buf),
-                "Volume report: cut %s, fill %s, net %s, cut area %s ft2, fill area %s ft2, common area %s ft2.",
-                FormatVolumeYd3(r.cutFt3, p).c_str(), FormatVolumeYd3(r.fillFt3, p).c_str(),
-                FormatVolumeYd3(r.netFt3, p).c_str(), FormatLinear(r.cutAreaFt2, p).c_str(),
-                FormatLinear(r.fillAreaFt2, p).c_str(), FormatLinear(r.commonAreaFt2, p).c_str());
-  st.lastVolumeReportText = buf;
+  st.lastVolumeClipEntityId = clipEntityId;
+  st.lastVolumeIsLive = live;
+  st.lastVolumeReportText = "Volume report: " + VolumeSummary(st, r);
 }
 
-void AppendVolumeTableItemValue(const SurfaceVolumeResult& r, int p, std::vector<std::string>* cells) {
+void AppendVolumeTableItemValue(const AppCommandState& st, const SurfaceVolumeResult& r, std::vector<std::string>* cells) {
   if (!cells)
     return;
+  const int p = st.displayLinearPrecision, units = st.drawing.drawingInsUnits;
+  const std::string square = std::string(" ") + AreaUnitLabel(units);
   cells->insert(cells->end(),
-                {"Cut", FormatVolumeYd3(r.cutFt3, p), "Fill", FormatVolumeYd3(r.fillFt3, p), "Net",
-                 FormatVolumeYd3(r.netFt3, p), "Cut area", FormatLinear(r.cutAreaFt2, p) + " ft2", "Fill area",
-                 FormatLinear(r.fillAreaFt2, p) + " ft2", "Common area", FormatLinear(r.commonAreaFt2, p) + " ft2"});
+                {"Cut", FormatVolume(r.cutFt3, units, p), "Fill", FormatVolume(r.fillFt3, units, p), "Net",
+                 FormatVolume(r.netFt3, units, p), "Cut area", FormatLinear(r.cutAreaFt2, p) + square, "Fill area",
+                 FormatLinear(r.fillAreaFt2, p) + square, "Common area", FormatLinear(r.commonAreaFt2, p) + square});
 }
 
 } // namespace
 
 namespace {
 
-int AppendXyzPathAsPolyline(AppCommandState& st, const std::vector<float>& xyz, bool closed) {
+int AppendXyzPathAsPolyline(AppCommandState& st, const std::vector<double>& xyz, bool closed) {
   const int n = static_cast<int>(xyz.size() / 3);
   if (n < 2)
     return 0;
@@ -383,9 +381,44 @@ int AppendXyzPathAsPolyline(AppCommandState& st, const std::vector<float>& xyz, 
 
 namespace {
 
+/// The arc a polyline's vertex \p vi carries on its way from \p p0 to \p p1, turning about the vertex's
+/// own normal. \p isArc is false for a straight segment. Returns false when the stored arc cannot be
+/// real: one held flat whose ends stand at different heights.
+bool PolylineArcEdge(const DrawingContent& d, size_t vi, const ray3d::Vec3& p0, const ray3d::Vec3& p1, bool* isArc,
+                     ray3d::Vec3* centre, ray3d::Vec3* normal, double* sweep) {
+  *isArc = false;
+  const double bulge = vi < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[vi] : 0.0;
+  if (bulge == 0.0)
+    return true;
+  *normal = {0.0, 0.0, 1.0};
+  if (vi * 3 + 2 < d.userPolylineVertsNormal.size())
+    *normal = {d.userPolylineVertsNormal[vi * 3], d.userPolylineVertsNormal[vi * 3 + 1],
+               d.userPolylineVertsNormal[vi * 3 + 2]};
+  if (IsFlatNormal(normal->x, normal->y, normal->z)) {
+    if (std::fabs(p0.z - p1.z) > 1e-6)
+      return false;
+    *normal = {0.0, 0.0, 1.0};
+    const BulgeArcSpan span = BulgeArc(0.0, 0.0, p1.x - p0.x, p1.y - p0.y, bulge);
+    *isArc = span.valid;
+    *centre = {p0.x + span.cx, p0.y + span.cy, p0.z};
+    *sweep = span.sweep;
+    return true;
+  }
+  ucs::Ucs plane;
+  if (!ucs::FromNormal(p0, *normal, &plane))
+    return false;
+  *normal = plane.zAxis;
+  const ucs::Point2D end = ucs::WorldToPlane(plane, p1);
+  const BulgeArcSpan span = BulgeArc(0.0, 0.0, end.x, end.y, bulge);
+  *isArc = span.valid;
+  *centre = ucs::PlaneToWorld(plane, ucs::Point2D{span.cx, span.cy});
+  *sweep = span.sweep;
+  return true;
+}
+
 /// Build a `brep::Profile` (storage coordinates — ADR-025 D2) from one selected entity, or return
-/// false if it is not an eligible extrude profile. Increment 1b accepts a **closed polyline**
-/// (straight segments) and a **circle**; arcs-in-polylines and multi-loop regions are later work.
+/// false if it is not an eligible profile: a **closed polyline**, whose arcs stay arcs, or a
+/// **circle**. Multi-loop regions are later work.
 bool ExtrudeProfileFromSelection(const AppCommandState& st, const SelectedEntity& sel,
                                  brep::Profile* out) {
   constexpr double kPiLocal = 3.14159265358979323846;
@@ -411,8 +444,18 @@ bool ExtrudeProfileFromSelection(const AppCommandState& st, const SelectedEntity
     // A closed polyline may or may not repeat its first vertex at the end.
     if (pts.size() >= 2 && ray3d::Length(ray3d::Sub(pts.front(), pts.back())) < 1e-7)
       pts.pop_back();
-    if (pts.size() < 3)
+    if (pts.size() < 2)
       return false;
+    std::vector<brep::ProfileEdge> edges(pts.size());
+    std::vector<ray3d::Vec3> arcNormals(pts.size());
+    int firstArc = -1;
+    for (size_t i = 0; i < pts.size(); ++i) {
+      if (!PolylineArcEdge(st.drawing, static_cast<size_t>(vB) + i, pts[i], pts[(i + 1) % pts.size()], &edges[i].arc,
+                           &edges[i].centre, &arcNormals[i], &edges[i].sweep))
+        return false;
+      if (edges[i].arc && firstArc < 0)
+        firstArc = static_cast<int>(i);
+    }
 
     // Fit the profile plane by Newell's method — robust for a non-planar-ish ring, and it gives the
     // area-weighted normal. Orient it "up" for a roughly-horizontal profile so `EXTRUDE 10` rises.
@@ -426,6 +469,8 @@ bool ExtrudeProfileFromSelection(const AppCommandState& st, const SelectedEntity
       nrm.z += (a.x - b.x) * (a.y + b.y);
       centroid = ray3d::Add(centroid, a);
     }
+    if (firstArc >= 0)
+      nrm = arcNormals[static_cast<size_t>(firstArc)];  // the corners alone may be in line, as two half circles are
     if (ray3d::Length(nrm) < 1e-12)
       return false;  // collinear / degenerate
     nrm = ray3d::Normalize(nrm);
@@ -436,9 +481,16 @@ bool ExtrudeProfileFromSelection(const AppCommandState& st, const SelectedEntity
     ucs::Ucs plane;
     if (!ucs::FromNormal(centroid, nrm, &plane))
       return false;
+    for (size_t i = 0; i < edges.size(); ++i) {
+      const double facing = edges[i].arc ? ray3d::Dot(arcNormals[i], plane.zAxis) : 1.0;
+      if (std::fabs(facing) < 1.0 - 1e-9)
+        return false;  // an arc leaning out of the outline's plane
+      if (facing < 0.0)
+        edges[i].sweep = -edges[i].sweep;
+    }
     out->plane = plane;
     out->vertices = std::move(pts);
-    out->edges.assign(out->vertices.size(), brep::ProfileEdge{});
+    out->edges = std::move(edges);
     return true;
   }
 
@@ -509,36 +561,46 @@ void StartSectionClipCommand(AppCommandState& st, std::vector<std::string>& log)
 #include "CadCoordinateFrame.hpp"
 #include <set>
 
-bool ParseTwoDoubles(std::string s, double* x, double* y);
-bool ParseOneFloat(const std::string& s, float* v);
+bool ParseTwoDoubles(std::string s, double* x, double* y, int insUnits = 2, bool usSurveyFoot = false);
+bool ParseOneFloat(const std::string& s, double* v, int insUnits = 2, bool usSurveyFoot = false);
 bool ParseAngleDegreesInternal(const std::string& raw, double* degreesOut);
-bool ParseAngleDegreesInternal(const std::string& raw, float* degreesOut);
 void ExecuteGradingGroupCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void ExecuteGradingInfillCommand(AppCommandState& st, const std::string& name, std::vector<std::string>& log);
+/// Issue #813: `GRADINGOPTIMIZE <ground>, <grading group>[, <target net yd3>][, Preview]`. Raises or lowers every
+/// member of the group by one offset, as one undo step, so cut and fill balance or reach the target.
+void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
+/// Issue #1783: GRADINGRULE lists, adds, removes and sets the strength of a grading group's rules.
+void ExecuteGradingRuleCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
+/// Issue #1783: DRAIN places, edits, lists and removes drains (see CadDrain).
+void ExecuteDrainCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
+/// The whole of \p text, less surrounding spaces, as one finite number (no trailing characters), or false.
+bool ParseFiniteNumber(const std::string& text, double* out);
+/// Exactly \p count finite numbers separated by spaces, into \p out, or false.
+bool ParseFiniteNumbers(const std::string& text, size_t count, double* out);
 void HandleGradingPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job);
-void CollectSelectedPointCloudsForExport(AppCommandState& st, std::set<int>& resolved, std::vector<double>& xyz, std::vector<float>& colors, std::vector<float>& intensity, std::int64_t& totalCount);
 const char* PointCloudExportCommandName(PointCloudExportFormat format);
 bool ApplyCrosshair3dValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log);
 const char* ProjectionName(Camera::Projection p);
-void CommitCircle(AppCommandState& st, float cx, float cy, float cz, float r, float nx, float ny, float nz, std::vector<std::string>& log);
+void CommitCircle(AppCommandState& st, double cx, double cy, double cz, double r, double nx, double ny, double nz, std::vector<std::string>& log);
 void ExecuteCenterMarkFromSelection(AppCommandState& st, std::vector<std::string>& log);
 void ExecuteCenterlineFromSelection(AppCommandState& st, std::vector<std::string>& log);
 bool HandleCircleTextInput(const std::string& lineIn, AppCommandState& st, std::vector<std::string>& log);
 void SampleEllipseWorld(std::vector<ray3d::Vec3>& out, const CadEllipse& e, int segments);
-void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za, float xb, float yb, float zb, bool subtract, bool windowMode, bool includeSurveyPoints = false, const Camera* cam = nullptr, float vpW = 0.f, float vpH = 0.f);
+void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double za, double xb, double yb, double zb, bool subtract, bool windowMode, bool includeSurveyPoints = false, const Camera* cam = nullptr, double vpW = 0.0, double vpH = 0.0,
+                              const std::vector<ray3d::Vec3>* lasso = nullptr);  // three points or more replace the rectangle
 namespace CadCmdGeom {
-float DistSqPointSegment(float px, float py, float ax, float ay, float bx, float by);
-float MinDistSqSegSeg(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy);
+double DistSqPointSegment(double px, double py, double ax, double ay, double bx, double by);
+double MinDistSqSegSeg(double ax, double ay, double bx, double by, double cx, double cy, double dx, double dy);
 } // namespace CadCmdGeom
 bool HandleArrayText(AppCommandState& st, const std::string& lineIn, std::vector<std::string>& log);
 bool HandleLengthenText(AppCommandState& st, const std::string& lineIn, std::vector<std::string>& log);
-void FinishMirrorTransform(AppCommandState& st, float x0, float y0, float z0, float x1, float y1, float z1,
+void FinishMirrorTransform(AppCommandState& st, double x0, double y0, double z0, double x1, double y1, double z1,
                            bool eraseSource, std::vector<std::string>& log);
 
 using PaperRef = PaperEntityRef;
 
-static void ResetPaperModifyDrafts(AppCommandState& st) {
+static inline void ResetPaperModifyDrafts(AppCommandState& st) {
   st.paperLengthenPhase = st.paperExtendPhase = st.paperBreakPhase = st.paperStretchPhase = 0;
   st.paperExtendBoundaries.clear();
   st.paperBreakEntity = PaperEntityRef{};
@@ -550,88 +612,21 @@ static void ResetPaperModifyDrafts(AppCommandState& st) {
   st.paperChamferAwaitingAngle = st.paperChamferAwaitingTrim = false;
 }
 
-static bool RayAtElevation(const ray3d::Ray& ray, double z, float* x, float* y) {
+static inline bool RayAtElevation(const ray3d::Ray& ray, double z, double* x, double* y) {
   if (std::fabs(ray.dir.z) < 1e-12)
     return false;
   const double t = (z - ray.origin.z) / ray.dir.z;
-  *x = static_cast<float>(ray.origin.x + t * ray.dir.x);
-  *y = static_cast<float>(ray.origin.y + t * ray.dir.y);
+  *x = ray.origin.x + t * ray.dir.x;
+  *y = ray.origin.y + t * ray.dir.y;
   return true;
 }
 
-static float ReflectAngleAcrossLine(float x0, float y0, float x1, float y1, float angle) {
-  const float phi = std::atan2(y1 - y0, x1 - x0);
-  return 2.f * phi - angle;
-}
-
-template <class T>
-static void ScalePtAroundBase(double bx, double by, double sc, T* x, T* y) {
-  *x = static_cast<T>(bx + sc * (static_cast<double>(*x) - bx));
-  *y = static_cast<T>(by + sc * (static_cast<double>(*y) - by));
-}
-
-static void ScaleCadDimLinearAroundBase(float bx, float by, float sc, CadAnnotation* ann) {
-  if (!ann || ann->kind != CadAnnotation::Kind::DimLinear)
-    return;
-  const double x1 = ann->dimExt1X, y1 = ann->dimExt1Y, x2 = ann->dimExt2X, y2 = ann->dimExt2Y;
-  const double cmx = 0.5 * (x1 + x2);
-  const double cmy = 0.5 * (y1 + y2);
-  double lux = 1.0, luy = 0.0;
-  CadDimLinearAxis(ann->dimLinearRotationRad, &lux, &luy);
-  const double nX = -luy, nY = lux;
-  double dmx = cmx + nX * ann->dimSignedOffset;
-  double dmy = cmy + nY * ann->dimSignedOffset;
-  ScalePtAroundBase(bx, by, sc, &ann->dimExt1X, &ann->dimExt1Y);
-  ScalePtAroundBase(bx, by, sc, &ann->dimExt2X, &ann->dimExt2Y);
-  ScalePtAroundBase(bx, by, sc, &dmx, &dmy);
-  const double ncmx = 0.5 * (ann->dimExt1X + ann->dimExt2X);
-  const double ncmy = 0.5 * (ann->dimExt1Y + ann->dimExt2Y);
-  ann->dimSignedOffset = (dmx - ncmx) * nX + (dmy - ncmy) * nY;  // a scale keeps the direction
-  float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, ml = 0.f;
-  if (CadDimLinearGeometry(*ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &ml))
-    ann->rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
-}
-
-static void ScaleAnnotationAroundBase(const AppCommandState& st, CadAnnotation& a, float bx, float by, float sc) {
-  if (a.kind == CadAnnotation::Kind::Text) {
-    ScalePtAroundBase(bx, by, sc, &a.insX, &a.insY);
-    a.plottedHeightInches = std::max(a.plottedHeightInches * sc, 1.e-6f);
-  } else if (a.kind == CadAnnotation::Kind::Mtext) {
-    // Issue #1667: the insertion scales about the base; the frame keeps its rotation and attachment.
-    CadMtextTransform(a, [&](float* x, float* y) { ScalePtAroundBase(bx, by, sc, x, y); }, 0.f, sc);
-    a.plottedHeightInches = std::max(a.plottedHeightInches * sc, 1.e-6f);
-  } else if (a.kind == CadAnnotation::Kind::DimLinear) {
-    ScaleCadDimLinearAroundBase(bx, by, sc, &a);
-    ScalePtAroundBase(bx, by, sc, &a.insX, &a.insY);
-    a.plottedHeightInches = std::max(a.plottedHeightInches * sc, 1.e-6f);
-    CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), CadAngleDisplaySettings(st));
-  } else if (a.kind == CadAnnotation::Kind::DimAligned) {
-    ScalePtAroundBase(bx, by, sc, &a.dimExt1X, &a.dimExt1Y);
-    ScalePtAroundBase(bx, by, sc, &a.dimExt2X, &a.dimExt2Y);
-    a.dimSignedOffset *= sc;
-    ScalePtAroundBase(bx, by, sc, &a.insX, &a.insY);
-    a.plottedHeightInches = std::max(a.plottedHeightInches * sc, 1.e-6f);
-    float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, ml = 0.f;
-    if (CadDimAlignedGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &ml))
-      a.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
-    CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), CadAngleDisplaySettings(st));
-  } else if (a.kind == CadAnnotation::Kind::DimAngular) {
-    ScalePtAroundBase(bx, by, sc, &a.dimAngVertexX, &a.dimAngVertexY);
-    ScalePtAroundBase(bx, by, sc, &a.dimExt1X, &a.dimExt1Y);
-    ScalePtAroundBase(bx, by, sc, &a.dimExt2X, &a.dimExt2Y);
-    a.dimSignedOffset *= sc;
-    ScalePtAroundBase(bx, by, sc, &a.insX, &a.insY);
-    a.plottedHeightInches = std::max(a.plottedHeightInches * sc, 1.e-6f);
-    CadDimAngularSyncTextPlacement(&a, st.drawing.modelUnitsPerPlottedInch);
-    CadDimRefreshMeasurementText(&a, st.drawing.activeDimensionStyle, CadAngleDisplaySettings(st));
-  }
-}
-
-static bool PeelTypedElevation(const std::string& raw, std::string* outXy, float* outZ, bool* outHasZ,
-                               const char* verbUpper, std::vector<std::string>& log) {
+static bool PeelTypedElevation(const std::string& raw, std::string* outXy, double* outZ, bool* outHasZ,
+                               const char* verbUpper, std::vector<std::string>& log,
+                               int insUnits = 2, bool usSurveyFoot = false) {
   const std::string trimmed = StringUtil::trimCopy(raw);
   *outXy = trimmed;
-  *outZ = 0.f;
+  *outZ = 0.0;
   *outHasZ = false;
   const size_t c1 = trimmed.find(',');
   const size_t c2 = (c1 == std::string::npos) ? std::string::npos : trimmed.find(',', c1 + 1);
@@ -642,13 +637,12 @@ static bool PeelTypedElevation(const std::string& raw, std::string* outXy, float
     return false;
   }
   const std::string zText = StringUtil::trimCopy(trimmed.substr(c2 + 1));
-  char* zEnd = nullptr;
-  const double zv = std::strtod(zText.c_str(), &zEnd);
-  if (zText.empty() || !zEnd || *zEnd != '\0' || !std::isfinite(zv)) {
+  double zv = 0.0;
+  if (!GoSurvey::Core::ParseLinearMeasurement(zText, &zv, insUnits, usSurveyFoot)) {
     log.push_back(std::string(verbUpper) + " - elevation must be a number: X,Y,Z.");
     return false;
   }
-  *outZ = static_cast<float>(zv);
+  *outZ = zv;
   *outHasZ = true;
   *outXy = trimmed.substr(0, c2);
   return true;
@@ -667,23 +661,23 @@ static bool PeelTypedElevation(const std::string& raw, std::string* outXy, float
 /// \p outConsumed distinguishes the two failure modes \c HandleModifyText already had: a bad
 /// elevation field is reported and the phase holds (\p outConsumed true); an unparseable point is
 /// left for the caller's "unknown command" fallthrough (\p outConsumed false).
-static bool ResolveTypedModifyPoint(AppCommandState& st, const std::string& raw, bool allowRelative,
-                                    float baseLocalX, float baseLocalY, float baseWorldZ,
-                                    const char* verbUpper, float* outLocalX, float* outLocalY,
-                                    float* outWorldZ, bool* outConsumed, std::vector<std::string>& log) {
+static inline bool ResolveTypedModifyPoint(AppCommandState& st, const std::string& raw, bool allowRelative,
+                                    double baseLocalX, double baseLocalY, double baseWorldZ,
+                                    const char* verbUpper, double* outLocalX, double* outLocalY,
+                                    double* outWorldZ, bool* outConsumed, std::vector<std::string>& log) {
   *outConsumed = false;
   std::string xy;
-  float z = 0.f;
+  double z = 0.0;
   bool hasZ = false;
-  if (!PeelTypedElevation(raw, &xy, &z, &hasZ, verbUpper, log)) {
+  if (!PeelTypedElevation(raw, &xy, &z, &hasZ, verbUpper, log, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
     *outConsumed = true;  // reported by name; stay in the phase
     return false;
   }
   const bool relative = !xy.empty() && xy[0] == '@';
 
   if (CadWorkPlaneIsWorldXy(st)) {
-    float px = 0.f;
-    float py = 0.f;
+    double px = 0.0;
+    double py = 0.0;
     if (!ParseStoragePoint(st, xy, &px, &py, allowRelative, baseLocalX, baseLocalY))
       return false;
     *outLocalX = px;
@@ -698,13 +692,13 @@ static bool ResolveTypedModifyPoint(AppCommandState& st, const std::string& raw,
   double a = 0.0;
   double b = 0.0;
   bool rel = false;
-  if (!ParsePointComponents(xy, &a, &b, &rel, allowRelative)) {
+  if (!ParsePointComponents(xy, &a, &b, &rel, allowRelative, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
     // Bearing / distance<angle typed forms are not decomposed here — they fall back to the flat
     // in-plane parser (2D, no elevation change). A stated increment-1 limitation: explicit numeric
     // coordinates get the full 3D UCS treatment, the surveyor's bearing entry keeps working in the
     // work plane as it does today.
-    float px = 0.f;
-    float py = 0.f;
+    double px = 0.0;
+    double py = 0.0;
     if (!ParseStoragePoint(st, xy, &px, &py, allowRelative, baseLocalX, baseLocalY))
       return false;
     *outLocalX = px;
@@ -733,13 +727,13 @@ static bool ResolveTypedModifyPoint(AppCommandState& st, const std::string& raw,
   CadCoord::LocalFromWorld(st, world.x, world.y, outLocalX, outLocalY);
   if (!std::isfinite(*outLocalX) || !std::isfinite(*outLocalY))
     return false;
-  *outWorldZ = static_cast<float>(world.z);
+  *outWorldZ = world.z;
   st.resolvedPointZValid = true;
-  st.resolvedPointZ = static_cast<float>(world.z);
+  st.resolvedPointZ = world.z;
   return true;
 }
 
-static double PickDistSqPointSegmentD(double px, double py, double ax, double ay, double bx, double by) {
+static inline double PickDistSqPointSegmentD(double px, double py, double ax, double ay, double bx, double by) {
   const double vx = bx - ax;
   const double vy = by - ay;
   const double len2 = vx * vx + vy * vy;

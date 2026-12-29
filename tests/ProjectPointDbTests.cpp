@@ -176,6 +176,28 @@ TEST_CASE("req376 a number the database already holds is overwritten and reporte
   CHECK(log.size() == 1);
 }
 
+TEST_CASE("req376 a point imported again, in another order, is not an overwrite", "[req376]") {
+  projpts::Db db;
+  db.points.push_back({Pt(5, 1, 1, 1, "IP"), "Drawings/EG.dwg"});
+  db.points[0].point.shotOrder = 2;
+  std::vector<SurveyPoint> cur = {Pt(5, 1, 1, 1, "IP")};
+  cur[0].shotOrder = 9;
+  std::vector<std::string> log;
+  CHECK_FALSE(projpts::ApplyChanges(&db, {}, cur, "Drawings/FG.dwg", 0.0, &log).Any());
+  CHECK(db.points[0].point.shotOrder == 2);
+  CHECK(log.empty());
+
+  db.points[0].point.shotOrder = 0;  // saved before shot orders were kept
+  CHECK(projpts::ApplyChanges(&db, {}, cur, "Drawings/FG.dwg", 0.0, &log).edited == 1);
+  CHECK(db.points[0].point.shotOrder == 9);
+
+  // The drawing had the point and changed its order: that is an edit, and it is saved.
+  const std::vector<SurveyPoint> base = cur;
+  cur[0].shotOrder = 3;
+  CHECK(projpts::ApplyChanges(&db, base, cur, "Drawings/FG.dwg", 0.0, &log).edited == 1);
+  CHECK(db.points[0].point.shotOrder == 3);
+}
+
 TEST_CASE("req376 a number held twice by a drawing is stored once", "[req376]") {
   projpts::Db db;
   std::vector<SurveyPoint> cur = {Pt(5, 1, 1, 1, "a"), Pt(5, 2, 2, 2, "b")};

@@ -1,4 +1,5 @@
 #include "GoSurvey/Survey/AlignmentViewFrames.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -58,7 +59,7 @@ std::string ViewFrameSettingsRefusal(const Alignment& a, const ViewFrameSettings
   if (!(s.endStation > s.startStation))
     return "the station range is empty or reversed";
   if (s.startStation < a.StartStation() || s.endStation > a.EndStation()) {
-    std::snprintf(buf, sizeof(buf), "the station range is outside the alignment (%.3f to %.3f)", a.StartStation(),
+    PrintRounded(buf, sizeof(buf), "the station range is outside the alignment (%.3f to %.3f)", a.StartStation(),
                   a.EndStation());
     return buf;
   }

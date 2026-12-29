@@ -7,6 +7,11 @@
 #include <GoSurvey/Survey/SurveyPoints.hpp>
 
 struct AppCommandState;
+struct CadAnnotation;
+struct DrawingContent;
+
+/// The index in \p pts of the point numbered \p id, or -1.
+[[nodiscard]] int FindSurveyPointIndexById(const std::vector<SurveyPoint>& pts, int id);
 
 /// Resolve a survey point's label link to an index into \c st.drawing.cadAnnotations, or -1 if there is none.
 ///
@@ -45,6 +50,11 @@ std::string CreatePointsLayer(AppCommandState& st);
 bool TryPlaceSurveyPoint(AppCommandState& st, double easting, double northing, double elevation,
                          std::vector<std::string>& log, bool pushUndo = true);
 
+/// Adds a survey point at each of \p xyz (drawing coordinates), described \p description, on the Create Points layer.
+/// Numbers go on from Create Points' next number and skip the ones in use. The caller makes the undo step. Returns which
+/// numbers they got, as in "numbers 101 to 140" or "number 101".
+std::string PlaceNewSurveyPoints(AppCommandState& st, const std::vector<double>& xyz, const std::string& description);
+
 /// Copies viewport-selected survey rows by (\p dx, \p dy, \p dz), applying \p policy when IDs collide
 /// with other points. \p dz is the elevation delta (REQ-329 increment 1 — a COPY under a rotated or
 /// tilted UCS carries a Z component); it is zero for every plan-view / World-UCS copy.
@@ -64,9 +74,16 @@ void DuplicateSelectedSurveyPointsReflected(AppCommandState& st, double x0, doub
 void RemoveSurveyPointAt(AppCommandState& st, size_t index);
 
 
+/// The units and templates \p drawing's point labels are written with; they point into it.
+[[nodiscard]] SurveyPointLabelFormat SurveyPointLabelFormatOf(const DrawingContent& drawing);
 
 void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::vector<std::string>* log);
 
+/// The components of \p label, point \p p's label in the named \p style, in plotted inches from the point.
+/// \p orientationDegrees is how far the label's own axes are turned from the reader's.
+[[nodiscard]] std::vector<SurveyPointLabelPlacedPart> PlaceSurveyPointLabelParts(
+    const AppCommandState& st, const SurveyPoint& p, const SurveyPointLabelStyleDefinition& style,
+    const CadAnnotation& label, double orientationDegrees);
 void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex);
 bool CanResetSelectedSurveyLabelPositions(const AppCommandState& st);
 void ResetSelectedSurveyLabelPositions(AppCommandState& st);

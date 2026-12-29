@@ -125,6 +125,23 @@ enum class CadCommandKind : std::uint8_t {
   AlignmentFromObjects,
   StationOffsetPick,
   AddLineLabels,
+  PointCloudClip,
+  PointCloudClass,
+  PointCloudPoint,
+  PointCloudPipe,
+  PointCloudSlice,
+  PointCloudFlange,
+  PointCloudFace,
+  PointCloudEdge,
+  PointCloudSteel,
+  PointCloudTank,
+  PointCloudPole,
+  PointCloudFit,
+  SurfaceLabelPick,
+  SurfaceLegendPick,
+  SurfaceVisibilityPick,
+  VolumeTablePick,
+  DrapePick,
 };
 
 namespace stepengine {
@@ -338,6 +355,9 @@ enum class StepSubmitResult : std::uint8_t {
 /// destroyed automatically on normal completion, Esc, or tool reset.
 struct CommandSession {
   virtual ~CommandSession() = default;
+
+  /// Something was typed or picked, so the session may hold points in the drawing's local frame (issue #1906).
+  bool hasInput = false;
 
   [[nodiscard]] virtual CadCommandKind kind() const = 0;
   [[nodiscard]] virtual StepDescriptor currentStep(const AppCommandState& st) const = 0;

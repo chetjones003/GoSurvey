@@ -27,6 +27,28 @@ A new drawing starts with AutoCAD's standard list: the imperial list (`1" = 1"` 
 inch or foot drawings, or the metric list (`1:1` to `100:1`) for other units. A list already in the drawing
 is kept as it is.
 
+### ZOOM (`Z`)
+
+**Command:** `ZOOM`, `Z` **Menu:** Right-click ▸ Zoom
+
+```
+ZOOM: Specify corner of window or scale factor (nX) [All/Center/Extents/Object/Previous/Scale/Window] <Extents> | ESC cancel
+```
+
+Starts the standard AutoCAD-style zoom prompt. At the prompt you can click two corners for a zoom
+window, type a scale factor (`2X`, `0.5X`, or `1/50XP` inside an unlocked layout viewport), press
+**Enter** for **Extents**, or choose an option:
+
+- **`A` / `All`** — frames all visible content without outlier skipping, unioned with imported drawing limits.
+- **`C` / `Center`** — centers the view on a picked or typed point with an optional magnification (`nX`) or view height.
+- **`E` / `Extents`** — frames visible drawing content (same as `ZOOMEXTENTS` / `ZE`).
+- **`O` / `Object`** — zooms to the current selection (or prompts to select objects first).
+- **`P` / `Previous`** — steps back through the last 10 views in the current space or layout viewport.
+- **`S` / `Scale`** — zooms by a relative factor (`nX`) or layout viewport paper scale (`nXP`).
+- **`W` / `Window`** — zooms to a rectangle picked with two clicks or typed coordinates.
+
+Single-line shortcuts work too: `ZOOM E`, `Z A`, `Z P`, `Z O`, `Z 2X`, `Z 1/50XP`, `ZOOM W 0,0 100,100`.
+
 ### ZOOMEXTENTS (`ZE`)
 
 **Ribbon:** View → Extents **Command:** `ZOOMEXTENTS`, `ZE`
@@ -49,13 +71,12 @@ dot.
 ZOOM WINDOW: Two corners (unsnapped) — rubber previews fit area | ESC cancel
 ```
 
-Two clicks define the rectangle to zoom to. The rubber-band preview shows the area that will fit.
+Two clicks define the rectangle to zoom to. The rectangle becomes the view: it fills the drawing area in one
+direction, with no margin, and the other direction shows whatever else fits.
 The corners use the **unsnapped** cursor, so a nearby snap point cannot pull one off target.
 
-Both zoom commands refuse to start while another command is running —
-`ZOOM EXTENTS — finish or cancel the active command first.`
-
-There is no `ZOOM PREVIOUS`, no named views, and no `ZOOM` with a scale factor.
+Zoom commands refuse to start while another command is running —
+`ZOOM — finish or cancel the active command first.`
 
 ---
 
@@ -91,15 +112,17 @@ obvious in seconds.
 
 ## ViewCube
 
-A cube in the corner of the viewport, **model space only**. Click a face to swing the view to that
-orientation:
+A compass in the corner of the viewport, **model space only**. Click a ball to swing the view to that
+side: **Z** (top), **B** (bottom), **N**, **E**, **S** or **W**. The arrows below turn the view a
+quarter turn, and the house goes to the south-west isometric view.
 
-**TOP · BOTTOM · FRONT · BACK · LEFT · RIGHT**
+The ring lies level through the middle, with an orange mark at north. Balls farther from you are dimmer,
+and one that passes behind another fades out. In a rotated UCS the compass points follow the UCS.
 
-The view **eases** into place rather than jumping, so you keep your bearings. The cube also tracks
-the current view azimuth.
+The view **eases** into place rather than jumping, so you keep your bearings. The compass turns
+with the view.
 
-To get back to plan view, click **TOP**.
+To get back to plan view, click **Z**.
 
 ---
 
@@ -118,10 +141,10 @@ style applies to **that viewport**; in model space it applies to the model view.
 |---|---|
 | **2D Wireframe** | Every edge visible, no depth testing — the classic CAD view. Draw order decides what sits on top |
 | **Hidden** | Depth testing on, so near geometry hides far geometry |
-| **Shaded** | Depth testing on, **plus** lit fills for imported meshes and hatches |
+| **Shaded** | Depth testing on, **plus** lit fills for 3D solids, pipes, imported meshes and hatches |
 
-**What "Shaded" actually fills.** Only two things: **imported meshes** (`IMPORTMODEL`) and
-**hatches / filled regions**. It does **not** fill TIN surfaces — those are drawn as triangle edges
+**What "Shaded" actually fills.** 3D solids and pipe runs, **imported meshes** (`IMPORTMODEL`) and
+**hatches / filled regions**. In a shaded view, a click on a solid replaces the selection; hold **Shift** to add. It does **not** fill TIN surfaces — those are drawn as triangle edges
 in all three styles, so switching styles on a surface changes nothing you can see. See
 [[Known Limitations]].
 

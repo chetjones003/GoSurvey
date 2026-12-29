@@ -1,10 +1,12 @@
-// REQ-172 (issue #916) — the Qt side of point-cloud attach and export.
+// REQ-172 (issue #916) — the Qt side of point-cloud attach and export, of a scan's classes, and of the background work
+// of the tools that read a whole scan (issue #1953).
 //
 // The shared command layer already reads E57 / LAS / LAZ / PTS / PTX (`StartPointCloudImportAsync`,
 // reaped by `TickPointCloudImport`) and writes PTS / PTX / LAS / LAZ (`ExportPointCloudsToFile`). This
 // file only asks the user what to import or export, checks the choice before anything starts, shows
 // progress with a Cancel button for the background import, and reports failures. E57 is import-only:
 // no E57 writer exists in 0.7.4.
+#include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
 #include "NonDismissableDialog.hpp"
 #include "ProjectFiles.hpp"
@@ -16,6 +18,7 @@
 #include "io/src/CadPointCloudPtx.hpp"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -24,18 +27,26 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QAbstractItemView>
+#include <QSignalBlocker>
 #include <QStandardPaths>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <iterator>
+#include <memory>
+#include <utility>
+#include <vector>
 
 namespace {
 using Prompt = AppCommandState::ProjectAttachPrompt;
@@ -98,16 +109,231 @@ constexpr ExportFormatRow kExportFormats[] = {
 QString CountText(qint64 count) { return QLocale().toString(count); }
 
 QString PointCloudErrorStyle(bool dark) {
-  return dark ? QStringLiteral("color:#ff8f8f;") : QStringLiteral("color:#b33128;");
+  return QString("color:%1;").arg(QtErrorText(dark));
 }
 QString PointCloudNoteStyle(bool dark) {
   return QtApplyTheme(QStringLiteral("color:@n13@;"), dark);
 }
 QString PointCloudDialogStyle(bool dark) {
-  return QtApplyTheme(QStringLiteral("QFrame#pointCloudCard { background:@n3/1@; border:1px solid @n5/4@; border-left:3px solid @strong@; "
-                       "border-top-left-radius:2px; border-bottom-left-radius:2px; border-top-right-radius:6px; border-bottom-right-radius:6px; }"),
-      dark);
+  return "QFrame#pointCloudCard { " + QtCardRules(dark) + " }";
 }
+
+/// The progress window of a background job on a scan. Its parts are named \p name + File, Phase, Bar, Eta and Cancel.
+QDialog* ShowPointCloudProgress(QWidget* parent, const QString& name, const QString& title, const QString& heading,
+                                std::function<void()> cancelJob) {
+  const bool dark = !qApp->property("cadLightTheme").toBool();
+  auto* dialog = new NonDismissableDialog(parent);
+  dialog->setObjectName(name + "Progress");
+  dialog->setStyleSheet(PointCloudDialogStyle(dark));
+  dialog->setWindowTitle(title);
+  dialog->setWindowModality(Qt::WindowModal);
+  dialog->setMinimumWidth(460);
+  auto* layout = new QVBoxLayout(dialog);
+  layout->setContentsMargins(14, 12, 14, 12);
+  layout->setSpacing(8);
+  auto* file = new QLabel(heading, dialog);
+  file->setObjectName(name + "File");
+  layout->addWidget(file);
+  auto* phase = new QLabel(dialog);
+  phase->setObjectName(name + "Phase");
+  layout->addWidget(phase);
+  auto* bar = new QProgressBar(dialog);
+  bar->setObjectName(name + "Bar");
+  bar->setTextVisible(false);
+  layout->addWidget(bar);
+  auto* eta = new QLabel(dialog);
+  eta->setObjectName(name + "Eta");
+  eta->setStyleSheet(PointCloudNoteStyle(dark));
+  layout->addWidget(eta);
+  auto* cancel = new QPushButton("Cancel", dialog);
+  cancel->setObjectName(name + "Cancel");
+  layout->addWidget(cancel, 0, Qt::AlignRight);
+  QObject::connect(cancel, &QPushButton::clicked, dialog, [cancel, cancelJob = std::move(cancelJob)] {
+    cancelJob();
+    cancel->setEnabled(false);
+    cancel->setText("Cancelling...");
+  });
+  dialog->show();
+  return dialog;
+}
+
+/// \p fraction is 0 to 1, or negative while it is not known.
+void SetPointCloudProgress(QDialog* dialog, const QString& name, const QString& phase, float fraction,
+                           const QString& eta) {
+  dialog->findChild<QLabel*>(name + "Phase")->setText(phase);
+  auto* bar = dialog->findChild<QProgressBar*>(name + "Bar");
+  bar->setRange(0, fraction < 0.f ? 0 : 1000);
+  if (fraction >= 0.f) bar->setValue(static_cast<int>(fraction * 1000.f));
+  dialog->findChild<QLabel*>(name + "Eta")->setText(eta);
+}
+
+QString ClassLabel(int cls) {
+  return QString("%1  %2").arg(cls).arg(QString::fromStdString(pointcloud::ClassName(static_cast<std::uint8_t>(cls))));
+}
+
+QIcon ClassSwatch(int cls) {
+  const auto rgb = pointcloud::ClassColor(static_cast<std::uint8_t>(cls));
+  QPixmap swatch(12, 12);
+  swatch.fill(QColor::fromRgbF(rgb[0], rgb[1], rgb[2]));
+  return QIcon(swatch);
+}
+
+/// The Point Cloud tab's Classes window. It stays open beside the drawing and follows the selected scans.
+class PointCloudClassesWindow final : public QDialog {
+ public:
+  /// \p run ends whatever command is active and runs the one it is given.
+  PointCloudClassesWindow(AppCommandState& state, std::function<void(const QString&)> run,
+                          std::function<void()> colorsChanged, QWidget* parent)
+      : QDialog(parent), m_State(state), m_Run(std::move(run)) {
+    setObjectName("pointCloudClassesDialog");
+    setWindowTitle("Point Cloud Classes");
+    setAttribute(Qt::WA_DeleteOnClose);
+    resize(330, 380);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(8, 8, 8, 8);
+    root->setSpacing(6);
+
+    m_Summary = new QLabel(this);
+    m_Summary->setObjectName("pointCloudClassesSummary");
+    m_Summary->setWordWrap(true);
+    root->addWidget(m_Summary);
+
+    m_List = new QTreeWidget(this);
+    m_List->setObjectName("pointCloudClassesList");
+    m_List->setHeaderLabels({"Class", "Share"});
+    m_List->setRootIsDecorated(false);
+    m_List->setUniformRowHeights(true);
+    m_List->header()->setStretchLastSection(false);
+    m_List->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_List->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_List->setToolTip("Clear a box to hide the points of that class. Hidden points are left out of snaps, "
+                       "extraction and exports. The scan itself is not changed.");
+    root->addWidget(m_List, 1);
+    connect(m_List, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int) {
+      const bool show = item->checkState(0) == Qt::Checked;
+      RunLater(QString("POINTCLOUDCLASSES %1 %2").arg(show ? "SHOW" : "HIDE").arg(ClassOf(item)));
+    });
+
+    auto* showRow = new QHBoxLayout;
+    auto button = [this](QHBoxLayout* row, const QString& name, const QString& label, const QString& tip) {
+      auto* b = new QPushButton(label, this);
+      b->setObjectName(name);
+      b->setToolTip(tip);
+      b->setAutoDefault(false);
+      row->addWidget(b);
+      return b;
+    };
+    auto* only = button(showRow, "pointCloudClassesOnly", "Show Only This", "Hide every class but the one picked in the list.");
+    connect(only, &QPushButton::clicked, this, [this] {
+      if (const auto* item = m_List->currentItem()) m_Run(QString("POINTCLOUDCLASSES ONLY %1").arg(ClassOf(item)));
+    });
+    only->setEnabled(false);
+    connect(m_List, &QTreeWidget::currentItemChanged, only, [only](QTreeWidgetItem* item) { only->setEnabled(item); });
+    m_ShowAll = button(showRow, "pointCloudClassesAll", "Show All", "Show every class.");
+    connect(m_ShowAll, &QPushButton::clicked, this, [this] { m_Run("POINTCLOUDCLASSES SHOW ALL"); });
+    showRow->addStretch();
+    m_ColorByClass = new QCheckBox("Color by class", this);
+    m_ColorByClass->setObjectName("pointCloudClassesColor");
+    connect(m_ColorByClass, &QCheckBox::clicked, this, [this, colorsChanged](bool on) {
+      if (on) m_OtherColors = m_State.pointCloudDisplay.colorScheme;
+      m_State.pointCloudDisplay.colorScheme = on ? PointCloudColorScheme::Classification : m_OtherColors;
+      colorsChanged();
+    });
+    showRow->addWidget(m_ColorByClass);
+    root->addLayout(showRow);
+
+    auto* classRow = new QHBoxLayout;
+    classRow->addWidget(new QLabel("Change points to", this));
+    m_PaintClass = new QComboBox(this);
+    m_PaintClass->setObjectName("pointCloudClassesPaint");
+    for (int c = 0; c < 256; ++c) m_PaintClass->addItem(ClassSwatch(c), ClassLabel(c), c);
+    classRow->addWidget(m_PaintClass, 1);
+    connect(m_PaintClass, &QComboBox::activated, this,
+            [this] { m_State.pointCloudPaintClass = m_PaintClass->currentData().toInt(); });
+    root->addLayout(classRow);
+    auto* paintRow = new QHBoxLayout;
+    for (const char* shape : {"Rectangle", "Polygon", "Box"}) {
+      auto* paint = button(paintRow, QString("pointCloudClassesPaint") + shape, shape,
+                           QString("Draw a %1 in the drawing. The points shown inside it change to this class.").arg(QString(shape).toLower()));
+      connect(paint, &QPushButton::clicked, this, [this, shape = QString(shape)] {
+        m_Run(QString("POINTCLOUDCLASS %1 %2").arg(m_PaintClass->currentData().toInt()).arg(shape));
+        // Keys, Enter among them, now belong to the drawing.
+        parentWidget()->activateWindow();
+      });
+    }
+    paintRow->addStretch();
+    root->addLayout(paintRow);
+    Sync();
+  }
+
+  /// Brings the window up to date. Cheap when nothing changed, so it can be called every tick.
+  void Sync() {
+    const QSignalBlocker blockColor(m_ColorByClass);
+    m_ColorByClass->setChecked(m_State.pointCloudDisplay.colorScheme == PointCloudColorScheme::Classification);
+    if (m_PaintClass->currentIndex() != m_State.pointCloudPaintClass && !m_PaintClass->view()->isVisible())
+      m_PaintClass->setCurrentIndex(m_State.pointCloudPaintClass);  // a row for each class, in order
+
+    const auto workedOn = PointCloudsWorkedOn(m_State);
+    Clouds clouds(workedOn.begin(), workedOn.end());
+    if (m_Filled && Same(clouds, m_Clouds)) return;
+    m_Clouds = std::move(clouds);
+    Fill(PointCloudClassesInUse(m_State));
+  }
+
+ private:
+  /// Weak, so an open window does not keep a scan in memory.
+  using Clouds = std::vector<std::weak_ptr<const CadPointCloud>>;
+
+  static bool Same(const Clouds& a, const Clouds& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [](const auto& x, const auto& y) { return !x.owner_before(y) && !y.owner_before(x); });
+  }
+  static int ClassOf(const QTreeWidgetItem* item) { return item->data(0, Qt::UserRole).toInt(); }
+
+  void Fill(const PointCloudClassUse& use) {
+    m_Filled = true;
+    const QSignalBlocker block(m_List);
+    const int current = m_List->currentItem() ? ClassOf(m_List->currentItem()) : -1;
+    m_List->clear();
+    // A hidden class too rare for the sample is listed as well, or it could not be shown again from here. Not after Show
+    // Only This, which hides every class there could be: Show All brings those back.
+    const bool listHidden = use.hidden.count() <= pointcloud::kNamedClassCount;
+    for (int c = 0; c < 256; ++c) {
+      const double share = use.share[static_cast<std::size_t>(c)];
+      const bool hidden = use.hidden[static_cast<std::size_t>(c)];
+      if (!(share > 0.0) && !(hidden && listHidden)) continue;
+      auto* item = new QTreeWidgetItem(m_List, {ClassLabel(c), share < 0.001 ? QString("under 0.1 %") : QString("%1 %").arg(share * 100.0, 0, 'f', 1)});
+      item->setData(0, Qt::UserRole, c);
+      item->setIcon(0, ClassSwatch(c));
+      item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+      item->setCheckState(0, hidden ? Qt::Unchecked : Qt::Checked);
+      if (c == current) m_List->setCurrentItem(item);
+    }
+    findChild<QPushButton*>("pointCloudClassesOnly")->setEnabled(m_List->currentItem());
+    m_ShowAll->setEnabled(use.anyHidden);
+    m_Summary->setText(use.cloudCount == 0 ? QString("The drawing has no point clouds to show.")
+                       : use.cloudCount == 1 ? QString("Classes in the point cloud.")
+                                             : QString("Classes in %1 point clouds together.").arg(use.cloudCount));
+    if (use.unread)
+      m_Summary->setText(m_Summary->text() + " A LAS or LAZ scan here was indexed before GoSurvey read classes. Attach it again to read them.");
+  }
+
+  /// After the list is done with the click: the command refills it.
+  void RunLater(const QString& command) {
+    QMetaObject::invokeMethod(this, [this, command] { m_Run(command); m_Filled = false; }, Qt::QueuedConnection);
+  }
+
+  AppCommandState& m_State;
+  std::function<void(const QString&)> m_Run;
+  QLabel* m_Summary = nullptr;
+  QTreeWidget* m_List = nullptr;
+  QPushButton* m_ShowAll = nullptr;
+  QCheckBox* m_ColorByClass = nullptr;
+  QComboBox* m_PaintClass = nullptr;
+  PointCloudColorScheme m_OtherColors = PointCloudColorScheme::Rgb;  ///< to go back to
+  Clouds m_Clouds;       ///< the scans the list was filled from
+  bool m_Filled = false;  ///< false makes the next Sync fill it again
+};
 }  // namespace
 
 void EditorWindow::ShowPointCloudAttach() {
@@ -363,50 +589,85 @@ void EditorWindow::ServicePointCloudImport() {
   if (!job) {
     if (progressDialog) progressDialog->deleteLater();
   } else {
-    if (!progressDialog) {
-      const bool dark = !qApp->property("cadLightTheme").toBool();
-      progressDialog = new NonDismissableDialog(this);
-      progressDialog->setObjectName("pointCloudImportProgress");
-      progressDialog->setStyleSheet(PointCloudDialogStyle(dark));
-      progressDialog->setWindowTitle("Importing Point Cloud");
-      progressDialog->setWindowModality(Qt::WindowModal);
-      progressDialog->setMinimumWidth(460);
-      auto* layout = new QVBoxLayout(progressDialog);
-      layout->setContentsMargins(14, 12, 14, 12);
-      layout->setSpacing(8);
-      auto* file = new QLabel(progressDialog);
-      file->setObjectName("pointCloudImportFile");
-      file->setText(QFileInfo(QString::fromUtf8(job->sourcePath.c_str())).fileName());
-      layout->addWidget(file);
-      auto* phase = new QLabel(progressDialog);
-      phase->setObjectName("pointCloudImportPhase");
-      layout->addWidget(phase);
-      auto* bar = new QProgressBar(progressDialog);
-      bar->setObjectName("pointCloudImportBar");
-      bar->setTextVisible(false);
-      layout->addWidget(bar);
-      auto* eta = new QLabel(progressDialog);
-      eta->setObjectName("pointCloudImportEta");
-      eta->setStyleSheet(PointCloudNoteStyle(dark));
-      layout->addWidget(eta);
-      auto* cancel = new QPushButton("Cancel", progressDialog);
-      cancel->setObjectName("pointCloudImportCancel");
-      layout->addWidget(cancel, 0, Qt::AlignRight);
-      connect(cancel, &QPushButton::clicked, progressDialog, [this, cancel] {
-        if (m_State.pointCloudImportAsync) m_State.pointCloudImportAsync->cancelRequested.store(true, std::memory_order_release);
-        cancel->setEnabled(false);
-        cancel->setText("Cancelling...");
-      });
-      progressDialog->show();
-    }
+    if (!progressDialog)
+      progressDialog = ShowPointCloudProgress(this, "pointCloudImport", "Importing Point Cloud",
+          QFileInfo(QString::fromUtf8(job->sourcePath.c_str())).fileName(), [this] {
+            if (m_State.pointCloudImportAsync) m_State.pointCloudImportAsync->cancelRequested.store(true, std::memory_order_release);
+          });
     const PointCloudImportProgress progress = UpdatePointCloudImportProgress(*job);
-    progressDialog->findChild<QLabel*>("pointCloudImportPhase")->setText(QString::fromUtf8(progress.phase));
-    auto* bar = progressDialog->findChild<QProgressBar*>("pointCloudImportBar");
-    if (progress.fraction < 0.f) bar->setRange(0, 0);
-    else { bar->setRange(0, 1000); bar->setValue(static_cast<int>(progress.fraction * 1000.f)); }
-    progressDialog->findChild<QLabel*>("pointCloudImportEta")->setText(QString::fromUtf8(progress.eta.c_str()));
+    SetPointCloudProgress(progressDialog, "pointCloudImport", QString::fromUtf8(progress.phase), progress.fraction,
+                          QString::fromUtf8(progress.eta.c_str()));
   }
   if (!failure.isEmpty()) {
     QMessageBox::warning(this, "Attach Point Cloud", failure);
   }
+}
+
+void EditorWindow::ShowPointCloudClasses() {
+  if (m_State.activeDrawingIdx == 0 || m_State.drawing.cadPointClouds.empty()) {
+    QMessageBox::information(this, "Point Cloud Classes", "The drawing has no point clouds. Attach one first.");
+    return;
+  }
+  if (auto* open = findChild<QDialog*>("pointCloudClassesDialog")) {
+    open->raise();
+    open->activateWindow();
+    return;
+  }
+  (new PointCloudClassesWindow(m_State, [this](const QString& command) { RunPointCloudTool(command); }, [this] { Refresh(); }, this))->show();
+}
+
+namespace {
+
+/// The progress window of the job in \p slot, while there is one.
+template <class Job>
+void ServiceJobProgress(EditorWindow* window, std::unique_ptr<Job>& slot, const QString& name, const QString& title,
+                        const std::vector<std::shared_ptr<const CadPointCloud>>& clouds, const QString& afterReading) {
+  auto* dialog = window->findChild<QDialog*>(name + "Progress");
+  if (!slot) {
+    if (dialog) dialog->deleteLater();
+    return;
+  }
+  if (!dialog)
+    dialog = ShowPointCloudProgress(window, name, title,
+        clouds.size() == 1 ? QFileInfo(QString::fromUtf8(clouds.front()->sourcePath.c_str())).fileName()
+                           : QString("%1 point clouds").arg(clouds.size()),
+        [&slot] { if (slot) slot->cancelRequested.store(true, std::memory_order_release); });
+  const auto toRead = slot->pointsToRead.load(std::memory_order_relaxed), read = slot->pointsRead.load(std::memory_order_relaxed);
+  const bool reading = read < toRead;
+  SetPointCloudProgress(dialog, name, reading ? QString("Reading the scan") : afterReading,
+                        reading ? static_cast<float>(static_cast<double>(read) / static_cast<double>(toRead)) : -1.f, {});
+}
+
+}  // namespace
+
+// Called every service tick: reaps what the background tools found, shows their progress while they run, and keeps the
+// Classes window up to date.
+void EditorWindow::ServicePointCloudTools() {
+  if (TickPointCloudClassify(m_State, m_Log)) ShowPointCloudClasses();
+  TickPointCloudSurfaces(m_State, m_Log);
+  TickPointCloudGrid(m_State, m_Log);
+  TickPointCloudRefresh(m_State, m_Log);
+
+  std::vector<std::shared_ptr<const CadPointCloud>> clouds;
+  bool ground = false;
+  if (const auto& run = m_State.pointCloudClassifyAsync) {
+    ground = run->kind == AppCommandState::PointCloudClassifyAsync::Kind::Ground;
+    for (const auto& target : run->targets) clouds.push_back(target.cloud);
+  }
+  ServiceJobProgress(this, m_State.pointCloudClassifyAsync, "pointCloudClassify", ground ? "Finding the Ground" : "Finding Stray Points",
+                     clouds, ground ? "Working out the ground" : "Looking for stray points");
+  clouds.clear();
+  if (const auto& run = m_State.pointCloudSurfaceAsync)
+    for (const auto& target : run->targets) clouds.insert(clouds.end(), target.clouds.begin(), target.clouds.end());
+  ServiceJobProgress(this, m_State.pointCloudSurfaceAsync, "pointCloudSurface", "Reading the Scan for a Surface", clouds, "Thinning the points");
+  clouds = m_State.pointCloudGridAsync ? m_State.pointCloudGridAsync->clouds : decltype(clouds){};
+  ServiceJobProgress(this, m_State.pointCloudGridAsync, "pointCloudGrid", "Adding a Grid of Points", clouds, "Adding the points");
+  const auto& check = m_State.pointCloudCompareAsync;
+  clouds = check ? check->check->clouds : decltype(clouds){};
+  ServiceJobProgress(this, m_State.pointCloudCompareAsync, "pointCloudCompare",
+                     check ? check->check->working : "", clouds, "Working on the result");
+  clouds = m_State.pointCloudFitAsync ? m_State.pointCloudFitAsync->clouds : decltype(clouds){};
+  ServiceJobProgress(this, m_State.pointCloudFitAsync, "pointCloudFit", "Fitting the Scan", clouds, "Laying the scan on the others");
+  if (auto* classes = findChild<QDialog*>("pointCloudClassesDialog"))
+    static_cast<PointCloudClassesWindow*>(classes)->Sync();
 }

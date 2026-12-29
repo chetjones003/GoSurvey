@@ -18,7 +18,8 @@ Every key GoSurvey listens for.
 | `Ctrl+V` | Paste from the clipboard at the cursor | Not while typing |
 | `Ctrl+X` | Cut: copy the selection to the clipboard, then erase it | Not while typing; refused in a read-only drawing (see Modify Tools) |
 | `Delete` | Start DELETE | Erases the selection immediately if there is one; otherwise asks for a window. Not while typing |
-| `Ctrl+F1` | Minimize or expand the ribbon | Not on the Start page |
+| `Ctrl+8` | Open / hide the **Surveyor Calculator** | ALG & RPN scientific/COGO calculator (`QUICKCALC` / `QC`) |
+| `Ctrl+F1` | Minimize or expand the ribbon | Not on the Start page; also in the PDF viewer |
 | `F1` | Open the in-app user manual | Contextual — command page, UI hover topic, or Home |
 
 `Ctrl+Z`, `Ctrl+Y`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, and `Delete` are **suppressed while a text field has
@@ -39,7 +40,7 @@ focus**, so they behave as ordinary text editing there.
 These are mode keys, not characters, so handling them during text input never interferes with
 typing a command.
 
-The status bar carries the same toggles, plus **GRID**, **POLAR** *(not yet functional)*,
+The status bar carries the same toggles, plus **GRID**, **POLAR** (`F10`),
 **VPLOCK**, and **SEL**.
 
 ---
@@ -52,7 +53,8 @@ The status bar carries the same toggles, plus **GRID**, **POLAR** *(not yet func
 | `Tab` | Complete to the highlighted suggestion |
 | `↑` / `↓` | Move the autocomplete highlight |
 | `Esc` | Dismiss the autocomplete popup |
-| `F2` | Toggle the full-height console (floating bar only) |
+| `'` *(apostrophe)* | Open the **Transparent Command** quick-picker while a command is active (e.g. `'BD`, `'AD`, `'SO`, `'PN`, `'CAL`) |
+| `F2` | Open and close the command log (floating bar only) |
 | `Ctrl+9` | Hide and restore the command bar (floating bar only) |
 
 ---
@@ -98,7 +100,6 @@ Active only while the in-drawing rich-text editor is open.
 | **Double-click MTEXT** | Open the rich-text editor |
 | **Right-click the OSNAP button** | Snap-type checklist |
 | **Right-click a layout tab** | Rename · Move or Copy… · Page Setup Manager… · Viewports… · Delete |
-| **Right-click the command log** | Copy log to clipboard |
 
 ---
 
@@ -109,7 +110,7 @@ Active only while the in-drawing rich-text editor is open.
 1. An open modal, such as the copy-duplicate dialog
 2. The MTEXT editor
 3. A grip drag — the original position is restored
-4. A `2P` bearing pick — cancels the pick only, not the whole LINE or POLYLINE
+4. An active transparent command (`'BD`, `'AD`, `'CAL`, etc.) or `2P` bearing pick — exits the transparent sub-step only, keeping the parent command running
 5. The running command
 6. Otherwise — clears the selection, closes the Create Points panel, cancels a pending zoom
 
@@ -133,6 +134,7 @@ ones worth memorising:
 | `TR` | TRIM |
 | `J` | JOIN |
 | `DEL` | DELETE |
+| `Z` | ZOOM |
 | `ZE` | ZOOMEXTENTS |
 | `ZW` | ZOOMWINDOW |
 | `RE` | REGEN |

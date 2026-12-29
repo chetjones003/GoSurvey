@@ -1293,3 +1293,21 @@ TEST_CASE("BLOCKRENAME updates model, paper, nested, stashed, and active BEDIT r
     CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].defName == "HOST");
   }
 }
+
+TEST_CASE("LSAEDITOR is the canonical command and preserves LSA/TRAVERSE aliases", "[commands][registry][issue1937]") {
+  const std::vector<std::string> primaries = RegisteredCommandPrimariesForTest();
+  CHECK(std::find(primaries.begin(), primaries.end(), "lsaeditor") != primaries.end());
+  CHECK(std::find(primaries.begin(), primaries.end(), "traverse") == primaries.end());
+
+  for (const char* alias : {"LSAEDITOR", "LSA", "TRAVERSE", "TRAV", "TRAVERSEEDITOR"}) {
+    CAPTURE(alias);
+    AppCommandState st;
+    std::vector<std::string> log;
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%s", alias);
+    ProcessCommandLineSubmit(buf, sizeof(buf), st, log);
+    CHECK(st.showTraverseEditorWindow);
+    REQUIRE_FALSE(log.empty());
+    CHECK(log.back().find("LSAEDITOR") != std::string::npos);
+  }
+}

@@ -10,7 +10,7 @@
 
 struct PlotScaleChoice {
   std::string label;
-  float modelUnitsPerPlottedInch = 0.f;
+  double modelUnitsPerPlottedInch = 0.0;
 };
 
 /// True for the metric drawing units (INSUNITS 4 = millimeters, 6 = meters).
@@ -28,30 +28,30 @@ struct PlotScaleChoice {
     const double perInch = MetricPlotScaleUnitsPerInch(insUnits);
     for (int n : {1, 10, 20, 50, 100, 200, 250, 500, 1000, 2000, 5000}) {
       std::snprintf(buf, sizeof(buf), "1:%d", n);
-      out.push_back({buf, static_cast<float>(perInch * n)});
+      out.push_back({buf, perInch * n});
     }
     return out;
   }
   const double perFoot = insUnits == 1 ? 12.0 : 1.0;
   for (int n : {1, 2, 5, 10, 20, 30, 40, 50, 60, 80, 100, 120, 200, 300, 400, 500}) {
     std::snprintf(buf, sizeof(buf), "1\" = %d'", n);
-    out.push_back({buf, static_cast<float>(perFoot * n)});
+    out.push_back({buf, perFoot * n});
   }
   return out;
 }
 
 /// Index of \p mup in \p choices (relative tolerance, so `1:1` in meters still matches), or -1.
-[[nodiscard]] inline int PlotScaleChoiceIndex(const std::vector<PlotScaleChoice>& choices, float mup) {
+[[nodiscard]] inline int PlotScaleChoiceIndex(const std::vector<PlotScaleChoice>& choices, double mup) {
   for (size_t i = 0; i < choices.size(); ++i) {
     const double v = choices[i].modelUnitsPerPlottedInch;
-    if (std::fabs(static_cast<double>(mup) - v) <= 1e-4 * v)
+    if (std::fabs(mup - v) <= 1e-4 * v)
       return static_cast<int>(i);
   }
   return -1;
 }
 
 /// The label for \p mup in a drawing in \p insUnits: the list's own label, or a "(custom)" one.
-[[nodiscard]] inline std::string PlotScaleLabel(int insUnits, float mup) {
+[[nodiscard]] inline std::string PlotScaleLabel(int insUnits, double mup) {
   const std::vector<PlotScaleChoice> choices = PlotScaleChoicesFor(insUnits);
   const int ix = PlotScaleChoiceIndex(choices, mup);
   if (ix >= 0)

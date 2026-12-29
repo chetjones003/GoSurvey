@@ -91,6 +91,7 @@ Reorder them first with **Move or Copy…** on the layout tab if the page order 
 | Layer colours, linetypes, and lineweights | Layers frozen in that viewport via **VP Freeze** |
 | TrueType and SHX text, with MTEXT along its own angle and by its attachment | |
 | Model tables with their grid, multileaders, and dimensions with filled arrowheads, seen through each viewport | |
+| Survey point labels with their borders, and the leader of a label dragged off its point | |
 
 Per-viewport layer freezing and colour overrides are honoured — a layer frozen in one viewport does
 not appear in that viewport's page.
@@ -131,7 +132,7 @@ attributes do not plot, and a block inserted on a frozen layer does not plot at 
 Fit and centre measure plotted sheet content, including active viewport frames and native sheet geometry.
 Viewports that are off or hidden from plotting do not affect fit or centering. A custom viewport plots
 its own boundary when its layer is plottable, and clips model text and geometry to that boundary.
-Lineweights keep the width the layer or entity asks for.
+Lineweights keep the width the layer or entity asks for. **Default** plots 0.25 mm wide, as in AutoCAD.
 
 > AutoCAD plots layouts at 1:1 and turns fit and centre off for them. GoSurvey applies them, so a sheet
 > plotted in GoSurvey can differ from the same layout plotted in AutoCAD.

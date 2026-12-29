@@ -1,10 +1,12 @@
 // ADR-0012 / Issue #1578: Pipe, Revcloud, FeatureLine, Grading, and PadSolid module (Batch 3).
 
 #include "CadCommandsInternal.hpp"
+#include "grading/CadGradingSyntax.hpp"
 #include "CadBlocks.hpp"
 #include "surface/CadSurfaceInternal.hpp"
 #include "engine/CommandRegistry.hpp"
 #include "engine/StepEngine.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
 #include <cctype>
@@ -40,7 +42,7 @@ StepSubmitResult RevcloudSession::onBlankEnter(AppCommandState& st, std::vector<
 
 void RevcloudSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                      std::vector<std::string>& log) {
-  SubmitRevcloudViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitRevcloudViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void RevcloudSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -84,7 +86,7 @@ StepSubmitResult PipeRunSession::onBlankEnter(AppCommandState& st, std::vector<s
 
 void PipeRunSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                     std::vector<std::string>& log) {
-  SubmitPipeRunViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitPipeRunViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void PipeRunSession::onCancel(AppCommandState& st, std::vector<std::string>& log) {
@@ -113,7 +115,7 @@ StepSubmitResult PipeFitSession::onText(AppCommandState& st, const std::string& 
 
 void PipeFitSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                     std::vector<std::string>& log) {
-  SubmitPipeFitViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitPipeFitViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void PipeFitSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -137,7 +139,7 @@ StepSubmitResult PipeSplitSession::onText(AppCommandState& st, const std::string
 
 void PipeSplitSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                       std::vector<std::string>& log) {
-  SubmitPipeSplitViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitPipeSplitViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void PipeSplitSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -149,7 +151,7 @@ void PipeSplitSession::onCancel(AppCommandState&, std::vector<std::string>& log)
 StepDescriptor FeatureLineSession::currentStep(const AppCommandState&) const {
   if (pendingPoint) {
     char buf[192];
-    std::snprintf(buf, sizeof(buf), "FEATURELINE: Elevation for %s %zu <%.3f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "FEATURELINE: Elevation for %s %zu <%.3f> | ESC cancel",
                   nextIsElevPoint ? "elevation point" : "point",
                   draftElevPt.size() + 1,
                   static_cast<double>(pendingDefaultZ));
@@ -167,17 +169,16 @@ StepSubmitResult FeatureLineSession::onText(AppCommandState& st, const std::stri
   const std::string lowFl = StringUtil::toLowerAsciiCopy(trimmedLine);
 
   if (pendingPoint) {
-    char* zEnd = nullptr;
-    const double zv = std::strtod(trimmedLine.c_str(), &zEnd);
-    if (!zEnd || *zEnd != '\0' || !std::isfinite(zv)) {
+    double zv = 0.0;
+    if (!CadParseLinear(st, trimmedLine, &zv)) {
       char buf[192];
-      std::snprintf(buf, sizeof(buf),
+      PrintRounded(buf, sizeof(buf),
                     "FEATURELINE — elevation must be a number. Type one, or Enter for <%.3f>:",
                     static_cast<double>(pendingDefaultZ));
       log.push_back(buf);
       return StepSubmitResult::Handled;
     }
-    CommitFeatureLinePendingPoint(st, static_cast<float>(zv), log);
+    CommitFeatureLinePendingPoint(st, zv, log);
     return StepSubmitResult::Handled;
   }
 
@@ -215,13 +216,12 @@ StepSubmitResult FeatureLineSession::onText(AppCommandState& st, const std::stri
         return StepSubmitResult::Handled;
       }
       const std::string zText = StringUtil::trimCopy(flText.substr(c2 + 1));
-      char* zEnd = nullptr;
-      const double zv = std::strtod(zText.c_str(), &zEnd);
-      if (zText.empty() || !zEnd || *zEnd != '\0' || !std::isfinite(zv)) {
+      double zv = 0.0;
+      if (!CadParseLinear(st, zText, &zv)) {
         log.push_back("FEATURELINE — elevation must be a number: X,Y,Z or @dx,dy,dz.");
         return StepSubmitResult::Handled;
       }
-      st.polylineTypedZ = static_cast<float>(zv);
+      st.polylineTypedZ = zv;
       st.polylineTypedZRelative = !flText.empty() && flText[0] == '@';
       st.polylineTypedZValid = true;
       flText = flText.substr(0, c2);
@@ -268,7 +268,7 @@ void FeatureLineSession::onViewportPick(AppCommandState& st, const StepPickInput
     pendingX = pick.localX;
     pendingY = pick.localY;
     char buf[192];
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "FEATURELINE — point moved. Elevation for %s %zu <%.3f>:",
                   nextIsElevPoint ? "elevation point" : "point",
                   draftElevPt.size() + 1,
@@ -354,8 +354,8 @@ void RunPipeCatalog(AppCommandState& st, const std::string& argsStr,
   std::string partTypeTok, sizeTok, classTok;
   args >> partTypeTok >> sizeTok;
   if (partTypeTok.empty() || sizeTok.empty()) {
-    log.push_back("PIPECATALOG - usage: PIPECATALOG <part type> <nominal size> [pressure class]. Part "
-                  "types: elbow-90, elbow-45, tee, cross, reducer, flange, valve, coupling, cap, "
+    log.push_back("PIPECATALOG - usage: PIPECATALOG <part type> <nominal size> [branch or small-end size] "
+                  "[pressure class]. Part types: elbow-90, elbow-45, tee, olet, cross, reducer, flange, valve, coupling, cap, "
                   "nozzle, other.");
     return;
   }
@@ -364,16 +364,21 @@ void RunPipeCatalog(AppCommandState& st, const std::string& argsStr,
     log.push_back("PIPECATALOG - unknown part type \"" + partTypeTok + "\".");
     return;
   }
-  CadPipePressureClass pressureClass = CadPipePressureClass::None;
-  if (args >> classTok) {
-    pressureClass = ParseCadPipePressureClass(classTok);
-    if (pressureClass == CadPipePressureClass::None) {
+  CadPipeCatalogQuery query{partType, sizeTok};
+  while (args >> classTok) {
+    double nps = 0.0;
+    if (query.secondSize.empty() && CadParsePipeNominalSizeInches(classTok, &nps)) {
+      query.secondSize = classTok;
+      continue;
+    }
+    query.pressureClass = ParseCadPipePressureClass(classTok);
+    if (query.pressureClass == CadPipePressureClass::None) {
       log.push_back("PIPECATALOG - unknown pressure class \"" + classTok + "\". Use CS150 or CS300.");
       return;
     }
   }
   std::string blockName;
-  (void)CadPipeCatalogFind(st, partType, sizeTok, pressureClass, &blockName, log);
+  (void)CadPipeCatalogFind(st, query, &blockName, log);
 }
 
 void RunFeatureLineList(AppCommandState& st, const std::string&, std::vector<std::string>& log) {
@@ -406,7 +411,7 @@ void RunFeatureLineList(AppCommandState& st, const std::string&, std::vector<std
       if (base + 2 >= st.drawing.featureLineVerts.size())
         break;
       char buf[160];
-      std::snprintf(buf, sizeof(buf), "  %s %d: %.3f, %.3f, elevation %.3f",
+      PrintRounded(buf, sizeof(buf), "  %s %d: %.3f, %.3f, elevation %.3f",
                     (static_cast<size_t>(v) < st.drawing.featureLineElevPt.size() &&
                      st.drawing.featureLineElevPt[v])
                         ? "elev pt"
@@ -467,14 +472,14 @@ void RunFlElev(AppCommandState& st, const std::string& args, std::vector<std::st
       const auto gradeText = [](double pct, char* buf, size_t cap) -> const char* {
         if (std::isnan(pct))
           return "-";
-        std::snprintf(buf, cap, "%.2f%%", pct);
+        PrintRounded(buf, cap, "%.2f%%", pct);
         return buf;
       };
       char gbBuf[16], gaBuf[16];
       const char* gb = gradeText(r.gradeBackPct, gbBuf, sizeof(gbBuf));
       const char* ga = gradeText(r.gradeAheadPct, gaBuf, sizeof(gaBuf));
       char buf[256];
-      std::snprintf(buf, sizeof(buf), "  %2d  %-7s  %9.3f  %11.3f  %13.3f  %11s  %12s",
+      PrintRounded(buf, sizeof(buf), "  %2d  %-7s  %9.3f  %11.3f  %13.3f  %11s  %12s",
                     r.vertexIndex + 1, r.isElevationPoint ? "elev pt" : "PI", r.station,
                     static_cast<double>(r.elevation), r.lengthAhead, gb, ga);
       log.push_back(buf);
@@ -500,7 +505,7 @@ void RunFlElev(AppCommandState& st, const std::string& args, std::vector<std::st
       return;
     }
     if (sub == "set")
-      SetFeatureLinePointElevation(st, flNum, pt, static_cast<float>(val), log);
+      SetFeatureLinePointElevation(st, flNum, pt, val, log);
     else if (sub == "gradeahead")
       SetFeatureLineGradeAhead(st, flNum, pt, val, log);
     else
@@ -513,7 +518,7 @@ void RunFlElev(AppCommandState& st, const std::string& args, std::vector<std::st
       log.push_back("FLELEV — RAISE needs a delta (negative lowers).");
       return;
     }
-    RaiseFeatureLineElevations(st, flNum, static_cast<float>(d), log);
+    RaiseFeatureLineElevations(st, flNum, d, log);
     return;
   }
   if (sub == "insert") {
@@ -522,7 +527,7 @@ void RunFlElev(AppCommandState& st, const std::string& args, std::vector<std::st
       log.push_back("FLELEV — INSERT needs a station and an elevation.");
       return;
     }
-    InsertFeatureLineElevationPoint(st, flNum, station, static_cast<float>(elev), log);
+    InsertFeatureLineElevationPoint(st, flNum, station, elev, log);
     return;
   }
   log.push_back("FLELEV — unknown option \"" + sub +
@@ -554,7 +559,7 @@ void RegisterPipeSiteCommands(CommandRegistry& reg) {
              HandlePipingSystemCommand(args, st, log);
            }});
   reg.Add({"pipecatalog", "pcat",
-           "Look up a fitting in the library by size/class/type: PIPECATALOG <part type> <size> [class]",
+           "Look up a fitting in the library by size/class/type: PIPECATALOG <part type> <size> [second size] [class]",
            CadCommandKind::None, false, true, &RunPipeCatalog});
   reg.Add({"pipepalette", "pipepal",
            "Toggle the Pipe Fittings palette (REQ-350)",
@@ -563,13 +568,13 @@ void RegisterPipeSiteCommands(CommandRegistry& reg) {
              CadPipePaletteSetOpen(st, !st.pipeFittingPaletteOpen, log);
            }});
   reg.Add({"pipefit", "pfit",
-           "Place a catalog fitting on the selected pipe run: PIPEFIT <part type>",
+           "Place a catalog fitting on the selected pipe run: PIPEFIT <part type> [second size]",
            CadCommandKind::PipeFit, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              std::istringstream iss(args);
-             std::string partTypeTok;
-             iss >> partTypeTok;
-             StartPipeFitCommand(st, partTypeTok, log);
+             std::string partTypeTok, secondSizeTok;
+             iss >> partTypeTok >> secondSizeTok;
+             StartPipeFitCommand(st, partTypeTok, secondSizeTok, log);
            }});
   reg.Add({"pipesplit", "psplit",
            "Split the selected pipe run at a picked station",
@@ -609,17 +614,42 @@ void RegisterPipeSiteCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartGradingCommand(st, log);
            }});
+  // Issue #1783: the grading commands' descriptions quote the syntax their usage messages give.
+  static const std::string gradingGroupHelp = std::string("Grading group: ") + kGradingGroupSyntax;
+  static const std::string drainHelp = std::string("Drain for Grading Optimization: ") + kDrainSyntax;
+  static const std::string gradingRuleHelp = std::string("Grading Optimization rules: ") + kGradingRuleSyntax;
+  static const std::string gradingOptimizeHelp =
+      std::string("Move a grading group's members to balance cut and fill, or reach a net volume: ") +
+      kGradingOptimizeSyntax;
   reg.Add({"gradinggroup", "",
-           "Grading group: GRADINGGROUP <name>[, Add/Remove/List] with selected grading(s)",
+           gradingGroupHelp.c_str(),
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              ExecuteGradingGroupCommand(st, args, log);
+           }});
+  reg.Add({"drain", "",
+           drainHelp.c_str(),
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             ExecuteDrainCommand(st, args, log);
+           }});
+  reg.Add({"gradingrule", "",
+           gradingRuleHelp.c_str(),
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             ExecuteGradingRuleCommand(st, args, log);
            }});
   reg.Add({"gradinginfill", "",
            "Create a grading infill from a selected closed loop",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              ExecuteGradingInfillCommand(st, args, log);
+           }});
+  reg.Add({"gradingoptimize", "",
+           gradingOptimizeHelp.c_str(),
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             ExecuteGradingOptimizeCommand(st, args, log);
            }});
   reg.Add({"padsolid", "pad",
            "Build cut and fill solids for a building pad: PADSOLID [<surface>, <pad elevation>]",

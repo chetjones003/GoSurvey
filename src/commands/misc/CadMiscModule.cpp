@@ -12,6 +12,7 @@
 #include "TextStyle.hpp"
 #include <GoSurvey/Core/StringUtil.hpp>
 #include <GoSurvey/IO/LandXmlIo.hpp>
+#include <GoSurvey/Survey/SurveyCalc.hpp>
 #include <GoSurvey/UI/FileDialogs.hpp>
 
 #include <algorithm>
@@ -44,12 +45,12 @@ StepDescriptor PdfAttachSession::currentStep(const AppCommandState&) const {
                                   false, false, dyn);
   }
   if (phase == PAP::WaitScaleRef) {
-    return StepDescriptor::Custom("PDFATTACH: Second point for scale | ESC cancel",
-                                  StepClickRoute::Ignore, BlankEnterPolicy::Custom);
+    return StepDescriptor::Custom("PDFATTACH: Sheet width — click, or type units per sheet inch | Enter keeps the scale",
+                                  StepClickRoute::PdfAttachInsertPoint, BlankEnterPolicy::Custom);
   }
   if (phase == PAP::WaitRotationPt) {
-    return StepDescriptor::Custom("PDFATTACH: Rotation reference point | ESC cancel",
-                                  StepClickRoute::Ignore, BlankEnterPolicy::Custom);
+    return StepDescriptor::Custom("PDFATTACH: Rotation — click, or type an angle | Enter keeps the angle",
+                                  StepClickRoute::PdfAttachInsertPoint, BlankEnterPolicy::Custom);
   }
   return StepDescriptor::Custom("PDFATTACH: Configure in the dialog",
                                 StepClickRoute::Ignore, BlankEnterPolicy::Custom);
@@ -59,13 +60,33 @@ StepSubmitResult PdfAttachSession::onText(AppCommandState& st, const std::string
                                           std::vector<std::string>& log) {
   using PAP = PdfAttachPhase;
   if (phase == PAP::WaitInsertPoint) {
-    float px = 0.f;
-    float py = 0.f;
-    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+    double px = 0.0;
+    double py = 0.0;
+    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
       log.push_back("PDFATTACH — pick in viewport or type X,Y.");
       return StepSubmitResult::Handled;
     }
     SubmitPdfAttachInsertPoint(st, px, py, log);
+    return StepSubmitResult::Handled;
+  }
+  if (phase == PAP::WaitScaleRef) {
+    double unitsPerInch = 0.0;
+    if (!ParseDistanceToken(trimmedLine, false, false, &unitsPerInch, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
+      log.push_back("PDFATTACH — type how many drawing units one inch on the sheet stands for, such as 40.");
+      return StepSubmitResult::Handled;
+    }
+    st.pdfAttachScale = unitsPerInch;
+    ContinuePdfAttach(st, log);
+    return StepSubmitResult::Handled;
+  }
+  if (phase == PAP::WaitRotationPt) {
+    double degrees = 0.0;
+    if (!ParseAngleToken(trimmedLine, &degrees, nullptr)) {
+      log.push_back("PDFATTACH — type the rotation in degrees, counterclockwise.");
+      return StepSubmitResult::Handled;
+    }
+    st.pdfAttachRotDeg = degrees;
+    ContinuePdfAttach(st, log);
     return StepSubmitResult::Handled;
   }
   if (phase == PAP::WaitDialog || phase == PAP::Building)
@@ -75,12 +96,15 @@ StepSubmitResult PdfAttachSession::onText(AppCommandState& st, const std::string
   return StepSubmitResult::Handled;
 }
 
+StepSubmitResult PdfAttachSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
+  if (phase == PdfAttachPhase::WaitScaleRef || phase == PdfAttachPhase::WaitRotationPt)
+    ContinuePdfAttach(st, log);
+  return StepSubmitResult::Handled;
+}
+
 void PdfAttachSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                       std::vector<std::string>& log) {
-  if (phase == PdfAttachPhase::WaitInsertPoint) {
-    SubmitPdfAttachInsertPoint(st, static_cast<float>(pick.localX),
-                               static_cast<float>(pick.localY), log);
-  }
+  SubmitPdfAttachInsertPoint(st, pick.localX, static_cast<double>(pick.localY), log);
 }
 
 void PdfAttachSession::onCancel(AppCommandState& st, std::vector<std::string>& log) {
@@ -131,8 +155,8 @@ void PaperRectViewportSession::onViewportPick(AppCommandState& st, const StepPic
   if (mode == 1) {
     PaperRef hit{};
     const PaperLayout& layout = st.drawing.paperLayouts[static_cast<size_t>(st.activeSpaceIndex)];
-    if (!PickPaperEntityAt(layout, static_cast<float>(pick.localX), static_cast<float>(pick.localY),
-                           std::max(0.12f, CadOffsetEntityPickTolWorld(st)), &hit,
+    if (!PickPaperEntityAt(layout, pick.localX, pick.localY,
+                           std::max(0.12, CadOffsetEntityPickTolWorld(st)), &hit,
                            &st.drawing.blockDefs) ||
         hit.type != PaperRef::Type::Polyline) {
       log.push_back("MVIEW Object — pick a closed paper-space polyline.");
@@ -148,8 +172,8 @@ void PaperRectViewportSession::onViewportPick(AppCommandState& st, const StepPic
     }
     return;
   }
-  const float x = static_cast<float>(pick.localX);
-  const float y = static_cast<float>(pick.localY);
+  const double x = pick.localX;
+  const double y = pick.localY;
   if (phase == 0) {
     firstXIn = x;
     firstYIn = y;
@@ -157,12 +181,12 @@ void PaperRectViewportSession::onViewportPick(AppCommandState& st, const StepPic
     log.push_back("MVIEW — click the opposite corner, or type [Fit/2/3/4/Object].");
     return;
   }
-  if (std::fabs(x - firstXIn) < 0.1f || std::fabs(y - firstYIn) < 0.1f) {
+  if (std::fabs(x - firstXIn) < 0.1 || std::fabs(y - firstYIn) < 0.1) {
     log.push_back("MVIEW — viewport corners must be at least 0.1 in apart; pick the opposite corner again.");
     return;
   }
-  const float x0 = firstXIn;
-  const float y0 = firstYIn;
+  const double x0 = firstXIn;
+  const double y0 = firstYIn;
   PushUndoSnapshot(st, "Create MVIEW viewport");
   AddViewportRect(st, st.activeSpaceIndex, x0, y0, x, y);
   EndSession(st);
@@ -218,7 +242,7 @@ void VpThawSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
 }
 
 StepDescriptor ExtractCenterlineSession::currentStep(const AppCommandState&) const {
-  return StepDescriptor::Custom("", StepClickRoute::ExtractCenterlinePick, BlankEnterPolicy::Custom);
+  return StepDescriptor::Custom("Hover a scanned pipe and click", StepClickRoute::ExtractCenterlinePick, BlankEnterPolicy::Custom);
 }
 
 StepSubmitResult ExtractCenterlineSession::onText(AppCommandState&, const std::string&,
@@ -232,21 +256,6 @@ void ExtractCenterlineSession::onViewportPick(AppCommandState& st, const StepPic
 }
 
 void ExtractCenterlineSession::onCancel(AppCommandState&, std::vector<std::string>&) {}
-
-// ---------------------------------------------------------------------------
-// Helper for active drawing's project UID
-// ---------------------------------------------------------------------------
-
-namespace {
-
-uint32_t ActiveDrawingProjectUid(const AppCommandState& st) {
-  return st.activeDrawingIdx >= 1 &&
-                 st.activeDrawingIdx < static_cast<int>(st.drawingTabs.size())
-             ? st.drawingTabs[static_cast<size_t>(st.activeDrawingIdx)].projectUid
-             : 0u;
-}
-
-} // namespace
 
 // ---------------------------------------------------------------------------
 // Module registration
@@ -478,6 +487,27 @@ void RegisterMiscCommands(CommandRegistry& reg) {
              st.showUnitsWindow = true;
              log.push_back("UNITS — drawing units dialog opened.");
            }});
+  reg.Add({"quickcalc", "qc", "Open Surveyor QuickCalc calculator (Ctrl+8)",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
+             st.showQuickCalcWindow = true;
+             log.push_back("QUICKCALC — Surveyor calculator toggled (Ctrl+8).");
+           }});
+  reg.Add({"cal", "", "Evaluate a math/vector expression (use 'cal mid-command for snaps)",
+           CadCommandKind::None, false, true,
+           [](AppCommandState&, const std::string& args, std::vector<std::string>& log) {
+             if (args.empty()) {
+               log.push_back("CAL — usage: CAL <expr> (e.g. CAL sin(45)*120), or type 'cal inside any command for snaps.");
+               return;
+             }
+             survey::calc::CalcValue val;
+             std::string err;
+             if (!survey::calc::EvaluateImmediate(args, &val, &err)) {
+               log.push_back("CAL — " + err);
+               return;
+             }
+             log.push_back("CAL = " + survey::calc::FormatCalcValue(val, 4));
+           }});
   reg.Add({"plotscale", "pscale", "Set the plot scale",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
@@ -487,15 +517,15 @@ void RegisterMiscCommands(CommandRegistry& reg) {
                return;
              }
              std::istringstream iss(args);
-             float pv = 0.f;
-             if (!(iss >> pv) || pv <= 0.f) {
+             double pv = 0.0;
+             if (!(iss >> pv) || pv <= 0.0) {
                log.push_back(
                    "PLOTSCALE — usage: PLOTSCALE <model_units_per_plotted_inch> (example: 50 for 1\"=50').");
                return;
              }
              if (pv != st.drawing.modelUnitsPerPlottedInch) {
                PushUndoSnapshot(st, "PLOTSCALE");
-               SetDrawingPlotScale(st, pv);
+               SetDrawingPlotScale(st, static_cast<float>(pv));
                NoteUserPlotScale(st);
              }
              log.push_back("Plot scale: 1 plotted inch = " + std::to_string(pv) + " model units.");
@@ -527,7 +557,7 @@ void RegisterMiscCommands(CommandRegistry& reg) {
                  "collinear overlapping lines, remove arcs over circles, deduplicate circles and arcs — operates on entire drawing.");
            }});
 
-  reg.Add({"traverse", "trav, traverseeditor", "Open the LSA Editor",
+  reg.Add({"lsaeditor", "lsa, traverse, trav, traverseeditor", "Open the LSA Editor",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartTraverseEditorCommand(st, log);
@@ -565,9 +595,9 @@ void RegisterMiscCommands(CommandRegistry& reg) {
            "Project Settings: the project's coordinate system, units and defaults (REQ-375)",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             const uint32_t uid = ActiveDrawingProjectUid(st);
+             const uint32_t uid = ActiveOrHomeProjectUid(st);
              if (uid == 0) {
-               log.push_back("PROJECTSETTINGS — this drawing is not in a project.");
+               log.push_back("PROJECTSETTINGS — open a project first.");
              } else {
                st.projectSettingsUid = uid;
                log.push_back("PROJECTSETTINGS — Project Settings opened.");
@@ -577,34 +607,34 @@ void RegisterMiscCommands(CommandRegistry& reg) {
            "Project Health: linked, missing and unsaved files before you pack or hand over (REQ-379)",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             const uint32_t uid = ActiveDrawingProjectUid(st);
+             const uint32_t uid = ActiveOrHomeProjectUid(st);
              if (uid == 0) {
-               log.push_back("PROJECTHEALTH — this drawing is not in a project.");
+               log.push_back("PROJECTHEALTH — open a project first.");
              } else {
                st.projectHealthUid = uid;
                log.push_back("PROJECTHEALTH — Project Health opened.");
              }
            }});
   reg.Add({"packproject", "",
-           "Pack Project: write the whole project as one .gspack file to send (REQ-380)",
+           "Share Project: put the whole project in one .gspack file to send",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             const uint32_t uid = ActiveDrawingProjectUid(st);
+             const uint32_t uid = ActiveOrHomeProjectUid(st);
              if (uid == 0) {
-               log.push_back("PACKPROJECT — this drawing is not in a project.");
+               log.push_back("PACKPROJECT — open a project first.");
              } else {
                st.projectPackPrompt = {};
                st.projectPackPrompt.projectUid = uid;
-               log.push_back("PACKPROJECT — Pack Project opened.");
+               log.push_back("PACKPROJECT — Share Project opened.");
              }
            }});
   reg.Add({"turnover", "",
-           "Create Turnover: record which project files were handed to whom, and when (REQ-381)",
+           "Create Turnover: one package of sheets, drawings and points for a client, and a record of it",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             const uint32_t uid = ActiveDrawingProjectUid(st);
+             const uint32_t uid = ActiveOrHomeProjectUid(st);
              if (uid == 0) {
-               log.push_back("TURNOVER — this drawing is not in a project.");
+               log.push_back("TURNOVER — open a project first.");
              } else {
                st.projectTurnoverPrompt = {};
                st.projectTurnoverPrompt.projectUid = uid;
@@ -612,7 +642,7 @@ void RegisterMiscCommands(CommandRegistry& reg) {
              }
            }});
   reg.Add({"openpack", "",
-           "Open Packed Project: unpack a .gspack into a folder and open it (REQ-380)",
+           "Open a project you were sent: unpack a .gspack into a folder of its own and open it",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              st.openPackRequested = true;
@@ -622,9 +652,9 @@ void RegisterMiscCommands(CommandRegistry& reg) {
            "Add Drawing to Project: bring an existing drawing and its points into this project (REQ-378)",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-             const uint32_t uid = ActiveDrawingProjectUid(st);
+             const uint32_t uid = ActiveOrHomeProjectUid(st);
              if (uid == 0) {
-               log.push_back("ADDDRAWING — open a drawing of the project first.");
+               log.push_back("ADDDRAWING — open a project first.");
              } else {
                st.addDrawingToProjectUid = uid;
                log.push_back("ADDDRAWING — choose the drawing to add.");

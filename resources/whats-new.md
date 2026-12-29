@@ -2,49 +2,80 @@
 
 ## New in 0.8.84
 
-- Typed elevations and tilted-UCS solid placement now work consistently.
-- Improved ORTHO in orbited views and cleared guides from drawn lines.
-- Center snaps now work on solid rims.
-- Create hollow revolved solids and subtract stepped bores.
-- Improved 2D Wireframe picking and SUBTRACT cutter selection.
-- Dynamic input is preserved during viewport refreshes.
-- Updated the Start workspace, Settings, and window appearance.
+### 3D modeling
+
+- **Solid placement:** Typed elevations and tilted UCSs now work consistently.
+- **Hollow solids:** Create hollow revolved solids and subtract stepped bores.
+- **Solid picking:** Improved 2D Wireframe picking and SUBTRACT cutter selection.
+- **Center snaps:** Snap to the center of solid rims.
+
+### Drafting and editing
+
+- **ORTHO:** Works better in orbited views, and guides no longer cover drawn lines.
+- **Dynamic input:** What you type is preserved during viewport refreshes.
+
+### Interface and performance
+
+- **Refreshed look:** Updated the Start workspace, Settings, and window appearance.
 
 ## New in 0.8.66
 
-- Draw lines and polylines at exactly the distance you type.
-- Get exact readings from DIST, INVERSE and ID.
-- Work smoothly in drawings with many fittings.
+### Drafting and editing
+
+- **Exact distances:** Draw lines and polylines at exactly the distance you type.
+- **Exact readings:** DIST, INVERSE and ID report exact values.
+
+### Interface and performance
+
+- **Fittings:** Work smoothly in drawings with many fittings.
 
 ## New in 0.8.64
 
-- Import and edit supported Civil 3D alignments from DWG.
-- Recognize and review coordinates in scanned PDFs.
-- Retain supported Civil 3D surface triangles and names and preserve visible faces in LandXML imports.
-- Edit text styles and MTEXT lists and reposition Civil 3D survey point labels with grips.
-- Follow clearer cursor prompts and command-line options.
-- Plot PDF viewport borders and clipped text more accurately.
-- Use more grip editing options, manage annotative scales, and select SHX text more accurately.
-- Align points with object snap tracking using F11.
-- Choose from 124 new Class 150 flanges in the fitting library.
-- Preserve more drawing settings, tilted polylines, and supported native tables through DWG export.
+### Files, import and export
+
+- **Civil 3D alignments:** Import and edit supported alignments from DWG.
+- **Surfaces:** Retain supported Civil 3D surface triangles and names and preserve visible faces in LandXML imports.
+- **Scanned PDFs:** Recognize and review coordinates in scanned PDFs.
+- **DWG export:** Preserve more drawing settings, tilted polylines, and supported native tables.
+
+### Drafting and editing
+
+- **Text and labels:** Edit text styles and MTEXT lists and reposition Civil 3D survey point labels with grips.
+- **Grips and annotation:** Use more grip editing options, manage annotative scales, and select SHX text more accurately.
+- **Object snap tracking:** Press F11 to turn on tracking and line up points with ones you have snapped to.
+- **Fitting library:** Choose from 124 new Class 150 flanges.
+
+### Sheets and plotting
+
+- **PDF plots:** Plot PDF viewport borders and clipped text more accurately.
+
+### Interface and performance
+
+- **Command prompts:** Follow clearer cursor prompts and command-line options.
 
 ## New in 0.8.53
 
-- Fixed the Start page and What's New formatting at larger Windows text sizes.
-- Fuzzy command matches now appear on a solid theme-matched background.
-- Geolocation tools have clearer icons, and the Online Map button reflects the selected map.
-- Ribbon buttons are larger and easier to select.
+### Interface and performance
+
+- **Large Windows text:** Fixed the Start page and What's New formatting at larger Windows text sizes.
+- **Command matches:** Fuzzy command matches now appear on a solid theme-matched background.
+- **Geolocation tools:** Icons are clearer, and the Online Map button reflects the selected map.
+- **Ribbon buttons:** Buttons are larger and easier to select.
 
 ## New in 0.8.52
 
-- More precise dimensions in DWG and editable dimensions in DXF.
-- Export fittings with their nested block definitions.
-- Extract coordinates from PDFs containing SHX text.
-- Drawing display settings stay with each drawing.
-- Improved Civil 3D point imports, annotation display, and save-failure messages.
-- Polished Toolspace and editor controls in both themes.
-- Import supported Civil 3D feature lines as editable objects.
+### Files, import and export
+
+- **Dimensions:** More precise dimensions in DWG and editable dimensions in DXF.
+- **Fittings:** Export fittings with their nested block definitions.
+- **SHX text in PDFs:** Extract coordinates from PDFs containing SHX text.
+- **Feature lines:** Import supported Civil 3D feature lines and edit them.
+- **Civil 3D points:** Improved imports, annotation display, and save-failure messages.
+
+### Interface and performance
+
+- **Display settings:** Drawing display settings stay with each drawing.
+- **Toolspace:** Polished Toolspace and editor controls in both themes.
 
 ---
 

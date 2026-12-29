@@ -12,9 +12,7 @@ Current as of **version 0.7.6**.
 
 | Control | Where | State |
 |---|---|---|
-| **MIRROR** | Modify ribbon | Button is **disabled**. *"Mirror — flip selection across a mirror line (not implemented yet)"* |
 | **Poly VP** | Layout ribbon | Button is **disabled**. *"Polygonal viewport — coming in a later increment"* |
-| **POLAR** | Status bar | Toggles and lights up; **polar tracking is not implemented**. *"Polar tracking (UI only for now)"* |
 | **Layer Lock** | Layer Properties Manager | Stored and round-tripped, **not enforced**: objects on a locked layer can still be selected and edited |
 | **Insert Field…** (`Ctrl+F`) | MTEXT editor | *"Fields are not supported yet"* |
 | **Background Mask…** | MTEXT editor | *"Background masking is not supported yet"* |
@@ -48,29 +46,24 @@ yet.)"*
 
 ### Drawing
 
-`XLINE` · `RAY` · `DONUT` · `SOLID` · `REVCLOUD` · `WIPEOUT` · `MLINE`. `SPLINE` and `POINT` are
+`XLINE` · `RAY` · `DONUT` · `SOLID` · `WIPEOUT` · `MLINE`. `REVCLOUD`, `SPLINE` and `POINT` are
 available (issue #1019). `POINT` is a CAD marker, not a survey point — use `CREATEPOINTS` for those.
 
 ### Modifying
 
-`MIRROR` · `STRETCH` · `EXTEND` · `BREAK` · `FILLET` · `CHAMFER` · `ARRAY` · `EXPLODE` · `LENGTHEN` ·
 `ALIGN` exists but is the **coordinate-transformation** command, not AutoCAD's align
 
 ### Blocks
 
-- A block's dimensions, tables, multileaders and hatches are not drawn until it is exploded.
+- A block's dimensions, tables and multileaders are not drawn until it is exploded.
 - DXF export does not write attributes.
 - A drawing saved by an older version can hold an attribute height read from a DWG in drawing units; it now
   shows too large by the drawing scale. Import the block again to correct it.
 - A block's text is picked by its linework or insertion point, not by the text itself.
 
-### Inquiry
-
-`MASSPROP`. `AREA`, `DIST`, and `LIST` are available (issue #1019 for AREA and LIST).
-
 ### View
 
-`ZOOM PREVIOUS` · named views · `VIEW` · `DVIEW` · multiple model-space viewports · isometric view
+`DVIEW` · multiple model-space viewports · isometric view
 presets
 
 ### Other
@@ -91,7 +84,7 @@ presets
 | **Command macros or scripting** | None |
 | **Printing to a Windows printer** | Output is vector PDF only |
 | **Snap-to-grid** | The grid is a visual reference only |
-| **Object snap tracking, temporary tracking points** | Not present |
+| **Temporary tracking points** | Not present. Object snap tracking (`F11`) is |
 | **Polar coordinate entry** (`@100<45`) | Use bearing lock: `A 45` then the distance |
 | **Parametric constraints** | Not present |
 | **Annotative scaling of existing text** | Changing the plot scale does not resize existing text; it does reposition survey point labels. In model space the annotation scale resizes annotative objects only |
@@ -100,9 +93,10 @@ presets
 | **Table styles** | Styles can be created and modified in the table style manager and are stored in GoSurvey drawing data; they are not written to DWG table-style records |
 | **DATAEXTRACTION into a drawing table** | Output goes to a `.xlsx` or `.csv` file only |
 | **Linked spreadsheets (`DATALINK`)** | Not available |
-| **Reflex angles on angular dimensions** | Angles larger than 180° are not measured; the smaller angle is shown |
 | **Point table layout** | The `NameNEZD` column list has not yet been checked against Civil 3D |
-| **Native DWG reading** | Planned; today DWG needs an external converter |
+| **Surfaces across a gap in a scan** | A surface from a point cloud spans gaps and hollow sides with long triangles. Add an outer or a hide boundary. See [[Commands/pointcloudsurface]] |
+| **Fillets on every solid corner** | `FILLET` refuses curved and inside edges, and all three edges of a corner where no face is square to the other two. See [[Commands/fillet]] |
+| **Return shots and ties together with GPS vectors** | A loop or linked traverse with usable GPS vectors is adjusted from its averaged legs; the result names the checks left out. See [[Traverse Editor]] |
 | **Associative dimensions in standard DXF exports** | Other CAD applications see lines plus text. GoSurvey restores editable dimensions from the exported definition data. |
 
 ---
@@ -114,8 +108,8 @@ presets
 | **Binary DXF** | Not supported. *"in AutoCAD use Save As → ASCII DXF"* |
 | **DXF paper space** | Layouts, viewports, and supported sheet entities — including paper `POINT` and `SPLINE` — import and export in paper inches. Unsupported paper-space types are reported |
 | **Unsupported DXF entities** | Reported as `N unsupported ENTITIES record(s)`, never silently dropped |
-| **DXF export coverage** | Some entity types have no export branch yet and are absent from the file. The log names what was excluded |
-| **DWG export losses** | Block definitions and inserts (written exploded), elevations, block attributes, multileader extra branches (R2000 and R2004 only), Civil 3D objects and proxies. Imported flat AutoCAD tables remain editable in an AutoCAD 2018 DWG. Cell-level formatting, formulas, linked data, and some merge patterns can change. Older formats and GoSurvey-created tables use grid lines and cell text |
+| **DXF export coverage** | Some entity types, model-space multileaders among them, have no export branch yet and are absent from the file. The log names what was excluded |
+| **DWG export losses** | Bulges of a polyline that stands on edge, block attributes, multileader extra branches (R2000 and R2004 only), Civil 3D objects and proxies. Imported flat AutoCAD tables remain editable in an AutoCAD 2018 DWG. Cell-level formatting, formulas, linked data, and some merge patterns can change. Older formats and GoSurvey-created tables use grid lines and cell text |
 | **Civil 3D COGO points** | Custom objects — **not in a DXF at all**. Use a PNEZD/PENZD CSV |
 | **Plant 3D drawings** | Largely `AcPp*` custom objects requiring Autodesk's object enabler; unreachable by any third-party reader |
 | **Model import** | `IMPORTMODEL` brings in **geometry only**. Materials, animations, and cameras are named in the log as not imported |

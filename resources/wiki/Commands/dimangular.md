@@ -15,9 +15,10 @@ See [[Annotation]] for related tools and workflows.
 
 The measurement text is always horizontal. It does not turn with the angle's direction.
 
-An angular dimension measures the angle between its two rays, up to 180 degrees. An angle larger than 180 degrees
-(a reflex angle) is not measured; the dimension shows the smaller angle between the two rays. Reflex angles are a
-[[Known Limitations]].
+Place the arc between the two rays to measure the angle between them. Place it anywhere else to measure the long way
+round, over 180 degrees. For a building corner of 90 degrees, an arc on the outside reads 270 degrees.
+
+Angles over 180 degrees open from AutoCAD drawings, and save to them, with the same reading.
 
 ## Related
 

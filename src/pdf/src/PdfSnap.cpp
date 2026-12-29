@@ -35,8 +35,9 @@ bool SnapIndex::Nearest(float x, float y, float radius, Pt& out, float mergeRadi
       for (uint32_t i : it->second) {
         const SnapPoint& p = points_[i];
         // Centers carry weight 4. Filter before ranking/merging so a disabled center cannot
-        // masquerade as an endpoint or suppress a neighboring enabled linework target.
-        if ((p.weight >= 3.5f && !includeCenters) || (p.weight < 3.5f && !includeLinework))
+        // masquerade as an endpoint or suppress a neighboring enabled linework target. A center on a line's
+        // corner, as a plat draws its monuments, is both.
+        if (!(p.weight >= 3.5f && includeCenters) && !(p.linework && includeLinework))
           continue;
         const float dx = p.x - x, dy = p.y - y, d = std::sqrt(dx * dx + dy * dy);
         if (d <= radius)

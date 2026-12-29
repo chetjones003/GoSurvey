@@ -22,7 +22,7 @@
     std::string recoverySuggestedPath;
   };
   /// REQ-374 / REQ-382 (#696 P1): one entry per open project. Each drawing tab belongs to exactly one
-  /// session (or none). A session with no tabs left is closed and its lock released (ServiceProjects).
+  /// session (or none). A session stays open, with its lock, until the user closes the project (#1931).
   struct ProjectSession {
     uint32_t         uid = 0;
     gsproj::Project  project;
@@ -39,6 +39,9 @@
   };
   std::vector<ProjectSession> openProjects;
   uint32_t                    nextProjectUid = 1u;
+  /// #1931: the project whose Home page is showing while no drawing is active (activeDrawingIdx 0), or 0
+  /// for the Start page. Project commands act on it when there is no active drawing.
+  uint32_t                    projectHomeUid = 0;
   /// A question the user must answer before a project open can continue (damaged marker, or the lock
   /// is held). Drawn as a modal by DrawProjectDialogs; the continuation re-enters the open path.
   struct ProjectPrompt {
@@ -156,9 +159,9 @@
   int  pendingTabErase        = -1;    ///< If >= 0, main.cpp must shut down + erase viewportRenderers[this index].
   /// REQ-308: after a drawing is opened or saved, the main loop renders it once then captures a
   /// thumbnail for the Recent list. Set together; serviced and cleared after RenderScene when
-  /// pendingThumbnailTabIdx == activeDrawingIdx.
+  /// the active tab's uid is pendingThumbnailTabUid (0 = none). A uid survives tab reorder and close.
   std::string pendingThumbnailPath;
-  int         pendingThumbnailTabIdx = -1;
+  uint32_t    pendingThumbnailTabUid = 0;
   /// Per-drawing snapshots — one entry per open tab.  Active tab's live data lives in the fields
   /// above; this vector is read/written by SaveDocumentToSnapshot / RestoreDocumentFromSnapshot.
   std::vector<DrawingDocument> documents{2};  ///< [0] pairs with the Start sentinel tab (unused); see drawingTabs.
@@ -184,17 +187,18 @@
   // -------------------------------------------------------------------------
   // ALIGN results dialog state (survives after ALIGN session ends)
   // -------------------------------------------------------------------------
-  struct AlignControlPt { float srcX = 0.f, srcY = 0.f, dstX = 0.f, dstY = 0.f; };
+  struct AlignControlPt { double srcX = 0.0, srcY = 0.0, dstX = 0.0, dstY = 0.0; };
   std::vector<AlignControlPt> alignControlPts;
 
   struct HelmertResult {
     bool  valid = false;
-    float a  = 1.f, b  = 0.f;   ///< X' = a*x - b*y + tx
-    float tx = 0.f, ty = 0.f;
-    float scale = 1.f;
-    float rotationCwNorthDeg = 0.f;
-    std::vector<float> pairResiduals; ///< per-pair distance residual (destination units)
-    float rms = 0.f;
+    double a  = 1.0, b  = 0.0;   ///< X' = a*x - b*y + tx
+    double tx = 0.0, ty = 0.0;
+    double scale = 1.0;
+    double worldTx = 0.0, worldTy = 0.0;  ///< The same shift stated between typed coordinates, for display.
+    double rotationCwNorthDeg = 0.0;  ///< How far the fit turns the drawing, clockwise, 0 to 360.
+    std::vector<double> pairResiduals; ///< per-pair distance residual (destination units)
+    double rms = 0.0;
     int   nPairs = 0;
   } alignLastResult;
 
@@ -226,15 +230,15 @@
   char insertBlockName[256]{};
   char insertBlockPath[4096]{};
   char insertBlockAngleBuf[64]{};
-  float insertBlockX = 0.f;
-  float insertBlockY = 0.f;
-  float insertBlockZ = 0.f;
-  float insertBlockSx = 1.f;
-  float insertBlockSy = 1.f;
-  float insertBlockSz = 1.f;
-  float insertBlockRotDeg = 0.f;
-  float insertBlockRotXDeg = 0.f;
-  float insertBlockRotYDeg = 0.f;
+  double insertBlockX = 0.0;
+  double insertBlockY = 0.0;
+  double insertBlockZ = 0.0;
+  double insertBlockSx = 1.0;
+  double insertBlockSy = 1.0;
+  double insertBlockSz = 1.0;
+  double insertBlockRotDeg = 0.0;
+  double insertBlockRotXDeg = 0.0;
+  double insertBlockRotYDeg = 0.0;
   char insertBlockRotXBuf[64]{};
   char insertBlockRotYBuf[64]{};
   bool insertBlockSpecifyPoint = true;
@@ -270,9 +274,9 @@
   bool blockCreateAwaitingBasePoint = false;
   bool blockCreateDialogOpen = false;
   char blockCreateName[256]{};
-  float blockCreateBaseX = 0.f;
-  float blockCreateBaseY = 0.f;
-  float blockCreateBaseZ = 0.f;
+  double blockCreateBaseX = 0.0;
+  double blockCreateBaseY = 0.0;
+  double blockCreateBaseZ = 0.0;
   bool blockCreateSpecifyBase = true;
   int blockCreateConvertMode = 1; // 0 retain, 1 convert, 2 delete
   char blockCreateDescription[256]{};
@@ -286,10 +290,10 @@
 
   char pdfAttachFilePath[1024]{};
   int  pdfAttachSelectedPage = 0;
-  float pdfAttachInsertX  = 0.f;
-  float pdfAttachInsertY  = 0.f;
-  float pdfAttachScale    = 1.f;
-  float pdfAttachRotDeg   = 0.f;
+  double pdfAttachInsertX  = 0.0;
+  double pdfAttachInsertY  = 0.0;
+  double pdfAttachScale    = 1.0;  ///< Drawing units per inch on the sheet.
+  double pdfAttachRotDeg   = 0.0;
   /// DPI used to rasterize the final attached page texture.
   float pdfAttachRasterDpi = 150.f;
   bool pdfAttachSpecifyInsert = true;

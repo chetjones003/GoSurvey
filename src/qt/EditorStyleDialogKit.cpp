@@ -49,28 +49,6 @@ QString StyleDialogStylesheet(bool dark) {
       background: @n4@;
       top: -1px;
     }
-    QTabWidget[gsStyleDialog="true"] QTabBar::tab {
-      background: @n3@;
-      color: @n13@;
-      border: 1px solid @n5@;
-      border-bottom: none;
-      border-top-left-radius: 4px;
-      border-top-right-radius: 4px;
-      padding: 6px 14px;
-      margin-right: 3px;
-      font-weight: 500;
-    }
-    QTabWidget[gsStyleDialog="true"] QTabBar::tab:hover:!selected {
-      color: @n18@;
-      background: @n4@;
-    }
-    QTabWidget[gsStyleDialog="true"] QTabBar::tab:selected {
-      background: @n4@;
-      color: @n19@;
-      border-color: @n5@;
-      border-top: 2px solid @strong@;
-      font-weight: 600;
-    }
     QFrame#lscCard, QFrame#lscPreviewCard {
       background: @n3@;
       border: 1px solid @n5@;
@@ -252,23 +230,6 @@ QString StyleDialogStylesheet(bool dark) {
       background: @n1@;
       top: -1px;
     }
-    QTabWidget[gsStyleDialog="true"] QTabBar::tab {
-      background: @n2@;
-      color: @n14@;
-      border: 1px solid @n4@;
-      border-bottom: none;
-      border-top-left-radius: 4px;
-      border-top-right-radius: 4px;
-      padding: 6px 14px;
-      margin-right: 3px;
-      font-weight: 500;
-    }
-    QTabWidget[gsStyleDialog="true"] QTabBar::tab:selected {
-      background: @n1@;
-      color: @n19@;
-      border-top: 2px solid @strong@;
-      font-weight: 600;
-    }
     QFrame#lscCard, QFrame#lscPreviewCard {
       background: @n1@;
       border: 1px solid @n4@;
@@ -412,8 +373,8 @@ QTreeWidgetItem* AddCategoryRow(QTreeWidget* tree, const QString& title, bool da
   QFont f = cat->font(0);
   f.setBold(true);
   cat->setFont(0, f);
-  cat->setBackground(0, dark ? QColor(57, 68, 82) : QColor(238, 242, 247));
-  cat->setForeground(0, dark ? QColor(238, 243, 248) : QColor(30, 38, 48));
+  cat->setBackground(0, QColor(QtNeutral(dark, 5, 2)));
+  cat->setForeground(0, QColor(QtNeutral(dark, 19)));
   cat->setSizeHint(0, QSize(0, 28));
   cat->setExpanded(true);
   cat->setFlags(Qt::ItemIsEnabled);

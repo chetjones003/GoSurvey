@@ -914,7 +914,7 @@ void RunAlignmentSurface(AppCommandState& st, const std::string& args, std::vect
     log.push_back("ALIGNMENTSURFACE - no surface named \"" + f[1] + "\".");
     return;
   }
-  std::unique_ptr<ISurfaceQuery> ground = MakeSurfaceQueryForCommands(st, st.drawing.cadSurfaces[static_cast<size_t>(si)]);
+  std::unique_ptr<ISurfaceQuery> ground = MakeSurfaceQueryForCommands(st.drawing.cadSurfaces[static_cast<size_t>(si)]);
   if (!ground) {
     log.push_back("ALIGNMENTSURFACE - \"" + f[1] + "\" is not a built surface.");
     return;
@@ -1078,8 +1078,8 @@ void RunAlignmentStationLabel(AppCommandState& st, const std::string& args, std:
 // it live, release commits one undo step, Esc or a cancel puts it back.
 // ======================================================================================================
 
-bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float tolWorld, std::vector<std::string>* log) {
-  float bestD2 = tolWorld * tolWorld;
+bool TryBeginAlignmentLabelDrag(AppCommandState& st, double lx, double ly, double tolWorld, std::vector<std::string>* log) {
+  double bestD2 = tolWorld * tolWorld;
   int bestA = -1, bestL = -1;
   for (size_t ai = 0; ai < st.drawing.alignments.size(); ++ai) {
     const alignment::Alignment& a = st.drawing.alignments[ai];
@@ -1088,7 +1088,7 @@ bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float t
           alignment::PlaceStationOffsetLabel(a, a.stationLabels[li], st.displayLinearPrecision);
       if (!p.onAlignment) continue;
       const double dx = lx - p.point.x, dy = ly - p.point.y;
-      const float d2 = static_cast<float>(dx * dx + dy * dy);
+      const double d2 = dx * dx + dy * dy;
       if (d2 <= bestD2) {
         bestD2 = d2;
         bestA = static_cast<int>(ai);
@@ -1108,7 +1108,7 @@ bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float t
   return true;
 }
 
-void ApplyAlignmentLabelDrag(AppCommandState& st, float lx, float ly) {
+void ApplyAlignmentLabelDrag(AppCommandState& st, double lx, double ly) {
   if (!st.alignLabelDragActive) return;
   if (st.alignLabelDragAlignment < 0 || static_cast<size_t>(st.alignLabelDragAlignment) >= st.drawing.alignments.size()) return;
   alignment::Alignment& a = st.drawing.alignments[static_cast<size_t>(st.alignLabelDragAlignment)];
@@ -1188,7 +1188,7 @@ bool BuildFeatureLineVerts(const AppCommandState& st, const alignment::Alignment
       if (why) *why = "the surface \"" + info.surfaceName + "\" is not in the drawing";
       return false;
     }
-    ground = MakeSurfaceQueryForCommands(st, st.drawing.cadSurfaces[static_cast<size_t>(si)]);
+    ground = MakeSurfaceQueryForCommands(st.drawing.cadSurfaces[static_cast<size_t>(si)]);
     if (!ground) {
       if (why) *why = "the surface \"" + info.surfaceName + "\" is not a built surface";
       return false;
@@ -1332,8 +1332,8 @@ void RunFeatureLineFromAlignment(AppCommandState& st, const std::string& args, s
 // REQ-500: the profile seam, and QUICKPROFILE along an alignment (issue #121 Phase 5).
 // ======================================================================================================
 
-// QUICKPROFILE <surface>, <alignment>   (REQ-500 AC3). Samples the surface along the alignment from its start to its end,
-// one foot at a time (REQ-497.3), and stores the result in the same session graph the two-point command uses. Returns false
+// QUICKPROFILE <surface>, <alignment>   (REQ-500 AC3). Samples the surface along the alignment from its start to its end
+// and stores the result in the same session graph the two-point command uses. Returns false
 // only when no alignment has that name, so the caller can report its usage line instead.
 bool RunQuickProfileAlongAlignment(AppCommandState& st, const std::string& surfaceName, const std::string& alignmentName,
                                    std::vector<std::string>& log) {
@@ -1355,51 +1355,7 @@ bool RunQuickProfileAlongAlignment(AppCommandState& st, const std::string& surfa
     log.push_back("QUICKPROFILE - \"" + a.name + "\" has no geometry to sample.");
     return true;
   }
-  std::unique_ptr<ISurfaceQuery> ground = MakeSurfaceQueryForCommands(st, st.drawing.cadSurfaces[static_cast<size_t>(si)]);
-  if (!ground) {
-    log.push_back("QUICKPROFILE - \"" + surfaceName + "\" is not a built surface.");
-    return true;
-  }
-  std::vector<alignment::GroundPoint> groundSamples;
-  std::string err;
-  if (!alignment::SampleGround(a, *ground, kQuickProfileStepFt, kQuickProfileMaxSamples, &groundSamples, &err)) {
-    log.push_back("QUICKPROFILE - " + err + ".");
-    return true;
-  }
-  std::vector<SurfaceProfileSample> samples;
-  samples.reserve(groundSamples.size());
-  int hits = 0;
-  double minZ = 0.0, maxZ = 0.0;
-  for (const alignment::GroundPoint& g : groundSamples) {
-    SurfaceProfileSample p;
-    p.station = g.internalStation - a.StartStation();
-    p.x = g.point.x;
-    p.y = g.point.y;
-    p.z = g.ground;
-    p.onSurface = g.hasGround;
-    if (p.onSurface) {
-      minZ = hits == 0 ? p.z : std::min(minZ, p.z);
-      maxZ = hits == 0 ? p.z : std::max(maxZ, p.z);
-      ++hits;
-    }
-    samples.push_back(p);
-  }
-  if (hits == 0) {
-    log.push_back("QUICKPROFILE - no samples on the surface (outside).");
-    return true;
-  }
-  const int p = st.displayLinearPrecision;
-  st.quickProfile.open = true;
-  st.quickProfile.hasResult = true;
-  st.quickProfile.surfaceName = surfaceName;
-  st.quickProfile.length = samples.back().station;
-  st.quickProfile.onSurfaceCount = hits;
-  st.quickProfile.minZ = minZ;
-  st.quickProfile.maxZ = maxZ;
-  st.quickProfile.samples = std::move(samples);
-  log.push_back("QUICKPROFILE - \"" + surfaceName + "\" along \"" + a.name + "\": length " + FormatLinear(st.quickProfile.length, p) +
-                ", " + std::to_string(st.quickProfile.samples.size()) + " sample(s), " + std::to_string(hits) +
-                " on surface, elev " + FormatLinear(minZ, p) + " to " + FormatLinear(maxZ, p) + ".");
+  ShowQuickProfile(st, st.drawing.cadSurfaces[static_cast<size_t>(si)], a, " along \"" + a.name + "\"", log);
   return true;
 }
 

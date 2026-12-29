@@ -77,7 +77,7 @@ int CreateVolumeFromParents(AppCommandState& cmd, const std::string& name, const
 
 // --- Definition (Surfaces ▸ tree, Surface Properties ▸ Definition) -----------------------------------
 
-enum class DefinitionKind : std::uint8_t { PointGroup = 0, Breakline, Boundary, PointFile };
+enum class DefinitionKind : std::uint8_t { PointGroup = 0, Breakline, Boundary, PointFile, Scan };
 
 /// Removes definition item \p index. False when the surface or index no longer exists.
 bool RemoveDefinitionItem(AppCommandState& cmd, int si, DefinitionKind kind, size_t index,
@@ -99,13 +99,13 @@ void AddPointFile(AppCommandState& cmd, int si, const std::string& path, const s
 /// Breaks the link of point file \p fileIndex and imports its points (SURFACEIMPORTFILE).
 void ImportPointFile(AppCommandState& cmd, int si, size_t fileIndex, std::vector<std::string>& log);
 
-/// One row of the Surface Properties ▸ Definition operations list. \c kind groups rows that may be
-/// reordered among themselves (0 group, 1 file, 2 breakline, 3 contour, 4 boundary, 5 swap, 6 added
-/// point, 7 deleted point).
+/// One row of the Surface Properties ▸ Definition operations list. Rows of one \c kind may be
+/// reordered among themselves.
 struct DefinitionRow {
+  enum class Kind : std::uint8_t { PointGroup, PointFile, Breakline, Contour, Boundary, EdgeSwap, AddedPoint, DeletedPoint, Scan };
   const char* type = "";
   std::string param;
-  int kind = 0;
+  Kind kind = Kind::PointGroup;
   size_t index = 0;
 };
 [[nodiscard]] std::vector<DefinitionRow> DefinitionRows(const CadSurface& s);
@@ -121,8 +121,9 @@ bool MoveDefinitionRow(AppCommandState& cmd, int si, const std::vector<Definitio
 /// Sets the analysis mode on this surface's style, first copying the style when others share it.
 void SetAnalysisMode(AppCommandState& cmd, int si, SurfaceAnalysisMode mode, std::vector<std::string>& log);
 
-/// Run: replaces the range table with \p count equal elevation bands (1..64) and selects Elevation.
-void RunElevationBands(AppCommandState& cmd, int si, int count, std::vector<std::string>& log);
+/// Run: replaces the range table with up to \p count bands (1..64) for the chosen analysis, or for Elevation when none is.
+/// Elevation and direction get equal steps; slopes get steps holding about the same number of triangles.
+void RunAnalysisBands(AppCommandState& cmd, int si, int count, std::vector<std::string>& log);
 
 // --- Surface styles (Surface Style editor) ---------------------------------------------------------
 

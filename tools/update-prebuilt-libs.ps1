@@ -33,7 +33,7 @@ $staging = Join-Path $binary 'prebuilt-staging'
 $names = 'gosurvey_pdf', 'gosurvey_io', 'gosurvey_domain', 'gosurvey_qt_frontend'
 # The fingerprint includes these, so the libraries are built with the values a default build uses.
 $identity = '-DGOSURVEY_RELEASE_SYMBOLS=OFF', '-DGOSURVEY_ENABLE_ANALYZE=OFF', '-DGOSURVEY_VERSION_SUFFIX=',
-            '-DGOSURVEY_BUILD_CHANNEL=dev'
+            '-DGOSURVEY_BUILD_CHANNEL=dev', '-DGOSURVEY_FAST_DEV_BUILD=OFF'
 
 Push-Location $root
 try {

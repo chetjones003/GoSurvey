@@ -5,7 +5,9 @@
 #include "CadCommands.hpp"
 #include "engine/StepEngine.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
+#include <GoSurvey/Core/Units.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -43,8 +45,13 @@ std::string WithoutChar(std::string s, char c) {
   return s;
 }
 
-// The whole trimmed text is one finite number.
+// The whole trimmed text is one finite linear measurement (decimal, fraction, or feet-and-inches).
 bool ParseNumber(const std::string& raw, double* out) {
+  return GoSurvey::Core::ParseLinearMeasurement(raw, out);
+}
+
+// Plain finite decimal (used for angles, which are not feet-and-inches).
+bool ParsePlainNumber(const std::string& raw, double* out) {
   const std::string s = StringUtil::trimCopy(raw);
   if (s.empty())
     return false;
@@ -65,7 +72,7 @@ bool HasLetter(const std::string& s) {
 
 std::string Fmt(double v) {
   char buf[64];
-  std::snprintf(buf, sizeof buf, "%.6f", v);
+  std::snprintf(buf, sizeof buf, "%.12f", v);  // issue #1906: six decimals moved a typed point
   return buf;
 }
 
@@ -228,6 +235,19 @@ double ShownValue(const Group& g, const Live& live, int slot) {
   return g.mode == Mode::Dimensions ? std::fabs(v) : v;
 }
 
+std::string ShownText(const Group& g, const Live& live, int slot, int decimals) {
+  double v = ShownValue(g, live, slot);
+  if (IsPolar(g.mode) && slot == 1) {
+    v = std::fmod(450.0 - v, 360.0);
+    if (DisplayRounded(v, decimals) >= 360.0 - 0.5 * std::pow(10.0, -decimals))
+      v = 0.0;
+  }
+  v = DisplayRounded(v, decimals);
+  char buf[400];
+  std::snprintf(buf, sizeof buf, "%.*f", decimals, v);
+  return buf;
+}
+
 bool DimensionsDelta(const Group& g, const Live& live, double* dx, double* dy) {
   if (g.mode != Mode::Dimensions)
     return false;
@@ -297,7 +317,7 @@ std::string Compose(const Group& g, const Live& live, bool directDistance) {
     return at + value(0) + "<" + value(1);
   if (g.f[1].locked) {
     double typed = 0.0;
-    if (!ParseNumber(g.f[1].text, &typed))
+    if (!ParsePlainNumber(g.f[1].text, &typed))
       return at + value(0) + "<" + value(1);
     // The box shows, and so is typed as, a bearing clockwise from north (REQ-021 / ADR-004) — the
     // convention REQ-024's distance / angle pair already used.

@@ -533,7 +533,10 @@ constexpr float kCircleAspectThresh = 0.20f; // bbox width/height within 20%
 bool DetectCircle(const std::vector<float>& pts, float* cx, float* cy, float* r) {
   if (pts.size() < 4)
     return false;
-  const size_t n = pts.size() / 2;
+  size_t n = pts.size() / 2;
+  // A circle usually ends on its own start point. Counting that point twice pulls the center toward it.
+  if (n > 3 && std::hypot(pts[2 * n - 2] - pts[0], pts[2 * n - 1] - pts[1]) < 0.05f)
+    --n;
   float sumX = 0.f, sumY = 0.f;
   for (size_t i = 0; i < n; ++i) {
     sumX += pts[i * 2];

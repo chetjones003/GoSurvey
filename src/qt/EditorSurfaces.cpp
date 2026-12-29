@@ -4,10 +4,13 @@
 // `surfedit::` services in commands/CadSurfaceEdit — so
 // this file only supplies widgets. Create Surface and Surface Properties are modal; the Surfaces
 // manager (EditorSurfaceManager.cpp) and the Surface Style editor (EditorSurfaceStyles.cpp) follow.
+#include "QtTheme.hpp"
 #include "EditorWindow.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Qt/EditorToolspace.hpp>
 #include "CadSurfaceEdit.hpp"
 #include "EditorSurfaceUi.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "SurfaceStyle.hpp"
 #include <GoSurvey/Terrain/surfacestats.hpp>
 #include "GoSurvey/Survey/SurveyPointStyleEdit.hpp"
@@ -109,9 +112,8 @@ void EditorWindow::ShowCreateSurface() {
   gridBox->setObjectName("createSurfaceGridGroup");
   auto* gridForm = new QFormLayout(gridBox);
   const auto makeSpin = [&](const char* name, double value, double lo, double hi) {
-    auto* spin = new QDoubleSpinBox(gridBox);
+    auto* spin = new FullPrecisionSpinBox(gridBox);
     spin->setObjectName(name);
-    spin->setDecimals(4);
     spin->setRange(lo, hi);
     spin->setValue(value);
     return spin;
@@ -179,7 +181,7 @@ void EditorWindow::ShowCreateSurface() {
   auto* error = new QLabel(&dialog);
   error->setObjectName("createSurfaceError");
   error->setWordWrap(true);
-  error->setStyleSheet("color:#c54646;");
+  QtSetTone(error, "error");
   root->addWidget(error);
 
   auto* buttons = new QHBoxLayout;
@@ -315,7 +317,7 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
   auto* nameProblem = new QLabel(nameBox);
   nameProblem->setObjectName("surfacePropsNameProblem");
   nameProblem->setWordWrap(true);
-  nameProblem->setStyleSheet("color:#c54646;");
+  QtSetTone(nameProblem, "error");
   nameForm->addRow(nameProblem);
   infoLayout->addWidget(nameBox);
   auto* styleBox = new QGroupBox("Default styles", info);
@@ -339,6 +341,15 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
   summary->setFixedHeight(132);
   summary->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   definitionLayout->addWidget(summary);
+  auto* f2fBox = new QGroupBox("Field-to-Finish live sources", definition);
+  auto* f2fLayout = new QVBoxLayout(f2fBox);
+  auto* f2fBreaklinesCheck = new QCheckBox("Include Field-to-Finish breaklines (live)", f2fBox);
+  f2fBreaklinesCheck->setObjectName("surfacePropsF2fBreaklines");
+  auto* f2fPointsCheck = new QCheckBox("Include Field-to-Finish ground points (live)", f2fBox);
+  f2fPointsCheck->setObjectName("surfacePropsF2fPoints");
+  f2fLayout->addWidget(f2fBreaklinesCheck);
+  f2fLayout->addWidget(f2fPointsCheck);
+  definitionLayout->addWidget(f2fBox);
   definitionLayout->addWidget(new QLabel("Operations", definition));
   auto* operationsRow = new QHBoxLayout;
   auto* operations = MakeTable(definition, "surfacePropsOperations", {"Operation Type", "Parameters"});
@@ -431,8 +442,21 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
     summary->setItem(0, 0, ReadOnlyItem("Build"));
     summary->setItem(0, 1, ReadOnlyItem("automatic"));
     summary->setItem(1, 0, ReadOnlyItem("Data operations"));
-    summary->setItem(1, 1, ReadOnlyItem(QString("%1 group(s), %2 file(s), %3 breakline(s)")
-                                             .arg(s.sourcePointGroups.size()).arg(s.sourcePointFiles.size()).arg(s.breaklines.size())));
+    QString dataText = QString("%1 group(s), %2 file(s), %3 breakline(s)")
+                           .arg(s.sourcePointGroups.size()).arg(s.sourcePointFiles.size()).arg(s.breaklines.size());
+    if (s.scan.linked()) dataText += " + point cloud";
+    if (s.fieldToFinishBreaklines || s.fieldToFinishPoints) dataText += " + Field-to-Finish (live)";
+    summary->setItem(1, 1, ReadOnlyItem(dataText));
+    const bool f2fEligible = !ActiveDrawingReadOnly() && !m_State.blockEditActive && !s.dataShortcutReadOnly &&
+                             !s.isVolumeSurface() && !s.gradingGroup && s.kind == SurfaceKind::Tin;
+    {
+      const QSignalBlocker b1(f2fBreaklinesCheck);
+      const QSignalBlocker b2(f2fPointsCheck);
+      f2fBreaklinesCheck->setChecked(s.fieldToFinishBreaklines);
+      f2fPointsCheck->setChecked(s.fieldToFinishPoints);
+      f2fBreaklinesCheck->setEnabled(f2fEligible);
+      f2fPointsCheck->setEnabled(f2fEligible);
+    }
     summary->setItem(2, 0, ReadOnlyItem("Edit operations"));
     summary->setItem(2, 1, ReadOnlyItem(QString("%1 edge swap(s), %2 added point(s), %3 deleted point(s)")
                                              .arg(s.swappedEdgePicks.size()).arg(s.addedPointXyz.size() / 3).arg(s.deletedPointPicks.size())));
@@ -470,7 +494,7 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
   };
   const auto loadStatistics = [&] {
     const CadSurface& s = surface();
-    const SurfaceStats stats = s.tin ? ComputeSurfaceStats(s.tin->vertsXyz, s.tin->indices, static_cast<int>(s.breaklines.size()),
+    const SurfaceStats stats = s.tin ? ComputeSurfaceStats(s.tin->vertsXyz, s.tin->indices, SurfaceBreaklineCount(m_State, s),
                                                            s.isVolumeSurface())
                                      : SurfaceStats{};
     statisticsTable->setRowCount(0);
@@ -491,16 +515,21 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
     add("Points", QString::number(stats.points));
     add("Triangles", QString::number(stats.triangles));
     add("Edges", QString::number(stats.uniqueEdges));
-    add("Breakline edges", QString::number(stats.breaklineEdges));
+    add("Breaklines", QString::number(stats.breaklineEdges));
     // Statistics are in the drawing's local frame; show world coordinates, as Civil 3D does.
-    add("X range", QString("%1 to %2").arg(stats.minX + m_State.drawing.worldDocumentOriginX, 0, 'f', 3).arg(stats.maxX + m_State.drawing.worldDocumentOriginX, 0, 'f', 3));
-    add("Y range", QString("%1 to %2").arg(stats.minY + m_State.drawing.worldDocumentOriginY, 0, 'f', 3).arg(stats.maxY + m_State.drawing.worldDocumentOriginY, 0, 'f', 3));
-    add("Elevation", QString("%1 to %2").arg(stats.minZ, 0, 'f', 3).arg(stats.maxZ, 0, 'f', 3));
-    add("2D area", QString::number(stats.area2d, 'f', 3));
-    add("3D area", QString::number(stats.area3d, 'f', 3));
-    add("Slope", QString("%1% to %2% (mean %3%)").arg(stats.minSlopePct, 0, 'f', 2).arg(stats.maxSlopePct, 0, 'f', 2).arg(stats.meanSlopePct, 0, 'f', 2));
-    add("Slope (deg)", QString("%1 to %2 (mean %3)").arg(stats.minSlopeDeg, 0, 'f', 2).arg(stats.maxSlopeDeg, 0, 'f', 2).arg(stats.meanSlopeDeg, 0, 'f', 2));
-    if (s.isVolumeSurface()) add("Volume (ft3)", QString("cut %1  fill %2").arg(stats.volumeCutFt3, 0, 'f', 3).arg(stats.volumeFillFt3, 0, 'f', 3));
+    add("X range", QString("%1 to %2").arg(QString::fromStdString(FormatLinear(stats.minX + m_State.drawing.worldDocumentOriginX, 3))).arg(QString::fromStdString(FormatLinear(stats.maxX + m_State.drawing.worldDocumentOriginX, 3))));
+    add("Y range", QString("%1 to %2").arg(QString::fromStdString(FormatLinear(stats.minY + m_State.drawing.worldDocumentOriginY, 3))).arg(QString::fromStdString(FormatLinear(stats.maxY + m_State.drawing.worldDocumentOriginY, 3))));
+    add("Elevation", QString("%1 to %2").arg(QString::fromStdString(FormatLinear(stats.minZ, 3))).arg(QString::fromStdString(FormatLinear(stats.maxZ, 3))));
+    add("2D area", QString::fromStdString(FormatLinear(stats.area2d, 3)));
+    add("3D area", QString::fromStdString(FormatLinear(stats.area3d, 3)));
+    add("Slope", QString("%1% to %2% (mean %3%)").arg(QString::fromStdString(FormatLinear(stats.minSlopePct, 2))).arg(QString::fromStdString(FormatLinear(stats.maxSlopePct, 2))).arg(QString::fromStdString(FormatLinear(stats.meanSlopePct, 2))));
+    add("Slope (deg)", QString("%1 to %2 (mean %3)").arg(QString::fromStdString(FormatLinear(stats.minSlopeDeg, 2))).arg(QString::fromStdString(FormatLinear(stats.maxSlopeDeg, 2))).arg(QString::fromStdString(FormatLinear(stats.meanSlopeDeg, 2))));
+    if (s.isVolumeSurface()) {
+      const int units = m_State.drawing.drawingInsUnits;
+      const auto volume = [&](double v) { return Q(FormatLinear(VolumeInCountedUnit(v, units), 3)); };
+      add(QString("Volume (%1)").arg(VolumeUnitLabel(units)),
+          QString("cut %1  fill %2").arg(volume(stats.volumeCutFt3), volume(stats.volumeFillFt3)));
+    }
   };
   // Analysis edits apply immediately and undoably (as in 0.7.4); they may copy a shared style, which
   // moves this surface to the copy, so the staged style follows when the user had not changed it.
@@ -528,12 +557,34 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
   };
   QObject::connect(moveUp, &QPushButton::clicked, &dialog, [&] { moveSelected(-1); });
   QObject::connect(moveDown, &QPushButton::clicked, &dialog, [&] { moveSelected(1); });
+  auto toggleF2fSource = [&](bool breaklinesFlag, bool checked) {
+    if (ActiveDrawingReadOnly() || m_State.blockEditActive) return;
+    CadSurface& s = surface();
+    if (s.dataShortcutReadOnly || s.isVolumeSurface() || s.gradingGroup || s.kind != SurfaceKind::Tin) return;
+    PushUndoSnapshot(m_State, breaklinesFlag ? "Toggle Field-to-Finish breaklines" : "Toggle Field-to-Finish points");
+    CadSurface& target = surface();
+    if (breaklinesFlag)
+      target.fieldToFinishBreaklines = checked;
+    else
+      target.fieldToFinishPoints = checked;
+    target.importedFixedTin = false;
+    BuildSurfaceFromSources(m_State, target, m_Log);
+    BumpCadGpuCache(m_State);
+    target.builtAtRevision = m_State.cadGpuRevision;
+    loadDefinition(operations->currentRow());
+    loadStatistics();
+    m_Viewport->update();
+  };
+  QObject::connect(f2fBreaklinesCheck, &QCheckBox::toggled, &dialog,
+                   [&](bool checked) { toggleF2fSource(true, checked); });
+  QObject::connect(f2fPointsCheck, &QCheckBox::toggled, &dialog,
+                   [&](bool checked) { toggleF2fSource(false, checked); });
   QObject::connect(analysisType, &QComboBox::activated, &dialog, [&](int index) {
     surfedit::SetAnalysisMode(m_State, si, static_cast<SurfaceAnalysisMode>(index), m_Log);
     afterStyleChange();
   });
   QObject::connect(run, &QPushButton::clicked, &dialog, [&] {
-    surfedit::RunElevationBands(m_State, si, rangeCount->value(), m_Log);
+    surfedit::RunAnalysisBands(m_State, si, rangeCount->value(), m_Log);
     afterStyleChange();
   });
   QObject::connect(editStyle, &QPushButton::clicked, &dialog, [&] {
@@ -699,7 +750,7 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     const bool isActive = item->data(0, Qt::UserRole + 4).toUInt() == activeProject && activeProject != 0;
     add("Project Settings...", "toolspaceProjectSettings", isActive, [this] { Submit("PROJECTSETTINGS"); });
     add("Project Health...", "toolspaceProjectHealthEntry", isActive, [this] { Submit("PROJECTHEALTH"); });
-    add("Pack Project...", "toolspacePackProject", isActive, [this] { Submit("PACKPROJECT"); });
+    add("Share Project...", "toolspacePackProject", isActive, [this] { Submit("PACKPROJECT"); });
     add("Turnover...", "toolspaceTurnover", isActive, [this] { Submit("TURNOVER"); });
     menu.addSeparator();
     add("Refresh Project Files", "toolspaceRefreshProject", isActive && !ActiveDrawingReadOnly(), [this] { Submit("REFRESH"); });
@@ -876,9 +927,9 @@ void EditorWindow::ShowFeatureLineElevations() {
     table->setRowCount(static_cast<int>(rows.size()));
     for (size_t r = 0; r < rows.size(); ++r) {
       const auto& row = rows[r];
-      const QStringList values{QString::number(row.station, 'f', 3), QString::number(row.elevation, 'f', 3),
-          QString::number(row.lengthAhead, 'f', 3), std::isnan(row.gradeBackPct) ? QString("—") : QString::number(row.gradeBackPct, 'f', 3),
-          std::isnan(row.gradeAheadPct) ? QString("—") : QString::number(row.gradeAheadPct, 'f', 3),
+      const QStringList values{QString::fromStdString(FormatLinear(row.station, 3)), QString::fromStdString(FormatLinear(row.elevation, 3)),
+          QString::fromStdString(FormatLinear(row.lengthAhead, 3)), std::isnan(row.gradeBackPct) ? QString("—") : QString::fromStdString(FormatLinear(row.gradeBackPct, 3)),
+          std::isnan(row.gradeAheadPct) ? QString("—") : QString::fromStdString(FormatLinear(row.gradeAheadPct, 3)),
           row.isElevationPoint ? QString("Elevation point") : QString("PI")};
       for (int c = 0; c < table->columnCount(); ++c) {
         auto* item = new QTableWidgetItem(values[c]);
@@ -903,8 +954,8 @@ void EditorWindow::ShowFeatureLineElevations() {
     }
     table->setCurrentCell(std::clamp(previousRow, 0, table->rowCount() - 1),
                           previousColumn < 0 ? 1 : previousColumn);
-    summary->setText(QString("%1 points  ·  Plan length %2").arg(rows.size()).arg(
-        rows.back().station + rows.back().lengthAhead, 0, 'f', 3));
+    summary->setText(QString("%1 points  ·  Plan length %2").arg(rows.size()).arg(QString::fromStdString(FormatLinear(
+        rows.back().station + rows.back().lengthAhead, 3))));
     status->setText("Double-click a bold value or press F2 to edit.");
     updateActions();
   };
@@ -936,7 +987,7 @@ void EditorWindow::ShowFeatureLineElevations() {
     bool applied = false;
     if (ok && std::isfinite(value) && value >= std::numeric_limits<float>::lowest() &&
         value <= std::numeric_limits<float>::max()) {
-      if (item->column() == 1) applied = SetFeatureLinePointElevation(m_State, fl, point, static_cast<float>(value), m_Log);
+      if (item->column() == 1) applied = SetFeatureLinePointElevation(m_State, fl, point, value, m_Log);
       else if (item->column() == 3) applied = SetFeatureLineGradeBack(m_State, fl, point, value, m_Log);
       else if (item->column() == 4) applied = SetFeatureLineGradeAhead(m_State, fl, point, value, m_Log);
     }
@@ -956,7 +1007,7 @@ void EditorWindow::ShowFeatureLineElevations() {
     bool ok = false; const double delta = QInputDialog::getDouble(this, "Raise / lower elevations", "Elevation change", 0.0, -1.0e9, 1.0e9, 3, &ok);
     if (!ok || !ensureCurrent()) return;
     const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
-    const bool changed = featureIndex >= 0 && RaiseFeatureLineElevations(m_State, featureIndex + 1, static_cast<float>(delta), m_Log);
+    const bool changed = featureIndex >= 0 && RaiseFeatureLineElevations(m_State, featureIndex + 1, delta, m_Log);
     if (changed) Refresh();
     fill();
     status->setText(changed ? "Feature line elevations adjusted." : featureIndex < 0
@@ -975,11 +1026,9 @@ void EditorWindow::ShowFeatureLineElevations() {
     QDialog input(dialog);
     input.setWindowTitle("Insert Elevation Point");
     QFormLayout form(&input);
-    QDoubleSpinBox station(&input), elevation(&input);
-    station.setDecimals(3);
+    FullPrecisionSpinBox station(&input), elevation(&input);
     station.setRange(0.0, rows.back().station + rows.back().lengthAhead);
     station.setValue(start.station + start.lengthAhead * 0.5);
-    elevation.setDecimals(3);
     elevation.setRange(-1.0e9, 1.0e9);
     elevation.setValue((static_cast<double>(start.elevation) + end.elevation) * 0.5);
     form.addRow("&Station", &station);
@@ -991,7 +1040,7 @@ void EditorWindow::ShowFeatureLineElevations() {
     form.addRow(&buttons);
     if (input.exec() != QDialog::Accepted || !ensureCurrent()) return;
     const bool changed = InsertFeatureLineElevationPoint(m_State, featureIndex + 1, station.value(),
-                                                        static_cast<float>(elevation.value()), m_Log);
+                                                        elevation.value(), m_Log);
     if (changed) Refresh();
     fill();
     status->setText(changed ? "Elevation point inserted." :
@@ -1129,7 +1178,7 @@ toolspace::SelectionSummary EditorWindow::DescribeToolspaceSelection(QTreeWidget
     out.subtitle = "Project";
     out.actions.push_back({"Settings", "Open Project Settings", true, isActive,
                            [this] { Submit("PROJECTSETTINGS"); }});
-    out.actions.push_back({"Pack", "Pack Project archive", false, isActive,
+    out.actions.push_back({"Share", "Share this project with a coworker", false, isActive,
                            [this] { Submit("PACKPROJECT"); }});
     out.actions.push_back({"Turnover", "Create Turnover package", false, isActive,
                            [this] { Submit("TURNOVER"); }});

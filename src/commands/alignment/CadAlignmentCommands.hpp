@@ -93,9 +93,9 @@ void RefreshAlignmentOffsetsOnly(AppCommandState& st, std::vector<std::string>& 
 void RunAlignmentSurface(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 /// REQ-492.5 viewport drag of a station label. Begin returns false when no label lies within \p tolWorld of (lx,ly).
 /// Refused, with a message in \p log, when the nearest label belongs to an alignment on a locked layer (#1814).
-[[nodiscard]] bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float tolWorld,
+[[nodiscard]] bool TryBeginAlignmentLabelDrag(AppCommandState& st, double lx, double ly, double tolWorld,
                                               std::vector<std::string>* log);
-void ApplyAlignmentLabelDrag(AppCommandState& st, float lx, float ly);
+void ApplyAlignmentLabelDrag(AppCommandState& st, double lx, double ly);
 /// Commit (\p commit true) takes one undo step for the whole drag; cancel puts the label back where it was.
 void FinishAlignmentLabelDrag(AppCommandState& st, bool commit, std::vector<std::string>& log);
 void RunAlignmentLabel(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
@@ -105,11 +105,11 @@ void RunAlignmentTable(AppCommandState& st, const std::string& args, std::vector
 [[nodiscard]] std::string AlignmentCursorReadout(const AppCommandState& st, double lx, double ly, double maxOffset);
 /// REQ-490 station snap: resolve \p displayed on the alignment whose station point is nearest
 /// (\p preferLocalX, \p preferLocalY) in storage coordinates.
-[[nodiscard]] bool ResolveAlignmentStationSnapPoint(const AppCommandState& st, double displayed, float preferLocalX,
-                                                    float preferLocalY, float* outLx, float* outLy);
+[[nodiscard]] bool ResolveAlignmentStationSnapPoint(const AppCommandState& st, double displayed, double preferLocalX,
+                                                    double preferLocalY, double* outLx, double* outLy);
 /// True when \p raw is `STATION …` point entry (case-insensitive prefix).
 [[nodiscard]] bool LooksLikeAlignmentStationSnapInput(const std::string& raw);
 /// Parses `STATION 12+45.32` into storage coordinates. Returns false if \p raw is not a station line.
-[[nodiscard]] bool TryParseAlignmentStationSnapStoragePoint(AppCommandState& st, const std::string& raw, float* lx,
-                                                            float* ly, double* outWorldZ, bool allowRelative,
-                                                            float baseLocalX, float baseLocalY);
+[[nodiscard]] bool TryParseAlignmentStationSnapStoragePoint(AppCommandState& st, const std::string& raw, double* lx,
+                                                            double* ly, double* outWorldZ, bool allowRelative,
+                                                            double baseLocalX, double baseLocalY);

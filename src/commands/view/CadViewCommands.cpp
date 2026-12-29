@@ -2,6 +2,7 @@
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Geometry/meshgeom.hpp>
 #include <GoSurvey/Geometry/spline.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
@@ -9,6 +10,7 @@
 #include <array>
 #include <cassert>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -38,12 +40,78 @@
 
 void ClearPendingViewportZoom(AppCommandState& st) {
   st.pendingZoomExtents = false;
+  st.pendingZoomAll = false;
+  st.pendingZoomObject = false;
   st.pendingZoomWindow = false;
+}
+
+namespace {
+
+Camera FramedRecentDrawingCamera(const AppCommandState& state, float aspect, double outlierTailFraction) {
+  Camera camera = CadViewCamera(state);
+  float zoom = state.viewportZoom;
+  if (CadViewIsSheet(state)) {
+    const auto& layout = state.drawing.paperLayouts[static_cast<std::size_t>(state.activeSpaceIndex)];
+    zoomframing::FrameWorldRect(0., layout.sheetWidthIn(), 0., layout.sheetHeightIn(), aspect,
+                                &camera.targetX, &camera.targetY, &zoom);
+  } else {
+    double minX, maxX, minY, maxY;
+    if (CadViewIsPlan(state) && std::abs(camera.rollDeg) <= 1e-4f &&
+        camera.projection == Camera::Projection::Orthographic &&
+        ComputeRobustWorldExtents(state, &minX, &maxX, &minY, &maxY, nullptr, nullptr, outlierTailFraction)) {
+      zoomframing::FrameWorldRect(minX, maxX, minY, maxY, aspect, &camera.targetX, &camera.targetY, &zoom);
+    } else {
+      ray3d::Vec3 min, max;
+      if (ComputeWorldExtents3d(state, &min, &max, nullptr, outlierTailFraction)) {
+        float rotation[16];
+        camera.ViewRotation(rotation);
+        const double right[] = {rotation[0], rotation[4], rotation[8]};
+        const double up[] = {rotation[1], rotation[5], rotation[9]};
+        const double back[] = {rotation[2], rotation[6], rotation[10]};
+        const double boundsMin[] = {min.x, min.y, min.z};
+        const double boundsMax[] = {max.x, max.y, max.z};
+        double target[3];
+        if (zoomframing::FrameBoxInView(boundsMin, boundsMax, right, up, back, aspect,
+                                       camera.projection == Camera::Projection::Perspective,
+                                       camera.fovDeg, target, &zoom)) {
+          camera.targetX = target[0];
+          camera.targetY = target[1];
+          camera.targetZ = static_cast<decltype(camera.targetZ)>(target[2]);
+        }
+      }
+    }
+  }
+  camera.orthoHalfH = zoomframing::kOrthoHalfHRef / std::max(zoom, 1.e-9f);
+  return camera;
+}
+}  // namespace
+
+Camera RecentDrawingCamera(const AppCommandState& state, float aspect, float* outZoom) {
+  const Camera extents = FramedRecentDrawingCamera(state, aspect, 0.05);
+  if (CadViewIsSheet(state)) {
+    if (outZoom) *outZoom = zoomframing::kOrthoHalfHRef / extents.orthoHalfH;
+    return extents;
+  }
+  // At thumbnail size, an outlying group can shrink the main drawing to a few pixels.
+  const Camera mainDrawing = FramedRecentDrawingCamera(state, aspect, 0.20);
+  const Camera& chosen = extents.orthoHalfH > 100.f * mainDrawing.orthoHalfH ? mainDrawing : extents;
+  if (outZoom) *outZoom = zoomframing::kOrthoHalfHRef / chosen.orthoHalfH;
+  return chosen;
 }
 
 void RequestZoomExtents(AppCommandState& st) {
   ClearPendingViewportZoom(st);
   st.pendingZoomExtents = true;
+}
+
+void RequestZoomAll(AppCommandState& st) {
+  ClearPendingViewportZoom(st);
+  st.pendingZoomAll = true;
+}
+
+void RequestZoomObject(AppCommandState& st) {
+  ClearPendingViewportZoom(st);
+  st.pendingZoomObject = true;
 }
 
 
@@ -137,7 +205,7 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
   for (size_t mi = 0; mi < st.drawing.cadPositionMarkers.size(); ++mi) {  // REQ-359: marker + label
     if (EntityHiddenInViewport(vpFilter, st.drawing.cadPositionMarkerAttrs, mi))
       continue;
-    float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+    double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
     CadPositionMarkerLocalBox(st, mi, &mnX, &mnY, &mxX, &mxY);
     consider(mnX, mnY);
     consider(mxX, mxY);
@@ -145,7 +213,7 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
   for (size_t li = 0; li < st.drawing.cadMultileaders.size(); ++li) {  // REQ-367: path + label
     if (EntityHiddenInViewport(vpFilter, st.drawing.cadMultileaderAttrs, li))
       continue;
-    float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+    double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
     CadMultileaderLocalBox(st.drawing.cadMultileaders[li], &mnX, &mnY, &mxX, &mxY);
     consider(mnX, mnY);
     consider(mxX, mxY);
@@ -155,10 +223,10 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
     if (EntityHiddenInViewport(vpFilter, st.drawing.cadAnnotationAttrs, ai))
       continue;
     const CadAnnotation& a = st.drawing.cadAnnotations[ai];
-    float amnX = 0.f;
-    float amnY = 0.f;
-    float amxX = 0.f;
-    float amxY = 0.f;
+    double amnX = 0.0;
+    double amnY = 0.0;
+    double amxX = 0.0;
+    double amxY = 0.0;
     CadAnnotationRoughBounds(a, st.drawing.modelUnitsPerPlottedInch, &amnX, &amnY, &amxX, &amxY);
     consider(static_cast<double>(amnX), static_cast<double>(amnY));
     consider(static_cast<double>(amxX), static_cast<double>(amxY));
@@ -167,7 +235,7 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
   for (size_t ti = 0; ti < st.drawing.cadTables.size(); ++ti) {
     if (EntityHiddenInViewport(vpFilter, st.drawing.cadTableAttrs, ti))
       continue;
-    float tmnX = 0.f, tmnY = 0.f, tmxX = 0.f, tmxY = 0.f;
+    double tmnX = 0.0, tmnY = 0.0, tmxX = 0.0, tmxY = 0.0;
     CadTableWorldAabb(st.drawing.cadTables[ti], &tmnX, &tmnY, &tmxX, &tmxY);
     consider(static_cast<double>(tmnX), static_cast<double>(tmnY));
     consider(static_cast<double>(tmxX), static_cast<double>(tmxY));
@@ -176,7 +244,7 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
   for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
     if (EntityHiddenInViewport(vpFilter, st.drawing.cadBlockRefAttrs, bi))
       continue;
-    float bmnX = 0.f, bmnY = 0.f, bmxX = 0.f, bmxY = 0.f;
+    double bmnX = 0.0, bmnY = 0.0, bmxX = 0.0, bmxY = 0.0;
     CadBlockWorldAabb(st.drawing.blockDefs, st.drawing.cadBlockRefs[bi], &bmnX, &bmnY, &bmxX, &bmxY);
     consider(static_cast<double>(bmnX), static_cast<double>(bmnY));
     consider(static_cast<double>(bmxX), static_cast<double>(bmxY));
@@ -215,26 +283,18 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
     if (EntityHiddenInViewport(vpFilter, st.drawing.userEllAttrs, elIx))
       continue;
     const CadEllipse& el = st.drawing.userEllipses[elIx];
-    // Quantize through the DXF text grid so this sweep agrees with the header sweep in
-    // DxfIo.cpp (issue #113). Without it a `ratio` like 0.3333333 loses ~3e-7 on write and
-    // moves the extents by ~1e-5; the header then describes a different drawing than the
-    // entity records, and the rebase on import shifts every coordinate by a float spacing.
-    const float qMajVx =
-        static_cast<float>(std::stod(std::to_string(static_cast<double>(el.majVx))));
-    const float qMajVy =
-        static_cast<float>(std::stod(std::to_string(static_cast<double>(el.majVy))));
-    const float qRatio =
-        static_cast<float>(std::stod(std::to_string(static_cast<double>(el.ratio))));
-    const double ma = std::hypot(static_cast<double>(qMajVx), static_cast<double>(qMajVy));
+    // The same ellipse the DXF header sweep in DxfIo.cpp uses (issue #113): the file states every
+    // value in full, so neither side rounds.
+    const double ma = std::hypot(el.majVx, el.majVy);
     if (ma < 1e-12)
       continue;
     constexpr int n = 48;
     constexpr double kTwoPi = 6.283185307179586;
-    const double ux = static_cast<double>(qMajVx) / ma;
-    const double uy = static_cast<double>(qMajVy) / ma;
+    const double ux = el.majVx / ma;
+    const double uy = el.majVy / ma;
     const double px = -uy;
     const double py = ux;
-    const double mb = ma * static_cast<double>(qRatio);
+    const double mb = ma * el.ratio;
     const double ecx = static_cast<double>(el.cx);
     const double ecy = static_cast<double>(el.cy);
     for (int i = 0; i < n; ++i) {
@@ -431,6 +491,8 @@ struct EntityBox {
   /// extents behind an orbited ZOOM EXTENTS; the plan-view path reads X/Y alone, unchanged.
   double mnZ = 0.;
   double mxZ = 0.;
+  SelectedEntity selection;
+  bool surveyPoint = false;
 };
 
 /// Widen \p b's elevation range to include \p z (the box's first Z sets both ends when \p first).
@@ -473,9 +535,16 @@ inline void EntityBoxGrowZ(EntityBox& b, double z, bool first) {
 // One box per entity. Every Document kind's box is its per-kind EntityBounds (ADR-0011, issue #1700
 // phase 4); the kinds other systems own (survey points, alignments, feature lines, point clouds,
 // surfaces) are boxed here.
-void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, const Viewport* vpFilter) {
+void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, const Viewport* vpFilter,
+                        bool visibleOnly = false) {
   namespace doc = GoSurvey::Document;
   const doc::EntityBoundsContext ctx = CadEntityBoundsContext(st);
+  const auto visible = [&](const std::vector<EntityAttributes>* attrs, size_t i) {
+    if (!visibleOnly) return true;
+    const auto* attr = attrs && i < attrs->size() ? &(*attrs)[i] : nullptr;
+    return CadLayerAllowsViewportDisplay(st, attr && !attr->layer.empty() ? attr->layer : "0") &&
+           (!attr || !CadEntityIdHidden(&st.hiddenEntityIds, attr->id));
+  };
   doc::ForEachDocumentKind([&](EntityKind kind) {
     // A corrupt flat store (not a whole number of records) is skipped whole, as it always was.
     if ((kind == EntityKind::Line && !st.drawing.lineStoreWellFormed()) ||
@@ -484,23 +553,33 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
     const std::vector<EntityAttributes>* attrs = doc::EntityAttrsForKind(st.drawing, kind);
     const size_t n = doc::EntityCountForKind(st.drawing, kind);
     for (size_t i = 0; i < n; ++i) {
-      if (attrs && EntityHiddenInViewport(vpFilter, *attrs, i))
+      if ((attrs && EntityHiddenInViewport(vpFilter, *attrs, i)) || !visible(attrs, i))
         continue;
       const doc::EntityBounds3d eb = doc::EntityBounds(st.drawing, EntityRef{kind, static_cast<int>(i)}, ctx);
-      if (eb.valid)
-        out.push_back(EntityBoxFromBounds(eb));
+      if (eb.valid) {
+        auto box = EntityBoxFromBounds(eb);
+        box.selection = {SelectionTypeForEntityKind(kind), static_cast<int>(i)};
+        out.push_back(box);
+      }
     }
   });
-  for (const SurveyPoint& p : st.drawing.surveyPoints) {
-    if (LayerHiddenInViewport(vpFilter, p.layer))
+  for (size_t i = 0; i < st.drawing.surveyPoints.size(); ++i) {
+    const auto& p = st.drawing.surveyPoints[i];
+    if (LayerHiddenInViewport(vpFilter, p.layer) || (visibleOnly && !CadLayerAllowsViewportDisplay(st, p.layer)))
       continue;
     EntityBox b{};
     b.mnX = b.mxX = b.cx = static_cast<double>(p.easting);
     b.mnY = b.mxY = b.cy = static_cast<double>(p.northing);
     EntityBoxGrowZ(b, p.elevation, true);
+    b.selection.index = static_cast<int>(i);
+    b.surveyPoint = true;
     out.push_back(b);
   }
-  for (const alignment::Alignment& al : st.drawing.alignments) {  // REQ-480, with its labels (D-2026-11-04-c)
+  for (size_t i = 0; i < st.drawing.alignments.size(); ++i) {  // REQ-480, including labels
+    const auto& al = st.drawing.alignments[i];
+    if (visibleOnly && (CadEntityIdHidden(&st.hiddenEntityIds, al.id) ||
+                        !CadLayerAllowsViewportDisplay(st, al.layer.empty() ? "0" : al.layer)))
+      continue;
     alignment::Point2 mn{}, mx{};
     if (!AlignmentLabelSets::LabelledBounds(al, CadAlignmentLabelContext(st), &mn, &mx))
       continue;
@@ -512,6 +591,7 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
     b.mxY = mx.y;
     b.cx = 0.5 * (b.mnX + b.mxX);
     b.cy = 0.5 * (b.mnY + b.mxY);
+    b.selection = {SelectedEntity::Type::Alignment, static_cast<int>(i)};
     out.push_back(b);
   }
   // Feature lines (REQ-087) — same CSR walk. Without this, ZOOM EXTENTS frames a drawing as though
@@ -520,7 +600,7 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
   std::vector<ray3d::Vec3> featurePath;
   if (FO.size() >= 2) {
     for (size_t fi = 0; fi + 1 < FO.size(); ++fi) {
-      if (EntityHiddenInViewport(vpFilter, st.drawing.featureLineAttrs, fi))
+      if (EntityHiddenInViewport(vpFilter, st.drawing.featureLineAttrs, fi) || !visible(&st.drawing.featureLineAttrs, fi))
         continue;
       SampleFeatureLinePath(st.drawing, fi, featurePath);
       EntityBox b{};
@@ -543,6 +623,7 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
         continue;
       b.cx = 0.5 * (b.mnX + b.mxX);
       b.cy = 0.5 * (b.mnY + b.mxY);
+      b.selection = {SelectedEntity::Type::FeatureLine, static_cast<int>(fi)};
       out.push_back(b);
     }
   }
@@ -550,7 +631,7 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
   // Point clouds (REQ-171), one box per cloud — over the resident points (ADR-060: the full cloud
   // may not be loaded): one box per entity, not per vertex, so one cloud does not swamp the statistic.
   for (size_t pci = 0; pci < st.drawing.cadPointClouds.size(); ++pci) {
-    if (EntityHiddenInViewport(vpFilter, st.drawing.cadPointCloudAttrs, pci))
+    if (EntityHiddenInViewport(vpFilter, st.drawing.cadPointCloudAttrs, pci) || !visible(&st.drawing.cadPointCloudAttrs, pci))
       continue;
     const auto& pc = st.drawing.cadPointClouds[pci];
     if (!pc || pc->pointsXyz.size() < 3)
@@ -568,12 +649,13 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
     }
     b.cx = 0.5 * (b.mnX + b.mxX);
     b.cy = 0.5 * (b.mnY + b.mxY);
+    b.selection = {SelectedEntity::Type::PointCloud, static_cast<int>(pci)};
     out.push_back(b);
   }
 
   // TIN surfaces (REQ-068), one box per surface, not per vertex: one surface can hold 200k triangles.
   for (size_t si = 0; si < st.drawing.cadSurfaces.size(); ++si) {
-    if (EntityHiddenInViewport(vpFilter, st.drawing.cadSurfaceAttrs, si))
+    if (EntityHiddenInViewport(vpFilter, st.drawing.cadSurfaceAttrs, si) || !visible(&st.drawing.cadSurfaceAttrs, si))
       continue;
     const CadSurface& s = st.drawing.cadSurfaces[si];
     if (!s.tin)
@@ -591,14 +673,87 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
       EntityBoxGrowZ(b, tv[i], i == 2);
     b.cx = 0.5 * (b.mnX + b.mxX);
     b.cy = 0.5 * (b.mnY + b.mxY);
+    b.selection = {SelectedEntity::Type::Surface, static_cast<int>(si)};
     out.push_back(b);
   }
 }
 
 } // namespace
 
+std::optional<std::vector<DrawingOutlier>> FindOutliers(const AppCommandState& st, std::vector<std::string>& log) {
+  if (st.activeSpaceIndex != kModelSpaceIndex || st.active != AppCommandState::Kind::None || st.blockEditActive) {
+    log.push_back("FINDOUTLIERS — run from the Model tab with no active command.");
+    return std::nullopt;
+  }
+  std::vector<EntityBox> boxes;
+  CollectEntityBoxes(st, boxes, nullptr, true);
+  if (boxes.size() < 3) {
+    log.push_back("FINDOUTLIERS — at least three visible objects are needed to identify a main cluster.");
+    return std::vector<DrawingOutlier>{};
+  }
+  std::vector<double> xs, ys, distances;
+  for (const auto& box : boxes) {
+    xs.push_back(box.cx);
+    ys.push_back(box.cy);
+  }
+  const double x = NthPercentile(xs, 0.5), y = NthPercentile(ys, 0.5);
+  for (const auto& box : boxes)
+    distances.push_back(std::hypot(box.cx - x, box.cy - y));
+  const double radius = 8. * std::max(1., NthPercentile(distances, 0.75));
+  std::vector<DrawingOutlier> outliers;
+  for (const auto& box : boxes) {
+    const double distance = std::hypot(std::max(std::abs(box.mnX - x), std::abs(box.mxX - x)),
+                                       std::max(std::abs(box.mnY - y), std::abs(box.mxY - y)));
+    if (distance > radius)
+      outliers.push_back({box.selection, box.surveyPoint, {box.mnX, box.mnY, box.mnZ},
+                          {box.mxX, box.mxY, box.mxZ}, distance});
+  }
+  if (outliers.empty()) {
+    log.push_back("FINDOUTLIERS — no distant objects found.");
+    return outliers;
+  }
+  std::stable_sort(outliers.begin(), outliers.end(), [](const auto& left, const auto& right) {
+    return left.distance > right.distance;
+  });
+  log.push_back("FINDOUTLIERS — found " + std::to_string(outliers.size()) + " possible outliers.");
+  return outliers;
+}
+
+void FocusDrawingOutliers(AppCommandState& st, const std::vector<DrawingOutlier>& outliers, float zoomFactor) {
+  if (outliers.empty()) return;
+  st.selection.clear();
+  st.selectedSurveyPointIndices.clear();
+  GoSurvey::Document::EntityBounds3d bounds;
+  for (const auto& outlier : outliers) {
+    if (outlier.surveyPoint) st.selectedSurveyPointIndices.push_back(outlier.entity.index);
+    else st.selection.push_back(outlier.entity);
+    bounds.expand(outlier.min);
+    bounds.expand(outlier.max);
+  }
+  ClearPendingViewportZoom(st);
+  const float aspect = std::max(1.f, st.uiViewportWidthPx) / std::max(1.f, st.uiViewportHeightPx);
+  const Camera camera = CadViewCamera(st);
+  const auto across = camera.RightWorld(), up = camera.UpWorld(), forward = camera.ForwardWorld();
+  const double right[] = {across.x, across.y, across.z}, vertical[] = {up.x, up.y, up.z};
+  const double back[] = {-forward.x, -forward.y, -forward.z};
+  const double minimum[] = {bounds.min.x, bounds.min.y, bounds.min.z};
+  const double maximum[] = {bounds.max.x, bounds.max.y, bounds.max.z};
+  double target[3];
+  float newZoom = st.viewportZoom;
+  if (zoomframing::FrameBoxInView(minimum, maximum, right, vertical, back, aspect,
+                                camera.projection == Camera::Projection::Perspective, camera.fovDeg,
+                                target, &newZoom)) {
+    PushViewHistory(st);
+    st.viewportPanX = target[0];
+    st.viewportPanY = target[1];
+    st.viewportPanZ = target[2];
+    st.viewportZoom = newZoom * zoomFactor;
+    BumpCadGpuCacheOnly(st);
+  }
+}
+
 bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double* outMxX, double* outMnY,
-                               double* outMxY, int* outSkipped, const Viewport* vpFilter) {
+                               double* outMxY, int* outSkipped, const Viewport* vpFilter, double outlierTailFraction) {
   if (outSkipped)
     *outSkipped = 0;
   std::vector<EntityBox> ents;
@@ -618,17 +773,17 @@ bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double
 
   std::vector<double> xsCopy = xs;
   std::vector<double> ysCopy = ys;
-  const double xP05 = NthPercentile(xsCopy, 0.05);
+  const double xLow = NthPercentile(xsCopy, outlierTailFraction);
   xsCopy = xs;
-  const double xP95 = NthPercentile(xsCopy, 0.95);
-  const double yP05 = NthPercentile(ysCopy, 0.05);
+  const double xHigh = NthPercentile(xsCopy, 1. - outlierTailFraction);
+  const double yLow = NthPercentile(ysCopy, outlierTailFraction);
   ysCopy = ys;
-  const double yP95 = NthPercentile(ysCopy, 0.95);
+  const double yHigh = NthPercentile(ysCopy, 1. - outlierTailFraction);
 
-  const double bulkSpanX = std::max(xP95 - xP05, 0.);
-  const double bulkSpanY = std::max(yP95 - yP05, 0.);
-  const double midX = 0.5 * (xP05 + xP95);
-  const double midY = 0.5 * (yP05 + yP95);
+  const double bulkSpanX = std::max(xHigh - xLow, 0.);
+  const double bulkSpanY = std::max(yHigh - yLow, 0.);
+  const double midX = 0.5 * (xLow + xHigh);
+  const double midY = 0.5 * (yLow + yHigh);
 
   // Outlier window: entities whose center is within ±5× the bulk span from the bulk midpoint are kept.
   // A 5× pad is generous enough to retain legitimate sparse content while still rejecting (0,0)-anchored
@@ -670,14 +825,17 @@ bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double
   return true;
 }
 
-bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d::Vec3* outMax,
-                           int* outSkipped) {
+namespace {
+
+bool ComputeWorldExtents3dImpl(const AppCommandState& st, ray3d::Vec3* outMin, ray3d::Vec3* outMax,
+                               int* outSkipped, double outlierTailFraction, bool filterOutliers,
+                               const Viewport* vpFilter = nullptr) {
   if (outSkipped)
     *outSkipped = 0;
   if (!outMin || !outMax)
     return false;
   std::vector<EntityBox> ents;
-  CollectEntityBoxes(st, ents, nullptr);
+  CollectEntityBoxes(st, ents, vpFilter);
   if (ents.empty())
     return false;
 
@@ -688,7 +846,7 @@ bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d
   double midY = 0.;
   double radX = std::numeric_limits<double>::infinity();
   double radY = std::numeric_limits<double>::infinity();
-  if (ents.size() >= 16) {
+  if (filterOutliers && ents.size() >= 16) {
     std::vector<double> xs;
     std::vector<double> ys;
     xs.reserve(ents.size());
@@ -698,17 +856,17 @@ bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d
       ys.push_back(b.cy);
     }
     std::vector<double> c = xs;
-    const double xP05 = NthPercentile(c, 0.05);
+    const double xLow = NthPercentile(c, outlierTailFraction);
     c = xs;
-    const double xP95 = NthPercentile(c, 0.95);
+    const double xHigh = NthPercentile(c, 1. - outlierTailFraction);
     c = ys;
-    const double yP05 = NthPercentile(c, 0.05);
+    const double yLow = NthPercentile(c, outlierTailFraction);
     c = ys;
-    const double yP95 = NthPercentile(c, 0.95);
-    midX = 0.5 * (xP05 + xP95);
-    midY = 0.5 * (yP05 + yP95);
-    radX = std::max(std::max(xP95 - xP05, 0.) * 5.0, 1.0);
-    radY = std::max(std::max(yP95 - yP05, 0.) * 5.0, 1.0);
+    const double yHigh = NthPercentile(c, 1. - outlierTailFraction);
+    midX = 0.5 * (xLow + xHigh);
+    midY = 0.5 * (yLow + yHigh);
+    radX = std::max(std::max(xHigh - xLow, 0.) * 5.0, 1.0);
+    radY = std::max(std::max(yHigh - yLow, 0.) * 5.0, 1.0);
   }
 
   bool any = false;
@@ -716,7 +874,7 @@ bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d
   ray3d::Vec3 mn{};
   ray3d::Vec3 mx{};
   for (const EntityBox& b : ents) {
-    if (std::fabs(b.cx - midX) > radX || std::fabs(b.cy - midY) > radY) {
+    if (filterOutliers && (std::fabs(b.cx - midX) > radX || std::fabs(b.cy - midY) > radY)) {
       ++skipped;
       continue;
     }
@@ -736,6 +894,77 @@ bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d
   if (outSkipped)
     *outSkipped = skipped;
   return true;
+}
+
+bool ComputeSelectedExtents3d(const AppCommandState& st, const Viewport* vpFilter,
+                              ray3d::Vec3* outMin, ray3d::Vec3* outMax) {
+  if (!outMin || !outMax)
+    return false;
+  if (st.selection.empty() && st.selectedSurveyPointIndices.empty())
+    return false;
+  const auto entityKey = [](SelectedEntity::Type type, int index) -> std::uint64_t {
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(type)) << 32) |
+           static_cast<std::uint64_t>(static_cast<std::uint32_t>(index));
+  };
+  std::unordered_set<std::uint64_t> selectedEntities;
+  selectedEntities.reserve(st.selection.size());
+  for (const SelectedEntity& sel : st.selection)
+    selectedEntities.insert(entityKey(sel.type, sel.index));
+  std::unordered_set<int> selectedSurvey(st.selectedSurveyPointIndices.begin(),
+                                         st.selectedSurveyPointIndices.end());
+
+  std::vector<EntityBox> boxes;
+  CollectEntityBoxes(st, boxes, vpFilter, /*visibleOnly=*/true);
+  bool any = false;
+  ray3d::Vec3 mn{};
+  ray3d::Vec3 mx{};
+  for (const EntityBox& b : boxes) {
+    const bool matched = b.surveyPoint
+                             ? (selectedSurvey.find(b.selection.index) != selectedSurvey.end())
+                             : (selectedEntities.find(entityKey(b.selection.type, b.selection.index)) !=
+                                selectedEntities.end());
+    if (!matched)
+      continue;
+    if (!any) {
+      mn = ray3d::Vec3{b.mnX, b.mnY, b.mnZ};
+      mx = ray3d::Vec3{b.mxX, b.mxY, b.mxZ};
+      any = true;
+    } else {
+      mn = ray3d::Vec3{std::min(mn.x, b.mnX), std::min(mn.y, b.mnY), std::min(mn.z, b.mnZ)};
+      mx = ray3d::Vec3{std::max(mx.x, b.mxX), std::max(mx.y, b.mxY), std::max(mx.z, b.mxZ)};
+    }
+  }
+  if (!any)
+    return false;
+  *outMin = mn;
+  *outMax = mx;
+  return true;
+}
+
+bool GetSourceLimitsLocal(const AppCommandState& st, double* mnX, double* mxX, double* mnY, double* mxY) {
+  const auto& src = st.drawing.sourceDrawing;
+  if (!src.present)
+    return false;
+  const double lx0 = src.limitsMin[0] - st.drawing.worldDocumentOriginX;
+  const double ly0 = src.limitsMin[1] - st.drawing.worldDocumentOriginY;
+  const double lx1 = src.limitsMax[0] - st.drawing.worldDocumentOriginX;
+  const double ly1 = src.limitsMax[1] - st.drawing.worldDocumentOriginY;
+  if (!std::isfinite(lx0) || !std::isfinite(ly0) || !std::isfinite(lx1) || !std::isfinite(ly1))
+    return false;
+  if (!(lx1 > lx0) || !(ly1 > ly0))
+    return false;
+  *mnX = lx0;
+  *mxX = lx1;
+  *mnY = ly0;
+  *mxY = ly1;
+  return true;
+}
+
+} // namespace
+
+bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d::Vec3* outMax,
+                           int* outSkipped, double outlierTailFraction) {
+  return ComputeWorldExtents3dImpl(st, outMin, outMax, outSkipped, outlierTailFraction, /*filterOutliers=*/true);
 }
 
 
@@ -860,21 +1089,909 @@ bool ApplyProjectionValue(AppCommandState& st, const std::string& raw, std::vect
 /// REQ-201 wants it refused with the previous value intact. Non-finite input is caught by the same
 /// bound test, which is why it is written as a positive range check.
 bool ApplyFovValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log) {
-  float v = 0.f;
+  double v = 0.0;
   if (!ParseOneFloat(raw, &v) || !std::isfinite(v) || !(v >= kMinFovDeg && v <= kMaxFovDeg)) {
     char buf[128];
-    std::snprintf(buf, sizeof(buf), "FOV - enter an angle between %.0f and %.0f degrees.",
+    PrintRounded(buf, sizeof(buf), "FOV - enter an angle between %.0f and %.0f degrees.",
                   static_cast<double>(kMinFovDeg), static_cast<double>(kMaxFovDeg));
     log.push_back(buf);
     return false;
   }
-  st.viewportFovDeg = v;
+  st.viewportFovDeg = static_cast<float>(v);
   char buf[128];
   std::snprintf(buf, sizeof(buf), "FOV = %.4g degrees.", static_cast<double>(st.viewportFovDeg));
   log.push_back(buf);
   return true;
 }
 
+
+namespace {
+
+constexpr const char* kZoomPrompt =
+    "ZOOM — specify corner of window or scale factor (nX), or "
+    "[All/Center/Extents/Object/Previous/Scale/Window] <Extents>:";
+
+Viewport* ActiveFloatingViewportMutable(AppCommandState& st) {
+  if (!InFloatingModelSpace(st) || st.viewportZoomLocked)
+    return nullptr;
+  if (st.floatingViewportLayout < 0 ||
+      static_cast<size_t>(st.floatingViewportLayout) >= st.drawing.paperLayouts.size())
+    return nullptr;
+  PaperLayout& L = st.drawing.paperLayouts[static_cast<size_t>(st.floatingViewportLayout)];
+  if (st.floatingViewportIndex < 0 || static_cast<size_t>(st.floatingViewportIndex) >= L.viewports.size())
+    return nullptr;
+  return &L.viewports[static_cast<size_t>(st.floatingViewportIndex)];
+}
+
+bool SameHistoryTarget(const ViewHistoryEntry& a, const ViewHistoryEntry& b) {
+  if (a.floatingViewport != b.floatingViewport)
+    return false;
+  if (a.floatingViewport)
+    return a.floatingLayout == b.floatingLayout && a.floatingIndex == b.floatingIndex;
+  return a.spaceIndex == b.spaceIndex;
+}
+
+bool ViewHistoryEntriesMatch(const ViewHistoryEntry& a, const ViewHistoryEntry& b) {
+  if (!SameHistoryTarget(a, b))
+    return false;
+  constexpr double kPanTol = 1e-6;
+  constexpr double kAngTol = 1e-3;
+  if (std::fabs(a.azimuthDeg - b.azimuthDeg) > kAngTol ||
+      std::fabs(a.elevationDeg - b.elevationDeg) > kAngTol ||
+      std::fabs(a.rollDeg - b.rollDeg) > kAngTol)
+    return false;
+  if (a.projection != b.projection)
+    return false;
+  if (a.projection == Camera::Projection::Perspective && std::fabs(a.fovDeg - b.fovDeg) > kAngTol)
+    return false;
+  if (a.floatingViewport) {
+    const double scaleRef = std::max(1e-6, static_cast<double>(std::max(a.vpScaleModelPerPaperIn,
+                                                                        b.vpScaleModelPerPaperIn)));
+    return std::fabs(a.vpModelCenterX - b.vpModelCenterX) <= kPanTol &&
+           std::fabs(a.vpModelCenterY - b.vpModelCenterY) <= kPanTol &&
+           std::fabs(static_cast<double>(a.vpScaleModelPerPaperIn) -
+                     static_cast<double>(b.vpScaleModelPerPaperIn)) <= scaleRef * 1e-5;
+  }
+  const double zoomRef = std::max(1e-8, static_cast<double>(std::max(a.zoom, b.zoom)));
+  return std::fabs(a.panX - b.panX) <= kPanTol && std::fabs(a.panY - b.panY) <= kPanTol &&
+         std::fabs(a.panZ - b.panZ) <= kPanTol &&
+         std::fabs(static_cast<double>(a.zoom) - static_cast<double>(b.zoom)) <= zoomRef * 1e-5;
+}
+
+bool ParseStrictPositiveDecimal(std::string_view raw, double* out) {
+  if (!out || raw.empty())
+    return false;
+  // Reject leading/trailing whitespace, signs, hex floats, and commas.
+  const unsigned char first = static_cast<unsigned char>(raw.front());
+  if (!std::isdigit(first) && first != '.')
+    return false;
+  for (char c : raw) {
+    if (c == ',' || std::isspace(static_cast<unsigned char>(c)) || c == 'x' || c == 'X')
+      return false;
+  }
+  double v = 0.0;
+  const char* begin = raw.data();
+  const char* end = begin + raw.size();
+  const auto res = std::from_chars(begin, end, v);
+  if (res.ec != std::errc{} || res.ptr != end)
+    return false;
+  if (!std::isfinite(v) || !(v > 0.0))
+    return false;
+  *out = v;
+  return true;
+}
+
+bool ParsePositiveZoomNumber(std::string_view raw, double* out) {
+  if (!out || raw.empty())
+    return false;
+  const size_t slash = raw.find('/');
+  if (slash == std::string_view::npos)
+    return ParseStrictPositiveDecimal(raw, out);
+  if (raw.find('/', slash + 1) != std::string_view::npos)
+    return false;
+  double num = 0.0;
+  double den = 0.0;
+  if (!ParseStrictPositiveDecimal(raw.substr(0, slash), &num) ||
+      !ParseStrictPositiveDecimal(raw.substr(slash + 1), &den))
+    return false;
+  const double q = num / den;
+  if (!std::isfinite(q) || !(q > 0.0))
+    return false;
+  *out = q;
+  return true;
+}
+
+/// Parse `2`, `0.5`, `2x`, `0.5X`, `1/2x`, `1/50xp`, `0.02XP`.
+bool ParseZoomScaleToken(const std::string& raw, double* outFactor, bool* outIsXp, bool* outHasSuffix) {
+  if (!outFactor || !outIsXp || !outHasSuffix)
+    return false;
+  const std::string trimmed = StringUtil::trimCopy(raw);
+  if (trimmed.empty())
+    return false;
+  std::string low = StringUtil::toLowerAsciiCopy(trimmed);
+  bool isXp = false;
+  bool hasSuffix = false;
+  if (low.size() >= 2 && low.substr(low.size() - 2) == "xp") {
+    isXp = true;
+    hasSuffix = true;
+    low.resize(low.size() - 2);
+  } else if (low.size() >= 1 && low.back() == 'x') {
+    hasSuffix = true;
+    low.pop_back();
+  }
+  double val = 0.0;
+  if (!ParsePositiveZoomNumber(low, &val))
+    return false;
+  *outFactor = val;
+  *outIsXp = isXp;
+  *outHasSuffix = hasSuffix;
+  return true;
+}
+
+bool ParseZoomPointToken(AppCommandState& st, const std::string& raw, ray3d::Vec3* outLocal,
+                         bool requireComma = false) {
+  if (!outLocal)
+    return false;
+  const std::string s = StringUtil::trimCopy(raw);
+  if (s.empty())
+    return false;
+  if (requireComma && s.find(',') == std::string::npos)
+    return false;
+  if (CadViewIsSheet(st)) {
+    double px = 0.0;
+    double py = 0.0;
+    if (!ParseWorldPointD(s, &px, &py, /*allowRelative=*/false, 0.0, 0.0))
+      return false;
+    if (!std::isfinite(px) || !std::isfinite(py))
+      return false;
+    *outLocal = {px, py, 0.0};
+    return true;
+  }
+  double lx = 0.0;
+  double ly = 0.0;
+  if (!ParseStoragePoint(st, s, &lx, &ly, /*allowRelative=*/false, 0.0, 0.0))
+    return false;
+  const double lz = st.resolvedPointZValid ? static_cast<double>(st.resolvedPointZ) : st.viewportPanZ;
+  if (!std::isfinite(lx) || !std::isfinite(ly) || !std::isfinite(lz))
+    return false;
+  *outLocal = {lx, ly, lz};
+  return true;
+}
+
+bool TrySplitTwoTokens(const std::string& s, std::string* first, std::string* second) {
+  std::istringstream iss(s);
+  std::string a;
+  std::string b;
+  std::string extra;
+  if (!(iss >> a >> b))
+    return false;
+  if (iss >> extra)
+    return false;
+  *first = std::move(a);
+  *second = std::move(b);
+  return true;
+}
+
+void QueueZoomWindowRect(AppCommandState& st, const ray3d::Vec3& corner, const ray3d::Vec3& opposite) {
+  ClearPendingViewportZoom(st);
+  st.pendingZoomCorner = corner;
+  st.pendingZoomOpposite = opposite;
+  st.selBoxWaitingSecond = false;
+  st.pendingZoomWindow = true;
+}
+
+bool ApplyFrameBox3dToCamera(AppCommandState& st, const ray3d::Vec3& bmn, const ray3d::Vec3& bmx,
+                             float viewportAspect, double* panX, double* panY, float* zoom) {
+  float rot[16];
+  CadViewCamera(st).ViewRotation(rot);
+  const double right[3] = {rot[0], rot[4], rot[8]};
+  const double up[3] = {rot[1], rot[5], rot[9]};
+  const double back[3] = {rot[2], rot[6], rot[10]};
+  const double mn3[3] = {bmn.x, bmn.y, bmn.z};
+  const double mx3[3] = {bmx.x, bmx.y, bmx.z};
+  double target[3] = {0., 0., 0.};
+  float newZoom = st.viewportZoom;
+  if (!zoomframing::FrameBoxInView(mn3, mx3, right, up, back, viewportAspect,
+                                   st.viewportProjection == Camera::Projection::Perspective,
+                                   st.viewportFovDeg, target, &newZoom))
+    return false;
+  PushViewHistory(st);
+  st.viewportPanX = target[0];
+  st.viewportPanY = target[1];
+  st.viewportPanZ = target[2];
+  st.viewportZoom = newZoom;
+  BumpCadGpuCache(st);
+  if (panX)
+    *panX = st.viewportPanX;
+  if (panY)
+    *panY = st.viewportPanY;
+  if (zoom)
+    *zoom = st.viewportZoom;
+  return true;
+}
+
+bool ApplyFrameRect2dToCamera(AppCommandState& st, double mnX, double mxX, double mnY, double mxY,
+                              float viewportAspect, double* panX, double* panY, float* zoom) {
+  double nextPanX = st.viewportPanX;
+  double nextPanY = st.viewportPanY;
+  float nextZoom = st.viewportZoom;
+  if (!zoomframing::FrameWorldRect(mnX, mxX, mnY, mxY, viewportAspect, &nextPanX, &nextPanY, &nextZoom))
+    return false;
+  PushViewHistory(st);
+  st.viewportPanX = nextPanX;
+  st.viewportPanY = nextPanY;
+  st.viewportZoom = nextZoom;
+  BumpCadGpuCache(st);
+  if (panX)
+    *panX = st.viewportPanX;
+  if (panY)
+    *panY = st.viewportPanY;
+  if (zoom)
+    *zoom = st.viewportZoom;
+  return true;
+}
+
+/// ZOOM Window: the rectangle the user drew becomes the view. It was drawn square to the screen, so it is
+/// measured along the camera's own axes, which holds in a rotated or orbited view as well as in plan.
+struct ZoomWindowFrame {
+  ray3d::Vec3 center;
+  ray3d::Vec3 back;  ///< from the target toward the eye
+  double halfU = 0.0, halfV = 0.0;
+  /// False for two clicks on the same spot, which mark no rectangle.
+  [[nodiscard]] bool drawn() const { return std::max(halfU, halfV) > 0.5 * zoomframing::kWindowFit.minSpan; }
+};
+
+ZoomWindowFrame ZoomWindowInView(const AppCommandState& st, const Camera& cam) {
+  float rot[16];
+  cam.ViewRotation(rot);
+  const ray3d::Vec3 across = ray3d::Sub(st.pendingZoomOpposite, st.pendingZoomCorner);
+  ZoomWindowFrame f;
+  f.center = ray3d::Add(st.pendingZoomCorner, ray3d::Scale(across, 0.5));
+  f.back = {rot[2], rot[6], rot[10]};
+  f.halfU = 0.5 * std::fabs(ray3d::Dot(across, {rot[0], rot[4], rot[8]}));
+  f.halfV = 0.5 * std::fabs(ray3d::Dot(across, {rot[1], rot[5], rot[9]}));
+  return f;
+}
+
+bool ApplyZoomWindowToCamera(AppCommandState& st, float viewportAspect, double* panX, double* panY, float* zoom) {
+  const ZoomWindowFrame f = ZoomWindowInView(st, CadViewCamera(st));
+  double u = 0.0, v = 0.0;
+  float nextZoom = st.viewportZoom;
+  if (!std::isfinite(f.center.x) || !std::isfinite(f.center.y) || !std::isfinite(f.center.z) || !f.drawn() ||
+      !zoomframing::FrameWorldRect(-f.halfU, f.halfU, -f.halfV, f.halfV, viewportAspect, &u, &v, &nextZoom,
+                                   zoomframing::kWindowFit))
+    return false;
+  PushViewHistory(st);
+  st.viewportPanX = f.center.x;
+  st.viewportPanY = f.center.y;
+  if (!CadViewIsPlan(st))
+    st.viewportPanZ = f.center.z;
+  st.viewportZoom = nextZoom;
+  BumpCadGpuCache(st);
+  if (panX)
+    *panX = st.viewportPanX;
+  if (panY)
+    *panY = st.viewportPanY;
+  if (zoom)
+    *zoom = st.viewportZoom;
+  return true;
+}
+
+bool ApplyZoomWindowToFloatingViewport(AppCommandState& st, Viewport& vp) {
+  Camera cam;
+  cam.azimuthDeg = st.viewportAzimuthDeg;
+  cam.elevationDeg = st.viewportElevationDeg;
+  cam.rollDeg = st.viewportRollDeg;
+  const ZoomWindowFrame f = ZoomWindowInView(st, cam);
+  ray3d::Vec3 center = f.center;
+  if (std::fabs(f.back.z) > 1e-4)  // a viewport looks at elevation 0: slide there along the line of sight
+    center = ray3d::Sub(center, ray3d::Scale(f.back, center.z / f.back.z));
+  double u = 0.0, v = 0.0, scale = vp.scaleModelPerPaperIn;
+  if (!std::isfinite(center.x) || !std::isfinite(center.y) || !f.drawn() ||
+      !zoomframing::FrameWorldRectInViewport(-f.halfU, f.halfU, -f.halfV, f.halfV, vp.paperWIn, vp.paperHIn, &u, &v,
+                                             &scale, zoomframing::kWindowFit))
+    return false;
+  PushViewHistory(st);
+  vp.modelCenterX = center.x + st.drawing.worldDocumentOriginX;
+  vp.modelCenterY = center.y + st.drawing.worldDocumentOriginY;
+  vp.scaleModelPerPaperIn = scale;
+  BumpCadGpuCache(st);
+  return true;
+}
+
+bool ApplyFrameRectToFloatingViewport(AppCommandState& st, Viewport& vp, double mnX, double mxX,
+                                      double mnY, double mxY) {
+  double cx = 0.0;
+  double cy = 0.0;
+  double scale = vp.scaleModelPerPaperIn;
+  if (!zoomframing::FrameWorldRectInViewport(mnX, mxX, mnY, mxY, vp.paperWIn, vp.paperHIn, &cx, &cy, &scale))
+    return false;
+  PushViewHistory(st);
+  vp.modelCenterX = cx + st.drawing.worldDocumentOriginX;
+  vp.modelCenterY = cy + st.drawing.worldDocumentOriginY;
+  vp.scaleModelPerPaperIn = scale;
+  BumpCadGpuCache(st);
+  return true;
+}
+
+/// Frame a 3D local-space box inside a non-plan (orbited/front/perspective) floating viewport.
+/// Viewport targets always lie on z = 0 (`CameraForViewport`), so tilted views project the box
+/// centre along the camera's line of sight onto z = 0, while horizontal elevation views keep
+/// targetZ = 0 and size the view height to cover the box's full Z extent with the standard margin.
+bool ApplyFrameBox3dToFloatingViewport(AppCommandState& st, Viewport& vp, const ray3d::Vec3& bmn,
+                                       const ray3d::Vec3& bmx) {
+  if (!std::isfinite(vp.paperWIn) || !std::isfinite(vp.paperHIn) || vp.paperWIn <= 0.0 || vp.paperHIn <= 0.0)
+    return false;
+  const double mn3[3] = {std::min(bmn.x, bmx.x), std::min(bmn.y, bmx.y), std::min(bmn.z, bmx.z)};
+  const double mx3[3] = {std::max(bmn.x, bmx.x), std::max(bmn.y, bmx.y), std::max(bmn.z, bmx.z)};
+  for (int i = 0; i < 3; ++i) {
+    if (!std::isfinite(mn3[i]) || !std::isfinite(mx3[i]) || !std::isfinite(mx3[i] - mn3[i]))
+      return false;
+  }
+  Camera cam;
+  cam.azimuthDeg = st.viewportAzimuthDeg;
+  cam.elevationDeg = st.viewportElevationDeg;
+  cam.rollDeg = st.viewportRollDeg;
+  float rot[16];
+  cam.ViewRotation(rot);
+  const double right[3] = {rot[0], rot[4], rot[8]};
+  const double up[3] = {rot[1], rot[5], rot[9]};
+  const double back[3] = {rot[2], rot[6], rot[10]};
+  const double c[3] = {0.5 * (mn3[0] + mx3[0]), 0.5 * (mn3[1] + mx3[1]), 0.5 * (mn3[2] + mx3[2])};
+  double target[3] = {c[0], c[1], 0.0};
+  if (std::fabs(back[2]) > 1e-4) {
+    const double s = -c[2] / back[2];
+    target[0] = c[0] + s * back[0];
+    target[1] = c[1] + s * back[1];
+  }
+  if (!std::isfinite(target[0]) || !std::isfinite(target[1]))
+    return false;
+
+  const double aspect = static_cast<double>(std::max<double>(vp.paperWIn / vp.paperHIn, 1e-6f));
+  const double keep = 1.0 - static_cast<double>(zoomframing::kMarginFraction);
+  const double minHalf = 0.5 * zoomframing::kMinFrameSpan;
+  const double tanHalf =
+      vp.camPerspective
+          ? std::tan(0.5 * std::clamp(static_cast<double>(vp.camFovDeg), 1.0, 170.0) * 3.14159265358979323846 / 180.0)
+          : 0.0;
+  double uMax = 0.0;
+  double vMax = 0.0;
+  double needHalfH = minHalf / keep;
+  for (int i = 0; i < 8; ++i) {
+    const double d[3] = {((i & 1) ? mx3[0] : mn3[0]) - target[0],
+                         ((i & 2) ? mx3[1] : mn3[1]) - target[1],
+                         ((i & 4) ? mx3[2] : mn3[2]) - target[2]};
+    const double u = std::fabs(d[0] * right[0] + d[1] * right[1] + d[2] * right[2]);
+    const double v = std::fabs(d[0] * up[0] + d[1] * up[1] + d[2] * up[2]);
+    uMax = std::max(uMax, u);
+    vMax = std::max(vMax, v);
+    if (vp.camPerspective) {
+      const double w = d[0] * back[0] + d[1] * back[1] + d[2] * back[2];
+      needHalfH = std::max(needHalfH, std::max(u / (keep * aspect), v / keep) + w * tanHalf);
+    }
+  }
+  if (!vp.camPerspective) {
+    needHalfH = std::max(std::max(vMax, minHalf) / keep, std::max(uMax, minHalf) / (keep * aspect));
+  }
+  const double scale = (2.0 * needHalfH) / static_cast<double>(vp.paperHIn);
+  if (!std::isfinite(scale) || !(scale > 0.0))
+    return false;
+
+  PushViewHistory(st);
+  vp.modelCenterX = target[0] + st.drawing.worldDocumentOriginX;
+  vp.modelCenterY = target[1] + st.drawing.worldDocumentOriginY;
+  vp.scaleModelPerPaperIn = std::clamp(scale, 1.e-6, 1.e9);
+  BumpCadGpuCache(st);
+  return true;
+}
+
+} // namespace
+
+void PushViewHistory(AppCommandState& st) {
+  ViewHistoryEntry entry;
+  entry.azimuthDeg = st.viewportAzimuthDeg;
+  entry.elevationDeg = st.viewportElevationDeg;
+  entry.rollDeg = st.viewportRollDeg;
+  if (Viewport* vp = ActiveFloatingViewportMutable(st); vp && !vp->locked) {
+    entry.floatingViewport = true;
+    entry.floatingLayout = st.floatingViewportLayout;
+    entry.floatingIndex = st.floatingViewportIndex;
+    entry.vpModelCenterX = vp->modelCenterX;
+    entry.vpModelCenterY = vp->modelCenterY;
+    entry.vpScaleModelPerPaperIn = vp->scaleModelPerPaperIn;
+    entry.projection = vp->camPerspective ? Camera::Projection::Perspective : Camera::Projection::Orthographic;
+    entry.fovDeg = vp->camFovDeg;
+  } else {
+    entry.floatingViewport = false;
+    entry.spaceIndex = st.activeSpaceIndex;
+    entry.panX = st.viewportPanX;
+    entry.panY = st.viewportPanY;
+    entry.panZ = st.viewportPanZ;
+    entry.zoom = st.viewportZoom;
+    entry.projection = st.viewportProjection;
+    entry.fovDeg = st.viewportFovDeg;
+  }
+  for (auto it = st.viewPrevious.rbegin(); it != st.viewPrevious.rend(); ++it) {
+    if (SameHistoryTarget(*it, entry)) {
+      if (ViewHistoryEntriesMatch(*it, entry))
+        return;
+      break;
+    }
+  }
+  st.viewPrevious.push_back(entry);
+  const auto matchesTarget = [&entry](const ViewHistoryEntry& candidate) {
+    return SameHistoryTarget(candidate, entry);
+  };
+  while (std::count_if(st.viewPrevious.begin(), st.viewPrevious.end(), matchesTarget) >
+         static_cast<std::ptrdiff_t>(kViewPreviousDepth)) {
+    st.viewPrevious.erase(std::find_if(st.viewPrevious.begin(), st.viewPrevious.end(), matchesTarget));
+  }
+  ++st.viewHistoryMutationSerial;
+}
+
+bool ApplyZoomPrevious(AppCommandState& st, std::vector<std::string>& log) {
+  ClearPendingViewportZoom(st);
+  if (InFloatingModelSpace(st) && !st.viewportZoomLocked) {
+    Viewport* vp = ActiveFloatingViewportMutable(st);
+    if (!vp) {
+      log.push_back("ZOOM PREVIOUS — no active viewport.");
+      return false;
+    }
+    if (vp->locked) {
+      log.push_back("ZOOM PREVIOUS — the viewport is locked; its view is unchanged.");
+      return false;
+    }
+    for (size_t i = st.viewPrevious.size(); i-- > 0;) {
+      const ViewHistoryEntry& e = st.viewPrevious[i];
+      if (!e.floatingViewport || e.floatingLayout != st.floatingViewportLayout ||
+          e.floatingIndex != st.floatingViewportIndex)
+        continue;
+      vp->modelCenterX = e.vpModelCenterX;
+      vp->modelCenterY = e.vpModelCenterY;
+      vp->scaleModelPerPaperIn = e.vpScaleModelPerPaperIn;
+      vp->camPerspective = (e.projection == Camera::Projection::Perspective);
+      vp->camFovDeg = e.fovDeg;
+      st.viewportAzimuthDeg = e.azimuthDeg;
+      st.viewportElevationDeg = e.elevationDeg;
+      st.viewportRollDeg = e.rollDeg;
+      st.viewportProjection = e.projection;
+      st.viewportFovDeg = e.fovDeg;
+      st.viewAnimActive = false;
+      CadSyncFloatingView(st);
+      st.viewPrevious.erase(st.viewPrevious.begin() + static_cast<std::ptrdiff_t>(i));
+      ++st.viewHistoryMutationSerial;
+      BumpCadGpuCache(st);
+      log.push_back("Zoom previous applied in viewport.");
+      return true;
+    }
+    log.push_back("ZOOM PREVIOUS — no previous view.");
+    return false;
+  }
+  for (size_t i = st.viewPrevious.size(); i-- > 0;) {
+    const ViewHistoryEntry& e = st.viewPrevious[i];
+    if (e.floatingViewport || e.spaceIndex != st.activeSpaceIndex)
+      continue;
+    st.viewportPanX = e.panX;
+    st.viewportPanY = e.panY;
+    st.viewportPanZ = e.panZ;
+    st.viewportZoom = e.zoom;
+    st.viewportAzimuthDeg = e.azimuthDeg;
+    st.viewportElevationDeg = e.elevationDeg;
+    st.viewportRollDeg = e.rollDeg;
+    st.viewportProjection = e.projection;
+    st.viewportFovDeg = e.fovDeg;
+    st.viewAnimActive = false;
+    st.viewPrevious.erase(st.viewPrevious.begin() + static_cast<std::ptrdiff_t>(i));
+    ++st.viewHistoryMutationSerial;
+    BumpCadGpuCache(st);
+    log.push_back("Zoom previous applied.");
+    return true;
+  }
+  log.push_back("ZOOM PREVIOUS — no previous view.");
+  return false;
+}
+
+bool ApplyZoomScale(AppCommandState& st, double factor, bool isXp, std::vector<std::string>& log) {
+  if (!std::isfinite(factor) || !(factor > 0.0)) {
+    log.push_back("ZOOM SCALE — enter a positive finite scale factor.");
+    return false;
+  }
+  ClearPendingViewportZoom(st);
+  if (isXp) {
+    if (!InFloatingModelSpace(st) || st.viewportZoomLocked) {
+      log.push_back("ZOOM XP — activate an unlocked layout viewport first.");
+      return false;
+    }
+    Viewport* vp = ActiveFloatingViewportMutable(st);
+    if (!vp) {
+      log.push_back("ZOOM XP — no active viewport.");
+      return false;
+    }
+    if (vp->locked) {
+      log.push_back("ZOOM XP — the viewport is locked; its view is unchanged.");
+      return false;
+    }
+    const double newScale = 1.0 / factor;
+    if (!std::isfinite(newScale) || !(newScale > 0.0)) {
+      log.push_back("ZOOM XP — scale factor is out of range.");
+      return false;
+    }
+    PushViewHistory(st);
+    vp->scaleModelPerPaperIn = std::clamp(newScale, 1.e-6, 1.e9);
+    BumpCadGpuCache(st);
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "Zoom scale applied in viewport (%.6gXP, scale %.6g model units/in).",
+                  factor, static_cast<double>(vp->scaleModelPerPaperIn));
+    log.push_back(buf);
+    return true;
+  }
+  if (InFloatingModelSpace(st) && !st.viewportZoomLocked) {
+    Viewport* vp = ActiveFloatingViewportMutable(st);
+    if (!vp) {
+      log.push_back("ZOOM SCALE — no active viewport.");
+      return false;
+    }
+    if (vp->locked) {
+      log.push_back("ZOOM SCALE — the viewport is locked; its view is unchanged.");
+      return false;
+    }
+    const double newScale = static_cast<double>(vp->safeScale()) / factor;
+    if (!std::isfinite(newScale) || !(newScale > 0.0)) {
+      log.push_back("ZOOM SCALE — scale factor is out of range.");
+      return false;
+    }
+    PushViewHistory(st);
+    vp->scaleModelPerPaperIn = std::clamp(newScale, 1.e-6, 1.e9);
+    BumpCadGpuCache(st);
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "Zoom scale %.6gX applied in viewport (scale %.6g model units/in).",
+                  factor, static_cast<double>(vp->scaleModelPerPaperIn));
+    log.push_back(buf);
+    return true;
+  }
+  const double newZoom = static_cast<double>(st.viewportZoom) * factor;
+  if (!std::isfinite(newZoom) || !(newZoom > 0.0)) {
+    log.push_back("ZOOM SCALE — scale factor is out of range.");
+    return false;
+  }
+  PushViewHistory(st);
+  st.viewportZoom = static_cast<float>(std::clamp(newZoom, 1.e-8, 1.e8));
+  BumpCadGpuCache(st);
+  char buf[128];
+  std::snprintf(buf, sizeof(buf), "Zoom scale %.6gX applied (zoom=%.6g).",
+                factor, static_cast<double>(st.viewportZoom));
+  log.push_back(buf);
+  return true;
+}
+
+bool ApplyZoomCenter(AppCommandState& st, const ray3d::Vec3& centerLocal, double value, bool isMagnification,
+                     bool hasValue, std::vector<std::string>& log) {
+  if (!std::isfinite(centerLocal.x) || !std::isfinite(centerLocal.y) || !std::isfinite(centerLocal.z)) {
+    log.push_back("ZOOM CENTER — center point is not finite; view unchanged.");
+    return false;
+  }
+  if (hasValue && (!std::isfinite(value) || !(value > 0.0))) {
+    log.push_back("ZOOM CENTER — magnification or height must be a positive finite number.");
+    return false;
+  }
+  ClearPendingViewportZoom(st);
+  if (InFloatingModelSpace(st) && !st.viewportZoomLocked) {
+    Viewport* vp = ActiveFloatingViewportMutable(st);
+    if (!vp) {
+      log.push_back("ZOOM CENTER — no active viewport.");
+      return false;
+    }
+    if (vp->locked) {
+      log.push_back("ZOOM CENTER — the viewport is locked; its view is unchanged.");
+      return false;
+    }
+    double newScale = static_cast<double>(vp->safeScale());
+    if (hasValue) {
+      if (isMagnification) {
+        newScale = newScale / value;
+      } else {
+        if (!(vp->paperHIn > 0.0)) {
+          log.push_back("ZOOM CENTER — viewport height is not valid.");
+          return false;
+        }
+        newScale = value / static_cast<double>(vp->paperHIn);
+      }
+      if (!std::isfinite(newScale) || !(newScale > 0.0)) {
+        log.push_back("ZOOM CENTER — magnification or height is out of range.");
+        return false;
+      }
+    }
+    PushViewHistory(st);
+    vp->modelCenterX = centerLocal.x + st.drawing.worldDocumentOriginX;
+    vp->modelCenterY = centerLocal.y + st.drawing.worldDocumentOriginY;
+    vp->scaleModelPerPaperIn = std::clamp(newScale, 1.e-6, 1.e9);
+    BumpCadGpuCache(st);
+    log.push_back("Zoom center applied in viewport.");
+    return true;
+  }
+  double newZoom = static_cast<double>(st.viewportZoom);
+  if (hasValue) {
+    if (isMagnification)
+      newZoom = newZoom * value;
+    else
+      newZoom = (2.0 * static_cast<double>(zoomframing::kOrthoHalfHRef)) / value;
+    if (!std::isfinite(newZoom) || !(newZoom > 0.0)) {
+      log.push_back("ZOOM CENTER — magnification or height is out of range.");
+      return false;
+    }
+  }
+  PushViewHistory(st);
+  st.viewportPanX = centerLocal.x;
+  st.viewportPanY = centerLocal.y;
+  if (!CadViewIsSheet(st))
+    st.viewportPanZ = centerLocal.z;
+  st.viewportZoom = static_cast<float>(std::clamp(newZoom, 1.e-8, 1.e8));
+  BumpCadGpuCache(st);
+  log.push_back("Zoom center applied.");
+  return true;
+}
+
+void StartZoomCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+  using K = AppCommandState::Kind;
+  if (st.active != K::None && st.active != K::Zoom) {
+    log.push_back("ZOOM — finish or cancel the active command first.");
+    return;
+  }
+  ClearPendingViewportZoom(st);
+  stepengine::BeginSession(
+      st, std::make_unique<stepengine::ZoomSession>(stepengine::ZoomPhase::WaitOptionOrWindowCorner),
+      /*recordAsLastCommand=*/false);
+  if (!args.empty()) {
+    ProcessZoomCommandLine(st, args, log);
+    return;
+  }
+  log.push_back(kZoomPrompt);
+}
+
+bool ProcessZoomCommandLine(AppCommandState& st, const std::string& line, std::vector<std::string>& log) {
+  auto* sess = st.sessionAs<stepengine::ZoomSession>();
+  if (!sess)
+    return false;
+  const std::string in = StringUtil::trimCopy(line);
+  using ZPh = stepengine::ZoomPhase;
+
+  if (sess->phase == ZPh::WaitOptionOrWindowCorner) {
+    if (st.selBoxWaitingSecond) {
+      ray3d::Vec3 p2{};
+      if (!in.empty() && ParseZoomPointToken(st, in, &p2)) {
+        QueueZoomWindowRect(st, {st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ}, p2);
+        stepengine::EndSession(st);
+      } else {
+        log.push_back("ZOOM WINDOW — click opposite corner (or type X,Y), or ESC to cancel.");
+      }
+      return true;
+    }
+    if (in.empty()) {
+      RequestZoomExtents(st);
+      stepengine::EndSession(st);
+      return true;
+    }
+    std::istringstream iss(in);
+    std::string tok;
+    iss >> tok;
+    std::string rest;
+    std::getline(iss, rest);
+    rest = StringUtil::trimCopy(rest);
+    const std::string low = StringUtil::toLowerAsciiCopy(tok);
+
+    if (low == "e" || low == "extents") {
+      RequestZoomExtents(st);
+      stepengine::EndSession(st);
+      return true;
+    }
+    if (low == "a" || low == "all") {
+      RequestZoomAll(st);
+      stepengine::EndSession(st);
+      return true;
+    }
+    if (low == "p" || low == "prev" || low == "previous") {
+      ApplyZoomPrevious(st, log);
+      stepengine::EndSession(st);
+      return true;
+    }
+    if (low == "o" || low == "obj" || low == "object" || low == "objects") {
+      if (CadViewIsSheet(st)) {
+        log.push_back("ZOOM OBJECT — switch to Model space or activate a viewport to zoom to model objects.");
+        stepengine::EndSession(st);
+        return true;
+      }
+      if (!st.selection.empty() || !st.selectedSurveyPointIndices.empty()) {
+        RequestZoomObject(st);
+        stepengine::EndSession(st);
+        return true;
+      }
+      sess->phase = ZPh::WaitObjectSelect;
+      log.push_back("ZOOM OBJECT — select objects, then press Enter (or ESC to cancel).");
+      return true;
+    }
+    if (low == "w" || low == "win" || low == "window") {
+      sess->phase = ZPh::WaitWindowCorners;
+      if (!rest.empty())
+        return ProcessZoomCommandLine(st, rest, log);
+      log.push_back(
+          "ZOOM WINDOW — click two corners (or type X,Y; corners use cursor position, not object snap). ESC "
+          "cancels.");
+      return true;
+    }
+    if (low == "c" || low == "center") {
+      sess->phase = ZPh::WaitCenterPoint;
+      if (!rest.empty())
+        return ProcessZoomCommandLine(st, rest, log);
+      log.push_back("ZOOM CENTER — specify center point (click or type X,Y / X,Y,Z):");
+      return true;
+    }
+    if (low == "s" || low == "scale") {
+      sess->phase = ZPh::WaitScaleFactor;
+      if (!rest.empty())
+        return ProcessZoomCommandLine(st, rest, log);
+      log.push_back("ZOOM SCALE — enter a scale factor (nX or nXP):");
+      return true;
+    }
+    double factor = 0.0;
+    bool isXp = false;
+    bool hasSuffix = false;
+    if (rest.empty() && ParseZoomScaleToken(tok, &factor, &isXp, &hasSuffix)) {
+      ApplyZoomScale(st, factor, isXp, log);
+      stepengine::EndSession(st);
+      return true;
+    }
+    // Direct window corners: either two comma-points on one line (`0,0 100,100`) or first corner (`0,0`).
+    std::string a;
+    std::string b;
+    if (TrySplitTwoTokens(in, &a, &b)) {
+      ray3d::Vec3 p1{};
+      ray3d::Vec3 p2{};
+      if (ParseZoomPointToken(st, a, &p1, /*requireComma=*/true) &&
+          ParseZoomPointToken(st, b, &p2, /*requireComma=*/true)) {
+        QueueZoomWindowRect(st, p1, p2);
+        stepengine::EndSession(st);
+        return true;
+      }
+    }
+    ray3d::Vec3 p1{};
+    if (ParseZoomPointToken(st, in, &p1, /*requireComma=*/true)) {
+      BeginSelectionBoxCorner(st, p1.x, p1.y, 0.0, 0.0);
+      st.selBoxAnchorZ = p1.z;
+      sess->phase = ZPh::WaitWindowCorners;
+      log.push_back("ZOOM WINDOW — specify opposite corner (click or type X,Y):");
+      return true;
+    }
+    log.push_back("ZOOM — unknown option '" + in +
+                  "'. Enter [All/Center/Extents/Object/Previous/Scale/Window], a scale factor (nX), or pick a "
+                  "window corner.");
+    return true;
+  }
+
+  if (sess->phase == ZPh::WaitWindowCorners) {
+    if (in.empty()) {
+      log.push_back("ZOOM WINDOW — finish two clicks in the viewport, or ESC to cancel.");
+      return true;
+    }
+    if (!st.selBoxWaitingSecond) {
+      std::string a;
+      std::string b;
+      if (TrySplitTwoTokens(in, &a, &b)) {
+        ray3d::Vec3 p1{};
+        ray3d::Vec3 p2{};
+        if (ParseZoomPointToken(st, a, &p1, /*requireComma=*/true) &&
+            ParseZoomPointToken(st, b, &p2, /*requireComma=*/true)) {
+          QueueZoomWindowRect(st, p1, p2);
+          stepengine::EndSession(st);
+          return true;
+        }
+      }
+      ray3d::Vec3 p1{};
+      if (ParseZoomPointToken(st, in, &p1)) {
+        BeginSelectionBoxCorner(st, p1.x, p1.y, 0.0, 0.0);
+        st.selBoxAnchorZ = p1.z;
+        log.push_back("ZOOM WINDOW — specify opposite corner (click or type X,Y):");
+        return true;
+      }
+      log.push_back("ZOOM WINDOW — click two corners (or type X,Y), or ESC to cancel.");
+      return true;
+    }
+    ray3d::Vec3 p2{};
+    if (ParseZoomPointToken(st, in, &p2)) {
+      QueueZoomWindowRect(st, {st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ}, p2);
+      stepengine::EndSession(st);
+      return true;
+    }
+    log.push_back("ZOOM WINDOW — click opposite corner (or type X,Y), or ESC to cancel.");
+    return true;
+  }
+
+  if (sess->phase == ZPh::WaitCenterPoint) {
+    if (in.empty()) {
+      log.push_back("ZOOM CENTER — specify a center point (click or type X,Y / X,Y,Z), or ESC to cancel.");
+      return true;
+    }
+    std::string ptTok;
+    std::string valTok;
+    if (TrySplitTwoTokens(in, &ptTok, &valTok) && ptTok.find(',') != std::string::npos) {
+      ray3d::Vec3 c{};
+      double val = 0.0;
+      bool isXp = false;
+      bool hasSuffix = false;
+      if (ParseZoomPointToken(st, ptTok, &c, /*requireComma=*/true) &&
+          ParseZoomScaleToken(valTok, &val, &isXp, &hasSuffix)) {
+        if (isXp) {
+          log.push_back("ZOOM CENTER — enter a magnification (nX) or view height, not XP.");
+          return true;
+        }
+        ApplyZoomCenter(st, c, val, /*isMagnification=*/hasSuffix, /*hasValue=*/true, log);
+        stepengine::EndSession(st);
+        return true;
+      }
+    }
+    ray3d::Vec3 c{};
+    if (!ParseZoomPointToken(st, in, &c)) {
+      log.push_back("ZOOM CENTER — enter a valid center point (click or type X,Y / X,Y,Z).");
+      return true;
+    }
+    sess->pendingCenterLocal = c;
+    sess->phase = ZPh::WaitCenterScaleOrHeight;
+    log.push_back("ZOOM CENTER — enter magnification (nX) or height (blank Enter keeps current zoom):");
+    return true;
+  }
+
+  if (sess->phase == ZPh::WaitCenterScaleOrHeight) {
+    if (in.empty()) {
+      ApplyZoomCenter(st, sess->pendingCenterLocal, 1.0, /*isMagnification=*/true, /*hasValue=*/false, log);
+      stepengine::EndSession(st);
+      return true;
+    }
+    double val = 0.0;
+    bool isXp = false;
+    bool hasSuffix = false;
+    if (!ParseZoomScaleToken(in, &val, &isXp, &hasSuffix) || isXp) {
+      log.push_back(isXp
+                        ? "ZOOM CENTER — enter a magnification (nX) or view height, not XP."
+                        : "ZOOM CENTER — enter a positive magnification (e.g. 2X) or height (blank Enter keeps "
+                          "current zoom).");
+      return true;
+    }
+    ApplyZoomCenter(st, sess->pendingCenterLocal, val, /*isMagnification=*/hasSuffix, /*hasValue=*/true, log);
+    stepengine::EndSession(st);
+    return true;
+  }
+
+  if (sess->phase == ZPh::WaitScaleFactor) {
+    if (in.empty()) {
+      log.push_back("ZOOM SCALE — enter a positive scale factor (e.g. 2X, 0.5X, or 1/50XP), or ESC to cancel.");
+      return true;
+    }
+    double val = 0.0;
+    bool isXp = false;
+    bool hasSuffix = false;
+    if (!ParseZoomScaleToken(in, &val, &isXp, &hasSuffix)) {
+      log.push_back("ZOOM SCALE — enter a positive scale factor (e.g. 2X, 0.5X, or 1/50XP).");
+      return true;
+    }
+    ApplyZoomScale(st, val, isXp, log);
+    stepengine::EndSession(st);
+    return true;
+  }
+
+  if (sess->phase == ZPh::WaitObjectSelect) {
+    if (in.empty()) {
+      if (!st.selection.empty() || !st.selectedSurveyPointIndices.empty()) {
+        RequestZoomObject(st);
+      } else {
+        log.push_back("ZOOM OBJECT — no objects selected.");
+      }
+      stepengine::EndSession(st);
+      return true;
+    }
+    log.push_back("ZOOM OBJECT — select objects in the viewport, then press Enter (or ESC to cancel).");
+    return true;
+  }
+  return false;
+}
 
 void StartZoomExtentsCommand(AppCommandState& st, std::vector<std::string>& log) {
   using K = AppCommandState::Kind;
@@ -892,7 +2009,9 @@ void StartZoomWindowCommand(AppCommandState& st, std::vector<std::string>& log) 
     return;
   }
   ClearPendingViewportZoom(st);
-  stepengine::BeginSession(st, std::make_unique<stepengine::ZoomSession>(), /*recordAsLastCommand=*/false);
+  stepengine::BeginSession(
+      st, std::make_unique<stepengine::ZoomSession>(stepengine::ZoomPhase::WaitWindowCorners),
+      /*recordAsLastCommand=*/false);
   log.push_back(
       "ZOOM WINDOW — click two corners (crossing window corners use cursor position, not object snap). ESC "
       "cancels.");
@@ -928,160 +2047,231 @@ void StartOrbitCommand(AppCommandState& st, std::vector<std::string>& log) {
 
 void ProcessPendingViewportZoom(AppCommandState& st, double* panX, double* panY, float* zoom, int fbW, int fbH,
                                 float viewportAspect, std::vector<std::string>& log) {
-  // REQ-123 (GitHub #100): ZOOM EXTENTS through an ACTIVATED VIEWPORT frames the model into that
-  // viewport's own rectangle, not onto the screen camera.
-  //
-  // Handled FIRST, and deliberately above the framebuffer guard below, because this case needs no
-  // framebuffer: the viewport's aspect is its rect on the SHEET (`paperWIn / paperHIn`), and its
-  // framing is `modelCenter` + `scaleModelPerPaperIn`. Nothing here reads a pixel. That is not a
-  // micro-optimisation — it is what makes this the one zoom behaviour a transcript can drive
-  // end to end (TASK-113 DEBT-1 blocks the others precisely on `fbW <= 0`).
-  //
-  // The zoom LOCK is honoured, and honouring it is what keeps the feature coherent: the lock's
-  // stated meaning is "pan/zoom always targets the sheet", and zoom-extents is a zoom. With the
-  // lock ON this falls through and frames the sheet, exactly as paper space does.
-  if (st.pendingZoomExtents && InFloatingModelSpace(st) && !st.viewportZoomLocked) {
-    st.pendingZoomExtents = false;
-    Viewport* vp = nullptr;
-    if (st.floatingViewportLayout >= 0 &&
-        static_cast<size_t>(st.floatingViewportLayout) < st.drawing.paperLayouts.size()) {
-      PaperLayout& L = st.drawing.paperLayouts[static_cast<size_t>(st.floatingViewportLayout)];
-      if (st.floatingViewportIndex >= 0 && static_cast<size_t>(st.floatingViewportIndex) < L.viewports.size())
-        vp = &L.viewports[static_cast<size_t>(st.floatingViewportIndex)];
-    }
+  // REQ-123 (GitHub #100): ZOOM through an ACTIVATED VIEWPORT frames the model into that
+  // viewport's own rectangle, not onto the screen camera. Handled above the framebuffer guard
+  // because the viewport's aspect is its rect on the sheet (`paperWIn / paperHIn`).
+  if (InFloatingModelSpace(st) && !st.viewportZoomLocked &&
+      (st.pendingZoomExtents || st.pendingZoomAll || st.pendingZoomObject || st.pendingZoomWindow)) {
+    const bool doExtents = st.pendingZoomExtents;
+    const bool doAll = st.pendingZoomAll;
+    const bool doObject = st.pendingZoomObject;
+    const bool doWindow = st.pendingZoomWindow;
+    ClearPendingViewportZoom(st);
+    const char* verb = doExtents ? "ZOOM EXTENTS" : doAll ? "ZOOM ALL" : doObject ? "ZOOM OBJECT" : "ZOOM WINDOW";
+    Viewport* vp = ActiveFloatingViewportMutable(st);
     if (!vp) {
-      log.push_back("ZOOM EXTENTS — no active viewport to frame into.");
+      log.push_back(std::string(verb) + " — no active viewport to frame into.");
       return;
     }
     if (vp->locked) {  // REQ-518.11: a locked viewport keeps its model centre and scale
-      log.push_back("ZOOM EXTENTS — the viewport is locked; its view is unchanged.");
+      log.push_back(std::string(verb) + " — the viewport is locked; its view is unchanged.");
       return;
     }
+    const bool use3dViewportFrame =
+        !CadViewIsPlan(st) || std::fabs(st.viewportRollDeg) > 1e-4f || vp->camPerspective;
     double mnX = 0.;
     double mxX = 0.;
     double mnY = 0.;
     double mxY = 0.;
+    ray3d::Vec3 bmn{};
+    ray3d::Vec3 bmx{};
+    bool frame3d = false;
     int skipped = 0;
-    // The extents are the model's, seen THROUGH this viewport: layers frozen in it are not part of
-    // what the user is looking at, so they must not drag the framing out to reach them. Same test
-    // the viewport renderer and the plotter apply (D-2026-08-26-e).
-    if (!ComputeRobustWorldExtents(st, &mnX, &mxX, &mnY, &mxY, &skipped, vp)) {
-      log.push_back("ZOOM EXTENTS — nothing to frame in this viewport.");
+    if (doExtents) {
+      if (use3dViewportFrame) {
+        if (!ComputeWorldExtents3dImpl(st, &bmn, &bmx, &skipped, 0.05, /*filterOutliers=*/true, vp)) {
+          log.push_back("ZOOM EXTENTS — nothing to frame in this viewport.");
+          return;
+        }
+        frame3d = true;
+      } else if (!ComputeRobustWorldExtents(st, &mnX, &mxX, &mnY, &mxY, &skipped, vp)) {
+        log.push_back("ZOOM EXTENTS — nothing to frame in this viewport.");
+        return;
+      }
+    } else if (doAll) {
+      if (use3dViewportFrame) {
+        bool any = ComputeWorldExtents3dImpl(st, &bmn, &bmx, &skipped, 0.05, /*filterOutliers=*/false, vp);
+        double limMnX = 0., limMxX = 0., limMnY = 0., limMxY = 0.;
+        if (GetSourceLimitsLocal(st, &limMnX, &limMxX, &limMnY, &limMxY)) {
+          if (any) {
+            bmn.x = std::min(bmn.x, limMnX);
+            bmx.x = std::max(bmx.x, limMxX);
+            bmn.y = std::min(bmn.y, limMnY);
+            bmx.y = std::max(bmx.y, limMxY);
+          } else {
+            bmn = {limMnX, limMnY, 0.0};
+            bmx = {limMxX, limMxY, 0.0};
+            any = true;
+          }
+        }
+        if (!any) {
+          log.push_back("ZOOM ALL — nothing to frame in this viewport.");
+          return;
+        }
+        frame3d = true;
+      } else {
+        bool any = ComputeWorldExtents(st, &mnX, &mxX, &mnY, &mxY, vp);
+        double limMnX = 0., limMxX = 0., limMnY = 0., limMxY = 0.;
+        if (GetSourceLimitsLocal(st, &limMnX, &limMxX, &limMnY, &limMxY)) {
+          if (any) {
+            mnX = std::min(mnX, limMnX);
+            mxX = std::max(mxX, limMxX);
+            mnY = std::min(mnY, limMnY);
+            mxY = std::max(mxY, limMxY);
+          } else {
+            mnX = limMnX;
+            mxX = limMxX;
+            mnY = limMnY;
+            mxY = limMxY;
+            any = true;
+          }
+        }
+        if (!any) {
+          log.push_back("ZOOM ALL — nothing to frame in this viewport.");
+          return;
+        }
+      }
+    } else if (doObject) {
+      if (!ComputeSelectedExtents3d(st, vp, &bmn, &bmx)) {
+        log.push_back("ZOOM OBJECT — no visible selected objects in this viewport.");
+        return;
+      }
+      if (use3dViewportFrame) {
+        frame3d = true;
+      } else {
+        mnX = bmn.x;
+        mxX = bmx.x;
+        mnY = bmn.y;
+        mxY = bmx.y;
+      }
+    }
+    const bool framed = doWindow  ? ApplyZoomWindowToFloatingViewport(st, *vp)
+                        : frame3d ? ApplyFrameBox3dToFloatingViewport(st, *vp, bmn, bmx)
+                                : ApplyFrameRectToFloatingViewport(st, *vp, mnX, mxX, mnY, mxY);
+    if (!framed) {
+      log.push_back(std::string(verb) + (doWindow ? " — those corners do not make a rectangle; view unchanged."
+                                                  : " — the drawing extents are not a finite rectangle; view unchanged."));
       return;
     }
-    // ComputeRobustWorldExtents (despite the name) returns LOCAL coordinates — the same convention
-    // every raw entity store uses. vp->modelCenterX/Y is WORLD (local + worldDocumentOrigin): see
-    // AddViewportRect's default (`= cmd.drawing.worldDocumentOriginX`) and the screen<->model conversions in
-    // CadUi.cpp/PdfPlot.cpp, which both add/subtract the origin around this same field. Framing in
-    // LOCAL and writing straight into a WORLD field left the viewport pointed at the wrong place by
-    // exactly worldDocumentOriginX/Y whenever it's nonzero (i.e. after any import that rebases the
-    // drawing) — invisible with a fresh drawing at origin (0,0), reproducible after a DXF import.
-    if (!zoomframing::FrameWorldRectInViewport(mnX, mxX, mnY, mxY, vp->paperWIn, vp->paperHIn, &vp->modelCenterX,
-                                               &vp->modelCenterY, &vp->scaleModelPerPaperIn)) {
-      log.push_back("ZOOM EXTENTS — the drawing extents are not a finite rectangle; view unchanged.");
-      return;
+    if (doExtents) {
+      char vbuf[256];
+      const double spanX = frame3d ? (bmx.x - bmn.x) : (mxX - mnX);
+      const double spanY = frame3d ? (bmx.y - bmn.y) : (mxY - mnY);
+      std::snprintf(vbuf, sizeof(vbuf),
+                    "Zoom extents applied in viewport — span %.6g x %.6g, scale %.6g model units/in, "
+                    "centre %.6g, %.6g skipped=%d.",
+                    spanX, spanY, static_cast<double>(vp->scaleModelPerPaperIn), vp->modelCenterX,
+                    vp->modelCenterY, skipped);
+      log.push_back(vbuf);
+    } else if (doAll) {
+      log.push_back("Zoom all applied in viewport.");
+    } else if (doObject) {
+      log.push_back("Zoom object applied in viewport.");
+    } else {
+      log.push_back("Zoom window applied in viewport.");
     }
-    vp->modelCenterX += st.drawing.worldDocumentOriginX;
-    vp->modelCenterY += st.drawing.worldDocumentOriginY;
-    BumpCadGpuCache(st);
-    char vbuf[256];
-    std::snprintf(vbuf, sizeof(vbuf),
-                  "Zoom extents applied in viewport — span %.6g x %.6g, scale %.6g model units/in, "
-                  "centre %.6g, %.6g skipped=%d.",
-                  mxX - mnX, mxY - mnY, static_cast<double>(vp->scaleModelPerPaperIn), vp->modelCenterX,
-                  vp->modelCenterY, skipped);
-    log.push_back(vbuf);
     return;
   }
 
   if (fbW <= 0 || fbH <= 0)
     return;
-  if (st.pendingZoomExtents) {
+
+  if (st.pendingZoomExtents || st.pendingZoomAll) {
+    const bool isAll = st.pendingZoomAll && !st.pendingZoomExtents;
+    const char* verb = isAll ? "ZOOM ALL" : "ZOOM EXTENTS";
+    st.pendingZoomExtents = false;
+    st.pendingZoomAll = false;
     double mnX = 0.;
     double mxX = 0.;
     double mnY = 0.;
     double mxY = 0.;
     int skipped = 0;
-    // REQ-120: what "extents" means depends on the space, mirroring where middle-drag pan already
-    // works (REQ-045). Reaching here means the view being navigated is the SHEET's — either paper
-    // space proper, or a floating viewport with the zoom lock ON, which says pan/zoom targets the
-    // sheet. The floating-and-unlocked case returned above (REQ-123); it is the only one whose
-    // camera is the viewport's rather than the window's.
-    //
-    // REQ-120 originally excluded floating model space from this branch and framed the MODEL extents
-    // into the SHEET camera instead — which is the defect issue #100 reports. Corrected here.
+
     const PaperLayout* sheet = nullptr;
     if (st.activeSpaceIndex >= 0 && static_cast<size_t>(st.activeSpaceIndex) < st.drawing.paperLayouts.size())
       sheet = &st.drawing.paperLayouts[static_cast<size_t>(st.activeSpaceIndex)];
 
     if (sheet) {
-      // The PAGE is the meaningful extent of a layout, and a layout with no geometry on it yet must
-      // still frame to something. Paper geometry drawn OUTSIDE the sheet is deliberately not framed
-      // (REQ-120, stated limitation) — framing it would need a second extents sweep over the seven
-      // paper stores, which this requirement declined to add.
       mnX = 0.;
       mnY = 0.;
       mxX = static_cast<double>(sheet->sheetWidthIn());
       mxY = static_cast<double>(sheet->sheetHeightIn());
       if (!(mxX > mnX) || !(mxY > mnY)) {
-        st.pendingZoomExtents = false;
-        log.push_back("ZOOM EXTENTS — nothing to frame.");
+        log.push_back(std::string(verb) + " — nothing to frame.");
         return;
       }
     } else if (!CadViewIsPlan(st) || std::fabs(st.viewportRollDeg) > 1e-4f) {
-      // ORBITED (GitHub issue #564 §1, D-2026-09-28-d): frame the model's true 3D box by its
-      // silhouette in THIS camera. Plan view never reaches here, so its framing is exactly the
-      // pre-change path below; a rolled plan (a tilted-UCS PLAN, #153) turns the screen rectangle
-      // and so is framed here too.
-      st.pendingZoomExtents = false;
       ray3d::Vec3 bmn{};
       ray3d::Vec3 bmx{};
-      if (!ComputeWorldExtents3d(st, &bmn, &bmx, &skipped)) {
-        log.push_back("ZOOM EXTENTS — nothing to frame.");
+      bool any = ComputeWorldExtents3dImpl(st, &bmn, &bmx, &skipped, 0.05, /*filterOutliers=*/!isAll);
+      if (isAll) {
+        double limMnX = 0., limMxX = 0., limMnY = 0., limMxY = 0.;
+        if (GetSourceLimitsLocal(st, &limMnX, &limMxX, &limMnY, &limMxY)) {
+          if (any) {
+            bmn.x = std::min(bmn.x, limMnX);
+            bmx.x = std::max(bmx.x, limMxX);
+            bmn.y = std::min(bmn.y, limMnY);
+            bmx.y = std::max(bmx.y, limMxY);
+          } else {
+            bmn = {limMnX, limMnY, 0.0};
+            bmx = {limMxX, limMxY, 0.0};
+            any = true;
+          }
+        }
+      }
+      if (!any) {
+        log.push_back(std::string(verb) + " — nothing to frame.");
         return;
       }
-      float rot[16];
-      CadViewCamera(st).ViewRotation(rot);
-      const double right[3] = {rot[0], rot[4], rot[8]};
-      const double up[3] = {rot[1], rot[5], rot[9]};
-      const double back[3] = {rot[2], rot[6], rot[10]};
-      const double mn3[3] = {bmn.x, bmn.y, bmn.z};
-      const double mx3[3] = {bmx.x, bmx.y, bmx.z};
-      double target[3] = {0., 0., 0.};
-      float newZoom = st.viewportZoom;
-      if (!zoomframing::FrameBoxInView(mn3, mx3, right, up, back, viewportAspect,
-                                       st.viewportProjection == Camera::Projection::Perspective,
-                                       st.viewportFovDeg, target, &newZoom)) {
-        log.push_back("ZOOM EXTENTS — the drawing extents are not a finite box; view unchanged.");
+      if (!ApplyFrameBox3dToCamera(st, bmn, bmx, viewportAspect, panX, panY, zoom)) {
+        log.push_back(std::string(verb) + " — the drawing extents are not a finite box; view unchanged.");
         return;
       }
-      st.viewportPanX = target[0];
-      st.viewportPanY = target[1];
-      st.viewportPanZ = target[2];
-      st.viewportZoom = newZoom;
-      BumpCadGpuCache(st);
-      if (panX)
-        *panX = st.viewportPanX;
-      if (panY)
-        *panY = st.viewportPanY;
-      if (zoom)
-        *zoom = st.viewportZoom;
       char buf3[256];
       std::snprintf(buf3, sizeof(buf3),
-                    "Zoom extents applied (3D) — box %.6g x %.6g x %.6g, centre (%.6g, %.6g, %.6g) "
+                    "%s applied (3D) — box %.6g x %.6g x %.6g, centre (%.6g, %.6g, %.6g) "
                     "zoom=%.6g skipped=%d.",
-                    bmx.x - bmn.x, bmx.y - bmn.y, bmx.z - bmn.z, target[0], target[1], target[2],
-                    static_cast<double>(st.viewportZoom), skipped);
+                    isAll ? "Zoom all" : "Zoom extents",
+                    bmx.x - bmn.x, bmx.y - bmn.y, bmx.z - bmn.z, st.viewportPanX, st.viewportPanY,
+                    st.viewportPanZ, static_cast<double>(st.viewportZoom), skipped);
       log.push_back(buf3);
       return;
+    } else if (isAll) {
+      bool any = ComputeWorldExtents(st, &mnX, &mxX, &mnY, &mxY);
+      if (!any) {
+        ray3d::Vec3 bmn{};
+        ray3d::Vec3 bmx{};
+        if (ComputeWorldExtents3dImpl(st, &bmn, &bmx, &skipped, 0.05, /*filterOutliers=*/false)) {
+          mnX = bmn.x;
+          mxX = bmx.x;
+          mnY = bmn.y;
+          mxY = bmx.y;
+          any = true;
+        }
+      }
+      double limMnX = 0., limMxX = 0., limMnY = 0., limMxY = 0.;
+      if (GetSourceLimitsLocal(st, &limMnX, &limMxX, &limMnY, &limMxY)) {
+        if (any) {
+          mnX = std::min(mnX, limMnX);
+          mxX = std::max(mxX, limMxX);
+          mnY = std::min(mnY, limMnY);
+          mxY = std::max(mxY, limMxY);
+        } else {
+          mnX = limMnX;
+          mxX = limMxX;
+          mnY = limMnY;
+          mxY = limMxY;
+          any = true;
+        }
+      }
+      if (!any) {
+        log.push_back("ZOOM ALL — nothing to frame.");
+        return;
+      }
     } else if (!ComputeRobustWorldExtents(st, &mnX, &mxX, &mnY, &mxY, &skipped)) {
-      // Plan view, and nothing in the 2D sweep: frame whatever the 3D sweep finds, by its plan
-      // footprint (issue #564 §1). Both sweeps now count pipe runs, inserts and hatches (issue #1700
-      // phase 4), so this is a safety net for any kind only the 3D sweep sees.
       ray3d::Vec3 bmn{};
       ray3d::Vec3 bmx{};
       if (!ComputeWorldExtents3d(st, &bmn, &bmx, &skipped)) {
-        st.pendingZoomExtents = false;
         log.push_back("ZOOM EXTENTS — nothing to frame.");
         return;
       }
@@ -1090,46 +2280,53 @@ void ProcessPendingViewportZoom(AppCommandState& st, double* panX, double* panY,
       mnY = bmn.y;
       mxY = bmx.y;
     }
-    // REQ-122: framing REFUSES a rect that is not finite rather than writing a NaN camera, and a
-    // refusal states its reason (REQ-201). The current view is left exactly as it was.
-    if (!zoomframing::FrameWorldRect(mnX, mxX, mnY, mxY, viewportAspect, &st.viewportPanX, &st.viewportPanY,
-                                     &st.viewportZoom)) {
-      st.pendingZoomExtents = false;
-      log.push_back("ZOOM EXTENTS — the drawing extents are not a finite rectangle; view unchanged.");
+
+    if (!ApplyFrameRect2dToCamera(st, mnX, mxX, mnY, mxY, viewportAspect, panX, panY, zoom)) {
+      log.push_back(std::string(verb) + " — the drawing extents are not a finite rectangle; view unchanged.");
       return;
     }
-    BumpCadGpuCache(st);
-    if (panX)
-      *panX = st.viewportPanX;
-    if (panY)
-      *panY = st.viewportPanY;
-    if (zoom)
-      *zoom = st.viewportZoom;
-    st.pendingZoomExtents = false;
     char buf[256];
     const double spanX = mxX - mnX;
     const double spanY = mxY - mnY;
     std::snprintf(buf, sizeof(buf),
-                  "Zoom extents applied — span %.6g x %.6g (local %.6g..%.6g, %.6g..%.6g) zoom=%.6g skipped=%d.",
+                  "%s applied — span %.6g x %.6g (local %.6g..%.6g, %.6g..%.6g) zoom=%.6g skipped=%d.",
+                  isAll ? "Zoom all" : "Zoom extents",
                   spanX, spanY, mnX, mxX, mnY, mxY, static_cast<double>(st.viewportZoom), skipped);
     log.push_back(buf);
     return;
   }
-  if (st.pendingZoomWindow) {
-    st.pendingZoomWindow = false;
-    if (!zoomframing::FrameWorldRect(static_cast<double>(st.pendingZoomMnX), static_cast<double>(st.pendingZoomMxX),
-                                     static_cast<double>(st.pendingZoomMnY), static_cast<double>(st.pendingZoomMxY),
-                                     viewportAspect, &st.viewportPanX, &st.viewportPanY, &st.viewportZoom)) {
-      log.push_back("ZOOM WINDOW — that window is not a finite rectangle; view unchanged.");
+
+  if (st.pendingZoomObject) {
+    st.pendingZoomObject = false;
+    if (CadViewIsSheet(st)) {
+      log.push_back("ZOOM OBJECT — switch to Model space or activate a viewport to zoom to model objects.");
       return;
     }
-    if (panX)
-      *panX = st.viewportPanX;
-    if (panY)
-      *panY = st.viewportPanY;
-    if (zoom)
-      *zoom = st.viewportZoom;
-    BumpCadGpuCache(st);
+    ray3d::Vec3 bmn{};
+    ray3d::Vec3 bmx{};
+    if (!ComputeSelectedExtents3d(st, nullptr, &bmn, &bmx)) {
+      log.push_back("ZOOM OBJECT — no visible selected objects.");
+      return;
+    }
+    if (!CadViewIsPlan(st) || std::fabs(st.viewportRollDeg) > 1e-4f) {
+      if (!ApplyFrameBox3dToCamera(st, bmn, bmx, viewportAspect, panX, panY, zoom)) {
+        log.push_back("ZOOM OBJECT — selected bounds are not finite; view unchanged.");
+        return;
+      }
+    } else if (!ApplyFrameRect2dToCamera(st, bmn.x, bmx.x, bmn.y, bmx.y, viewportAspect, panX, panY, zoom)) {
+      log.push_back("ZOOM OBJECT — selected bounds are not finite; view unchanged.");
+      return;
+    }
+    log.push_back("Zoom object applied.");
+    return;
+  }
+
+  if (st.pendingZoomWindow) {
+    st.pendingZoomWindow = false;
+    if (!ApplyZoomWindowToCamera(st, viewportAspect, panX, panY, zoom)) {
+      log.push_back("ZOOM WINDOW — those corners do not make a rectangle; view unchanged.");
+      return;
+    }
     log.push_back("Zoom window applied.");
   }
 }

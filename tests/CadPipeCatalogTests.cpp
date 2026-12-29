@@ -29,7 +29,7 @@ TEST_CASE("CadPipeCatalogFind matches an already-imported fitting by size, class
 
   std::string name;
   std::vector<std::string> log;
-  REQUIRE(CadPipeCatalogFind(st, CadPipePartType::Elbow90, "4in", CadPipePressureClass::CS150, &name, log));
+  REQUIRE(CadPipeCatalogFind(st, {CadPipePartType::Elbow90, "4in", CadPipePressureClass::CS150}, &name, log));
   CHECK(name == "ELBOW90-4IN-CS150");
 }
 
@@ -41,7 +41,9 @@ TEST_CASE("CadPipeCatalogFind refuses with a named reason when no part matches",
 
   std::string name;
   std::vector<std::string> log;
-  CHECK_FALSE(CadPipeCatalogFind(st, CadPipePartType::Tee, "4in", CadPipePressureClass::CS150, &name, log));
+  CadPipeCatalogQuery tee{CadPipePartType::Tee, "4in", CadPipePressureClass::CS150};
+  tee.standardParts = false;
+  CHECK_FALSE(CadPipeCatalogFind(st, tee, &name, log));
   CHECK(name.empty());
   REQUIRE_FALSE(log.empty());
   CHECK(log.back().find("no tee found") != std::string::npos);
@@ -51,8 +53,8 @@ TEST_CASE("CadPipeCatalogFind requires a part type and a nominal size", "[issue4
   AppCommandState st;
   std::string name;
   std::vector<std::string> log;
-  CHECK_FALSE(CadPipeCatalogFind(st, CadPipePartType::None, "4in", CadPipePressureClass::None, &name, log));
-  CHECK_FALSE(CadPipeCatalogFind(st, CadPipePartType::Elbow90, "", CadPipePressureClass::None, &name, log));
+  CHECK_FALSE(CadPipeCatalogFind(st, {CadPipePartType::None, "4in", CadPipePressureClass::None}, &name, log));
+  CHECK_FALSE(CadPipeCatalogFind(st, {CadPipePartType::Elbow90, "", CadPipePressureClass::None}, &name, log));
 }
 
 TEST_CASE("A requested class falls back to a class-agnostic part when no exact-classed part exists",
@@ -63,7 +65,7 @@ TEST_CASE("A requested class falls back to a class-agnostic part when no exact-c
 
   std::string name;
   std::vector<std::string> log;
-  REQUIRE(CadPipeCatalogFind(st, CadPipePartType::Valve, "2in", CadPipePressureClass::CS300, &name, log));
+  REQUIRE(CadPipeCatalogFind(st, {CadPipePartType::Valve, "2in", CadPipePressureClass::CS300}, &name, log));
   CHECK(name == "VALVE-2IN");
 }
 
@@ -76,7 +78,7 @@ TEST_CASE("An exact-classed part is preferred over a class-agnostic one", "[issu
 
   std::string name;
   std::vector<std::string> log;
-  REQUIRE(CadPipeCatalogFind(st, CadPipePartType::Valve, "2in", CadPipePressureClass::CS300, &name, log));
+  REQUIRE(CadPipeCatalogFind(st, {CadPipePartType::Valve, "2in", CadPipePressureClass::CS300}, &name, log));
   CHECK(name == "VALVE-2IN-CS300");
 }
 
@@ -92,14 +94,14 @@ TEST_CASE("A requested class with no restriction (None) matches any classed part
   std::string name;
   std::vector<std::string> log;
   SECTION("One classed fitting matches") {
-    REQUIRE(CadPipeCatalogFind(st, CadPipePartType::Flange, nominalSize, CadPipePressureClass::None, &name, log));
+    REQUIRE(CadPipeCatalogFind(st, {CadPipePartType::Flange, nominalSize, CadPipePressureClass::None}, &name, log));
     CHECK(name == "FLANGE-101IN-CS150");
   }
   SECTION("Two classed fittings are ambiguous") {
     st.drawing.blockDefs.push_back(
         MakeFittingDef("FLANGE-101IN-CS300", CadPipePartType::Flange, nominalSize, CadPipePressureClass::CS300));
 
-    CHECK_FALSE(CadPipeCatalogFind(st, CadPipePartType::Flange, nominalSize, CadPipePressureClass::None, &name, log));
+    CHECK_FALSE(CadPipeCatalogFind(st, {CadPipePartType::Flange, nominalSize, CadPipePressureClass::None}, &name, log));
     CHECK(name.empty());
     REQUIRE_FALSE(log.empty());
     CHECK(log.back().find("ambiguous") != std::string::npos);
@@ -116,7 +118,7 @@ TEST_CASE("CadPipeCatalogFind refuses as ambiguous when two parts tie on size/cl
 
   std::string name;
   std::vector<std::string> log;
-  CHECK_FALSE(CadPipeCatalogFind(st, CadPipePartType::Elbow90, "4in", CadPipePressureClass::CS150, &name, log));
+  CHECK_FALSE(CadPipeCatalogFind(st, {CadPipePartType::Elbow90, "4in", CadPipePressureClass::CS150}, &name, log));
   CHECK(name.empty());
   REQUIRE_FALSE(log.empty());
   CHECK(log.back().find("ambiguous") != std::string::npos);
@@ -131,7 +133,9 @@ TEST_CASE("A non-fitting block definition (partType None) is never offered as a 
 
   std::string name;
   std::vector<std::string> log;
-  CHECK_FALSE(CadPipeCatalogFind(st, CadPipePartType::Elbow90, "4in", CadPipePressureClass::None, &name, log));
+  CadPipeCatalogQuery elbow{CadPipePartType::Elbow90, "4in", CadPipePressureClass::None};
+  elbow.standardParts = false;
+  CHECK_FALSE(CadPipeCatalogFind(st, elbow, &name, log));
 }
 
 TEST_CASE("PIPECATALOG command parses part type, size and optional class", "[issue486][pipecatalog][command]") {

@@ -17,6 +17,10 @@ Qt chrome colours come from `src/qt/QtTheme.hpp` (public header `GoSurvey/Qt/QtT
 
 Each existing grey was snapped to its nearest step (largest change 0.03 OKLab, about one shade). Status and data colours (success, warning and error indicators, icon tints, drawing and preview colours) stay where they are used and are not part of the theme.
 
+## Amendment (2026-12-22, issue #1904)
+
+Light step 1 is now a pale blue-grey (`#eff2f7`) instead of white, and both scales are neutral greys with a slight blue cast. Scrollbar thumbs are see-through, so they are not neutral steps; they have their own tokens, `@scroll@` and `@scrollHover@`.
+
 ## Consequences
 
 Retheming an appearance means editing its row of 20 neutrals and its accent struct. Where dark and light differ only in colour, the two stylesheet branches merge into one with dual-step tokens. New chrome code picks a step instead of a hex value. Dark and light still keep separate stylesheet branches where their structure differs, and the dark scale is denser at the background end than the light one, so the two step numbers for one role often differ.

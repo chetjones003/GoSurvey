@@ -27,10 +27,8 @@ AppCommandState::SurfaceWatershedCacheEntry* WatershedCacheOf(AppCommandState& s
   it->builtFrom = s.tin;
   it->analysis = ComputeWatershed(s.tin->vertsXyz, s.tin->indices);
   it->basinOutlines.clear();
-  it->waterDropLines.clear();
-  it->catchmentLines.clear();
-  if (it->analysis.ok)
-    AppendWatershedBasinOutlines(it->analysis, s.tin->vertsXyz, s.tin->indices, &it->basinOutlines);
+  for (const double v : it->analysis.outlines)
+    it->basinOutlines.push_back(static_cast<float>(v));
   return &*it;
 }
 
@@ -69,7 +67,7 @@ EntityAttributes WaterDropEntityAttrs(const AppCommandState& st) {
   return a;
 }
 
-void AppendYellowLineSegs(AppCommandState& st, const std::vector<float>& glLines) {
+void AppendYellowLineSegs(AppCommandState& st, const std::vector<double>& glLines) {
   const EntityAttributes a = WaterDropEntityAttrs(st);
   for (size_t i = 0; i + 5 < glLines.size(); i += 6) {
     st.drawing.pushLine(CadLineRecord{glLines[i + 0], glLines[i + 1], glLines[i + 2], glLines[i + 3], glLines[i + 4],
@@ -116,24 +114,21 @@ void RunWaterDropAt(AppCommandState& st, size_t si, double x, double y, std::vec
   }
   // Do not run WatershedCacheOf here: that fills basin outlines (TIN-looking edges) as a side
   // effect of a drop. WATERSHED is the command that asks for basins.
-  std::vector<float> lifted = d.pathXyz;
-  for (size_t i = 2; i < lifted.size(); i += 3)
-    lifted[i] += 0.15f;
   PushUndoSnapshot(st, "WATERDROP");
-  st.lastWaterDropPathXyz = lifted;
-  AppendXyzPathAsPolyline(st, lifted, false);
+  st.lastWaterDropPathXyz = d.pathXyz;
+  AppendXyzPathAsPolyline(st, d.pathXyz, false);
   if (!st.drawing.userPolylineAttrs.empty())
     st.drawing.userPolylineAttrs.back() = WaterDropEntityAttrs(st);
-  std::vector<float> arrows;
-  AppendPathFlowArrows(lifted, &arrows);
+  std::vector<double> arrows;
+  AppendPathFlowArrows(d.pathXyz, &arrows);
   AppendYellowLineSegs(st, arrows);
   BumpCadGpuCache(st);
   const int p = st.displayLinearPrecision;
   const size_t n = d.pathXyz.size();
-  const float ex = n >= 3 ? d.pathXyz[n - 3] : 0.f;
-  const float ey = n >= 3 ? d.pathXyz[n - 2] : 0.f;
+  const double ex = n >= 3 ? d.pathXyz[n - 3] : 0.0;
+  const double ey = n >= 3 ? d.pathXyz[n - 2] : 0.0;
   log.push_back("WATERDROP — \"" + s.name + "\": " + DrainKindLabel(d.terminal) + " drain at " +
-                FormatLinear(static_cast<double>(ex), p) + ", " + FormatLinear(static_cast<double>(ey), p) +
+                FormatLinear(ex + st.drawing.worldDocumentOriginX, p) + ", " + FormatLinear(ey + st.drawing.worldDocumentOriginY, p) +
                 " (" + std::to_string(static_cast<int>(n / 3)) + " vertices).");
 }
 
@@ -156,11 +151,18 @@ void RunCatchmentAt(AppCommandState& st, size_t si, double x, double y, std::vec
     return;
   }
   st.lastCatchmentPathXyz.clear();
-  AppendCatchmentBoundary(c, s.tin->vertsXyz, s.tin->indices, &st.lastCatchmentPathXyz);
+  for (const std::vector<double>& ring : c.rings)
+    for (size_t i = 0; i < ring.size(); i += 3)
+      for (const size_t at : {i, (i + 3) % ring.size()})
+        for (size_t k = 0; k < 3; ++k)
+          st.lastCatchmentPathXyz.push_back(ring[at + k]);
+  st.lastCatchmentRings = c.rings;
   const int p = st.displayLinearPrecision;
-  log.push_back("CATCHMENT — \"" + s.name + "\": area " + FormatLinear(c.area2d, p) + " ft2, elev " +
+  log.push_back("CATCHMENT — \"" + s.name + "\": area " + FormatLinear(c.area2d, p) + " " + AreaUnitLabel(st.drawing.drawingInsUnits) + ", elev " +
                 FormatLinear(c.minZ, p) + " to " + FormatLinear(c.maxZ, p) + " mean " +
-                FormatLinear(c.meanZ, p) + ", " + std::to_string(c.triangleIds.size()) + " triangle(s).");
+                FormatLinear(c.meanZ, p) + ", " + (c.inDitch ? "to the ditch at " : "to ") +
+                FormatLinear(c.outletX + st.drawing.worldDocumentOriginX, p) + ", " +
+                FormatLinear(c.outletY + st.drawing.worldDocumentOriginY, p) + ".");
 }
 
 void RunWaterDropCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
@@ -209,9 +211,7 @@ void RunWaterDropCommand(AppCommandState& st, const std::string& args, std::vect
                   " polyline (unlinked).");
     return;
   }
-  std::string name = f.empty() ? std::string() : f[0];
-  if (name.empty() && st.drawing.cadSurfaces.size() == 1)
-    name = st.drawing.cadSurfaces[0].name;
+  const std::string name = f.empty() || f[0].empty() ? ImpliedSurfaceName(st) : f[0];
   if (name.empty()) {
     if (st.drawing.cadSurfaces.empty()) {
       log.push_back("WATERDROP — no surfaces in the drawing.");
@@ -232,6 +232,7 @@ void RunWaterDropCommand(AppCommandState& st, const std::string& args, std::vect
       log.push_back("WATERDROP — usage: WATERDROP <surface>[, <x>, <y>].");
       return;
     }
+    CadCoord::LocalFromWorld(st, x, y, &x, &y);
     RunWaterDropAt(st, static_cast<size_t>(si), x, y, log);
     return;
   }
@@ -246,26 +247,14 @@ void RunCatchmentCommand(AppCommandState& st, const std::string& args, std::vect
       return;
     }
     PushUndoSnapshot(st, "CATCHMENT EXTRACT");
-    // Boundary is GL_LINES pairs, not a ring — bake as open segments joined in order of first points.
-    std::vector<float> verts;
-    for (size_t i = 0; i + 5 < st.lastCatchmentPathXyz.size(); i += 6) {
-      if (verts.empty()) {
-        verts.push_back(st.lastCatchmentPathXyz[i]);
-        verts.push_back(st.lastCatchmentPathXyz[i + 1]);
-        verts.push_back(st.lastCatchmentPathXyz[i + 2]);
-      }
-      verts.push_back(st.lastCatchmentPathXyz[i + 3]);
-      verts.push_back(st.lastCatchmentPathXyz[i + 4]);
-      verts.push_back(st.lastCatchmentPathXyz[i + 5]);
-    }
-    const int n = AppendXyzPathAsPolyline(st, verts, false);
+    int n = 0;
+    for (const std::vector<double>& ring : st.lastCatchmentRings)
+      n += AppendXyzPathAsPolyline(st, ring, true);
     BumpCadGpuCache(st);
-    log.push_back("CATCHMENT EXTRACT — " + std::to_string(n) + " polyline (unlinked).");
+    log.push_back("CATCHMENT EXTRACT — " + std::to_string(n) + " closed polyline(s) (unlinked).");
     return;
   }
-  std::string name = f.empty() ? std::string() : f[0];
-  if (name.empty() && st.drawing.cadSurfaces.size() == 1)
-    name = st.drawing.cadSurfaces[0].name;
+  const std::string name = f.empty() || f[0].empty() ? ImpliedSurfaceName(st) : f[0];
   if (name.empty()) {
     if (st.drawing.cadSurfaces.empty()) {
       log.push_back("CATCHMENT — no surfaces in the drawing.");
@@ -286,6 +275,7 @@ void RunCatchmentCommand(AppCommandState& st, const std::string& args, std::vect
       log.push_back("CATCHMENT — usage: CATCHMENT <surface>[, <x>, <y>].");
       return;
     }
+    CadCoord::LocalFromWorld(st, x, y, &x, &y);
     RunCatchmentAt(st, static_cast<size_t>(si), x, y, log);
     return;
   }

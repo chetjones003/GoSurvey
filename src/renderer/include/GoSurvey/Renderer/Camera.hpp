@@ -289,10 +289,12 @@ struct Camera {
   ///
   /// \param outDepth optional camera-space depth (larger = farther from the eye), for painter
   ///        ordering if a caller ever needs it.
-  void WorldToScreen(double wx, double wy, double wz, float widthPx, float heightPx, float* outPxX,
-                     float* outPxY, double* outDepth = nullptr) const {
+  /// \tparam Pixel \c float or \c double: whichever the caller measures pixels in.
+  template <class Pixel>
+  void WorldToScreen(double wx, double wy, double wz, double widthPx, double heightPx, Pixel* outPxX,
+                     Pixel* outPxY, double* outDepth = nullptr) const {
     using namespace ray3d;
-    if (!outPxX || !outPxY || !(widthPx > 0.f) || !(heightPx > 0.f))
+    if (!outPxX || !outPxY || !(widthPx > 0.0) || !(heightPx > 0.0))
       return;
     float r[16];
     ViewRotation(r);
@@ -313,7 +315,7 @@ struct Camera {
       // Camera looks down -Z in camera space; distance in front of the eye is dist − czr.
       const double inFront = dist - czr;
       if (!(inFront > 1e-9)) {  // at or behind the eye — no meaningful projection
-        *outPxX = *outPxY = 0.f;
+        *outPxX = *outPxY = Pixel(0);
         if (outDepth)
           *outDepth = 1e30;
         return;
@@ -325,8 +327,8 @@ struct Camera {
       ndcX = cxr / halfW;
       ndcY = cyr / halfH;
     }
-    *outPxX = static_cast<float>((ndcX * 0.5 + 0.5) * static_cast<double>(widthPx));
-    *outPxY = static_cast<float>((0.5 - ndcY * 0.5) * static_cast<double>(heightPx));
+    *outPxX = static_cast<Pixel>((ndcX * 0.5 + 0.5) * static_cast<double>(widthPx));
+    *outPxY = static_cast<Pixel>((0.5 - ndcY * 0.5) * static_cast<double>(heightPx));
     if (outDepth)
       *outDepth = -czr;  // camera looks down -Z, so farther points have more negative czr
   }
@@ -360,11 +362,11 @@ struct Camera {
   /// Under an orthographic projection every ray shares the view direction and differs only in
   /// origin; the origin is pushed back along the view direction so geometry behind the target
   /// still lies in front of the ray (the `t > 0` requirement in `RayPlaneIntersect`).
-  [[nodiscard]] ray3d::Ray ScreenRay(float px, float py, float widthPx, float heightPx) const {
+  [[nodiscard]] ray3d::Ray ScreenRay(double px, double py, double widthPx, double heightPx) const {
     using namespace ray3d;
-    if (!(widthPx > 0.f) || !(heightPx > 0.f))
+    if (!(widthPx > 0.0) || !(heightPx > 0.0))
       return Ray{};
-    const float aspect = widthPx / heightPx;
+    const double aspect = widthPx / heightPx;
     // Normalised device coords: x right, y UP (so flip screen-space downward y).
     const double ndcX = (2.0 * static_cast<double>(px) / static_cast<double>(widthPx)) - 1.0;
     const double ndcY = 1.0 - (2.0 * static_cast<double>(py) / static_cast<double>(heightPx));

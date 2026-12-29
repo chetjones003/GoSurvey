@@ -43,7 +43,7 @@ struct DimensionStyle {
   std::string name = "Standard";
 
   // Text
-  float textSizeInches = 0.10f;
+  double textSizeInches = 0.10;
   std::string textFont;                  // empty = app default
   std::string textColor = "ByLayer";     // ByLayer / #RRGGBB / named
   DimTextAlign textAlign = DimTextAlign::Center;
@@ -57,14 +57,14 @@ struct DimensionStyle {
   std::string extLineType = "Continuous";
 
   // Arrows
-  float arrowSizeInches = 0.10f;
+  double arrowSizeInches = 0.10;
   DimArrowType arrowType = DimArrowType::ClosedFilled;
   std::string arrowColor = "ByLayer";
 
   // Units
   DimUnitFormat unitFormat = DimUnitFormat::Decimal;
-  int unitPrecision = 2;                 // 0..4  -> 0 / 0.0 / 0.00 / 0.000 / 0.0000
-  double unitScale = 1.0;                // display value = measured * scale
+  int unitPrecision = 2;                 // 0..8 decimals, or 1/2^n in Architectural and Fractional (DIMDEC)
+  double unitScale = 1.0;                // display value = measured * scale (DIMLFAC)
   std::string unitSuffix;                // DWG DIMPOST (often a trailing foot mark after <>)
 
   /// Every other Dimension Style setting the Modify Dimension Style window edits (line weights, suppress flags,

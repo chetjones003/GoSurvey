@@ -1,10 +1,13 @@
 #include "GoSurvey/Survey/TraverseLeastSquares.hpp"
 #include "GoSurvey/Survey/TraverseCalc.hpp"
 #include "GoSurvey/Survey/EcefTransform.hpp"
+#include "NetworkApproximation.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -13,7 +16,6 @@ namespace {
 constexpr double kPi      = 3.14159265358979323846;
 constexpr double kDeg2Rad = kPi / 180.0;
 constexpr double kRad2Sec = 180.0 * 3600.0 / kPi;
-constexpr double kMetersToFeet = 1.0 / 0.3048;
 
 bool IsCancelled(const std::atomic<bool>* cancelRequested) {
     return cancelRequested && cancelRequested->load(std::memory_order_acquire);
@@ -38,11 +40,10 @@ double WrapPi(double a) {
     return a;
 }
 
-// Solve the symmetric positive-definite system N x = t in place by Cholesky
-// (N is u*u row-major). Returns false if N is not positive-definite (singular).
-bool SolveCholesky(std::vector<double>& N, std::vector<double>& t, int u,
-                   const std::atomic<bool>* cancelRequested = nullptr) {
-    std::vector<double> L(static_cast<size_t>(u) * u, 0.0);
+// Factor a symmetric positive-definite normal matrix (u*u, row-major).
+bool FactorCholesky(const std::vector<double>& N, std::vector<double>& L, int u,
+                    const std::atomic<bool>* cancelRequested) {
+    L.assign(static_cast<size_t>(u) * u, 0.0);
     for (int i = 0; i < u; ++i) {
         if (IsCancelled(cancelRequested)) return false;
         for (int j = 0; j <= i; ++j) {
@@ -58,6 +59,10 @@ bool SolveCholesky(std::vector<double>& N, std::vector<double>& t, int u,
             }
         }
     }
+    return true;
+}
+
+void SolveFactoredCholesky(const std::vector<double>& L, std::vector<double>& t, int u) {
     // Forward solve L y = t.
     std::vector<double> y(u, 0.0);
     for (int i = 0; i < u; ++i) {
@@ -73,7 +78,31 @@ bool SolveCholesky(std::vector<double>& N, std::vector<double>& t, int u,
             sum -= L[static_cast<size_t>(k) * u + i] * t[k];
         t[i] = sum / L[static_cast<size_t>(i) * u + i];
     }
+}
+
+bool SolveCholesky(const std::vector<double>& N, std::vector<double>& t, int u,
+                   const std::atomic<bool>* cancelRequested) {
+    std::vector<double> L;
+    if (!FactorCholesky(N, L, u, cancelRequested)) return false;
+    SolveFactoredCholesky(L, t, u);
     return true;
+}
+
+// The 1-sigma ellipse of one station from its easting/northing covariance. Zero covariance gives a zero ellipse.
+void AppendErrorEllipse(LsaResult& r, double cEE, double cNN, double cEN) {
+    const double trace = cEE + cNN;
+    const double det = cEE * cNN - cEN * cEN;
+    const double disc = std::sqrt(std::max(0.0, (trace * trace) / 4.0 - det));
+    // Eigenvector angle of the major axis in the (E,N) plane, standard closed form for a symmetric 2x2;
+    // converted from a math angle off the E axis to an azimuth (degrees clockwise from north).
+    const double angMath = (std::abs(cEN) < 1e-15 && std::abs(cEE - cNN) < 1e-15)
+                                ? 0.0
+                                : 0.5 * std::atan2(2.0 * cEN, cEE - cNN);
+    double azimuthDeg = std::atan2(std::cos(angMath), std::sin(angMath)) * (180.0 / kPi);
+    if (azimuthDeg < 0.0) azimuthDeg += 360.0;
+    r.stationSemiMajorFt.push_back(std::sqrt(std::max(0.0, trace / 2.0 + disc)));
+    r.stationSemiMinorFt.push_back(std::sqrt(std::max(0.0, trace / 2.0 - disc)));
+    r.stationEllipseAzimuthDeg.push_back(trace > 0.0 ? azimuthDeg : 0.0);
 }
 
 // Invert a symmetric 3x3 matrix. Returns false if singular (determinant ~0).
@@ -293,28 +322,78 @@ double HorizDistFt(const NetSt& a, const NetSt& b) {
     return std::sqrt(de * de + dn * dn);
 }
 
-// Mean earth radius, feet (used only by the curvature+refraction correction, REQ-422).
-constexpr double kEarthRadiusFt = 20902231.0;
-
 // Curvature+refraction correction (radians) added to a geometric (flat-ENU) zenith angle to
 // get the zenith a real instrument would read over a level sight of horizDistFt, with
 // coefficient of refraction k (REQ-422). Derived from the standard elevation formula
 // deltaElev = S*cosZ + (1-k)*S^2*sin^2(Z)/(2R): for a near-level sight, S*sinZ ~= horizDist,
 // so the correction simplifies to a term independent of Z: (1-k)*horizDist/(2R).
-double CurvatureRefractionCorrectionRad(double horizDistFt, double refractionCoefficient) {
-    return (1.0 - refractionCoefficient) * horizDistFt / (2.0 * kEarthRadiusFt);
+double CurvatureRefractionCorrectionRad(double horizDist, double refractionCoefficient, double earthRadius) {
+    return (1.0 - refractionCoefficient) * horizDist / (2.0 * earthRadius);
 }
 
-double ComputedZenithRefracted(const NetSt& from, const NetSt& to, double refractionCoefficient) {
+double ComputedZenithRefracted(const NetSt& from, const NetSt& to, double refractionCoefficient,
+                               double earthRadius) {
     return ComputedZenith(from, to) +
-           CurvatureRefractionCorrectionRad(HorizDistFt(from, to), refractionCoefficient);
+           CurvatureRefractionCorrectionRad(HorizDistFt(from, to), refractionCoefficient, earthRadius);
 }
 
+
+// "A, B and C", cut short when there are many.
+std::string StationList(const TraverseData& td, const std::vector<int>& ids) {
+    constexpr size_t kMost = 8;
+    const size_t shown = std::min(ids.size(), kMost);
+    std::string out;
+    for (size_t i = 0; i < shown; ++i) {
+        const std::string* name = TraverseStationName(td, ids[i]);
+        if (i > 0) out += i + 1 == ids.size() ? " and " : ", ";
+        out += "station " + (name && !name->empty() ? *name : std::to_string(ids[i]));
+    }
+    if (ids.size() > kMost) out += " and " + std::to_string(ids.size() - kMost) + " more";
+    return out;
+}
+
+// Gives every station in the vertical measurements a starting elevation, working out from \p hasUp.
+// Returns the stations no vertical measurement ties to a held or weighted elevation, in id order.
+std::vector<int> CarryElevations(const TraverseData& td, std::unordered_map<int, NetSt>& stations,
+                                 std::set<int>& hasUp, const std::set<int>& weighted,
+                                 double refractionCoefficient, double earthRadius) {
+    struct Rise { int from, to; double up; };
+    std::vector<Rise> rises;
+    for (const NetworkElevDiffObs& diff : td.networkElevDiffs)
+        if (stations.count(diff.fromId) && stations.count(diff.toId)) rises.push_back({diff.fromId, diff.toId, diff.deltaZ});
+    for (const NetworkZenithObs& zenith : td.networkZeniths) {
+        if (!stations.count(zenith.fromId) || !stations.count(zenith.toId)) continue;
+        const double horiz = HorizDistFt(stations[zenith.fromId], stations[zenith.toId]);
+        const double angle = zenith.zenithDeg * kDeg2Rad - CurvatureRefractionCorrectionRad(horiz, refractionCoefficient, earthRadius);
+        const double sine = std::sin(angle);
+        rises.push_back({zenith.fromId, zenith.toId, std::abs(sine) > 1e-6 ? horiz * std::cos(angle) / sine : 0.0});
+    }
+    std::set<int> tied = weighted;
+    for (const auto& entry : stations)
+        if (entry.second.upFixed) tied.insert(entry.first);
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (const Rise& rise : rises) {
+            const bool fromTied = tied.count(rise.from) > 0, toTied = tied.count(rise.to) > 0;
+            if (fromTied == toTied) continue;
+            const int known = fromTied ? rise.from : rise.to, next = fromTied ? rise.to : rise.from;
+            tied.insert(next);
+            grew = true;
+            if (hasUp.insert(next).second) stations[next].up = stations[known].up + (fromTied ? rise.up : -rise.up);
+        }
+    }
+    std::vector<int> untied;
+    for (const auto& entry : stations)
+        if (!tied.count(entry.first)) untied.push_back(entry.first);
+    std::sort(untied.begin(), untied.end());
+    return untied;
+}
 
 LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
                         const std::atomic<bool>* cancelRequested) {
     LsaResult result;
     if (IsCancelled(cancelRequested)) return CancelledResult();
+    const double earthRadius = kTraverseEarthRadiusM / td.metersPerUnit;
     bool solveUp = !td.networkElevDiffs.empty() || !td.networkZeniths.empty();
     for (const NetworkStation& station : td.networkStations)
         if (station.elevation.present) solveUp = true;
@@ -415,8 +494,39 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
         }
     }
 
+    {
+        std::unordered_map<int, NetworkPlanPoint> placed;
+        for (const auto& entry : stations) placed[entry.first] = {entry.second.e, entry.second.n};
+        const std::vector<int> unreached = PlaceNetworkStations({angles, dists, azimuths, directions}, placed);
+        if (!unreached.empty()) {
+            result.message = "No position could be worked out for " + StationList(td, unreached) +
+                             ". Add control or measurements that tie to it, or give approximate coordinates.";
+            return result;
+        }
+        for (const auto& entry : placed) {
+            if (stations.count(entry.first)) continue;
+            NetSt st;
+            st.e = entry.second.e;
+            st.n = entry.second.n;
+            st.eFixed = st.nFixed = st.upFixed = false;
+            stations[entry.first] = st;
+        }
+    }
+
+    std::set<int> hasUp;  // stations whose elevation is given or came from the leg chain
+    for (const NetworkStation& station : td.networkStations)
+        if (station.elevation.present) hasUp.insert(station.id);
+    if (!td.legs.empty()) {
+        hasUp.insert(td.startStationId);
+        for (const TraverseLeg& leg : td.legs) hasUp.insert(leg.stationId);
+    }
+
+    std::vector<int> noElevation;
     if (solveUp) {
-        bool anyHeld = false;
+        std::set<int> weighted;
+        for (const NetworkStation& station : td.networkStations)
+            if (station.elevation.present && station.elevation.fix == NetworkFix::Weighted) weighted.insert(station.id);
+        bool anyHeld = !weighted.empty();
         for (auto& entry : stations) {
             bool specified = false;
             for (const NetworkStation& station : td.networkStations)
@@ -425,10 +535,28 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
             if (entry.second.upFixed) anyHeld = true;
         }
         if (!anyHeld && !stations.empty()) {
+            // The lowest station number, from those with an elevation to hold when there are any.
             int holdId = stations.begin()->first;
             for (const auto& entry : stations)
-                if (entry.first < holdId) holdId = entry.first;
+                if (hasUp.empty() ? entry.first < holdId : hasUp.count(entry.first) && (!hasUp.count(holdId) || entry.first < holdId))
+                    holdId = entry.first;
             stations[holdId].upFixed = true;
+            hasUp.insert(holdId);
+        }
+        std::set<int> measuredUp;
+        for (const NetworkElevDiffObs& diff : elevDiffs) measuredUp.insert({diff.fromId, diff.toId});
+        for (const NetworkZenithObs& zenith : zeniths) measuredUp.insert({zenith.fromId, zenith.toId});
+        std::vector<int> unreached;
+        for (const int id : CarryElevations(td, stations, hasUp, weighted, w.refractionCoefficient, earthRadius)) {
+            if (measuredUp.count(id)) { unreached.push_back(id); continue; }
+            // Nothing vertical was measured to it, so only its position is adjusted.
+            stations[id].upFixed = true;
+            if (!hasUp.count(id)) noElevation.push_back(id);
+        }
+        if (!unreached.empty()) {
+            result.message = "No elevation could be worked out for " + StationList(td, unreached) +
+                             ". Add a zenith angle or elevation difference that ties to it.";
+            return result;
         }
     }
 
@@ -475,21 +603,6 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
     const int unknowns = static_cast<int>(columnStation.size());
 
     auto missing = [&](int id) { return stations.find(id) == stations.end(); };
-    for (const NetworkAngleObs& angle : angles)
-        if (missing(angle.atId) || missing(angle.fromId) || missing(angle.toId)) {
-            result.message = "A network angle names a station with no coordinates.";
-            return result;
-        }
-    for (const NetworkDistObs& dist : dists)
-        if (missing(dist.fromId) || missing(dist.toId)) {
-            result.message = "A network distance names a station with no coordinates.";
-            return result;
-        }
-    for (const NetworkAzimuthObs& azimuth : azimuths)
-        if (missing(azimuth.fromId) || missing(azimuth.toId)) {
-            result.message = "A network azimuth names a station with no coordinates.";
-            return result;
-        }
     for (const NetworkElevDiffObs& diff : elevDiffs)
         if (missing(diff.fromId) || missing(diff.toId)) {
             result.message = "An elevation difference names a station with no coordinates.";
@@ -500,12 +613,6 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
             result.message = "A zenith angle names a station with no coordinates.";
             return result;
         }
-    for (const NetworkDirectionObs& dir : directions)
-        if (missing(dir.atId) || missing(dir.toId)) {
-            result.message = "A direction names a station with no coordinates.";
-            return result;
-        }
-
     int weightedControl = 0;
     for (const NetworkStation& station : td.networkStations) {
         if (station.easting.present && station.easting.fix == NetworkFix::Weighted) ++weightedControl;
@@ -535,6 +642,7 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
         return (std::sqrt(sec * sec + extraSec * extraSec) / 3600.0) * kDeg2Rad;
     };
     auto distSigma = [&](const NetworkDistObs& dist) {
+        if (dist.stdErrorIsTotal) return dist.stdError;
         const double base = dist.stdError > 0.0 ? dist.stdError
                                                   : w.sigmaDistConstFt + w.sigmaDistPpm * 1e-6 * dist.distance;
         const double inst = w.centeringInstrumentFt;
@@ -544,6 +652,7 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
 
     const int kMaxIter = w.maxIterations > 0 ? w.maxIterations : 12;
     int iter = 0;
+    std::vector<double> lastNormal;
     for (; iter < kMaxIter; ++iter) {
         if (IsCancelled(cancelRequested)) return CancelledResult();
         std::vector<double> normal(static_cast<size_t>(unknowns) * unknowns, 0.0);
@@ -612,7 +721,7 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
         for (const NetworkZenithObs& zenith : zeniths) {
             if (IsCancelled(cancelRequested)) return CancelledResult();
             const double computed = ComputedZenithRefracted(stations[zenith.fromId], stations[zenith.toId],
-                                                             w.refractionCoefficient);
+                                                             w.refractionCoefficient, earthRadius);
             std::vector<Term> row;
             AddZenithPartials(row, stations, colOf, zenith.fromId, zenith.toId);
             const double horizDist = HorizDistFt(stations[zenith.fromId], stations[zenith.toId]);
@@ -654,6 +763,7 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
             result.message = "The network normal equations are singular.";
             return result;
         }
+        lastNormal = std::move(normal);
         double maxStep = 0.0;
         for (int col = 0; col < unknowns; ++col) {
             const int axis = columnAxis[static_cast<size_t>(col)];
@@ -741,7 +851,7 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
     for (const NetworkZenithObs& zenith : zeniths) {
         if (IsCancelled(cancelRequested)) return CancelledResult();
         const double computed = ComputedZenithRefracted(stations[zenith.fromId], stations[zenith.toId],
-                                                         w.refractionCoefficient);
+                                                         w.refractionCoefficient, earthRadius);
         const double horizDist = HorizDistFt(stations[zenith.fromId], stations[zenith.toId]);
         const double vert = CenteringSec(w.centeringVerticalFt, horizDist);
         const double baseCentering = centeringExtraSec(horizDist);
@@ -787,9 +897,32 @@ LsaResult AdjustNetwork(const TraverseData& td, const LsaWeights& w,
     }
     SummarizeMeasResiduals(result);
     FillChiSquare(result, weightedSum);
+    // Each station's ellipse from its block of the inverted normal matrix, scaled by the variance of unit weight.
+    const double sigma0Sq = result.refStdDev * result.refStdDev;
+    std::vector<double> covarianceFactor;
+    const bool hasCovarianceFactor = FactorCholesky(lastNormal, covarianceFactor, unknowns, cancelRequested);
+    if (IsCancelled(cancelRequested)) return CancelledResult();
+    for (const int id : result.stationIds) {
+        const std::array<int, 3>& cols = colOf[id];
+        const auto cofactors = [&](int col) {
+            std::vector<double> column(static_cast<size_t>(unknowns), 0.0);
+            if (col < 0 || !hasCovarianceFactor) return column;
+            column[static_cast<size_t>(col)] = 1.0;
+            SolveFactoredCholesky(covarianceFactor, column, unknowns);
+            return column;
+        };
+        const std::vector<double> east = cofactors(cols[0]);
+        const std::vector<double> north = cofactors(cols[1]);
+        if (IsCancelled(cancelRequested)) return CancelledResult();
+        AppendErrorEllipse(result, cols[0] < 0 ? 0.0 : east[static_cast<size_t>(cols[0])] * sigma0Sq,
+                           cols[1] < 0 ? 0.0 : north[static_cast<size_t>(cols[1])] * sigma0Sq,
+                           cols[0] < 0 || cols[1] < 0 ? 0.0 : east[static_cast<size_t>(cols[1])] * sigma0Sq);
+    }
     result.ok = true;
     result.message = "Adjusted network: " + std::to_string(result.observations) + " obs, " +
                      std::to_string(result.unknowns) + " unknowns.";
+    if (!noElevation.empty())
+        result.message += " No elevation was measured to " + StationList(td, noElevation) + "; it is shown as 0.";
     return result;
 }
 
@@ -832,11 +965,436 @@ double LsaChiSquareCritical(double probability, int degreesOfFreedom) {
     return 0.5 * (lo + hi);
 }
 
+namespace {
+
+/// What makes two shots the same station: its name, or its id when it has none. Never the description, which many
+/// points share.
+std::string StationIdentity(const TraverseData& td, int stationId) {
+    const std::string* named = TraverseStationName(td, stationId);
+    return (named && !named->empty()) ? *named : "#" + std::to_string(stationId);
+}
+
+/// False when the surveyor set aside the zenith of any shot on the leg.
+bool LegUsesEveryZenith(const TraverseLeg& leg) {
+    return std::none_of(leg.rawSets.begin(), leg.rawSets.end(), [](const TraverseMeasSet& s) {
+        return (s.hasF1 && s.f1Enabled && (!s.f1UseZ || !s.f1HasZenith)) ||
+               (s.hasF2 && s.f2Enabled && (!s.f2UseZ || !s.f2HasZenith));
+    });
+}
+
+/// The station leg \p k was turned from.
+int OccupiedStationId(const TraverseData& td, size_t k) {
+    return k == 0 ? td.startStationId : td.legs[k - 1].stationId;
+}
+
+bool HasUsableGps(const TraverseData& td) {
+    return std::any_of(td.gpsVectors.begin(), td.gpsVectors.end(),
+                       [](const TraverseGpsVector& vector) { return vector.computed && vector.hasCovariance; });
+}
+
+/// The occupation a side shot was turned from: the index of the leg turned from the same one, or a number past the legs
+/// when no leg shares its backsight. Shots with no backsight on record go with the leg whose circle was set most alike.
+size_t OccupationOf(const TraverseData& td, const TraverseSideShot& ss) {
+    const std::string backsight = ss.backsightStationId != 0 ? StationIdentity(td, ss.backsightStationId) : std::string();
+    const double circle = ss.hasBacksightCircle ? ss.backsightCircleDeg : 0.0;
+    size_t found = td.legs.size() + static_cast<size_t>(ss.backsightStationId);
+    double nearest = 1e9;
+    for (size_t k = 0; k < td.legs.size(); ++k) {
+        if (OccupiedStationId(td, k) != ss.atStationId) continue;
+        const TraverseLeg& leg = td.legs[k];
+        const int legBacksight = k == 0 ? leg.backsightStationId : OccupiedStationId(td, k - 1);
+        if (!backsight.empty() && (legBacksight == 0 || StationIdentity(td, legBacksight) != backsight)) continue;
+        const double off = std::abs(std::remainder(circle - (leg.hasBacksightCircle ? leg.backsightCircleDeg : 0.0), 360.0));
+        if (off < nearest) { nearest = off; found = k; }
+    }
+    return found;
+}
+
+struct StationPos { double e = 0.0, n = 0.0, z = 0.0; };
+
+/// What a traverse measures beyond its leg chain.
+struct TraverseChecks {
+    TraverseBracedInfo info;
+    int firstBacksightId = 0;                            ///< The mark first backsighted, when the network can hold it.
+    std::unordered_map<int, StationPos> marks;           ///< Stations off the traverse, with a position to start from.
+    std::map<size_t, int> sideShotTarget;                ///< Side shots that check something, and the station each sights.
+};
+
+/// The first backsight mark's position from the start bearing and the distances measured to it.
+bool MeasuredBacksightMark(const TraverseData& td, StationPos& out) {
+    const TraverseLeg& leg = td.legs.front();
+    const double scale = td.applyScaleFactor ? td.scaleFactor : 1.0;
+    double hdSum = 0.0, dzSum = 0.0;
+    int cnt = 0;
+    for (const TraverseMeasSet& ms : leg.backsightRawSets) {
+        const auto accum = [&](bool use, double sd, double va, bool hasPc, double pc, bool hasHt, double ht) {
+            if (!use || sd <= 0.0) return;
+            const double corrSd = sd + (hasPc ? pc : 0.0);
+            hdSum += corrSd * std::sin(va * kDeg2Rad) * scale;
+            dzSum += corrSd * std::cos(va * kDeg2Rad) + ((leg.hasInstrumentHeight && hasHt) ? (leg.instrumentHeight - ht) : 0.0);
+            ++cnt;
+        };
+        accum(ms.hasF1 && ms.f1HasZenith && ms.f1Enabled, ms.f1Sd, ms.f1VaDec, ms.hasF1PrismConstant, ms.f1PrismConstant, ms.hasF1TargetHeight, ms.f1TargetHeight);
+        accum(ms.hasF2 && ms.f2HasZenith && ms.f2Enabled, ms.f2Sd, 360.0 - ms.f2VaDec, ms.hasF2PrismConstant, ms.f2PrismConstant, ms.hasF2TargetHeight, ms.f2TargetHeight);
+    }
+    if (cnt == 0) return false;
+    const double hd = hdSum / cnt, az = td.startBearingDeg * kDeg2Rad;
+    out = {td.startEasting + hd * std::sin(az), td.startNorthing + hd * std::cos(az), td.startElevation + dzSum / cnt};
+    return true;
+}
+
+/// Finds the checks. info.canAdjustAsNetwork stays false when there are none, or the traverse cannot be laid out.
+TraverseChecks FindTraverseChecks(const TraverseData& td) {
+    TraverseChecks checks;
+    TraverseBracedInfo& info = checks.info;
+    if (HasNetworkObservations(td) || td.legs.empty() || !td.hasStartBearing) return checks;
+    for (const TraverseLeg& leg : td.legs)
+        if (!leg.computed) return checks;
+    const int lastId = td.legs.back().stationId;
+    if (td.isClosedLoop && lastId != td.startStationId) return checks;
+    if (!td.isClosedLoop && td.hasEndCoordinates && lastId == td.startStationId) return checks;
+
+    std::unordered_map<std::string, int> onTraverse;
+    onTraverse.insert({StationIdentity(td, td.startStationId), td.startStationId});
+    for (const TraverseLeg& leg : td.legs) onTraverse.insert({StationIdentity(td, leg.stationId), leg.stationId});
+
+    // A first backsight on another station of the traverse checks the angle there: the start bearing already holds
+    // that line, so the leg chain leaves the check out.
+    const int backsightId = td.legs.front().backsightStationId;
+    const std::string backsight = backsightId != 0 ? StationIdentity(td, backsightId) : std::string();
+    StationPos mark;
+    if (const auto it = onTraverse.find(backsight); it != onTraverse.end() && it->second != td.startStationId) {
+        info.closesOnFirstBacksight = true;
+        checks.firstBacksightId = it->second;
+    } else if (it == onTraverse.end() && backsightId != 0 && MeasuredBacksightMark(td, mark)) {
+        checks.firstBacksightId = backsightId;
+        checks.marks[backsightId] = mark;
+    }
+
+    std::map<std::string, std::vector<size_t>> shotsTo;
+    for (size_t si = 0; si < td.sideShots.size(); ++si) {
+        const TraverseSideShot& ss = td.sideShots[si];
+        const std::string target = StationIdentity(td, ss.stationId);
+        if (ss.computed && target != StationIdentity(td, ss.atStationId)) shotsTo[target].push_back(si);
+    }
+    for (const auto& [target, shots] : shotsTo) {
+        const auto station = onTraverse.find(target);
+        const bool isBacksight = !backsight.empty() && target == backsight;
+        int id = td.sideShots[shots.front()].stationId;
+        if (station != onTraverse.end()) {
+            id = station->second;
+            info.crossTieCount += static_cast<int>(shots.size());
+        } else {
+            if (!(isBacksight && checks.firstBacksightId != 0)) {
+                std::set<int> setups;
+                for (const size_t si : shots) setups.insert(td.sideShots[si].atStationId);
+                if (setups.size() < 2) continue;
+            }
+            ++info.braceStationCount;
+            if (isBacksight && checks.firstBacksightId != 0) {
+                id = checks.firstBacksightId;
+            } else {
+                const auto fromLeg = std::find_if(shots.begin(), shots.end(), [&](size_t si) {
+                    return OccupationOf(td, td.sideShots[si]) < td.legs.size();
+                });
+                const TraverseSideShot& ss = td.sideShots[fromLeg != shots.end() ? *fromLeg : shots.front()];
+                checks.marks[id] = {ss.computedEasting, ss.computedNorthing, ss.computedElevation};
+                if (isBacksight) checks.firstBacksightId = id;
+            }
+        }
+        for (const size_t si : shots) checks.sideShotTarget[si] = id;
+    }
+
+    // Backsight distances measured back to the station before.
+    for (size_t k = 1; k < td.legs.size(); ++k) {
+        for (const TraverseMeasSet& ms : td.legs[k].backsightRawSets) {
+            if (ms.hasF1 && ms.f1Enabled && ms.f1Sd > 0.0) ++info.reciprocalBacksightCount;
+            if (ms.hasF2 && ms.f2Enabled && ms.f2Sd > 0.0) ++info.reciprocalBacksightCount;
+        }
+    }
+    info.canAdjustAsNetwork = info.braceStationCount > 0 || info.crossTieCount > 0 || info.reciprocalBacksightCount > 0 ||
+                              info.closesOnFirstBacksight;
+    info.leftOutForGps = info.canAdjustAsNetwork && HasUsableGps(td);
+    return checks;
+}
+
+/// The traverse as a network of its raw readings, every check included.
+TraverseData BuildCheckedNetwork(const TraverseData& td, const LsaWeights& w, const TraverseChecks& checks) {
+    const bool linked = !td.isClosedLoop && td.hasEndCoordinates;
+    const bool closes = td.isClosedLoop || linked;
+    const int lastId = td.legs.back().stationId;
+    const bool use3D = w.adjustmentIs3D;
+    const double scale = td.applyScaleFactor ? td.scaleFactor : 1.0;
+
+    TraverseData net;
+    net.metersPerUnit = td.metersPerUnit;
+    net.applyCurvRefCorr = td.applyCurvRefCorr;
+    net.refractionCoeff = td.refractionCoeff;
+    net.applyScaleFactor = td.applyScaleFactor;
+    net.scaleFactorKind = td.scaleFactorKind;
+    net.scaleFactor = td.scaleFactor;
+    net.stationNames = td.stationNames;
+
+    std::set<int> addedStations;
+    auto addStation = [&](int id, const StationPos& at, bool fixed) {
+        if (!addedStations.insert(id).second) return;
+        const NetworkFix fix = fixed ? NetworkFix::Fixed : NetworkFix::Free;
+        NetworkStation st;
+        st.id = id;
+        st.easting = {at.e, fix, 0.0, true};
+        st.northing = {at.n, fix, 0.0, true};
+        if (use3D) st.elevation = {at.z, fix, 0.0, true};
+        net.networkStations.push_back(st);
+    };
+    addStation(td.startStationId, {td.startEasting, td.startNorthing, td.startElevation}, true);
+    if (linked) addStation(lastId, {td.endEasting, td.endNorthing, td.endElevation}, true);
+    for (const TraverseLeg& leg : td.legs)
+        addStation(leg.stationId, {leg.computedEasting, leg.computedNorthing, leg.computedElevation}, false);
+    for (const auto& [id, at] : checks.marks) addStation(id, at, false);
+
+    // The start bearing. Between two held stations their coordinates already give it.
+    const int bs0Id = checks.firstBacksightId;
+    if (!(linked && bs0Id == lastId)) {
+        NetworkAzimuthObs az;
+        az.fromId = td.startStationId;
+        az.stdErrorSec = 0.001;
+        if (bs0Id != 0) {
+            az.toId = bs0Id;
+            az.azimuthDeg = td.startBearingDeg;
+        } else {
+            // With no backsight mark to turn from, the azimuth carries the first angle. A traverse that closes checks
+            // that angle, so it keeps its own standard error; otherwise nothing does and it only sets north.
+            az.toId = td.legs[0].stationId;
+            az.azimuthDeg = TraverseNormBearing(td.startBearingDeg + td.legs[0].computedHorizAngleDeg);
+            if (closes) az.stdErrorSec = td.legs[0].hasTsWeights ? td.legs[0].tsWeights.sigmaAngleSec : w.sigmaAngleSec;
+        }
+        net.networkAzimuths.push_back(az);
+    }
+
+    // Emit per-setup direction sets, distances, and (in 3D) mark-to-mark zenith angles.
+    struct SetupObs {
+        int targetId = 0;
+        double dirDeg = 0.0;
+        double horizDist = 0.0;
+        bool hasDist = false;
+        double markZenithDeg = 90.0;
+        bool hasZenith = false;
+        double dirSigmaSec = 0.0;  ///< 0 uses the project weight.
+        double distSigma = 0.0;    ///< 0 uses the project weight.
+        bool distSigmaIsTotal = false;
+    };
+    // Keyed by station and by which occupation of it, since the circle is set again each time.
+    std::map<std::pair<int, size_t>, std::vector<SetupObs>> setupObsByAt;
+
+    const auto hasPerShotPrism = [](const std::vector<TraverseMeasSet>& sets) {
+        return std::any_of(sets.begin(), sets.end(), [](const TraverseMeasSet& set) {
+            return (set.hasF1 && set.f1Enabled && set.hasF1PrismConstant) ||
+                   (set.hasF2 && set.f2Enabled && set.hasF2PrismConstant);
+        });
+    };
+    auto emitRawSets = [&](std::vector<SetupObs>& list, int targetId, const std::vector<TraverseMeasSet>& sets,
+                           bool hasHi, double hi, double fallbackPc, bool hasFallbackPc) {
+        hasFallbackPc = hasFallbackPc && !hasPerShotPrism(sets);
+        for (const TraverseMeasSet& ms : sets) {
+            auto pushFace = [&](bool has, bool en, bool useZ, double hzF1, double sd, double vaF1, bool hasZenith,
+                                bool hasShotHi, double shotHi, bool hasHt, double ht, bool hasPc, double pc) {
+                if (!has || !en) return;
+                SetupObs o;
+                o.targetId = targetId;
+                o.dirDeg = TraverseNormBearing(hzF1);
+                if (sd > 0.0 && hasZenith) {
+                    const double corrSd = sd + (hasPc ? pc : (hasFallbackPc ? fallbackPc : 0.0));
+                    const double vaRad = vaF1 * kDeg2Rad;
+                    const double hdGeom = corrSd * std::sin(vaRad);
+                    if (hdGeom > 0.0) {
+                        o.horizDist = hdGeom * scale;
+                        o.hasDist = true;
+                    }
+                    if (use3D && useZ && o.hasDist && (hasShotHi || hasHi) && hasHt) {
+                        const double curvature = td.applyCurvRefCorr
+                            ? (1.0 - td.refractionCoeff) * hdGeom * hdGeom * td.metersPerUnit / (2.0 * kTraverseEarthRadiusM) : 0.0;
+                        const double dzMarks = corrSd * std::cos(vaRad) + (hasShotHi ? shotHi : hi) - ht + curvature;
+                        o.markZenithDeg = std::atan2(o.horizDist, dzMarks) * (180.0 / kPi);
+                        o.hasZenith = true;
+                    }
+                }
+                list.push_back(o);
+            };
+            pushFace(ms.hasF1, ms.f1Enabled, ms.f1UseZ, ms.f1HzDec, ms.f1Sd, ms.f1VaDec, ms.f1HasZenith,
+                     ms.hasF1InstrumentHeight, ms.f1InstrumentHeight,
+                     ms.hasF1TargetHeight, ms.f1TargetHeight, ms.hasF1PrismConstant, ms.f1PrismConstant);
+            pushFace(ms.hasF2, ms.f2Enabled, ms.f2UseZ, TraverseNormBearing(ms.f2HzDec + 180.0), ms.f2Sd, 360.0 - ms.f2VaDec, ms.f2HasZenith,
+                     ms.hasF2InstrumentHeight, ms.f2InstrumentHeight,
+                     ms.hasF2TargetHeight, ms.f2TargetHeight, ms.hasF2PrismConstant, ms.f2PrismConstant);
+        }
+    };
+
+    // The standard errors given for one leg's instrument cover every reading of that setup; its prism and pole errors
+    // are the foresight's own, and stand in place of the project's centering errors.
+    const auto weigh = [&](SetupObs& o, const TraverseLeg& leg, bool foresight) {
+        if (leg.hasTsWeights) {
+            o.dirSigmaSec = leg.tsWeights.sigmaAngleSec;
+            o.distSigma = leg.tsWeights.sigmaDistConstFt + leg.tsWeights.sigmaDistPpm * 1e-6 * o.horizDist;
+        }
+        o.distSigmaIsTotal = foresight && (leg.hasPrismError || leg.hasPoleError);
+        if (o.distSigmaIsTotal) o.distSigma = LegDistSigma(leg, w, o.horizDist);
+    };
+
+    for (size_t k = 0; k < td.legs.size(); ++k) {
+        const TraverseLeg& leg = td.legs[k];
+        const int atId = OccupiedStationId(td, k);
+        const int bsId = k == 0 ? bs0Id : OccupiedStationId(td, k - 1);
+        std::vector<SetupObs>& list = setupObsByAt[{atId, k}];
+        if (bsId != 0)
+            emitRawSets(list, bsId, leg.backsightRawSets, leg.hasInstrumentHeight, leg.instrumentHeight, 0.0, false);
+        if (bsId != 0 && list.empty()) {
+            SetupObs orientation;
+            orientation.targetId = bsId;
+            orientation.dirDeg = leg.hasBacksightCircle ? leg.backsightCircleDeg : 0.0;
+            list.push_back(orientation);
+        }
+        const size_t firstForesight = list.size();
+        emitRawSets(list, leg.stationId, leg.rawSets, leg.hasInstrumentHeight, leg.instrumentHeight,
+                    leg.prismConstant, leg.hasPrismConstant);
+        if (list.size() == firstForesight) {
+            SetupObs o;
+            o.targetId = leg.stationId;
+            o.dirDeg = TraverseNormBearing((leg.hasBacksightCircle ? leg.backsightCircleDeg : 0.0) + leg.computedHorizAngleDeg);
+            list.push_back(o);
+        }
+        if (std::none_of(list.begin() + static_cast<std::ptrdiff_t>(firstForesight), list.end(),
+                         [](const SetupObs& o) { return o.hasDist; })) {
+            list[firstForesight].horizDist = leg.computedHorizDist;
+            list[firstForesight].hasDist = leg.computedHorizDist > 0.0;
+        }
+        // A leg typed in, or shot without heights, still has the rise the traverse carries through it.
+        if (use3D && closes && leg.hasVertAngle && list.size() > firstForesight && LegUsesEveryZenith(leg) &&
+            std::none_of(list.begin() + static_cast<std::ptrdiff_t>(firstForesight), list.end(),
+                         [](const SetupObs& o) { return o.hasZenith; })) {
+            list[firstForesight].markZenithDeg = std::atan2(leg.computedHorizDist, leg.computedDeltaZ) * (180.0 / kPi);
+            list[firstForesight].hasZenith = true;
+        }
+        for (size_t i = 0; i < list.size(); ++i) weigh(list[i], leg, i >= firstForesight);
+    }
+
+    for (const auto& [si, targetId] : checks.sideShotTarget) {
+        const TraverseSideShot& ss = td.sideShots[si];
+        if (!addedStations.count(ss.atStationId)) continue;
+        const size_t occupation = OccupationOf(td, ss);
+        std::vector<SetupObs>& list = setupObsByAt[{ss.atStationId, occupation}];
+        // An occupation no leg was turned from brings its own backsight, when that is a station of the network.
+        if (occupation >= td.legs.size() && list.empty() && ss.backsightStationId != 0) {
+            const std::string backsight = StationIdentity(td, ss.backsightStationId);
+            for (const int id : addedStations) {
+                if (StationIdentity(td, id) != backsight || id == targetId) continue;
+                SetupObs orientation;
+                orientation.targetId = id;
+                orientation.dirDeg = ss.hasBacksightCircle ? ss.backsightCircleDeg : 0.0;
+                list.push_back(orientation);
+                break;
+            }
+        }
+        const size_t first = list.size();
+        emitRawSets(list, targetId, ss.rawSets, ss.hasInstrumentHeight, ss.instrumentHeight,
+                    ss.prismConstant, ss.hasPrismConstant);
+        if (ss.rawSets.empty()) {
+            SetupObs o;
+            o.targetId = targetId;
+            o.dirDeg = TraverseNormBearing((ss.hasBacksightCircle ? ss.backsightCircleDeg : 0.0) + ss.horizAngleDeg);
+            o.horizDist = ss.computedHorizDist;
+            o.hasDist = o.horizDist > 0.0;
+            list.push_back(o);
+        }
+        if (occupation < td.legs.size())
+            for (size_t i = first; i < list.size(); ++i) weigh(list[i], td.legs[occupation], false);
+    }
+
+    int nextSetId = 1;
+    for (const auto& [setup, list] : setupObsByAt) {
+        const int atId = setup.first;
+        std::set<int> distinctTargets;
+        for (const SetupObs& o : list) distinctTargets.insert(o.targetId);
+        const bool emitDirs = distinctTargets.size() >= 2;
+        const int setId = emitDirs ? nextSetId++ : 0;
+        for (const SetupObs& o : list) {
+            if (emitDirs) {
+                NetworkDirectionObs dir;
+                dir.setId = setId;
+                dir.atId = atId;
+                dir.toId = o.targetId;
+                dir.directionDeg = o.dirDeg;
+                dir.stdErrorSec = o.dirSigmaSec;
+                net.networkDirections.push_back(dir);
+            }
+            if (o.hasDist) {
+                NetworkDistObs dist;
+                dist.fromId = atId;
+                dist.toId = o.targetId;
+                dist.distance = o.horizDist;
+                dist.stdError = o.distSigma;
+                dist.stdErrorIsTotal = o.distSigmaIsTotal;
+                net.networkDists.push_back(dist);
+            }
+            if (o.hasZenith) {
+                NetworkZenithObs z;
+                z.fromId = atId;
+                z.toId = o.targetId;
+                z.zenithDeg = o.markZenithDeg;
+                net.networkZeniths.push_back(z);
+            }
+        }
+    }
+    if (use3D) {
+        std::set<int> zenithStations;
+        for (const NetworkZenithObs& z : net.networkZeniths) {
+            zenithStations.insert(z.fromId);
+            zenithStations.insert(z.toId);
+        }
+        for (NetworkStation& st : net.networkStations) {
+            if (st.elevation.present && st.elevation.fix == NetworkFix::Free && !zenithStations.count(st.id))
+                st.elevation.fix = NetworkFix::Fixed;
+        }
+    }
+    return net;
+}
+
+}  // namespace
+
+TraverseBracedInfo AnalyzeBracedTraverse(const TraverseData& td) {
+    return FindTraverseChecks(td).info;
+}
+
+std::string TraverseCheckSummary(const TraverseBracedInfo& info) {
+    std::string out;
+    const auto add = [&out](const std::string& text) { out += (out.empty() ? "" : ", ") + text; };
+    const auto count = [&](int n, const char* one, const char* many) {
+        if (n > 0) add(std::to_string(n) + " " + (n == 1 ? one : many));
+    };
+    count(info.braceStationCount, "tie point", "tie points");
+    count(info.crossTieCount, "cross tie", "cross ties");
+    count(info.reciprocalBacksightCount, "return shot", "return shots");
+    if (info.closesOnFirstBacksight) add("a closing backsight");
+    if (info.leftOutForGps) out += " (left out: they cannot be combined with GPS vectors yet)";
+    return out;
+}
+
 LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& w,
                                       const std::atomic<bool>* cancelRequested) {
     if (IsCancelled(cancelRequested)) return CancelledResult();
     if (HasNetworkObservations(td))
         return AdjustNetwork(td, w, cancelRequested);
+    const TraverseChecks checks = FindTraverseChecks(td);
+    if (checks.info.canAdjustAsNetwork && !checks.info.leftOutForGps) {
+        // The readings were already corrected for curvature and refraction, if the traverse asks for it.
+        LsaWeights reduced = w;
+        reduced.refractionCoefficient = 1.0;
+        return AdjustNetwork(BuildCheckedNetwork(td, w, checks), reduced, cancelRequested);
+    }
+    if (checks.info.leftOutForGps && !td.isClosedLoop && !td.hasEndCoordinates) {
+        LsaResult result;
+        result.message = "A braced open traverse with GPS vectors requires a closed loop or known endpoint.";
+        return result;
+    }
     LsaResult r;
 
     // ---- Preconditions (REQ-017: surface, never absorb) -------------------
@@ -890,7 +1448,7 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
         else if (gv.computed || gv.hasCovariance || !gv.errorMsg.empty()) ++r.gpsVectorsSkipped;
     }
     const bool hasGps = !usableGps.empty();
-    const int dim = hasGps ? 3 : 2;  // E,N[,Up] per free station.
+    const int dim = hasGps || w.adjustmentIs3D ? 3 : 2;  // E,N[,Up] per free station.
     r.usedGpsVectors = hasGps;
 
     // Approximate coordinates, keyed by station id. Loop stations come from
@@ -944,10 +1502,58 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
     const int u = dim * static_cast<int>(freeIds.size());
     r.unknowns = u;
     int vertObsCount = 0;
-    if (dim == 3)
-        for (int k = 0; k < m; ++k)
-            if (td.legs[k].hasVertAngle) ++vertObsCount;
+    std::vector<double> obsVert(m);
+    std::vector<bool> hasVert(m, false);
+    if (dim == 3) for (int k = 0; k < m; ++k) {
+        const TraverseLeg& leg = td.legs[k];
+        obsVert[k] = leg.computedDeltaZ;
+        hasVert[k] = leg.hasVertAngle;
+        if (!LegUsesEveryZenith(leg) && leg.hasVertAngle) {
+            double sum = 0.0;
+            int count = 0;
+            const bool hasShotHt = std::any_of(leg.rawSets.begin(), leg.rawSets.end(), [](const TraverseMeasSet& s) {
+                return (s.hasF1 && s.f1Enabled && s.hasF1TargetHeight) || (s.hasF2 && s.f2Enabled && s.hasF2TargetHeight);
+            });
+            const bool hasShotPc = std::any_of(leg.rawSets.begin(), leg.rawSets.end(), [](const TraverseMeasSet& s) {
+                return (s.hasF1 && s.f1Enabled && s.hasF1PrismConstant) || (s.hasF2 && s.f2Enabled && s.hasF2PrismConstant);
+            });
+            const auto add = [&](bool use, double sd, double zenith, bool hasShotHi, double shotHi,
+                                 bool hasHt, double ht, bool hasPc, double pc) {
+                if (!use) return;
+                const double angle = zenith * kDeg2Rad;
+                const double corrected = sd + (hasPc ? pc : (!hasShotPc && leg.hasPrismConstant ? leg.prismConstant : 0.0));
+                const double sine = std::sin(angle);
+                if (sd <= 0.0 && std::abs(sine) < 1e-10) return;
+                const double hd = sd > 0.0 ? corrected * sine : leg.computedGroundHorizDist;
+                double dz = sd > 0.0 ? corrected * std::cos(angle) : hd * std::cos(angle) / sine;
+                if (hasShotHi || leg.hasInstrumentHeight || leg.instrumentHeight != 0.0) {
+                    const double instrument = hasShotHi ? shotHi : leg.instrumentHeight;
+                    if (hasHt) dz += instrument - ht;
+                    else if (!hasShotHt && leg.hasTargetHeight) dz += instrument - leg.targetHeight;
+                }
+                if (td.applyCurvRefCorr)
+                    dz += (1.0 - td.refractionCoeff) * hd * hd * td.metersPerUnit / (2.0 * kTraverseEarthRadiusM);
+                sum += dz;
+                ++count;
+            };
+            for (const auto& s : leg.rawSets) {
+                add(s.hasF1 && s.f1Enabled && s.f1UseZ && s.f1HasZenith, s.f1Sd, s.f1VaDec,
+                    s.hasF1InstrumentHeight, s.f1InstrumentHeight,
+                    s.hasF1TargetHeight, s.f1TargetHeight, s.hasF1PrismConstant, s.f1PrismConstant);
+                add(s.hasF2 && s.f2Enabled && s.f2UseZ && s.f2HasZenith, s.f2Sd, 360.0 - s.f2VaDec,
+                    s.hasF2InstrumentHeight, s.f2InstrumentHeight,
+                    s.hasF2TargetHeight, s.f2TargetHeight, s.hasF2PrismConstant, s.f2PrismConstant);
+            }
+            hasVert[k] = count > 0;
+            if (hasVert[k]) obsVert[k] = sum / count;
+        }
+        if (hasVert[k]) ++vertObsCount;
+    }
     const int nObsConventional = 2 * m + vertObsCount;  // dist + angle per leg, + vert where measured.
+    if (dim == 3 && !hasGps && vertObsCount < m - 1) {
+        r.message = "Not enough vertical readings to connect every station to a known elevation.";
+        return r;
+    }
 
     // GPS vector weight blocks (3x3, 1/ft²) and observed ENU delta (ft), fixed
     // before iteration: a direct rotation of the raw ECEF baseline (REQ-417).
@@ -972,7 +1578,7 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
         double covEnuFt2[3][3];
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j)
-                covEnuFt2[i][j] = covEnuM2[i][j] * kMetersToFeet * kMetersToFeet;
+                covEnuFt2[i][j] = covEnuM2[i][j] / (td.metersPerUnit * td.metersPerUnit);
         GpsEdge e{};
         e.gi = gi;
         e.fromId = gv.fromStationId;
@@ -997,14 +1603,11 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
     }
 
     // Observations fixed before iteration (derived once from raw measurements).
-    std::vector<double> obsDist(m), obsAng(m), obsVert(m);
-    std::vector<bool> hasVert(m, false);
+    std::vector<double> obsDist(m), obsAng(m);
     for (int k = 0; k < m; ++k) {
         if (IsCancelled(cancelRequested)) return CancelledResult();
         obsDist[k] = td.legs[k].computedHorizDist;
         obsAng[k]  = td.legs[k].computedHorizAngleDeg * kDeg2Rad;
-        obsVert[k] = td.legs[k].computedDeltaZ;
-        hasVert[k] = td.legs[k].hasVertAngle;
     }
     const double startBrgRad = td.startBearingDeg * kDeg2Rad;
 
@@ -1277,21 +1880,16 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
     FillChiSquare(r, vtWv);
 
     // ---- Error ellipses (1-sigma): Qxx = N^-1, covariance = Qxx * sigma0^2 ----
-    // N^-1 is built one column at a time by re-solving N x = e_i through the same
-    // Cholesky routine used for the adjustment itself — O(u) solves of an O(u)
-    // system each, fine at traverse scale (tens to low hundreds of unknowns).
+    // Reuse one factorization to recover the inverse normal matrix column by column.
     std::vector<double> Ninv(static_cast<size_t>(u) * u, 0.0);
-    bool haveNinv = true;
+    std::vector<double> covarianceFactor;
+    const bool haveNinv = FactorCholesky(Nfinal, covarianceFactor, u, cancelRequested);
+    if (IsCancelled(cancelRequested)) return CancelledResult();
     for (int col = 0; col < u && haveNinv; ++col) {
         if (IsCancelled(cancelRequested)) return CancelledResult();
-        std::vector<double> Ncopy = Nfinal;
         std::vector<double> e(u, 0.0);
         e[col] = 1.0;
-        if (!SolveCholesky(Ncopy, e, u, cancelRequested)) {
-            if (IsCancelled(cancelRequested)) return CancelledResult();
-            haveNinv = false;
-            break;
-        }
+        SolveFactoredCholesky(covarianceFactor, e, u);
         for (int row = 0; row < u; ++row) Ninv[static_cast<size_t>(row) * u + col] = e[row];
     }
 
@@ -1305,33 +1903,11 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
         r.adjNorthing.push_back(c.n);
         r.adjElevation.push_back(dim == 3 ? c.up : 0.0);
 
-        double semiMajor = 0.0, semiMinor = 0.0, azimuthDeg = 0.0;
-        if (haveNinv) {
-            const int ce = dim * fi + 0, cn = dim * fi + 1;
-            const double sigma0Sq = r.refStdDev * r.refStdDev;
-            const double cEE = Ninv[static_cast<size_t>(ce) * u + ce] * sigma0Sq;
-            const double cNN = Ninv[static_cast<size_t>(cn) * u + cn] * sigma0Sq;
-            const double cEN = Ninv[static_cast<size_t>(ce) * u + cn] * sigma0Sq;
-            const double trace = cEE + cNN;
-            const double det = cEE * cNN - cEN * cEN;
-            const double disc = std::sqrt(std::max(0.0, (trace * trace) / 4.0 - det));
-            const double lambda1 = trace / 2.0 + disc;  // major
-            const double lambda2 = trace / 2.0 - disc;  // minor
-            semiMajor = std::sqrt(std::max(0.0, lambda1));
-            semiMinor = std::sqrt(std::max(0.0, lambda2));
-            // Eigenvector angle of the major axis in the (E,N) plane, standard
-            // closed form for a symmetric 2x2; converted from a math angle off
-            // the E axis to an azimuth (degrees clockwise from north).
-            const double angMath = (std::abs(cEN) < 1e-15 && std::abs(cEE - cNN) < 1e-15)
-                                        ? 0.0
-                                        : 0.5 * std::atan2(2.0 * cEN, cEE - cNN);
-            const double dE = std::cos(angMath), dN = std::sin(angMath);
-            azimuthDeg = std::atan2(dE, dN) * (180.0 / kPi);
-            if (azimuthDeg < 0.0) azimuthDeg += 360.0;
-        }
-        r.stationSemiMajorFt.push_back(semiMajor);
-        r.stationSemiMinorFt.push_back(semiMinor);
-        r.stationEllipseAzimuthDeg.push_back(azimuthDeg);
+        const int ce = dim * fi + 0, cn = dim * fi + 1;
+        const double sigma0Sq = haveNinv ? r.refStdDev * r.refStdDev : 0.0;
+        AppendErrorEllipse(r, Ninv[static_cast<size_t>(ce) * u + ce] * sigma0Sq,
+                           Ninv[static_cast<size_t>(cn) * u + cn] * sigma0Sq,
+                           Ninv[static_cast<size_t>(ce) * u + cn] * sigma0Sq);
     }
 
     // ---- Closure recomputed from the adjusted observations ----------------
@@ -1366,5 +1942,7 @@ LsaResult ComputeTraverseLeastSquares(const TraverseData& td, const LsaWeights& 
     if (r.usedGpsVectors)
         r.message += " (" + std::to_string(r.gpsVectorsUsed) + " GPS vector(s) folded in"
                    + (r.gpsVectorsSkipped > 0 ? ", " + std::to_string(r.gpsVectorsSkipped) + " skipped)" : ")");
+    if (checks.info.leftOutForGps)
+        r.message += " Return shots and ties were left out: they cannot be combined with GPS vectors yet.";
     return r;
 }

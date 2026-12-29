@@ -11,13 +11,24 @@
 namespace pointcloudcache_io {
 namespace {
 
+/// The classes a chunk carries; most formats have none.
+template <typename Chunk>
+auto ClassesOf(const Chunk &chunk, int) -> decltype((chunk.classes)) {
+  return chunk.classes;
+}
+template <typename Chunk>
+const std::vector<std::uint8_t> &ClassesOf(const Chunk &, long) {
+  static const std::vector<std::uint8_t> none;
+  return none;
+}
+
 template <typename Reader>
 pointcloud::StreamedPointReader Adapt(Reader reader) {
   return [reader](const std::string &path, std::int64_t budget,
                   const pointcloud::StreamedChunkCallback &onChunk,
                   std::string *errorMessage) {
     return reader(path, budget, [&](const auto &chunk) {
-      return onChunk({chunk.pointsXyz, chunk.colorsRgb, chunk.intensity});
+      return onChunk({chunk.pointsXyz, chunk.colorsRgb, chunk.intensity, ClassesOf(chunk, 0)});
     }, errorMessage);
   };
 }

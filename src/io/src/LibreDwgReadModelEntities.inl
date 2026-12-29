@@ -40,6 +40,11 @@ static std::string DwgModernTableCellText(const Dwg_Data* dwg, const Dwg_TABLE_v
   return {};
 }
 
+/// AutoCAD's flag for a table cell that has its own text height.
+constexpr BITCODE_BL kDwgCellTextHeightOverride = 0x80;
+/// And for one that has its own alignment.
+constexpr BITCODE_BL kDwgCellAlignmentOverride = 0x10;
+
 static bool DwgTableHasUnmodeledContents(const Dwg_Entity_TABLE& table) {
   if (table.num_break_rows == 0 || table.tdata.rows == nullptr || table.tdata.cols == nullptr)
     return false;  // The caller reports the undecoded table itself.
@@ -62,12 +67,19 @@ static bool DwgTableHasUnmodeledContents(const Dwg_Entity_TABLE& table) {
       return true;
     for (BITCODE_BL c = 0; row.cells != nullptr && c < row.num_cells; ++c) {
       const auto& cell = row.cells[c];
-      if (cell.cellstyle.data_flags != 0 || cell.has_linked_data != 0 || cell.num_customdata_items != 0 ||
+      const auto& own = cell.cellstyle;
+      const bool alignmentOnly = ((own.property_override_flags | own.content_format.property_override_flags) &
+                                  ~kDwgCellAlignmentOverride) == 0 &&
+                                 own.margin_override_flags == 0 && own.num_borders == 0 && own.merge_flags == 0;
+      if ((own.data_flags != 0 && !alignmentOnly) || cell.has_linked_data != 0 || cell.num_customdata_items != 0 ||
           cell.num_cell_contents > 1)
         return true;
       if (cell.num_cell_contents == 1 && cell.cell_contents != nullptr) {
         const auto& content = cell.cell_contents[0];
-        if (content.type != 1 || content.value.data_type != 4 || content.has_content_format_overrides != 0)
+        if (content.type != 1 || content.value.data_type != 4 ||
+            (content.has_content_format_overrides != 0 &&
+             (content.content_format.property_override_flags &
+              ~(kDwgCellTextHeightOverride | kDwgCellAlignmentOverride)) != 0))
           return true;
       }
     }
@@ -75,17 +87,18 @@ static bool DwgTableHasUnmodeledContents(const Dwg_Entity_TABLE& table) {
   return false;
 }
 
-static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& native, CadTable& table) {
+static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& native, CadTable& table,
+                                    float modelUnitsPerPlottedInch) {
   const auto& data = native.tdata;
   if (data.num_cols == 0 || data.num_rows == 0 || data.cols == nullptr || data.rows == nullptr ||
       native.num_break_rows == 0 ||
       static_cast<std::uint64_t>(data.num_cols) * data.num_rows > 1'000'000)
     return false;
   table.cols = static_cast<int>(data.num_cols);
-  table.width = 0.f;
-  table.height = 0.f;
+  table.width = 0.0;
+  table.height = 0.0;
   for (BITCODE_BL col = 0; col < data.num_cols; ++col) {
-    const auto width = static_cast<float>(data.cols[col].width);
+    const auto width = static_cast<double>(data.cols[col].width);
     if (!std::isfinite(width) || width <= 0)
       return false;
     table.columnWeights.push_back(width);
@@ -93,7 +106,7 @@ static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& nativ
   }
   for (BITCODE_BL r = 0; r < data.num_rows; ++r) {
     const auto& row = data.rows[r];
-    const auto height = static_cast<float>(row.height);
+    const auto height = static_cast<double>(row.height);
     if (!std::isfinite(height) || height <= 0 || row.num_cells != data.num_cols || row.cells == nullptr)
       return false;
     table.rowWeights.push_back(height);
@@ -101,15 +114,31 @@ static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& nativ
     for (BITCODE_BL col = 0; col < row.num_cells; ++col) {
       const auto& cell = row.cells[col];
       std::string text;
+      const Dwg_ContentFormat* textFormat = nullptr;
       for (BITCODE_BL n = 0; cell.cell_contents != nullptr && n < cell.num_cell_contents; ++n) {
         const auto& content = cell.cell_contents[n];
         if (content.type != 1)
           continue;
+        if (!textFormat && content.has_content_format_overrides != 0)
+          textFormat = &content.content_format;
         if (!text.empty())
           text += '\n';
         text += DwgModernTableCellText(dwg, content.value);
       }
       table.cells.push_back(std::move(text));
+      const double textHeight = textFormat && textFormat->text_height > 0.0 ? textFormat->text_height
+          : cell.cellstyle.content_format.text_height > 0.0 ? cell.cellstyle.content_format.text_height
+          : row.cellstyle.content_format.text_height;
+      table.cellTextHeightsInches.push_back(std::isfinite(textHeight) && textHeight > 0.0
+          ? textHeight / std::max<double>(modelUnitsPerPlottedInch, 1.e-6) : 0.0);
+      // The alignment set on this cell alone, over its row's style.
+      BITCODE_BL alignment = 0;
+      if (((cell.cellstyle.property_override_flags | cell.cellstyle.content_format.property_override_flags) &
+           kDwgCellAlignmentOverride) != 0)
+        alignment = cell.cellstyle.content_format.cell_alignment;
+      if (textFormat && (textFormat->property_override_flags & kDwgCellAlignmentOverride) != 0)
+        alignment = textFormat->cell_alignment;
+      table.cellAlignments.push_back(alignment >= 1 && alignment <= 9 ? static_cast<int>(alignment) : 0);
     }
   }
   if (native.fdata.num_merged_cells == 1 && native.fdata.merged_cells != nullptr) {
@@ -118,6 +147,21 @@ static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& nativ
                           merged.right_col + 1 == data.num_cols;
   }
   return std::isfinite(table.width) && std::isfinite(table.height);
+}
+
+// The DWG writer leaves an invisible outline for each loop just ahead of the hatch, and never ties the two together. Any
+// other invisible polyline is one somebody hid, and is still theirs.
+bool IsHatchScaffold(const Dwg_Data& dwg, const Dwg_Object& obj) {
+  for (BITCODE_BL i = obj.index; i < dwg.num_objects; ++i) {
+    const Dwg_Object& o = dwg.object[i];
+    if (o.fixedtype == DWG_TYPE_HATCH)
+      return i > obj.index && o.tio.entity != nullptr && o.tio.entity->tio.HATCH != nullptr &&
+             o.tio.entity->tio.HATCH->is_associative == 0 &&
+             i - obj.index <= o.tio.entity->tio.HATCH->num_paths;
+    if (o.fixedtype != DWG_TYPE_LWPOLYLINE || o.tio.entity == nullptr || o.tio.entity->invisible == 0)
+      return false;
+  }
+  return false;
 }
 
 void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2& xf, int depth,
@@ -186,8 +230,13 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       double cx = 0, cy = 0;
       xf.apply(e->center.x, e->center.y, &cx, &cy);
       const double sc = std::max(std::fabs(xf.sx), std::fabs(xf.sy));
-      LocalArc(st, cx, cy, e->radius * sc, e->start_angle + xf.ang, e->end_angle + xf.ang, e->center.z, at,
-               ex, ey, ez);
+      double from = e->start_angle, to = e->end_angle;
+      if (xf.sx * xf.sy < 0.0) {  // mirrored: the ends change places
+        from = -e->end_angle;
+        to = -e->start_angle;
+      }
+      if (xf.sx < 0.0) from += kPi, to += kPi;
+      LocalArc(st, cx, cy, e->radius * sc, from + xf.ang, to + xf.ang, e->center.z, at, ex, ey, ez);
       return;
     }
     ray3d::Vec3 w{};
@@ -213,30 +262,31 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
   }
   if (ty == DWG_TYPE_ELLIPSE && ent->tio.ELLIPSE != nullptr) {
     const Dwg_Entity_ELLIPSE* e = ent->tio.ELLIPSE;
-    double span = e->end_angle - e->start_angle;
-    while (span < 0.0)
-      span += 2.0 * kPi;
-    const bool full = span < 1e-9 || std::fabs(span - 2.0 * kPi) < 1e-6;
-    if (!full) {
-      if (ImportTrimmedEllipseAsPolyline(st, e, xf, at))
-        return;
-      NoteSkip(skipHist, "ELLIPSE(trimmed)");
-      return;
-    }
     double cx = 0, cy = 0;
     xf.apply(e->center.x, e->center.y, &cx, &cy);
+    // The axes are directions in the world, the minor one square to the major and the ellipse's own normal.
+    const auto turned = [&](const ray3d::Vec3& v) {
+      double x = 0, y = 0;
+      xf.apply(v.x, v.y, &x, &y);
+      return ray3d::Vec3{x - xf.ox, y - xf.oy, v.z};
+    };
+    const ray3d::Vec3 major{e->sm_axis.x, e->sm_axis.y, e->sm_axis.z};
+    const ray3d::Vec3 minor = ray3d::Scale(ray3d::Cross({e->extrusion.x, e->extrusion.y, e->extrusion.z}, major), e->axis_ratio);
     CadEllipse el{};
-    el.cx = cx - st.drawing.worldDocumentOriginX;
-    el.cy = cy - st.drawing.worldDocumentOriginY;
-    el.majVx = e->sm_axis.x * xf.sx;
-    el.majVy = e->sm_axis.y * xf.sy;
-    el.ratio = e->axis_ratio;
-    el.z = e->center.z;
+    if (!EllipseFromAxes({cx - st.drawing.worldDocumentOriginX, cy - st.drawing.worldDocumentOriginY, e->center.z}, turned(major),
+                         turned(minor), e->start_angle, e->end_angle, &el)) {
+      NoteSkip(skipHist, "ELLIPSE(degenerate)");
+      return;
+    }
     st.drawing.userEllipses.push_back(el);
     st.drawing.userEllAttrs.push_back(at);
     return;
   }
   if (ty == DWG_TYPE_LWPOLYLINE && ent->tio.LWPOLYLINE != nullptr) {
+    if (IsHatchScaffold(*dwg, *obj)) {
+      NoteSkip(skipHist, "LWPOLYLINE(hidden hatch outline)");
+      return;
+    }
     const Dwg_Entity_LWPOLYLINE* e = ent->tio.LWPOLYLINE;
     ucs::Ucs ocs;
     if ((e->flag & 1) != 0 &&
@@ -320,14 +370,16 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     const double sourceMup =
         annotative ? AnnotativeSourceUnitsPerPlottedInch(dwg, ent, scaleContext, depth, &fromCannoscale) : 0.0;
     const double textHeight = e->height * xf.scaleAlong(-std::sin(e->rotation), std::cos(e->rotation));
-    LocalText(st, x, y, e->elevation, textHeight, e->rotation + xf.ang, FromT(dwg, e->text_value),
+    const std::string text = FromT(dwg, e->text_value);
+    LocalText(st, x, y, e->elevation, textHeight, e->rotation + xf.ang, AcadTextPercentCodesToPlain(text),
               CadAnnotation::Kind::Text, at, annotative, ent, dwg, &xf, {}, sourceMup);
+    st.drawing.cadAnnotations.back().underline = text.rfind("%%u", 0) == 0 || text.rfind("%%U", 0) == 0;
     if (xf.isIdentity() && keepsTiltedText) {
       // A tilted TEXT (issue #1700): its insertion, elevation and angle are in the OCS of its extrusion.
       ucs::Ucs ocs;
       const ray3d::Vec3 n{e->extrusion.x, e->extrusion.y, e->extrusion.z};
       if (std::isfinite(n.x) && std::isfinite(n.y) && std::isfinite(n.z) &&
-          !IsFlatNormal(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)) &&
+          !IsFlatNormal(n.x, n.y, n.z) &&
           ucs::FromNormal({0.0, 0.0, 0.0}, n, &ocs)) {
         const ray3d::Vec3 w = ucs::UcsToWorld(ocs, {e->ins_pt.x, e->ins_pt.y, e->elevation});
         const ray3d::Vec3 d = ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(e->rotation)), ray3d::Scale(ocs.yAxis, std::sin(e->rotation)));
@@ -335,7 +387,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       }
     }
     // A linked style reapplies its fixed height. Keep the entity's height and take only its font.
-    if (keepsTiltedText)
+    if (depth == 0 || keepsTiltedText)
       st.drawing.cadAnnotations.back().fontFamily = ImportTextStyleFontFamily(dwg, e->style);
     return;
   }
@@ -376,11 +428,14 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     const std::string text = AcadMtextToRichWire(FromT(dwg, e->text), e->text_height);
     LocalText(st, x, y, e->ins_pt.z, e->text_height * hs, rot + xf.ang, text,
               CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
+    const double factor = e->linespace_factor >= 0.25 && e->linespace_factor <= 4.0 ? e->linespace_factor : 1.0;
+    st.drawing.cadAnnotations.back().mtextBaselineSpacing = factor * (5.0 / 3.0);
+    st.drawing.cadAnnotations.back().mtextExactSpacing = e->linespace_style == 2;
     if (xf.isIdentity() && keepsTiltedText && !st.drawing.cadAnnotations.empty())  // a tilted MTEXT (#1700)
       (void)PlaceTiltedImportedText(st, &st.drawing.cadAnnotations.back(), e->extrusion,
                                     {e->ins_pt.x, e->ins_pt.y, e->ins_pt.z},
                                     {e->x_axis_dir.x, e->x_axis_dir.y, e->x_axis_dir.z});
-    if (topLevelModelText || keepsTiltedText)
+    if (depth == 0 || keepsTiltedText)
       st.drawing.cadAnnotations.back().fontFamily = ImportTextStyleFontFamily(dwg, e->style);
     return;
   }
@@ -403,7 +458,8 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       return;
     }
     // A label in a tilted plane is read at the top level of model space only (issue #1700).
-    if (ImportMultileaderEntity(st, dwg, ml, xf, at, ent, xf.isIdentity() && depth == 0 && scaleContext.modelSpace))
+    if (ImportMultileaderEntity(st, dwg, ml, xf, at, ent, xf.isIdentity() && depth == 0 && scaleContext.modelSpace,
+                                !scaleContext.modelSpace))
       return;
     NoteSkip(skipHist, "MULTILEADER(unsupported layout, issue #619)");
     return;
@@ -472,7 +528,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     const Dwg_Entity_TABLE* tab = ent->tio.TABLE;
     const bool modern = dwg->header.version >= R_2010b;
     CadTable table;
-    if (modern ? ReadDwgModernTableCells(dwg, *tab, table)
+    if (modern ? ReadDwgModernTableCells(dwg, *tab, table, st.drawing.modelUnitsPerPlottedInch)
                : tab->num_cols >= 1 && tab->num_rows >= 1 && tab->cells != nullptr) {
       table.nativeDwgTable = modern;
       if (!modern)
@@ -487,45 +543,45 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       }
       double ix = tab->ins_pt.x, iy = tab->ins_pt.y;
       xf.apply(ix, iy, &ix, &iy);
-      table.insX = static_cast<float>(ix - st.drawing.worldDocumentOriginX);
-      table.insY = static_cast<float>(iy - st.drawing.worldDocumentOriginY);
-      table.insZ = static_cast<float>(tab->ins_pt.z);
+      table.insX = ix - st.drawing.worldDocumentOriginX;
+      table.insY = iy - st.drawing.worldDocumentOriginY;
+      table.insZ = tab->ins_pt.z;
       const auto& horizontal = modern ? tab->hor_dir : tab->horiz_direction;
-      table.rotationRad = static_cast<float>((modern && std::hypot(horizontal.x, horizontal.y) > 1e-12
+      table.rotationRad = static_cast<double>((modern && std::hypot(horizontal.x, horizontal.y) > 1e-12
                                                   ? std::atan2(horizontal.y, horizontal.x)
                                                   : tab->rotation) + xf.ang);
       const ray3d::Vec3 tn{tab->extrusion.x, tab->extrusion.y, tab->extrusion.z};
       ucs::Ucs tocs;
       if (xf.isIdentity() && depth == 0 && scaleContext.modelSpace && std::isfinite(tn.x) && std::isfinite(tn.y) &&
           std::isfinite(tn.z) &&
-          !IsFlatNormal(static_cast<float>(tn.x), static_cast<float>(tn.y), static_cast<float>(tn.z)) &&
+          !IsFlatNormal(tn.x, tn.y, tn.z) &&
           ucs::FromNormal({0.0, 0.0, 0.0}, tn, &tocs)) {
         // A tilted TABLE (issue #1700): its insertion (group 10) is in the OCS of group 210 and its
         // rows run along group 11, a world direction; read at the top level of model space only.
         const ray3d::Vec3 w = ucs::UcsToWorld(tocs, {tab->ins_pt.x, tab->ins_pt.y, tab->ins_pt.z});
         const ray3d::Vec3 local{w.x - st.drawing.worldDocumentOriginX, w.y - st.drawing.worldDocumentOriginY, w.z};
         const ray3d::Vec3 q = ucs::WorldToUcs(tocs, local);
-        table.nx = static_cast<float>(tocs.zAxis.x);
-        table.ny = static_cast<float>(tocs.zAxis.y);
-        table.nz = static_cast<float>(tocs.zAxis.z);
-        table.insX = static_cast<float>(q.x);
-        table.insY = static_cast<float>(q.y);
-        table.insZ = static_cast<float>(q.z);
+        table.nx = tocs.zAxis.x;
+        table.ny = tocs.zAxis.y;
+        table.nz = tocs.zAxis.z;
+        table.insX = q.x;
+        table.insY = q.y;
+        table.insZ = q.z;
         const ray3d::Vec3 d{horizontal.x, horizontal.y, horizontal.z};
         if (ray3d::Length(d) > 1e-12)
-          table.rotationRad = static_cast<float>(std::atan2(ray3d::Dot(d, tocs.yAxis), ray3d::Dot(d, tocs.xAxis)));
+          table.rotationRad = std::atan2(ray3d::Dot(d, tocs.yAxis), ray3d::Dot(d, tocs.xAxis));
       }
       if (tab->col_widths != nullptr && tab->num_cols > 0) {
         double sum = 0.0;
         for (BITCODE_BL c = 0; c < tab->num_cols; ++c)
           sum += tab->col_widths[c];
-        table.width = static_cast<float>(std::max(sum, 1.0));
+        table.width = std::max(sum, 1.0);
       }
       if (tab->row_heights != nullptr && tab->num_rows > 0) {
         double sum = 0.0;
         for (BITCODE_BL r = 0; r < tab->num_rows; ++r)
           sum += tab->row_heights[r];
-        table.height = static_cast<float>(std::max(sum, 1.0));
+        table.height = std::max(sum, 1.0);
       }
       const unsigned long nCells = tab->num_cells;
       table.cells.reserve(static_cast<size_t>(nCells));
@@ -597,6 +653,24 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
                                   depth == 0 && scaleContext.modelSpace))
       ExplodeDimensionBlock(st, dwg, common, depth, skipHist, degenerateExtrusions, scaleContext);
     return;
+  }
+  // A 2-line angular dimension measures the same angle as a 3-point one. In plan only: its points are world points.
+  if (ty == DWG_TYPE_DIMENSION_ANG2LN && ent->tio.DIMENSION_ANG2LN != nullptr) {
+    const Dwg_Entity_DIMENSION_ANG2LN& dim = *ent->tio.DIMENSION_ANG2LN;
+    BITCODE_3BD vertex{}, ext1{}, ext2{};
+    if (IsFlatNormal(dim.extrusion.x, dim.extrusion.y, dim.extrusion.z) &&
+        TwoLineAngularAsThreePoint(dim, &vertex, &ext1, &ext2) &&
+        ImportSupportedDimension(st, dwg, xf, DWG_TYPE_DIMENSION_ANG3PT, ent->tio.DIMENSION_common, &ext1, &ext2, &vertex,
+                                 0.0, at, ent, depth == 0 && scaleContext.modelSpace)) {
+      CadAnnotation& a = st.drawing.cadAnnotations.back();
+      const bool level = StyleProperty(CadDimensionStyleForAnnotation(st, a).props, "textAlignment") == "Horizontal";
+      if (dim.text_rotation == 0.0 && !level) {  // along its arc, upright in the UCS it was drawn in
+        const double ucsX = std::isfinite(dim.horiz_dir) && xf.isIdentity() ? -dim.horiz_dir : 0.0;
+        a.rotationRad = ucsX + CadDimReadableTextRotation(
+                                   std::atan2(a.insX - a.dimAngVertexX, a.dimAngVertexY - a.insY) - ucsX);
+      }
+      return;
+    }
   }
   if ((ty == DWG_TYPE_DIMENSION_RADIUS || ty == DWG_TYPE_DIMENSION_DIAMETER ||
        ty == DWG_TYPE_DIMENSION_ORDINATE || ty == DWG_TYPE_DIMENSION_ANG2LN) &&

@@ -4,6 +4,10 @@
 #include "CadDimStroke.hpp"
 #include "CadLinetype.hpp"
 
+#include <GoSurvey/Geometry/arclength.hpp>
+#include <GoSurvey/Geometry/geom2d.hpp>
+#include <GoSurvey/Geometry/spline.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -68,23 +72,23 @@ Outcome SetCircleField(AppCommandState& st, int circleIndex, CircleField field, 
                "A radius must be positive; it was set to the minimum, 0.000001.");
 }
 
-Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field, double value) {
-  if (!std::isfinite(value))
-    return NotFinite();
-  if (annotationIndex < 0 || static_cast<size_t>(annotationIndex) >= st.drawing.cadAnnotations.size())
-    return Rejected("That text no longer exists.");
-  CadAnnotation& ann = st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)];
+namespace {
+
+/// \p originX / \p originY turn a typed coordinate into a stored one: the drawing's origin for model text,
+/// 0 for sheet text, which is stored in the paper inches the panel shows.
+Outcome SetAnnotationNumber(AppCommandState& st, CadAnnotation& ann, double originX, double originY, TextField field,
+                            double value) {
   const bool isText = ann.kind == CadAnnotation::Kind::Text;
   const bool isMtext = ann.kind == CadAnnotation::Kind::Mtext;
   using F = TextField;
   switch (field) {
   case F::InsertionX: {
-    const float next = static_cast<float>(value - st.drawing.worldDocumentOriginX);
+    const double next = value - originX;
     double curX = ann.insX, curY = ann.insY;
     const bool isDim = CadAnnotationIsDimension(ann);
     if (isDim && !ann.dimTextUserPlaced)
       CadDimModelSpaceLabelPosition(st, ann, &curX, &curY);
-    if (next == static_cast<float>(curX))
+    if (next == static_cast<double>(curX))
       return {};
     PushUndoSnapshot(st, "Edit text X");
     if (isMtext) {  // the box travels with its insertion point
@@ -92,7 +96,7 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
       ann.boxMaxX += next - ann.insX;
     }
     if (isDim && !ann.dimTextUserPlaced) {  // issue #1676: lock Y to its drawn position before moving X
-      ann.insY = static_cast<float>(curY);
+      ann.insY = curY;
       ann.dimTextUserPlaced = true;
     }
     ann.insX = next;
@@ -100,12 +104,12 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
     return {Result::Applied, {}};
   }
   case F::InsertionY: {
-    const float next = static_cast<float>(value - st.drawing.worldDocumentOriginY);
+    const double next = value - originY;
     double curX = ann.insX, curY = ann.insY;
     const bool isDim = CadAnnotationIsDimension(ann);
     if (isDim && !ann.dimTextUserPlaced)
       CadDimModelSpaceLabelPosition(st, ann, &curX, &curY);
-    if (next == static_cast<float>(curY))
+    if (next == static_cast<double>(curY))
       return {};
     PushUndoSnapshot(st, "Edit text Y");
     if (isMtext) {
@@ -113,7 +117,7 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
       ann.boxMaxY += next - ann.insY;
     }
     if (isDim && !ann.dimTextUserPlaced) {  // issue #1676: lock X to its drawn position before moving Y
-      ann.insX = static_cast<float>(curX);
+      ann.insX = curX;
       ann.dimTextUserPlaced = true;
     }
     ann.insY = next;
@@ -121,16 +125,16 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
     return {Result::Applied, {}};
   }
   case F::InsertionZ:
-    return Store(st, ann.insZ, static_cast<float>(value), "Edit text Z");
+    return Store(st, ann.insZ, static_cast<double>(value), "Edit text Z");
   case F::PlottedHeightInches:
     if (value > 0.0)
-      return Store(st, ann.plottedHeightInches, static_cast<float>(value), "Edit text height");
+      return Store(st, ann.plottedHeightInches, static_cast<double>(value), "Edit text height");
     return Store(st, ann.plottedHeightInches, kDefaultPlottedTextHeightInches, "Edit text height",
                  "A text height must be positive; it was reset to 0.0625 in.");
   case F::RotationBearingDeg:
     if (!isText && !isMtext)
       return Rejected("Only text has a rotation.");
-    return Store(st, ann.rotationRad, MathAngleRadFromBearingCwNorthDeg(static_cast<float>(value)),
+    return Store(st, ann.rotationRad, MathAngleRadFromBearingCwNorthDeg(value),
                  "Edit text rotation");
   case F::DimTextHeightModel:
   case F::DimArrowSizeModel: {
@@ -150,19 +154,58 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
   return Rejected("Use SetTextContent for the text contents.");
 }
 
-Outcome SetTextContent(AppCommandState& st, int annotationIndex, const std::string& text) {
-  if (annotationIndex < 0 || static_cast<size_t>(annotationIndex) >= st.drawing.cadAnnotations.size())
-    return Rejected("That text no longer exists.");
-  CadAnnotation& ann = st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)];
+Outcome SetAnnotationContent(AppCommandState& st, CadAnnotation& ann, const std::string& text) {
   if (ann.kind == CadAnnotation::Kind::Table)
     return Rejected("A table's text is edited cell by cell.");
   return Store(st, ann.text, text, "Edit text");
 }
 
+/// A Field-to-Finish arc label: its text and place come from the shots (ADR-0024). Its height is the user's.
+constexpr const char* kManagedText =
+    "Field-to-Finish keeps this label up to date. Detach it (F2FDETACH) to edit it by hand.";
+bool ManagedText(const AppCommandState& st, int annotationIndex) {
+  return CadEntityFieldToFinishLocked(st, {SelectedEntity::Type::Annotation, annotationIndex});
+}
+
+}  // namespace
+
+Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field, double value) {
+  if (!std::isfinite(value))
+    return NotFinite();
+  if (annotationIndex < 0 || static_cast<size_t>(annotationIndex) >= st.drawing.cadAnnotations.size())
+    return Rejected("That text no longer exists.");
+  if (field != TextField::PlottedHeightInches && ManagedText(st, annotationIndex))
+    return Rejected(kManagedText);
+  return SetAnnotationNumber(st, st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)],
+                             st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY, field, value);
+}
+
+Outcome SetTextContent(AppCommandState& st, int annotationIndex, const std::string& text) {
+  if (annotationIndex < 0 || static_cast<size_t>(annotationIndex) >= st.drawing.cadAnnotations.size())
+    return Rejected("That text no longer exists.");
+  if (ManagedText(st, annotationIndex))
+    return Rejected(kManagedText);
+  return SetAnnotationContent(st, st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)], text);
+}
+
+Outcome SetSheetTextNumber(AppCommandState& st, PaperEntityRef ref, TextField field, double value) {
+  if (!std::isfinite(value))
+    return NotFinite();
+  PaperLayout* sheet = ActivePaperGeometryTarget(st);
+  CadAnnotation* ann = sheet && ref.type == PaperEntityRef::Type::Text ? PaperEntityText(*sheet, ref) : nullptr;
+  return ann ? SetAnnotationNumber(st, *ann, 0.0, 0.0, field, value) : Rejected("That text no longer exists.");
+}
+
+Outcome SetSheetTextContent(AppCommandState& st, PaperEntityRef ref, const std::string& text) {
+  PaperLayout* sheet = ActivePaperGeometryTarget(st);
+  CadAnnotation* ann = sheet ? PaperEntityText(*sheet, ref) : nullptr;
+  return ann ? SetAnnotationContent(st, *ann, text) : Rejected("That text no longer exists.");
+}
+
 DimDerivedSizes ReadDimensionSizes(const AppCommandState& st, const CadAnnotation& ann) {
   DimDerivedSizes out;
   const DimensionStyle& dimStyle = CadDimensionStyleForAnnotation(st, ann);
-  const float dimMup = CadDimModelUnitsPerPlottedInch(
+  const double dimMup = CadDimModelUnitsPerPlottedInch(
       ann, &dimStyle, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
       st.currentAnnotationScaleIndex, nullptr, true);
   out.textHeightModel = CadDimTextHeightWorld(ann, &dimStyle, dimMup);
@@ -173,13 +216,43 @@ DimDerivedSizes ReadDimensionSizes(const AppCommandState& st, const CadAnnotatio
   return out;
 }
 
+std::optional<double> PlanLength(const DrawingContent& d, const SelectedEntity& e) {
+  if (e.index < 0)
+    return std::nullopt;
+  const size_t i = static_cast<size_t>(e.index);
+  using T = SelectedEntity::Type;
+  if (e.type == T::LineSeg && i < d.lineCount()) {
+    const CadLineRecord l = d.line(i);
+    return std::hypot(l.x1 - l.x0, l.y1 - l.y0);
+  }
+  if (e.type == T::Arc && i < d.userArcs.size())
+    return d.userArcs[i].r * std::fabs(d.userArcs[i].sweepRad);
+  if (e.type == T::Ellipse && i < d.userEllipses.size()) {
+    const CadEllipse& a = d.userEllipses[i];
+    const double major = std::hypot(a.majVx, a.majVy);
+    return geometry::EllipseLength(major, major * a.ratio, a.startRad, a.sweepRad);
+  }
+  if (e.type == T::Spline && i < d.cadSplines.size())
+    return spline::Length(d.cadSplines[i]);
+  if (e.type == T::Polyline && i + 1 < d.userPolylineOffsets.size()) {
+    const size_t first = static_cast<size_t>(d.userPolylineOffsets[i]), last = static_cast<size_t>(d.userPolylineOffsets[i + 1]);
+    if (last <= first || last > d.vertexCount())
+      return std::nullopt;
+    const bool closed = i < d.userPolylineClosed.size() && d.userPolylineClosed[i] != 0;
+    double length = 0.0;
+    for (size_t v = first; v < (closed ? last : last - 1); ++v) {
+      const auto a = d.vertex(v), b = d.vertex(v + 1 < last ? v + 1 : first);
+      length += BulgeSegmentLength(a.x, a.y, b.x, b.y, v < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[v] : 0.0);
+    }
+    return length;
+  }
+  return std::nullopt;
+}
+
 GeneralAttrs ReadGeneralAttrs(const AppCommandState& st) {
   GeneralAttrs g;
   std::string linetypeCanon;
-  for (const SelectedEntity& e : st.selection) {
-    const EntityAttributes* a = CadEditableAttrsForSelected(st, e);
-    if (!a)
-      continue;
+  for (const EntityAttributes* a : CadSelectedAttrs(st)) {
     const std::string color = a->color.empty() ? std::string("ByLayer") : a->color;
     const std::string canon = CadCanonicalLinetypeNameForDxf(a->linetype);
     if (g.count++ == 0) {

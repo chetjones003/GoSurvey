@@ -2,8 +2,7 @@
 
 ![GoSurvey start screen](wiki-img:01-main-window.png)
 
-*The start screen when GoSurvey opens: ribbon on top, recent drawings in the centre, account and
-feedback on the right, and the status bar along the bottom.*
+*The start screen when GoSurvey opens: the actions on the left, and your recent drawings and projects as cards.*
 
 The window is laid out top to bottom: **title bar**, **ribbon**, **drawing tabs**, **drawing
 viewport** (with the **Properties / Reports** panel docked left), **command line**, and the
@@ -14,9 +13,11 @@ one before entering drawing commands.
 
 ## Start page
 
-Choose **New drawing**, **Open drawing**, **New project**, or **Open project** to get
-to work. Recent drawings open from preview cards. Use the search box to filter by
-name or path, or switch to the list view to scan drawing details. **Getting started**
+Your projects come first, then your recent drawings, both as cards. **New project** opens the
+New Project form (see [[Files and Drawings]]), and a project card opens the project's Home page. A drawing's card names the
+project it is in; a DWG drawing that is in none offers **Make a project from this**. **New drawing** and
+**Open drawing** work without a project. Use the search box to filter projects by name, job number, client, location or
+path, and drawings by name or path, or switch to the list view to scan the details. **Getting started**
 walks through a first drawing. **User guide** opens the documentation index.
 
 ## Title bar
@@ -35,13 +36,9 @@ adjacent buttons give quick access to New, Open, Save, Undo, and Redo.
 | **Save as Template…** | — | Saves reusable standards and setup as a `.gst` without changing the drawing |
 | **Import DXF…** | — | Replaces the CAD geometry from a DXF; keeps survey points ([[Import and Export]]) |
 | **Export DXF…** | — | Writes an ASCII DXF (AC1032) |
-| **Import DWG…** | — | Needs an external converter; greyed out if none is installed |
-| **Export DWG…** | — | Needs an external converter; warns about what is lost first |
+| **Import DWG…** | — | Reads a DWG into this drawing |
+| **Export DWG…** | — | Writes a DWG copy; lists anything the format cannot hold |
 | **Quit Application** | — | Prompts if any tab has unsaved changes |
-
-> **Note** — the DWG items stay disabled until a converter is found. Hover them and the tooltip
-> reads: *DWG needs a converter: install the free ODA File Converter, or set
-> `GOSURVEY_DWG_CONVERTER` to ODAFileConverter.exe or accoreconsole.exe.*
 
 ### Edit
 
@@ -103,7 +100,8 @@ equivalent. Tooltips can be turned off in **Settings → Display**.
 
 **Minimize the ribbon** to give its height to the drawing: double-click a ribbon tab, press `Ctrl+F1`,
 or click the arrow at the right of the tabs. Only the tabs stay. Click a tab, or use the arrow or
-`Ctrl+F1` again, to bring the ribbon back. GoSurvey remembers the choice.
+`Ctrl+F1` again, to bring the ribbon back. GoSurvey remembers the choice. The PDF viewer's ribbon works the same
+way and remembers its own choice.
 
 ---
 
@@ -112,9 +110,11 @@ or click the arrow at the right of the tabs. Only the tabs stay. Click a tab, or
 Above the viewport. Each tab is an independent document — geometry, layers, survey points, paper
 layouts, plot scale, and undo history are all per-tab. Switching tabs switches all of it.
 
-The Qt **Start** and drawing tabs have trapezoid outlines with gaps between them. The active tab
-uses a lighter fill and an amber edge. **Start** cannot be closed; each drawing has its own close
-button, and **+** opens a new drawing. Long names are shortened to keep the close button visible;
+An open project has a tab too, with a folder icon, which shows its Home page. The tabs stay visible on
+**Start** and on a project's Home page while anything is open. See [[Files and Drawings]].
+
+The active tab is raised, with an amber line under it. **Start** cannot be closed; each project and drawing has its
+own close button, and **+** opens a new drawing, in the project when its Home page is showing. Long names are shortened to keep the close button visible;
 scroll buttons appear when the open drawings do not fit.
 
 Tabs can be hidden with **Settings → Display → Display File Tabs**.
@@ -129,7 +129,7 @@ The drawing area. A CAD crosshair replaces the mouse pointer inside it. Set its 
 ![Main window with a drawing open](wiki-img:01b-main-window-drawing.png)
 
 *Model space with a survey drawing loaded: ribbon on top, Properties docked left, the floating
-command bar over the viewport, the ViewCube top right, Toolspace on the right, and the status bar
+command line over the viewport while `LINE` runs, Toolspace on the right, and the status bar
 along the bottom.*
 
 | Input | Action |
@@ -147,8 +147,8 @@ input** fields track the crosshair.
 
 ### ViewCube
 
-A cube in the corner of the viewport, **model space only** — a paper sheet is 2D and has no
-orientation to show. Click a face — **TOP**, **BOTTOM**, **FRONT**, **BACK**, **LEFT**, **RIGHT** —
+A compass in the corner of the viewport, **model space only** — a paper sheet is 2D and has no
+orientation to show. Click a ball — **Z** (top), **B** (bottom), **N**, **E**, **S**, **W** —
 and the view eases to that orientation rather than jumping. See [[Views and Navigation]].
 
 ---
@@ -157,7 +157,8 @@ and the view eases to that orientation rather than jumping. See [[Views and Navi
 
 Docked on the left, two tabs.
 
-**Properties** shows and edits the current selection:
+**Properties** shows and edits the current selection. A card at the top names what is selected, and the
+properties are grouped in sections below it:
 
 - **General** — layer, colour, linetype, lineweight, transparency, plot style. With nothing
   selected it shows the **current text style** and the **default text height (in)** used for new
@@ -182,11 +183,11 @@ Full detail: [[Properties]]
 
 By default a **floating bar** near the bottom of the viewport, with:
 
-- a **log** of everything the program has told you (it fades when idle),
+- the last few **messages** above it (they fade when idle),
 - an **input box** with fuzzy autocomplete,
-- a **hint line** showing what is valid at the current step, with clickable `[OPTION]` links.
+- a **prompt line** saying what the current step wants, with its options as buttons.
 
-`F2` opens the full-height console view. `Ctrl+9` hides and restores the bar. The classic docked
+`F2` opens the command log inside the bar. `Ctrl+9` hides and restores the bar. The classic docked
 panel is available from **View → Classic command dock**.
 
 **Pressing Enter submits the command input from anywhere** — you never have to click into the box
@@ -215,10 +216,10 @@ Bottom of the window.
 |---|---|
 | **MODEL / PAPER / FLOAT** | Current space. Click to toggle model against the current layout. **FLOAT** means you are editing the model through a viewport — click it, or press `Esc`, to leave |
 | **VPLOCK** | Viewport zoom lock. ON = pan and zoom always move the sheet. OFF = while editing a viewport in place, pan and zoom adjust that viewport model framing |
-| **OSNAP** | Object snap on and off (`F3`). **Right-click it** for the snap-type checklist |
+| **OSNAP** | Object snap on and off (`F3`). **Right-click it** for the snap-type checklist. **3D Snap** (`F4`) has a checklist of its own |
 | **ORTHO** | Ortho constraint on and off (`F8`) |
 | **GRID** | Drawing grid on and off |
-| **POLAR** | Polar tracking — **the button toggles but has no effect yet** |
+| **POLAR** | Polar tracking on and off (`F10`). **Right-click it** for the increment and extra angles |
 | **Plot scale** | Annotation-scale dropdown, e.g. `1" = 50'`. Same as `PLOTSCALE` |
 | **Annotation scale** | Sets the scale that annotative objects are sized for, in model space and paper space. It never moves the view. A new drawing starts with AutoCAD's standard list. See [[Views and Navigation]] |
 | **MULTI** | Multi Selection: choose between objects that overlap where you click |
@@ -274,7 +275,7 @@ These open as separate windows.
 | **Import points** / **Export points** | `IMPORTPOINTS` / `EXPORTPOINTS` |
 | **Point Groups** | Ribbon Survey → Groups |
 | **Surfaces** | Ribbon Survey → Surfaces |
-| **Traverse Editor** | Ribbon Survey → Traverse |
+| **LSA Editor** | `LSAEDITOR` / `LSA`, or ribbon Survey → LSA Editor |
 | **Quick Select** | `QUICKSELECT` / `QS` |
 | **Selection panel** | Status bar **SEL** |
 | **Align results** | Automatically, once `ALIGN` has pairs |

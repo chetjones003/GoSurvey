@@ -21,16 +21,27 @@ void ChoosePipeRunNominalSize(AppCommandState& st, const std::string& size);
 /// Handle one typed line: the size/class line, a coordinate, or one of `U UNDO END`. \neturn false
 /// if not consumed.
 bool HandlePipeRunTextInput(const std::string& line, AppCommandState& st, std::vector<std::string>& log);
+/// The plane the compass turns in: the active work plane raised to PIPERUN's last point. Empty unless
+/// PIPERUN is waiting for its next point with the compass on. In a tilted view the cursor is read on this
+/// plane, so a pipe up in the air goes where the crosshair points.
+[[nodiscard]] std::optional<ray3d::Plane> CadPipeRunCompassPlane(const AppCommandState& st);
 /// Handle a viewport click: the run's start point, or a further vertex.
-void SubmitPipeRunViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitPipeRunViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// Reset the draft path, keeping the remembered nominal size and pressure class.
 void CancelPipeRunCommand(AppCommandState& st);
+
+/// A new pipe run's attributes: the ordinary new-entity ones (current layer), coloured by its size
+/// from the size palette (REQ-353, `kCadPipeNpsTable`). A size the table does not carry keeps
+/// `ByLayer`.
+[[nodiscard]] EntityAttributes MakeNewPipeRunAttrs(AppCommandState& st, std::string_view nominalSize);
 
 // --- PIPEFIT (issue #486 increment B7 / REQ-345) -------------------------------------------------
 /// Open the command: requires exactly one `CadPipeRun` selected and a recognized \p partTypeTok
 /// (`CadPipePartType`'s own tags — valve, flange, reducer, coupling, ...); refuses immediately
 /// (never entering the command) otherwise, mirroring `PIPECATALOG`'s own inline-argument refusals.
-void StartPipeFitCommand(AppCommandState& st, const std::string& partTypeTok, std::vector<std::string>& log);
+/// \p secondSizeTok is a reducing tee's or olet's branch size or a reducer's small end; empty when not given.
+void StartPipeFitCommand(AppCommandState& st, const std::string& partTypeTok, const std::string& secondSizeTok,
+                         std::vector<std::string>& log);
 /// Flattens a `brep::Tessellation` into the flat per-vertex GL arrays the renderer uploads (REQ-313 /
 /// ADR-045): triangle vertices, one normal per vertex, and the owning face id per TRIANGLE. Shared by
 /// the viewport's solid display cache and REQ-350's part thumbnails, so the two cannot disagree about
@@ -53,9 +64,12 @@ void ExpandTessellation(const brep::Tessellation& t, std::vector<float>* verts, 
 /// refuses when several parts match a type.
 bool CadPipeFitNamedAtPick(AppCommandState& st, int runIdx, const std::string& blockName,
                            const ray3d::Vec3& pick, std::vector<std::string>& log);
+/// Where \ref CadPipeFitNamedAtPick would put the part, for the ghost; false where it would refuse.
+[[nodiscard]] bool CadPipeFitPreviewXform(const AppCommandState& st, int runIdx, const std::string& blockName,
+                                          const ray3d::Vec3& pick, CadBlockXform* out);
 /// Handle a viewport click: the station point to splice the fitting in at. Always ends the command,
 /// success or refusal — there is nothing left to pick after one point.
-void SubmitPipeFitViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitPipeFitViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// Handle one typed line as a station point (`X,Y,Z`). \neturn false if not consumed.
 bool HandlePipeFitTextInput(const std::string& line, AppCommandState& st, std::vector<std::string>& log);
 
@@ -63,7 +77,7 @@ bool HandlePipeFitTextInput(const std::string& line, AppCommandState& st, std::v
 /// Open PIPESPLIT: requires exactly one `CadPipeRun` selected; refuses immediately otherwise.
 void StartPipeSplitCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Handle a viewport click: the station point to split at. Always ends the command.
-void SubmitPipeSplitViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitPipeSplitViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// Handle one typed line as a station point (`X,Y,Z`). \neturn false if not consumed.
 bool HandlePipeSplitTextInput(const std::string& line, AppCommandState& st, std::vector<std::string>& log);
 /// Merge the two selected `CadPipeRun`s into one — they must share the same nominal size and

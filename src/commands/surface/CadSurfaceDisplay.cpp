@@ -60,13 +60,16 @@ SurfaceState SurfaceRebuildStateOf(const AppCommandState& st, size_t surfaceInde
   const CadSurface& s = st.drawing.cadSurfaces[surfaceIndex];
   // By stable id, matching how the job itself is keyed (ADR-036 (a)). Keying this on the name showed
   // "Rebuilding" against the wrong surface the moment one was renamed mid-rebuild.
-  const std::uint64_t id =
-      surfaceIndex < st.drawing.cadSurfaceAttrs.size() ? st.drawing.cadSurfaceAttrs[surfaceIndex].id : 0;
+  const std::uint64_t id = SurfaceIdAt(st, surfaceIndex);
   if (id != 0)
     for (const auto& job : st.surfaceRebuildAsync)
       if (job && job->surfaceId == id)
         return SurfaceState::Rebuilding;
-  return s.builtAtRevision == st.cadGpuRevision ? SurfaceState::Current : SurfaceState::Stale;
+  if (SurfaceScanBeingRead(st, id))
+    return SurfaceState::Rebuilding;
+  if (s.builtAtRevision != st.cadGpuRevision)
+    return SurfaceState::Stale;
+  return SurfaceScanChanged(st, s) ? SurfaceState::ScanChanged : SurfaceState::Current;
 }
 
 
@@ -94,9 +97,9 @@ void AppendContourLinesFrom(const ContourResult& r, std::vector<float>* out) {
     const int begin = r.offsets[static_cast<size_t>(c)];
     const int end = r.offsets[static_cast<size_t>(c) + 1];
     const auto emit = [&](int v) {
-      out->push_back(r.vertsXyz[static_cast<size_t>(v) * 3 + 0]);
-      out->push_back(r.vertsXyz[static_cast<size_t>(v) * 3 + 1]);
-      out->push_back(r.vertsXyz[static_cast<size_t>(v) * 3 + 2]);
+      out->push_back(static_cast<float>(r.vertsXyz[static_cast<size_t>(v) * 3 + 0]));
+      out->push_back(static_cast<float>(r.vertsXyz[static_cast<size_t>(v) * 3 + 1]));
+      out->push_back(static_cast<float>(r.vertsXyz[static_cast<size_t>(v) * 3 + 2]));
     };
     for (int v = begin; v + 1 < end; ++v) {
       emit(v);
@@ -199,16 +202,7 @@ void BuildSurfaceAnalysisGeometry(const std::vector<double>& vertsXyz, const std
 
     if (wantBands) {
       double value = 0.0;
-      bool haveValue = true;
-      if (style.analysisMode == SurfaceAnalysisMode::Elevation) {
-        value = TriangleCentroidZ(t);
-      } else if (style.analysisMode == SurfaceAnalysisMode::Slope) {
-        value = TrianglePlaneSlopePct(t);
-      } else if (style.analysisMode == SurfaceAnalysisMode::SlopeAngle) {
-        value = std::atan(TrianglePlaneSlopePct(t) / 100.0) * 180.0 / 3.14159265358979323846;
-      } else {
-        haveValue = TriangleDownhillAspectDeg(t, kFlatGradePctDefault, &value);
-      }
+      const bool haveValue = TriangleAnalysisValue(t, style.analysisMode, &value);
       const int idx = haveValue ? AssignBand(value, bandBounds) : -1;
       std::vector<float>& buf = (*bandBuffers)[idx >= 0 ? static_cast<size_t>(idx) : bandBounds.size()];
       buf.push_back(static_cast<float>(t.x0)); buf.push_back(static_cast<float>(t.y0)); buf.push_back(static_cast<float>(t.z0));
@@ -244,20 +238,6 @@ void BuildSurfaceAnalysisGeometry(const std::vector<double>& vertsXyz, const std
       emitSeg(buf, tipX, tipY, cz, tipX + b2x * headLen, tipY + b2y * headLen, cz);
     }
   }
-}
-
-/// How many levels \c ContourLevels would produce, without producing them.
-///
-/// The cap below has to be checked BEFORE the lists are built, not after: a 0.0001 ft interval over a
-/// 33 ft surface is 330,000 doubles materialised and immediately discarded, which took 2.4 s in
-/// testing — a visible stall to reach a decision that is pure arithmetic.
-double ContourLevelCount(double minZ, double maxZ, double interval) {
-  if (!std::isfinite(minZ) || !std::isfinite(maxZ) || !std::isfinite(interval) || interval <= 0.0 ||
-      maxZ < minZ)
-    return 0.0;
-  const double first = std::ceil(minZ / interval);
-  const double last = std::floor(maxZ / interval);
-  return last < first ? 0.0 : last - first + 1.0;
 }
 
 /// What a surface's style says its contours are: the levels, split by component, or the reason there
@@ -313,8 +293,10 @@ void SplitContourLevels(double minZ, double maxZ, const SurfaceStyle& style,
 /// the order — or the tolerance in the removal — subtly different.
 SurfaceContourLevels ResolveSurfaceContourLevels(const CadTin& tin, const SurfaceStyle& style) {
   SurfaceContourLevels out;
-  for (size_t v = 2; v < tin.vertsXyz.size(); v += 3) {
-    const double z = static_cast<double>(tin.vertsXyz[v]);
+  for (const std::uint32_t index : tin.indices) {  // not the corners a boundary cut away
+    if (static_cast<size_t>(index) * 3 + 2 >= tin.vertsXyz.size())
+      continue;
+    const double z = tin.vertsXyz[static_cast<size_t>(index) * 3 + 2];
     if (!out.haveRange) {
       out.minZ = out.maxZ = z;
       out.haveRange = true;
@@ -545,7 +527,65 @@ void RefreshSurfaceDisplayGeometry(AppCommandState& st) {
   }
 
   st.waterDropPreviewLines.clear();
-  st.catchmentPreviewLines = st.lastCatchmentPathXyz;
+  st.catchmentPreviewLines.clear();
+  st.catchmentPreviewLines.reserve(st.lastCatchmentPathXyz.size());
+  for (const double v : st.lastCatchmentPathXyz)
+    st.catchmentPreviewLines.push_back(static_cast<float>(v));
+
+  // Issue #1870: keep live Surface Coverage Map GPU buffers synced with the targeted surface's TIN & settings.
+  if (st.surfaceCoverage.active) {
+    const std::uint32_t curDrawingUid =
+        (st.activeDrawingIdx >= 0 && static_cast<size_t>(st.activeDrawingIdx) < st.drawingTabs.size())
+            ? st.drawingTabs[static_cast<size_t>(st.activeDrawingIdx)].uid
+            : 0u;
+    const bool wrongTab = (st.surfaceCoverage.drawingUid != 0u && curDrawingUid != 0u &&
+                           st.surfaceCoverage.drawingUid != curDrawingUid);
+    const int covSi = wrongTab ? -1 : FindSurfaceIndexById(st, st.surfaceCoverage.surfaceId);
+    if (covSi < 0 || static_cast<size_t>(covSi) >= st.drawing.cadSurfaces.size()) {
+      st.surfaceCoverage.active = false;
+      st.surfaceCoverage.drawingUid = 0u;
+      st.surfaceCoverage.goodTriVerts.clear();
+      st.surfaceCoverage.marginalTriVerts.clear();
+      st.surfaceCoverage.poorTriVerts.clear();
+      st.surfaceCoverage.builtFrom.reset();
+    } else {
+      const auto& covTin = st.drawing.cadSurfaces[static_cast<size_t>(covSi)].tin;
+      if (!covTin) {
+        st.surfaceCoverage.goodTriVerts.clear();
+        st.surfaceCoverage.marginalTriVerts.clear();
+        st.surfaceCoverage.poorTriVerts.clear();
+        st.surfaceCoverage.report = {};
+        st.surfaceCoverage.builtFrom.reset();
+      } else if (st.surfaceCoverage.builtFrom.lock() != covTin ||
+                 st.surfaceCoverage.builtSettings != st.surfaceCoverage.settings) {
+        st.surfaceCoverage.builtFrom = covTin;
+        st.surfaceCoverage.builtSettings = st.surfaceCoverage.settings;
+        st.surfaceCoverage.report =
+            EvaluateSurfaceCoverage(covTin->vertsXyz, covTin->indices, st.surfaceCoverage.settings);
+        st.surfaceCoverage.goodTriVerts.clear();
+        st.surfaceCoverage.marginalTriVerts.clear();
+        st.surfaceCoverage.poorTriVerts.clear();
+        const size_t triCount = std::min(covTin->indices.size() / 3u, st.surfaceCoverage.report.triangleTiers.size());
+        for (size_t t = 0; t < triCount; ++t) {
+          const SurfaceCoverageTier tier = st.surfaceCoverage.report.triangleTiers[t];
+          if (tier == SurfaceCoverageTier::Excluded) continue;
+          std::vector<float>* dst = nullptr;
+          if (tier == SurfaceCoverageTier::Good) dst = &st.surfaceCoverage.goodTriVerts;
+          else if (tier == SurfaceCoverageTier::Marginal) dst = &st.surfaceCoverage.marginalTriVerts;
+          else if (tier == SurfaceCoverageTier::Poor) dst = &st.surfaceCoverage.poorTriVerts;
+          if (!dst) continue;
+          const std::uint32_t ia = covTin->indices[t * 3u + 0u];
+          const std::uint32_t ib = covTin->indices[t * 3u + 1u];
+          const std::uint32_t ic = covTin->indices[t * 3u + 2u];
+          for (std::uint32_t vi : {ia, ib, ic}) {
+            dst->push_back(static_cast<float>(covTin->vertsXyz[vi * 3u + 0u]));
+            dst->push_back(static_cast<float>(covTin->vertsXyz[vi * 3u + 1u]));
+            dst->push_back(static_cast<float>(covTin->vertsXyz[vi * 3u + 2u]));
+          }
+        }
+      }
+    }
+  }
 
   // Assemble what the renderer is handed. Cheap by construction: the batches BORROW the buffers
   // above (see SurfaceDisplayBatch), so this pass copies pointers and colours, never vertices, and
@@ -565,19 +605,43 @@ void RefreshSurfaceDisplayGeometry(AppCommandState& st) {
       continue;
     const EntityAttributes& attr = st.drawing.cadSurfaceAttrs[si];
 
-    // REQ-072 band fills, FIRST — see CadSurfaceDisplayGeometry::bandTriangles. Bucket
-    // `it->style.bands.size()` is the "unbanded" overflow (TASK-086 §6 (2)); it takes the plain
-    // triangle style's colour rather than being dropped, so a table that does not span the surface's
-    // full range does not silently blank the part above it.
-    for (size_t bi = 0; bi < it->bandTriangleBuffers.size(); ++bi) {
-      const std::vector<float>& buf = it->bandTriangleBuffers[bi];
-      if (buf.empty())
-        continue;
-      const std::string& colorStr = bi < it->style.bands.size() ? it->style.bands[bi].color : it->style.triangles.color;
-      SurfaceTriangleBatch tb;
-      tb.verts = &buf;
-      ResolveSurfaceStoredColorRgba(st, attr, colorStr, tb.rgba);
-      st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
+    if (st.surfaceCoverage.active && id == st.surfaceCoverage.surfaceId) {
+      // Traffic-light coverage shading (Good = calm emerald, Marginal = warm amber, Poor = coral red).
+      // Band fills render opaque (GL_BLEND disabled), so alpha MUST stay 1.0f to avoid premultiplied-alpha
+      // FBO overflow during QOpenGLWidget compositing.
+      if (st.surfaceCoverage.settings.shadeGoodTriangles && !st.surfaceCoverage.goodTriVerts.empty()) {
+        SurfaceTriangleBatch tb;
+        tb.verts = &st.surfaceCoverage.goodTriVerts;
+        tb.rgba[0] = 0.11f; tb.rgba[1] = 0.34f; tb.rgba[2] = 0.22f; tb.rgba[3] = 1.0f;
+        st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
+      }
+      if (!st.surfaceCoverage.marginalTriVerts.empty()) {
+        SurfaceTriangleBatch tb;
+        tb.verts = &st.surfaceCoverage.marginalTriVerts;
+        tb.rgba[0] = 0.76f; tb.rgba[1] = 0.49f; tb.rgba[2] = 0.09f; tb.rgba[3] = 1.0f;
+        st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
+      }
+      if (!st.surfaceCoverage.poorTriVerts.empty()) {
+        SurfaceTriangleBatch tb;
+        tb.verts = &st.surfaceCoverage.poorTriVerts;
+        tb.rgba[0] = 0.78f; tb.rgba[1] = 0.22f; tb.rgba[2] = 0.22f; tb.rgba[3] = 1.0f;
+        st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
+      }
+    } else {
+      // REQ-072 band fills, FIRST — see CadSurfaceDisplayGeometry::bandTriangles. Bucket
+      // `it->style.bands.size()` is the "unbanded" overflow (TASK-086 §6 (2)); it takes the plain
+      // triangle style's colour rather than being dropped, so a table that does not span the surface's
+      // full range does not silently blank the part above it.
+      for (size_t bi = 0; bi < it->bandTriangleBuffers.size(); ++bi) {
+        const std::vector<float>& buf = it->bandTriangleBuffers[bi];
+        if (buf.empty())
+          continue;
+        const std::string& colorStr = bi < it->style.bands.size() ? it->style.bands[bi].color : it->style.triangles.color;
+        SurfaceTriangleBatch tb;
+        tb.verts = &buf;
+        ResolveSurfaceStoredColorRgba(st, attr, colorStr, tb.rgba);
+        st.surfaceDisplayGeometry.bandTriangles.push_back(tb);
+      }
     }
 
     // Draw order: triangles, then contours, then the border, so an outline stays readable over its
@@ -696,6 +760,32 @@ int FindSurfaceIndex(const AppCommandState& st, const std::string& name) {
   return -1;
 }
 
+std::string ImpliedSurfaceName(const AppCommandState& st) {
+  const auto& surfaces = st.drawing.cadSurfaces;
+  int selected = -1, count = 0;
+  for (const SelectedEntity& e : st.selection)
+    if (e.type == SelectedEntity::Type::Surface && e.index >= 0 && static_cast<size_t>(e.index) < surfaces.size()) {
+      selected = e.index;
+      ++count;
+    }
+  if (count == 1)
+    return surfaces[static_cast<size_t>(selected)].name;
+  return surfaces.size() == 1 ? surfaces[0].name : std::string();
+}
+
+bool TriangleAnalysisValue(const AnalysisTriangle& t, SurfaceAnalysisMode mode, double* value) {
+  switch (mode) {
+  case SurfaceAnalysisMode::Elevation: *value = TriangleCentroidZ(t); return true;
+  case SurfaceAnalysisMode::Slope: *value = TrianglePlaneSlopePct(t); return true;
+  case SurfaceAnalysisMode::SlopeAngle:
+    *value = std::atan(TrianglePlaneSlopePct(t) / 100.0) * 180.0 / 3.14159265358979323846;
+    return true;
+  case SurfaceAnalysisMode::Direction: return TriangleDownhillAspectDeg(t, kFlatGradePctDefault, value);
+  case SurfaceAnalysisMode::None: break;
+  }
+  return false;
+}
+
 int FindSurfaceIndexById(const AppCommandState& st, std::uint64_t id) {
   if (id == 0)
     return -1;  // 0 is "unassigned", never a real id — it must not match the first id-less surface
@@ -746,13 +836,13 @@ void BuildSurfaceHoverRows(const AppCommandState& st, double x, double y,
   }
 }
 
-bool SurfaceSnapElevation(const AppCommandState& st, double x, double y, float* outZ) {
+bool SurfaceSnapElevation(const AppCommandState& st, double x, double y, double* outZ) {
   if (!outZ)
     return false;
   const std::vector<SurfaceCoverage> cov = SurfacesCovering(st, x, y);
   if (cov.empty())
     return false;
-  *outZ = static_cast<float>(cov.back().z);
+  *outZ = cov.back().z;
   return true;
 }
 

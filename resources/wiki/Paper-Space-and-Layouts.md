@@ -237,7 +237,8 @@ point's size and style follow the drawing's point mode (`PDMODE`) and size (`PDS
 
 - The clipboard moves objects between model and paper space at 1:1 raw coordinates — copy in model
   space, switch to the layout, and **Paste**. See [[Modify Tools]].
-- Selecting, grips, hover highlighting, and the Properties panel all work on paper objects.
+- Selecting, hover highlighting and the Properties panel all work on paper objects. They show no grips yet, and
+  a multileader's text is edited in Properties.
 - `DELETE` in paper space requires a selection first —
   `DELETE — select paper object(s) or viewport(s) first.`
 - `ROTATE` likewise — `ROTATE — select paper object(s) first.`

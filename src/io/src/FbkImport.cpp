@@ -86,10 +86,21 @@ static std::vector<std::string> TokenizeFbkLine(const std::string& line) {
     return tokens;
 }
 
-// One foresight point's accumulated face observations within a setup.
+// One raw face-1 or face-2 observation with the target height in force at that shot.
+struct FaceObs {
+    double hz = 0.0;
+    double va = 90.0;
+    double sd = 0.0;
+    double targetHeight = 0.0;
+    bool hasTargetHeight = false;
+    bool enabled = true;
+    int sourceLine = 0;
+};
+
+// One foresight or backsight point's accumulated face observations within a setup.
 struct PointObs {
-    std::vector<double> f1Hz, f1Va, f1Sd;
-    std::vector<double> f2Hz, f2Va, f2Sd;
+    std::vector<FaceObs> f1;
+    std::vector<FaceObs> f2;
 };
 
 // One instrument setup (STN → BS → observations).
@@ -98,9 +109,54 @@ struct SetupRec {
     std::string bsName;
     double bsHzDec = 0.0;    // backsight Hz reading in decimal degrees
     bool hasBs = false;
+    double instrumentHeight = 0.0;
+    bool hasInstrumentHeight = false;
     std::vector<std::string> obsOrder;     // unique point names in insertion order
     std::map<std::string, PointObs> obs;
+    std::vector<std::string> leadingComments;
 };
+
+std::string TrimWhitespace(const std::string& s) {
+    size_t a = 0;
+    while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    size_t b = s.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+std::vector<TraverseMeasSet> BuildSetsFromPointObs(const PointObs& po) {
+    std::vector<TraverseMeasSet> sets;
+    const size_t nSets = std::max(po.f1.size(), po.f2.size());
+    sets.reserve(nSets);
+    for (size_t s = 0; s < nSets; ++s) {
+        TraverseMeasSet ms;
+        ms.setNo = static_cast<int>(s) + 1;
+        if (s < po.f1.size()) {
+            const FaceObs& o = po.f1[s];
+            ms.f1HzDec = o.hz;
+            ms.f1VaDec = o.va;
+            ms.f1Sd    = o.sd;
+            ms.hasF1   = true;
+            ms.f1Enabled = o.enabled;
+            ms.f1SourceLine = o.sourceLine;
+            ms.f1TargetHeight    = o.targetHeight;
+            ms.hasF1TargetHeight = o.hasTargetHeight;
+        }
+        if (s < po.f2.size()) {
+            const FaceObs& o = po.f2[s];
+            ms.f2HzDec = o.hz;
+            ms.f2VaDec = o.va;
+            ms.f2Sd    = o.sd;
+            ms.hasF2   = true;
+            ms.f2Enabled = o.enabled;
+            ms.f2SourceLine = o.sourceLine;
+            ms.f2TargetHeight    = o.targetHeight;
+            ms.hasF2TargetHeight = o.hasTargetHeight;
+        }
+        sets.push_back(ms);
+    }
+    return sets;
+}
 
 } // namespace
 
@@ -118,28 +174,134 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
 
     std::vector<SetupRec> setups;
     SetupRec* cur = nullptr;
+    std::vector<std::string> pendingComments;
+    double targetHeight = 0.0;
+    bool hasTargetHeight = false;
+    double toFeet = 1.0;
+    double metersPerFoot = 0.3048;
+    bool metric = false;
+    int lineNo = 0;
+
+    auto recordFaceShot = [&](const std::vector<std::string>& shotTokens, bool enabled) -> bool {
+        if (!cur || shotTokens.size() < 6) return false;
+        const std::string& faceRec = shotTokens[0];
+        if (faceRec != "F1" && faceRec != "F2") return false;
+        std::string subtype = shotTokens[1];
+        for (char& c : subtype) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (subtype != "VA") return false;
+        std::string name;
+        if (!ParseQuotedName(shotTokens[2], &name)) return false;
+        char* ep = nullptr;
+        const double hz = UnpackFbkAngle(std::strtod(shotTokens[3].c_str(), &ep));
+        if (ep == shotTokens[3].c_str()) return false;
+        const double sd = std::strtod(shotTokens[4].c_str(), nullptr) * toFeet;
+        const double va = UnpackFbkAngle(std::strtod(shotTokens[5].c_str(), nullptr));
+
+        PointObs& po = cur->obs[name];
+        if (std::find(cur->obsOrder.begin(), cur->obsOrder.end(), name) == cur->obsOrder.end())
+            cur->obsOrder.push_back(name);
+
+        FaceObs obs;
+        obs.hz = hz;
+        obs.va = va;
+        obs.sd = sd;
+        obs.enabled = enabled;
+        obs.sourceLine = lineNo;
+        if (hasTargetHeight) {
+            obs.targetHeight = targetHeight * toFeet;
+            obs.hasTargetHeight = true;
+        }
+        if (faceRec == "F1") po.f1.push_back(obs);
+        else po.f2.push_back(obs);
+        return true;
+    };
 
     std::string line;
     while (std::getline(f, line)) {
+        ++lineNo;
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
+
+        const std::string trimmedLine = TrimWhitespace(line);
+        if (trimmedLine.empty()) continue;
+
+        // Leica / Civil 3D FBK marks user-disabled shots as "!Disabled by user F1 VA ..." / "!Disabled by user F2 VA ...".
+        // Preserve them as disabled observations (excluded from reduction, visible and toggleable in the editor).
+        if (trimmedLine[0] == '!') {
+            const std::string body = TrimWhitespace(trimmedLine.substr(1));
+            std::string bodyUpper = body;
+            for (char& c : bodyUpper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            constexpr const char* kDisabledPrefix = "DISABLED BY USER ";
+            if (cur && bodyUpper.rfind(kDisabledPrefix, 0) == 0) {
+                const auto disabledToks = TokenizeFbkLine(body.substr(std::strlen(kDisabledPrefix)));
+                if (recordFaceShot(disabledToks, /*enabled=*/false))
+                    continue;
+            }
+            if (!body.empty()) pendingComments.push_back(body);
+            continue;
+        }
+        if (trimmedLine.size() >= 2 && trimmedLine[0] == '-' && trimmedLine[1] == '-') {
+            const std::string body = TrimWhitespace(trimmedLine.substr(2));
+            if (!body.empty()) pendingComments.push_back(body);
+            continue;
+        }
 
         const auto tokens = TokenizeFbkLine(line);
         if (tokens.empty()) continue;
 
         const std::string& rec = tokens[0];
-        // Skip comment lines (! at start or -- at start)
-        if (rec[0] == '!' || (rec.size() >= 2 && rec[0] == '-' && rec[1] == '-'))
-            continue;
 
+        auto upper = [&](size_t i) {
+            std::string s = i < tokens.size() ? tokens[i] : std::string();
+            for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            return s;
+        };
+        // Settings that change what the numbers mean. One this importer cannot honour stops the import:
+        // reading the file anyway would give a wrong answer without saying so.
+        auto unsupported = [&](const std::string& what) {
+            errorMsg = "line " + std::to_string(lineNo) + ": " + what + " is not supported";
+            return false;
+        };
+        if (rec == "UNITS") {
+            for (size_t i = 1; i < tokens.size() && tokens[i][0] != '!'; ++i) {
+                const std::string u = upper(i);
+                if (u.rfind("MET", 0) == 0) { toFeet = 1.0 / 0.3048; metric = true; }
+                else if (u == "USFOOT") metersPerFoot = 1200.0 / 3937.0;
+                else if (u != "FOOT" && u != "FEET" && u != "DMS") return unsupported("UNITS " + u);
+            }
+            continue;
+        }
+        if (rec == "HORIZ" || rec == "VERT" || rec == "ANGLES") {
+            for (size_t i = 1; i < tokens.size() && tokens[i][0] != '!'; ++i) {
+                const std::string a = upper(i);
+                if (a != "ANGLE" && a != "RIGHT" && a != "ZENITH") return unsupported(rec + " " + a);
+            }
+            continue;
+        }
+        if (rec == "SF" && tokens.size() >= 2) {
+            if (std::strtod(tokens[1].c_str(), nullptr) != 1.0)
+                return unsupported("SF " + tokens[1] + " (set it to 1 and use the editor's Scale factor option)");
+            continue;
+        }
+        if (rec == "PRISM" && tokens.size() >= 2) {
+            char* ep = nullptr;
+            const double height = std::strtod(tokens[1].c_str(), &ep);
+            if (ep != tokens[1].c_str()) {
+                targetHeight = height;
+                hasTargetHeight = true;
+            } else if (tokens.size() >= 3 && std::strtod(tokens[2].c_str(), nullptr) != 0.0) {
+                return unsupported("PRISM " + upper(1) + " " + tokens[2]);
+            }
+            continue;
+        }
         // ---- NEZ "name" northing easting elev ----
         if (rec == "NEZ" && tokens.size() >= 5) {
             std::string name;
             if (!ParseQuotedName(tokens[1], &name)) continue;
             KnownPt kp;
-            kp.n = std::strtod(tokens[2].c_str(), nullptr);
-            kp.e = std::strtod(tokens[3].c_str(), nullptr);
-            kp.z = std::strtod(tokens[4].c_str(), nullptr);
+            kp.n = std::strtod(tokens[2].c_str(), nullptr) * toFeet;
+            kp.e = std::strtod(tokens[3].c_str(), nullptr) * toFeet;
+            kp.z = std::strtod(tokens[4].c_str(), nullptr) * toFeet;
             knownPts[name] = kp;
         }
         // ---- STN "name" [hi] ---- start a new setup
@@ -148,7 +310,14 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
             if (!ParseQuotedName(tokens[1], &name)) continue;
             setups.emplace_back();
             setups.back().stnName = name;
+            setups.back().leadingComments = std::move(pendingComments);
+            pendingComments.clear();
             cur = &setups.back();
+            if (tokens.size() >= 3) {
+                char* ep = nullptr;
+                cur->instrumentHeight = std::strtod(tokens[2].c_str(), &ep) * toFeet;
+                cur->hasInstrumentHeight = ep != tokens[2].c_str();
+            }
         }
         // ---- BS "name" hz_packed_dms ----
         else if (rec == "BS" && tokens.size() >= 3 && cur) {
@@ -163,34 +332,12 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
         }
         // ---- F1 VA "name" hz sd va  /  F2 VA "name" hz sd va ----
         else if ((rec == "F1" || rec == "F2") && tokens.size() >= 6 && cur) {
-            // tokens[1] is the observation subtype; must be "VA" (case-insensitive)
-            std::string subtype = tokens[1];
-            for (char& c : subtype) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            if (subtype != "VA") continue;
-            std::string name;
-            if (!ParseQuotedName(tokens[2], &name)) continue;
-            char* ep = nullptr;
-            const double hz = UnpackFbkAngle(std::strtod(tokens[3].c_str(), &ep));
-            if (ep == tokens[3].c_str()) continue;
-            const double sd = std::strtod(tokens[4].c_str(), nullptr);
-            const double va = UnpackFbkAngle(std::strtod(tokens[5].c_str(), nullptr));
-
-            PointObs& po = cur->obs[name];
-            if (std::find(cur->obsOrder.begin(), cur->obsOrder.end(), name)
-                == cur->obsOrder.end())
-                cur->obsOrder.push_back(name);
-
-            if (rec == "F1") {
-                po.f1Hz.push_back(hz);
-                po.f1Va.push_back(va);
-                po.f1Sd.push_back(sd);
-            } else {
-                po.f2Hz.push_back(hz);
-                po.f2Va.push_back(va);
-                po.f2Sd.push_back(sd);
-            }
+            (void)recordFaceShot(tokens, /*enabled=*/true);
         }
-        // All other records (JOB, UNITS, SF, PRISM, etc.) are ignored.
+        // Preserve informational records (JOB, TEMP, PRESS, etc.) as source comments so nothing is lost.
+        else {
+            pendingComments.push_back(trimmedLine);
+        }
     }
 
     if (setups.empty()) {
@@ -200,22 +347,28 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
 
     // ---------- sequential integer ID map (preserves encounter order) --------
     std::unordered_map<std::string, int> ptIdMap;
+    std::vector<std::pair<int, std::string>> idToName;
     int nextId = 1;
     auto GetId = [&](const std::string& name) -> int {
         auto it = ptIdMap.find(name);
         if (it != ptIdMap.end()) return it->second;
         const int id = nextId++;
         ptIdMap[name] = id;
+        idToName.emplace_back(id, name);
         return id;
     };
     for (const auto& s : setups) {
         GetId(s.stnName);
+        if (s.hasBs && !s.bsName.empty()) GetId(s.bsName);
         for (const auto& n : s.obsOrder) GetId(n);
     }
 
     // ---------- populate TraverseData ----------------------------------------
     td = TraverseData{};
+    td.metersPerUnit = metric ? 0.3048 : metersPerFoot;
+    td.importedFromMetric = metric;
     td.useFace1Face2 = false; // face averaging done during import; pre-averaged values in horizAngleDeg/vertAngleDeg
+    td.stationNames = std::move(idToName);
 
     // Starting station from first setup
     const SetupRec& first = setups[0];
@@ -242,53 +395,76 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
         }
     }
 
-    // Build traverse legs from every setup's foresight observations
+    // Build traverse legs from every setup's foresight observations, keeping all
+    // backsight F1/F2 check shots, disabled shots, and setup comments intact.
+    int nextOrder = 1;
     for (const auto& setup : setups) {
         if (!setup.hasBs) continue;
 
+        std::vector<TraverseMeasSet> setupBsSets;
+        if (const auto bsIt = setup.obs.find(setup.bsName); bsIt != setup.obs.end())
+            setupBsSets = BuildSetsFromPointObs(bsIt->second);
+
+        bool attachedSetupComments = false;
         for (const auto& pname : setup.obsOrder) {
-            if (pname == setup.bsName) continue;  // skip backsight check shots
+            if (pname == setup.bsName) continue;  // backsight shots are attached via leg.backsightRawSets
 
             const auto& po = setup.obs.at(pname);
-            const bool hasF1 = !po.f1Hz.empty();
-            const bool hasF2 = !po.f2Hz.empty();
-            if (!hasF1 && !hasF2) continue;
+            if (po.f1.empty() && po.f2.empty()) continue;
 
             TraverseLeg leg;
             leg.stationId          = GetId(pname);
             leg.description        = pname;
             leg.isZenithAngle      = true;
-            leg.backsightCircleDeg = setup.bsHzDec;   // reduce circle readings against this.
-            leg.hasBacksightCircle = setup.hasBs;     // (a setup with no BS is skipped above).
+            leg.backsightCircleDeg = setup.bsHzDec;
+            leg.hasBacksightCircle = setup.hasBs;
+            leg.backsightStationId = !setup.bsName.empty() ? GetId(setup.bsName) : 0;
+            leg.backsightName      = setup.bsName;
+            leg.backsightRawSets   = setupBsSets;
+            leg.sourceOrder        = nextOrder++;
 
-            // Populate raw measurement sets — the literal per-set F1/F2 circle
-            // readings, slope distances, and zenith angles.  Pair by index;
-            // unmatched singles carry forward.  The reduced per-leg values are
-            // then derived from these by ReduceLegFromSets (ADR-003), so the
-            // import path and the editor's edit path reduce identically.
-            const size_t nSets = std::max(po.f1Hz.size(), po.f2Hz.size());
-            for (size_t s = 0; s < nSets; ++s) {
-                TraverseMeasSet ms;
-                ms.setNo = static_cast<int>(s) + 1;
-                if (s < po.f1Hz.size()) {
-                    ms.f1HzDec = po.f1Hz[s];
-                    ms.f1VaDec = (s < po.f1Va.size()) ? po.f1Va[s] : 90.0;
-                    ms.f1Sd    = (s < po.f1Sd.size()) ? po.f1Sd[s] : 0.0;
-                    ms.hasF1   = true;
-                }
-                if (s < po.f2Hz.size()) {
-                    ms.f2HzDec = po.f2Hz[s];
-                    ms.f2VaDec = (s < po.f2Va.size()) ? po.f2Va[s] : 90.0;
-                    ms.f2Sd    = (s < po.f2Sd.size()) ? po.f2Sd[s] : 0.0;
-                    ms.hasF2   = true;
-                }
-                leg.rawSets.push_back(ms);
+            if (!attachedSetupComments) {
+                for (const std::string& note : setup.leadingComments)
+                    td.sourceComments.push_back({leg.sourceOrder, note, false});
+                attachedSetupComments = true;
             }
 
-            ReduceLegFromSets(leg);  // fills horizAngleDeg / vertAngleDeg / slopeDist + buffers.
+            // Preserve setup instrument height even when PRISM is absent; ComputeTraverse
+            // applies (HI - HT) only when both HI and HT are present.
+            if (setup.hasInstrumentHeight) {
+                leg.instrumentHeight = setup.instrumentHeight;
+                leg.hasInstrumentHeight = true;
+            }
+
+            // Populate raw measurement sets — every F1/F2 circle reading, slope distance,
+            // zenith angle, target height, enabled flag, and source line. ReduceLegFromSets
+            // also derives backsightCircleDeg from enabled backsightRawSets.
+            leg.rawSets = BuildSetsFromPointObs(po);
+            ReduceLegFromSets(leg);
             td.legs.push_back(leg);
         }
+        if (!attachedSetupComments && !setupBsSets.empty()) {
+            TraverseSideShot check;
+            check.atStationId = GetId(setup.stnName);
+            check.backsightStationId = GetId(setup.bsName);
+            check.stationId = nextId++;
+            td.stationNames.emplace_back(check.stationId, setup.bsName);
+            check.description = setup.bsName;
+            check.isCheckShot = true;
+            check.sourceOrder = nextOrder++;
+            check.hasBacksightCircle = true;
+            check.backsightCircleDeg = setup.bsHzDec;
+            check.hasInstrumentHeight = setup.hasInstrumentHeight;
+            check.instrumentHeight = setup.instrumentHeight;
+            check.rawSets = std::move(setupBsSets);
+            ReduceSideShotFromSets(check);
+            for (const std::string& note : setup.leadingComments)
+                td.sourceComments.push_back({check.sourceOrder, note, false});
+            td.sideShots.push_back(std::move(check));
+        }
     }
+    for (const std::string& note : pendingComments)
+        td.sourceComments.push_back({nextOrder, note, false});
 
     if (td.legs.empty()) {
         errorMsg = "FBK parsed but no traverse legs could be extracted";

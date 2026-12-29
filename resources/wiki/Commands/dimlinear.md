@@ -10,9 +10,12 @@ horizontal, vertical, or at an angle you type.
 
 | Option | Does |
 |---|---|
-| `H` | Horizontal dimension line |
-| `V` | Vertical dimension line |
+| `H` | Horizontal dimension line, wherever the cursor goes |
+| `V` | Vertical dimension line, wherever the cursor goes |
 | `R` | Rotated: asks for the angle of the dimension line, then measures along it |
+
+`H` or `V` holds until you place the dimension; the other letter or `R` changes it. Two points with the
+same X have no horizontal distance, so their dimension stays vertical (and the same Y stays horizontal).
 
 `ROTATE`, `MIRROR` and `ALIGN` turn the dimension line's angle with the dimension, as AutoCAD does.
 

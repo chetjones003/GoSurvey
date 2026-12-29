@@ -115,9 +115,13 @@ void RegisterPipeSiteCommands(CommandRegistry& reg);
 void RegisterSurfaceCommands(CommandRegistry& reg);
 void RegisterAlignmentCommands(CommandRegistry& reg);
 void RegisterLineLabelCommands(CommandRegistry& reg);
+void RegisterPointCloudViewCommands(CommandRegistry& reg);
 void RegisterUcsViewCommands(CommandRegistry& reg);
 void RegisterGizmoGeoPropCommands(CommandRegistry& reg);
 void RegisterBlocksCommands(CommandRegistry& reg);
+void RegisterFieldToFinishCommands(CommandRegistry& reg);
+void RegisterFieldPhotosCommands(CommandRegistry& reg);
+void RegisterRawObsCommands(CommandRegistry& reg);
 void RegisterMiscCommands(CommandRegistry& reg);
 
 void RegisterAllCommandModules(CommandRegistry& reg) {
@@ -129,9 +133,13 @@ void RegisterAllCommandModules(CommandRegistry& reg) {
   RegisterSurfaceCommands(reg);
   RegisterAlignmentCommands(reg);
   RegisterLineLabelCommands(reg);
+  RegisterPointCloudViewCommands(reg);
   RegisterUcsViewCommands(reg);
   RegisterGizmoGeoPropCommands(reg);
   RegisterBlocksCommands(reg);
+  RegisterFieldToFinishCommands(reg);
+  RegisterFieldPhotosCommands(reg);
+  RegisterRawObsCommands(reg);
   RegisterMiscCommands(reg);
 }
 
@@ -167,6 +175,7 @@ std::vector<CommandSuggestion> RegistryFuzzyCommandSuggestions(const std::string
     const CommandDef* entry;
     int score;
     bool exactMatch;
+    std::string alias;
   };
   std::vector<Scored> ranked;
   const std::string qlow = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(query));
@@ -180,6 +189,7 @@ std::vector<CommandSuggestion> RegistryFuzzyCommandSuggestions(const std::string
     if (!d.listed)
       continue;
     int best = -1;
+    std::string alias;
     const std::string nameLow = StringUtil::toLowerAsciiCopy(d.primary);
     bool exactMatch = nameLow == qlow;
     if (exactMatch)
@@ -198,14 +208,21 @@ std::vector<CommandSuggestion> RegistryFuzzyCommandSuggestions(const std::string
         const std::string aliasLow = StringUtil::toLowerAsciiCopy(a);
         if (aliasLow == qlow) {
           exactMatch = true;
-          best = std::max(best, 4000000);
+          if (best < 4000000) {
+            best = 4000000;
+            alias = a;
+          }
         } else if (isPrefix(qlow, a)) {
-          best = std::max(best, 2000000 + FuzzySubsequenceScore(qlow, aliasLow));
+          const int score = 2000000 + FuzzySubsequenceScore(qlow, aliasLow);
+          if (score > best) {
+            best = score;
+            alias = a;
+          }
         }
       }
     }
     if (best >= 1000000)
-      ranked.push_back({&d, best, exactMatch});
+      ranked.push_back({&d, best, exactMatch, alias});
   }
   std::sort(ranked.begin(), ranked.end(), [](const Scored& a, const Scored& b) {
     if (a.score != b.score)
@@ -217,8 +234,10 @@ std::vector<CommandSuggestion> RegistryFuzzyCommandSuggestions(const std::string
   for (size_t i = 0; i < ranked.size() && static_cast<int>(out.size()) < maxResults; ++i) {
     CommandSuggestion s;
     s.name = ranked[i].entry->primary;
-    for (char& ch : s.name)
-      ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    s.alias = ranked[i].alias;
+    for (std::string* text : {&s.name, &s.alias})
+      for (char& ch : *text)
+        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
     s.description = ranked[i].entry->description ? ranked[i].entry->description : "";
     s.exactMatch = ranked[i].exactMatch;
     out.push_back(std::move(s));

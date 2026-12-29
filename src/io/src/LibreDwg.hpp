@@ -1,12 +1,16 @@
 #pragma once
 
 #include <string>
+#include <mutex>
 
 // In-process GNU LibreDWG (REQ-170 increment 1 / ADR-041).
 // Mapping into Cad stores is later; this seam only proves the library is linked.
 
 /// Package version string compiled into LibreDWG (e.g. "0.13.4"), never empty on a successful link.
 const char* LibreDwgPackageVersion();
+
+/// LibreDWG uses process-wide library state during file operations.
+std::mutex& LibreDwgFileMutex();
 
 struct _dwg_struct;
 

@@ -4,6 +4,7 @@
 // shared `RequestProjectAttach` queues `projectAttachPrompt`. This file asks the question and hands the
 // answer to `CompleteProjectAttach`, which copies or links the file and goes on with the attach that
 // asked. The file rules and the follow-up live in commands/ProjectFiles, shared with the Qt application.
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "EditorWindow.hpp"
 #include "QtTheme.hpp"
 #include "ProjectFiles.hpp"
@@ -65,6 +66,8 @@ static QString PdfAttachDialogStyleSheet(bool dark) {
             "QDialog#pdfAttachDialog QScrollArea#pdfAttachPageStripScroll {"
             "  background:@n2/1@; border:1px solid @n5/4@; border-radius:6px; }"
             "QDialog#pdfAttachDialog QWidget#pdfAttachPageStrip { background:transparent; }"
+            "QDialog#pdfAttachDialog QScrollArea#pdfAttachSettingsScroll,"
+            "QDialog#pdfAttachDialog QWidget#pdfAttachSettings { background:transparent; border:none; }"
             "QDialog#pdfAttachDialog QLabel#pdfAttachPreview { color:@n12@; padding:12px; }"
             "QDialog#pdfAttachDialog QLabel#pdfAttachSavedPath { color:@n12/13@; font-size:11px; }"
             "QDialog#pdfAttachDialog QLabel#pdfAttachStatus { color:@n18@; font-size:11.5px; }"),
@@ -217,11 +220,8 @@ void EditorWindow::ShowProjectAttachPrompt() {
 }
 
 void EditorWindow::AddPdfToProjectFromDisk() {
-  const int tab = m_State.activeDrawingIdx;
-  const bool inProject = tab > 0 && tab < static_cast<int>(m_State.drawingTabs.size()) &&
-                         m_State.drawingTabs[static_cast<size_t>(tab)].projectUid != 0;
-  if (!inProject) {
-    QMessageBox::information(this, "Add PDF to project", "Open a drawing that belongs to a project first.");
+  if (ActiveOrHomeProjectUid(m_State) == 0) {
+    QMessageBox::information(this, "Add PDF to project", "Open a project first.");
     return;
   }
   const QString path = QFileDialog::getOpenFileName(this, "Add PDF to project", {}, "PDF (*.pdf)");
@@ -251,7 +251,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   dialog.setObjectName("pdfAttachDialog");
   dialog.setWindowTitle("Attach PDF Underlay");
   dialog.setWindowModality(Qt::ApplicationModal);
-  dialog.resize(760, 500);
+  dialog.resize(780, 580);
   const bool darkDialog = dialog.palette().color(QPalette::Window).lightness() < 128;
   dialog.setStyleSheet(PdfAttachDialogStyleSheet(darkDialog));
 
@@ -292,7 +292,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   thumbGridScroll->setWidgetResizable(true);
   thumbGridScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
   thumbGridScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-  thumbGridScroll->setMinimumHeight(360);
+  thumbGridScroll->setMinimumHeight(160);
   thumbGridScroll->setFrameShape(QFrame::StyledPanel);
   auto* gridHost = new QWidget(thumbGridScroll);
   gridHost->setObjectName("pdfAttachPageStrip");
@@ -313,20 +313,28 @@ void EditorWindow::ShowPdfAttachDialog() {
   savedPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
   leftColumn->addWidget(savedPath);
 
-  auto* settingsHost = new QWidget(&dialog);
+  // The settings scroll when the window is too short for them (a small or highly scaled screen) instead of
+  // squeezing the insertion point rows on top of each other.
+  auto* settingsScroll = new QScrollArea(&dialog);
+  settingsScroll->setObjectName("pdfAttachSettingsScroll");
+  settingsScroll->setWidgetResizable(true);
+  settingsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  settingsScroll->setFrameShape(QFrame::NoFrame);
+  settingsScroll->setFixedWidth(284);
+  settingsScroll->setMinimumHeight(160);
+  auto* settingsHost = new QWidget(settingsScroll);
   settingsHost->setObjectName("pdfAttachSettings");
-  settingsHost->setFixedWidth(268);
   auto* settingsLayout = new QVBoxLayout(settingsHost);
   settingsLayout->setContentsMargins(0, 0, 0, 0);
   settingsLayout->setSpacing(6);
-  mainRow->addWidget(settingsHost);
+  settingsScroll->setWidget(settingsHost);
+  mainRow->addWidget(settingsScroll);
 
   auto* pageButtons = new QButtonGroup(&dialog);
   pageButtons->setExclusive(true);
-  auto number = [&](const char* name, double value, int decimals, double low, double high, double step) {
-    auto* field = new QDoubleSpinBox(&dialog);
+  auto number = [&](const char* name, double value, double low, double high, double step) {
+    auto* field = new FullPrecisionSpinBox(&dialog);
     field->setObjectName(name);
-    field->setDecimals(decimals);
     field->setRange(low, high);
     field->setSingleStep(step);
     field->setValue(value);
@@ -351,9 +359,9 @@ void EditorWindow::ShowPdfAttachDialog() {
   auto* specifyInsert = new QCheckBox("Specify on-screen", &dialog);
   specifyInsert->setObjectName("pdfAttachSpecifyInsert");
   specifyInsert->setChecked(m_State.pdfAttachSpecifyInsert);
-  auto* x = number("pdfAttachX", m_State.pdfAttachInsertX, 4, -1.e9, 1.e9, 1.0);
-  auto* y = number("pdfAttachY", m_State.pdfAttachInsertY, 4, -1.e9, 1.e9, 1.0);
-  auto* z = number("pdfAttachZ", 0.0, 4, -1.e9, 1.e9, 1.0);
+  auto* x = number("pdfAttachX", m_State.pdfAttachInsertX + CadCoord::WorldOriginX(m_State), -1.e9, 1.e9, 1.0);
+  auto* y = number("pdfAttachY", m_State.pdfAttachInsertY + CadCoord::WorldOriginY(m_State), -1.e9, 1.e9, 1.0);
+  auto* z = number("pdfAttachZ", 0.0, -1.e9, 1.e9, 1.0);
   z->setEnabled(false);
   auto* insertGroup = new QGroupBox("Insertion point", settingsHost);
   auto* insertForm = new QFormLayout(insertGroup);
@@ -366,17 +374,18 @@ void EditorWindow::ShowPdfAttachDialog() {
   auto* specifyScale = new QCheckBox("Specify on-screen", &dialog);
   specifyScale->setObjectName("pdfAttachSpecifyScale");
   specifyScale->setChecked(m_State.pdfAttachSpecifyScale);
-  auto* scale = number("pdfAttachScale", m_State.pdfAttachScale, 6, 1.e-6, 1.e6, .1);
+  auto* scale = number("pdfAttachScale", m_State.pdfAttachScale, 1.e-6, 1.e6, .1);
   auto* scaleGroup = new QGroupBox("Scale", settingsHost);
   auto* scaleForm = new QFormLayout(scaleGroup);
   scaleForm->addRow(specifyScale);
-  scaleForm->addRow("Scale factor", scale);
+  scaleForm->addRow("1 sheet inch =", scale);
+  scale->setToolTip("How many drawing units one inch on the sheet stands for. For a plan at 1\" = 40', type 40.");
   settingsLayout->addWidget(scaleGroup);
 
   auto* specifyRot = new QCheckBox("Specify on-screen", &dialog);
   specifyRot->setObjectName("pdfAttachSpecifyRot");
   specifyRot->setChecked(m_State.pdfAttachSpecifyRot);
-  auto* rotation = number("pdfAttachRotation", m_State.pdfAttachRotDeg, 2, -360000, 360000, 5);
+  auto* rotation = number("pdfAttachRotation", m_State.pdfAttachRotDeg, -360000, 360000, 5);
   auto* rotGroup = new QGroupBox("Rotation", settingsHost);
   auto* rotForm = new QFormLayout(rotGroup);
   rotForm->addRow(specifyRot);
@@ -389,7 +398,8 @@ void EditorWindow::ShowPdfAttachDialog() {
   details->setVisible(false);
   auto* detailsLayout = new QVBoxLayout(details);
   detailsLayout->setContentsMargins(0, 0, 0, 0);
-  auto* dpi = number("pdfAttachDpi", m_State.pdfAttachRasterDpi, 0, 72, 300, 10);
+  auto* dpi = number("pdfAttachDpi", m_State.pdfAttachRasterDpi, 72, 300, 10);
+  dpi->setDecimals(0);
   auto* snapLines = new QCheckBox("Lines", &dialog);
   snapLines->setObjectName("pdfAttachSnapLines");
   snapLines->setChecked(m_State.pdfAttachSnapLines);
@@ -626,7 +636,7 @@ void EditorWindow::ShowPdfAttachDialog() {
     if (!opened.doc) {
       page->setRange(1, 1);
       status->setText(QString("Unable to open PDF: %1").arg(QString::fromUtf8(opened.error.c_str())));
-      status->setStyleSheet("color:#c74747;");
+      QtSetTone(status, "error");
       gridPlaceholder->setText("No page preview is available.");
       gridPlaceholder->show();
       gridLayout->addWidget(gridPlaceholder, 0, 0, 1, kPdfAttachThumbGridColumns);
@@ -636,7 +646,7 @@ void EditorWindow::ShowPdfAttachDialog() {
     page->setRange(1, std::max(1, document->PageCount()));
     page->setValue(std::clamp(m_State.pdfAttachSelectedPage + 1, 1, page->maximum()));
     status->setText(QString("%1 page%2").arg(document->PageCount()).arg(document->PageCount() == 1 ? "" : "s"));
-    status->setStyleSheet({});
+    QtSetTone(status, "");
     syncSelectedThumb(page->value() - 1);
     startStripThumbLoad();
   };
@@ -652,22 +662,22 @@ void EditorWindow::ShowPdfAttachDialog() {
     if (!document) {
       if (pathEdit->text().trimmed().isEmpty()) {
         status->setText("Choose a PDF file before attaching.");
-        status->setStyleSheet("color:#c74747;");
+        QtSetTone(status, "error");
       }
       return;
     }
     const QByteArray utf8 = pathEdit->text().trimmed().toUtf8();
     if (page->value() < 1 || page->value() > document->PageCount() || scale->value() <= 0) {
       status->setText("Choose a readable PDF page and a positive scale before attaching.");
-      status->setStyleSheet("color:#c74747;");
+      QtSetTone(status, "error");
       return;
     }
     std::snprintf(m_State.pdfAttachFilePath, sizeof(m_State.pdfAttachFilePath), "%s", utf8.constData());
     m_State.pdfAttachSelectedPage = page->value() - 1;
-    m_State.pdfAttachInsertX = static_cast<float>(x->value());
-    m_State.pdfAttachInsertY = static_cast<float>(y->value());
-    m_State.pdfAttachScale = static_cast<float>(scale->value());
-    m_State.pdfAttachRotDeg = static_cast<float>(rotation->value());
+    m_State.pdfAttachInsertX = x->value() - CadCoord::WorldOriginX(m_State);
+    m_State.pdfAttachInsertY = y->value() - CadCoord::WorldOriginY(m_State);
+    m_State.pdfAttachScale = scale->value();
+    m_State.pdfAttachRotDeg = rotation->value();
     m_State.pdfAttachRasterDpi = static_cast<float>(dpi->value());
     m_State.pdfAttachSpecifyInsert = specifyInsert->isChecked();
     m_State.pdfAttachSpecifyScale = specifyScale->isChecked();
@@ -682,7 +692,7 @@ void EditorWindow::ShowPdfAttachDialog() {
     }
     if (m_Log.size() > logSize) {
       status->setText(QString::fromUtf8(m_Log.back().c_str()));
-      status->setStyleSheet("color:#c74747;");
+      QtSetTone(status, "error");
       return;
     }
     StartPdfAttachBuild(m_State, m_Log);
@@ -711,7 +721,7 @@ void EditorWindow::ShowPdfAttachDialog() {
     m_State.pdfAttachAsync.reset();
     if (!built) {
       status->setText("The selected page could not be rasterized. Check the file and try again.");
-      status->setStyleSheet("color:#c74747;");
+      QtSetTone(status, "error");
       if (auto* ps = m_State.sessionAs<stepengine::PdfAttachSession>())
         ps->phase = stepengine::PdfAttachPhase::WaitDialog;
       attach->setEnabled(true);

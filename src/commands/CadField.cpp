@@ -1,10 +1,12 @@
 #include "CadField.hpp"
 
 #include "CadCommands.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Document/CadDimGeom.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
 
 #include <cassert>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cinttypes>
@@ -27,6 +29,9 @@ std::string ApplyPrintfFormat(std::string_view fmt, double value) {
   char buf[128];
   std::string f = "%";
   f.append(fmt);
+  // ".3f": round as every other readout does, so 0.0625 reads 0.063 here too.
+  if (int places = 0; fmt.back() == 'f' && std::sscanf(f.c_str(), "%%.%d", &places) == 1)
+    value = DisplayRounded(value, places);
   const int n = std::snprintf(buf, sizeof(buf), f.c_str(), value);
   if (n <= 0 || n >= static_cast<int>(sizeof(buf)))
     return "----";
@@ -61,37 +66,13 @@ double PolylineSignedAreaPlan(const AppCommandState& st, int pi) {
   const int v1 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi + 1)];
   const bool closed = static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() &&
                       st.drawing.userPolylineClosed[static_cast<size_t>(pi)] != 0;
-  if (!closed || (v1 - v0) < 3)
+  if (!closed || v0 < 0 || static_cast<size_t>(v1) > st.drawing.vertexCount())
     return 0.0;
-  double area = 0.0;
-  const int nvert = v1 - v0;
-  for (int s = 0; s < nvert; ++s) {
-    const int va = v0 + s;
-    const int vb = (s == nvert - 1) ? v0 : v0 + s + 1;
-    const size_t A = static_cast<size_t>(va);
-    const size_t B = static_cast<size_t>(vb);
-    if (B >= st.drawing.vertexCount())
-      break;
-    const double x0 = st.drawing.vertex(A).x;
-    const double y0 = st.drawing.vertex(A).y;
-    const double x1 = st.drawing.vertex(B).x;
-    const double y1 = st.drawing.vertex(B).y;
-    const float bulge = static_cast<size_t>(va) < st.drawing.userPolylineVertsBulge.size()
-                            ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)]
-                            : 0.f;
-    if (std::fabs(static_cast<double>(bulge)) < 1e-12) {
-      area += 0.5 * (x0 * y1 - x1 * y0);
-      continue;
-    }
-    const BulgeArcSpan arc = BulgeArc(x0, y0, x1, y1, static_cast<double>(bulge));
-    if (!arc.valid) {
-      area += 0.5 * (x0 * y1 - x1 * y0);
-      continue;
-    }
-    area += 0.5 * arc.radius * arc.radius * arc.sweep;
-    area += 0.5 * (arc.cx * (y0 - y1) + x0 * (y1 - arc.cy) + x1 * (arc.cy - y0));
-  }
-  return area;
+  const std::vector<double>& bulge = st.drawing.userPolylineVertsBulge;
+  const size_t first = static_cast<size_t>(v0);
+  return SignedPlanArea(st.drawing.userPolylineVerts.data() + first * 3, static_cast<size_t>(v1 - v0),
+                        first < bulge.size() ? bulge.data() + first : nullptr,
+                        first < bulge.size() ? bulge.size() - first : 0);
 }
 
 double PolylinePathLength(const AppCommandState& st, int pi) {
@@ -110,9 +91,9 @@ double PolylinePathLength(const AppCommandState& st, int pi) {
     const size_t B = static_cast<size_t>(vb);
     if (B >= st.drawing.vertexCount())
       break;
-    const float bulge = static_cast<size_t>(va) < st.drawing.userPolylineVertsBulge.size()
+    const double bulge = static_cast<size_t>(va) < st.drawing.userPolylineVertsBulge.size()
                             ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)]
-                            : 0.f;
+                            : 0.0;
     total += BulgeSegmentLength(st.drawing.vertex(A).x, st.drawing.vertex(A).y,
                                 st.drawing.vertex(B).x, st.drawing.vertex(B).y,
                                 static_cast<double>(bulge));
@@ -195,6 +176,16 @@ std::string EvalEntityProperty(const AppCommandState& st, EntityKind kind, int i
   return "----";
 }
 
+/// A coordinate or elevation of a survey point: \p format is a printf one, and a plain ".2f" rounds as every readout does.
+std::string FormatPointCoordinate(std::string_view format, double value) {
+  int decimals = 0;
+  const char* last = format.data() + format.size() - 1;
+  if (format.size() >= 3 && format.front() == '.' && *last == 'f' &&
+      std::from_chars(format.data() + 1, last, decimals).ptr == last && decimals <= 12)
+    return FormatLinear(value, decimals);
+  return ApplyPrintfFormat(format, value);
+}
+
 std::string EvalSurveyPointProperty(const AppCommandState& st, int pointId, std::string_view propUpper,
                                     std::string_view format) {
   if (format.empty())
@@ -205,11 +196,11 @@ std::string EvalSurveyPointProperty(const AppCommandState& st, int pointId, std:
   if (propUpper == "NUMBER" || propUpper == "POINTNUMBER")
     return ApplyPrintfFormatInt(format, static_cast<long>(p->id));
   if (propUpper == "ELEVATION" || propUpper == "Z")
-    return ApplyPrintfFormat(format, p->elevation);
+    return FormatPointCoordinate(format, p->elevation);
   if (propUpper == "NORTHING" || propUpper == "Y")
-    return ApplyPrintfFormat(format, p->northing);
+    return FormatPointCoordinate(format, p->northing + st.drawing.worldDocumentOriginY);
   if (propUpper == "EASTING" || propUpper == "X")
-    return ApplyPrintfFormat(format, p->easting);
+    return FormatPointCoordinate(format, p->easting + st.drawing.worldDocumentOriginX);
   return "----";
 }
 
@@ -475,17 +466,52 @@ CadFieldContext CadFieldContextFromState(const AppCommandState& st) {
   return ctx;
 }
 
+namespace {
+/// \p number's fractions stacked, as an Architectural or Fractional style, or one with such alternate units, shows
+/// them unless it says "Not stacked": 11 3/4" is 11 with 3 over 4 beside it.
+std::string StackDimensionFraction(const std::string& number, const DimensionStyle& style) {
+  const std::string alternate = StyleFlag(style.props, "altEnabled") ? StyleProperty(style.props, "altFormat") : "";
+  if (style.unitFormat != DimUnitFormat::Architectural && style.unitFormat != DimUnitFormat::Fractional &&
+      alternate != "Architectural" && alternate != "Fractional")
+    return number;
+  const std::string format = StyleProperty(style.props, "fractionFormat", "Horizontal");
+  if (format == "Not stacked") return number;
+  const auto digit = [&](std::size_t i) { return i < number.size() && number[i] >= '0' && number[i] <= '9'; };
+  std::string out;
+  for (std::size_t i = 0; i < number.size();) {
+    std::size_t top = i, slash = i;
+    while (digit(slash)) ++slash;
+    std::size_t end = slash + 1;
+    while (digit(end)) ++end;
+    if (slash == top || slash >= number.size() || number[slash] != '/' || end == slash + 1) {
+      const std::size_t next = std::max(slash, i + 1);
+      out.append(number, i, next - i);
+      i = next;
+      continue;
+    }
+    if (out.size() > 1 && out.back() == ' ' && out[out.size() - 2] >= '0' && out[out.size() - 2] <= '9') out.pop_back();
+    const std::string scale = StyleProperty(style.props, "fractionHeightScale", "1");
+    const bool scaled = std::abs(StyleNumber(style.props, "fractionHeightScale", 1.0) - 1.0) > 1.0e-6;
+    if (scaled) out += "[[h:" + scale + "]]";
+    out += "[[stack]]" + number.substr(top, slash - top) + (format == "Diagonal" ? "#" : "/") +
+           number.substr(slash + 1, end - slash - 1) + "[[/stack]]";
+    if (scaled) out += "[[/h]]";
+    i = end;
+  }
+  return out;
+}
+}  // namespace
+
 std::string CadAnnotationResolvedText(const AppCommandState& st, const CadAnnotation& ann) {
   if ((ann.kind == CadAnnotation::Kind::DimLinear || ann.kind == CadAnnotation::Kind::DimAligned) && !ann.dimensionStyleName.empty()) {
-    float x1=0, y1=0, x2=0, y2=0, tx=0, ty=0, nx=0, ny=0;
+    double x1=0, y1=0, x2=0, y2=0, tx=0, ty=0, nx=0, ny=0;
     double measured = 0.0;  // issue #1668: keep measurement in double for display precision
     if (CadDimAnyGeometry(ann, &x1, &y1, &x2, &y2, &tx, &ty, &nx, &ny, &measured))
       {
-        const std::string number = DimensionStyles::FormatLinearDim(measured, CadDimensionStyleForAnnotation(st, ann));
-        if (ann.dimensionTextOverride.empty()) return number;
-        std::string text = ann.dimensionTextOverride;
-        if (const auto placeholder = text.find("<>"); placeholder != std::string::npos) text.replace(placeholder, 2, number);
-        return text;
+        const std::string number = StackDimensionFraction(
+            DimensionStyles::FormatLinearDim(measured, CadDimensionStyleForAnnotation(st, ann)),
+            CadDimensionStyleForAnnotation(st, ann));
+        return DimensionStyles::DimLabelText(ann.dimensionTextOverride, number);
       }
   }
   return CadFieldEvaluateWire(st, ann.text, CadFieldContextFromState(st));

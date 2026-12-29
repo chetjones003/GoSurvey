@@ -11,7 +11,7 @@ struct AppCommandState;
 
 inline constexpr const char* kViewportZoomScaleDwgPrefix = "GS_VZ_";
 
-[[nodiscard]] inline float CadViewportZoomScaleModelUnitsPerInch(const CadAnnotationScale& scale) {
+[[nodiscard]] inline double CadViewportZoomScaleModelUnitsPerInch(const CadAnnotationScale& scale) {
   return CadAnnotationScaleModelUnitsPerPlottedInch(scale);
 }
 
@@ -23,12 +23,12 @@ void EnsureDefaultViewportZoomScales(std::vector<CadAnnotationScale>& scales);
 /// 1" = 5000' list, in feet (INSUNITS 2, the default) or inches (1). A non-empty list is left alone.
 void EnsureStandardAnnotationScales(std::vector<CadAnnotationScale>& scales, int drawingInsUnits);
 
-[[nodiscard]] bool TryParseViewportZoomRatio(const std::string& text, float* paperUnits, float* drawingUnits);
+[[nodiscard]] bool TryParseViewportZoomRatio(const std::string& text, double* paperUnits, double* drawingUnits);
 
-bool AddViewportZoomScale(AppCommandState& st, const std::string& name, float paperUnits, float drawingUnits);
+bool AddViewportZoomScale(AppCommandState& st, const std::string& name, double paperUnits, double drawingUnits);
 
-[[nodiscard]] float ViewportZoomForModelUnitsPerInch(float modelUnitsPerInch, float viewportHeightPx,
-                                                       float dpiY);
+[[nodiscard]] float ViewportZoomForModelUnitsPerInch(double modelUnitsPerInch, float viewportHeightPx,
+                                                       double dpiY);
 
 /// Updates the drawing's current viewport zoom preset index only (status bar). Does not change
 /// \c viewportZoom or pan — wheel zoom and ZOOM commands stay independent (TASK-308 follow-up).
@@ -36,7 +36,7 @@ void SetCurrentViewportZoomScaleIndex(AppCommandState& st, int index);
 
 /// Sets the current preset and adjusts \c viewportZoom so the model view matches the ratio (tests
 /// and explicit zoom-to-scale callers only).
-void ApplyViewportZoomScaleIndex(AppCommandState& st, int index, float viewportHeightPx, float dpiY);
+void ApplyViewportZoomScaleIndex(AppCommandState& st, int index, float viewportHeightPx, double dpiY);
 
 /// Keeps \c currentViewportZoomScaleIndex valid for status-bar display. Does not change \c viewportZoom
 /// when the user has wheel-zoomed away from the preset (REQ-458).
