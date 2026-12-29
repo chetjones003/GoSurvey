@@ -52,6 +52,40 @@ TEST_CASE("A straight pipe is traced from end to end at its own size", "[pointcl
   }
 }
 
+TEST_CASE("The piece of a pipe under the cursor is found among other things", "[pointcloud][pipetrace]") {
+  for (const double r : {0.19, 0.53}) {
+    INFO(r);
+    PipeScan scan;
+    scan.pipe({{-5, 0, 5}, {5, 0, 5}}, r, 1.0);
+    scan.pipe({{1.0, -4, 5.0 - r - 0.3}, {1.0, 4, 5.0 - r - 0.3}}, 0.25, 1.0);  // one crossing under it
+    for (double x = -3; x < 3; x += 0.03)                                       // and a floor
+      for (double y = -3; y < 3; y += 0.03)
+        scan.add({x, y, 4.0});
+    const Vec3 at = scan.nearest({0.0, -0.5 * r, 5.0 + r});
+    std::vector<double> close;
+    for (std::size_t i = 0; i < scan.xyz.size(); i += 3)
+      if (const Vec3 p{scan.xyz[i], scan.xyz[i + 1], scan.xyz[i + 2]}; Length(Sub(p, at)) <= 2.0)
+        close.insert(close.end(), {p.x, p.y, p.z});
+    const pipetrace::Piece piece = pipetrace::PieceOfPipe(at, 2.0, close);
+    REQUIRE(piece.ok);
+    CHECK(piece.radius == Approx(r).margin(0.005));
+    for (const Vec3& end : {piece.from, piece.to}) {
+      CHECK(std::hypot(end.y, end.z - 5.0) < 0.02);
+      CHECK(std::fabs(end.x) > 1.5);
+      CHECK(std::fabs(end.x) < 2.1);
+    }
+  }
+}
+
+TEST_CASE("A floor is no piece of a pipe", "[pointcloud][pipetrace]") {
+  std::vector<double> xyz;
+  for (double x = -2; x < 2; x += 0.03)
+    for (double y = -2; y < 2; y += 0.03)
+      xyz.insert(xyz.end(), {x, y, 0.003 * std::sin(40 * x + 17 * y)});
+  CHECK_FALSE(pipetrace::PieceOfPipe({0, 0, 0}, 2.0, xyz).ok);
+  CHECK_FALSE(pipetrace::PieceOfPipe({0, 0, 0}, 2.0, {}).ok);
+}
+
 TEST_CASE("A pipe is followed through its bends, whatever their angle", "[pointcloud][pipetrace]") {
   PipeScan scan;
   const std::vector<Vec3> route{{0, 0, 5}, {10, 0, 5}, {10, 0, 12}, {14, 3, 12}, {22, 3.5, 12}};

@@ -640,4 +640,53 @@ Trace TracePipe(const Vec3& at, const Settings& settings, const PointsNear& poin
   return trace;
 }
 
+Piece PieceOfPipe(const Vec3& at, double reach, const std::vector<double>& xyz) {
+  Settings settings;
+  settings.largestRadius = reach;
+  settings.smallestRadius = std::min(settings.smallestRadius, 0.1 * reach);
+  const auto seed = FindSeed(at, settings, [&](const Vec3& middle, double radius, std::vector<double>* out) {
+    for (std::size_t i = 0; i + 2 < xyz.size(); i += 3)
+      if (Length(Sub({xyz[i], xyz[i + 1], xyz[i + 2]}, middle)) <= radius)
+        out->insert(out->end(), xyz.begin() + i, xyz.begin() + i + 3);
+    return true;
+  });
+  if (!seed)
+    return {};
+
+  // Farther along it and nearer its wall each time, as the direction and the size get better. The size is only rough at first.
+  Vec3 on = seed->at, dir = seed->dir;
+  double r = seed->r;
+  std::vector<double> along;
+  for (const auto& [share, thick] : {std::pair{0.5, 0.25}, {1.0, 0.2}, {1.0, 0.1}, {1.0, 0.1}}) {
+    std::vector<double> skin;
+    along.clear();
+    for (std::size_t i = 0; i + 2 < xyz.size(); i += 3) {
+      const Vec3 p{xyz[i], xyz[i + 1], xyz[i + 2]}, off = Sub(p, on);
+      const double t = Dot(off, dir);
+      if (std::fabs(t) > share * reach || std::fabs(Length(Sub(off, Scale(dir, t))) - r) > std::max(3.0 * seed->noise, thick * r))
+        continue;
+      skin.insert(skin.end(), {p.x, p.y, p.z});
+      along.push_back(t);
+    }
+    const cylinderfit::FitResult fit = cylinderfit::FitCylinderAxisLeastSquares(Thinned(skin, kMostFitPoints), {30, 0.15});
+    if (!fit.ok || std::fabs(fit.radius - r) > 0.25 * r)
+      break;
+    const Vec3 way{fit.axisX, fit.axisY, fit.axisZ}, middle{fit.centerX, fit.centerY, fit.centerZ};
+    const Vec3 moved = Add(middle, Scale(way, Dot(Sub(on, middle), way)));
+    for (double& t : along)
+      t = Dot(Sub(Add(on, Scale(dir, t)), moved), way);
+    on = moved, dir = way, r = fit.radius;
+  }
+  if (along.empty())
+    return {};
+  std::sort(along.begin(), along.end());
+  const auto start = std::lower_bound(along.begin(), along.end(), Dot(Sub(at, on), dir));
+  std::size_t last = std::min<std::size_t>(start - along.begin(), along.size() - 1), first = last;
+  while (first > 0 && along[first] - along[first - 1] <= r)
+    --first;
+  while (last + 1 < along.size() && along[last + 1] - along[last] <= r)
+    ++last;
+  return {true, r, seed->noise, Add(on, Scale(dir, along[first])), Add(on, Scale(dir, along[last]))};
+}
+
 }  // namespace pipetrace

@@ -36,6 +36,7 @@ While the command runs, `SQUARE`, `SCANNED`, `TOLERANCE 2`, `OUTLINE OFF` and `M
 ## Good to know
 
 - The face ends where the scan does, or 150 feet from the click. Something that hides its edge is cut out of it.
+- The outline leaves out notches and spurs narrower than the scan can show, and has up to about 40 sides on a small face.
 - Round shells are refused: use [[Commands/pointcloudtank]] or [[Commands/pointcloudpipe]].
 - Two faces meet when both come within about 3 inches of the line, so a fillet or caulk between them does no harm. A
   wall with a doorway gets a line on each side of it.

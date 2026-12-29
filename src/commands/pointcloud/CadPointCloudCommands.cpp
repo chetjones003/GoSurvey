@@ -2,6 +2,7 @@
 #include "CadCoordinateFrame.hpp"
 #include "GoSurvey/PointCloud/Octree.hpp"
 #include "GoSurvey/PointCloud/CylinderFit.hpp"
+#include "GoSurvey/PointCloud/PipeTrace.hpp"
 #include <GoSurvey/IO/PointCloudCacheImport.hpp>
 #include <GoSurvey/IO/PointCloudFormats.hpp>
 #include <GoSurvey/IO/ModelImport.hpp>
@@ -35,6 +36,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -618,15 +620,13 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
   // Search radius for BOTH steps below: locating a real point near the cursor at all, and then the
   // fit neighborhood around it. One radius for both is deliberate — step 1 only has to land
   // anywhere on the same pipe for step 2's neighborhood (centred on step 1's own answer) to still
-  // cover real cylinder surface. Ribbon-exposed (Point Cloud tab, "Centerline" section) — field-
-  // tested on a real 188M-point plant scan: the shipped default of 2.0 ft found 56,238 real points
-  // in one neighborhood, spanning more than one member (a crossing beam, a bend, a bracket), which
-  // is what made it configurable rather than a hand-picked constant.
+  // cover real cylinder surface. Ribbon-exposed (Point Cloud tab, "Centerline" section).
   const double radius = std::max(0.05, st.extractCenterlineSearchRadiusFt);
   const double r2 = radius * radius;
   const cylinderfit::FitParams fitParams{12, std::max(0.01, st.extractCenterlineMaxResidualRatio)};
 
-  // 1. Nearest REAL point to the ray, across every visible point cloud. A multi-hundred-million-
+  // 1. The REAL point under the cursor nearest the eye, or without one the nearest to the ray,
+  // across every visible point cloud. A multi-hundred-million-
   // point scan's bounded REQ-171 preview sample is field-tested too sparse for this on its own — a
   // 188M-point scan strided to a 2M preview left the nearest PREVIEW point routinely many feet from
   // the ray even sitting squarely on a visible pipe, failing the pixel-derived hover tolerance
@@ -638,16 +638,21 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
   int bestCloud = -1;
   double bestD2 = 1e300;
   double bestX = 0, bestY = 0, bestZ = 0;
-  const bool anyCacheOpenFailed = !ForEachScanPointNear(st, ray, radius, [&](int cloud, const ray3d::Vec3& p) {
-    const double d = ray3d::RayPointDistance(ray, p);
-    if (d * d < bestD2) {
-      bestD2 = d * d;
-      bestCloud = cloud;
-      bestX = p.x;
-      bestY = p.y;
-      bestZ = p.z;
-    }
-  });
+  bool anyCacheOpenFailed = false;
+  if (ray3d::Vec3 front; pointcloudcmd::ScanPointUnder(st, ray, &front, &bestCloud)) {
+    std::tie(bestX, bestY, bestZ, bestD2) = std::make_tuple(front.x, front.y, front.z, 0.0);
+  } else {
+    anyCacheOpenFailed = !ForEachScanPointNear(st, ray, radius, [&](int cloud, const ray3d::Vec3& p) {
+      const double d = ray3d::RayPointDistance(ray, p);
+      if (d * d < bestD2) {
+        bestD2 = d * d;
+        bestCloud = cloud;
+        bestX = p.x;
+        bestY = p.y;
+        bestZ = p.z;
+      }
+    });
+  }
   if (bestCloud < 0) {
     sess->hoverDiag =
         anyCacheOpenFailed ? "no visible point cloud (its out-of-core cache failed to open)"
@@ -709,9 +714,21 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
     }
   }
 
-  const cylinderfit::FitResult fit = cylinderfit::FitCylinderAxisLeastSquares(neighborhood, fitParams);
+  // The pipe the cursor is on, whatever else is near it. Where the points are too sparse for that, one fit to all of them.
+  if (const pipetrace::Piece piece = pipetrace::PieceOfPipe({cx, cy, cz}, radius, neighborhood);
+      piece.ok && piece.noise <= fitParams.maxResidualToRadiusRatio * piece.radius) {
+    sess->hoverValid = true;
+    std::tie(sess->p0X, sess->p0Y, sess->p0Z) = std::tie(piece.from.x, piece.from.y, piece.from.z);
+    std::tie(sess->p1X, sess->p1Y, sess->p1Z) = std::tie(piece.to.x, piece.to.y, piece.to.z);
+    sess->radius = piece.radius;
+    return;
+  }
+
+  constexpr std::size_t kSparse = 3000;
+  const std::size_t n = neighborhood.size() / 3;
+  const cylinderfit::FitResult fit =
+      n <= kSparse ? cylinderfit::FitCylinderAxisLeastSquares(neighborhood, fitParams) : cylinderfit::FitResult{};
   if (!fit.ok) {
-    const size_t n = neighborhood.size() / 3;
     sess->hoverDiag =
         n < 12 ? "only " + std::to_string(n) + " points in the neighborhood (need at least 12)"
                : std::to_string(n) + " points nearby, but they don't fit a cylinder closely enough";

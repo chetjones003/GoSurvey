@@ -378,11 +378,9 @@
   // Active hover fit and neighborhood-query cache live in stepengine::ExtractCenterlineSession.
   /// Session-global, ribbon-exposed fit parameters (Point Cloud contextual tab, "Centerline"
   /// section) — same session-global shape as \ref pointCloudDisplay above, and for the same reason:
-  /// a real scan's pipe size and noise level vary drawing to drawing (field-tested: the shipped
-  /// default of 2.0 ft/0.15 was far too loose on a real 188M-point plant scan, catching 56,238
-  /// points spanning more than one member before it was hand-tuned down to 0.6 ft/0.2 — a value
-  /// that will not fit every scan either).
-  double extractCenterlineSearchRadiusFt = 0.6;
+  /// a real scan's pipe size and noise level vary drawing to drawing. The radius only has to be big
+  /// enough for the pipe: ef pipetrace::PieceOfPipe leaves out what else is near.
+  double extractCenterlineSearchRadiusFt = 2.0;
   double extractCenterlineMaxResidualRatio = 0.2;
   /// Shared lazy-open `.gscloud` out-of-core cache handles (ADR-060), used by EXTRACTCENTERLINE
   /// and REQ-348 PointCloud object snap (`CadSnap::FindBest`). Keyed by \ref cachePath so a

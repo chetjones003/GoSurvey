@@ -29,6 +29,7 @@ While the command runs, `SQUARE`, `SCANNED`, `TOLERANCE 2`, `SIZE 4in`, `SIZE AU
 | **Off the scan** | How far the scan points are from the pipe as it will be drawn, on average and at worst |
 | **Level**, **Plumb**, **At 45 degrees**, **45 and 90** | How many straights and bends are within the tolerance of that, and the worst of them |
 | **Kept sloping**, **Kept as bent** | The ones too far off to square up, and by how much |
+| **Nearly straight** | Joints that turn by less than the tolerance. They are no bends |
 | **Bend radius** | Measured, the middle one where they differ, and what a long-radius elbow has |
 | **Elbows** | How many bends became elbows |
 | **Left as bent pipe** | Bends near 45 or 90 degrees that did not, and why: an elbow would run into the next one, a flange or the end, both straights slope so the turn is not exact, or the pipe is not of standard diameter |
@@ -51,6 +52,7 @@ are elbows from the standard parts wherever they fit, and each length of pipe be
 - Pipe from 1/2 to 24 inches. About a third of the way round must have been scanned where you click.
 - Gaps of up to 3 feet, at a hanger or in a shadow, are bridged.
 - Socket-weld and threaded elbows are not told apart from butt-weld ones. Replace them from [[Commands/pipefit]] if you need to.
+- Something round but uneven, such as a ladder cage, is refused.
 - Branches are not found from the main pipe. Click each one.
 - The drawing has to be in feet.
 
