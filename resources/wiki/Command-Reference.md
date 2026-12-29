@@ -428,7 +428,7 @@ for a compact list inside the program.
 | `POINTCLOUDPOINT` | `PCPOINT` | Make a survey point at each scan point clicked | [[Commands/pointcloudpoint]] |
 | `POINTCLOUDPOLE` | `PCPOLE` | Measure a scanned pole, tree or sign, draw it and put a survey point at its foot | [[Commands/pointcloudpole]] |
 | `POINTCLOUDSLICE` | `PCSLICE` | Show only a thin slice of the scans, to draw on | [[Commands/pointcloudslice]] |
-| `POINTCLOUDSTEEL` | `PCSTEEL` | Find the AISC shape of a scanned member and draw it | [[Commands/pointcloudsteel]] |
+| `POINTCLOUDSTEEL` | `PCSTEEL` | Find the AISC or European shape of a scanned member and draw it | [[Commands/pointcloudsteel]] |
 | `POINTCLOUDSTRAY` | `PCSTRAY` | Find stray scan points, mark them as Noise and hide them | [[Commands/pointcloudstray]] |
 | `POINTCLOUDSURFACE` | `PCSURFACE` | Make a surface from a scan and keep the two linked | [[Commands/pointcloudsurface]] |
 | `POINTCLOUDTANK` | `PCTANK` | Measure a scanned tank or vessel, with its volume by height, and draw it | [[Commands/pointcloudtank]] |

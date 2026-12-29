@@ -304,14 +304,17 @@ const std::vector<double>* ScanShapePreview(const AppCommandState& st) {
   return session ? session->preview() : nullptr;
 }
 
-void TickScanShape(AppCommandState& st, std::vector<std::string>& log) {
+namespace {
+
+/// Takes the result of the worker, when it is done, to the command that asked.
+void TakeScanShape(AppCommandState& st, std::vector<std::string>& log) {
   if (!st.pointCloudShapeAsync || !st.pointCloudShapeAsync->done.load(std::memory_order_acquire))
     return;
   const std::unique_ptr<ShapeJob> run = std::move(st.pointCloudShapeAsync);
   run->thread.join();
   auto* session = st.sessionAs<stepengine::ScanShapeSession>();
   if (!session || run->stopped())
-    return;  // the command it was for ended meanwhile
+    return;  // the command it was for ended meanwhile, or wants something else
   std::string why = run->error;
   if (why.empty() && !StillShown(st, run->clouds))
     why = "the point cloud was changed meanwhile; click it again.";
@@ -319,7 +322,15 @@ void TickScanShape(AppCommandState& st, std::vector<std::string>& log) {
     log.push_back(std::string(session->verb()) + " - " + why);
     return;
   }
-  session->found(st, std::move(run->found), run->at, std::move(run->clouds), log);
+  session->found(st, std::move(run->found), run->at, log);
+}
+
+}  // namespace
+
+void TickScanShape(AppCommandState& st, std::vector<std::string>& log) {
+  TakeScanShape(st, log);
+  if (auto* session = st.sessionAs<stepengine::ScanShapeSession>())
+    session->lookAgainIfDue(st, log);
 }
 
 namespace stepengine {
@@ -357,7 +368,7 @@ StepSubmitResult ScanShapeSession::onText(AppCommandState& st, const std::string
   in >> word >> value >> more;
   const ScanShapeSquare now = square(st);
   double number = 0.0;
-  bool known = false;
+  bool known = false, again = false;
   if (more.empty()) {  // "SIZE 1 1/2" is not 1 inch
     if ((word == "square" || word == "scanned") && value.empty()) {
       setSquare(st, word == "square", now.tolerance);
@@ -376,8 +387,10 @@ StepSubmitResult ScanShapeSession::onText(AppCommandState& st, const std::string
         } else if (Lower(o.word) == word) {
           known = !value.empty() && (!IsSwitch(o) || value == "on" || value == "off") && setOption(st, word, value);
         }
-        if (known)
+        if (known) {
+          again = o.looksAgain && Lower(o.value) != value;
           break;
+        }
       }
     }
   }
@@ -387,6 +400,16 @@ StepSubmitResult ScanShapeSession::onText(AppCommandState& st, const std::string
     for (const ScanShapeOption& o : options(st))
       usage += ", " + Usage(o);
     log.push_back(usage + ".");
+    return StepSubmitResult::Handled;
+  }
+  if (again && !from_.empty()) {
+    if (st.pointCloudShapeAsync)
+      st.pointCloudShapeAsync->cancelRequested.store(true, std::memory_order_release);  // it looks for the wrong thing
+    has_ = false;
+    lookAgainDue_ = true;
+    lookAgainIfDue(st, log);
+    if (lookAgainDue_ && !st.pointCloudShapeAsync)
+      log.push_back(std::string(verb()) + " - it is looked for again when the scan being read is done.");
     return StepSubmitResult::Handled;
   }
   if (has_)
@@ -414,6 +437,7 @@ StepSubmitResult ScanShapeSession::onBlankEnter(AppCommandState& st, std::vector
   }
   log.push_back(std::string(verb()) + " - " + (note.empty() ? "placed " + review_.title : note) + ".");
   has_ = false;
+  from_.clear();
   log.push_back(currentStep(st).prompt);
   return StepSubmitResult::Handled;
 }
@@ -421,21 +445,38 @@ StepSubmitResult ScanShapeSession::onBlankEnter(AppCommandState& st, std::vector
 void ScanShapeSession::onViewportPick(AppCommandState& st, const StepPickInput& pick, std::vector<std::string>& log) {
   if (!MayAddShape(st, verb(), log) || !NoScanJobRunning(st, verb(), log))
     return;
-  auto run = std::make_unique<ShapeJob>();
-  if (!ScanPointUnder(st, SightOf(pick), &run->at)) {
+  Vec3 at;
+  if (!ScanPointUnder(st, SightOf(pick), &at)) {
     log.push_back(std::string(verb()) + " - there is no scan point there.");
     return;
   }
+  Clouds clouds;
   for (std::size_t i = 0; i < st.drawing.cadPointClouds.size(); ++i)
     if (const auto& pc = st.drawing.cadPointClouds[i]; pc && PointCloudVisible(st, i)) {
       if (pc->hasOutOfCoreCache())
-        run->clouds.push_back(pc);
+        clouds.push_back(pc);
       else
         log.push_back(std::string(verb()) + " - a cloud without its .gscloud cache was left out; attach the scan again.");
     }
-  if (run->clouds.empty())
+  if (!clouds.empty())
+    look(st, at, std::move(clouds), log);
+}
+
+void ScanShapeSession::lookAgainIfDue(AppCommandState& st, std::vector<std::string>& log) {
+  if (!lookAgainDue_ || ScanJobRunning(st))
     return;
-  has_ = false;
+  lookAgainDue_ = false;
+  if (!StillShown(st, from_))
+    log.push_back(std::string(verb()) + " - the point cloud was changed meanwhile; click it again.");
+  else if (MayAddShape(st, verb(), log))
+    look(st, clicked_, from_, log);
+}
+
+void ScanShapeSession::look(AppCommandState& st, const Vec3& at, Clouds clouds, std::vector<std::string>& log) {
+  auto run = std::make_unique<ShapeJob>();
+  run->at = clicked_ = at;
+  run->clouds = from_ = std::move(clouds);
+  has_ = lookAgainDue_ = false;
   log.push_back(std::string(verb()) + " - " + GoingOn(tool_.working) + "...");
   run->thread = std::thread([job = run.get(), find = finder(st)] {
     try {
@@ -453,18 +494,17 @@ void ScanShapeSession::onViewportPick(AppCommandState& st, const StepPickInput& 
 void ScanShapeSession::onCancel(AppCommandState& st, std::vector<std::string>&) { onReset(st); }
 
 void ScanShapeSession::onReset(AppCommandState& st) {
-  has_ = false;
+  has_ = lookAgainDue_ = false;
   if (st.pointCloudShapeAsync)
     st.pointCloudShapeAsync->cancelRequested.store(true, std::memory_order_release);
 }
 
-void ScanShapeSession::found(AppCommandState& st, std::any found, const Vec3& clicked, Clouds clouds, std::vector<std::string>& log) {
+void ScanShapeSession::found(AppCommandState& st, std::any found, const Vec3& clicked, std::vector<std::string>& log) {
   if (const std::string why = take(st, std::move(found), clicked); !why.empty()) {
     log.push_back(std::string(verb()) + " - " + why);
     return;
   }
   has_ = true;
-  from_ = std::move(clouds);
   remake(st, log);
   log.push_back(currentStep(st).prompt);
 }

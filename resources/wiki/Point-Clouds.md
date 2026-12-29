@@ -52,7 +52,7 @@ For a surface of the ground: press **Find Ground**, check the colors, correct wh
 |---|---|
 | [[Commands/pointcloudpipe]] | Click a pipe to draw it, bends and flanges included |
 | [[Commands/pointcloudflange]] | Put a standard flange or nozzle on a scanned one |
-| [[Commands/pointcloudsteel]] | Click a beam, column, channel, angle or tube to draw it as its AISC shape |
+| [[Commands/pointcloudsteel]] | Click a beam, column, channel, angle or tube to draw it as its AISC or European shape |
 | [[Commands/pointcloudtank]] | Click a tank or vessel for its size, lean, out-of-round and volume by height |
 | [[Commands/pointcloudface]] | Click a wall, slab or plate to outline it, and draw where faces meet |
 | [[Commands/pointcloudedge]] | Click a curb, pavement edge or break in the ground to follow it |

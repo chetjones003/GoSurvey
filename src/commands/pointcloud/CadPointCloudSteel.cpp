@@ -3,7 +3,6 @@
 #include "CadCommandsInternal.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
-#include <GoSurvey/Document/StandardSteelShapes.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -19,78 +18,116 @@ using ray3d::Vec3;
 
 namespace {
 
-/// The types a user can choose, in the order of `SteelFamily`.
-const std::vector<std::string> kTypes{"W", "C", "L", "HSS"};
+/// What this command needs of a standard.
+struct Tables {
+  std::vector<std::string> types;  ///< a user can choose. Those of AISC are in the order of `SteelFamily`
+  std::vector<pointcloud::SteelSection> sections;  ///< the shapes as the finder wants them, in the same order. Their kind is the type
+};
 
-/// The standard shapes as the finder wants them, in the same order.
-const std::vector<pointcloud::SteelSection>& Sections() {
-  static const std::vector<pointcloud::SteelSection> all = [] {
-    std::vector<pointcloud::SteelSection> out;
-    for (const StandardSteelShape& s : StandardSteelShapes())
-      out.push_back({SteelOutline(s), static_cast<int>(s.family)});
-    return out;
-  }();
-  return all;
+/// All European shapes here are I and H shapes, and their names start with the type.
+std::size_t TypeOf(SteelStandard standard, const std::vector<std::string>& types, const StandardSteelShape& shape) {
+  if (standard == SteelStandard::Aisc)
+    return static_cast<std::size_t>(shape.family);
+  return static_cast<std::size_t>(std::find(types.begin(), types.end(), shape.name.substr(0, 3)) - types.begin());
 }
-const StandardSteelShape& ShapeOf(const pointcloud::SteelFit& fit) { return StandardSteelShapes()[fit.shape]; }
+
+const Tables& TablesOf(SteelStandard standard) {
+  const auto make = [](SteelStandard of, std::vector<std::string> types) {
+    Tables out{std::move(types), {}};
+    for (const StandardSteelShape& s : StandardSteelShapes(of))
+      out.sections.push_back({SteelOutline(s), static_cast<int>(TypeOf(of, out.types, s))});
+    return out;
+  };
+  static const Tables aisc = make(SteelStandard::Aisc, {"W", "C", "L", "HSS"}), european = make(SteelStandard::European, {"IPE", "HEA", "HEB", "HEM"});
+  return standard == SteelStandard::European ? european : aisc;
+}
 
 bool SameOutside(const StandardSteelShape& a, const StandardSteelShape& b) {
   return a.family == b.family && a.depth == b.depth && a.width == b.width;
 }
 
-/// The wall of a tube cannot be seen. A quarter of an inch is taken, or what is made nearest to that.
-const pointcloud::SteelFit& WithUsualWall(const std::vector<pointcloud::SteelFit>& fits, const pointcloud::SteelFit& fit) {
-  if (ShapeOf(fit).family != SteelFamily::Tube)
-    return fit;
-  constexpr double kUsual = 0.25 / 12.0;
-  const pointcloud::SteelFit* best = &fit;
-  for (const pointcloud::SteelFit& f : fits)
-    if (SameOutside(ShapeOf(f), ShapeOf(fit)) && std::fabs(ShapeOf(f).web - kUsual) < std::fabs(ShapeOf(*best).web - kUsual))
-      best = &f;
-  return *best;
-}
-
-std::string Inches(double feet) { return Text("%.2f in", 12.0 * feet); }
-
 }  // namespace
 
 void RunPointCloudSteel(AppCommandState& st, const std::string&, std::vector<std::string>& log) {
-  Start(st, std::make_unique<stepengine::PointCloudSteelSession>(), log);
+  Start(st, std::make_unique<stepengine::PointCloudSteelSession>(st.pointCloudSteelEuropean ? SteelStandard::European : SteelStandard::Aisc), log);
 }
 
 namespace stepengine {
 
-PointCloudSteelSession::PointCloudSteelSession()
+PointCloudSteelSession::PointCloudSteelSession(SteelStandard standard)
     : ScanShapeSession({"POINTCLOUDSTEEL", "Steel from Point Cloud", "click a scanned beam, column, brace, angle or tube",
-                        "Its shape is looked up in the AISC tables, and it is followed to both ends.", "Looking for the shape and the ends"}) {}
+                        "Its shape is looked up in the AISC or the European tables, and it is followed to both ends.", "Looking for the shape and the ends"}),
+      standard_(standard) {}
+
+const StandardSteelShape& PointCloudSteelSession::shapeOf(const pointcloud::SteelFit& fit) const { return StandardSteelShapes(standard_)[fit.shape]; }
+
+bool PointCloudSteelSession::isType(const StandardSteelShape& shape) const {
+  const std::vector<std::string>& types = TablesOf(standard_).types;
+  return type_ == "Auto" || types[TypeOf(standard_, types, shape)] == type_;
+}
+
+/// The wall of a tube cannot be seen. A quarter of an inch is taken, or what is made nearest to that.
+const pointcloud::SteelFit& PointCloudSteelSession::withUsualWall(const pointcloud::SteelFit& fit) const {
+  if (shapeOf(fit).family != SteelFamily::Tube)
+    return fit;
+  constexpr double kUsual = 0.25 / 12.0;
+  const pointcloud::SteelFit* best = &fit;
+  for (const pointcloud::SteelFit& f : steel_.fits)
+    if (SameOutside(shapeOf(f), shapeOf(fit)) && std::fabs(shapeOf(f).web - kUsual) < std::fabs(shapeOf(*best).web - kUsual))
+      best = &f;
+  return *best;
+}
+
+std::string PointCloudSteelSession::sizeText(double feet) const {
+  return standard_ == SteelStandard::European ? Text("%.1f mm", 304.8 * feet) : Text("%.2f in", 12.0 * feet);
+}
 
 std::vector<ScanShapeOption> PointCloudSteelSession::options(const AppCommandState&) const {
-  ScanShapeOption type{"TYPE", "Type", "W: every I and H shape (W, M, S, HP). C: channels (C, MC). L: angles. HSS: square and rectangular tube.\nAuto takes the one that fits best.",
+  ScanShapeOption tables{"TABLES", "Tables", "AISC: American shapes, angles and tube.\nEuropean: HEA, HEB, HEM and IPE beams and columns.\nThey are not mixed, as some sizes of one are nearly those of the other. A change looks at the same member again.",
+                         {"AISC", "European"}, standard_ == SteelStandard::European ? "European" : "AISC"};
+  tables.looksAgain = true;
+  const std::vector<std::string>& types = TablesOf(standard_).types;
+  ScanShapeOption type{"TYPE", "Type", "W: every I and H shape (W, M, S, HP). C: channels (C, MC). L: angles. HSS: square and rectangular tube.\nIPE, HEA, HEB and HEM: the European ones.\nAuto takes the one that fits best.",
                        {"Auto"}, type_, true};
-  type.choices.insert(type.choices.end(), kTypes.begin(), kTypes.end());
+  type.choices.insert(type.choices.end(), types.begin(), types.end());
   ScanShapeOption size{"SIZE", "Size", "The sizes that fit, the best first, then the others of its type. Neighbours can differ by less than a scan shows, so check it against a tape or a drawing.",
                        {"Auto"}, drawnSize_, true};
   for (const pointcloud::SteelFit& f : steel_.fits)
-    if ((type_ == "Auto" || kTypes[static_cast<std::size_t>(ShapeOf(f).family)] == type_))
-      size.choices.push_back(ShapeOf(f).name);
+    if (isType(shapeOf(f)))
+      size.choices.push_back(shapeOf(f).name);
   // Then the rest of its type, for when the drawings say so.
-  if (const StandardSteelShape* drawn = drawnSize_.empty() ? nullptr : FindStandardSteelShape(drawnSize_))
-    for (const StandardSteelShape& s : StandardSteelShapes())
-      if (s.family == drawn->family && std::find(size.choices.begin(), size.choices.end(), s.name) == size.choices.end())
+  if (const StandardSteelShape* drawn = drawnSize_.empty() ? nullptr : FindStandardSteelShape(drawnSize_, standard_))
+    for (const StandardSteelShape& s : StandardSteelShapes(standard_))
+      if (TypeOf(standard_, types, s) == TypeOf(standard_, types, *drawn) && std::find(size.choices.begin(), size.choices.end(), s.name) == size.choices.end())
         size.choices.push_back(s.name);
-  return {type, size};
+  return {tables, type, size};
 }
 
-bool PointCloudSteelSession::setOption(AppCommandState&, const std::string& word, const std::string& value) {
-  if (word == "type") {
-    const auto type = std::find_if(kTypes.begin(), kTypes.end(), [&](const std::string& t) { return StringUtil::toLowerAsciiCopy(t) == value; });
-    if (type == kTypes.end() && value != "auto")
+bool PointCloudSteelSession::setOption(AppCommandState& st, const std::string& word, const std::string& value) {
+  if (word == "tables") {
+    if (value != "aisc" && value != "european")
       return false;
-    type_ = type == kTypes.end() ? "Auto" : *type;
+    const bool european = value == "european";
+    if (european != st.pointCloudSteelEuropean) {  // what was found has the numbers of the other tables
+      steel_ = {};
+      type_ = "Auto";
+      size_.clear();
+      drawnSize_.clear();
+    }
+    st.pointCloudSteelEuropean = european;
+    standard_ = european ? SteelStandard::European : SteelStandard::Aisc;
+    return true;
+  }
+  if (word == "type") {
+    const std::vector<std::string>& types = TablesOf(standard_).types;
+    const auto type = std::find_if(types.begin(), types.end(), [&](const std::string& t) { return StringUtil::toLowerAsciiCopy(t) == value; });
+    if (type == types.end() && value != "auto")
+      return false;
+    type_ = type == types.end() ? "Auto" : *type;
     size_.clear();
     return true;
   }
-  const StandardSteelShape* shape = value == "auto" ? nullptr : FindStandardSteelShape(value);
+  const StandardSteelShape* shape = value == "auto" ? nullptr : FindStandardSteelShape(value, standard_);
   if (!shape && value != "auto")
     return false;
   size_ = shape ? shape->name : std::string();
@@ -98,14 +135,19 @@ bool PointCloudSteelSession::setOption(AppCommandState&, const std::string& word
 }
 
 ScanShapeSession::Finder PointCloudSteelSession::finder(const AppCommandState&) const {
-  return [](const Vec3& at, const pointcloud::PointsNear& pointsNear) -> std::any { return pointcloud::FindSteel(at, Sections(), {}, pointsNear); };
+  return [&sections = TablesOf(standard_).sections](const Vec3& at, const pointcloud::PointsNear& pointsNear) -> std::any {
+    return pointcloud::FindSteel(at, sections, {}, pointsNear);
+  };
 }
 
 std::string PointCloudSteelSession::take(const AppCommandState&, std::any found, const Vec3&) {
   auto steel = std::any_cast<pointcloud::ScannedSteel>(std::move(found));
-  if (!steel.ok)
-    return "no AISC steel shape that fits the scan was found there. Click a face of the member, away from its connections, where at least two of its sides were scanned and more than 2 feet of its length. "
-           "Steel made to another standard, such as European HE and IPE, is not in the tables.";
+  if (!steel.ok) {
+    const bool european = standard_ == SteelStandard::European;
+    return std::string("no ") + (european ? "European HE or IPE" : "AISC steel") +
+           " shape that fits the scan was found there. Click a face of the member, away from its connections, where at least two of its sides were scanned and more than 2 feet of its length. " +
+           (european ? "Channels, angles and tube are only in the American tables: TABLES AISC." : "For European HE and IPE shapes, use TABLES EUROPEAN.");
+  }
   steel_ = std::move(steel);
   type_ = "Auto";
   size_.clear();
@@ -115,17 +157,17 @@ std::string PointCloudSteelSession::take(const AppCommandState&, std::any found,
 std::optional<pointcloud::SteelFit> PointCloudSteelSession::chosenFit() const {
   if (!size_.empty()) {
     for (const pointcloud::SteelFit& f : steel_.fits)
-      if (ShapeOf(f).name == size_)
+      if (shapeOf(f).name == size_)
         return f;
-    const auto shape = static_cast<std::size_t>(FindStandardSteelShape(size_) - StandardSteelShapes().data());
-    auto fit = pointcloud::FitSteelSection(steel_, Sections()[shape]);
+    const auto shape = static_cast<std::size_t>(FindStandardSteelShape(size_, standard_) - StandardSteelShapes(standard_).data());
+    auto fit = pointcloud::FitSteelSection(steel_, TablesOf(standard_).sections[shape]);
     if (fit)
       fit->shape = shape;
     return fit;
   }
   for (const pointcloud::SteelFit& f : steel_.fits)
-    if (type_ == "Auto" || kTypes[static_cast<std::size_t>(ShapeOf(f).family)] == type_)
-      return WithUsualWall(steel_.fits, f);
+    if (isType(shapeOf(f)))
+      return withUsualWall(f);
   return std::nullopt;
 }
 
@@ -165,9 +207,9 @@ void PointCloudSteelSession::addSizeRow(const char* what, double standard, bool 
     return v[v.size() / 2];
   };
   if (low.size() < kEnough || high.size() < kEnough)
-    addRow(what, Inches(standard) + " for this size; only one side was scanned");
+    addRow(what, sizeText(standard) + " for this size; only one side was scanned");
   else
-    addRow(what, Inches(middle(high) - middle(low)) + " measured, " + Inches(standard) + " for this size");
+    addRow(what, sizeText(middle(high) - middle(low)) + " measured, " + sizeText(standard) + " for this size");
 }
 
 void PointCloudSteelSession::makeReview(const AppCommandState& st) {
@@ -179,29 +221,29 @@ void PointCloudSteelSession::makeReview(const AppCommandState& st) {
     review_.why = size_.empty() ? "no " + type_ + " shape fits what was scanned" : size_ + " does not fit what was scanned";
     return;
   }
-  const StandardSteelShape& shape = ShapeOf(*fit);
+  const StandardSteelShape& shape = shapeOf(*fit);
   drawnSize_ = shape.name;
   const ScanShapeSquare squared = square(st);
   const pointcloud::SteelPlace scanned = pointcloud::PlaceOf(steel_, *fit);
   const pointcloud::SteelPlace drawn = squared.on ? pointcloud::SquareSteel(scanned, squared.tolerance) : scanned;
   const Vec3 along = Sub(drawn.to, drawn.from);
   const double length = Length(along);
-  // An L, an M, an S, an H: said by their letters.
-  review_.title = (std::string("LMSH").find(shape.name.front()) != std::string::npos ? "an " : "a ") + shape.name + " " + FormatLinear(length, st.displayLinearPrecision) + " long";
+  // An L, an M, an S, an H, an I: said by their letters.
+  review_.title = (std::string("LMSHI").find(shape.name.front()) != std::string::npos ? "an " : "a ") + shape.name + " " + FormatLinear(length, st.displayLinearPrecision) + " long";
 
   std::vector<double> off;
   for (std::size_t i = 0; i + 2 < steel_.points.size(); i += 3)
-    off.push_back(pointcloud::DistanceToSteel(Sections()[fit->shape], drawn, PointAt(steel_.points, i / 3)));
+    off.push_back(pointcloud::DistanceToSteel(TablesOf(standard_).sections[fit->shape], drawn, PointAt(steel_.points, i / 3)));
   addRow("Off the scan", OffTheScan(st, off));
-  addSizeRow("Depth", shape.depth, false, Sections()[fit->shape], scanned);
-  addSizeRow("Width", shape.width, true, Sections()[fit->shape], scanned);
+  addSizeRow("Depth", shape.depth, false, TablesOf(standard_).sections[fit->shape], scanned);
+  addSizeRow("Width", shape.width, true, TablesOf(standard_).sections[fit->shape], scanned);
   if (shape.family == SteelFamily::Tube)
-    addRow("Wall", Inches(shape.web) + ". It cannot be seen from outside; choose the size if you know it");
+    addRow("Wall", sizeText(shape.web) + ". It cannot be seen from outside; choose the size if you know it");
   std::string others;
   int named = 0;
   for (const pointcloud::SteelFit& f : steel_.fits)
-    if (f.shape != fit->shape && !SameOutside(ShapeOf(f), shape) && f.score > 0.93 * steel_.fits.front().score && named < 5) {
-      others += (others.empty() ? "" : ", ") + ShapeOf(f).name;
+    if (f.shape != fit->shape && !SameOutside(shapeOf(f), shape) && f.score > 0.93 * steel_.fits.front().score && named < 5) {
+      others += (others.empty() ? "" : ", ") + shapeOf(f).name;
       ++named;
     }
   if (!others.empty())

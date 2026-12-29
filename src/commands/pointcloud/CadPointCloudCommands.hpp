@@ -117,6 +117,7 @@ struct ScanShapeOption {
   std::string value;                 ///< the choice now; can be empty while nothing was found
   bool afterFound = false;           ///< only means something once a shape was found
   bool free = false;                 ///< any other word will do as well
+  bool looksAgain = false;           ///< a change can find something else, so the scan is looked at again
 };
 [[nodiscard]] inline bool IsSwitch(const ScanShapeOption& o) { return o.choices.size() == 2 && o.choices[0] == "ON" && o.choices[1] == "OFF"; }
 /// The switch every one of them has: drawn as scanned, or put right where it is nearly right.

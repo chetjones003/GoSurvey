@@ -21,20 +21,21 @@ using ray3d::Scale;
 using ray3d::Sub;
 using ray3d::Vec3;
 
-const std::vector<pointcloud::SteelSection>& Shapes() {
-  static const std::vector<pointcloud::SteelSection> all = [] {
+const std::vector<pointcloud::SteelSection>& Shapes(SteelStandard standard = SteelStandard::Aisc) {
+  const auto make = [](SteelStandard of) {
     std::vector<pointcloud::SteelSection> out;
-    for (const StandardSteelShape& s : StandardSteelShapes())
+    for (const StandardSteelShape& s : StandardSteelShapes(of))
       out.push_back({SteelOutline(s), static_cast<int>(s.family)});
     return out;
-  }();
-  return all;
+  };
+  static const std::vector<pointcloud::SteelSection> aisc = make(SteelStandard::Aisc), european = make(SteelStandard::European);
+  return standard == SteelStandard::European ? european : aisc;
 }
 
 /// The sides of a member that face \p scanner, or all of them when it was scanned from all round.
 void AddSteel(ShapeScan* scan, const char* name, const Vec3& from, const Vec3& to, const Vec3& xAxis, const Vec3& scanner,
-              bool allRound = false, double step = 0.012) {
-  const StandardSteelShape* shape = FindStandardSteelShape(name);
+              bool allRound = false, double step = 0.012, SteelStandard standard = SteelStandard::Aisc) {
+  const StandardSteelShape* shape = FindStandardSteelShape(name, standard);
   REQUIRE(shape);
   const Vec3 along = Sub(to, from), z = Normalize(along), x = Normalize(Sub(xAxis, Scale(z, Dot(xAxis, z)))), y = ray3d::Cross(z, x);
   const auto outline = SteelOutline(*shape);
@@ -46,14 +47,14 @@ void AddSteel(ShapeScan* scan, const char* name, const Vec3& from, const Vec3& t
   }
 }
 
-pointcloud::ScannedSteel Find(const ShapeScan& scan, const Vec3& click) {
-  return pointcloud::FindSteel(scan.nearest(click), Shapes(), {}, scan.reader());
+pointcloud::ScannedSteel Find(const ShapeScan& scan, const Vec3& click, SteelStandard standard = SteelStandard::Aisc) {
+  return pointcloud::FindSteel(scan.nearest(click), Shapes(standard), {}, scan.reader());
 }
-std::string NameOf(const pointcloud::ScannedSteel& s) { return StandardSteelShapes()[s.fits.front().shape].name; }
+std::string NameOf(const pointcloud::ScannedSteel& s) { return StandardSteelShapes(SteelStandard::Aisc)[s.fits.front().shape].name; }
 /// Among the first few, as sizes of one depth differ by less than a scan shows.
-bool Offered(const pointcloud::ScannedSteel& s, const std::string& name) {
+bool Offered(const pointcloud::ScannedSteel& s, const std::string& name, SteelStandard standard = SteelStandard::Aisc) {
   for (std::size_t i = 0; i < std::min<std::size_t>(s.fits.size(), 8); ++i)
-    if (StandardSteelShapes()[s.fits[i].shape].name == name)
+    if (StandardSteelShapes(standard)[s.fits[i].shape].name == name)
       return true;
   return false;
 }
@@ -70,7 +71,7 @@ TEST_CASE("A column on a floor is found with its shape, ends and lean", "[pointc
   REQUIRE(steel.ok);
   INFO(NameOf(steel));
   CHECK(Offered(steel, "W12x26"));
-  CHECK(StandardSteelShapes()[steel.fits.front().shape].depth == Approx(12.2 / 12.0).margin(0.02));
+  CHECK(StandardSteelShapes(SteelStandard::Aisc)[steel.fits.front().shape].depth == Approx(12.2 / 12.0).margin(0.02));
   const auto place = pointcloud::PlaceOf(steel, steel.fits.front());
   const bool up = place.to.z > place.from.z;
   const Vec3 low = up ? place.from : place.to, high = up ? place.to : place.from;
@@ -94,12 +95,12 @@ TEST_CASE("Beams, channels, angles and tube are told apart", "[pointcloud][steel
     scan.noise = std::normal_distribution<double>(0.0, 0.003);
     // Runs along y, so that x is east.
     AddSteel(&scan, c.name, {0, 14, 10}, {0, 0, 10}, {1, 0, 0}, c.scanner);
-    const StandardSteelShape& shape = *FindStandardSteelShape(c.name);
+    const StandardSteelShape& shape = *FindStandardSteelShape(c.name, SteelStandard::Aisc);
     const auto steel = Find(scan, {0.5 * shape.width, 6, 10 - 0.3 * shape.depth});
     INFO(c.name);
     REQUIRE(steel.ok);
     INFO(NameOf(steel));
-    const StandardSteelShape& found = StandardSteelShapes()[steel.fits.front().shape];
+    const StandardSteelShape& found = StandardSteelShapes(SteelStandard::Aisc)[steel.fits.front().shape];
     CHECK(found.family == shape.family);
     CHECK(found.depth * 12.0 == Approx(c.depth).margin(0.3));
     CHECK(Offered(steel, c.name));
@@ -121,12 +122,28 @@ TEST_CASE("Another size can be put where the steel is", "[pointcloud][steel][iss
   AddSteel(&scan, "W12x26", {0, 0, 0}, {0, 0, 8}, {1, 0, 0}, {0.5, -1, 0.2});
   const auto steel = Find(scan, {0, -0.5, 4});
   REQUIRE(steel.ok);
-  const StandardSteelShape* other = FindStandardSteelShape("W12x40");
+  const StandardSteelShape* other = FindStandardSteelShape("W12x40", SteelStandard::Aisc);
   const auto fit = pointcloud::FitSteelSection(steel, {SteelOutline(*other), 0});
   REQUIRE(fit.has_value());
   const auto place = pointcloud::PlaceOf(steel, *fit);
   CHECK(std::hypot(place.from.x, place.from.y) < 0.1);
   CHECK(fit->score < steel.fits.front().score);
+}
+
+TEST_CASE("The size of a wide or heavy column is offered when one side of it was seen", "[pointcloud][steel][issue1988]") {
+  struct Case {
+    const char* name;
+    SteelStandard standard;
+  };
+  for (const Case& c : {Case{"W14x90", SteelStandard::Aisc}, Case{"HEB300", SteelStandard::European}, Case{"HEM300", SteelStandard::European}}) {
+    ShapeScan scan;
+    scan.noise = std::normal_distribution<double>(0.0, 0.003);
+    AddSteel(&scan, c.name, {10, 20, 0}, {10.1, 20, 8}, {1, 0, 0}, {0.6, -1, 0.2}, false, 0.012, c.standard);
+    const auto steel = Find(scan, {10, 19.4, 4}, c.standard);
+    INFO(c.name);
+    REQUIRE(steel.ok);
+    CHECK(Offered(steel, c.name, c.standard));
+  }
 }
 
 TEST_CASE("Walls, room corners and pipe are not steel", "[pointcloud][steel][issue1953]") {
@@ -152,9 +169,9 @@ TEST_CASE("Steel scanned from all round is the right size, though both faces of 
       INFO(name);
       REQUIRE(steel.ok);
       INFO(NameOf(steel));
-      CHECK(StandardSteelShapes()[steel.fits.front().shape].family == FindStandardSteelShape(name)->family);
+      CHECK(StandardSteelShapes(SteelStandard::Aisc)[steel.fits.front().shape].family == FindStandardSteelShape(name, SteelStandard::Aisc)->family);
       CHECK(Offered(steel, name));
-      CHECK(StandardSteelShapes()[steel.fits.front().shape].depth == Approx(FindStandardSteelShape(name)->depth).margin(0.02));
-      CHECK(StandardSteelShapes()[steel.fits.front().shape].width == Approx(FindStandardSteelShape(name)->width).margin(0.02));
+      CHECK(StandardSteelShapes(SteelStandard::Aisc)[steel.fits.front().shape].depth == Approx(FindStandardSteelShape(name, SteelStandard::Aisc)->depth).margin(0.02));
+      CHECK(StandardSteelShapes(SteelStandard::Aisc)[steel.fits.front().shape].width == Approx(FindStandardSteelShape(name, SteelStandard::Aisc)->width).margin(0.02));
     }
 }

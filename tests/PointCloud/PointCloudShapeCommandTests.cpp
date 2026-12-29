@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -48,11 +49,11 @@ std::vector<Vec3> Polyline(const AppCommandState& st, std::size_t i) {
   return out;
 }
 
-/// The front and side of a W12x26 column, 0.5 degrees off plumb, on a floor.
-ShapeScan Column() {
+/// The front and side of a column, 0.5 degrees off plumb, on a floor.
+ShapeScan Column(const char* name = "W12x26", SteelStandard standard = SteelStandard::Aisc) {
   ShapeScan scan;
   scan.noise = std::normal_distribution<double>(0.0, 0.003);
-  const StandardSteelShape* shape = FindStandardSteelShape("W12x26");
+  const StandardSteelShape* shape = FindStandardSteelShape(name, standard);
   REQUIRE(shape);
   const Vec3 from{10, 20, 0}, along{0.1, 0, 12}, z = Normalize(along), x = Normalize(Cross({0, 1, 0}, z)), y = Cross(z, x);
   const auto outline = SteelOutline(*shape);
@@ -129,6 +130,81 @@ TEST_CASE("Steel is placed as scanned, or plumb when squared up", "[pointcloud][
   REQUIRE(DoUndo(d.st, d.log));
   CHECK(d.st.drawing.cadSolids.size() == 1);
   CHECK(d.st.drawing.cadSolidAttrs.size() == 1);
+}
+
+TEST_CASE("European steel is found in the European tables only", "[pointcloud][pointcloudshape][issue1988]") {
+  ShapeDrawing d("pc-steel-eu.las", Column("HEB200", SteelStandard::European).xyz);
+  const Vec3 face{10.0, 19.7, 5.0};
+  d.type("PCSTEEL");
+  CHECK(d.option("TABLES") == "AISC");
+  d.type("TABLES METRIC");
+  CHECK(d.logged("TABLES AISC|EUROPEAN"));
+  d.click(face);
+  d.wait();
+  CHECK(d.option("SIZE").find("HE") == std::string::npos);
+
+  // Another look at the same place, without a click.
+  d.type("TABLES EUROPEAN");
+  REQUIRE(d.st.pointCloudShapeAsync);
+  d.wait();
+  INFO(d.log[d.log.size() - 2]);
+  REQUIRE(ScanShapeInReview(d.st));
+  CHECK(d.option("SIZE") == "HEB200");
+  CHECK(d.row("Depth").find("200.0 mm") == 0);
+  const unsigned before = ScanShapeInReview(d.st)->revision;
+  for (const char* wrong : {"SIZE W8x31", "TYPE W"})
+    d.type(wrong);
+  CHECK(ScanShapeInReview(d.st)->revision == before);
+  d.type("TABLES EUROPEAN");  // as it is: nothing to look for
+  CHECK_FALSE(d.st.pointCloudShapeAsync);
+  d.type("TYPE HEA");
+  CHECK(d.option("SIZE").find("HEA") == 0);
+  d.type("SIZE HEB200");
+  d.type("");
+  REQUIRE(d.st.drawing.cadSolids.size() == 1);
+  const auto [low, high] = Box(*d.st.drawing.cadSolids.front());
+  CHECK(high.y - low.y == Approx(200.0 / 304.8).margin(0.02));
+
+  // Changed while it looks: it starts over by itself.
+  d.click(face);
+  REQUIRE(d.st.pointCloudShapeAsync);
+  d.type("TABLES AISC");
+  d.type("TABLES EUROPEAN");
+  d.wait();
+  REQUIRE(ScanShapeInReview(d.st));
+  CHECK(d.option("SIZE") == "HEB200");
+
+  // And while another command reads the scan: when that is done.
+  d.st.pointCloudGridAsync = std::make_unique<AppCommandState::PointCloudGridAsync>();
+  d.type("TABLES AISC");
+  TickScanShape(d.st, d.log);
+  CHECK_FALSE(d.st.pointCloudShapeAsync);
+  CHECK_FALSE(ScanShapeInReview(d.st));
+  d.st.pointCloudGridAsync.reset();
+  TickScanShape(d.st, d.log);
+  CHECK(d.st.pointCloudShapeAsync);
+  d.type("");  // ends the command
+  CHECK(d.st.active == CadCommandKind::None);
+  d.wait();
+}
+
+TEST_CASE("Steel that one table does not have is found in the other without a click", "[pointcloud][pointcloudshape][issue1988]") {
+  ShapeScan scan;
+  scan.sheet({0, 0, 0}, {0.5, 0, 0}, {0, 0, 8}, 0.015);  // the outside of an angle, or two sides of a tube
+  scan.sheet({0, 0, 0}, {0, 0.5, 0}, {0, 0, 8}, 0.015);
+  ShapeDrawing d("pc-angle.las", scan.xyz);
+  d.type("PCSTEEL");
+  d.type("TABLES EUROPEAN");
+  d.click({0.25, 0.0, 4.0}, {-1.0, -1.0, 0.5});
+  d.wait();
+  INFO(d.log.back());
+  CHECK_FALSE(ScanShapeInReview(d.st));
+  CHECK(d.logged("TABLES AISC"));
+  d.type("TABLES AISC");
+  REQUIRE(d.st.pointCloudShapeAsync);
+  d.wait();
+  REQUIRE(ScanShapeInReview(d.st));
+  CHECK(d.option("SIZE").find("6x6") != std::string::npos);
 }
 
 TEST_CASE("Tube is measured across, and its wall is said to be unseen", "[pointcloud][pointcloudshape][issue1953]") {
