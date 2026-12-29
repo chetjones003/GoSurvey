@@ -88,3 +88,28 @@ TEST_CASE("Nothing is found farther than asked for, or among no triangles", "[po
   CHECK(TriangleTree(verts, {0, 1, 1, 0, 1, 9}).empty());  // one without an area, one with a vertex that is not there
   CHECK_FALSE(TriangleTree().nearest({}, 1.0));
 }
+
+TEST_CASE("Triangles that do not close are a sheet, and closed ones that face inwards are turned", "[pointcloud][triangletree]") {
+  const std::vector<double> square{0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
+  std::vector<std::uint32_t> sheet{0, 1, 2, 0, 2, 3};
+  geometry::FaceOutward(square, &sheet);
+  const TriangleTree flat(square, sheet);
+  CHECK(flat.nearest({1, 1, 2}, 5.0)->distance == Approx(2.0));
+  CHECK(flat.nearest({1, 1, -2}, 5.0)->distance == Approx(2.0));
+  CHECK(flat.nearest({-3, 0, -4}, 9.0)->distance == Approx(5.0));  // past a corner
+
+  brep::Solid box;
+  brep::Problem why = brep::Problem::Ok;
+  REQUIRE(brep::MakeBox(ucs::Ucs{}, 4.0, 4.0, 4.0, &box, &why));
+  brep::Tessellation t;
+  REQUIRE(brep::Tessellate(box, 0.001, &t, &why));
+  const TriangleTree::Box around = TriangleTree(t.vertsXyz, t.indices).box();
+  const Vec3 inside{around.low[0] + 1.0, around.low[1] + 2.0, around.low[2] + 2.0};
+  for (std::size_t i = 0; i + 2 < t.indices.size(); i += 3)
+    std::swap(t.indices[i], t.indices[i + 1]);
+  CHECK(TriangleTree(t.vertsXyz, t.indices).nearest(inside, 9.0)->distance == Approx(1.0));
+  const std::size_t count = t.indices.size();
+  geometry::FaceOutward(t.vertsXyz, &t.indices);
+  CHECK(t.indices.size() == count);
+  CHECK(TriangleTree(t.vertsXyz, t.indices).nearest(inside, 9.0)->distance == Approx(-1.0));
+}

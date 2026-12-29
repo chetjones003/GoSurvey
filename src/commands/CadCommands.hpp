@@ -721,6 +721,10 @@ struct ViewHistoryEntry {
   float fovDeg = kDefaultFovDeg;
 };
 
+struct ScanCheck;  // CadPointCloudCompare.hpp
+struct ScanComparison;
+struct ScanClashes;
+
 /// Snapshot of all per-drawing data.  AppCommandState holds the live (active-tab) copy directly;
 /// switching tabs saves the active fields here and restores the target tab's snapshot.
 struct DrawingDocument {
@@ -756,6 +760,8 @@ struct DrawingDocument {
   std::vector<ViewHistoryEntry> viewPrevious;
   std::string activeViewName;
   pointcloud::Slice pointCloudSlice;
+  std::shared_ptr<ScanComparison> pointCloudComparison;  ///< Tab-only, like the clashes: never saved.
+  std::shared_ptr<ScanClashes> pointCloudClashes;
   ucs::Ucs pointCloudUcsBeforeSlice;
   bool ucsFollow = false;
   /// Per-drawing entity-id counter (REQ-076). Saved/restored with the tab so two open drawings
@@ -841,6 +847,8 @@ struct ScanDeviations {
     std::shared_ptr<const CadPointCloud> cloud;
     std::shared_ptr<const pointcloudcache::DeviationFile> file;        ///< for the points of its cache
     std::shared_ptr<const std::vector<pointcloud::Deviation>> preview;  ///< for those of its preview
+    /// Those by \ref pointcloud::PointPriority, in order: for the preview the cloud has after a clip.
+    std::shared_ptr<const std::vector<std::pair<std::uint64_t, pointcloud::Deviation>>> byPlace;
   };
   std::vector<Cloud> clouds;
   double farthest = 1.0;  ///< the distance the largest deviation stands for
@@ -852,8 +860,6 @@ struct ScanDeviations {
     return nullptr;
   }
 };
-struct ScanComparison;  // CadPointCloudCompare.hpp
-struct ScanClashes;
 
 /// REQ-171 point-cloud display settings (session-global, not per-cloud — `CadPointCloud`'s payload
 /// is immutable, architecture §11.5, so mutable display prefs live here instead, same reasoning as

@@ -65,19 +65,21 @@ TEST_CASE("Leaves give their points the deviations of a file, also behind a clip
   const auto mine = [](const double* p) { return pointcloud::ToDeviation(p[2] + 0.01 * p[0], 100.0); };
   pointcloud::ScanView shown;
   shown.hiddenClasses.set(2);
-  REQUIRE(pointcloudcache::WriteDeviationFile(opened.cache, path, shown, [&](pointcloud::PointSet* leaf) {
+  auto file = std::make_shared<const pointcloudcache::DeviationFile>(path);
+  std::string error;
+  REQUIRE(pointcloudcache::WriteDeviationFile(opened.cache, *file, shown, [&](pointcloud::PointSet* leaf) {
     for (std::size_t i = 0; i < leaf->count(); ++i)
       if (leaf->classes[i] != 2)
         leaf->deviations[i] = mine(&leaf->xyz[i * 3]);
     return true;
-  }));
+  }, &error));
   pointcloud::ScanView view;
   pointcloud::Clip clip;
   clip.region.outline = {10, 10, 30, 10, 30, 40, 10, 40};
   view.clips.push_back(clip);
   auto clipped = pointcloudcache::Open(scan.cache.string(), std::make_shared<const pointcloud::ScanView>(view));
   REQUIRE(clipped.ok);
-  clipped.cache.deviations = std::make_shared<const pointcloudcache::DeviationFile>(path);
+  clipped.cache.deviations = std::move(file);
   pointcloud::PointSet leaf;
   std::size_t count = 0, wrong = 0;
   for (std::size_t n = 0; n < clipped.cache.octree.nodes.size(); ++n) {
@@ -104,7 +106,18 @@ TEST_CASE("Leaves give their points the deviations of a file, also behind a clip
   REQUIRE(pointcloudcache::ReadLeaf(copy, static_cast<int>(first), &leaf));
   CHECK(leaf.deviations.empty());
 
-  // A stopped run leaves nothing behind.
-  CHECK_FALSE(pointcloudcache::WriteDeviationFile(opened.cache, path, {}, [](pointcloud::PointSet*) { return false; }));
+  // A stopped run is no error, and leaves nothing behind. A cache or a folder that is not there is one.
+  file = std::make_shared<const pointcloudcache::DeviationFile>(path);
+  CHECK_FALSE(pointcloudcache::WriteDeviationFile(opened.cache, *file, {}, [](pointcloud::PointSet*) { return false; }, &error));
+  CHECK(error.empty());
+  file.reset();
   CHECK_FALSE(std::filesystem::exists(path));
+  const auto all = [](pointcloud::PointSet*) { return true; };
+  const pointcloudcache::DeviationFile nowhere(path + "/no/such/folder");
+  CHECK_FALSE(pointcloudcache::WriteDeviationFile(opened.cache, nowhere, {}, all, &error));
+  CHECK(error.find("temporary folder") != std::string::npos);
+  opened.cache.cachePath += ".gone";
+  const pointcloudcache::DeviationFile unused(path);
+  CHECK_FALSE(pointcloudcache::WriteDeviationFile(opened.cache, unused, {}, all, &error));
+  CHECK(error.find("cache could not be read") != std::string::npos);
 }

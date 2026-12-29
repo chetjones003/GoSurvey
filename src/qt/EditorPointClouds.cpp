@@ -663,9 +663,9 @@ void EditorWindow::ServicePointCloudTools() {
   clouds = m_State.pointCloudGridAsync ? m_State.pointCloudGridAsync->clouds : decltype(clouds){};
   ServiceJobProgress(this, m_State.pointCloudGridAsync, "pointCloudGrid", "Adding a Grid of Points", clouds, "Adding the points");
   const auto& check = m_State.pointCloudCompareAsync;
-  clouds = check ? check->clouds : decltype(clouds){};
+  clouds = check ? check->check->clouds : decltype(clouds){};
   ServiceJobProgress(this, m_State.pointCloudCompareAsync, "pointCloudCompare",
-                     check && check->clashes ? "Looking for Clashes" : "Comparing the Scan", clouds, "Working on the result");
+                     check ? check->check->working : "", clouds, "Working on the result");
   if (auto* classes = findChild<QDialog*>("pointCloudClassesDialog"))
     static_cast<PointCloudClassesWindow*>(classes)->Sync();
 }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <unordered_map>
 
 namespace geometry {
 namespace {
@@ -46,7 +47,119 @@ Vec3 ClosestOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& 
 
 std::array<double, 3> Coordinates(const Vec3& p) { return {p.x, p.y, p.z}; }
 
+Vec3 VertexAt(const std::vector<double>& vertsXyz, std::uint32_t i) {
+  return {vertsXyz[i * 3u], vertsXyz[i * 3u + 1], vertsXyz[i * 3u + 2]};
+}
+
+using Edge = std::array<std::uint32_t, 2>;
+
+/// The edges no other triangle runs back along, in the direction their own does. Corners at the same place are one,
+/// whatever their numbers. None are open when the triangles close around a volume and agree which side is out.
+std::vector<Edge> OpenEdges(const std::vector<double>& vertsXyz, const std::vector<std::uint32_t>& indices) {
+  using Cell = std::array<std::int64_t, 3>;
+  struct Hash {
+    std::size_t operator()(const Cell& c) const {
+      std::uint64_t h = 0;
+      for (const std::int64_t v : c)
+        h = (h ^ static_cast<std::uint64_t>(v)) * 0x9E3779B97F4A7C15ull, h ^= h >> 32;
+      return static_cast<std::size_t>(h);
+    }
+  };
+  std::unordered_map<Cell, std::uint32_t, Hash> places;
+  std::vector<std::uint32_t> place(vertsXyz.size() / 3);
+  for (std::uint32_t i = 0; i < place.size(); ++i) {
+    Cell cell{};
+    // Off the round numbers drawings are full of, so that hardly any place is on the line between two cells.
+    for (std::size_t k = 0; k < 3; ++k)
+      cell[k] = static_cast<std::int64_t>(std::floor(vertsXyz[i * 3 + k] * 1e5 + 0.3137));
+    place[i] = places.emplace(cell, i).first->second;
+  }
+  std::unordered_map<std::uint64_t, int> runs;  // how often an edge is run along, less how often back
+  const auto each = [&](const auto& visit) {
+    for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
+      const std::array<std::uint32_t, 3> t{indices[i], indices[i + 1], indices[i + 2]};
+      if (std::any_of(t.begin(), t.end(), [&](std::uint32_t v) { return v >= place.size(); }))
+        continue;
+      const std::array<std::uint32_t, 3> at{place[t[0]], place[t[1]], place[t[2]]};
+      if (at[0] == at[1] || at[1] == at[2] || at[2] == at[0])
+        continue;
+      for (std::size_t k = 0; k < 3; ++k)
+        visit(at[k], at[(k + 1) % 3]);
+    }
+  };
+  const auto key = [](std::uint32_t a, std::uint32_t b) { return static_cast<std::uint64_t>(a) << 32 | b; };
+  each([&](std::uint32_t a, std::uint32_t b) { a < b ? ++runs[key(a, b)] : --runs[key(b, a)]; });
+  std::vector<Edge> open;
+  each([&](std::uint32_t a, std::uint32_t b) {
+    int& left = runs[key(std::min(a, b), std::max(a, b))];
+    if (a < b ? left > 0 : left < 0) {
+      open.push_back({a, b});
+      left += a < b ? -1 : 1;
+    }
+  });
+  return open;
+}
+
 }  // namespace
+
+void FaceOutward(const std::vector<double>& vertsXyz, std::vector<std::uint32_t>* indices) {
+  const std::size_t count = indices->size() / 3 * 3;
+  indices->resize(count);
+  if (count == 0)
+    return;
+  const bool closed = OpenEdges(vertsXyz, *indices).empty();
+  double volume = 0.0;
+  if (closed) {
+    const Vec3 from = VertexAt(vertsXyz, indices->front());
+    for (std::size_t i = 0; i < count; i += 3) {
+      const auto corner = [&](std::size_t k) { return Sub(VertexAt(vertsXyz, (*indices)[i + k]), from); };
+      volume += Dot(corner(0), ray3d::Cross(corner(1), corner(2)));
+    }
+    if (volume >= 0.0)
+      return;
+  } else {
+    indices->reserve(2 * count);
+    for (std::size_t i = 0; i < count; ++i)
+      indices->push_back((*indices)[i]);
+  }
+  for (std::size_t i = 0; i < count; i += 3)
+    std::swap((*indices)[i + 1], (*indices)[i + 2]);
+}
+
+void LidsForHoles(std::vector<double>* vertsXyz, std::vector<std::uint32_t>* lining) {
+  const std::vector<Edge> open = OpenEdges(*vertsXyz, *lining);
+  lining->clear();
+  // The edges that hang together are one opening.
+  std::unordered_map<std::uint32_t, std::uint32_t> parent;
+  const auto root = [&](std::uint32_t v) {
+    while (parent.at(v) != v)
+      v = parent[v] = parent.at(parent.at(v));
+    return v;
+  };
+  for (const Edge& e : open) {
+    for (const std::uint32_t v : e)
+      parent.emplace(v, v);
+    parent[root(e[0])] = root(e[1]);
+  }
+  struct Opening {
+    Vec3 sum;
+    double edges = 0.0;
+    std::uint32_t middle = 0;
+  };
+  std::unordered_map<std::uint32_t, Opening> openings;
+  for (const Edge& e : open) {
+    Opening& o = openings[root(e[0])];
+    o.sum = Add(o.sum, VertexAt(*vertsXyz, e[0]));
+    o.edges += 1.0;
+  }
+  for (auto& [of, o] : openings) {
+    o.middle = static_cast<std::uint32_t>(vertsXyz->size() / 3);
+    const Vec3 middle = Scale(o.sum, 1.0 / o.edges);
+    vertsXyz->insert(vertsXyz->end(), {middle.x, middle.y, middle.z});
+  }
+  for (const Edge& e : open)
+    lining->insert(lining->end(), {e[0], e[1], openings.at(root(e[0])).middle});
+}
 
 double TriangleTree::Box::distanceSquared(const Vec3& p) const {
   const std::array<double, 3> at = Coordinates(p);
@@ -69,7 +182,7 @@ double TriangleTree::Box::distanceTo(const Box& other) const {
 
 TriangleTree::TriangleTree(const std::vector<double>& vertsXyz, const std::vector<std::uint32_t>& indices) {
   const std::size_t vertices = vertsXyz.size() / 3;
-  const auto vertex = [&](std::uint32_t i) { return Vec3{vertsXyz[i * 3u], vertsXyz[i * 3u + 1], vertsXyz[i * 3u + 2]}; };
+  const auto vertex = [&](std::uint32_t i) { return VertexAt(vertsXyz, i); };
   triangles_.reserve(indices.size() / 3);
   for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
     if (indices[i] >= vertices || indices[i + 1] >= vertices || indices[i + 2] >= vertices)
@@ -154,11 +267,13 @@ std::optional<TriangleTree::Nearest> TriangleTree::nearest(const Vec3& p, double
       if (distance > (found ? best + kTie : within))
         continue;
       // At an edge or corner the triangles that meet there are equally near, and one seen almost edge-on can have p on its
-      // wrong side. The one that faces p most squarely has it right.
+      // wrong side. The one that faces p most squarely has it right. A sheet has two that do, and p is in front of one.
       const double front = distance > 0.0 ? Dot(off, t.normal) / distance : 1.0;
-      if (found && distance >= best - kTie && std::fabs(front) <= facing)
+      const double square = std::fabs(front);
+      if (found && distance >= best - kTie &&
+          (square < facing || (square == facing && (front < 0.0 || found->distance >= 0.0))))
         continue;
-      facing = std::fabs(front);
+      facing = square;
       best = std::min(best, distance);
       found = Nearest{front < 0.0 ? -distance : distance, at};
     }

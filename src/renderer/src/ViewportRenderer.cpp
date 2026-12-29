@@ -991,7 +991,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       const ScanDeviations::Cloud* const compared = deviations ? deviations->of(pc) : nullptr;
       const double tolerance = pointCloudDisplay ? pointCloudDisplay->deviationTolerance : 0.0;
       const bool comparisonStale = deviations != entry->lastDeviations.get() || (compared && tolerance != entry->lastDeviationTolerance);
-      if (const auto file = compared ? compared->file : nullptr; entry->diskCacheTried && file != entry->diskCache.deviations) {
+      if (const auto file = compared ? compared->file : nullptr; entry->diskCacheTried && file != entry->diskCacheTriedWith) {
         // The worker reads the leaves with their deviations, or without: it starts again below.
         entry->prefetch.reset();
         entry->diskCache = {};
@@ -1087,10 +1087,11 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       if (pc->hasOutOfCoreCache()) {
         if (!entry->diskCacheTried) {
           entry->diskCacheTried = true;
+          entry->diskCacheTriedWith = compared ? compared->file : nullptr;
           pointcloudcache::OpenResult openResult = pointcloudcache::Open(pc->cloudCachePath, pc->view);
           if (openResult.ok) {
             entry->diskCache = std::move(openResult.cache);
-            if (compared) entry->diskCache.deviations = compared->file;
+            entry->diskCache.deviations = entry->diskCacheTriedWith;
             // TASK-270 §14 part 17: every leaf read for THIS cloud goes through one background
             // worker from here on — the render thread only ever requests and drains, never blocks.
             entry->prefetch = std::make_unique<PointCloudGpuEntry::LeafPrefetch>();

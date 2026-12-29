@@ -1,6 +1,7 @@
 #include "pointcloud/CadScanDesign.hpp"
 
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Geometry/TriangleTree.hpp>
 
 #include <algorithm>
 #include <unordered_map>
@@ -77,6 +78,22 @@ std::vector<Found> DesignObjects(AppCommandState& st, bool onlyVisible) {
   return found;
 }
 
+/// The solids of pipes and blocks are made again now and then, so one that is not the same object can still be the same.
+bool SameShape(const CadSolidPtr& a, const CadSolidPtr& b) {
+  if (a == b)
+    return true;
+  const auto same = [](const Vec3& p, const Vec3& q) { return p.x == q.x && p.y == q.y && p.z == q.z; };
+  return a->vertices.size() == b->vertices.size() && a->edges.size() == b->edges.size() && a->faces.size() == b->faces.size() &&
+         std::equal(a->vertices.begin(), a->vertices.end(), b->vertices.begin(),
+                    [&](const brep::Vertex& p, const brep::Vertex& q) { return same(p.p, q.p); }) &&
+         std::equal(a->faces.begin(), a->faces.end(), b->faces.begin(), [&](const brep::Face& p, const brep::Face& q) {
+           const brep::Surface &s = p.surface, &t = q.surface;
+           return s.kind == t.kind && s.kind != brep::SurfaceKind::Nurbs && s.inward == t.inward && s.radius == t.radius &&
+                  s.radius2 == t.radius2 && s.height == t.height && same(s.frame.origin, t.frame.origin) &&
+                  same(s.frame.xAxis, t.frame.xAxis) && same(s.frame.zAxis, t.frame.zAxis);
+         });
+}
+
 }  // namespace
 
 std::string ScanDesign::text() const {
@@ -90,9 +107,11 @@ ScanDesign ScanDesignShown(AppCommandState& st) {
       return e.type == f.type && e.index == static_cast<int>(f.index);
     });
   };
-  if (std::any_of(found.begin(), found.end(), selected))
-    found.erase(std::remove_if(found.begin(), found.end(), [&](const Found& f) { return !selected(f); }), found.end());
   ScanDesign design;
+  design.everyShown = std::none_of(found.begin(), found.end(), selected);
+  design.chord /= FeetPerUnit(st);
+  if (!design.everyShown)
+    found.erase(std::remove_if(found.begin(), found.end(), [&](const Found& f) { return !selected(f); }), found.end());
   for (Found& f : found)
     design.objects.push_back(std::move(f.object));
   return design;
@@ -104,37 +123,54 @@ bool ScanDesignUnchanged(AppCommandState& st, const ScanDesign& design) {
   std::unordered_map<std::uint64_t, ScanDesignObject> now;
   for (Found& f : DesignObjects(st, false))
     now.emplace(f.object.id, std::move(f.object));
-  return std::all_of(design.objects.begin(), design.objects.end(), [&](const ScanDesignObject& was) {
+  const auto thereStill = [&](const ScanDesignObject& was) {
     const auto it = now.find(was.id);
     return it != now.end() && it->second.mesh == was.mesh &&
-           std::all_of(was.solids.begin(), was.solids.end(), [&](const CadSolidPtr& solid) {
-             return std::find(it->second.solids.begin(), it->second.solids.end(), solid) != it->second.solids.end();
-           });
+           std::equal(was.solids.begin(), was.solids.end(), it->second.solids.begin(), it->second.solids.end(), SameShape);
+  };
+  if (!std::all_of(design.objects.begin(), design.objects.end(), thereStill))
+    return false;
+  if (!design.everyShown)
+    return true;
+  const std::vector<Found> shown = DesignObjects(st, true);
+  return std::all_of(shown.begin(), shown.end(), [&](const Found& f) {
+    return std::any_of(design.objects.begin(), design.objects.end(), [&](const ScanDesignObject& was) { return was.id == f.object.id; });
   });
 }
 
-void AddDesignTriangles(const ScanDesignObject& object, std::vector<double>* vertsXyz, std::vector<std::uint32_t>* indices) {
-  constexpr double kChord = 0.002;  // finer than for the screen: this one is measured from
-  const auto add = [&](const auto& verts, auto first, auto last) {
+bool AddDesignTriangles(const ScanDesignObject& object, double chord, std::vector<double>* vertsXyz,
+                        std::vector<std::uint32_t>* indices) {
+  bool whole = true;
+  const auto add = [&](const std::vector<double>& verts, const std::vector<std::uint32_t>& triangles) {
     const auto base = static_cast<std::uint32_t>(vertsXyz->size() / 3);
     vertsXyz->insert(vertsXyz->end(), verts.begin(), verts.end());
-    for (; first != last; ++first)
-      indices->push_back(base + *first);
+    for (const std::uint32_t i : triangles)
+      indices->push_back(base + i);
+    whole = whole && !triangles.empty();
   };
-  if (object.mesh)
-    add(object.mesh->vertsXyz, object.mesh->indices.begin(), object.mesh->indices.end());
+  if (object.mesh) {
+    const std::vector<double> verts(object.mesh->vertsXyz.begin(), object.mesh->vertsXyz.end());
+    std::vector<std::uint32_t> triangles(object.mesh->indices.begin(), object.mesh->indices.end());
+    geometry::FaceOutward(verts, &triangles);
+    add(verts, triangles);
+  }
   for (const CadSolidPtr& solid : object.solids) {
     brep::Tessellation t;
     brep::Problem why = brep::Problem::Ok;
-    if (!brep::Tessellate(*solid, kChord, &t, &why, brep::kDraftFullCircleSegments))
+    if (!brep::Tessellate(*solid, chord, &t, &why, brep::kDraftFullCircleSegments)) {
+      whole = false;
       continue;
-    std::vector<std::uint32_t> kept;
+    }
+    std::vector<std::uint32_t> kept, bores;
     for (std::size_t i = 0; i + 2 < t.indices.size(); i += 3) {
       const int face = t.triFace[i / 3];
       const bool bore = object.filled && face >= 0 && solid->faces[static_cast<std::size_t>(face)].surface.inward;
-      if (!bore)
-        kept.insert(kept.end(), {t.indices[i], t.indices[i + 1], t.indices[i + 2]});
+      std::vector<std::uint32_t>& to = bore ? bores : kept;
+      to.insert(to.end(), {t.indices[i], t.indices[i + 1], t.indices[i + 2]});
     }
-    add(t.vertsXyz, kept.begin(), kept.end());
+    geometry::LidsForHoles(&t.vertsXyz, &bores);  // or the open end of a pipe would be as far off as its rim
+    kept.insert(kept.end(), bores.begin(), bores.end());
+    add(t.vertsXyz, kept);
   }
+  return whole;
 }

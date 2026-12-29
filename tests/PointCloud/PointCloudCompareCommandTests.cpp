@@ -143,7 +143,7 @@ TEST_CASE("A comparison leaves hidden points out and stays on the scan when it i
   REQUIRE(d.cloud().view->clips.size() == 1);
   d.tick();
   CHECK(d.shownAt(32.25, 10.25) == Approx(0.3).margin(0.001));
-  CHECK_FALSE(d.st.pointCloudComparison->changed);
+  CHECK(d.st.pointCloudComparison->changed);  // the report still has the points that are clipped away
   d.type("POINTCLOUDUNCLIP ALL");
   d.type("POINTCLOUDCLASSES SHOW ALL");
   d.tick();
@@ -151,6 +151,8 @@ TEST_CASE("A comparison leaves hidden points out and stays on the scan when it i
   CHECK(d.shownAt(0.25, 0.25) == 99.0);  // it was hidden when the scan was compared
 
   // Built again, the surface is not the one that was compared.
+  d.run("POINTCLOUDCOMPARE");
+  CHECK_FALSE(d.st.pointCloudComparison->changed);
   d.st.drawing.cadSurfaces.front().tin = std::make_shared<CadTin>(*d.st.drawing.cadSurfaces.front().tin);
   BumpCadGpuCache(d.st);
   d.tick();
@@ -166,6 +168,33 @@ TEST_CASE("POINTCLOUDCOMPARE measures to solids from outside and inside", "[poin
   CHECK(s.lowest()->at.x == Approx(20.25));
   CHECK(d.shownAt(23.25, 20.25) == Approx(1.0).margin(0.01));
   CHECK(d.shownAt(1.25, 1.25) == 99.0);
+}
+
+TEST_CASE("A comparison comes back with its drawing", "[pointcloud][compare]") {
+  Drawing d("pc-compare-tabs.las");
+  d.addSurface("Pond,North", 10.0);
+  CadPipeRun run;
+  run.nominalSize = "4in";
+  run.vertsXyz = {8.0, 5.0, 12.0, 28.0, 5.0, 12.0};
+  d.st.drawing.cadPipeRuns.push_back(run);
+  d.st.drawing.cadPipeRunAttrs.emplace_back();
+  BumpCadGpuCache(d.st);
+  d.run("POINTCLOUDCOMPARE \"SURFACE Pond,North\"");
+  d.run("POINTCLOUDCLASH");
+  d.st.documents.resize(2);
+  SaveDocumentToSnapshot(d.st, 0);
+  RestoreDocumentFromSnapshot(d.st, 1);
+  d.tick();
+  CHECK_FALSE(d.st.pointCloudComparison);
+  CHECK_FALSE(d.st.pointCloudClashes);
+  CHECK(d.st.pointCloudDisplay.colorScheme == PointCloudColorScheme::Rgb);
+  RestoreDocumentFromSnapshot(d.st, 0);
+  d.tick();
+  REQUIRE(d.st.pointCloudComparison);
+  REQUIRE(d.st.pointCloudClashes);
+  CHECK(d.shownAt(32.25, 0.25) == Approx(0.3).margin(0.001));
+  CHECK_FALSE(d.st.pointCloudComparison->changed);
+  CHECK_FALSE(d.st.pointCloudClashes->changed);  // though the solids of the pipe were made again
 }
 
 TEST_CASE("POINTCLOUDCOMPARE says what is missing", "[pointcloud][compare]") {
@@ -292,6 +321,47 @@ TEST_CASE("Several pipes are told apart when the clash list is checked for chang
   CHECK_FALSE(d.st.pointCloudClashes->changed);
   d.st.drawing.cadPipeRuns[1].vertsXyz[2] = 13.0;
   BumpCadGpuCache(d.st);
+  d.tick();
+  CHECK(d.st.pointCloudClashes->changed);
+}
+
+TEST_CASE("A pipe that ends at the scan touches it and does not clash", "[pointcloud][clash]") {
+  Drawing d("pc-clash-pipe-end.las");
+  CadPipeRun run;
+  run.nominalSize = "8in";
+  run.vertsXyz = {20.25, 20.25, 9.98, 20.25, 20.25, 18.0};  // 0.02 into the floor, with a scan point in the middle of its end
+  d.st.drawing.cadPipeRuns.push_back(run);
+  d.st.drawing.cadPipeRunAttrs.emplace_back();
+  BumpCadGpuCache(d.st);
+  d.run("POINTCLOUDCLASH");
+  CHECK(d.st.pointCloudClashes->rows[0].kind == Kind::TooClose);
+  CHECK(d.st.pointCloudClashes->rows[0].gap == Approx(-0.02).margin(0.001));
+}
+
+TEST_CASE("Nothing is inside a mesh that does not close, and an object without a shape is not called clear", "[pointcloud][clash]") {
+  Drawing d("pc-clash-mesh.las");
+  for (const bool shape : {true, false}) {
+    auto mesh = std::make_shared<CadMesh>();
+    mesh->sourceName = shape ? "Sheet" : "Empty";
+    if (shape) {
+      mesh->vertsXyz = {10, 10, 12, 20, 10, 12, 20, 20, 12};
+      mesh->indices = {0, 1, 2};  // it faces up, so the floor is behind it
+    }
+    d.st.drawing.cadMeshes.push_back(mesh);
+    d.st.drawing.cadMeshAttrs.emplace_back();
+  }
+  BumpCadGpuCache(d.st);
+  d.run("POINTCLOUDCLASH");
+  const ScanClashes& c = *d.st.pointCloudClashes;
+  REQUIRE(c.rows.size() == 2);
+  CHECK(c.design.objects[c.rows[0].object].name == "Empty");
+  CHECK(c.rows[0].kind == Kind::NotChecked);
+  CHECK(c.rows[1].kind == Kind::Clear);
+  CHECK(c.rows[1].gap == Approx(2.0));
+  CHECK(d.logged("not checked"));
+
+  CHECK_FALSE(c.changed);
+  d.addCylinder({20.25, 20.25, 9.0}, 1.0, 5.0);  // everything that is shown was checked, and this was not
   d.tick();
   CHECK(d.st.pointCloudClashes->changed);
 }

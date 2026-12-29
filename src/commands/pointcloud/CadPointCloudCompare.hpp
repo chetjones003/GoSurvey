@@ -13,17 +13,24 @@
 /// POINTCLOUDCOMPARE and POINTCLOUDCLASH (issue #1953). Both only look: neither changes the drawing, and what they find is
 /// not saved with it.
 
+/// What both of them checked, to tell when that is not what the drawing has any more.
+struct ScanCheck {
+  const char* working = "";  ///< "Comparing the Scan", while it is
+  ScanDesign design;
+  std::vector<std::shared_ptr<const CadPointCloud>> clouds;
+  bool everyCloud = false;  ///< all that were visible, as none was selected
+  bool changed = false;     ///< the scan or the design is not what was checked any more
+};
+
 /// What a scan was compared with, and how far from it the scan is.
-struct ScanComparison {
-  // What it was compared with: a surface, else the objects.
+struct ScanComparison : ScanCheck {
+  // What it was compared with: a surface, else the objects of the design.
   std::uint64_t surfaceId = 0;
   std::string surfaceName;
   std::shared_ptr<const CadTin> surface;
-  ScanDesign design;
 
   pointcloud::DeviationSummary summary;
   std::shared_ptr<const ScanDeviations> deviations;  ///< for the clouds as they were
-  bool changed = false;  ///< the scan or the design is not what was compared any more
 
   [[nodiscard]] std::string against() const { return surface ? "surface \"" + surfaceName + "\"" : design.text(); }
   /// What a distance over 0 and one below it are called.
@@ -32,8 +39,9 @@ struct ScanComparison {
 };
 
 /// How near the scan comes to each object of the design.
-struct ScanClashes {
-  enum class Kind : unsigned char { Clash, TooClose, Clear, NothingNear };
+struct ScanClashes : ScanCheck {
+  /// The first are listed first. NotChecked: the shape of the object could not be worked out.
+  enum class Kind : unsigned char { Clash, TooClose, NotChecked, Clear, NothingNear };
   struct Row {
     std::size_t object = 0;  ///< of \ref design
     Kind kind = Kind::NothingNear;
@@ -44,11 +52,8 @@ struct ScanClashes {
   };
   double clearance = 0.0, overlap = 0.0;
   double searched = 0.0;  ///< nothing farther than this is looked for
-  ScanDesign design;
-  std::vector<std::shared_ptr<const CadPointCloud>> clouds;
   std::vector<Row> rows;  ///< the worst first
   int shown = -1;         ///< the row marked in the drawing
-  bool changed = false;   ///< as in \ref ScanComparison
 
   [[nodiscard]] int count(Kind kind) const;
 };
@@ -70,6 +75,8 @@ struct ScanClashes {
 void TickPointCloudCompare(AppCommandState& st, std::vector<std::string>& log);
 /// Drops both results, as when another drawing is opened.
 void EndPointCloudCompare(AppCommandState& st);
+/// Shows the results a drawing had when it was left; either can be null.
+void ResumePointCloudCompare(AppCommandState& st, std::shared_ptr<ScanComparison> comparison, std::shared_ptr<ScanClashes> clashes);
 
 void RunPointCloudCompare(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunPointCloudClash(AppCommandState& st, const std::string& args, std::vector<std::string>& log);

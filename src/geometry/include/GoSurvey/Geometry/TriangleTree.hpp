@@ -9,6 +9,13 @@
 
 namespace geometry {
 
+/// Makes triangles ready to tell inside from outside. When they close around a volume they are made to face out of it. When
+/// they do not, they are a sheet without an inside: each is there twice, once facing each way.
+void FaceOutward(const std::vector<double>& vertsXyz, std::vector<std::uint32_t>* indices);
+
+/// Puts lids in place of the triangles that line holes: one over each of their openings, facing as the lining closes them.
+void LidsForHoles(std::vector<double>* vertsXyz, std::vector<std::uint32_t>* lining);
+
 /// Triangles in a tree of boxes, to find the nearest one to a place among a great many.
 class TriangleTree {
  public:
@@ -20,7 +27,8 @@ class TriangleTree {
     [[nodiscard]] double distanceTo(const Box& other) const;
   };
   struct Nearest {
-    /// Below 0 behind the triangle: inside, for the triangles of a closed solid that face out of it.
+    /// Below 0 behind the triangle: inside, for the triangles of a closed solid that face out of it. Never below 0 for a
+    /// sheet, see \ref FaceOutward.
     double distance = 0.0;
     ray3d::Vec3 at;  ///< on the triangle
   };

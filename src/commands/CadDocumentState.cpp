@@ -207,6 +207,8 @@ void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
   doc.viewPrevious = cmd.viewPrevious;
   doc.activeViewName = cmd.activeViewName;
   doc.pointCloudSlice = cmd.pointCloudDisplay.slice;
+  doc.pointCloudComparison = cmd.pointCloudComparison;
+  doc.pointCloudClashes = cmd.pointCloudClashes;
   doc.pointCloudUcsBeforeSlice = cmd.pointCloudUcsBeforeSlice;
   doc.ucsFollow = cmd.ucsFollow;
   doc.content = static_cast<const DrawingContent&>(cmd.drawing);
@@ -240,7 +242,6 @@ void RestoreDocumentFromSnapshot(AppCommandState& cmd, int idx) {
   if (idx < 0 || static_cast<size_t>(idx) >= cmd.documents.size()) return;
   RestoreSurfaceResults(cmd, idx);
   CancelScanJobs(cmd);
-  EndPointCloudCompare(cmd);
   const DrawingDocument& doc = cmd.documents[static_cast<size_t>(idx)];
   cmd.currentViewportZoomScaleIndex = doc.currentViewportZoomScaleIndex;
   cmd.currentAnnotationScaleIndex = doc.currentAnnotationScaleIndex;
@@ -270,6 +271,7 @@ void RestoreDocumentFromSnapshot(AppCommandState& cmd, int idx) {
   cmd.ucsFollow = doc.ucsFollow;
   cmd.drawing = doc.content;
   FillEmptyDrawingContentTables(cmd.drawing);
+  ResumePointCloudCompare(cmd, doc.pointCloudComparison, doc.pointCloudClashes);
   cmd.dwgImportedLights = doc.dwgImportedLights;
   cmd.dwgImportedSun = doc.dwgImportedSun;
   cmd.dwgImportedSunPresent = doc.dwgImportedSunPresent;

@@ -1,7 +1,6 @@
 #include "pointcloud/CadPointCloudCompare.hpp"
 
 #include "CadCommandsInternal.hpp"
-#include "alignment/CadAlignmentCommands.hpp"  // ActiveProjectPointsReadOnly
 #include "pointcloud/CadPointCloudTargets.hpp"
 #include "pointcloud/CadScanChecks.hpp"
 #include "pointcloud/CadScanShapes.hpp"
@@ -75,8 +74,7 @@ TriangleTree::Box BoxInDrawing(const pointcloud::Bounds& b, const pointcloud::Pl
 }
 
 /// Checks every object against one cloud. False when it stopped, with the error set unless it was told to.
-bool CheckCloud(CompareRun* run, const OpenScan& scan, std::vector<Checked>* objects) {
-  const ScanClashes& c = *run->clashes;
+bool CheckCloud(CompareRun* run, const ScanClashes& c, const OpenScan& scan, std::vector<Checked>* objects) {
   const CadPointCloud& pc = *scan.cloud;
   const pointcloud::ScanView view = pc.view ? *pc.view : pointcloud::ScanView{};
   pointcloud::PointSet leaf;
@@ -117,25 +115,24 @@ bool CheckCloud(CompareRun* run, const OpenScan& scan, std::vector<Checked>* obj
   return true;
 }
 
-void FindClashes(CompareRun* run) {
-  ScanClashes& c = *run->clashes;
-  c.clouds = run->clouds;
+void FindClashes(CompareRun* run, ScanClashes& c) {
   std::vector<Checked> objects(c.design.objects.size());
   ParallelFor(objects.size(), 1, [&](std::size_t i) {
     if (run->stopped())
       return;
     std::vector<double> verts;
     std::vector<std::uint32_t> indices;
-    AddDesignTriangles(c.design.objects[i], &verts, &indices);
-    objects[i].tree = TriangleTree(verts, indices);
     objects[i].row.object = i;
+    if (AddDesignTriangles(c.design.objects[i], c.design.chord, &verts, &indices))
+      objects[i].tree = TriangleTree(verts, indices);
   });
   for (const OpenScan& scan : OpenEveryPoint(run))
-    if (!CheckCloud(run, scan, &objects))
+    if (!CheckCloud(run, c, scan, &objects))
       return;
   for (Checked& object : objects) {
     ScanClashes::Row& row = object.row;
-    row.kind = !object.any                ? Kind::NothingNear
+    row.kind = object.tree.empty()        ? Kind::NotChecked
+               : !object.any              ? Kind::NothingNear
                : row.gap < -c.overlap     ? Kind::Clash
                : row.gap < c.clearance    ? Kind::TooClose
                                           : Kind::Clear;
@@ -160,6 +157,10 @@ void ShowRow(AppCommandState& st, ScanClashes* c, const std::string& which, std:
   }
   const ScanClashes::Row& row = c->rows[static_cast<std::size_t>(number) - 1];
   const std::string& name = c->design.objects[row.object].name;
+  if (row.kind == Kind::NotChecked) {
+    log.push_back(std::string(kClashVerb) + " - the shape of " + name + " could not be worked out, so it was not checked.");
+    return;
+  }
   if (row.kind == Kind::NothingNear) {
     log.push_back(std::string(kClashVerb) + " - no scan point is within " + FormatLinear(c->searched, st.displayLinearPrecision) +
                   " of " + name + ".");
@@ -171,12 +172,10 @@ void ShowRow(AppCommandState& st, ScanClashes* c, const std::string& which, std:
 }
 
 void DrawGaps(AppCommandState& st, const ScanClashes& c, std::vector<std::string>& log) {
+  if (!scanshape::MayDraw(st, kClashVerb, log))
+    return;
   const auto refuse = [&](const char* why) { log.push_back(std::string(kClashVerb) + " - " + why); };
-  if (st.activeSpaceIndex != kModelSpaceIndex)
-    return refuse("switch to model space first.");
-  if (ActiveProjectPointsReadOnly(st))
-    return refuse("the project is read-only; nothing was changed.");
-  if (!StillShown(st, c.clouds) || !ScanDesignUnchanged(st, c.design))
+  if (!CheckedStill(st, c))
     return refuse("the scan or the objects changed since; check them again first.");
   const auto drawn = [](const ScanClashes::Row& row) {
     return (row.kind == Kind::Clash || row.kind == Kind::TooClose) && row.gap != 0.0;
@@ -193,6 +192,25 @@ void DrawGaps(AppCommandState& st, const ScanClashes& c, std::vector<std::string
                 ", each from the scan to the object at its worst place.");
 }
 
+/// Keeps a finished check and says what it found.
+void TakeClashes(AppCommandState& st, const std::shared_ptr<ScanClashes>& clashes, std::vector<std::string>& log) {
+  const ScanClashes& c = *clashes;
+  const int clash = c.count(Kind::Clash), close = c.count(Kind::TooClose), unchecked = c.count(Kind::NotChecked);
+  std::string text = std::to_string(clash) + " of " + scanshape::Counted(static_cast<int>(c.rows.size()), "object", "objects") +
+                     (clash == 1 ? " clashes" : " clash") + " with the scan, and " + std::to_string(close) + (clash > 0 ? " more " : " ") +
+                     (close == 1 ? "is" : "are") + " closer than " + FormatLinear(c.clearance, st.displayLinearPrecision) + ".";
+  const auto worst = std::find_if(c.rows.begin(), c.rows.end(), [](const ScanClashes::Row& r) { return r.kind != Kind::NotChecked; });
+  if (worst != c.rows.end() && worst->kind != Kind::NothingNear)
+    text += " The worst is " + c.design.objects[worst->object].name + ": " + GapText(st, *worst) + ".";
+  else if (worst != c.rows.end())
+    text = "no scan point is within " + FormatLinear(c.searched, st.displayLinearPrecision) + " of any object.";
+  if (unchecked > 0)
+    text += " The shape of " + std::to_string(unchecked) + " could not be worked out, so " + (unchecked == 1 ? "it was" : "they were") +
+            " not checked.";
+  log.push_back(std::string(kClashVerb) + " - " + text);
+  st.pointCloudClashes = clashes;
+}
+
 }  // namespace
 
 int ScanClashes::count(Kind kind) const {
@@ -203,6 +221,7 @@ const char* ScanClashKindText(Kind kind) {
   switch (kind) {
     case Kind::Clash: return "Clash";
     case Kind::TooClose: return "Too close";
+    case Kind::NotChecked: return "Not checked";
     case Kind::Clear: return "Clear";
     case Kind::NothingNear: break;
   }
@@ -211,20 +230,6 @@ const char* ScanClashKindText(Kind kind) {
 
 double PointCloudClashClearance(const AppCommandState& st) { return UsedOr(st, st.pointCloudClashClearanceFeet, 0.25); }
 double PointCloudClashOverlap(const AppCommandState& st) { return UsedOr(st, st.pointCloudClashOverlapFeet, 0.05); }
-
-void scanchecks::TakeClashes(AppCommandState& st, std::shared_ptr<ScanClashes> clashes, std::vector<std::string>& log) {
-  const ScanClashes& c = *clashes;
-  const int clash = c.count(Kind::Clash), close = c.count(Kind::TooClose);
-  std::string text = std::to_string(clash) + " of " + scanshape::Counted(static_cast<int>(c.rows.size()), "object", "objects") +
-                     (clash == 1 ? " clashes" : " clash") + " with the scan, and " + std::to_string(close) + (clash > 0 ? " more " : " ") +
-                     (close == 1 ? "is" : "are") + " closer than " + FormatLinear(c.clearance, st.displayLinearPrecision) + ".";
-  if (const ScanClashes::Row& worst = c.rows.front(); worst.kind != Kind::NothingNear)
-    text += " The worst is " + c.design.objects[worst.object].name + ": " + GapText(st, worst) + ".";
-  else
-    text = "no scan point is within " + FormatLinear(c.searched, st.displayLinearPrecision) + " of any object.";
-  log.push_back(std::string(kClashVerb) + " - " + text);
-  st.pointCloudClashes = std::move(clashes);
-}
 
 void RunPointCloudClash(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   std::vector<std::string> words;
@@ -258,9 +263,9 @@ void RunPointCloudClash(AppCommandState& st, const std::string& args, std::vecto
   }
   if (!NoScanJobRunning(st, kClashVerb, log))
     return;
-  auto run = std::make_unique<CompareRun>();
-  run->clashes = std::make_shared<ScanClashes>();
-  ScanClashes& c = *run->clashes;
+  const auto clashes = std::make_shared<ScanClashes>();
+  ScanClashes& c = *clashes;
+  c.working = "Looking for Clashes";
   c.clearance = clearance;
   c.overlap = overlap;
   c.searched = std::max(kSearchFeet / FeetPerUnit(st), clearance);
@@ -270,7 +275,8 @@ void RunPointCloudClash(AppCommandState& st, const std::string& args, std::vecto
     return;
   }
   const std::string what = c.design.text();
-  if (!StartCheck(st, kClashVerb, std::move(run), FindClashes, log))
+  if (!StartCheck(st, kClashVerb, clashes, [clashes](CompareRun* run) { FindClashes(run, *clashes); },
+                  [clashes](AppCommandState& now, std::vector<std::string>& to) { TakeClashes(now, clashes, to); }, log))
     return;
   st.pointCloudClashClearanceFeet = clearance * FeetPerUnit(st);
   st.pointCloudClashOverlapFeet = overlap * FeetPerUnit(st);

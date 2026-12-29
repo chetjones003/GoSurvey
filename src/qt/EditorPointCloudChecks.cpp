@@ -5,6 +5,7 @@
 #include "EditorWindow.hpp"
 #include "PointCloudToolWindow.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
+#include <GoSurvey/Core/StringUtil.hpp>
 
 #include <QClipboard>
 #include <QComboBox>
@@ -46,6 +47,13 @@ class CheckWindow : public ToolWindow {
   static QString Plain(double length) { return QString::number(length, 'g', 10); }
   static QString Changed(bool changed) {
     return changed ? QString("<br><b>Out of date:</b> the scan or the design changed since. Run it again.") : QString();
+  }
+  /// Shows \p used, the length used last, when it is not what it was: after a typed command, or in another drawing. What is
+  /// being set in the box stays otherwise.
+  static void Follow(QDoubleSpinBox* box, double used) {
+    if (box->property("used").toDouble() == used) return;
+    box->setProperty("used", used);
+    Show(box, used);
   }
   /// Copies the titles and rows of \p tables, to paste into a spreadsheet.
   static void Copy(std::initializer_list<const QTreeWidget*> tables) {
@@ -104,13 +112,11 @@ class CompareWindow final : public CheckWindow {
                                [this] { Copy({m_Report, m_Colors}); }));
     row->addStretch();
     m_Start = button(row, "pointCloudCompareStart", "Compare", "Read the whole scan and compare it.", [this] {
-      const QString against = m_Against->currentData().toBool() ? "SURFACE " + m_Against->currentText() : QString("OBJECTS");
-      m_Run("POINTCLOUDCOMPARE " + against + ", TOLERANCE " + Plain(m_Tolerance->value()) + ", WITHIN " + Plain(m_Within->value()));
+      const std::string against = m_Against->currentData().toBool() ? "SURFACE " + m_Against->currentText().toStdString() : "OBJECTS";
+      m_Run("POINTCLOUDCOMPARE " + Q(StringUtil::commaField(against)) + ", TOLERANCE " + Plain(m_Tolerance->value()) + ", WITHIN " + Plain(m_Within->value()));
     });
     button(row, "pointCloudCompareClose", "Close", "End the comparison and give the scan its colors back.", [this] { reject(); });
     root->addLayout(row);
-    Show(m_Tolerance, PointCloudCompareTolerance(m_State));
-    Show(m_Within, PointCloudCompareWithin(m_State));
     Sync();
   }
 
@@ -118,7 +124,8 @@ class CompareWindow final : public CheckWindow {
     SyncAgainst();
     const auto& c = m_State.pointCloudComparison;
     const double tolerance = PointCloudCompareTolerance(m_State);
-    if (!m_Tolerance->hasFocus() && c) Show(m_Tolerance, tolerance);
+    Follow(m_Tolerance, tolerance);
+    Follow(m_Within, PointCloudCompareWithin(m_State));
     m_Start->setEnabled(m_Against->count() > 0 && !m_State.pointCloudCompareAsync);
     const QString now = QString("%1|%2|%3").arg(reinterpret_cast<quintptr>(c.get())).arg(tolerance, 0, 'g', 17).arg(c && c->changed);
     if (now == m_Shown) return;
@@ -225,13 +232,13 @@ class ClashWindow final : public CheckWindow {
     row->addStretch();
     button(row, "pointCloudClashClose", "Close", "Drop the list. Lines that were drawn stay.", [this] { reject(); });
     root->addLayout(row);
-    Show(m_Clearance, PointCloudClashClearance(m_State));
-    Show(m_Overlap, PointCloudClashOverlap(m_State));
     Sync();
   }
 
   void Sync() {
     const auto& c = m_State.pointCloudClashes;
+    Follow(m_Clearance, PointCloudClashClearance(m_State));
+    Follow(m_Overlap, PointCloudClashOverlap(m_State));
     m_Start->setEnabled(!m_State.pointCloudCompareAsync);
     const QString now = QString("%1|%2").arg(reinterpret_cast<quintptr>(c.get())).arg(c && c->changed);
     if (now != m_Shown) {
@@ -260,11 +267,12 @@ class ClashWindow final : public CheckWindow {
     }
     m_Title->setText(QString("<b>%1 clash</b>, %2 closer than %3, %4 clear.")
                          .arg(c->count(Kind::Clash)).arg(c->count(Kind::TooClose)).arg(text(c->clearance))
-                         .arg(c->count(Kind::Clear) + c->count(Kind::NothingNear)) + Changed(c->changed));
+                         .arg(c->count(Kind::Clear) + c->count(Kind::NothingNear)) +
+                     (c->count(Kind::NotChecked) > 0 ? QString("<br><b>%1 not checked:</b> the shape could not be worked out.").arg(c->count(Kind::NotChecked)) : QString()) + Changed(c->changed));
     QList<QTreeWidgetItem*> items;
     for (const ScanClashes::Row& row : c->rows) {
-      const bool none = row.kind == Kind::NothingNear;
-      const QString gap = none ? "over " + text(c->searched) : row.gap < 0.0 ? text(-row.gap) + " inside" : text(row.gap);
+      const bool none = row.kind == Kind::NothingNear || row.kind == Kind::NotChecked;
+      const QString gap = row.kind == Kind::NotChecked ? QString() : none ? "over " + text(c->searched) : row.gap < 0.0 ? text(-row.gap) + " inside" : text(row.gap);
       auto* item = new QTreeWidgetItem({Q(c->design.objects[row.object].name), Q(ScanClashKindText(row.kind)), gap,
                                         QLocale().toString(static_cast<qlonglong>(row.inside)),
                                         QLocale().toString(static_cast<qlonglong>(row.tooClose)),

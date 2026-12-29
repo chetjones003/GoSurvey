@@ -116,11 +116,12 @@ struct OpenResult {
 [[nodiscard]] bool WriteClassFile(const OpenCache &cache, const std::string &layer,
                                   const std::function<bool(pointcloud::PointSet *)> &classify);
 
-/// Writes the file at \p path that \ref OpenCache::deviations reads. \p measure is given a leaf's points and sets their
+/// Writes the file of \p to that \ref OpenCache::deviations reads. \p measure is given a leaf's points and sets their
 /// deviations, all `kNotCompared` before; leaves \p shown hides are passed over. The cache must be open without anything
-/// hidden. False as for \ref WriteClassFile.
-[[nodiscard]] bool WriteDeviationFile(const OpenCache &cache, const std::string &path, const pointcloud::ScanView &shown,
-                                      const std::function<bool(pointcloud::PointSet *)> &measure);
+/// hidden. False as for \ref WriteClassFile, with \p errorMessage set unless it was \p measure that stopped it.
+[[nodiscard]] bool WriteDeviationFile(const OpenCache &cache, const DeviationFile &to, const pointcloud::ScanView &shown,
+                                      const std::function<bool(pointcloud::PointSet *)> &measure,
+                                      std::string *errorMessage);
 
 /// Reads leaf `leafNodeIndex`'s point data from `cache.cachePath` on disk into `outXyz` (+
 /// `outColorsRgb`/`outIntensity` if the cache carries those channels). Returns false (leaving the

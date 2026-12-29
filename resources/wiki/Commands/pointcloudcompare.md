@@ -48,7 +48,7 @@ report tells how much of it is within tolerance.
 ## By typing
 
 `POINTCLOUDCOMPARE SURFACE Design Grade, TOLERANCE 0.05, WITHIN 1`, or `OBJECTS` in place of the surface. `TOLERANCE 0.02` alone
-only colors again. `HIGHEST`, `LOWEST` and `OFF` do what the buttons do.
+only colors again. A surface with a comma in its name needs quotes: `"SURFACE Pond,North"`. `HIGHEST`, `LOWEST` and `OFF` do what the buttons do.
 
 ## Good to know
 
@@ -57,7 +57,9 @@ only colors again. `HIGHEST`, `LOWEST` and `OFF` do what the buttons do.
 - Points that thinning leaves out ([[Commands/pointcloudthin]]) are still counted: every point of the scan that is not clipped or hidden by
   class is read.
 - Nothing in the drawing changes, and the comparison is not saved with it. There is nothing to undo.
-- When the surface, the solids or the scan change, the window says **Out of date**. Press **Compare** again.
+- When the surface, the solids or the scan change, or more of the scan is clipped or hidden, the window says **Out of date**. The colors
+  and numbers are still the old ones. Press **Compare** again.
+- It stays with the drawing while you work in another tab, until you close it.
 - A slope is measured straight up and down, so a steep bank looks farther off than it is across the slope.
 
 ---

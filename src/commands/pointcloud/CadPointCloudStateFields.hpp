@@ -121,9 +121,10 @@
 
   /// One POINTCLOUDCOMPARE or POINTCLOUDCLASH run, reaped by \ref TickPointCloudCompare.
   struct PointCloudCompareAsync : PointCloudJob {
-    std::vector<std::shared_ptr<const CadPointCloud>> clouds;
-    std::shared_ptr<ScanComparison> comparison;  ///< what to compare with, and then the result. One of these two is set
-    std::shared_ptr<ScanClashes> clashes;
+    const char* verb = "";
+    std::shared_ptr<ScanCheck> check;  ///< what to check, and then the result
+    /// Shows the finished result.
+    std::function<void(AppCommandState&, std::vector<std::string>& log)> take;
     int precision = 3;  ///< decimals in messages
     std::string error;
 

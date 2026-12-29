@@ -752,32 +752,36 @@ bool WriteClassFile(const OpenCache &cache, const std::string &layer,
   return ok;
 }
 
-bool WriteDeviationFile(const OpenCache &cache, const std::string &path, const pointcloud::ScanView &shown,
-                        const std::function<bool(pointcloud::PointSet *)> &measure) {
-  std::ofstream out(fs::u8path(path), std::ios::binary | std::ios::trunc);
+bool WriteDeviationFile(const OpenCache &cache, const DeviationFile &to, const pointcloud::ScanView &shown,
+                        const std::function<bool(pointcloud::PointSet *)> &measure, std::string *errorMessage) {
+  const auto fail = [&](const char *why) {
+    *errorMessage = why;
+    return false;
+  };
+  constexpr const char *kNotRead = "the scan's cache could not be read.";
+  constexpr const char *kNotWritten = "the result could not be written to the temporary folder. Is the disk full?";
+  std::ofstream out(fs::u8path(to.path), std::ios::binary | std::ios::trunc);
   std::int64_t written = 0;
-  bool ok = static_cast<bool>(out);
+  if (!out) return fail(kNotWritten);
   pointcloud::PointSet leaf;
-  for (std::size_t i = 0; ok && i < cache.octree.nodes.size(); ++i) {
+  for (std::size_t i = 0; i < cache.octree.nodes.size(); ++i) {
     const pointcloud::Node &node = cache.octree.nodes[i];
     if (!node.isLeaf() || node.pointCount == 0) continue;
     leaf.clear();
     const bool hidden = shown.hides(node.bounds);
-    ok = hidden || (ReadLeaf(cache, static_cast<int>(i), &leaf) && static_cast<std::int64_t>(leaf.count()) == node.pointCount);
-    if (!ok) break;
+    if (!hidden && !(ReadLeaf(cache, static_cast<int>(i), &leaf) && static_cast<std::int64_t>(leaf.count()) == node.pointCount))
+      return fail(kNotRead);
     leaf.deviations.assign(static_cast<std::size_t>(node.pointCount), pointcloud::kNotCompared);
+    if (!hidden && !measure(&leaf)) return false;
     constexpr std::int64_t kSize = sizeof(pointcloud::Deviation);
-    ok = (hidden || measure(&leaf)) && out.seekp(FirstPointOf(cache, node) * kSize) &&
-         out.write(reinterpret_cast<const char *>(leaf.deviations.data()), static_cast<std::streamsize>(node.pointCount * kSize));
+    if (!out.seekp(FirstPointOf(cache, node) * kSize) ||
+        !out.write(reinterpret_cast<const char *>(leaf.deviations.data()), static_cast<std::streamsize>(node.pointCount * kSize)))
+      return fail(kNotWritten);
     written += node.pointCount;
   }
   out.close();
-  ok = ok && out && written == cache.totalPointCount;
-  if (!ok) {
-    std::error_code ec;
-    fs::remove(fs::u8path(path), ec);
-  }
-  return ok;
+  if (!out) return fail(kNotWritten);
+  return written == cache.totalPointCount || fail(kNotRead);
 }
 
 bool MatchesSource(const std::string &cachePath, const std::string &sourcePath) {
