@@ -148,6 +148,8 @@ std::string Upper(std::string s) {
   return s;
 }
 
+int TwoWayAzimuth(const Vec3& way) { return static_cast<int>(std::floor(std::atan2(way.x, way.y) * 180.0 / kPi + 360.5)) % 180; }
+
 double WholeInchRadius(double radius) { return std::max(1.0, std::floor(24.0 * radius + 0.5)) / 24.0; }
 
 std::string LeanText(const Vec3& along, int precision) {

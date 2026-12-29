@@ -242,7 +242,8 @@ namespace {
 /// Finds the piece of the fixed scan nearest a place.
 class PieceFinder {
  public:
-  PieceFinder(std::vector<SurfaceCells::Flat> pieces, double size) : pieces_(std::move(pieces)), size_(size) {
+  /// \p most is how far off its face a place may be, whatever the \p size of the cubes.
+  PieceFinder(std::vector<SurfaceCells::Flat> pieces, double size, double most) : pieces_(std::move(pieces)), size_(size), most_(most) {
     if (!pieces_.empty())
       start_ = pieces_.front().at;
     for (std::size_t i = 0; i < pieces_.size(); ++i)
@@ -262,18 +263,18 @@ class PieceFinder {
       if (cube == cubes_.end())
         continue;
       for (const std::size_t k : cube->second)
-        if (const double d = Length(Sub(at, pieces_[k].at)); d < least && std::fabs(Dot(pieces_[k].normal, normal)) > kAlike) {
+        if (const double d = Length(Sub(at, pieces_[k].at)); d < least && std::fabs(Dot(pieces_[k].normal, normal)) > kAlike &&
+                                                             std::fabs(Dot(pieces_[k].normal, Sub(at, pieces_[k].at))) <= most_) {
           least = d;
           best = &pieces_[k];
         }
     }
     return best;
   }
-  [[nodiscard]] std::size_t count() const { return pieces_.size(); }
 
  private:
   std::vector<SurfaceCells::Flat> pieces_;
-  double size_;
+  double size_, most_;
   Vec3 start_;
   std::unordered_map<std::uint64_t, std::vector<std::size_t>> cubes_;
 };
@@ -321,7 +322,7 @@ struct Step {
   /// How much each is held, 0 to 1. The noise of a scan tilts its pieces, so flat ground seems to hold a little every way. The noise of
   /// the other scan is not the same, so what both say is without it.
   std::array<double, 6> hold{};
-  std::array<double, 6> move{};  ///< how far to go, times ef hold
+  std::array<double, 6> move{};  ///< how far to go, times \ref hold
 };
 Step StepOf(const std::vector<Laid>& laid, const Vec3& middle, double reach, bool level, double width) {
   std::array<Six, 6> m{}, both{};
@@ -365,6 +366,93 @@ Step StepOf(const std::vector<Laid>& laid, const Vec3& middle, double reach, boo
 /// Whether one of the ways of \p count pieces is held: by a share of them, and by a few whole ones.
 bool Held(double hold, std::size_t count) { return hold > std::max(2e-4, 3.0 / static_cast<double>(count)); }
 
+/// The scan laid on the other one with cubes of one size.
+struct Level {
+  RigidMove move;
+  std::vector<Laid> laid;
+  Step step;
+};
+
+/// Goes on from \p move until the pieces \p used lie as near as they can. Nothing when too few find another: the cubes are too coarse for
+/// what there is, or it is too sparse for finer ones. Also when it was stopped.
+std::optional<Level> LayLevel(const std::vector<SurfaceCells::Flat>& used, const PieceFinder& on, const RigidMove& move, bool level,
+                              double size, const std::function<bool()>& stopped) {
+  Level now;
+  now.move = move;
+  // Most pieces are ground, and that soon fits closely. The few on walls are not to be taken for strays because they are still
+  // off: what counts is narrowed slowly.
+  double wide = 0.5 * size;
+  constexpr double kNarrower = 0.75;
+  constexpr int kMostPasses = 60;
+  for (int pass = 0; pass < kMostPasses; ++pass) {
+    if (stopped())
+      return std::nullopt;
+    now.laid = LayOn(used, on, now.move);
+    const std::vector<Laid>& laid = now.laid;
+    if (laid.size() < kFewestLaid)
+      return std::nullopt;
+    const double count = static_cast<double>(laid.size());
+    Vec3 middle;
+    for (const Laid& l : laid)
+      middle = Add(middle, Scale(Sub(l.at, laid.front().at), 1.0 / count));
+    middle = Add(middle, laid.front().at);
+    double far2 = 0.0;
+    for (const Laid& l : laid)
+      far2 += Dot(Sub(l.at, middle), Sub(l.at, middle)) / count;
+    const double reach = std::max(std::sqrt(far2), size), width = WidthOf(laid);
+    now.step = StepOf(laid, middle, reach, level, std::max(width, wide));
+    Six go{};
+    for (std::size_t j = 0; j < 6; ++j)
+      if (Held(now.step.hold[j], laid.size()))
+        for (std::size_t i = 0; i < 6; ++i)
+          go[i] += now.step.along[i][j] * now.step.move[j] / now.step.hold[j];
+    // The step turns about the middle of what is laid, the move about its own pivot.
+    RigidMove by;
+    by.pivot = middle;
+    by.turn = TurnBy(Scale({go[0], go[1], go[2]}, 1.0 / reach));
+    by.shift = {go[3], go[4], go[5]};
+    now.move.shift = Sub(by.moved(Add(now.move.pivot, now.move.shift)), now.move.pivot);
+    now.move.turn = Then(now.move.turn, by.turn);
+    if (wide <= width && Length({go[0], go[1], go[2]}) + Length(by.shift) < 1e-5 * size)
+      break;
+    wide *= kNarrower;
+  }
+  now.laid = LayOn(used, on, now.move);
+  if (now.laid.size() < kFewestLaid)
+    return std::nullopt;
+  return now;
+}
+
+/// What \p at tells of how well it lies, of \p used pieces.
+ScanFit FitOf(const Level& at, std::size_t used, bool level) {
+  ScanFit fit;
+  fit.ok = true;
+  fit.move = at.move;
+  fit.pieces = static_cast<int>(at.laid.size());
+  fit.shared = static_cast<double>(at.laid.size()) / static_cast<double>(used);
+  std::vector<double> off;
+  double sum = 0.0, squares = 0.0;
+  for (const Laid& l : at.laid) {
+    off.push_back(std::fabs(l.off));
+    sum += std::fabs(l.off), squares += l.off * l.off;
+  }
+  fit.average = sum / static_cast<double>(off.size());
+  fit.rootMeanSquare = std::sqrt(squares / static_cast<double>(off.size()));
+  fit.within95 = Quantile(std::move(off), 0.95);
+  const auto& along = at.step.along;
+  for (std::size_t j = 0; j < 6; ++j) {
+    if (Held(at.step.hold[j], at.laid.size()))
+      continue;
+    const Vec3 turn{along[0][j], along[1][j], along[2][j]}, shift{along[3][j], along[4][j], along[5][j]};
+    const bool turns = Length(turn) > Length(shift);
+    const Vec3 way = Normalize(turns ? turn : shift);
+    if (turns && level && std::fabs(way.z) < 0.5)
+      continue;  // it was not to be tipped
+    fit.loose.push_back(turns ? ScanFit::Loose{{}, way} : ScanFit::Loose{way, {}});
+  }
+  return fit;
+}
+
 }  // namespace
 
 ScanFit FitScans(SurfaceCells moving, SurfaceCells fixed, const RigidMove& start, const ScanFitSettings& settings,
@@ -386,80 +474,13 @@ ScanFit FitScans(SurfaceCells moving, SurfaceCells fixed, const RigidMove& start
   constexpr std::size_t kMostUsed = 20'000;
   for (std::size_t k = movingBy.size(); k-- > 0;) {
     const double size = movingBy[k].size();
-    const std::vector<SurfaceCells::Flat> all = movingBy[k].flat();
-    const PieceFinder on(fixedBy[k].flat(), size);
-    const std::vector<SurfaceCells::Flat> used = Some(all, kMostUsed);
-    constexpr int kMostPasses = 60;
-    bool fits = false;
-    std::vector<Laid> laid;
-    Step step;
-    double reach = 1.0;
-    // Most pieces are ground, and that soon fits closely. The few on walls are not to be taken for strays because they are still
-    // off: what counts is narrowed slowly.
-    double wide = 0.5 * size;
-    constexpr double kNarrower = 0.75;
-    for (int pass = 0; pass < kMostPasses; ++pass) {
-      if (stopped())
-        return {};
-      laid = LayOn(used, on, fit.move);
-      fits = laid.size() >= kFewestLaid;
-      if (!fits)
-        break;
-      Vec3 middle;
-      for (const Laid& l : laid)
-        middle = Add(middle, Scale(Sub(l.at, laid.front().at), 1.0 / static_cast<double>(laid.size())));
-      middle = Add(middle, laid.front().at);
-      double far2 = 0.0;
-      for (const Laid& l : laid)
-        far2 += Dot(Sub(l.at, middle), Sub(l.at, middle)) / static_cast<double>(laid.size());
-      reach = std::max(std::sqrt(far2), size);
-      const double width = WidthOf(laid);
-      step = StepOf(laid, middle, reach, settings.level, std::max(width, wide));
-      Six go{};
-      for (std::size_t j = 0; j < 6; ++j)
-        if (Held(step.hold[j], laid.size()))
-          for (std::size_t i = 0; i < 6; ++i)
-            go[i] += step.along[i][j] * step.move[j] / step.hold[j];
-      const Vec3 turn = Scale({go[0], go[1], go[2]}, 1.0 / reach), shift{go[3], go[4], go[5]};
-      // The step turns about the middle of what is laid, the move about its own pivot.
-      RigidMove by;
-      by.pivot = middle;
-      by.turn = TurnBy(turn);
-      by.shift = shift;
-      fit.move.shift = Sub(by.moved(Add(fit.move.pivot, fit.move.shift)), fit.move.pivot);
-      fit.move.turn = Then(fit.move.turn, by.turn);
-      if (wide <= width && Length({go[0], go[1], go[2]}) + Length(shift) < 1e-5 * size)
-        break;
-      wide *= kNarrower;
-    }
-    if (!fits)
-      continue;  // too coarse for what there is, or too sparse to go finer
-    laid = LayOn(used, on, fit.move);
-    if (laid.size() < kFewestLaid)
-      continue;
-    fit.ok = true;
-    fit.pieces = static_cast<int>(laid.size());
-    fit.shared = static_cast<double>(laid.size()) / static_cast<double>(used.size());
-    std::vector<double> off;
-    double sum = 0.0, squares = 0.0;
-    for (const Laid& l : laid) {
-      off.push_back(std::fabs(l.off));
-      sum += std::fabs(l.off), squares += l.off * l.off;
-    }
-    fit.average = sum / static_cast<double>(off.size());
-    fit.rootMeanSquare = std::sqrt(squares / static_cast<double>(off.size()));
-    fit.within95 = Quantile(std::move(off), 0.95);
-    fit.loose.clear();
-    for (std::size_t j = 0; j < 6; ++j) {
-      const Vec3 turn{step.along[0][j], step.along[1][j], step.along[2][j]}, shift{step.along[3][j], step.along[4][j], step.along[5][j]};
-      if (Held(step.hold[j], laid.size()))
-        continue;
-      const bool turns = Length(turn) > Length(shift);
-      const Vec3 way = Normalize(turns ? turn : shift);
-      if (turns && settings.level && std::fabs(way.z) < 0.5)
-        continue;  // it was not to be tipped
-      fit.loose.push_back(turns ? ScanFit::Loose{{}, way} : ScanFit::Loose{way, {}});
-    }
+    const std::vector<SurfaceCells::Flat> used = Some(movingBy[k].flat(), kMostUsed);
+    const PieceFinder on(fixedBy[k].flat(), size, settings.reach);
+    const std::optional<Level> laid = LayLevel(used, on, fit.move, settings.level, size, stopped);
+    if (stopped())
+      return {};
+    if (laid)  // else the move stays the one that the report is about
+      fit = FitOf(*laid, used.size(), settings.level);
   }
   return fit;
 }

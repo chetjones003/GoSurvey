@@ -82,7 +82,7 @@ std::vector<ScanShapeOption> PointCloudPoleSession::options(const AppCommandStat
            {"ON", "OFF"}, onOff(st.pointCloudPoleSolid)},
           {"POINT", "Survey point at its foot", "A numbered point on the ground, described with the code, the thickness and the height.",
            {"ON", "OFF"}, onOff(st.pointCloudPolePoint)},
-          {"CODE", "Point code", "The first word of the point's description. Any other can be typed on the command line: CODE OAK.", codes, pointCode(st)}};
+          {"CODE", "Point code", "The first word of the point's description. Pick one, or write your own.", codes, pointCode(st), false, true}};
 }
 
 /// The code used last for what it is.
@@ -155,11 +155,10 @@ void PointCloudPoleSession::addKindRows(const AppCommandState& st, const Scanned
       addRow("Sign", "no plate was found on the post; only the post is drawn");
       return;
     }
-    double facing = std::atan2(drawn.panel->normal.x, drawn.panel->normal.y) * 180.0 / kPi;
-    facing = std::fmod(std::floor(facing + 360.5), 180.0);
+    const int facing = TwoWayAzimuth(drawn.panel->normal);
     addRow("Sign", feet(drawn.panel->width) + " wide and " + feet(drawn.panel->height) + " high, its lower edge " +
                        feet(drawn.panel->middle.z - 0.5 * drawn.panel->height - drawn.foot.z) + " above the ground");
-    addRow("Faces", Text("azimuth %.0f or %.0f", facing, facing + 180.0));
+    addRow("Faces", "azimuth " + std::to_string(facing) + " or " + std::to_string(facing + 180));
   }
 }
 
@@ -179,6 +178,10 @@ void PointCloudPoleSession::makeReview(const AppCommandState& st) {
   const double radius = pointcloud::RadiusAt(pole_, measuredAt);
   addRow(pole_.round ? "Diameter" : "Width", feet(2.0 * radius) + ", " + FormatLinear(24.0 * radius, 1) + " inches, " + feet(measuredAt - pole_.foot.z) + " above the ground" +
                                                  (pole_.round ? "" : ". It is thin or not round, so this is its widest side"));
+  if (pole_.round) {
+    const double whole = WholeInchRadius(radius), over = 2.0 * (radius - whole);
+    addRow("Whole inch", FormatLinear(24.0 * whole, 0) + " inches is nearest; the shaft is " + feet(std::fabs(over)) + (over < 0.0 ? " thinner" : " thicker"));
+  }
   if (pole_.round)
     addRow("Foot and top", feet(2.0 * pointcloud::RadiusAt(pole_, pole_.foot.z)) + " and " + feet(2.0 * pointcloud::RadiusAt(pole_, pole_.top.z)) + " across");
   addRow("Height", feet(height));

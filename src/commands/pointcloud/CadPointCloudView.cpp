@@ -102,19 +102,21 @@ std::vector<std::uint64_t> StartOn(AppCommandState& st, const char* verb, std::v
 }
 
 bool ReadScan(const pointcloudcache::OpenCache& cache, AppCommandState::PointCloudJob* job, std::string* error,
-              const std::function<bool(const pointcloud::PointSet&)>& use) {
+              const std::function<bool(const pointcloud::PointSet&)>& use, const std::function<bool(const pointcloud::Bounds&)>& wanted) {
   pointcloud::PointSet leaf;
   for (std::size_t i = 0; i < cache.octree.nodes.size(); ++i) {
     if (!cache.octree.nodes[i].isLeaf() || cache.octree.nodes[i].pointCount == 0)
       continue;
     if (job->stopped())
       return false;
-    if (!pointcloudcache::ReadLeaf(cache, static_cast<int>(i), &leaf)) {
-      *error = "the scan's cache could not be read.";
-      return false;
+    if (!wanted || wanted(cache.octree.nodes[i].bounds)) {
+      if (!pointcloudcache::ReadLeaf(cache, static_cast<int>(i), &leaf)) {
+        *error = "the scan's cache could not be read.";
+        return false;
+      }
+      if (!use(leaf))
+        return false;
     }
-    if (!use(leaf))
-      return false;
     job->pointsRead.fetch_add(cache.octree.nodes[i].pointCount, std::memory_order_relaxed);
   }
   return true;

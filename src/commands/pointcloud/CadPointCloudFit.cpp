@@ -14,6 +14,7 @@
 #include <cmath>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -46,40 +47,41 @@ struct ScanBox {
     low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
     high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
   }
-  [[nodiscard]] bool has(const Vec3& p, double slack) const {
-    return p.x >= low.x - slack && p.y >= low.y - slack && p.z >= low.z - slack && p.x <= high.x + slack && p.y <= high.y + slack &&
-           p.z <= high.z + slack;
+  [[nodiscard]] bool meets(const ScanBox& o, double slack) const {
+    return o.high.x >= low.x - slack && o.high.y >= low.y - slack && o.high.z >= low.z - slack && o.low.x <= high.x + slack &&
+           o.low.y <= high.y + slack && o.low.z <= high.z + slack;
   }
+  [[nodiscard]] bool has(const Vec3& p, double slack) const { return meets({p, p}, slack); }
 };
 
-/// The corners of the box the whole scan is in, in the drawing. Corner k is at the high end of x, y and z for bits 1, 2 and 4.
+/// The corner \p k of \p b, at the high end of x, y and z for bits 1, 2 and 4, where \p placement puts it in the drawing.
+Vec3 PlacedCorner(const pointcloud::Bounds& b, const pointcloud::Placement& placement, std::size_t k) {
+  double p[3];
+  placement.toDrawing((k & 1) ? b.maxX : b.minX, (k & 2) ? b.maxY : b.minY, (k & 4) ? b.maxZ : b.minZ, p);
+  return {p[0], p[1], p[2]};
+}
+
+/// The corners of the box the whole scan is in, in the drawing, in the order of \ref PlacedCorner.
 std::array<Vec3, 8> CornersOf(const CadPointCloud& pc) {
-  ScanBox box;
-  const bool cached = !pc.octree.nodes.empty();
-  if (cached) {
-    const pointcloud::Bounds& b = pc.octree.nodes.front().bounds;
-    box.low = {b.minX, b.minY, b.minZ};
-    box.high = {b.maxX, b.maxY, b.maxZ};
+  pointcloud::Placement placement;
+  pointcloud::Bounds b;
+  if (!pc.octree.nodes.empty()) {
+    placement = pc.placement;
+    b = pc.octree.nodes.front().bounds;
   } else {
+    ScanBox box;
     for (std::size_t i = 0; i < pc.pointsXyz.size() / 3; ++i)
       box.add(scanshape::PointAt(pc.pointsXyz, i));
+    b.minX = box.low.x, b.minY = box.low.y, b.minZ = box.low.z;
+    b.maxX = box.high.x, b.maxY = box.high.y, b.maxZ = box.high.z;
   }
   std::array<Vec3, 8> corners;
-  for (std::size_t k = 0; k < corners.size(); ++k) {
-    double p[3] = {(k & 1) ? box.high.x : box.low.x, (k & 2) ? box.high.y : box.low.y, (k & 4) ? box.high.z : box.low.z};
-    if (cached) {
-      const double c[3] = {p[0], p[1], p[2]};
-      pc.placement.toDrawing(c[0], c[1], c[2], p);
-    }
-    corners[k] = {p[0], p[1], p[2]};
-  }
+  for (std::size_t k = 0; k < corners.size(); ++k)
+    corners[k] = PlacedCorner(b, placement, k);
   return corners;
 }
 
-Vec3 MiddleOf(const CadPointCloud& pc) {
-  const std::array<Vec3, 8> c = CornersOf(pc);
-  return Scale(Add(c.front(), c.back()), 0.5);
-}
+Vec3 MiddleOf(const std::array<Vec3, 8>& corners) { return Scale(Add(corners.front(), corners.back()), 0.5); }
 
 /// Cuts the scans into cubes, only where they are over one another, and lays the first on the rest. Runs on the worker.
 void LayOnScans(FitRun* run) {
@@ -97,13 +99,21 @@ void LayOnScans(FitRun* run) {
     pointcloudcache::OpenCache cache;
     if (!OpenShown(*run->clouds[i], &cache, &run->error))
       return;
-    const bool read = ReadScanPoints(cache, run->clouds[i]->placement, false, run, &run->error, [&](const double* at, const double*) {
+    const pointcloud::Placement& placement = run->clouds[i]->placement;
+    // Where the scan will be, against the box of the others, or the other way round.
+    const auto laid = [&](const Vec3& p) { return i == 0 ? run->start.moved(p) : p; };
+    const ScanBox& others = i == 0 ? fixed : moving;
+    const auto wanted = [&](const pointcloud::Bounds& leaf) {
+      ScanBox box;
+      for (std::size_t k = 0; k < 8; ++k)
+        box.add(laid(PlacedCorner(leaf, placement, k)));
+      return others.meets(box, reach);
+    };
+    const bool read = ReadScanPoints(cache, placement, false, run, &run->error, [&](const double* at, const double*) {
       const Vec3 p{at[0], at[1], at[2]};
-      if (i == 0 && fixed.has(run->start.moved(p), reach))
-        movingCells.add(p);
-      else if (i > 0 && moving.has(p, reach))
-        fixedCells.add(p);
-    });
+      if (others.has(laid(p), reach))
+        (i == 0 ? movingCells : fixedCells).add(p);
+    }, wanted);
     if (!read)
       return;
   }
@@ -130,8 +140,7 @@ std::string LooseText(const std::vector<pointcloud::ScanFit::Loose>& loose) {
   }
   std::vector<std::string> ways;
   if (sideways.size() == 1) {
-    const int azimuth = static_cast<int>(std::floor(InDegrees(std::atan2(sideways[0].x, sideways[0].y)) + 360.5)) % 180;
-    ways.push_back("moved along azimuth " + std::to_string(azimuth));
+    ways.push_back("moved along azimuth " + std::to_string(scanshape::TwoWayAzimuth(sideways[0])));
   } else if (!sideways.empty()) {
     ways.push_back("moved sideways");
   }
@@ -147,18 +156,36 @@ std::string LooseText(const std::vector<pointcloud::ScanFit::Loose>& loose) {
   return text;
 }
 
-/// "point 101" when a survey point is right there.
-std::string PointNameAt(const AppCommandState& st, const Vec3& at) {
-  constexpr double kSame = 1e-6;
-  for (const SurveyPoint& p : st.drawing.surveyPoints)
-    if (Length(Sub({p.easting, p.northing, p.elevation}, at)) < kSame)
-      return "point " + std::to_string(p.id);
-  return {};
+/// Makes \p pair end on the survey point \p p.
+void EndOn(const SurveyPoint& p, ScanFitPair* pair) {
+  pair->to = {p.easting, p.northing, p.elevation};
+  pair->name = "point " + std::to_string(p.id);
+  pair->point = p.id;
+}
+
+/// Makes \p pair end on a place of the cloud at \p index.
+void EndOn(const AppCommandState& st, int index, const Vec3& at, ScanFitPair* pair) {
+  pair->to = at;
+  pair->scan = st.drawing.cadPointClouds[static_cast<std::size_t>(index)];
+  pair->name = ScanFileOf(*pair->scan);
+}
+
+/// What it belongs on is still there. Coordinates always are.
+bool TargetIsThere(const AppCommandState& st, const ScanFitPair& pair) {
+  if (pair.scan)
+    return StillShown(st, {pair.scan});
+  const auto& points = st.drawing.surveyPoints;
+  return !pair.point || std::any_of(points.begin(), points.end(), [&](const SurveyPoint& p) {
+    return p.id == *pair.point && p.easting == pair.to.x && p.northing == pair.to.y && p.elevation == pair.to.z;
+  });
 }
 
 }  // namespace
 
 namespace stepengine {
+
+enum class PairChange : unsigned char { Use, Check, Remove, Show };
+constexpr std::array<const char*, 4> kPairChanges{"use", "check", "remove", "show"};  ///< in the order of `PairChange`
 
 class PointCloudFitSession final : public CommandSession {
  public:
@@ -184,16 +211,21 @@ class PointCloudFitSession final : public CommandSession {
  private:
   /// The scan that will move, as the drawing has it now. Null when it is not known, or gone.
   [[nodiscard]] FitCloud cloud(const AppCommandState& st) const;
+  /// The place of a scan that a click is on: the snap, when it is to a point of one, else what is under the cursor. Only of the clouds
+  /// \p reads is true for.
+  [[nodiscard]] static bool scanPlaceUnder(AppCommandState& st, const StepPickInput& pick, const std::function<bool(int)>& reads, Vec3* at,
+                                           int* cloud);
   /// What is under the cursor for the scan to go to: a snap, a survey point or another scan.
-  [[nodiscard]] bool targetUnder(AppCommandState& st, const ray3d::Ray& ray, Vec3* at, std::string* name) const;
+  [[nodiscard]] bool targetUnder(AppCommandState& st, const StepPickInput& pick, ScanFitPair* pair) const;
   /// Reads a point number or X,Y,Z. False after telling why.
-  [[nodiscard]] bool parseTarget(AppCommandState& st, const std::string& text, Vec3* at, std::string* name,
-                                 std::vector<std::string>& log) const;
-  void addPair(AppCommandState& st, const Vec3& to, std::string name, std::vector<std::string>& log);
-  /// USE, CHECK, REMOVE or SHOW, with the number of a pair.
-  void changePair(AppCommandState& st, const std::string& word, const std::string& number, std::vector<std::string>& log);
+  [[nodiscard]] bool parseTarget(AppCommandState& st, const std::string& text, ScanFitPair* pair, std::vector<std::string>& log) const;
+  void addPair(AppCommandState& st, ScanFitPair pair, std::vector<std::string>& log);
+  /// \p number is that of the pair.
+  void changePair(AppCommandState& st, PairChange change, const std::string& number, std::vector<std::string>& log);
+  /// True after telling so while the scans are being read.
+  [[nodiscard]] static bool reading(const AppCommandState& st, std::vector<std::string>& log);
   void startOnScans(AppCommandState& st, std::vector<std::string>& log);
-  /// Drops the pairs and the fit when a scan they came from is not where it was, by an undo for instance. True after telling so.
+  /// Drops the pairs and the fit when a scan or survey point they came from is not where it was, by an undo for instance. True after telling so.
   bool droppedAsStale(AppCommandState& st, std::vector<std::string>& log);
   [[nodiscard]] bool moveScan(AppCommandState& st, std::vector<std::string>& log);
 
@@ -209,6 +241,8 @@ class PointCloudFitSession final : public CommandSession {
   std::optional<pointcloud::PairsFit> byPairs_;
   std::optional<pointcloud::ScanFit> byScans_;
   std::vector<FitCloud> clickedOn_;  ///< the scan the places were clicked on, as it was
+  FitCloud boxOf_;                   ///< the scan \ref corners_ are of
+  std::array<Vec3, 8> corners_;      ///< of the box it is in
   std::vector<FitCloud> from_;       ///< the scans \ref byScans_ came from, as they were
   pointcloud::RigidMove move_;
   ScanFitReview review_;
@@ -231,80 +265,91 @@ StepDescriptor PointCloudFitSession::currentStep(const AppCommandState& st) cons
   return StepDescriptor::Custom(prompt, StepClickRoute::SnappedPointPick, BlankEnterPolicy::Custom);
 }
 
-bool PointCloudFitSession::parseTarget(AppCommandState& st, const std::string& text, Vec3* at, std::string* name,
-                                       std::vector<std::string>& log) const {
+bool PointCloudFitSession::reading(const AppCommandState& st, std::vector<std::string>& log) {
+  if (st.pointCloudFitAsync)
+    log.push_back(std::string(kFitVerb) + " - wait for the scans to be read, or cancel that.");
+  return st.pointCloudFitAsync != nullptr;
+}
+
+bool PointCloudFitSession::parseTarget(AppCommandState& st, const std::string& text, ScanFitPair* pair, std::vector<std::string>& log) const {
   double number = 0.0;
   if (ParseFiniteNumber(text, &number)) {
     for (const SurveyPoint& p : st.drawing.surveyPoints)
       if (static_cast<double>(p.id) == number) {
-        *at = {p.easting, p.northing, p.elevation};
-        *name = "point " + std::to_string(p.id);
+        EndOn(p, pair);
         return true;
       }
     log.push_back(std::string(kFitVerb) + " - there is no survey point " + text + " in this drawing.");
     return false;
   }
-  if (std::count(text.begin(), text.end(), ',') == 2 && ParseStoragePointZ(st, text, &at->x, &at->y, &at->z, false, 0.0, 0.0))
+  if (std::count(text.begin(), text.end(), ',') == 2 && ParseStoragePointZ(st, text, &pair->to.x, &pair->to.y, &pair->to.z, false, 0.0, 0.0))
     return true;
   log.push_back(std::string(kFitVerb) + " - type the number of a survey point, or X,Y,Z with its elevation.");
   return false;
 }
 
-bool PointCloudFitSession::targetUnder(AppCommandState& st, const ray3d::Ray& ray, Vec3* at, std::string* name) const {
+/// The snap a click was on. One without a kind has no height.
+static std::optional<Vec3> SnapOfPick(const AppCommandState& st) {
+  if (!st.viewportSnapPickValid || st.viewportSnapPickKind < 0)
+    return std::nullopt;
+  return Vec3{st.viewportSnapPickLocalX, st.viewportSnapPickLocalY, st.viewportSnapPickLocalZ};
+}
+
+bool PointCloudFitSession::scanPlaceUnder(AppCommandState& st, const StepPickInput& pick, const std::function<bool(int)>& reads, Vec3* at,
+                                          int* cloud) {
+  if (const std::optional<Vec3> snap = SnapOfPick(st))
+    if (const int on = ScanWithPointAt(st, *snap); on >= 0 && reads(on)) {
+      *at = *snap;
+      *cloud = on;
+      return true;
+    }
+  return ScanPointUnder(st, SightOf(pick), at, cloud, reads, true);
+}
+
+bool PointCloudFitSession::targetUnder(AppCommandState& st, const StepPickInput& pick, ScanFitPair* pair) const {
   const int moving = IndexOfCloud(st, cloud_);
-  // A snap without a kind has no height, and one on the scan itself is no place for it to go to.
-  Vec3 own;
-  const bool onOwn = ScanPointUnder(st, ray, &own, nullptr, [&](int i) { return i == moving; });
-  constexpr double kSame = 1e-6;
-  if (st.viewportSnapPickValid && st.viewportSnapPickKind >= 0) {
-    const Vec3 snap{st.viewportSnapPickLocalX, st.viewportSnapPickLocalY, st.viewportSnapPickLocalZ};
-    if (!onOwn || Length(Sub(snap, own)) > kSame) {
-      *at = snap;
-      *name = PointNameAt(st, snap);
+  // A snap to the scan itself is no place for it to go to. Look at what else is there.
+  if (const std::optional<Vec3> snap = SnapOfPick(st)) {
+    for (const SurveyPoint& p : st.drawing.surveyPoints)
+      if (constexpr double kSame = 1e-6; Length(Sub({p.easting, p.northing, p.elevation}, *snap)) < kSame) {
+        EndOn(p, pair);
+        return true;
+      }
+    if (const int on = ScanWithPointAt(st, *snap); on < 0) {
+      pair->to = *snap;
+      return true;
+    } else if (on != moving) {
+      EndOn(st, on, *snap, pair);
       return true;
     }
   }
-  const double within = CadHoverEntityPickTolWorld(st);
-  double nearest = kEndless;
-  for (const SurveyPoint& p : st.drawing.surveyPoints) {
-    const Vec3 place{p.easting, p.northing, p.elevation};
-    const double along = ray3d::Dot(Sub(place, ray.origin), ray.dir);
-    if (along < nearest && ray3d::RayPointDistance(ray, place) <= within) {
-      nearest = along;
-      *at = place;
-    }
-  }
-  if (std::isfinite(nearest)) {
-    *name = PointNameAt(st, *at);
+  if (const int i = PickClosestSurveyPoint(st, pick.localX, pick.localY, CadHoverEntityPickTolWorld(st), pick.pickRay, CadViewCamera(st).orthoHalfH); i >= 0) {
+    EndOn(st.drawing.surveyPoints[static_cast<std::size_t>(i)], pair);
     return true;
   }
+  Vec3 at;
   int other = -1;
-  if (!ScanPointUnder(st, ray, at, &other, [&](int i) { return i != moving; }))
+  if (!ScanPointUnder(st, SightOf(pick), &at, &other, [&](int i) { return i != moving; }, true))
     return false;
-  *name = ScanFileOf(*st.drawing.cadPointClouds[static_cast<std::size_t>(other)]);
+  EndOn(st, other, at, pair);
   return true;
 }
 
 void PointCloudFitSession::onViewportPick(AppCommandState& st, const StepPickInput& pick, std::vector<std::string>& log) {
-  if (st.pointCloudFitAsync) {
-    log.push_back(std::string(kFitVerb) + " - wait for the scans to be read, or cancel that.");
+  if (reading(st, log) || droppedAsStale(st, log))
     return;
-  }
-  if (droppedAsStale(st, log))
-    return;
-  const ray3d::Ray sight = SightOf(pick);
-  Vec3 at;
   if (place_) {
-    std::string name;
-    if (targetUnder(st, sight, &at, &name))
-      addPair(st, at, std::move(name), log);
+    ScanFitPair pair;
+    if (targetUnder(st, pick, &pair))
+      addPair(st, std::move(pair), log);
     else
       log.push_back(std::string(kFitVerb) + " - there is no survey point, snap or other scan there. You can type a point number or X,Y,Z.");
     return;
   }
+  Vec3 at;
   int index = -1;
   const int only = cloud_ == 0 ? -1 : IndexOfCloud(st, cloud_);
-  if (!ScanPointUnder(st, sight, &at, &index, [&](int i) { return cloud_ == 0 || i == only; })) {
+  if (!scanPlaceUnder(st, pick, [&](int i) { return cloud_ == 0 || i == only; }, &at, &index)) {
     log.push_back(std::string(kFitVerb) + " - there is no point of " + (cloud_ == 0 ? "a scan" : review_.scan) + " there.");
     return;
   }
@@ -318,50 +363,45 @@ void PointCloudFitSession::onViewportPick(AppCommandState& st, const StepPickInp
   log.push_back(currentStep(st).prompt);
 }
 
-void PointCloudFitSession::addPair(AppCommandState& st, const Vec3& to, std::string name, std::vector<std::string>& log) {
-  ScanFitPair pair;
+void PointCloudFitSession::addPair(AppCommandState& st, ScanFitPair pair, std::vector<std::string>& log) {
   pair.from = *place_;
-  pair.to = to;
-  pair.name = std::move(name);
   review_.pairs.push_back(std::move(pair));
   place_.reset();
   changed(st, log);
 }
 
-void PointCloudFitSession::changePair(AppCommandState& st, const std::string& word, const std::string& number,
-                                      std::vector<std::string>& log) {
+void PointCloudFitSession::changePair(AppCommandState& st, PairChange change, const std::string& number, std::vector<std::string>& log) {
   double n = 0.0;
   const std::size_t count = review_.pairs.size();
   if (!ParseFiniteNumber(number, &n) || n != std::floor(n) || n < 1.0 || n > static_cast<double>(count)) {
-    log.push_back(std::string(kFitVerb) + " - use " + scanshape::Upper(word) + " with the number of a pair" +
+    log.push_back(std::string(kFitVerb) + " - use " + scanshape::Upper(kPairChanges[static_cast<std::size_t>(change)]) + " with the number of a pair" +
                   (count == 0 ? "; there are none yet." : ", 1 to " + std::to_string(count) + "."));
     return;
   }
   const std::size_t i = static_cast<std::size_t>(n) - 1;
-  if (word == "show") {
+  if (change == PairChange::Show) {
     const Vec3 from = review_.pairs[i].from, to = review_.pairs[i].to;
     scanchecks::MarkPlace(st, from, to, Length(Sub(to, from)), log);
     review_.shown = static_cast<int>(i);
     ++review_.revision;
     return;
   }
-  if (word == "remove")
+  if (change == PairChange::Remove)
     review_.pairs.erase(review_.pairs.begin() + static_cast<std::ptrdiff_t>(i));
   else
-    review_.pairs[i].used = word == "use";
+    review_.pairs[i].used = change == PairChange::Use;
   st.pointCloudMark.clear();
   changed(st, log);
 }
 
 StepSubmitResult PointCloudFitSession::onText(AppCommandState& st, const std::string& trimmedLine, std::vector<std::string>& log) {
-  if (st.pointCloudFitAsync) {
-    log.push_back(std::string(kFitVerb) + " - wait for the scans to be read, or cancel that.");
+  if (reading(st, log))
     return StepSubmitResult::Handled;
-  }
   std::istringstream in(StringUtil::toLowerAsciiCopy(trimmedLine));
   std::string word, value, more;
   in >> word >> value >> more;
   double number = 0.0;
+  const auto change = std::find(kPairChanges.begin(), kPairChanges.end(), word);
   if (more.empty() && word == "scans" && value.empty()) {
     startOnScans(st, log);
   } else if (more.empty() && word == "level" && (value == "on" || value == "off")) {
@@ -370,13 +410,12 @@ StepSubmitResult PointCloudFitSession::onText(AppCommandState& st, const std::st
   } else if (more.empty() && word == "within" && ParseFiniteNumber(value, &number) && number > 0.0) {
     st.pointCloudFitReachFeet = number * FeetPerUnit(st);
     log.push_back(currentStep(st).prompt);
-  } else if (more.empty() && (word == "use" || word == "check" || word == "remove" || word == "show")) {
-    changePair(st, word, value, log);
+  } else if (more.empty() && change != kPairChanges.end()) {
+    changePair(st, static_cast<PairChange>(change - kPairChanges.begin()), value, log);
   } else if (place_) {
-    Vec3 at;
-    std::string name;
-    if (parseTarget(st, trimmedLine, &at, &name, log))
-      addPair(st, at, std::move(name), log);
+    ScanFitPair pair;
+    if (parseTarget(st, trimmedLine, &pair, log))
+      addPair(st, std::move(pair), log);
   } else {
     log.push_back(std::string(kFitVerb) +
                   " - click a place on the scan, or use SCANS, WITHIN <distance>, LEVEL ON|OFF, or CHECK, USE, REMOVE or SHOW <pair>.");
@@ -385,10 +424,8 @@ StepSubmitResult PointCloudFitSession::onText(AppCommandState& st, const std::st
 }
 
 StepSubmitResult PointCloudFitSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
-  if (st.pointCloudFitAsync) {
-    log.push_back(std::string(kFitVerb) + " - wait for the scans to be read, or cancel that.");
+  if (reading(st, log))
     return StepSubmitResult::Handled;
-  }
   if (place_) {  // not that place after all
     place_.reset();
     remake(st);
@@ -428,8 +465,12 @@ void PointCloudFitSession::startOnScans(AppCommandState& st, std::vector<std::st
   run->clouds.push_back(moving);
   for (std::size_t i = 0; i < st.drawing.cadPointClouds.size(); ++i) {
     const FitCloud& pc = st.drawing.cadPointClouds[i];
-    if (pc != moving && PointCloudVisible(st, i) && pc->hasOutOfCoreCache())
+    if (pc == moving || !PointCloudVisible(st, i))
+      continue;
+    if (pc->hasOutOfCoreCache())
       run->clouds.push_back(pc);
+    else
+      refuse(ScanFileOf(*pc) + " is left out: it has no .gscloud cache. Attach it again.");
   }
   if (run->clouds.size() < 2)
     return refuse("no other scan is shown. Attach the one to fit to, or turn its layer on.");
@@ -438,7 +479,7 @@ void PointCloudFitSession::startOnScans(AppCommandState& st, std::vector<std::st
   if (byPairs_)
     run->start = byPairs_->move;
   else
-    run->start.pivot = MiddleOf(*moving);
+    run->start.pivot = MiddleOf(corners_);
   run->settings.reach = PointCloudFitReach(st);
   run->settings.level = st.pointCloudFitLevel;
   run->cube = kFitCubeFeet / FeetPerUnit(st);
@@ -527,6 +568,10 @@ void PointCloudFitSession::remake(const AppCommandState& st) {
   const FitCloud moving = cloud(st);
   review_.scan = moving ? ScanFileOf(*moving) : std::string();
   byPairs_ = pointcloud::FitPairs({review_.pairs.begin(), review_.pairs.end()}, st.pointCloudFitLevel);
+  if (moving && moving != boxOf_) {
+    corners_ = CornersOf(*moving);
+    boxOf_ = moving;
+  }
   move_ = byScans_ ? byScans_->move : byPairs_ ? byPairs_->move : pointcloud::RigidMove{};
   review_.ready = moving && (byPairs_ || byScans_);
   for (const ScanFitPair& p : review_.pairs)
@@ -537,7 +582,7 @@ void PointCloudFitSession::remake(const AppCommandState& st) {
     addScanRows(st);
   addPairRows(st);
   const auto length = [&](double v) { return FormatLinear(v, st.displayLinearPrecision); };
-  const Vec3 middle = MiddleOf(*moving), by = Sub(move_.moved(middle), middle);
+  const Vec3 middle = MiddleOf(corners_), by = Sub(move_.moved(middle), middle);
   addRow("Moves", length(by.x) + " east, " + length(by.y) + " north, " + length(by.z) + " up, at its middle");
   addRow("Turns", Text("%.4f degrees ", std::fabs(InDegrees(move_.planTurn()))) + (move_.planTurn() < 0.0 ? "clockwise" : "counterclockwise"));
   addRow("Tips", st.pointCloudFitLevel ? std::string("not at all; it stays level") : Text("%.4f degrees", InDegrees(move_.tilt())));
@@ -554,9 +599,10 @@ void PointCloudFitSession::tell(const AppCommandState& st, std::vector<std::stri
 }
 
 bool PointCloudFitSession::droppedAsStale(AppCommandState& st, std::vector<std::string>& log) {
-  if (StillShown(st, clickedOn_) && StillShown(st, from_))
+  if (StillShown(st, clickedOn_) && StillShown(st, from_) &&
+      std::all_of(review_.pairs.begin(), review_.pairs.end(), [&](const ScanFitPair& p) { return TargetIsThere(st, p); }))
     return false;
-  log.push_back(std::string(kFitVerb) + " - a point cloud was changed meanwhile, so the fit was dropped. Start again.");
+  log.push_back(std::string(kFitVerb) + " - a point cloud or survey point was changed meanwhile, so the fit was dropped. Start again.");
   clickedOn_.clear();
   place_.reset();
   review_.pairs.clear();
@@ -605,12 +651,11 @@ std::vector<double> PointCloudFitSession::preview(const AppCommandState& st) con
   }
   if (place_)
     cross(*place_);
-  if (const FitCloud moving = review_.ready ? cloud(st) : nullptr) {
-    const std::array<Vec3, 8> corners = CornersOf(*moving);
-    for (std::size_t k = 0; k < corners.size(); ++k)
+  if (review_.ready && cloud(st)) {
+    for (std::size_t k = 0; k < corners_.size(); ++k)
       for (const std::size_t bit : {1, 2, 4})
         if (!(k & bit))
-          scanshape::AddLine({move_.moved(corners[k]), move_.moved(corners[k | bit])}, false, &lines);
+          scanshape::AddLine({move_.moved(corners_[k]), move_.moved(corners_[k | bit])}, false, &lines);
   }
   return lines;
 }

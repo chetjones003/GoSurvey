@@ -2,10 +2,13 @@
 
 #include "GoSurvey/PointCloud/ScanFit.hpp"
 
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 struct AppCommandState;
+struct CadPointCloud;
 
 /// POINTCLOUDFIT (issue #1953): moves a scan onto control points, or onto the other scans. Nothing moves before the user has
 /// seen what would be left over.
@@ -13,6 +16,8 @@ struct AppCommandState;
 /// A place clicked on the scan and where it belongs, in drawing coordinates.
 struct ScanFitPair : pointcloud::FitPair {
   std::string name;  ///< what it belongs on: "point 101", or the file of a scan. Empty for coordinates and other snaps
+  std::optional<int> point;                   ///< the number of that survey point
+  std::shared_ptr<const CadPointCloud> scan;  ///< or that scan as it was then
 };
 
 /// What the running command has so far.

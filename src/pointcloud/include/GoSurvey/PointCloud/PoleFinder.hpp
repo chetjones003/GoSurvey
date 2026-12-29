@@ -42,9 +42,10 @@ struct ScannedPole {
   bool groundSeen = false;         ///< if not, `foot` is as low as the shaft was seen
   bool round = true;               ///< if not it is too thin or not round, and the radius is half its width
   std::vector<PoleRing> rings;     ///< upwards
-  double crownRadius = 0.0;        ///< of a tree, 0 when there is nothing round the shaft
-  double crownTop = 0.0;           ///< the highest leaf
-  std::optional<SignPanel> panel;
+  // These are there for every kind, in case it is not what it looks like.
+  double crownRadius = 0.0;        ///< how far what is joined to the shaft reaches, as a tree; 0 when there is nothing
+  double crownTop = 0.0;           ///< the highest of that
+  std::optional<SignPanel> panel;  ///< the largest plate on it
   std::vector<double> points;      ///< x,y,z of scan points on the shaft, thinned evenly
 };
 

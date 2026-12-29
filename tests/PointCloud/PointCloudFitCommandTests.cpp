@@ -40,24 +40,26 @@ Vec3 At(const std::vector<double>& xyz, std::size_t i) { return {xyz[i * 3], xyz
 struct FitDrawing : ShapeDrawing {
   using ShapeDrawing::ShapeDrawing;
 
-  /// Clicks a place on the scan that is near \p at, and gives it.
-  Vec3 place(Vec3 at) {
-    // A click takes the point nearest the eye round the cursor, so go on until it is the one clicked.
-    for (int i = 0; i < 20; ++i) {
-      const std::size_t pairs = ScanFitInReview(st)->pairs.size();
-      click(at, {0.0, 0.0, 1.0});
-      INFO(log.back());
-      REQUIRE(ScanFitInReview(st)->waiting);
-      type("1,2,3");
-      REQUIRE(ScanFitInReview(st)->pairs.size() == pairs + 1);
-      const Vec3 hit = ScanFitInReview(st)->pairs.back().from;
-      type("REMOVE " + std::to_string(pairs + 1));
-      if (Length(Sub(hit, at)) == 0.0)
-        break;
-      at = hit;
-    }
+  /// Clicks the point of the scan nearest \p at from above, and gives it.
+  Vec3 place(const Vec3& at) {
     click(at, {0.0, 0.0, 1.0});
-    return at;
+    INFO(log.back());
+    REQUIRE(ScanFitInReview(st)->waiting);
+    Vec3 on;
+    double best = 1e300;
+    for (std::size_t i = 0; i < scanned.size() / 3; ++i)
+      if (const Vec3 p{scanned[i * 3], scanned[i * 3 + 1], scanned[i * 3 + 2]}; Length(Sub(p, at)) < best)
+        best = Length(Sub(p, at)), on = p;
+    return on;
+  }
+  /// A click with the cursor on a snap to \p at, which is \p aside of it.
+  void clickSnap(const Vec3& at, const Vec3& aside = {}) {
+    st.viewportSnapPickValid = true;
+    st.viewportSnapPickKind = 0;
+    st.viewportSnapPickLocalX = at.x, st.viewportSnapPickLocalY = at.y, st.viewportSnapPickLocalZ = at.z;
+    SubmitViewportPick(st, at.x + aside.x, at.y + aside.y, log, false, false, nullptr);
+    st.viewportSnapPickValid = false;
+    st.viewportSnapPickKind = -1;
   }
   void survey(int id, const Vec3& at) {
     SurveyPoint p;
@@ -232,6 +234,58 @@ TEST_CASE("A scan is laid on the other one", "[pointcloud][pointcloudfit][issue1
   CHECK(d.st.drawing.cadPointClouds[1] == other.st.drawing.cadPointClouds.front());
   REQUIRE(DoUndo(d.st, d.log));
   CHECK(d.cloud().pointsXyz == before);
+}
+
+TEST_CASE("A click on the scan to fit takes the snap, and never the scan itself as its goal", "[pointcloud][pointcloudfit][issue1953]") {
+  FitDrawing d("pc-snap.las", Site(1));
+  ScanDrawing other("pc-snap-fixed.las", [] {
+    pointcloud::PointSet p;
+    p.xyz = Site(2);
+    p.intensity.assign(p.xyz.size() / 3, 1.0f);
+    return p;
+  }());
+  d.st.drawing.cadPointClouds.push_back(other.st.drawing.cadPointClouds.front());
+  EntityAttributes attr;
+  attr.id = 78;
+  d.st.drawing.cadPointCloudAttrs.push_back(attr);
+  d.st.selection.push_back({SelectedEntity::Type::PointCloud, 0});
+  const Vec3 own = At(d.cloud().pointsXyz, 0), theirs = At(d.st.drawing.cadPointClouds[1]->pointsXyz, 0);
+
+  d.type("PCFIT");
+  d.clickSnap(own, {0.05, 0.05, 0.0});
+  REQUIRE(ScanFitInReview(d.st)->waiting);
+  d.clickSnap(theirs);
+  REQUIRE(ScanFitInReview(d.st)->pairs.size() == 1);
+  CHECK(Length(Sub(ScanFitInReview(d.st)->pairs[0].from, own)) == 0.0);
+  CHECK(Length(Sub(ScanFitInReview(d.st)->pairs[0].to, theirs)) == 0.0);
+  CHECK(ScanFitInReview(d.st)->pairs[0].name == "pc-snap-fixed.las");
+
+  // A snap to the moving scan is not where it belongs: what else is there is.
+  d.clickSnap(own);
+  d.clickSnap(own);
+  REQUIRE(ScanFitInReview(d.st)->pairs.size() == 2);
+  CHECK(ScanFitInReview(d.st)->pairs[1].name == "pc-snap-fixed.las");
+  CHECK(Length(Sub(ScanFitInReview(d.st)->pairs[1].to, own)) > 0.0);
+
+  // The scan it was paired with is put elsewhere: the pairs no longer hold.
+  auto elsewhere = std::make_shared<CadPointCloud>(*d.st.drawing.cadPointClouds[1]);
+  elsewhere->placement.origin[0] += 5.0;
+  d.st.drawing.cadPointClouds[1] = elsewhere;
+  const auto cloud = d.st.drawing.cadPointClouds.front();
+  d.type("");
+  REQUIRE(ScanFitInReview(d.st));
+  CHECK(ScanFitInReview(d.st)->pairs.empty());
+  CHECK(d.st.drawing.cadPointClouds.front() == cloud);
+
+  // So is a survey point.
+  d.survey(7, {3, 4, 5});
+  d.clickSnap(own);
+  d.type("7");
+  REQUIRE(ScanFitInReview(d.st)->pairs.size() == 1);
+  d.st.drawing.surveyPoints.front().elevation += 1.0;
+  d.type("");
+  REQUIRE(ScanFitInReview(d.st));
+  CHECK(ScanFitInReview(d.st)->pairs.empty());
 }
 
 TEST_CASE("Nothing moves without a fit, on a locked layer, or when it is cancelled", "[pointcloud][pointcloudfit][issue1953]") {

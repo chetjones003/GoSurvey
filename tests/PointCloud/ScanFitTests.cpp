@@ -168,6 +168,32 @@ TEST_CASE("Flat ground alone does not say where along it a scan belongs", "[poin
   CHECK_FALSE(pointcloud::FitScans(CellsOf(b.xyz), CellsOf(a.xyz), {}, {}, [] { return true; }).ok);
 }
 
+TEST_CASE("A scan too sparse for the finest cubes is reported as it was moved", "[pointcloud][scanfit][issue1953]") {
+  // One corner is dense enough for a few of the finest pieces, too few to go on with.
+  const auto site = [](unsigned seed, const Vec3& at) {
+    ShapeScan s = Yard(seed, at);
+    ShapeScan sparse;
+    for (std::size_t i = 0; i < s.xyz.size(); i += 3)
+      if (i % 24 == 0 || (s.xyz[i] - at.x < 1.8 && s.xyz[i + 1] - at.y < 1.8))
+        sparse.add({s.xyz[i], s.xyz[i + 1], s.xyz[i + 2]});
+    return sparse;
+  };
+  const SurfaceCells moving = CellsOf(site(2, {0.4, -0.3, 0.2}).xyz), fixed = CellsOf(site(1, {}).xyz);
+  const auto fit = pointcloud::FitScans(moving, fixed, {}, {}, Never);
+  REQUIRE(fit.ok);
+  CHECK(Length(Sub(fit.move.moved({20.4, 14.7, 0.2}), {20, 15, 0})) < 0.05);
+
+  // No face is taken from farther off than was asked for, not even with cubes wider than that.
+  pointcloud::ScanFitSettings close;
+  close.reach = 0.1;
+  ShapeScan a, b;
+  a.sheet({0, 0, 0}, {20, 0, 0}, {0, 20, 0}, 0.08);
+  b.sheet({0, 0, 0.2}, {20, 0, 0}, {0, 20, 0}, 0.08);
+  CHECK_FALSE(pointcloud::FitScans(CellsOf(b.xyz), CellsOf(a.xyz), {}, close, Never).ok);
+  close.reach = 0.3;
+  CHECK(pointcloud::FitScans(CellsOf(b.xyz), CellsOf(a.xyz), {}, close, Never).ok);
+}
+
 TEST_CASE("Surface cells grow instead of running out of room", "[pointcloud][scanfit][issue1953]") {
   ShapeScan s;
   s.sheet({0, 0, 0}, {40, 0, 0}, {0, 40, 0}, 0.1);

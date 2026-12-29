@@ -13,6 +13,7 @@
 #include <QGuiApplication>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -73,6 +74,11 @@ class ScanShapeWindow final : public ToolWindow {
         auto* box = new QComboBox(this);
         box->setPlaceholderText("none");
         connect(box, &QComboBox::activated, this, [this, word, box](int i) { m_Run((word + " " + box->itemText(i)).trimmed()); });
+        if (o.free) {
+          box->setEditable(true);
+          box->setInsertPolicy(QComboBox::NoInsert);
+          connect(box->lineEdit(), &QLineEdit::editingFinished, this, [this, word, box] { Write(word, box->currentText()); });
+        }
         form->addRow(Q(o.label), box);
         m_Fields.push_back(box);
       }
@@ -147,6 +153,15 @@ class ScanShapeWindow final : public ToolWindow {
   }
 
  private:
+  /// Gives the command the option \p word as it was written in its box, one word of it.
+  void Write(const QString& word, const QString& text) {
+    const QString value = text.simplified().section(' ', 0, 0);
+    for (const ScanShapeOption& o : ScanShapeOptions(m_State))
+      if (Q(o.word) == word && !value.isEmpty() && value.compare(Q(o.value), Qt::CaseInsensitive) != 0) m_Run(word + " " + value);
+    m_Shown.clear();  // show what it made of that
+    Sync();
+  }
+
   static void ShowOption(QWidget* field, const ScanShapeOption& o, bool found) {
     const QSignalBlocker block(field);
     field->setEnabled(found || !o.afterFound);

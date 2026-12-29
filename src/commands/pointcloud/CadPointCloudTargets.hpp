@@ -41,9 +41,13 @@ namespace pointcloudcmd {
 [[nodiscard]] ray3d::Ray SightOf(const stepengine::StepPickInput& pick);
 
 /// The visible scan point under the cursor that is nearest the eye, and the index of its cloud. Only of the clouds \p reads is
-/// true for, when it is given. False when there is none.
+/// true for, when it is given. That is enough to say which thing was clicked. When the place itself is \p measured, it is the one nearest
+/// the cursor of those in front. False when there is none.
 [[nodiscard]] bool ScanPointUnder(AppCommandState& st, const ray3d::Ray& ray, ray3d::Vec3* at, int* cloud = nullptr,
-                                  const std::function<bool(int cloud)>& reads = nullptr);
+                                  const std::function<bool(int cloud)>& reads = nullptr, bool measured = false);
+
+/// The index of the visible cloud with a point right at \p place, as a snap to one gives it, or -1.
+[[nodiscard]] int ScanWithPointAt(AppCommandState& st, const ray3d::Vec3& place);
 
 /// Reads the preview sample of a scan: about \p previewCap of the points \p cache shows, spread over all of it. This reads
 /// the whole cache, so \p leavesRead and \p totalLeaves report how far it is, and \p cancel stops it.
@@ -59,15 +63,17 @@ inline constexpr std::int64_t kPreviewCap = 2'000'000;
 }
 
 /// Reads every leaf of \p cache on a worker, telling \p job how far it is. False when \p use returned false, the job was
-/// stopped, or a leaf could not be read, which sets \p error.
+/// stopped, or a leaf could not be read, which sets \p error. Leaves \p wanted is false for, by their boxes in cache coordinates, are
+/// not read.
 bool ReadScan(const pointcloudcache::OpenCache& cache, AppCommandState::PointCloudJob* job, std::string* error,
-              const std::function<bool(const pointcloud::PointSet&)>& use);
+              const std::function<bool(const pointcloud::PointSet&)>& use, const std::function<bool(const pointcloud::Bounds&)>& wanted = nullptr);
 
 /// Gives \p use every point \p cache shows, or only those of class 2, in drawing coordinates and in cache coordinates.
 /// Otherwise as \ref ReadScan.
 template <class Use>
 bool ReadScanPoints(const pointcloudcache::OpenCache& cache, const pointcloud::Placement& placement, bool groundOnly,
-                    AppCommandState::PointCloudJob* job, std::string* error, Use use) {
+                    AppCommandState::PointCloudJob* job, std::string* error, Use use,
+                    const std::function<bool(const pointcloud::Bounds&)>& wanted = nullptr) {
   return ReadScan(cache, job, error, [&](const pointcloud::PointSet& leaf) {
     for (std::size_t i = 0; i < leaf.count(); ++i) {
       if (groundOnly && ClassAt(leaf, i) != pointcloud::kClassGround)
@@ -78,7 +84,7 @@ bool ReadScanPoints(const pointcloudcache::OpenCache& cache, const pointcloud::P
       use(at, p);
     }
     return true;
-  });
+  }, wanted);
 }
 
 struct PlanExtent {

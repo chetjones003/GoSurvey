@@ -52,6 +52,33 @@ TEST_CASE("A tree is told from a pole, with its trunk and crown", "[pointcloud][
   CHECK(tree.crownRadius == Approx(11.0).margin(0.8));
 }
 
+TEST_CASE("A tree among others that touch it keeps its own crown and height", "[pointcloud][pole][issue1953]") {
+  PoleScan scan;
+  scan.sheet({-40, -40, 10}, {80, 0, 0}, {0, 80, 0}, 0.35);
+  scan.shaft({0, 0, 10}, {0, 0, 20}, 0.7, 0.55, 2.0, 0.1);
+  scan.leaves({0, 0, 26}, 11.0, 9.0, 50'000);
+  for (int i = 0; i < 6; ++i)  // taller ones on every side
+    scan.leaves({21.0 * std::cos(1.0472 * i), 21.0 * std::sin(1.0472 * i), 28}, 11.0, 11.0, 50'000);
+  const auto tree = Find(scan, {0, -0.7, 14});
+  REQUIRE(tree.ok);
+  CHECK(tree.kind == PoleKind::Tree);
+  CHECK(tree.crownRadius == Approx(10.5).margin(1.5));
+  CHECK(tree.crownTop == Approx(35.0).margin(0.4));
+}
+
+TEST_CASE("Bare branches are measured though it looks like a pole", "[pointcloud][pole][issue1953]") {
+  PoleScan scan;
+  scan.sheet({-12, -12, 0}, {24, 0, 0}, {0, 24, 0}, 0.2);
+  scan.shaft({0, 0, 0}, {0, 0, 14}, 0.6, 0.4, 2.0, 0.08);
+  for (const double x : {-6.0, 6.0})
+    scan.shaft({0.05 * x, 0, 13}, {x, 0, 24}, 0.2, 0.1, 3.2, 0.08);
+  const auto tree = Find(scan, {0, -0.6, 5});
+  REQUIRE(tree.ok);
+  CHECK(tree.kind == PoleKind::Pole);
+  CHECK(tree.crownRadius == Approx(6.0).margin(0.8));
+  CHECK(tree.crownTop == Approx(24.0).margin(0.4));
+}
+
 TEST_CASE("A sign on a thin square post is found with its plate", "[pointcloud][pole][issue1953]") {
   PoleScan scan;
   scan.sheet({-6, -6, 0}, {12, 0, 0}, {0, 12, 0}, 0.1);

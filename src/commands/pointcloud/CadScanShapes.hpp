@@ -56,6 +56,9 @@ void AddLine(const std::vector<ray3d::Vec3>& line, bool closed, std::vector<doub
 /// How far the top of something that stands is from above its foot, and which way: "0.30 over its height, toward azimuth 90".
 [[nodiscard]] std::string LeanText(const ray3d::Vec3& along, int precision);
 
+/// The azimuth of a level line that has no direction, in whole degrees, 0 to 179.
+[[nodiscard]] int TwoWayAzimuth(const ray3d::Vec3& way);
+
 [[nodiscard]] std::string Upper(std::string s);
 
 /// Puts what was made in the drawing. The caller has taken the undo snapshot.

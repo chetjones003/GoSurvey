@@ -10,7 +10,7 @@ Move a scan onto control points, or onto another scan, by least squares. You see
 ## Onto control
 
 1. Select the scan to move, if more than one is shown.
-2. Click a place on it that you know, such as a target or a corner.
+2. Click a place on it that you know, such as a target or a corner. With the **Point cloud** snap on it is the point the snap shows.
 3. Click where that place belongs: a survey point, or anything you can snap to. Or type a point number or X,Y,Z.
 4. Do the same for more places, well apart. Three or more tell you how good the fit is.
 5. Look at the list. Untick a pair to leave it out of the fit and only check it.
@@ -26,7 +26,7 @@ Move a scan onto control points, or onto another scan, by least squares. You see
 | Setting | What it does |
 |---|---|
 | **Keep it level** | On: the scan is moved, and turned in plan only. That is right for a scanner that levels itself. Off: it may be tipped too, which takes three pairs that are not in one line, or another scan |
-| **when it is off by no more than** | How far off the other scans it may be before the fit, after the pairs are used. 3 feet at first. Too much can find the wrong face |
+| **when it is off by no more than** | How far off the other scans it may be before the fit, after the pairs are used. 3 feet at first. A face farther off than that is not used. Too much can find the wrong face |
 
 The box in the drawing shows where the scan would go. A click on a pair in the list goes to it.
 

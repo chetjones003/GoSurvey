@@ -345,25 +345,66 @@ bool HasLeaves(const Joined& joined, double radius) {
   return all >= kFewest && std::count_if(on.begin(), on.end(), [](int n) { return n >= kFewestOnSide; }) >= 6;
 }
 
-/// How far the leaves reach: the middle of what each side does, so that a tree or a wire that touches it counts for little.
-void MeasureCrown(const Joined& joined, ScannedPole* pole) {
+/// How many steps out from the trunk one side of a crown goes, before the next tree. \p tops is the highest leaf at each step, and
+/// -infinity where there is none. Two crowns that touch have a dip between them, deeper than \p dip on both sides.
+std::size_t EndOfCrown(const std::vector<double>& tops, double dip) {
+  constexpr std::size_t kGap = 4;  // steps without a leaf; fewer are only thin
+  double highest = -std::numeric_limits<double>::infinity(), lowest = -highest;
+  std::size_t last = 0, at = 0;
+  for (std::size_t i = 0; i < tops.size(); ++i) {
+    if (std::isinf(tops[i]))
+      continue;
+    if (tops[i] > lowest + dip)
+      return at;
+    if (!std::isinf(highest) && i > last + kGap)
+      return last + 1;
+    highest = std::max(highest, tops[i]);
+    if (tops[i] < std::min(highest - dip, lowest)) {
+      lowest = tops[i];
+      at = i;
+    }
+    last = i;
+  }
+  return tops.size();
+}
+
+/// How far the leaves reach: the middle of what each side does up to the next tree, so that a tree or a wire that touches it counts for
+/// little. When not \p allRound, as with bare branches, only the sides that have something count.
+void MeasureCrown(const Joined& joined, bool allRound, double radius, ScannedPole* pole) {
   constexpr std::size_t kSides = 16;
-  std::array<std::vector<double>, kSides> reach;
+  constexpr double kNone = -std::numeric_limits<double>::infinity();
+  const auto sideOf = [](double dx, double dy) { return static_cast<std::size_t>((std::atan2(dy, dx) + kPi) / (2.0 * kPi) * kSides) % kSides; };
+  const auto stepOf = [](double dx, double dy) { return static_cast<std::size_t>(std::hypot(dx, dy) / Joined::kCube); };
+  std::array<std::vector<double>, kSides> tops, reach;
+  double highest = pole->top.z;
+  joined.forEach([&](const Joined::Cube& c, double dx, double dy) {
+    std::vector<double>& side = tops[sideOf(dx, dy)];
+    const std::size_t step = stepOf(dx, dy);
+    side.resize(std::max(side.size(), step + 1), kNone);
+    side[step] = std::max(side[step], c.top);
+    highest = std::max(highest, c.top);
+  });
+  const double dip = std::max(2.0, 0.08 * (highest - pole->foot.z));  // less is a limb
+  std::array<std::size_t, kSides> end{};
+  for (std::size_t i = 0; i < kSides; ++i)
+    end[i] = EndOfCrown(tops[i], dip);
   joined.forEach([&](const Joined::Cube&, double dx, double dy) {
-    reach[static_cast<std::size_t>((std::atan2(dy, dx) + kPi) / (2.0 * kPi) * kSides) % kSides].push_back(std::hypot(dx, dy) + 0.25 * Joined::kCube);
+    if (const std::size_t i = sideOf(dx, dy); stepOf(dx, dy) < end[i])
+      reach[i].push_back(std::hypot(dx, dy) + 0.25 * Joined::kCube);
   });
   std::vector<double> sides;
   for (const auto& side : reach)
-    sides.push_back(Quantile(side, 0.98));
+    if (const double out = Quantile(side, 0.98); allRound || out > radius + Joined::kCube)
+      sides.push_back(out);
   pole->crownRadius = Middle(sides);
   joined.forEach([&](const Joined::Cube& c, double dx, double dy) {
-    if (std::hypot(dx, dy) <= pole->crownRadius)
+    if (std::hypot(dx, dy) <= pole->crownRadius && stepOf(dx, dy) < end[sideOf(dx, dy)])
       pole->crownTop = std::max(pole->crownTop, c.top);
   });
 }
 
-/// The largest flat upright plate fixed to the post.
-std::optional<SignPanel> PanelOn(const Joined& joined, const Line& axis, double radius) {
+/// The largest flat upright plate fixed to the post. \p alone says whether it is most of what there is on it.
+std::optional<SignPanel> PanelOn(const Joined& joined, const Line& axis, double radius, bool* alone) {
   std::vector<double> plate;
   std::map<int, std::vector<double>> byHeight;
   joined.forEach([&](const Joined::Cube& c, double, double) {
@@ -385,8 +426,9 @@ std::optional<SignPanel> PanelOn(const Joined& joined, const Line& axis, double 
     if (const PlaneFit f = FindPlane(plate, PointAt(most->second, most->second.size() / 3 * k / 6), kThick); f.ok && f.points > plane.points)
       plane = f;
   constexpr double kUpright = 0.35;
-  if (!plane.ok || std::fabs(plane.normal.z) > kUpright || static_cast<std::size_t>(plane.points) * 10 < plate.size() / 3 * 6)
+  if (!plane.ok || std::fabs(plane.normal.z) > kUpright)
     return std::nullopt;
+  *alone = static_cast<std::size_t>(plane.points) * 10 >= plate.size() / 3 * 6;
   const Vec3 normal = Normalize({plane.normal.x, plane.normal.y, 0.0}), along{-normal.y, normal.x, 0.0};
   if (std::fabs(Dot(Sub(axis.on(plane.at.z), plane.at), normal)) > radius + 0.6)
     return std::nullopt;  // it is not on the post
@@ -493,12 +535,15 @@ ScannedPole FindPole(const Vec3& at, const PoleSettings& settings, const PointsN
     Joined joined(axis, foot + kClear, settings);
     if (!joined.find(foot + kClear, top + settings.longestGap, pointsNear))
       return {};
-    if (HasLeaves(joined, radius)) {
+    // Both are measured whatever it looks like: the user can say that it is the other.
+    const bool leaves = HasLeaves(joined, radius);
+    MeasureCrown(joined, leaves, radius, &pole);
+    bool alone = false;
+    pole.panel = PanelOn(joined, axis, radius, &alone);
+    if (leaves)
       pole.kind = PoleKind::Tree;
-      MeasureCrown(joined, &pole);
-    } else if ((pole.panel = PanelOn(joined, axis, radius))) {
+    else if (pole.panel && alone)
       pole.kind = PoleKind::Sign;
-    }
   }
   pole.ok = true;
   return pole;
