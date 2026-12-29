@@ -21,7 +21,7 @@ high it is and how far it leans, and puts a numbered survey point at its foot.
 | **Point code** | The first word of the point's description. Pick one or write your own. Each kind keeps the code used last |
 
 The description of the point has the code, how thick it is in inches, and how high in feet, as in `POLE 12.7IN HT37.8`. A tree also has the
-radius of its leaves: `TREE 13.8IN D7.9 HT25.1`. With the code `TREE`, [[Field to Finish|Field to Finish]] then draws its symbol and leaves and lists it in the
+radius of its leaves: `TREE 13.8IN D7.9 HT25.1`. With the code `TREE`, [[Commands/f2frebuild|Field to Finish]] then draws its symbol and leaves and lists it in the
 tree table, so the circle is not drawn twice. Numbers carry on from the ones in **Create Points**, which also sets the layer.
 
 While the command runs, `SQUARE`, `SCANNED`, `TOLERANCE 2`, `KIND TREE`, `SOLID OFF`, `POINT ON` and `CODE OAK` do the same.
