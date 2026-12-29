@@ -1640,6 +1640,67 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
                                          labelComponent) == "ByBlock" ? &point : nullptr;
         return nullptr;
       };
+      // A survey point label's border and, once it is dragged off its point, its leader, as on screen. The plot
+      // draws the label as one block of text, so a border on any of its components goes round the block.
+      const auto plotPointLabelCallout = [&](const CadAnnotation& label, double height, double mup, const std::string& layer,
+                                             const std::string& plotStyle, uint32_t rgb) {
+        const auto found = pointIndexById.find(label.surveyPointLabelForId);
+        if (found == pointIndexById.end())
+          return;
+        const SurveyPoint& point = st.drawing.surveyPoints[found->second];
+        const auto& styles = st.drawing.surveyPointLabelStyles;
+        const auto named = std::find_if(styles.begin(), styles.end(),
+                                        [&](const auto& candidate) { return candidate.name == point.labelStyleName; });
+        const SurveyPointLabelStyleDefinition style = named != styles.end() ? *named : SurveyPointLabelStyleDefinition{};
+        const bool dragged = label.surveyLabelHasUserOffset;
+        double gap = height * .45;  // room for the descenders of the last line
+        bool bordered = dragged && style.draggedBorderVisible && !(style.components.empty() && style.civilTextContents.empty());
+        for (const SurveyPointLabelComponent& part : style.components)
+          if (part.visible && part.borderVisible) {
+            bordered = true;
+            gap = (std::max)(gap, static_cast<double>(part.borderGapInches) * mup);
+          }
+        // The plotted lines hang from the top left of the label's box, so the border is fitted to them.
+        const double left = (std::min)(label.boxMinX, label.boxMaxX), right = (std::max)(label.boxMinX, label.boxMaxX);
+        const double top = (std::max)(label.boxMinY, label.boxMaxY);
+        const auto lines = std::count(label.text.begin(), label.text.end(), '\n');
+        const double bottom = top - height * (1.0 + label.mtextBaselineSpacing * static_cast<double>(lines));
+        const double x0 = left - gap, x1 = right + gap, y0 = bottom - gap, y1 = top + gap;
+        const auto at = [&](double x, double y) {
+          std::array<double, 2> q{};
+          m2p(x + oX, y + oY, &q[0], &q[1]);
+          return q;
+        };
+        curColor = rgb;
+        if (bordered) {
+          const double c = std::cos(label.rotationRad), s = std::sin(label.rotationRad);
+          const auto corner = [&](double x, double y) {
+            return at(left + (x - left) * c - (y - top) * s, top + (x - left) * s + (y - top) * c);
+          };
+          addChain({corner(x0, y0), corner(x1, y0), corner(x1, y1), corner(x0, y1)}, true, &vpRect);
+        }
+        const double tipX = point.easting, tipY = point.northing;
+        if (!dragged || !style.leaderVisible || (tipX >= x0 && tipX <= x1 && tipY >= y0 && tipY <= y1))
+          return;
+        const double side = tipX < (x0 + x1) * .5 ? -1.0 : 1.0;
+        const double startX = side < 0.0 ? x0 : x1, startY = (y0 + y1) * .5;
+        const double arrow = (std::max)(style.leaderArrowSizeInches, 0.0) * mup, half = arrow / 2.36;
+        const double elbowX = startX + side * (std::min)(half * 1.6, std::hypot(tipX - startX, tipY - startY) * .25);
+        const double stem = std::hypot(tipX - elbowX, tipY - startY);
+        if (!(stem > 1.0e-6))
+          return;
+        if (!style.leaderColor.empty() && style.leaderColor != "ByBlock")
+          curColor = resolveRgb(layer, style.leaderColor, plotStyle, true);
+        addChain({at(startX, startY), at(elbowX, startY), at(tipX, tipY)}, false, &vpRect);
+        if (!(arrow > 0.0))
+          return;
+        const double ux = (tipX - elbowX) / stem, uy = (tipY - startY) / stem, length = (std::min)(arrow, stem);
+        const double baseX = tipX - ux * length, baseY = tipY - uy * length;
+        const std::array<std::array<double, 2>, 3> head{
+            {at(tipX, tipY), at(baseX - uy * half, baseY + ux * half), at(baseX + uy * half, baseY - ux * half)}};
+        addChain({head[0], head[1], head[2]}, true, &vpRect);
+        fillArrow(head, &vpRect);
+      };
       for (size_t ai = 0; ai < ownTexts + blockTexts.size(); ++ai) {
         const CadBlockShownText* blockText = ai >= ownTexts ? &blockTexts[ai - ownTexts] : nullptr;
         if (blockText && (CadEntityIdHidden(&st.hiddenEntityIds, blockText->attr.id) || blockLayerFrozen(blockText->insertLayer)))
@@ -1721,11 +1782,16 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
                                                       &st.drawing.annotationScales, st.currentAnnotationScaleIndex));
           const SurveyPoint* colorPoint = ann.surveyPointLabelForId >= 0 ? pointColoringLabel(ann.surveyPointLabelForId) : nullptr;
           const std::string plotStyle = aa ? aa->plotStyleName : std::string("Normal");
-          plotViewportMtext(CadAnnotationAsDrawn(ann, &vp, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
-                                                 st.currentAnnotationScaleIndex),
-                            Hm, std::max<double>(0.01, Hm / vp.safeScale()),
-                            colorPoint ? resolveRgb(colorPoint->layer, colorPoint->color, plotStyle, true)
-                                       : resolveRgb(layer, aa ? aa->color : std::string("ByLayer"), plotStyle, true), behind);
+          const CadAnnotation drawn = CadAnnotationAsDrawn(ann, &vp, st.drawing.modelUnitsPerPlottedInch,
+                                                           &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+          const uint32_t rgb = colorPoint ? resolveRgb(colorPoint->layer, colorPoint->color, plotStyle, true)
+                                          : resolveRgb(layer, aa ? aa->color : std::string("ByLayer"), plotStyle, true);
+          if (ann.surveyPointLabelForId >= 0 && !behind)
+            plotPointLabelCallout(drawn, Hm, AnnotativeModelUnitsPerPlottedInch(ann, &vp, st.drawing.modelUnitsPerPlottedInch,
+                                                                            &st.drawing.annotationScales,
+                                                                            st.currentAnnotationScaleIndex),
+                                  layer, plotStyle, rgb);
+          plotViewportMtext(drawn, Hm, std::max<double>(0.01, Hm / vp.safeScale()), rgb, behind);
           continue;
         }
         double lpx = 0.0, lpy = 0.0;
