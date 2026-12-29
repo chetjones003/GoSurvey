@@ -338,6 +338,22 @@
   /// Live-only and never reset by a document change, so it counts work rather than describing state.
   std::uint64_t surfaceDisplayRegenCount = 0;
 
+  /// Surface Coverage Map live overlay & cache (issue #1870). Session-only; never mutates SurfaceStyle.
+  struct SurfaceCoverageOverlay {
+    bool active = false;
+    std::uint32_t drawingUid = 0;
+    std::uint64_t surfaceId = 0;
+    SurfaceCoverageSettings settings;
+    std::uint64_t revision = 0;
+    std::weak_ptr<const CadTin> builtFrom;
+    SurfaceCoverageSettings builtSettings;
+    SurfaceCoverageReport report;
+    std::vector<float> goodTriVerts;
+    std::vector<float> marginalTriVerts;
+    std::vector<float> poorTriVerts;
+  } surfaceCoverage;
+  bool showSurfaceCoverageDock = false;
+
   // --- HATCH command (REQ-043) ---
   // Live hover boundary preview lives in stepengine::HatchSession.
   /// Live appearance from the HATCH ribbon (ADR-019). color/transparency/layer apply now; angle/scale are

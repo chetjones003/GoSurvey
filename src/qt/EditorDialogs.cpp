@@ -1644,7 +1644,7 @@ void EditorWindow::ServiceUiRequests() {
   } else if (m_State.showFieldReviewDock) { m_State.showFieldReviewDock = false; ShowFieldReviewDock(); } else if (m_State.showClientStandardWindow) { m_State.showClientStandardWindow = false; ShowClientStandardWindow();
   } else if (m_State.importRw5DialogRequested) { m_State.importRw5DialogRequested = false; PromptImportRw5RawObservations();
   } else if (m_State.showRawObservationsWindow) { const int fp = m_State.rawObservationsFocusPointId; m_State.showRawObservationsWindow = false; m_State.rawObservationsFocusPointId = 0; ShowRawObservationsWindow(fp);
-  } else if (m_State.showFieldPhotosDialog) { m_State.showFieldPhotosDialog = false; ShowFieldPhotosDialog(); } else if (m_State.showFieldReplayDock) { m_State.showFieldReplayDock = false; ShowFieldReplayDock();
+  } else if (m_State.showFieldPhotosDialog) { m_State.showFieldPhotosDialog = false; ShowFieldPhotosDialog(); } else if (m_State.showFieldReplayDock) { m_State.showFieldReplayDock = false; ShowFieldReplayDock(); } else if (m_State.showSurfaceCoverageDock) { m_State.showSurfaceCoverageDock = false; ShowSurfaceCoverageDock();
   } else if (m_State.fieldPhotoViewerPointId > 0) { const int pid = m_State.fieldPhotoViewerPointId; const std::string fid = m_State.fieldPhotoViewerInitialId; m_State.fieldPhotoViewerPointId = 0; m_State.fieldPhotoViewerInitialId.clear(); ShowFieldPhotoViewer(pid, fid);
   } else if (m_State.showUnitsWindow || m_State.showDrawingSettingsWindow) {
     m_State.showUnitsWindow = false;

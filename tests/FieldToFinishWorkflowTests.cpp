@@ -2117,3 +2117,110 @@ TEST_CASE("Field Day Replay preserves RW5, CSV, and JobXML timestamps across sav
 
   fs::remove_all(root, ec);
 }
+
+TEST_CASE("Surface Coverage Map shades sparse region, places legend, and exports boundaries (#1870)",
+          "[surface][coverage][workflow]") {
+  // Construct a fixture TIN: 3x3 cells with a 10 ft border surrounding a known
+  // 80 ft x 80 ft sparse interior square (area = 6400 sq ft, split into 2 poor interior triangles).
+  // Grid X = {0, 10, 90, 100}, Y = {0, 10, 90, 100} -> 16 vertices, 18 triangles:
+  // - 10 triangles own an outer-hull boundary edge (excluded when excludeOuterHull = true)
+  // - 8 interior triangles:
+  //   * 2 good (10x10 corner halves, max edge = 14.14 ft, area = 100 sq ft)
+  //   * 4 marginal (80x10 side halves, max edge = 80.62 ft, area = 1600 sq ft)
+  //   * 2 poor (80x80 center square, max edge = 113.14 ft, area = 6400 sq ft).
+  AppCommandState st;
+  auto tin = std::make_shared<CadTin>();
+  const double xs[4] = {0.0, 10.0, 90.0, 100.0};
+  const double ys[4] = {0.0, 10.0, 90.0, 100.0};
+  for (int j = 0; j < 4; ++j) {
+    for (int i = 0; i < 4; ++i) {
+      tin->vertsXyz.push_back(xs[i]);
+      tin->vertsXyz.push_back(ys[j]);
+      tin->vertsXyz.push_back(100.0);
+    }
+  }
+  auto vid = [](int i, int j) -> std::uint32_t { return static_cast<std::uint32_t>(j * 4 + i); };
+  for (int j = 0; j < 3; ++j) {
+    for (int i = 0; i < 3; ++i) {
+      const std::uint32_t a = vid(i, j);
+      const std::uint32_t b = vid(i + 1, j);
+      const std::uint32_t c = vid(i + 1, j + 1);
+      const std::uint32_t d = vid(i, j + 1);
+      tin->indices.insert(tin->indices.end(), {a, b, c, a, c, d});
+    }
+  }
+  CadSurface surf;
+  surf.name = "EG_Coverage";
+  surf.kind = SurfaceKind::Tin;
+  surf.tin = tin;
+  st.drawing.cadSurfaces.push_back(std::move(surf));
+  AppendNewObjectAttrs(st, st.drawing.cadSurfaceAttrs, st.drawing.cadSurfaces.size(), ObjectLayerKind::Surface, {});
+  EnsureAttrCounts(st);
+  EnsureEntityIds(st);
+
+  std::vector<std::string> log;
+  // 1. Bare command opens dock.
+  char openCmd[32] = "SURFCOVERAGE";
+  ProcessCommandLineSubmit(openCmd, sizeof(openCmd), st, log);
+  CHECK(st.showSurfaceCoverageDock);
+
+  // 2. Command with thresholds shades Good / Marginal / Poor tiers and emits GPU triangle batches.
+  char runCmd[128] = "SURFCOVERAGE EG_Coverage, EDGE, 25, 85, EXCLUDEHULL";
+  ProcessCommandLineSubmit(runCmd, sizeof(runCmd), st, log);
+  REQUIRE(st.surfaceCoverage.active);
+  CHECK(st.surfaceCoverage.report.excludedHullTriangles == 10);
+  CHECK(st.surfaceCoverage.report.evaluatedTriangles == 8);
+  CHECK(st.surfaceCoverage.report.goodTriangles == 2);
+  CHECK(st.surfaceCoverage.report.marginalTriangles == 4);
+  CHECK(st.surfaceCoverage.report.poorTriangles == 2);
+  CHECK(st.surfaceCoverage.report.goodArea == Catch::Approx(100.0));
+  CHECK(st.surfaceCoverage.report.marginalArea == Catch::Approx(1600.0));
+  CHECK(st.surfaceCoverage.report.poorArea == Catch::Approx(6400.0));
+  CHECK(st.surfaceCoverage.report.poorAreaPercent == Catch::Approx(100.0 * 6400.0 / 8100.0));
+  CHECK(st.surfaceCoverage.report.poorRegionCount == 1);
+  CHECK(st.surfaceCoverage.goodTriVerts.size() == 2u * 9u);
+  CHECK(st.surfaceCoverage.marginalTriVerts.size() == 4u * 9u);
+  CHECK(st.surfaceCoverage.poorTriVerts.size() == 2u * 9u);
+  REQUIRE(st.surfaceDisplayGeometry.bandTriangles.size() == 3u);
+
+  // 3. Place Legend Table creates a formatted CadTable.
+  const std::size_t tablesBefore = st.drawing.cadTables.size();
+  char legCmd[128] = "SURFCOVERAGE EG_Coverage, LEGEND, 150, 100";
+  ProcessCommandLineSubmit(legCmd, sizeof(legCmd), st, log);
+  REQUIRE(st.drawing.cadTables.size() == tablesBefore + 1);
+  CHECK(st.drawing.cadTables.back().cols == 4);
+
+  // 4. Export Poor Boundaries merges the 2 poor triangles into 1 closed 4-vertex polyline on S-COVERAGE-GAP.
+  const std::size_t polysBefore = st.drawing.userPolylineAttrs.size();
+  char expCmd[128] = "SURFCOVERAGE EG_Coverage, EXPORT";
+  ProcessCommandLineSubmit(expCmd, sizeof(expCmd), st, log);
+  REQUIRE(st.drawing.userPolylineAttrs.size() == polysBefore + 1);
+  CHECK(st.drawing.userPolylineAttrs.back().layer == "S-COVERAGE-GAP");
+  CHECK(st.drawing.userPolylineClosed.back() == 1u);
+  const int vStart = st.drawing.userPolylineOffsets[st.drawing.userPolylineOffsets.size() - 2];
+  const int vEnd = st.drawing.userPolylineOffsets.back();
+  CHECK(vEnd - vStart == 4);
+
+  // 5. Undo removes the exported boundary polyline cleanly.
+  REQUIRE(DoUndo(st, log));
+  CHECK(st.drawing.userPolylineAttrs.size() == polysBefore);
+
+  // 6. SURFCOVERAGE OFF clears the live overlay without modifying the surface style.
+  char offCmd[32] = "SURFCOVERAGE OFF";
+  ProcessCommandLineSubmit(offCmd, sizeof(offCmd), st, log);
+  CHECK_FALSE(st.surfaceCoverage.active);
+  CHECK(st.surfaceCoverage.poorTriVerts.empty());
+
+  // 7. Small drawing units (km) preserve significant digits instead of rounding nonzero thresholds/areas to 0.
+  st.drawing.drawingInsUnits = 7;  // Kilometers
+  const SurfaceCoverageSettings kmDef = DefaultSurfaceCoverageSettingsForDrawing(st, SurfaceCoverageMetric::MaxEdgeLength);
+  CHECK(kmDef.goodThreshold < 0.02);
+  CHECK(kmDef.poorThreshold < 0.04);
+  const std::size_t kmTablesBefore = st.drawing.cadTables.size();
+  REQUIRE(PlaceSurfaceCoverageLegendTable(st, 0, kmDef, true, 150.0, 100.0, log));
+  REQUIRE(st.drawing.cadTables.size() == kmTablesBefore + 1);
+  const auto& kmCells = st.drawing.cadTables.back().cells;
+  REQUIRE(kmCells.size() >= 18u);
+  CHECK(kmCells[9].find("0.0 km") == std::string::npos);
+  CHECK(kmCells[17].find("0.0 km") == std::string::npos);
+}

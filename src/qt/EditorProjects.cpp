@@ -205,6 +205,10 @@ EditorWindow::~EditorWindow() {
     replayDock->disconnect();
     delete replayDock;
   }
+  if (auto* covDock = findChild<QDockWidget*>("surfaceCoverageDock")) {
+    covDock->disconnect();
+    delete covDock;
+  }
   if (qApp) qApp->removeEventFilter(this);
   for (auto& session : m_State.openProjects) {
     FlushProjectPointDb(session, m_Log);
