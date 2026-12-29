@@ -100,25 +100,54 @@ void CancelScanJobs(AppCommandState& st);
 /// Adds the survey points of a finished POINTCLOUDGRID run. Call every service tick.
 void TickPointCloudGrid(AppCommandState& st, std::vector<std::string>& log);
 
-/// The pipe or part POINTCLOUDPIPE or POINTCLOUDFLANGE has found, before it is placed.
-struct ScannedPipeReview {
+/// A command that takes a shape from the scan where it is clicked: a pipe, a flange, a face, an edge, steel or a tank. This is
+/// what its window and prompts say.
+struct ScanShapeTool {
+  std::string verb;
+  std::string title;    ///< of its window
+  std::string click;    ///< what to click, such as `click a scanned pipe`
+  std::string explain;  ///< more of that, a sentence; can be empty
+  std::string working;  ///< what it says while it looks
+};
+/// A setting for how what was found is drawn. The user types \p word and one of \p choices, or the choice alone when \p word
+/// is empty.
+struct ScanShapeOption {
+  std::string word, label, tip;
+  std::vector<std::string> choices;  ///< as shown; any case can be typed. `ON` and `OFF` make a switch
+  std::string value;                 ///< the choice now; can be empty while nothing was found
+  bool afterFound = false;           ///< only means something once a shape was found
+};
+[[nodiscard]] inline bool IsSwitch(const ScanShapeOption& o) { return o.choices.size() == 2 && o.choices[0] == "ON" && o.choices[1] == "OFF"; }
+/// The switch every one of them has: drawn as scanned, or put right where it is nearly right.
+struct ScanShapeSquare {
+  std::string label = "Square up, within";
+  std::string tip = "Off: drawn exactly as scanned.\nOn: what is this close to level, plumb or 45 degrees is drawn as if it were, at standard sizes.\n"
+                    "What is farther off stays as scanned. The report counts by it as well.";
+  bool on = false;
+  double tolerance = 3.0, most = 20.0;
+  bool inFeet = false;  ///< not degrees
+};
+/// What was found, before it is placed.
+struct ScanShapeReview {
   struct Row {
     std::string what, found;
   };
   std::string title;
   std::vector<Row> report;  ///< how it compares with the scan, and with level, plumb and standard sizes
-  std::string nominalSize;
-  CadPipePressureClass pressureClass = CadPipePressureClass::None;  ///< of its flanges
-  bool part = false;        ///< one flange or nozzle, not a pipe
+  std::vector<std::vector<std::string>> table;  ///< numbers to copy, such as volumes; the first line has the headings
   std::string why;          ///< why it cannot be placed, or empty
   unsigned revision = 0;    ///< another one for each change
 };
+/// Null while no such command runs. The others are then empty too.
+[[nodiscard]] const ScanShapeTool* ScanShapeToolRunning(const AppCommandState& st);
+[[nodiscard]] std::vector<ScanShapeOption> ScanShapeOptions(const AppCommandState& st);
+[[nodiscard]] ScanShapeSquare ScanShapeSquareUp(const AppCommandState& st);
 /// Null while there is none.
-[[nodiscard]] const ScannedPipeReview* PointCloudPipeInReview(const AppCommandState& st);
-/// Takes the pipe followed through the scan to the command that asked. Call every service tick.
-void TickPointCloudPipe(AppCommandState& st, std::vector<std::string>& log);
-/// The outline of the pipe in review, x,y,z of two points a segment.
-[[nodiscard]] const std::vector<double>* PointCloudPipePreview(const AppCommandState& st);
+[[nodiscard]] const ScanShapeReview* ScanShapeInReview(const AppCommandState& st);
+/// The outline of the shape in review, x,y,z of two points a segment.
+[[nodiscard]] const std::vector<double>* ScanShapePreview(const AppCommandState& st);
+/// Takes what was found in the scan to the command that asked. Call every service tick.
+void TickScanShape(AppCommandState& st, std::vector<std::string>& log);
 
 /// The thickness a new slice gets: the last used, or the default.
 [[nodiscard]] double PointCloudSliceThickness(const AppCommandState& st);

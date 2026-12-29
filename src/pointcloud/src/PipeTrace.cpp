@@ -1,6 +1,7 @@
 #include "GoSurvey/PointCloud/PipeTrace.hpp"
 
 #include "GoSurvey/PointCloud/CylinderFit.hpp"
+#include "PointMath.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,15 +13,8 @@
 namespace pipetrace {
 namespace {
 
-using ray3d::Add;
-using ray3d::Cross;
-using ray3d::Dot;
-using ray3d::Length;
-using ray3d::Normalize;
-using ray3d::Scale;
-using ray3d::Sub;
+using namespace pointcloud::detail;
 
-constexpr double kPi = 3.14159265358979323846;
 constexpr int kSectors = 12;
 /// Stations are this many pipe radii apart: near enough to follow an elbow, and as far as needed to have this many points
 /// each where the scan is thin.
@@ -32,34 +26,7 @@ constexpr double kMostNoise = 0.1;
 constexpr std::size_t kMostFitPoints = 3000;
 constexpr std::size_t kMostKeptPoints = 50'000;
 
-Vec3 PointAt(const std::vector<double>& xyz, std::size_t i) { return {xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2]}; }
-void Append(std::vector<double>* xyz, const Vec3& p) { xyz->insert(xyz->end(), {p.x, p.y, p.z}); }
 double AngleBetween(const Vec3& a, const Vec3& b) { return std::atan2(Length(Cross(a, b)), Dot(a, b)); }
-double Middle(std::vector<double> v) {
-  if (v.empty())
-    return 0.0;
-  std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2), v.end());
-  return v[v.size() / 2];
-}
-
-/// Every so many of \p xyz, so that at most \p most are left.
-std::vector<double> Thinned(const std::vector<double>& xyz, std::size_t most) {
-  const std::size_t n = xyz.size() / 3, step = n / most + 1;
-  std::vector<double> out;
-  out.reserve((n / step + 1) * 3);
-  for (std::size_t i = 0; i < n; i += step)
-    Append(&out, PointAt(xyz, i));
-  return out;
-}
-
-/// Axes across a direction.
-struct Frame {
-  Vec3 u, v, w;
-  explicit Frame(const Vec3& along) : w(along) {
-    u = Normalize(Cross(std::fabs(along.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, along));
-    v = Cross(w, u);
-  }
-};
 
 int SectorOf(double u, double v) {
   return std::clamp(static_cast<int>((std::atan2(v, u) + kPi) / (2.0 * kPi) * kSectors), 0, kSectors - 1);

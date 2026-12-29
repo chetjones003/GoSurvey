@@ -5,7 +5,10 @@
 #include "engine/CommandRegistry.hpp"
 #include "engine/StepEngine.hpp"
 #include "pointcloud/CadPointCloudClassify.hpp"
+#include "pointcloud/CadPointCloudFaces.hpp"
 #include "pointcloud/CadPointCloudPipes.hpp"
+#include "pointcloud/CadPointCloudSteel.hpp"
+#include "pointcloud/CadPointCloudTanks.hpp"
 #include "pointcloud/CadPointCloudSlice.hpp"
 #include "pointcloud/CadPointCloudPoints.hpp"
 #include "pointcloud/CadPointCloudSurface.hpp"
@@ -79,7 +82,7 @@ std::vector<std::uint64_t> Changeable(const AppCommandState& st, const char* ver
 }
 
 bool NoScanJobRunning(const AppCommandState& st, const char* verb, std::vector<std::string>& log) {
-  if (!st.pointCloudClassifyAsync && !st.pointCloudSurfaceAsync && !st.pointCloudGridAsync && !st.pointCloudPipeAsync)
+  if (!st.pointCloudClassifyAsync && !st.pointCloudSurfaceAsync && !st.pointCloudGridAsync && !st.pointCloudShapeAsync)
     return true;
   log.push_back(std::string(verb) + " - wait for the scan being read to finish, or cancel it.");
   return false;
@@ -991,6 +994,14 @@ void RegisterPointCloudViewCommands(CommandRegistry& reg) {
            CadCommandKind::PointCloudSlice, true, true, RunPointCloudSlice});
   reg.Add({"pointcloudflange", "pcflange", "Put a standard flange or nozzle where the scan has one: POINTCLOUDFLANGE [FLANGE|NOZZLE]",
            CadCommandKind::PointCloudFlange, true, true, RunPointCloudFlange});
+  reg.Add({"pointcloudface", "pcface", "Draw the outline of the flat face clicked on a scan, and where faces meet: POINTCLOUDFACE",
+           CadCommandKind::PointCloudFace, true, true, RunPointCloudFace});
+  reg.Add({"pointcloudedge", "pcedge", "Follow the curb, pavement edge or break clicked on a scan: POINTCLOUDEDGE",
+           CadCommandKind::PointCloudEdge, true, true, RunPointCloudEdge});
+  reg.Add({"pointcloudsteel", "pcsteel", "Draw the steel member clicked on a scan, with its standard shape: POINTCLOUDSTEEL",
+           CadCommandKind::PointCloudSteel, true, true, RunPointCloudSteel});
+  reg.Add({"pointcloudtank", "pctank", "Draw the tank or vessel clicked on a scan, with its lean, roundness and volumes: POINTCLOUDTANK",
+           CadCommandKind::PointCloudTank, true, true, RunPointCloudTank});
 }
 
 }  // namespace stepengine

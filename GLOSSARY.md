@@ -213,6 +213,17 @@ it was **squared up**. See ADR 0028.
 
 **Square up**: Turn what is nearly level, plumb or at 45 or 90 degrees to exactly that, within a tolerance.
 
+**Residual report**: How far what was found in a scan is from the scan's points, and from level, plumb, 45 and 90 degrees and
+standard sizes. Shown before it is placed, also when it is not squared up.
+
+**Flat face**: A flat part of a scan as far as it goes on without a break, with its outline. Not a face of a solid.
+
+**Edge** (of a scan): A curb or other step, with a top and a bottom line, or a break in the slope of the ground, with one line.
+
+**Shell** and **head** (of a tank): Its round side, and the end that closes it: flat, a cone, or dished.
+
+**Out of round**: The difference between the least and the greatest radius of a shell at one height.
+
 **Slice**: A thin flat piece of a scan, shown and clicked by itself while something is drawn on it. Not a clip: it is not
 saved, and extraction, surfaces and exports take no notice of it.
 

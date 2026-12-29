@@ -416,14 +416,18 @@ for a compact list inside the program.
 | `POINTCLOUDCLASS` | `PCCLASS` | Give scan points a class, by rectangle, polygon or box | [[Commands/pointcloudclass]] |
 | `POINTCLOUDCLASSES` | `PCCLASSES` | Show, hide and color scan points by class | [[Commands/pointcloudclasses]] |
 | `POINTCLOUDCLIP` | `PCCLIP` | Show only part of a point cloud: rectangle, polygon or 3D box | [[Commands/pointcloudclip]] |
+| `POINTCLOUDEDGE` | `PCEDGE` | Follow a curb, a pavement edge or a break in the ground in a scan | [[Commands/pointcloudedge]] |
+| `POINTCLOUDFACE` | `PCFACE` | Outline a flat face in a scan, and draw where faces meet | [[Commands/pointcloudface]] |
 | `POINTCLOUDFLANGE` | `PCFLANGE` | Place a standard flange or nozzle on a scanned one | [[Commands/pointcloudflange]] |
 | `POINTCLOUDGRID` | `PCGRID` | Make survey points from a scan at the crossings of a grid | [[Commands/pointcloudgrid]] |
 | `POINTCLOUDGROUND` | `PCGROUND` | Find the ground in a scan | [[Commands/pointcloudground]] |
 | `POINTCLOUDPIPE` | `PCPIPE` | Follow a scanned pipe and draw it as a pipe run with its flanges | [[Commands/pointcloudpipe]] |
 | `POINTCLOUDPOINT` | `PCPOINT` | Make a survey point at each scan point clicked | [[Commands/pointcloudpoint]] |
 | `POINTCLOUDSLICE` | `PCSLICE` | Show only a thin slice of the scans, to draw on | [[Commands/pointcloudslice]] |
+| `POINTCLOUDSTEEL` | `PCSTEEL` | Find the AISC shape of a scanned member and draw it | [[Commands/pointcloudsteel]] |
 | `POINTCLOUDSTRAY` | `PCSTRAY` | Find stray scan points, mark them as Noise and hide them | [[Commands/pointcloudstray]] |
 | `POINTCLOUDSURFACE` | `PCSURFACE` | Make a surface from a scan and keep the two linked | [[Commands/pointcloudsurface]] |
+| `POINTCLOUDTANK` | `PCTANK` | Measure a scanned tank or vessel, with its volume by height, and draw it | [[Commands/pointcloudtank]] |
 | `POINTCLOUDTHIN` | `PCTHIN` | Thin a point cloud to one point in each cube of a size | [[Commands/pointcloudthin]] |
 | `POINTCLOUDUNCLIP` | `PCUNCLIP` | Take off the last clip, or all of them | [[Commands/pointcloudunclip]] |
 
@@ -528,14 +532,18 @@ for a compact list inside the program.
 | `POINTCLOUDCLASS` | `PCCLASS` | [[Commands/pointcloudclass]] |
 | `POINTCLOUDCLASSES` | `PCCLASSES` | [[Commands/pointcloudclasses]] |
 | `POINTCLOUDCLIP` | `PCCLIP` | [[Commands/pointcloudclip]] |
+| `POINTCLOUDEDGE` | `PCEDGE` | [[Commands/pointcloudedge]] |
+| `POINTCLOUDFACE` | `PCFACE` | [[Commands/pointcloudface]] |
 | `POINTCLOUDFLANGE` | `PCFLANGE` | [[Commands/pointcloudflange]] |
 | `POINTCLOUDGRID` | `PCGRID` | [[Commands/pointcloudgrid]] |
 | `POINTCLOUDGROUND` | `PCGROUND` | [[Commands/pointcloudground]] |
 | `POINTCLOUDPIPE` | `PCPIPE` | [[Commands/pointcloudpipe]] |
 | `POINTCLOUDPOINT` | `PCPOINT` | [[Commands/pointcloudpoint]] |
 | `POINTCLOUDSLICE` | `PCSLICE` | [[Commands/pointcloudslice]] |
+| `POINTCLOUDSTEEL` | `PCSTEEL` | [[Commands/pointcloudsteel]] |
 | `POINTCLOUDSTRAY` | `PCSTRAY` | [[Commands/pointcloudstray]] |
 | `POINTCLOUDSURFACE` | `PCSURFACE` | [[Commands/pointcloudsurface]] |
+| `POINTCLOUDTANK` | `PCTANK` | [[Commands/pointcloudtank]] |
 | `POINTCLOUDTHIN` | `PCTHIN` | [[Commands/pointcloudthin]] |
 | `POINTCLOUDUNCLIP` | `PCUNCLIP` | [[Commands/pointcloudunclip]] |
 | `PROFILEPVI` | — | [[Commands/profilepvi]] |
