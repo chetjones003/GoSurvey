@@ -42,6 +42,17 @@ struct SourceStamp {
   std::int64_t mtimeTicks = 0;
 };
 
+/// How far each point of a cache is from what the scan was compared with, in the cache's own order. It is a temporary file,
+/// deleted with the last thing that uses it.
+struct DeviationFile {
+  explicit DeviationFile(std::string file) : path(std::move(file)) {}
+  ~DeviationFile();
+  DeviationFile(const DeviationFile &) = delete;
+  DeviationFile &operator=(const DeviationFile &) = delete;
+
+  const std::string path;
+};
+
 /// The small, always-in-memory part of an open cache: the octree structure and the flags/counts
 /// needed to interpret leaf point data. Point data itself is read on demand via \ref ReadLeafPoints
 /// — this struct alone is typically a few thousand nodes, not gigabytes.
@@ -67,6 +78,8 @@ struct OpenCache {
   bool classLayerOk = false;
   /// The class file the view named, when it is missing or belongs to another scan. The scan's own classes are used.
   std::string lostClassFile;
+  /// When set, \ref ReadLeaf gives points their deviations out of it. They stay without where it cannot be read.
+  std::shared_ptr<const DeviationFile> deviations;
 };
 
 /// Reads a cache's header + octree structure (not point data) from `cachePath`. `ok` is false and
@@ -102,6 +115,12 @@ struct OpenResult {
 /// anything hidden. False when a leaf could not be read, the file not written, or \p classify returned false to stop.
 [[nodiscard]] bool WriteClassFile(const OpenCache &cache, const std::string &layer,
                                   const std::function<bool(pointcloud::PointSet *)> &classify);
+
+/// Writes the file at \p path that \ref OpenCache::deviations reads. \p measure is given a leaf's points and sets their
+/// deviations, all `kNotCompared` before; leaves \p shown hides are passed over. The cache must be open without anything
+/// hidden. False as for \ref WriteClassFile.
+[[nodiscard]] bool WriteDeviationFile(const OpenCache &cache, const std::string &path, const pointcloud::ScanView &shown,
+                                      const std::function<bool(pointcloud::PointSet *)> &measure);
 
 /// Reads leaf `leafNodeIndex`'s point data from `cache.cachePath` on disk into `outXyz` (+
 /// `outColorsRgb`/`outIntensity` if the cache carries those channels). Returns false (leaving the

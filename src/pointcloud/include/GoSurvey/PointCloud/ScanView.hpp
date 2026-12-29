@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "GoSurvey/PointCloud/Deviation.hpp"
 #include "GoSurvey/PointCloud/OctreeIndex.hpp"
 
 /// What of a scan exists as far as the drawing is concerned (issue #1953): clips, classes and thinning. The scan and
@@ -70,12 +71,13 @@ struct ClassEdit {
   std::bitset<256> hiddenClasses;
 };
 
-/// The points of one leaf, or of a preview. Arrays run in parallel; colors, intensity and classes may be empty.
+/// The points of one leaf, or of a preview. Arrays run in parallel; all but the first may be empty.
 struct PointSet {
   std::vector<double> xyz;
   std::vector<float> colorsRgb;
   std::vector<float> intensity;
   std::vector<std::uint8_t> classes;
+  std::vector<Deviation> deviations;  ///< from what the scan is compared with
 
   [[nodiscard]] std::size_t count() const { return xyz.size() / 3; }
   /// Every channel is empty or has a value for each point.
