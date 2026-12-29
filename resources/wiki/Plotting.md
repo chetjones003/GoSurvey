@@ -91,6 +91,7 @@ Reorder them first with **Move or Copy…** on the layout tab if the page order 
 | Layer colours, linetypes, and lineweights | Layers frozen in that viewport via **VP Freeze** |
 | TrueType and SHX text, with MTEXT along its own angle and by its attachment | |
 | Model tables with their grid, multileaders, and dimensions with filled arrowheads, seen through each viewport | |
+| Survey point labels with their borders, and the leader of a label dragged off its point | |
 
 Per-viewport layer freezing and colour overrides are honoured — a layer frozen in one viewport does
 not appear in that viewport's page.

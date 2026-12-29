@@ -268,6 +268,9 @@ std::shared_ptr<const AppCommandState> CaptureDwgSaveInput(const AppCommandState
   auto copy = std::make_shared<AppCommandState>();
   copy->drawing = state.drawing;
   copy->dwgExportVersion = version;
+  // A project drawing leaves its shared points out of the DWG; the writer reads that from the active tab.
+  copy->drawingTabs = state.drawingTabs;
+  copy->activeDrawingIdx = state.activeDrawingIdx;
   copy->activeSpaceIndex = state.activeSpaceIndex;
   copy->nextEntityId = state.nextEntityId;
   copy->currentViewportZoomScaleIndex = state.currentViewportZoomScaleIndex;

@@ -155,14 +155,14 @@ void RefreshSurveyPointTableValues(AppCommandState& st) {
   }
 }
 
-namespace {
-
 int FindSurveyPointIndexById(const std::vector<SurveyPoint>& pts, int id) {
   for (size_t i = 0; i < pts.size(); ++i)
     if (pts[i].id == id)
       return static_cast<int>(i);
   return -1;
 }
+
+namespace {
 
 bool SurveyIdExists(const std::vector<SurveyPoint>& pts, int id) {
   return FindSurveyPointIndexById(pts, id) >= 0;
@@ -820,6 +820,33 @@ void RemoveSurveyPointAt(AppCommandState& st, size_t index) {
   BumpCadGpuCache(st);
 }
 
+std::vector<SurveyPointLabelPlacedPart> PlaceSurveyPointLabelParts(
+    const AppCommandState& st, const SurveyPoint& p, const SurveyPointLabelStyleDefinition& style,
+    const CadAnnotation& label, double orientationDegrees) {
+  const SurveyPointStyleDefinition* markerStyle = FindSurveyPointStyle(st.drawing.surveyPointStyles, p.styleName);
+  const double markerHalfIn =
+      0.5 * static_cast<double>(markerStyle != nullptr && markerStyle->hasExplicitMarkerGeometry
+                                    ? markerStyle->crossSpanPlottedInches
+                                    : st.drawing.display.surveyPointCrossSpanPlottedInches);
+  SurveyPointLabelMeasureFn measureIn;
+  if (st.measureAnnotationText) {
+    measureIn = [&](const std::string& text, double heightIn, double* outW, double* outH) {
+      const std::string& font = style.fontFamily.empty() ? label.fontFamily : style.fontFamily;
+      float pwPart = 0.f, phPart = 0.f;
+      st.measureAnnotationText(kSurveyLabelLayoutCapPixels, text, font, &pwPart, &phPart);
+      const double inchesPerLayoutPx = static_cast<double>(heightIn) / kSurveyLabelLayoutCapPixels;
+      *outW = pwPart * inchesPerLayoutPx;
+      *outH = phPart * inchesPerLayoutPx;
+    };
+  }
+  SurveyPointLabelFormat format = SurveyPointLabelFormatOf(st.drawing);
+  format.orientationDegrees = orientationDegrees;
+  return LayoutSurveyPointLabelComponents(
+      p, style, markerHalfIn, st.surveyPointDisplayPrecision,
+      st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY, measureIn, label.surveyLabelHasUserOffset,
+      format);
+}
+
 void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) {
   if (pointIndex >= st.drawing.surveyPoints.size())
     return;
@@ -859,26 +886,7 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
                              (!namedStyle->components.empty() || !namedStyle->civilTextContents.empty());
 
   if (useNamedStyle) {
-    const SurveyPointStyleDefinition* markerStyle = FindSurveyPointStyle(st.drawing.surveyPointStyles, p.styleName);
-    const double markerHalfIn =
-        0.5 * static_cast<double>(markerStyle != nullptr && markerStyle->hasExplicitMarkerGeometry
-                                      ? markerStyle->crossSpanPlottedInches
-                                      : st.drawing.display.surveyPointCrossSpanPlottedInches);
-    SurveyPointLabelMeasureFn measureIn;
-    if (st.measureAnnotationText) {
-      measureIn = [&](const std::string& text, double heightIn, double* outW, double* outH) {
-        const std::string& font = namedStyle->fontFamily.empty() ? a.fontFamily : namedStyle->fontFamily;
-        float pwPart = 0.f, phPart = 0.f;
-        st.measureAnnotationText(kSurveyLabelLayoutCapPixels, text, font, &pwPart, &phPart);
-        const double inchesPerLayoutPx = static_cast<double>(heightIn) / kSurveyLabelLayoutCapPixels;
-        *outW = pwPart * inchesPerLayoutPx;
-        *outH = phPart * inchesPerLayoutPx;
-      };
-    }
-    const auto parts = LayoutSurveyPointLabelComponents(
-        p, *namedStyle, markerHalfIn, st.surveyPointDisplayPrecision,
-        st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY, measureIn, a.surveyLabelHasUserOffset,
-        SurveyPointLabelFormatOf(st.drawing));
+    const auto parts = PlaceSurveyPointLabelParts(st, p, *namedStyle, a, 0.0);
     if (!parts.empty()) {
       double uMinX = parts[0].minX, uMinY = parts[0].minY;
       double uMaxX = parts[0].maxX, uMaxY = parts[0].maxY;
