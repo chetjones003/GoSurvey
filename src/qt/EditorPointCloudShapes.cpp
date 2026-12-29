@@ -3,6 +3,7 @@
 #include "EditorSurfaceUi.hpp"
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
+#include "PointCloudToolWindow.hpp"
 
 #include <QCheckBox>
 #include <QClipboard>
@@ -27,53 +28,6 @@
 using surfaceui::Q;
 
 namespace {
-
-/// A small window beside the drawing that leaves the keyboard to it.
-class ToolWindow : public QDialog {
- public:
-  ToolWindow(QWidget* parent, const QString& name, const QString& title) : QDialog(parent) {
-    setObjectName(name);
-    setWindowTitle(title);
-    setAttribute(Qt::WA_DeleteOnClose);
-    setAttribute(Qt::WA_ShowWithoutActivating);
-    root = new QVBoxLayout(this);
-    root->setContentsMargins(8, 8, 8, 8);
-    root->setSpacing(6);
-  }
-
- protected:
-  QPushButton* button(QBoxLayout* row, const char* name, const QString& label, const QString& tip, std::function<void()> clicked) {
-    auto* b = new QPushButton(label, this);
-    b->setObjectName(name);
-    b->setToolTip(tip);
-    b->setAutoDefault(false);
-    row->addWidget(b);
-    connect(b, &QPushButton::clicked, this, std::move(clicked));
-    return b;
-  }
-  QDoubleSpinBox* number(const char* name, double low, double high, const QString& tip) {
-    auto* box = new QDoubleSpinBox(this);
-    box->setObjectName(name);
-    box->setRange(low, high);
-    box->setDecimals(3);
-    box->setKeyboardTracking(false);
-    box->setToolTip(tip);
-    return box;
-  }
-  QVBoxLayout* root;
-};
-
-/// In the corner of the drawing, out of the way of the next click. One the user has moved stays there.
-void ShowBesideDrawing(QDialog* window, const QWidget* drawing) {
-  if (!window->isVisible()) window->move(drawing->mapToGlobal(QPoint(12, 12)));
-  window->show();
-}
-
-template <class Box, class Value>
-void Show(Box* box, Value value) {
-  const QSignalBlocker block(box);
-  box->setValue(value);
-}
 
 /// What a command that takes a shape from the scan found, how well it fits, and how to draw it. The command says which
 /// settings there are.
@@ -175,7 +129,7 @@ class ScanShapeWindow final : public ToolWindow {
       auto* item = new QTreeWidgetItem(m_Report, {Q(line.what), Q(line.found)});
       item->setToolTip(1, Q(line.found));
     }
-    WrapReport();
+    WrapReport(m_Report);
     if (table) {
       ShowTable(review->table);
       if (constexpr int kWithTable = 600; height() < kWithTable) resize(width(), kWithTable);
@@ -184,7 +138,7 @@ class ScanShapeWindow final : public ToolWindow {
 
   void resizeEvent(QResizeEvent* event) override {
     ToolWindow::resizeEvent(event);
-    if (m_Report) WrapReport();
+    if (m_Report) WrapReport(m_Report);
   }
 
   void reject() override {
@@ -193,31 +147,6 @@ class ScanShapeWindow final : public ToolWindow {
   }
 
  private:
-  QTreeWidget* tree(const char* name, int columns) {
-    auto* t = new QTreeWidget(this);
-    t->setObjectName(name);
-    t->setColumnCount(columns);
-    t->setRootIsDecorated(false);
-    t->setSelectionMode(QAbstractItemView::NoSelection);
-    t->setFocusPolicy(Qt::NoFocus);
-    t->setWordWrap(true);
-    t->header()->setStretchLastSection(true);
-    t->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    return t;
-  }
-
-  /// Makes each line of the report as high as its text needs: a tree does not do that by itself.
-  void WrapReport() {
-    constexpr int kMargins = 12;
-    m_Report->doItemsLayout();
-    const int width = m_Report->viewport()->width() - m_Report->columnWidth(0) - kMargins;
-    for (int i = 0; i < m_Report->topLevelItemCount(); ++i) {
-      QTreeWidgetItem* item = m_Report->topLevelItem(i);
-      const QRect text = m_Report->fontMetrics().boundingRect(QRect(0, 0, std::max(width, 40), 10000), Qt::TextWordWrap, item->text(1));
-      item->setSizeHint(1, QSize(0, text.height() + kMargins));
-    }
-  }
-
   static void ShowOption(QWidget* field, const ScanShapeOption& o, bool found) {
     const QSignalBlocker block(field);
     field->setEnabled(found || !o.afterFound);

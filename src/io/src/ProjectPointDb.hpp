@@ -62,7 +62,7 @@ bool Load(const std::filesystem::path& file, const std::string& projectId, Db* o
 /// Creates the folder when it is missing. A failure leaves the previous file untouched.
 bool Save(const std::filesystem::path& file, const Db& db, std::string* err);
 
-/// Same data apart from the label link (which is the drawing's own). Coordinates are compared to
+/// Same data apart from the styles and label, which are each drawing's own (projpts::PointLook). Coordinates are compared to
 /// 1e-7, so converting local->world->local after a document-origin rebase is not read as an edit.
 bool SamePoint(const SurveyPoint& a, const SurveyPoint& b);
 

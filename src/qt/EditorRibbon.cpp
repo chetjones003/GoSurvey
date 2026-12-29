@@ -1665,7 +1665,7 @@ void EditorWindow::BuildRibbonPages() {
         connect(size, &QDoubleSpinBox::valueChanged, this, [this](double value) { m_State.pointCloudDisplay.pointSizePx = static_cast<float>(value); m_Viewport->update(); });
         auto* lod = new QSpinBox(panel); lod->setObjectName("ribbonPointLod"); lod->setRange(100000, 3000000); lod->setSingleStep(100000); lod->setPrefix("LOD "); grid->addWidget(lod, 1, col++);
         connect(lod, &QSpinBox::valueChanged, this, [this](int value) { m_State.pointCloudDisplay.lodTargetPoints = value; m_Viewport->update(); });
-        auto* scheme = combo("ribbonPointColor", {"RGB", "Solid", "Elevation", "Intensity", "Classification"});
+        auto* scheme = combo("ribbonPointColor", {"RGB", "Solid", "Elevation", "Intensity", "Classification", "Comparison"});
         connect(scheme, &QComboBox::activated, this, [this](int index) { m_State.pointCloudDisplay.colorScheme = static_cast<PointCloudColorScheme>(index); m_Viewport->update(); });
       }
       const bool important = panelName == "Draw" || panelName == "Modify" || panelName == "Clipboard" || panelName == "Layers";

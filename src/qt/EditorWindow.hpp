@@ -404,6 +404,10 @@ private:
   void ServicePointCloudTools();
   void ShowPointCloudSlice();
   void ServicePointCloudShapes();
+  /// The windows of POINTCLOUDCOMPARE and POINTCLOUDCLASH.
+  void ShowPointCloudCompare();
+  void ShowPointCloudClash();
+  void ServicePointCloudChecks();
   void ShowSettings();
   void ShowSurveyPointDisplay();
   void SyncSurveyPointDisplay();

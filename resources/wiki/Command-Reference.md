@@ -416,6 +416,8 @@ for a compact list inside the program.
 | `POINTCLOUDCLASS` | `PCCLASS` | Give scan points a class, by rectangle, polygon or box | [[Commands/pointcloudclass]] |
 | `POINTCLOUDCLASSES` | `PCCLASSES` | Show, hide and color scan points by class | [[Commands/pointcloudclasses]] |
 | `POINTCLOUDCLIP` | `PCCLIP` | Show only part of a point cloud: rectangle, polygon or 3D box | [[Commands/pointcloudclip]] |
+| `POINTCLOUDCLASH` | `PCCLASH` | List what of the design runs into a scan or comes too close to it | [[Commands/pointcloudclash]] |
+| `POINTCLOUDCOMPARE` | `PCCOMPARE` | Color a scan by how far it is from a surface, solids or pipes, with a report | [[Commands/pointcloudcompare]] |
 | `POINTCLOUDEDGE` | `PCEDGE` | Follow a curb, a pavement edge or a break in the ground in a scan | [[Commands/pointcloudedge]] |
 | `POINTCLOUDFACE` | `PCFACE` | Outline a flat face in a scan, and draw where faces meet | [[Commands/pointcloudface]] |
 | `POINTCLOUDFLANGE` | `PCFLANGE` | Place a standard flange or nozzle on a scanned one | [[Commands/pointcloudflange]] |
@@ -532,6 +534,8 @@ for a compact list inside the program.
 | `POINTCLOUDCLASS` | `PCCLASS` | [[Commands/pointcloudclass]] |
 | `POINTCLOUDCLASSES` | `PCCLASSES` | [[Commands/pointcloudclasses]] |
 | `POINTCLOUDCLIP` | `PCCLIP` | [[Commands/pointcloudclip]] |
+| `POINTCLOUDCLASH` | `PCCLASH` | [[Commands/pointcloudclash]] |
+| `POINTCLOUDCOMPARE` | `PCCOMPARE` | [[Commands/pointcloudcompare]] |
 | `POINTCLOUDEDGE` | `PCEDGE` | [[Commands/pointcloudedge]] |
 | `POINTCLOUDFACE` | `PCFACE` | [[Commands/pointcloudface]] |
 | `POINTCLOUDFLANGE` | `PCFLANGE` | [[Commands/pointcloudflange]] |

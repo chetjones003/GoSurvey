@@ -22,6 +22,10 @@
   double pointCloudEdgeWithin = 0.1;       ///< feet off that a straight may be
   enum class CurbLines : unsigned char { Both, Top, Bottom };
   CurbLines pointCloudEdgeLines = CurbLines::Both;  ///< which lines of a curb POINTCLOUDEDGE draws
+  double pointCloudCompareToleranceFeet = 0.0;  ///< used last, as are the next three; 0 for the default
+  double pointCloudCompareWithinFeet = 0.0;
+  double pointCloudClashClearanceFeet = 0.0;
+  double pointCloudClashOverlapFeet = 0.0;
   double pointCloudTankInterval = 1.0;              ///< feet between the heights of a volume table
 
   /// A one-shot worker reading a scan, as \ref PointCloudImportAsync is. It touches only its own struct, and a Tick
@@ -114,6 +118,24 @@
     ~PointCloudShapeAsync() { finishWorker(); }
   };
   std::unique_ptr<PointCloudShapeAsync> pointCloudShapeAsync;
+
+  /// One POINTCLOUDCOMPARE or POINTCLOUDCLASH run, reaped by \ref TickPointCloudCompare.
+  struct PointCloudCompareAsync : PointCloudJob {
+    const char* verb = "";
+    std::shared_ptr<ScanCheck> check;  ///< what to check, and then the result
+    /// Shows the finished result.
+    std::function<void(AppCommandState&, std::vector<std::string>& log)> take;
+    int precision = 3;  ///< decimals in messages
+    std::string error;
+
+    ~PointCloudCompareAsync() { finishWorker(); }
+  };
+  std::unique_ptr<PointCloudCompareAsync> pointCloudCompareAsync;
+  std::shared_ptr<ScanComparison> pointCloudComparison;  ///< of the active drawing, until it is ended
+  std::shared_ptr<ScanClashes> pointCloudClashes;
+  std::vector<double> pointCloudMark;  ///< the place one of them points out in the drawing, two points a segment
+  PointCloudColorScheme pointCloudColorsBeforeComparison = PointCloudColorScheme::Rgb;
+  std::optional<std::uint32_t> pointCloudChecksRevision;  ///< `cadGpuRevision` the two were last checked against
 
   /// Previews being read again from their scans (`CadPointCloud::sampleStale`), started and reaped by
   /// \ref TickPointCloudRefresh.

@@ -66,6 +66,8 @@ static QString PdfAttachDialogStyleSheet(bool dark) {
             "QDialog#pdfAttachDialog QScrollArea#pdfAttachPageStripScroll {"
             "  background:@n2/1@; border:1px solid @n5/4@; border-radius:6px; }"
             "QDialog#pdfAttachDialog QWidget#pdfAttachPageStrip { background:transparent; }"
+            "QDialog#pdfAttachDialog QScrollArea#pdfAttachSettingsScroll,"
+            "QDialog#pdfAttachDialog QWidget#pdfAttachSettings { background:transparent; border:none; }"
             "QDialog#pdfAttachDialog QLabel#pdfAttachPreview { color:@n12@; padding:12px; }"
             "QDialog#pdfAttachDialog QLabel#pdfAttachSavedPath { color:@n12/13@; font-size:11px; }"
             "QDialog#pdfAttachDialog QLabel#pdfAttachStatus { color:@n18@; font-size:11.5px; }"),
@@ -249,7 +251,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   dialog.setObjectName("pdfAttachDialog");
   dialog.setWindowTitle("Attach PDF Underlay");
   dialog.setWindowModality(Qt::ApplicationModal);
-  dialog.resize(760, 500);
+  dialog.resize(780, 580);
   const bool darkDialog = dialog.palette().color(QPalette::Window).lightness() < 128;
   dialog.setStyleSheet(PdfAttachDialogStyleSheet(darkDialog));
 
@@ -290,7 +292,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   thumbGridScroll->setWidgetResizable(true);
   thumbGridScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
   thumbGridScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-  thumbGridScroll->setMinimumHeight(360);
+  thumbGridScroll->setMinimumHeight(160);
   thumbGridScroll->setFrameShape(QFrame::StyledPanel);
   auto* gridHost = new QWidget(thumbGridScroll);
   gridHost->setObjectName("pdfAttachPageStrip");
@@ -311,13 +313,22 @@ void EditorWindow::ShowPdfAttachDialog() {
   savedPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
   leftColumn->addWidget(savedPath);
 
-  auto* settingsHost = new QWidget(&dialog);
+  // The settings scroll when the window is too short for them (a small or highly scaled screen) instead of
+  // squeezing the insertion point rows on top of each other.
+  auto* settingsScroll = new QScrollArea(&dialog);
+  settingsScroll->setObjectName("pdfAttachSettingsScroll");
+  settingsScroll->setWidgetResizable(true);
+  settingsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  settingsScroll->setFrameShape(QFrame::NoFrame);
+  settingsScroll->setFixedWidth(284);
+  settingsScroll->setMinimumHeight(160);
+  auto* settingsHost = new QWidget(settingsScroll);
   settingsHost->setObjectName("pdfAttachSettings");
-  settingsHost->setFixedWidth(268);
   auto* settingsLayout = new QVBoxLayout(settingsHost);
   settingsLayout->setContentsMargins(0, 0, 0, 0);
   settingsLayout->setSpacing(6);
-  mainRow->addWidget(settingsHost);
+  settingsScroll->setWidget(settingsHost);
+  mainRow->addWidget(settingsScroll);
 
   auto* pageButtons = new QButtonGroup(&dialog);
   pageButtons->setExclusive(true);

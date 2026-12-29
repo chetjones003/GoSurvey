@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -407,6 +408,8 @@ struct SurveyPointLabelPlacedPart {
   double top = 0.0;
   double attachX = 0.0;
   double attachY = 0.0;
+  double width = 0.0;   ///< of the text itself, before it is turned
+  double height = 0.0;
   double textHeightIn = 0.10;
   double rotationDeg = 0.0;
   std::string color;
@@ -425,3 +428,15 @@ using SurveyPointLabelMeasureFn =
     int defaultPrecision, double worldOriginX = 0.0, double worldOriginY = 0.0,
     const SurveyPointLabelMeasureFn& measureText = {}, bool draggedMode = false,
     const SurveyPointLabelFormat& format = {});
+
+/// The leader of a label dragged off its point: a landing from the label's side to an elbow, then a line to
+/// an arrowhead at the point.
+struct SurveyPointLabelLeader {
+  std::array<double, 2> label{}, elbow{}, tip{}, arrowLeft{}, arrowRight{};
+};
+
+/// Shapes the leader from the label box with corners \p a and \p b to \p tip, for the screen and the plot alike.
+/// All lengths are in the caller's units, \p unit being the shortest worth drawing (a pixel, on screen).
+/// None when the point is inside the box or closer to it than \p unit.
+[[nodiscard]] std::optional<SurveyPointLabelLeader> ShapeSurveyPointLabelLeader(
+    std::array<double, 2> a, std::array<double, 2> b, std::array<double, 2> tip, double arrowHalfWidth, double unit);

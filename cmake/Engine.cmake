@@ -55,6 +55,7 @@ gosurvey_library(gosurvey_geometry GoSurvey::Geometry INCLUDE src/geometry/inclu
   SOURCES
     src/geometry/src/geom2d.cpp
     src/geometry/src/TriangleGridIndex.cpp
+    src/geometry/src/TriangleTree.cpp
     src/geometry/src/spline.cpp
     src/geometry/src/ClothoidIntegration.cpp
     src/geometry/src/curveintersect.cpp
@@ -219,6 +220,7 @@ endif()
 gosurvey_library(gosurvey_pointcloud GoSurvey::PointCloud INCLUDE src/pointcloud/include
   SOURCES src/pointcloud/src/Octree.cpp src/pointcloud/src/Cache.cpp src/pointcloud/src/CylinderFit.cpp src/pointcloud/src/PipeTrace.cpp src/pointcloud/src/Slice.cpp
           src/pointcloud/src/PipeSquare.cpp
+    src/pointcloud/src/Deviation.cpp
     src/pointcloud/src/PlaneFit.cpp
     src/pointcloud/src/FlatFace.cpp
     src/pointcloud/src/SteelFinder.cpp
@@ -353,11 +355,14 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/grading/CadGradingRules.cpp
   src/commands/grading/CadGradingSearch.cpp
   src/commands/solid/CadSolidDisplay.cpp
+  src/commands/pointcloud/CadPointCloudClash.cpp
   src/commands/pointcloud/CadPointCloudCommands.cpp
+  src/commands/pointcloud/CadPointCloudCompare.cpp
   src/commands/pointcloud/CadPointCloudFaces.cpp
   src/commands/pointcloud/CadPointCloudPipes.cpp
   src/commands/pointcloud/CadPointCloudSteel.cpp
   src/commands/pointcloud/CadPointCloudTanks.cpp
+  src/commands/pointcloud/CadScanDesign.cpp
   src/commands/pointcloud/CadScanShapes.cpp
   src/commands/pointcloud/CadPointCloudSlice.cpp
   src/commands/pointcloud/CadPointCloudPoints.cpp

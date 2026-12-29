@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <map>
 
 namespace fs = std::filesystem;
 
@@ -35,6 +36,25 @@ Session* FindSessionMut(AppCommandState& st, std::uint32_t uid) {
 std::string FolderOf(const gsproj::Project& p, const char* role, const char* fallback) {
   const auto it = p.layout.find(role);
   return it != p.layout.end() ? it->second : std::string(fallback);
+}
+
+/// Takes the points out of \p d, which will show them from the project. Those it still shows leave their
+/// styles and label behind for the pull that brings them back; the rest go with their label MTEXT.
+void DetachPoints(AppCommandState& d, const projadd::Outcome& outcome) {
+  const std::map<int, int> renumbered(outcome.renumberMap.begin(), outcome.renumberMap.end());
+  projpts::PointLooks looks;
+  for (SurveyPoint& p : d.drawing.surveyPoints) {
+    const auto it = renumbered.find(p.id);
+    const int id = it != renumbered.end() ? it->second : p.id;
+    if (!projpts::HasId(outcome.shownIds, id) || !looks.emplace(id, projpts::LookOf(p)).second)
+      continue;  // a number the drawing holds twice: the first one counts
+    if (const int label = FindSurveyLabelAnnIndex(d, p); label >= 0)
+      d.drawing.cadAnnotations[static_cast<size_t>(label)].surveyPointLabelForId = -1;
+    p.labelMtextAnnId = 0;
+  }
+  for (size_t i = d.drawing.surveyPoints.size(); i-- > 0;)
+    RemoveSurveyPointAt(d, i);
+  d.drawing.pointLooks = std::move(looks);
 }
 
 bool UsSurveyFoot(const DrawingSettings& ds) { return ds.footDefinition == DrawingSettings::FootDefinition::UsSurvey; }
@@ -192,8 +212,7 @@ bool CommitAddDrawing(AppCommandState& st, AddDrawingPlan& plan, double now, Add
   // The copy's own state: its points live in the database now, it shows exactly what it brought, the
   // settings that differ from the project become overrides, and the project's values are enforced.
   AppCommandState& d = *plan.drawing;
-  for (size_t i = d.drawing.surveyPoints.size(); i-- > 0;)
-    RemoveSurveyPointAt(d, i);  // with their label MTEXT
+  DetachPoints(d, outcome);
   d.drawing.pointVisibility = projadd::RulesShowing(outcome.shownIds);
   const ProjectSettings& ps = *s->settings;
   if (ps.hasDefaults)

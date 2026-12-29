@@ -147,15 +147,22 @@ std::string Usage(const ScanShapeOption& o) {
 
 namespace scanshape {
 
+bool MayDraw(const AppCommandState& st, const char* verb, std::vector<std::string>& log) {
+  const char* const why = st.activeSpaceIndex != kModelSpaceIndex ? "switch to model space first."
+                          : ActiveProjectPointsReadOnly(st)       ? "the project is read-only; nothing was changed."
+                                                                  : nullptr;
+  if (why)
+    log.push_back(std::string(verb) + " - " + why);
+  return !why;
+}
+
 bool MayAddShape(const AppCommandState& st, const char* verb, std::vector<std::string>& log) {
   const auto refuse = [&](const char* why) {
     log.push_back(std::string(verb) + " - " + why);
     return false;
   };
-  if (st.activeSpaceIndex != kModelSpaceIndex)
-    return refuse("switch to model space first.");
-  if (ActiveProjectPointsReadOnly(st))
-    return refuse("the project is read-only; nothing was changed.");
+  if (!MayDraw(st, verb, log))
+    return false;
   if (std::fabs(FeetPerUnit(st) - 1.0) > 1e-3)
     return refuse("this works in feet, and this drawing is not. Set its units to feet in Drawing Settings, and attach the scan in feet.");
   if (TargetClouds(st).empty())

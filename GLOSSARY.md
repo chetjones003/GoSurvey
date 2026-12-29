@@ -42,6 +42,11 @@ text and position are derived from the line and refreshed whenever the drawing c
 erased with the line. Like a surface label, it is drawing data. It is not a dimension.
 _Avoid_: segment label (Civil 3D's object name), dimension.
 
+**Point look**: How one project drawing shows one shared survey point: its point style, label style, what
+the label shows and the label itself (`projpts::PointLook`). The point belongs to the project; its look
+belongs to the drawing and is saved in it, by point number.
+_Avoid_: point style (one part of a look).
+
 ## Field-to-Finish
 
 **Code library**: The drawing-owned table of field code rules (`FieldCodeLibrary`) mapping field
@@ -223,6 +228,14 @@ standard sizes. Shown before it is placed, also when it is not squared up.
 **Shell** and **head** (of a tank): Its round side, and the end that closes it: flat, a cone, or dished.
 
 **Out of round**: The difference between the least and the greatest radius of a shell at one height.
+
+**Comparison** (of a scan): How far each shown scan point is from a surface, above or below, or from solids and pipes, outside or
+inside. Shown in color. Not saved with the drawing. See ADR 0030.
+
+**Deviation**: That distance for one point. Above and outside are positive.
+
+**Clash**: Scan points inside an object of the design, deeper than the **overlap allowed**. An object that is nearer to the scan than the
+**clearance** is too close, not a clash.
 
 **Slice**: A thin flat piece of a scan, shown and clicked by itself while something is drawn on it. Not a clip: it is not
 saved, and extraction, surfaces and exports take no notice of it.
