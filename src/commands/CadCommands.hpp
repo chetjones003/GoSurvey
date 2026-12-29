@@ -939,6 +939,8 @@ struct AppCommandState {
   std::unique_ptr<stepengine::TransparentSession> transparentSession;
   /// A large coordinate was typed mid-command; the drawing origin shifts once that command ends (issue #1906).
   bool originShiftWaiting = false;
+  /// A scan attached as the first thing in its drawing, until the view has gone to it (\ref TickPointCloudImport).
+  std::weak_ptr<const CadPointCloud> firstCloudToShow;
 
   template <typename T>
   [[nodiscard]] T* sessionAs() {

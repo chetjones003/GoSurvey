@@ -1,5 +1,6 @@
 #include "GoSurvey/PointCloud/SteelFinder.hpp"
 
+#include "GoSurvey/PointCloud/ParallelFor.hpp"
 #include "GoSurvey/PointCloud/PlaneFit.hpp"
 #include "PointMath.hpp"
 
@@ -19,8 +20,15 @@ constexpr double kDegree = kPi / 180.0;
 constexpr double kWidestReach = 4.2;
 /// The length of a member that is looked at as one cross-section.
 constexpr double kSlab = 0.5;
-/// A point this near an outline is on it.
-constexpr double kOn = 0.03;
+/// A point this near an outline is on it. A scanner that is carried can put every face half an inch out, and is given more when nothing
+/// fits closely.
+constexpr double kOnClosely = 0.03, kOnLoosely = 0.055;
+/// The finest squares a cross-section is evened out by, for each of those.
+constexpr double kFinestStep = 0.01, kFinestLooseStep = 0.0196;
+
+/// How far from the steel points can be in the inside corners of a shape \p x by \p y in size. There is a fillet, and a scanner that
+/// is carried rounds them off much more, over a good part of a flange.
+double FilletReach(double x, double y) { return std::max(0.05, 0.16 * std::min(x, y)); }
 
 struct Place2 {
   double x = 0.0, y = 0.0;
@@ -75,15 +83,23 @@ bool Inside(const Outline& o, const Place2& p) {
   return in;
 }
 
-/// Moves \p fit to where the points near its outline are, and turns it when \p turns.
-void Settle(const SteelSection& shape, const std::vector<Place2>& points, bool turns, SteelFit* fit) {
+/// Points in a cross-section, evened out: one for each small square that has any.
+struct Section {
+  double on = kOnClosely;  ///< a point this near an outline is on it
+  double step = 0.0;
+  std::vector<Place2> points;
+};
+
+/// Moves \p fit to where the points near its outline are, and turns it.
+void Settle(const SteelSection& shape, const Section& section, SteelFit* fit) {
+  const double on = section.on;
   for (int pass = 0; pass < 15; ++pass) {
     const Outline o = Placed(shape, *fit);
-    const double width = std::max(0.3 * kOn, 1.5 * kOn * std::pow(0.8, pass));
+    const double width = std::max(0.3 * on, 1.5 * on * std::pow(0.8, pass));
     double m[3][4] = {};
-    for (const Place2& p : points) {
+    for (const Place2& p : section.points) {
       const Nearest n = NearestOn(o, p);
-      if (n.distance > 2.0 * kOn || n.distance < 1e-12)
+      if (n.distance > 2.0 * on || n.distance < 1e-12)
         continue;
       const Place2 way{(p.x - n.at.x) / n.distance, (p.y - n.at.y) / n.distance};
       const double off = n.distance / width, weight = 1.0 / ((1.0 + off * off) * (1.0 + off * off));
@@ -96,7 +112,7 @@ void Settle(const SteelSection& shape, const std::vector<Place2>& points, bool t
     }
     // Where nothing says which way to move it stays.
     const double hold = 1e-3 * (m[0][0] + m[1][1]) + 1e-12;
-    m[0][0] += hold, m[1][1] += hold, m[2][2] += turns ? 0.1 * hold : 1e12;
+    m[0][0] += hold, m[1][1] += hold, m[2][2] += 0.1 * hold;
     double move[3];
     if (!Solve(m, move))
       return;
@@ -154,8 +170,9 @@ struct Agreement {
   double against = 0.0;  ///< length seen that cannot be there, in the open part of the shape or beyond the ends of its sides
   bool runsOn = false;   ///< sides of both directions go on beyond the shape, as in the corner of a room
 };
-Agreement Agree(const Outline& o, const std::vector<Place2>& points, double step) {
+Agreement Agree(const Outline& o, const Section& section) {
   Agreement a;
+  const double step = section.step, onWithin = section.on;
   // In the shape's own directions, as the outline can lie a little turned.
   const Place2 way{(o[1].x - o[0].x) / Size(o[1] - o[0]), (o[1].y - o[0].y) / Size(o[1] - o[0])};
   const auto own = [&](const Place2& p) { return Place2{p.x * way.x + p.y * way.y, p.y * way.x - p.x * way.y}; };
@@ -173,21 +190,24 @@ Agreement Agree(const Outline& o, const std::vector<Place2>& points, double step
     else
       sidesInY.push_back(a.x);
   }
-  const auto inLine = [](const std::vector<double>& lines, double at) {
-    return std::any_of(lines.begin(), lines.end(), [&](double line) { return std::fabs(line - at) < 0.5 * kOn; });
+  const double filletReach = FilletReach(high.x - low.x, high.y - low.y);
+  // Taken loosely a shape can be turned a little, and what goes on beyond it is then farther out of line.
+  const double lineWithin = onWithin > kOnClosely ? onWithin : 0.5 * onWithin;
+  const auto inLine = [lineWithin](const std::vector<double>& lines, double at) {
+    return std::any_of(lines.begin(), lines.end(), [&](double line) { return std::fabs(line - at) < lineWithin; });
   };
   const std::vector<std::size_t> other = OtherFaces(o);
   std::vector<std::vector<double>> on(o.size());
   std::set<std::pair<int, int>> beside;
   std::vector<double> beyond[4];  // the ends of the sides along y, and along x
   int n = 0;
-  constexpr double kBeyond = 0.15;
-  for (const Place2& at : points) {
+  const double beyondReach = 5.0 * onWithin;  // far enough past the end to be clearly beyond it
+  for (const Place2& at : section.points) {
     const Place2 p = own(at);
-    if (p.x < low.x - kBeyond || p.x > high.x + kBeyond || p.y < low.y - kBeyond || p.y > high.y + kBeyond)
+    if (p.x < low.x - beyondReach || p.x > high.x + beyondReach || p.y < low.y - beyondReach || p.y > high.y + beyondReach)
       continue;
     const Nearest nearest = NearestOn(o, at);
-    if (nearest.distance <= kOn) {
+    if (nearest.distance <= onWithin) {
       double along = nearest.along;
       const std::size_t side = other[nearest.side];
       if (side != nearest.side) {
@@ -201,7 +221,7 @@ Agreement Agree(const Outline& o, const std::vector<Place2>& points, double step
     }
     const bool within = p.x > low.x && p.x < high.x && p.y > low.y && p.y < high.y;
     // A fillet fills a corner of the open part.
-    const bool fillet = within && nearest.distance < 0.05 && !Inside(o, at);
+    const bool fillet = within && nearest.distance < filletReach && !Inside(o, at);
     // In line with a side, which goes on beyond the shape.
     const bool alongX = (p.x < low.x || p.x > high.x) && inLine(sidesInX, p.y);
     const bool alongY = (p.y < low.y || p.y > high.y) && inLine(sidesInY, p.x);
@@ -215,34 +235,36 @@ Agreement Agree(const Outline& o, const std::vector<Place2>& points, double step
   for (const std::vector<double>& side : on)
     a.seen += Covered(side, step);
   a.against = static_cast<double>(beside.size()) * step;
-  const auto goesOn = [&](const std::vector<double>& at) { return Covered(at, step) > 0.4 * kBeyond; };
+  const auto goesOn = [&](const std::vector<double>& at) { return Covered(at, step) > 0.4 * beyondReach; };
   a.runsOn = (goesOn(beyond[0]) || goesOn(beyond[1])) && (goesOn(beyond[2]) || goesOn(beyond[3]));
   if (n > 0)
     a.off /= n, a.square /= n;
   return a;
 }
 
-double ScoreOf(const Outline& o, const Agreement& a) {
+double ScoreOf(const Outline& o, const Agreement& a, double on) {
   // A little off counts for much: sizes of one depth differ by no more.
   // Of two that explain the same the simpler one is likelier: from two sides, a tube and not an angle.
-  return a.seen * std::max(0.0, 1.0 - a.square / (0.36 * kOn * kOn)) - 0.15 * (LengthOf(o) - a.seen) - 0.7 * a.against -
+  return a.seen * std::max(0.0, 1.0 - a.square / (0.36 * on * on)) - 0.15 * (LengthOf(o) - a.seen) - 0.7 * a.against -
          0.01 * static_cast<double>(o.size());
 }
 
-/// Points in a cross-section, evened out: one for each small square that has any.
-struct Section {
-  double step = 0.0;
-  std::vector<Place2> points;
-};
-Section Evened(const std::vector<Place2>& all) {
+/// The squares are as small as the points near the click allow. What stands farther off is often seen worse.
+Section Evened(const std::vector<Place2>& all, double on) {
+  constexpr double kNear = 0.7;
   Section s;
-  for (s.step = 0.01;; s.step *= 1.4) {
+  s.on = on;
+  for (s.step = on > kOnClosely ? kFinestLooseStep : kFinestStep;; s.step *= 1.4) {
     std::map<std::pair<int, int>, std::array<double, 3>> squares;
     for (const Place2& p : all) {
       auto& sum = squares[{static_cast<int>(std::floor(p.x / s.step)), static_cast<int>(std::floor(p.y / s.step))}];
       sum[0] += p.x, sum[1] += p.y, sum[2] += 1.0;
     }
-    if (all.size() < 3 * squares.size() && s.step < 0.028)
+    std::size_t nearby = 0, taken = 0;
+    for (const auto& [square, sum] : squares)
+      if (std::hypot(sum[0], sum[1]) < kNear * sum[2])
+        nearby += static_cast<std::size_t>(sum[2]), ++taken;
+    if (nearby < 3 * taken && s.step < 0.028)
       continue;
     for (const auto& [square, sum] : squares)
       s.points.push_back({sum[0] / sum[2], sum[1] / sum[2]});
@@ -326,7 +348,7 @@ SteelFit RoughFit(const Squares& squares, const SteelSection& shape) {
     };
     distinct(&xs);
     distinct(&ys);
-    const double length = LengthOf(o);
+    const double length = LengthOf(o), fillet = FilletReach(xs.back() - xs.front(), ys.back() - ys.front());
     const auto score = [&](double dx, double dy) {
       int seen = 0, against = 0;
       for (std::size_t i = 0; i < o.size(); ++i) {
@@ -346,7 +368,7 @@ SteelFit RoughFit(const Squares& squares, const SteelSection& shape) {
       }
       for (std::size_t i = 0; i + 1 < xs.size(); ++i)
         for (std::size_t j = 0; j + 1 < ys.size(); ++j)
-          against += squares.area(xs[i] + dx + 0.05, ys[j] + dy + 0.05, xs[i + 1] + dx - 0.05, ys[j + 1] + dy - 0.05);
+          against += squares.area(xs[i] + dx + fillet, ys[j] + dy + fillet, xs[i + 1] + dx - fillet, ys[j + 1] + dy - fillet);
       return (1.15 * seen - 0.7 * against) * step - 0.15 * length;
     };
     for (std::size_t i = 0; i < o.size(); ++i) {
@@ -364,11 +386,19 @@ SteelFit RoughFit(const Squares& squares, const SteelSection& shape) {
   return best;
 }
 
-SteelFit FineFit(const Section& section, const SteelSection& shape, SteelFit fit) {
-  Settle(shape, section.points, true, &fit);
+SteelFit FineFit(const Section& whole, const SteelSection& shape, SteelFit fit) {
+  // Only what is round it matters, and a plant has much else within reach.
+  double reach = 0.0;
+  for (const Vec3& c : shape.outline)
+    reach = std::max(reach, std::hypot(c.x, c.y));
+  Section section{whole.on, whole.step, {}};
+  for (const Place2& p : whole.points)
+    if (std::hypot(p.x - fit.x, p.y - fit.y) < reach + 0.3)
+      section.points.push_back(p);
+  Settle(shape, section, &fit);
   const Outline o = Placed(shape, fit);
-  const Agreement a = Agree(o, section.points, section.step);
-  fit.score = ScoreOf(o, a);
+  const Agreement a = Agree(o, section);
+  fit.score = ScoreOf(o, a, section.on);
   fit.off = a.off;
   return fit;
 }
@@ -376,12 +406,12 @@ SteelFit FineFit(const Section& section, const SteelSection& shape, SteelFit fit
 /// Whether \p fit is more than a wall or the corner of a room: it is seen from two sides, and its sides end where they should.
 bool IsMember(const SteelSection& shape, const SteelFit& fit, const Section& section) {
   const Outline o = Placed(shape, fit);
-  const Agreement a = Agree(o, section.points, section.step);
-  if (a.runsOn || fit.score < 0.2 * LengthOf(o) || a.seen < 0.3 * LengthOf(o) || a.against > 0.35 * a.seen || a.off > 0.4 * kOn)
+  const Agreement a = Agree(o, section);
+  if (a.runsOn || fit.score < 0.2 * LengthOf(o) || a.seen < 0.3 * LengthOf(o) || a.against > 0.35 * a.seen || a.off > 0.4 * section.on)
     return false;
   std::vector<std::vector<double>> on(o.size());
   for (const Place2& p : section.points)
-    if (const Nearest n = NearestOn(o, p); n.distance <= kOn)
+    if (const Nearest n = NearestOn(o, p); n.distance <= section.on)
       on[n.side].push_back(n.along);
   double across = 0.0, up = 0.0;
   for (std::size_t i = 0; i < on.size(); ++i)
@@ -518,34 +548,39 @@ struct Seed {
 std::vector<SteelFit> FitsOf(const Section& section, const std::vector<SteelSection>& shapes) {
   const Squares squares(section);
   // Tubes that differ in their wall look the same, and are fitted once.
-  std::vector<std::vector<SteelFit>> rough;
+  std::vector<std::vector<std::size_t>> alike;
   std::map<std::vector<std::pair<long, long>>, std::size_t> known;
   for (std::size_t i = 0; i < shapes.size(); ++i) {
     std::vector<std::pair<long, long>> corners;
     for (const Vec3& c : shapes[i].outline)
       corners.push_back({std::lround(c.x * 1e6), std::lround(c.y * 1e6)});
-    const auto [at, isNew] = known.insert({std::move(corners), rough.size()});
-    if (isNew)
-      rough.push_back({RoughFit(squares, shapes[i])});
+    if (const auto [at, isNew] = known.insert({std::move(corners), alike.size()}); isNew)
+      alike.push_back({i});
     else
-      rough[at->second].push_back(rough[at->second].front());
-    rough[at->second].back().shape = i;
+      alike[at->second].push_back(i);
   }
-  std::stable_sort(rough.begin(), rough.end(), [](const auto& a, const auto& b) { return a.front().score > b.front().score; });
-  std::vector<SteelFit> fine;
+  struct Tried {
+    std::size_t alike = 0;
+    SteelFit fit;
+  };
+  std::vector<Tried> rough(alike.size());
+  ParallelFor(alike.size(), 4, [&](std::size_t i) { rough[i] = {i, RoughFit(squares, shapes[alike[i].front()])}; });
+  std::stable_sort(rough.begin(), rough.end(), [](const Tried& a, const Tried& b) { return a.fit.score > b.fit.score; });
+  std::vector<Tried> close;
   std::map<int, int> ofKind;
   // The squares are too coarse for the thickness of a wall, so many are looked at closely.
   constexpr std::size_t kLookedAt = 80;
   constexpr int kOfEachKind = 50;
-  for (std::size_t i = 0; i < rough.size(); ++i) {
-    if (!(rough[i].front().score > 0.0) || (++ofKind[shapes[rough[i].front().shape].kind] > kOfEachKind && i >= kLookedAt))
-      continue;
-    const SteelFit fit = FineFit(section, shapes[rough[i].front().shape], rough[i].front());
-    for (const SteelFit& same : rough[i]) {
-      fine.push_back(fit);
-      fine.back().shape = same.shape;
+  for (std::size_t i = 0; i < rough.size(); ++i)
+    if (rough[i].fit.score > 0.0 && (++ofKind[shapes[alike[rough[i].alike].front()].kind] <= kOfEachKind || i < kLookedAt))
+      close.push_back(rough[i]);
+  ParallelFor(close.size(), 1, [&](std::size_t i) { close[i].fit = FineFit(section, shapes[alike[close[i].alike].front()], close[i].fit); });
+  std::vector<SteelFit> fine;
+  for (const Tried& t : close)
+    for (const std::size_t same : alike[t.alike]) {
+      fine.push_back(t.fit);
+      fine.back().shape = same;
     }
-  }
   std::stable_sort(fine.begin(), fine.end(), [](const SteelFit& a, const SteelFit& b) { return a.score > b.score; });
   return fine;
 }
@@ -558,16 +593,16 @@ struct Station {
 
 /// The middle of the member in the slab at \p guess. None when it is not there.
 std::optional<Station> Look(const std::vector<double>& xyz, const Vec3& guess, const Frame& f, const SteelSection& shape,
-                            const SteelFit& best, double reach, double seen) {
-  const Section s = Evened(Across(xyz, guess, f, reach));
+                            const SteelFit& best, double reach, double seen, double on) {
+  const Section s = Evened(Across(xyz, guess, f, reach), on);
   if (s.points.size() < 8)
     return std::nullopt;
   SteelFit fit = best;
   fit.x = fit.y = 0.0;
-  Settle(shape, s.points, true, &fit);
+  Settle(shape, s, &fit);
   const Outline o = Placed(shape, fit);
-  const Agreement a = Agree(o, s.points, s.step);
-  if (a.seen < 0.55 * seen || a.off > 0.5 * kOn || std::hypot(fit.x, fit.y) > 2.0 * kOn || std::fabs(fit.turn - best.turn) > 0.06)
+  const Agreement a = Agree(o, s);
+  if (a.seen < 0.55 * seen || a.off > 0.5 * on || std::hypot(fit.x, fit.y) > 2.0 * on || std::fabs(fit.turn - best.turn) > 0.06)
     return std::nullopt;
   return Station{Add(guess, Add(Scale(f.u, fit.x), Scale(f.v, fit.y))), fit.turn};
 }
@@ -578,7 +613,7 @@ std::optional<SteelFit> FitSteelSection(const ScannedSteel& steel, const SteelSe
   std::vector<Place2> all;
   for (std::size_t i = 0; i < steel.section.size() / 3; ++i)
     all.push_back({steel.section[i * 3], steel.section[i * 3 + 1]});
-  const Section section = Evened(all);
+  const Section section = Evened(all, steel.within);
   SteelFit fit = FineFit(section, shape, RoughFit(Squares(section), shape));
   if (!(fit.off > 0.0))
     return std::nullopt;
@@ -593,6 +628,7 @@ ScannedSteel FindSteel(const Vec3& at, const std::vector<SteelSection>& shapes, 
   // Its direction, from more and more round the click: a small member has other things near it, a large one little of
   // itself.
   Seed seed;
+  std::vector<Frame> frames;
   std::vector<Vec3> tried;
   for (const double reach : {0.35, 0.7, 1.4}) {
     std::vector<double> xyz;
@@ -605,8 +641,15 @@ ScannedSteel FindSteel(const Vec3& at, const std::vector<SteelSection>& shapes, 
         continue;
       tried.push_back(dir);
       Frame f(dir);
-      f = Turned(f, RowsTurn(Evened(Across(wide, at, f, std::max(1.5 * reach, 0.6))).points));
-      Seed s{f, Evened(Across(wide, at, f, kWidestReach)), {}};
+      f = Turned(f, RowsTurn(Evened(Across(wide, at, f, std::max(1.5 * reach, 0.6)), kOnClosely).points));
+      frames.push_back(f);
+    }
+  }
+  for (const double on : {kOnClosely, kOnLoosely}) {
+    if (!seed.fits.empty())
+      break;
+    for (const Frame& f : frames) {
+      Seed s{f, Evened(Across(wide, at, f, kWidestReach), on), {}};
       if (s.section.points.size() < 12)
         continue;
       s.fits = FitsOf(s.section, shapes);
@@ -619,13 +662,14 @@ ScannedSteel FindSteel(const Vec3& at, const std::vector<SteelSection>& shapes, 
   if (seed.fits.empty())
     return steel;
   const SteelFit best = seed.fits.front();
+  const double onWithin = steel.within = seed.section.on;
   const SteelSection& shape = shapes[best.shape];
   Frame f = seed.f;
   double reach = 0.0;
   for (const Vec3& c : shape.outline)
     reach = std::max(reach, std::hypot(c.x, c.y));
   reach += 0.15;
-  const double seen = Agree(Placed(shape, best), seed.section.points, seed.section.step).seen;
+  const double seen = Agree(Placed(shape, best), seed.section).seen;
   const Vec3 middle = Add(at, Add(Scale(f.u, best.x), Scale(f.v, best.y)));
 
   std::vector<Station> stations{{middle, best.turn}};
@@ -639,7 +683,7 @@ ScannedSteel FindSteel(const Vec3& at, const std::vector<SteelSection>& shapes, 
       xyz.clear();
       if (!pointsNear(guess, std::hypot(reach, 0.5 * kSlab), &xyz))
         return steel;
-      const auto s = Look(xyz, guess, f, shape, best, reach, seen);
+      const auto s = Look(xyz, guess, f, shape, best, reach, seen, onWithin);
       if (!s) {
         gap += kSlab;
         if (gap > settings.longestGap)
@@ -710,7 +754,7 @@ ScannedSteel FindSteel(const Vec3& at, const std::vector<SteelSection>& shapes, 
     for (std::size_t i = 0; i < xyz.size() / 3; ++i) {
       const Vec3 p = PointAt(xyz, i), d = Sub(p, on);
       const double w = Dot(d, dir);
-      if (std::fabs(w - t) > half || NearestOn(o, {Dot(d, axes.u), Dot(d, axes.v)}).distance > kOn)
+      if (std::fabs(w - t) > half || NearestOn(o, {Dot(d, axes.u), Dot(d, axes.v)}).distance > onWithin)
         continue;
       if (out)
         Append(out, p);
@@ -738,7 +782,8 @@ ScannedSteel FindSteel(const Vec3& at, const std::vector<SteelSection>& shapes, 
       }
     ends[end] += way * last;
   }
-  if (!(ends[1] - ends[0] > 0.1))
+  constexpr double kShortest = 2.0;  // feet. An edge of something else looks like a member for less than that.
+  if (!(ends[1] - ends[0] > kShortest))
     return steel;
   std::vector<double> points;
   for (double t = ends[0] + 0.5 * kSlab; t < ends[1] + 0.5 * kSlab; t += kSlab)

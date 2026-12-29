@@ -859,14 +859,17 @@ void SubmitViewportPick(AppCommandState& st, double localX, double localY, std::
   }
 }
 
+bool stepengine::HoldsPoints(const AppCommandState& st) {
+  return st.entityGripMoveActive || (st.activeSession && st.activeSession->hasInput);
+}
+
 namespace {
 void MaybeEstablishDocumentOriginFromTypedPoint(AppCommandState& st, const std::string& line,
                                                 std::vector<std::string>& log) {
   if (st.drawing.worldDocumentOriginX != 0.0 || st.drawing.worldDocumentOriginY != 0.0)
     return;
-  // A command or grip in progress holds its earlier points in the current frame, and moving the frame under
-  // it would leave them behind (issue #1906). Storage is double, so the shift can wait for the command to end.
-  const bool holdsPoints = st.entityGripMoveActive || (st.activeSession && st.activeSession->hasInput);
+  // Storage is double, so the shift can wait for the command to end.
+  const bool holdsPoints = stepengine::HoldsPoints(st);
   if (!holdsPoints && st.originShiftWaiting && !st.activeSession) {
     st.originShiftWaiting = false;
     if (CadCoord::MaybeRebaseLargeCoordinates(st, &log))

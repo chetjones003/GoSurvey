@@ -4,76 +4,57 @@
 #include <E57SimpleReader.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace pointcloud_e57 {
 
 namespace {
 
-/// Appends one scan's points into the accumulating result, converting E57's per-scan buffers into
-/// GoSurvey's flat interleaved layout. Points E57 itself marks invalid (`cartesianInvalidState`
-/// or `isColorInvalid`/`isIntensityInvalid`) are skipped rather than stored as zeros — a silent
-/// zero would be a wrong coordinate, not a missing one (REQ-201).
-void AppendScan(e57::Reader &reader, std::int64_t scanIndex, e57::Data3D &header,
-                 ReadResult &out) {
-  if (header.pointCount == 0) return;
-
-  e57::Data3DPointsData_t<double> buffers(header);
-  e57::CompressedVectorReader vectorReader =
-      reader.SetUpData3DPointsData(scanIndex, header.pointCount, buffers);
-
-  const bool hasColor =
-      header.pointFields.colorRedField && header.pointFields.colorGreenField &&
-      header.pointFields.colorBlueField;
-  const bool hasIntensity = header.pointFields.intensityField;
-
-  std::size_t readOffset = 0;
-  unsigned readCount = 0;
-  while ((readCount = vectorReader.read()) > 0) {
-    for (unsigned i = 0; i < readCount; ++i) {
-      const std::size_t idx = readOffset + i;
-      const bool cartesianValid =
-          !header.pointFields.cartesianInvalidStateField || buffers.cartesianInvalidState[idx] == 0;
-      if (!cartesianValid) continue;
-
-      out.pointsXyz.push_back(buffers.cartesianX[idx]);
-      out.pointsXyz.push_back(buffers.cartesianY[idx]);
-      out.pointsXyz.push_back(buffers.cartesianZ[idx]);
-
-      if (hasColor) {
-        const bool colorValid =
-            !header.pointFields.isColorInvalidField || buffers.isColorInvalid[idx] == 0;
-        if (colorValid) {
-          out.colorsRgb.push_back(static_cast<float>(buffers.colorRed[idx]) / 255.0f);
-          out.colorsRgb.push_back(static_cast<float>(buffers.colorGreen[idx]) / 255.0f);
-          out.colorsRgb.push_back(static_cast<float>(buffers.colorBlue[idx]) / 255.0f);
-        } else {
-          out.colorsRgb.push_back(0.0f);
-          out.colorsRgb.push_back(0.0f);
-          out.colorsRgb.push_back(0.0f);
-        }
-      }
-      if (hasIntensity) {
-        const bool intensityValid =
-            !header.pointFields.isIntensityInvalidField || buffers.isIntensityInvalid[idx] == 0;
-        out.intensity.push_back(intensityValid ? static_cast<float>(buffers.intensity[idx]) : 0.0f);
-      }
-    }
-    readOffset += readCount;
+/// Where the file says a scan stands, in meters.
+pointcloud::Placement PlacementOf(const e57::RigidBodyTransform &pose) {
+  pointcloud::Placement p;
+  const auto &t = pose.translation;
+  if (std::isfinite(t.x) && std::isfinite(t.y) && std::isfinite(t.z)) {
+    p.origin[0] = t.x;
+    p.origin[1] = t.y;
+    p.origin[2] = t.z;
   }
-  vectorReader.close();
+  auto [w, x, y, z] = pose.rotation;
+  const double length = std::sqrt(w * w + x * x + y * y + z * z);
+  if (!std::isfinite(length) || !(length > 1e-9)) return p;  // no direction given
+  w /= length, x /= length, y /= length, z /= length;
+  const double axes[3][3] = {{1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y)},
+                             {2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x)},
+                             {2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y)}};
+  std::copy_n(axes[0], 3, p.xAxis);
+  std::copy_n(axes[1], 3, p.yAxis);
+  std::copy_n(axes[2], 3, p.zAxis);
+  return p;
 }
 
-/// Streams one scan through `onChunk` in bounded-size pieces. Unlike `AppendScan` above, the E57
-/// read buffers themselves are sized to `chunkPointBudget`, not `header.pointCount` — this is the
-/// one line that actually bounds memory (`Data3DPointsData_t(header)` would allocate a buffer for
-/// every point in the scan up front, which is the exact behaviour `ReadE57File`/`AppendScan` above
-/// accept and `StreamE57File` exists to avoid).
+/// \p pose as seen from \p first.
+pointcloud::Placement Relative(const pointcloud::Placement &first, const pointcloud::Placement &pose) {
+  pointcloud::Placement p;
+  if (first == pose) return p;
+  (void)first.toCache(pose.origin[0], pose.origin[1], pose.origin[2], p.origin);
+  (void)first.directionToCache(pose.xAxis[0], pose.xAxis[1], pose.xAxis[2], p.xAxis);
+  (void)first.directionToCache(pose.yAxis[0], pose.yAxis[1], pose.yAxis[2], p.yAxis);
+  (void)first.directionToCache(pose.zAxis[0], pose.zAxis[1], pose.zAxis[2], p.zAxis);
+  return p;
+}
+
+/// Streams one scan through `onChunk` in bounded-size pieces, moved by \p placed. The E57 read buffers are
+/// sized to `chunkPointBudget`, not `header.pointCount`: `Data3DPointsData_t(header)` would allocate one for
+/// every point in the scan up front. Points E57 itself marks invalid are skipped rather than stored as zeros,
+/// which would be wrong coordinates, not missing ones (REQ-201).
 ///
 /// Returns `false` (via `okOut`) if `onChunk` aborts the stream (its own error, e.g. a disk write
 /// failure downstream) or a read fails; the caller distinguishes these by checking `*errorMessage`.
 bool StreamScan(e57::Reader &reader, std::int64_t scanIndex, e57::Data3D &header,
-                 std::int64_t chunkPointBudget, const std::function<bool(const PointChunk &)> &onChunk,
+                 const pointcloud::Placement &placed, std::int64_t chunkPointBudget,
+                 const std::function<bool(const PointChunk &)> &onChunk,
                  std::string *errorMessage) {
   if (header.pointCount == 0) return true;
 
@@ -136,6 +117,7 @@ bool StreamScan(e57::Reader &reader, std::int64_t scanIndex, e57::Data3D &header
       }
     }
     if (!chunk.pointsXyz.empty()) {
+      placed.mapToDrawing(chunk.pointsXyz);
       if (!onChunk(chunk)) {
         aborted = true;
         if (errorMessage) *errorMessage = "point-cloud cache build aborted mid-stream";
@@ -169,6 +151,29 @@ std::int64_t QuickPointCountEstimate(const std::string &pathUtf8) {
   }
 }
 
+Setups ReadSetups(const std::string &pathUtf8) {
+  Setups out;
+  if (pathUtf8.empty()) return out;
+  try {
+    e57::Reader reader(pathUtf8, e57::ReaderOptions{});
+    if (!reader.IsOpen()) return out;
+    const std::int64_t scanCount = reader.GetData3DCount();
+    for (std::int64_t scan = 0; scan < scanCount; ++scan) {
+      e57::Data3D header;
+      if (!reader.ReadData3D(scan, header)) return {};
+      const pointcloud::Placement placed = PlacementOf(header.pose);
+      if (scan == 0)
+        out.first = placed;
+      else
+        out.apart = out.apart || !(placed == out.first);
+    }
+    reader.Close();
+  } catch (...) {
+    return {};
+  }
+  return out;
+}
+
 bool StreamE57File(const std::string &pathUtf8, std::int64_t chunkPointBudget,
                     const std::function<bool(const PointChunk &)> &onChunk,
                     std::string *errorMessage) {
@@ -188,6 +193,7 @@ bool StreamE57File(const std::string &pathUtf8, std::int64_t chunkPointBudget,
       return fail("E57 import: '" + pathUtf8 + "' contains no Data3D scans");
     }
 
+    pointcloud::Placement first;
     for (std::int64_t scan = 0; scan < scanCount; ++scan) {
       e57::Data3D header;
       if (!reader.ReadData3D(scan, header)) {
@@ -195,7 +201,9 @@ bool StreamE57File(const std::string &pathUtf8, std::int64_t chunkPointBudget,
         return fail("E57 import: '" + pathUtf8 + "' scan " + std::to_string(scan) +
                     " header unreadable");
       }
-      if (!StreamScan(reader, scan, header, chunkPointBudget, onChunk, errorMessage)) {
+      const pointcloud::Placement placed = PlacementOf(header.pose);
+      if (scan == 0) first = placed;
+      if (!StreamScan(reader, scan, header, Relative(first, placed), chunkPointBudget, onChunk, errorMessage)) {
         reader.Close();
         return false;
       }
@@ -211,56 +219,23 @@ bool StreamE57File(const std::string &pathUtf8, std::int64_t chunkPointBudget,
 
 ReadResult ReadE57File(const std::string &pathUtf8) {
   ReadResult out;
-  if (pathUtf8.empty()) {
-    out.errorMessage = "E57 import: empty file path";
-    return out;
-  }
-
-  try {
-    e57::Reader reader(pathUtf8, e57::ReaderOptions{});
-    if (!reader.IsOpen()) {
-      out.errorMessage = "E57 import: could not open '" + pathUtf8 + "'";
-      return out;
-    }
-
-    const std::int64_t scanCount = reader.GetData3DCount();
-    if (scanCount <= 0) {
-      out.errorMessage = "E57 import: '" + pathUtf8 + "' contains no Data3D scans";
-      reader.Close();
-      return out;
-    }
-
-    for (std::int64_t scan = 0; scan < scanCount; ++scan) {
-      e57::Data3D header;
-      if (!reader.ReadData3D(scan, header)) {
-        out.errorMessage =
-            "E57 import: '" + pathUtf8 + "' scan " + std::to_string(scan) + " header unreadable";
-        reader.Close();
-        out.pointsXyz.clear();
-        out.colorsRgb.clear();
-        out.intensity.clear();
-        return out;
-      }
-      AppendScan(reader, scan, header, out);
-    }
-    reader.Close();
-
-    if (out.pointsXyz.empty()) {
-      out.errorMessage = "E57 import: '" + pathUtf8 + "' contains zero valid points";
-      return out;
-    }
-
+  std::string error;
+  const bool ok = StreamE57File(
+      pathUtf8, 1'000'000,
+      [&](const PointChunk &chunk) {
+        out.pointsXyz.insert(out.pointsXyz.end(), chunk.pointsXyz.begin(), chunk.pointsXyz.end());
+        out.colorsRgb.insert(out.colorsRgb.end(), chunk.colorsRgb.begin(), chunk.colorsRgb.end());
+        out.intensity.insert(out.intensity.end(), chunk.intensity.begin(), chunk.intensity.end());
+        return true;
+      },
+      &error);
+  if (ok && !out.pointsXyz.empty()) {
     out.ok = true;
     return out;
-  } catch (const e57::E57Exception &ex) {
-    ReadResult failure;
-    failure.errorMessage = "E57 import: '" + pathUtf8 + "' " + ex.what();
-    return failure;
-  } catch (const std::exception &ex) {
-    ReadResult failure;
-    failure.errorMessage = "E57 import: '" + pathUtf8 + "' " + ex.what();
-    return failure;
   }
+  ReadResult failure;
+  failure.errorMessage = ok ? "E57 import: '" + pathUtf8 + "' contains zero valid points" : error;
+  return failure;
 }
 
 }  // namespace pointcloud_e57

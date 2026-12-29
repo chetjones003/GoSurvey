@@ -268,7 +268,8 @@ bool LookAtHead(const Shells& shells, double* end, double way, const PointsNear&
   };
   std::vector<Height> seen;
   std::vector<double> xyz;
-  for (const double q : {0.15, 0.35, 0.55, 0.7, 0.82, 0.92}) {
+  constexpr double kLookedAt[] = {0.15, 0.35, 0.55, 0.7, 0.82, 0.92};  // of the radius
+  for (const double q : kLookedAt) {
     std::vector<double> tops;
     for (int k = 0; k < kRound; k += 4) {
       const Vec3 line = Add(shells.at(*end), Scale(shells.out(k), q * r)), along = Scale(shells.frame().w, way);
@@ -291,7 +292,7 @@ bool LookAtHead(const Shells& shells, double* end, double way, const PointsNear&
     if (tops.size() >= 2)
       seen.push_back({q, Middle(tops)});
   }
-  if (seen.size() < 2)
+  if (seen.size() < 3)  // two heights fit any shape
     return true;
   head->seen = true;
   double best = std::numeric_limits<double>::infinity(), moved = 0.0;
@@ -315,10 +316,19 @@ bool LookAtHead(const Shells& shells, double* end, double way, const PointsNear&
     if (off < 0.9 * best)
       best = off, moved = from, head->shape = shape, head->depth = depth;
   }
-  if (std::isfinite(best)) {
-    *end += way * moved;
-    head->off = std::sqrt(best / static_cast<double>(seen.size()));
+  if (!std::isfinite(best))
+    return true;
+  head->off = std::sqrt(best / static_cast<double>(seen.size()));
+  // A reducer goes in like a cone, and on as something narrower: a cone has to be seen as near its
+  // point as is looked.
+  const bool nearAxis = seen.front().q == kLookedAt[0];
+  if (head->off > 0.05 + 0.02 * r || (head->shape == TankEnd::Cone && !nearAxis)) {
+    head->notAnEnd = true;
+    head->shape = TankEnd::Flat;
+    head->depth = 0.0;
+    return true;
   }
+  *end += way * moved;
   return true;
 }
 

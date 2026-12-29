@@ -44,6 +44,8 @@ The table has the height above the lowest point, the elevation, and the volume b
 
 - About a sixth of the way round must have been scanned. The more, the surer the roundness and the diameter.
 - Shells from about 1.4 to 400 feet across. Smaller ones are pipe: use [[Commands/pointcloudpipe]].
+- Where the shell goes on into a skirt, a reducer or another vessel, the report says that what was seen does not
+  close like the end of a tank, and it is drawn flat there. So is a cone roof whose middle was not scanned: choose **Cone** for it.
 - Gaps of up to 4 feet, behind platforms and pipes, are bridged.
 - Out of round is only measured on the part that was seen. What is farther off than 2 percent of the radius and 0.1 ft is taken for
   something fixed to the shell, so a deeper dent is not in the report.

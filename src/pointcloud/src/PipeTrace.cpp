@@ -469,6 +469,27 @@ double StraightWithin(const std::vector<Station>& stations, double r) {
   return std::clamp(4.0 * Middle(std::move(scatter)), 0.05 * r, 0.2 * r);
 }
 
+/// The direction of the pipe at its first station, or its last, going out. Two stations next to each other say little.
+Vec3 WayOut(const std::vector<Station>& s, bool last, double r) {
+  const auto at = [&](std::size_t i) { return s[last ? s.size() - 1 - i : i].at; };
+  std::size_t back = 1;
+  while (back + 1 < s.size() && Length(Sub(at(back), at(0))) < 1.2 * r)
+    ++back;
+  return Normalize(Sub(at(0), at(back)));
+}
+
+/// Leaves out a last piece of \p route that is no longer than the pipe is wide and turns off only a little.
+void DropStub(std::vector<Vec3>* route, double r) {
+  if (route->size() < 3)
+    return;
+  const Vec3 tip = route->back(), corner = (*route)[route->size() - 2], before = (*route)[route->size() - 3];
+  const Vec3 dir = Normalize(Sub(corner, before)), stub = Sub(tip, corner);
+  if (Length(stub) > 2.5 * r || AngleBetween(dir, stub) > 0.5)
+    return;
+  route->pop_back();
+  route->back() = Add(corner, Scale(dir, Dot(stub, dir)));
+}
+
 std::vector<Vec3> RouteThrough(const std::vector<Station>& s, const std::vector<Straight>& straights, const Seed& seed,
                                const PointsNear& pointsNear) {
   const double r = seed.r;
@@ -477,14 +498,14 @@ std::vector<Vec3> RouteThrough(const std::vector<Station>& s, const std::vector<
   // A pipe that ends in a bend goes on in the direction it has there.
   if (const Straight& first = straights.front(); first.first > 3) {
     route.push_back(s[0].at);
-    JoinStraights(s, {s[0].at, Normalize(Sub(s[1].at, s[0].at))}, first.line, 0, first.first, r, 0, &route);
+    JoinStraights(s, {s[0].at, Scale(WayOut(s, false, r), -1.0)}, first.line, 0, first.first, r, 0, &route);
   } else {
     route.push_back(PipeEnd(first.line, s[first.first].at, Scale(first.line.dir, -1.0), r, seed.noise, seed.step, pointsNear));
   }
   for (std::size_t i = 0; i + 1 < straights.size(); ++i)
     JoinStraights(s, straights[i].line, straights[i + 1].line, straights[i].last, straights[i + 1].first, r, 0, &route);
   if (const Straight& last = straights.back(); last.last + 4 < n) {
-    JoinStraights(s, last.line, {s[n - 1].at, Normalize(Sub(s[n - 1].at, s[n - 2].at))}, last.last, n - 1, r, 0, &route);
+    JoinStraights(s, last.line, {s[n - 1].at, WayOut(s, true, r)}, last.last, n - 1, r, 0, &route);
     route.push_back(s[n - 1].at);
   } else {
     route.push_back(PipeEnd(last.line, s[last.last].at, last.line.dir, r, seed.noise, seed.step, pointsNear));
@@ -493,6 +514,10 @@ std::vector<Vec3> RouteThrough(const std::vector<Station>& s, const std::vector<
   for (const Vec3& p : route)
     if (apart.empty() || Length(Sub(p, apart.back())) > 0.05 * r)
       apart.push_back(p);
+  for (int end = 0; end < 2; ++end) {
+    DropStub(&apart, r);
+    std::reverse(apart.begin(), apart.end());
+  }
   return apart;
 }
 
@@ -613,6 +638,55 @@ Trace TracePipe(const Vec3& at, const Settings& settings, const PointsNear& poin
   if (Trace other = PipeRoundAbout(at, settings, pointsNear); other.ok && (!trace.ok || other.radius > 1.2 * trace.radius))
     return other;
   return trace;
+}
+
+Piece PieceOfPipe(const Vec3& at, double reach, const std::vector<double>& xyz) {
+  Settings settings;
+  settings.largestRadius = reach;
+  settings.smallestRadius = std::min(settings.smallestRadius, 0.015 * reach);
+  const auto seed = FindSeed(at, settings, [&](const Vec3& middle, double radius, std::vector<double>* out) {
+    for (std::size_t i = 0; i + 2 < xyz.size(); i += 3)
+      if (Length(Sub({xyz[i], xyz[i + 1], xyz[i + 2]}, middle)) <= radius)
+        out->insert(out->end(), xyz.begin() + i, xyz.begin() + i + 3);
+    return true;
+  });
+  if (!seed)
+    return {};
+
+  // Farther along it and nearer its wall each time, as the direction and the size get better. The size is only rough at first.
+  Vec3 on = seed->at, dir = seed->dir;
+  double r = seed->r;
+  std::vector<double> along;
+  for (const auto& [share, thick] : {std::pair{0.5, 0.25}, {1.0, 0.2}, {1.0, 0.1}, {1.0, 0.1}}) {
+    std::vector<double> skin;
+    along.clear();
+    for (std::size_t i = 0; i + 2 < xyz.size(); i += 3) {
+      const Vec3 p{xyz[i], xyz[i + 1], xyz[i + 2]}, off = Sub(p, on);
+      const double t = Dot(off, dir);
+      if (std::fabs(t) > share * reach || std::fabs(Length(Sub(off, Scale(dir, t))) - r) > std::max(3.0 * seed->noise, thick * r))
+        continue;
+      skin.insert(skin.end(), {p.x, p.y, p.z});
+      along.push_back(t);
+    }
+    const cylinderfit::FitResult fit = cylinderfit::FitCylinderAxisLeastSquares(Thinned(skin, kMostFitPoints), {30, 0.15});
+    if (!fit.ok || std::fabs(fit.radius - r) > 0.25 * r)
+      break;
+    const Vec3 way{fit.axisX, fit.axisY, fit.axisZ}, middle{fit.centerX, fit.centerY, fit.centerZ};
+    const Vec3 moved = Add(middle, Scale(way, Dot(Sub(on, middle), way)));
+    for (double& t : along)
+      t = Dot(Sub(Add(on, Scale(dir, t)), moved), way);
+    on = moved, dir = way, r = fit.radius;
+  }
+  if (along.empty())
+    return {};
+  std::sort(along.begin(), along.end());
+  const auto start = std::lower_bound(along.begin(), along.end(), Dot(Sub(at, on), dir));
+  std::size_t last = std::min<std::size_t>(start - along.begin(), along.size() - 1), first = last;
+  while (first > 0 && along[first] - along[first - 1] <= r)
+    --first;
+  while (last + 1 < along.size() && along[last + 1] - along[last] <= r)
+    ++last;
+  return {true, r, seed->noise, Add(on, Scale(dir, along[first])), Add(on, Scale(dir, along[last]))};
 }
 
 }  // namespace pipetrace

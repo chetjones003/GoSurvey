@@ -12,6 +12,7 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <utility>
 
 using namespace scanshape;
@@ -58,6 +59,37 @@ double DistanceToPiece(const Vec3& p, const Vec3& a, const Vec3& b, const brep::
   if (turn >= 0.0 && turn <= piece.sweep)
     return std::hypot(Length(flat) - radius, out);
   return std::min(Length(Sub(p, a)), Length(Sub(p, b)));
+}
+
+/// How far each of \p points, x,y,z of the scan, is from \p drawn. Empty when it cannot be drawn.
+std::vector<double> OffRun(const CadPipeRun& drawn, const std::vector<double>& points) {
+  std::vector<double> off;
+  brep::SweepPath path;
+  double radius = 0.0;
+  Vec3 start, end;
+  if (!CadBuildPipeRunSweepPath(drawn, &path, &radius, &start, &end))
+    return off;
+  for (std::size_t i = 0; i + 2 < points.size(); i += 3) {
+    const Vec3 p = PointAt(points, i / 3);
+    double nearest = std::numeric_limits<double>::infinity();
+    for (std::size_t k = 0; k < path.segments.size(); ++k)
+      nearest = std::min(nearest, DistanceToPiece(p, path.points[k], path.points[k + 1], path.segments[k]));
+    off.push_back(std::fabs(nearest - radius));
+  }
+  return off;
+}
+
+/// \p trace as it was scanned, not squared up.
+CadPipeRun ScannedRun(const pipetrace::Trace& trace, const std::string& size) {
+  CadPipeRun run;
+  run.exactBends = true;
+  run.nominalSize = size;
+  run.measuredOdIn = 24.0 * trace.radius;
+  if (trace.bendRadius > 0.0)
+    run.bendRadiusFt = std::max(trace.bendRadius, 1.1 * trace.radius);
+  for (const Vec3& p : trace.route)
+    run.vertsXyz.insert(run.vertsXyz.end(), {p.x, p.y, p.z});
+  return run;
 }
 
 }  // namespace
@@ -146,6 +178,10 @@ std::string PointCloudPipeSession::take(const AppCommandState& st, std::any foun
     return "no pipe was found there. Click a pipe of 1/2 to 24 inches that was scanned at least a third of the way round.";
   if (part_ && trace.collars.empty())
     return "there is a pipe there, but no flange within " + FormatLinear(kFlangeReach, st.displayLinearPrecision) + " of where you clicked.";
+  // A cage or a bundle can pass for a pipe at every place along it, and still be none.
+  if (const std::vector<double> off = OffRun(ScannedRun(trace, CadPipeNpsLabel(NearestSize(24.0 * trace.radius).nps)), trace.onPipe);
+      std::accumulate(off.begin(), off.end(), 0.0) > 0.08 * trace.radius * static_cast<double>(off.size()))
+    return "what is there is round, but too uneven for a pipe. Click a pipe where nothing else is close to it.";
   trace_ = std::move(trace);
   clicked_ = clicked;
   size_.clear();
@@ -217,22 +253,8 @@ PointCloudPipeSession::FlangeFit PointCloudPipeSession::fitFlange(double diamete
 
 /// How far \p points, x,y,z of the scan, are from \p drawn.
 void PointCloudPipeSession::addFitRow(const AppCommandState& st, const CadPipeRun& drawn, const std::vector<double>& points) {
-  brep::SweepPath path;
-  double radius = 0.0;
-  Vec3 start, end;
-  if (!CadBuildPipeRunSweepPath(drawn, &path, &radius, &start, &end))
-    return;
-  if (points.empty())
-    return;
-  std::vector<double> off;
-  for (std::size_t i = 0; i + 2 < points.size(); i += 3) {
-    const Vec3 p = PointAt(points, i / 3);
-    double nearest = std::numeric_limits<double>::infinity();
-    for (std::size_t k = 0; k < path.segments.size(); ++k)
-      nearest = std::min(nearest, DistanceToPiece(p, path.points[k], path.points[k + 1], path.segments[k]));
-    off.push_back(std::fabs(nearest - radius));
-  }
-  addRow("Off the scan", OffTheScan(st, off));
+  if (const std::vector<double> off = OffRun(drawn, points); !off.empty())
+    addRow("Off the scan", OffTheScan(st, off));
 }
 
 /// The straight of \p route nearest \p p.
@@ -346,6 +368,8 @@ void PointCloudPipeSession::reviewRun(const AppCommandState& st) {
   worst("45 and 90", off.bends, "bend", "bends");
   if (off.sloped.count > 0)
     addRow("Kept sloping", Counted(off.sloped.count, "straight", "straights") + Text(", up to %.2f degrees from level or plumb", off.sloped.degrees));
+  if (off.slight.count > 0)
+    addRow("Nearly straight", Counted(off.slight.count, "joint turns", "joints turn") + Text(" a little, by %.2f degrees at most", off.slight.degrees));
   if (off.oddBends.count > 0)
     addRow("Kept as bent", Counted(off.oddBends.count, "bend", "bends") + Text(", up to %.2f degrees from 45 or 90", off.oddBends.degrees));
   if (st.pointCloudSquareUp && !squared)

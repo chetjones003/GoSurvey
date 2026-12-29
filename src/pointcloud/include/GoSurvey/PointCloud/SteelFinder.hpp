@@ -37,6 +37,7 @@ struct ScannedSteel {
   /// The middle of the best one runs from here to there. They are at the ends of the member.
   ray3d::Vec3 from, to;
   ray3d::Vec3 u, v;  ///< the x and y of the cross-section; the way from `from` to `to` is their cross product
+  double within = 0.03;  ///< how near its outline a point had to be to count as on it: more where the scan is rough
   double bow = 0.0;  ///< the most the member is off that straight
   std::vector<double> section;  ///< x,y,z of the cross-section's points, in it; the click is at 0,0
   std::vector<double> points;   ///< x,y,z of scan points on it, thinned evenly

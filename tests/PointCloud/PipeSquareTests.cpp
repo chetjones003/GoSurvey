@@ -52,6 +52,11 @@ TEST_CASE("What is meant to slope is left sloping", "[pointcloud][pipesquare]") 
   CHECK(off.oddBends.count == 1);
   CHECK(off.sloped.degrees == Approx(11.31).margin(0.01));
   CHECK(off.oddBends.degrees == Approx(33.69).margin(0.01));
+  // A joint that is a little out of line is no bend.
+  const auto joint = pipesquare::MeasureOffSquare({{0, 0, 10}, {20, 0, 10}, {40, 0.2, 10}}, 3.0);
+  CHECK(joint.oddBends.count == 0);
+  CHECK(joint.slight.count == 1);
+  CHECK(joint.slight.degrees == Approx(0.573).margin(0.001));
 }
 
 TEST_CASE("A 45 degree slope and a square bend after an odd one are squared up too", "[pointcloud][pipesquare]") {

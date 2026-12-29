@@ -2,11 +2,13 @@
 #include "CadCoordinateFrame.hpp"
 #include "GoSurvey/PointCloud/Octree.hpp"
 #include "GoSurvey/PointCloud/CylinderFit.hpp"
+#include "GoSurvey/PointCloud/PipeTrace.hpp"
 #include <GoSurvey/IO/PointCloudCacheImport.hpp>
 #include <GoSurvey/IO/PointCloudFormats.hpp>
 #include <GoSurvey/IO/ModelImport.hpp>
 #include "DwgMeshConvert.hpp"
 #include "DwgIo.hpp"
+#include "engine/StepEngine.hpp"
 #include "pointcloud/CadPointCloudTargets.hpp"
 #include "pointcloud/CadPointCloudView.hpp"
 #include <GoSurvey/UI/FileDialogs.hpp>
@@ -75,6 +77,12 @@ void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job) {
   std::string errorMessage;
   bool built = true;
   using SourceFormat = AppCommandState::PointCloudImportAsync::SourceFormat;
+  if (job->format == SourceFormat::E57) {
+    const pointcloud_e57::Setups setups = pointcloud_e57::ReadSetups(job->sourcePath);
+    job->firstSetup = setups.first;
+    if (setups.apart)
+      job->cachePath = job->sourcePath + pointcloud_e57::kPlacedCacheSuffix;
+  }
   bool reuse = pointcloudcache::MatchesSource(job->cachePath, job->sourcePath);
   if (reuse && (job->format == SourceFormat::Las || job->format == SourceFormat::Laz))
     reuse = pointcloudcache::Open(job->cachePath).cache.hasClasses;  // built before caches kept classes
@@ -130,7 +138,47 @@ void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job) {
 }
 
 
+namespace {
+
+/// Puts a scan just read where its file says it stands: in the units of the drawing, about the drawing's own origin.
+void PlaceNewCloud(const AppCommandState& st, const AppCommandState::PointCloudImportAsync& job, CadPointCloud* cloud,
+                   std::vector<std::string>& log) {
+  pointcloud::Placement& placed = cloud->placement;
+  placed = job.firstSetup;
+  if (job.format == AppCommandState::PointCloudImportAsync::SourceFormat::E57) {
+    const double scale = 1.0 / (FeetPerUnit(st) * GoSurvey::Core::MetersPerInsUnit(2, CadUsSurveyFoot(st)));
+    for (double* part : {placed.origin, placed.xAxis, placed.yAxis, placed.zAxis})
+      for (int i = 0; i < 3; ++i)
+        part[i] *= scale;
+    if (std::fabs(scale - 1.0) > 1e-9) {
+      char msg[160];
+      std::snprintf(msg, sizeof(msg), "E57 scans are in meters; this one was scaled by %.9g to the units of the drawing.", scale);
+      log.push_back(msg);
+    }
+  }
+  placed.origin[0] -= st.drawing.worldDocumentOriginX;
+  placed.origin[1] -= st.drawing.worldDocumentOriginY;
+  placed.mapToDrawing(cloud->pointsXyz);
+}
+
+/// The first thing in a drawing can stand anywhere on the earth: the drawing keeps its numbers small about it, and the view goes
+/// there. Waits for a command that holds points, and for its drawing when another one is in front.
+void ShowFirstCloud(AppCommandState& st, std::vector<std::string>& log) {
+  const std::shared_ptr<const CadPointCloud> cloud = st.firstCloudToShow.lock();
+  if (!cloud || stepengine::HoldsPoints(st))
+    return;
+  const auto& clouds = st.drawing.cadPointClouds;
+  if (std::find(clouds.begin(), clouds.end(), cloud) == clouds.end())
+    return;
+  st.firstCloudToShow.reset();
+  (void)CadCoord::MaybeRebaseLargeCoordinates(st, &log);
+  RequestZoomExtents(st);
+}
+
+}  // namespace
+
 void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
+  ShowFirstCloud(st, log);
   if (!st.pointCloudImportAsync) return;
   AppCommandState::PointCloudImportAsync& job = *st.pointCloudImportAsync;
   if (!job.done.load(std::memory_order_acquire)) return;
@@ -156,6 +204,10 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
   cloud->classes = job.preview.classes;
   cloud->sourceClasses = std::move(job.preview.classes);
   cloud->prioritySample = true;
+  double extent[4] = {};
+  // BENCH has set the rest of the drawing aside, and brings it back as it was.
+  const bool first = !st.bench.pointCloudImportPending && !ComputeWorldExtents(st, &extent[0], &extent[1], &extent[2], &extent[3]);
+  PlaceNewCloud(st, job, cloud.get(), log);
 
   PushUndoSnapshot(st, "Import point cloud");
   if (job.cacheRebuilt)
@@ -180,6 +232,8 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
   st.drawing.cadPointClouds.push_back(cloud);
   st.drawing.cadPointCloudAttrs.push_back(MakeNewEntityAttrs(st));
   BumpCadGpuCache(st);
+  if (first)
+    st.firstCloudToShow = cloud;
 
   char msg[384];
   std::snprintf(msg, sizeof(msg),
@@ -189,6 +243,7 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
                 static_cast<long long>(cloud->pointCount()));
   log.push_back(msg);
   st.pointCloudImportAsync.reset();
+  ShowFirstCloud(st, log);
   if (st.bench.pointCloudImportPending)
     InstallPointCloudBenchScene(st, log);  // BENCH POINTCLOUD was waiting on this import
 }
@@ -269,7 +324,7 @@ std::set<int> ResolvePointCloudsForExport(const AppCommandState& st) {
   return resolved;
 }
 
-/// Every point of the clouds in \p resolved, merged into one set: each cloud's whole `.gscloud` cache as its view shows
+/// Every point of the clouds in \p resolved, in world coordinates and merged into one set: each cloud's whole `.gscloud` cache as its view shows
 /// it, or its in-memory preview when it has none. A channel any cloud has is carried, zero-filled for the others.
 static pointcloud::PointSet CollectPointCloudsForExport(const AppCommandState& st, const std::set<int>& resolved) {
   pointcloud::PointSet all;
@@ -286,6 +341,10 @@ static pointcloud::PointSet CollectPointCloudsForExport(const AppCommandState& s
     if (own.xyz.empty())
       own = {cloud.pointsXyz, cloud.colorsRgb, cloud.intensity, cloud.classes};
 
+    if (all.count() == 0) {  // a whole scan is too much to hold twice
+      all = std::move(own);
+      continue;
+    }
     const std::size_t before = all.count(), after = before + own.count();
     const auto merge = [&](auto& to, const auto& from, std::size_t perPoint) {
       if (to.empty() && from.empty())
@@ -298,6 +357,10 @@ static pointcloud::PointSet CollectPointCloudsForExport(const AppCommandState& s
     merge(all.intensity, own.intensity, 1);
     merge(all.classes, own.classes, 1);
     all.xyz.insert(all.xyz.end(), own.xyz.begin(), own.xyz.end());
+  }
+  for (std::size_t i = 0; i + 2 < all.xyz.size(); i += 3) {
+    all.xyz[i] += st.drawing.worldDocumentOriginX;
+    all.xyz[i + 1] += st.drawing.worldDocumentOriginY;
   }
   return all;
 }
@@ -552,15 +615,13 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
   // Search radius for BOTH steps below: locating a real point near the cursor at all, and then the
   // fit neighborhood around it. One radius for both is deliberate — step 1 only has to land
   // anywhere on the same pipe for step 2's neighborhood (centred on step 1's own answer) to still
-  // cover real cylinder surface. Ribbon-exposed (Point Cloud tab, "Centerline" section) — field-
-  // tested on a real 188M-point plant scan: the shipped default of 2.0 ft found 56,238 real points
-  // in one neighborhood, spanning more than one member (a crossing beam, a bend, a bracket), which
-  // is what made it configurable rather than a hand-picked constant.
-  const double radius = std::max(0.05, st.extractCenterlineSearchRadiusFt);
+  // cover real cylinder surface. Ribbon-exposed (Point Cloud tab, "Centerline" section).
+  const double radius = std::max(0.05, st.extractCenterlineSearchRadiusFt) / FeetPerUnit(st);
   const double r2 = radius * radius;
   const cylinderfit::FitParams fitParams{12, std::max(0.01, st.extractCenterlineMaxResidualRatio)};
 
-  // 1. Nearest REAL point to the ray, across every visible point cloud. A multi-hundred-million-
+  // 1. The REAL point under the cursor nearest the eye, or without one the nearest to the ray,
+  // across every visible point cloud. A multi-hundred-million-
   // point scan's bounded REQ-171 preview sample is field-tested too sparse for this on its own — a
   // 188M-point scan strided to a 2M preview left the nearest PREVIEW point routinely many feet from
   // the ray even sitting squarely on a visible pipe, failing the pixel-derived hover tolerance
@@ -572,16 +633,24 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
   int bestCloud = -1;
   double bestD2 = 1e300;
   double bestX = 0, bestY = 0, bestZ = 0;
-  const bool anyCacheOpenFailed = !ForEachScanPointNear(st, ray, radius, [&](int cloud, const ray3d::Vec3& p) {
-    const double d = ray3d::RayPointDistance(ray, p);
-    if (d * d < bestD2) {
-      bestD2 = d * d;
-      bestCloud = cloud;
-      bestX = p.x;
-      bestY = p.y;
-      bestZ = p.z;
-    }
-  });
+  bool anyCacheOpenFailed = false;
+  if (ray3d::Vec3 front; pointcloudcmd::ScanPointUnder(st, ray, &front, &bestCloud)) {
+    bestX = front.x;
+    bestY = front.y;
+    bestZ = front.z;
+    bestD2 = 0.0;
+  } else {
+    anyCacheOpenFailed = !ForEachScanPointNear(st, ray, radius, [&](int cloud, const ray3d::Vec3& p) {
+      const double d = ray3d::RayPointDistance(ray, p);
+      if (d * d < bestD2) {
+        bestD2 = d * d;
+        bestCloud = cloud;
+        bestX = p.x;
+        bestY = p.y;
+        bestZ = p.z;
+      }
+    });
+  }
   if (bestCloud < 0) {
     sess->hoverDiag =
         anyCacheOpenFailed ? "no visible point cloud (its out-of-core cache failed to open)"
@@ -643,9 +712,25 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
     }
   }
 
-  const cylinderfit::FitResult fit = cylinderfit::FitCylinderAxisLeastSquares(neighborhood, fitParams);
+  // The pipe the cursor is on, whatever else is near it. Where the points are too sparse for that, one fit to all of them.
+  if (const pipetrace::Piece piece = pipetrace::PieceOfPipe({cx, cy, cz}, radius, neighborhood);
+      piece.ok && piece.noise <= fitParams.maxResidualToRadiusRatio * piece.radius) {
+    sess->hoverValid = true;
+    sess->p0X = piece.from.x;
+    sess->p0Y = piece.from.y;
+    sess->p0Z = piece.from.z;
+    sess->p1X = piece.to.x;
+    sess->p1Y = piece.to.y;
+    sess->p1Z = piece.to.z;
+    sess->radius = piece.radius;
+    return;
+  }
+
+  constexpr std::size_t kSparse = 3000;
+  const std::size_t n = neighborhood.size() / 3;
+  const cylinderfit::FitResult fit =
+      n <= kSparse ? cylinderfit::FitCylinderAxisLeastSquares(neighborhood, fitParams) : cylinderfit::FitResult{};
   if (!fit.ok) {
-    const size_t n = neighborhood.size() / 3;
     sess->hoverDiag =
         n < 12 ? "only " + std::to_string(n) + " points in the neighborhood (need at least 12)"
                : std::to_string(n) + " points nearby, but they don't fit a cylinder closely enough";

@@ -4,6 +4,7 @@
 #include "GsPointLooksJson.hpp"
 #include "GsFieldPhotosJson.hpp"
 #include "GoSurvey/IO/PdfPlacementJson.hpp"
+#include <GoSurvey/IO/E57Setups.hpp>
 #include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
 
 #include "CadCommands.hpp"

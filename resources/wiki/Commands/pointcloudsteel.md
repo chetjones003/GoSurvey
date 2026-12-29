@@ -38,6 +38,8 @@ While the command runs, `SQUARE`, `SCANNED`, `TOLERANCE 2`, `TYPE C`, `SIZE W12x
 ## Good to know
 
 - At least two sides of the member must have been scanned where you click.
+- Only AISC shapes are known. European HE and IPE sections, for example, are refused rather than drawn as the nearest AISC one.
+- Members shorter than 2 feet are not found.
 - Gaps of up to 1.5 feet, at a clamp or in a shadow, are bridged. A member ends at a larger one: click the other part.
 - The solid has square corners: the fillets, and the slope of S and C flanges, are left out.
 - Round tube is pipe: use [[Commands/pointcloudpipe]].

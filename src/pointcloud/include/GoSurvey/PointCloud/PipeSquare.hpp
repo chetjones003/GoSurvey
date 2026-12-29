@@ -19,6 +19,7 @@ struct OffSquare {
   Worst diagonal;  ///< straights nearly 45 degrees up or down
   Worst sloped;    ///< the other straights; off level or plumb, whichever is nearer
   Worst bends;     ///< bends nearly 45 or 90 degrees
+  Worst slight;    ///< bends of no more than the tolerance; off straight
   Worst oddBends;  ///< the others; off 45 or 90, whichever is nearer
 };
 

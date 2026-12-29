@@ -2,6 +2,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "GoSurvey/PointCloud/TankFinder.hpp"
 #include "PointCloud/ShapeScan.hpp"
@@ -66,6 +67,24 @@ TEST_CASE("A leaning tank with a cone roof is measured from one side", "[pointcl
   CHECK(pointcloud::TankVolume(tank).below(100.0) == Approx(shell + kPi * 225.0 * 2.5 / 3.0).epsilon(0.01));
   CHECK(pointcloud::TankVolume(tank).below(32.0) == Approx(0.5 * shell).epsilon(0.01));
   CHECK(pointcloud::TankVolume(tank).below(19.0) == 0.0);
+}
+
+TEST_CASE("What closes only like the beginning of a cone is not taken for a head", "[pointcloud][tank]") {
+  const double open = GENERATE(0.52, 0.3);  // of the radius
+  INFO(open);
+  TankScan scan;
+  scan.tank({0, 0, 0}, {0, 0, 24}, 15.0, {0, -1, 0}, 1.4, TankEnd::Cone, 2.5, 0.08);
+  std::vector<double> left;  // the middle was not seen
+  for (std::size_t i = 0; i < scan.xyz.size(); i += 3)
+    if (scan.xyz[i + 2] < 23.9 || std::hypot(scan.xyz[i], scan.xyz[i + 1]) > open * 15.0)
+      left.insert(left.end(), scan.xyz.begin() + i, scan.xyz.begin() + i + 3);
+  scan.xyz = std::move(left);
+  const auto tank = Find(scan, {0, -15, 10});
+  REQUIRE(tank.ok);
+  CHECK(tank.heads[1].seen);
+  CHECK(tank.heads[1].notAnEnd);
+  CHECK(tank.heads[1].shape == TankEnd::Flat);
+  CHECK(tank.heads[1].depth == 0.0);
 }
 
 TEST_CASE("A horizontal vessel is found with its dished head", "[pointcloud][tank][issue1953]") {
