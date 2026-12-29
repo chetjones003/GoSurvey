@@ -92,7 +92,9 @@ Currently this project is funded solely by my own means. If you'd like to suppor
 
 Use `build.bat` to build the Qt frontend, domain tests and headless helpers. Add `debug` for Debug. Set `GOSURVEY_QT_ROOT` to your installed MSVC x64 Qt 6 kit (default `C:\Qt\6.8.3\msvc2022_64`).
 
-The supported application is `build/GoSurvey.exe` (Qt). There are no automated GUI tests; the Qt UI is tested by hand. Required DLLs, `qt-plugins/` and `resources/` accompany the application. CMake caches, generated headers, static libraries, symbols and test/headless helper programs live under `build/.cmake/<preset>/`. Test screenshots and reports live under `build/artifacts/`. Debug applications live under `build/debug/`.
+The supported application is `build/GoSurvey.exe` (Qt). Required DLLs, `qt-plugins/` and `resources/` accompany the application. CMake caches, generated headers, static libraries, symbols and test/headless helper programs live under `build/.cmake/<preset>/`. Test screenshots and reports live under `build/artifacts/`. Debug applications live under `build/debug/`.
+
+Run the focused Settings sidebar regression check with `Start-Process .\build\GoSurvey.exe -ArgumentList '--settings-layout-test' -Wait -PassThru`. The test uses your saved appearance by default. Select Graphite in Settings before testing dark mode, or add `--light-style` to force the light appearance. The result is written to `build/artifacts/settings-layout-test.txt`.
 
 Run all tests with `ctest --preset ninja-release` (runs 16 tests at a time). For direct CMake builds use `cmake --build --preset ninja-release`, not `cmake --build build`. A fresh configure is required for the new layout. To clean an old build, close the applications, remove only that checkout's generated `build/` directory, then run `build.bat`; source assets and unrelated worktrees are not part of cleanup.
 

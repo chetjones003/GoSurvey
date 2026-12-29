@@ -186,7 +186,7 @@ void ApplyQtAppearance(QApplication& app, bool light) {
   InstallWindowPlacement();
   InstallWindowChrome();
   InstallWheelNeedsFocus();
-  InstallPopupPolish();
+  InstallWidgetPolish();
   app.setFont(QFont("Segoe UI", 9));
   app.setProperty("defaultQtStyle", true);
   app.setProperty("cadLightTheme", light);

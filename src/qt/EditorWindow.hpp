@@ -119,6 +119,7 @@ public:
   bool CommitPdfCoordinate(const pdfview::CoordCandidate& candidate);
   std::size_t CommitPdfCoordinates(const std::vector<pdfview::CoordCandidate>& candidates); ///< one redraw for the lot; returns how many were created
   bool RunSmokeChecks(QString& error);
+  bool RunSettingsLayoutChecks(QString& error);
   bool RunTransparentTourCapture(const QString& outDir);
   void ToggleQuickCalc();
   void PickRibbonAnnotStyle(const QString& galleryObjectName, const QString& styleName);

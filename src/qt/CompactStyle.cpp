@@ -9,6 +9,7 @@
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPointer>
@@ -195,12 +196,20 @@ private:
   }
 };
 
-class PopupPolishFilter final : public QObject {
+class WidgetPolishFilter final : public QObject {
  public:
   using QObject::QObject;
 
  protected:
   bool eventFilter(QObject* watched, QEvent* event) override {
+    if (event->type() == QEvent::Show) {
+      if (auto* list = qobject_cast<QListWidget*>(watched); list && !list->property("gsListLayoutPolished").toBool()) {
+        // An initial selection can cache row positions before Qt applies stylesheet padding.
+        // Rebuild those positions once, after polish and before the first paint.
+        list->setProperty("gsListLayoutPolished", true);
+        list->doItemsLayout();
+      }
+    }
     if (event->type() != QEvent::Polish) return QObject::eventFilter(watched, event);
     if (auto* menu = qobject_cast<QMenu*>(watched)) {
       if (!menu->property("gsPopupPolished").toBool()) {
@@ -241,9 +250,9 @@ void InstallWheelNeedsFocus() {
   qApp->installEventFilter(installed);
 }
 
-void InstallPopupPolish() {
+void InstallWidgetPolish() {
   static QPointer<QObject> installed;
   if (installed) return;
-  installed = new PopupPolishFilter(qApp);
+  installed = new WidgetPolishFilter(qApp);
   qApp->installEventFilter(installed);
 }

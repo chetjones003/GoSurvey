@@ -8,6 +8,7 @@
 #include "platform/AppPaths.hpp"
 #include "GoSurvey/Document/PlotScales.hpp"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -27,6 +28,7 @@
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTableWidget>
+#include <QTimer>
 #include <QHeaderView>
 #include <QVBoxLayout>
 
@@ -625,4 +627,78 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   dialog.exec();
   m_ModalOpen = false;
   Refresh();
+}
+
+bool EditorWindow::RunSettingsLayoutChecks(QString& error) {
+  const auto checkSidebar = [&](QDialog& dialog, const char* listName, const char* pagesName) {
+    auto* list = dialog.findChild<QListWidget*>(listName);
+    auto* pages = dialog.findChild<QStackedWidget*>(pagesName);
+    if (!list || !pages || list->count() < 2 || list->count() != pages->count()) {
+      error = dialog.windowTitle() + ": missing categories or settings pages";
+      return;
+    }
+    QRect previous;
+    for (int row = 0; row < list->count(); ++row) {
+      const QRect current = list->visualItemRect(list->item(row));
+      if (current.isEmpty() || (row > 0 && current.top() <= previous.bottom())) {
+        error = dialog.windowTitle() + ": overlapping or empty row for " + list->item(row)->text();
+        return;
+      }
+      previous = current;
+    }
+    for (int row = 0; row < list->count(); ++row) {
+      list->setCurrentRow(row);
+      if (pages->currentIndex() != row) {
+        error = dialog.windowTitle() + ": could not open " + list->item(row)->text();
+        return;
+      }
+    }
+  };
+  const auto checkModal = [&](const char* dialogName, const char* listName, const char* pagesName, auto open) {
+    QTimer inspect;
+    inspect.setSingleShot(true);
+    connect(&inspect, &QTimer::timeout, this, [&] {
+      auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+      if (!dialog || dialog->objectName() != QLatin1String(dialogName)) {
+        error = QString("Settings dialog did not open: %1").arg(dialogName);
+      } else {
+        checkSidebar(*dialog, listName, pagesName);
+      }
+      if (dialog) dialog->reject();
+    });
+    inspect.start(0);
+    open();
+    if (inspect.isActive() && error.isEmpty())
+      error = QString("Settings dialog did not open: %1").arg(dialogName);
+  };
+
+  ShowSettings();
+  auto* settings = findChild<QDialog*>("applicationSettings");
+  if (!settings) {
+    error = "Settings dialog did not open";
+    return false;
+  }
+  if (const QString capture = qEnvironmentVariable("GOSURVEY_CAPTURE_SETTINGS_PNG"); !capture.isEmpty())
+    settings->grab().save(capture);
+  checkSidebar(*settings, "settingsCategories", "settingsPages");
+  delete settings;
+  if (!error.isEmpty()) return false;
+
+  if (!CreateDrawingFromTemplate()) {
+    error = "Could not open a drawing for the Settings layout check";
+    return false;
+  }
+  checkModal("drawingSettingsDialog", "drawingSettingsNavigation", "drawingSettingsPages", [this] { ShowUnits(); });
+  if (!error.isEmpty()) return false;
+
+  const auto projectUid = m_State.nextProjectUid;
+  auto& project = m_State.openProjects.emplace_back();
+  project.uid = projectUid;
+  project.project.name = "Settings layout test";
+  project.settings = std::make_shared<ProjectSettings>();
+  project.readOnly = true;
+  checkModal("projectSettingsDialog", "projectSettingsNavigation", "projectSettingsPages",
+             [this, projectUid] { ShowProjectSettings(projectUid); });
+  m_State.openProjects.pop_back();
+  return error.isEmpty();
 }
