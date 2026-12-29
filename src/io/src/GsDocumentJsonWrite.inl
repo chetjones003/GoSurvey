@@ -201,6 +201,14 @@ json BuildRoot(const AppCommandState& st) {
     if (!f2fState.dismissedReviewKeys.empty()) {
       f2fObj["dismissedReviewKeys"] = f2fState.dismissedReviewKeys;
     }
+    if (f2fState.legendOptions != GoSurvey::Survey::f2f::DrawingLegendOptions{}) {
+      const auto& lo = f2fState.legendOptions;
+      f2fObj["legendOptions"] = {
+          {"title", lo.title}, {"columns", lo.columns},
+          {"sortOrder", static_cast<int>(lo.sortOrder)}, {"showCategoryHeaders", lo.showCategoryHeaders},
+          {"includeContours", lo.includeContours}, {"includeUtilityPipes", lo.includeUtilityPipes},
+          {"includeBoundaryLines", lo.includeBoundaryLines}};
+    }
     if (!f2fState.rawObservations.empty() || !f2fState.rawObservations.auditTrail.empty()) {
       const auto& raw = f2fState.rawObservations;
       json rawObj = json::object();

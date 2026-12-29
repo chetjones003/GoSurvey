@@ -1892,6 +1892,7 @@ void EnsureAttrCounts(AppCommandState& st);
 #include "layers/CadLayerStyleCommands.hpp"
 
 #include "annotation/CadAnnotationCommands.hpp"
+#include "f2f/CadFieldLegendCommands.hpp"
 
 
 #include "selection/CadSelectionCommands.hpp"

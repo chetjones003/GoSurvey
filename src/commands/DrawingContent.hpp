@@ -24,6 +24,7 @@
 #include "GoSurvey/Survey/AlignmentSampleLines.hpp"
 #include "GoSurvey/Survey/AlignmentStyleData.hpp"
 #include "GoSurvey/Survey/AlignmentViewFrames.hpp"
+#include "GoSurvey/Survey/FieldLegend.hpp"
 #include "GoSurvey/Survey/FieldPhotos.hpp"
 #include "GoSurvey/Survey/FieldReview.hpp"
 #include "GoSurvey/Survey/FieldToFinish.hpp"
@@ -199,6 +200,8 @@ struct DrawingContent : CadDrawingEntityStore {
     std::vector<GoSurvey::Survey::f2f::ManualUtilityPipeLink> utilityPipeLinks;
     /// Preserved raw field observations from RW5 import + HI/HR audit trail (issue #1861).
     GoSurvey::Survey::rawobs::RawObservationBook rawObservations;
+    /// Automatic code-driven drawing legend configuration (issue #1871).
+    GoSurvey::Survey::f2f::DrawingLegendOptions legendOptions;
   };
   FieldToFinishDrawingState fieldToFinish;
   /// Field photos linked to survey points (issue #1868); relative to project/drawing folder.

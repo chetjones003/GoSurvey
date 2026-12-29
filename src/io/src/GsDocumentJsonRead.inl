@@ -278,6 +278,17 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           st.drawing.fieldToFinish.dismissedReviewKeys.push_back(v.get<std::string>());
       }
     }
+    if (f2fObj.contains("legendOptions") && f2fObj["legendOptions"].is_object()) {
+      const auto& lo = f2fObj["legendOptions"];
+      auto& dst = st.drawing.fieldToFinish.legendOptions;
+      dst.title = strOr(lo, "title", "LEGEND");
+      dst.columns = std::clamp(intOr(lo, "columns", 1), 1, 4);
+      dst.sortOrder = (intOr(lo, "sortOrder", 0) == 1) ? GoSurvey::Survey::f2f::LegendSortOrder::Alphabetical : GoSurvey::Survey::f2f::LegendSortOrder::ByCategory;
+      dst.showCategoryHeaders = boolOr(lo, "showCategoryHeaders", true);
+      dst.includeContours = boolOr(lo, "includeContours", false);
+      dst.includeUtilityPipes = boolOr(lo, "includeUtilityPipes", false);
+      dst.includeBoundaryLines = boolOr(lo, "includeBoundaryLines", false);
+    }
     if (f2fObj.contains("rawObservations") && f2fObj["rawObservations"].is_object()) {
       const auto& rawObj = f2fObj["rawObservations"];
       auto& raw = st.drawing.fieldToFinish.rawObservations;

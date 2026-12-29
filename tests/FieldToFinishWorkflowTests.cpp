@@ -4,6 +4,7 @@
 #include "CadCommands.hpp"
 #include "CadPropertyEdit.hpp"
 #include "GsIo.hpp"
+#include "f2f/CadFieldLegendCommands.hpp"
 #include "f2f/CadFieldPhotosCommands.hpp"
 #include "f2f/CadFieldToFinishTrees.hpp"
 #include "f2f/CadFieldToFinishUtilities.hpp"
@@ -2223,4 +2224,148 @@ TEST_CASE("Surface Coverage Map shades sparse region, places legend, and exports
   REQUIRE(kmCells.size() >= 18u);
   CHECK(kmCells[9].find("0.0 km") == std::string::npos);
   CHECK(kmCells[17].find("0.0 km") == std::string::npos);
+}
+
+TEST_CASE("Automatic Legend builds from active codes, updates live, and supports model/paper placement (#1871)",
+          "[f2f][legend][workflow]") {
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 50.0f;
+
+  // Populate shots using only 3 codes from the default library: EP (line), MH (utility symbol), TREE (tree).
+  auto addPt = [&](int id, double e, double n, double z, const char* raw) {
+    SurveyPoint p;
+    p.id = id;
+    p.easting = e;
+    p.northing = n;
+    p.elevation = z;
+    p.rawDescription = raw;
+    p.description = raw;
+    st.drawing.surveyPoints.push_back(std::move(p));
+  };
+  addPt(1, 0.0, 0.0, 100.0, "EP1 B");
+  addPt(2, 40.0, 0.0, 100.2, "EP1");
+  addPt(3, 80.0, 0.0, 100.4, "EP1 E");
+  addPt(4, 20.0, 25.0, 101.0, "MH RIM 101.0 INV 95.5");
+  addPt(5, 60.0, 30.0, 100.8, "TREE 18 OAK");
+  RebuildFieldToFinish(st, nullptr, /*forceEvenIfAutoOff=*/true);
+
+  // 1. CollectDrawingLegendEntries contains ONLY the 3 active codes (none of the unused library codes).
+  const auto initialEntries = CollectDrawingLegendEntries(st, st.drawing.fieldToFinish.legendOptions);
+  REQUIRE(initialEntries.size() == 3u);
+  auto hasCode = [](const std::vector<f2f::LegendEntry>& entries, const char* code) {
+    for (const auto& e : entries) {
+      if (f2f::CodeEqualsIgnoreCase(e.code, code)) return true;
+    }
+    return false;
+  };
+  CHECK(hasCode(initialEntries, "EP"));
+  CHECK(hasCode(initialEntries, "MH"));
+  CHECK(hasCode(initialEntries, "TREE"));
+  CHECK_FALSE(hasCode(initialEntries, "TBC"));
+  CHECK_FALSE(hasCode(initialEntries, "FNC"));
+
+  // 2. Bare LEGEND opens the configuration dialog.
+  std::vector<std::string> log;
+  char openCmd[32] = "LEGEND";
+  ProcessCommandLineSubmit(openCmd, sizeof(openCmd), st, log);
+  CHECK(st.showFieldLegendDialog);
+
+  // 3. LEGEND PLACE in Model Space inserts F2F_AUTO_LEGEND scaled to modelUnitsPerPlottedInch.
+  st.activeSpaceIndex = -1;  // Model Space
+  char placeCmd[64] = "LEGEND PLACE, 150, 80";
+  ProcessCommandLineSubmit(placeCmd, sizeof(placeCmd), st, log);
+  REQUIRE(HasPlacedDrawingLegend(st));
+  bool foundModelRef = false;
+  for (const CadBlockRef& br : st.drawing.cadBlockRefs) {
+    if (f2f::CodeEqualsIgnoreCase(br.defName, kAutoLegendBlockName)) {
+      foundModelRef = true;
+      CHECK(br.xf.sx == Catch::Approx(50.0));
+      CHECK(br.xf.sy == Catch::Approx(50.0));
+    }
+  }
+  REQUIRE(foundModelRef);
+
+  auto legendDefContainsText = [&](const char* needle) {
+    const int di = CadBlockFindDef(st.drawing.blockDefs, kAutoLegendBlockName);
+    if (di < 0) return false;
+    for (const CadAnnotation& a : st.drawing.blockDefs[static_cast<std::size_t>(di)].content.cadAnnotations) {
+      if (a.text.find(needle) != std::string::npos) return true;
+    }
+    return false;
+  };
+  CHECK(legendDefContainsText("(EP)"));
+  CHECK(legendDefContainsText("(MH)"));
+  CHECK(legendDefContainsText("Tree"));
+  CHECK_FALSE(legendDefContainsText("(FNC)"));
+
+  // 4. Live auto-update: adding FNC shots and rebuilding automatically adds FNC to the legend block.
+  addPt(6, 0.0, 50.0, 100.0, "FNC1 B");
+  addPt(7, 50.0, 50.0, 100.0, "FNC1 E");
+  RebuildFieldToFinish(st, nullptr, /*forceEvenIfAutoOff=*/true);
+  CHECK(legendDefContainsText("(FNC)"));
+
+  // 5. Removing the last MH shot and rebuilding automatically removes MH from the legend block.
+  st.drawing.surveyPoints.erase(
+      std::remove_if(st.drawing.surveyPoints.begin(), st.drawing.surveyPoints.end(),
+                     [](const SurveyPoint& p) { return p.id == 4; }),
+      st.drawing.surveyPoints.end());
+  RebuildFieldToFinish(st, nullptr, /*forceEvenIfAutoOff=*/true);
+  CHECK_FALSE(legendDefContainsText("(MH)"));
+  CHECK(legendDefContainsText("(EP)"));
+  CHECK(legendDefContainsText("Tree"));
+  CHECK(legendDefContainsText("(FNC)"));
+
+  // 6. Layout option commands update columns, sort order, and title live.
+  char colsCmd[32] = "LEGEND COLS 2";
+  ProcessCommandLineSubmit(colsCmd, sizeof(colsCmd), st, log);
+  CHECK(st.drawing.fieldToFinish.legendOptions.columns == 2);
+  char sortCmd[32] = "LEGEND SORT ALPHA";
+  ProcessCommandLineSubmit(sortCmd, sizeof(sortCmd), st, log);
+  CHECK(st.drawing.fieldToFinish.legendOptions.sortOrder == f2f::LegendSortOrder::Alphabetical);
+  char titleCmd[64] = "LEGEND TITLE SITE LEGEND";
+  ProcessCommandLineSubmit(titleCmd, sizeof(titleCmd), st, log);
+  CHECK(st.drawing.fieldToFinish.legendOptions.title == "SITE LEGEND");
+  CHECK(legendDefContainsText("SITE LEGEND"));
+
+  // 7. Optional non-code items (contours + boundary lines) appear only when enabled AND present.
+  auto tin = std::make_shared<CadTin>();
+  tin->vertsXyz = {0.0, 0.0, 100.0, 50.0, 0.0, 102.0, 0.0, 50.0, 105.0};
+  tin->indices = {0, 1, 2};
+  CadSurface surf;
+  surf.name = "EG";
+  surf.kind = SurfaceKind::Tin;
+  surf.tin = tin;
+  st.drawing.cadSurfaces.push_back(std::move(surf));
+  if (st.drawing.surfaceStyles.empty()) st.drawing.surfaceStyles.emplace_back();
+  st.drawing.surfaceStyles[0].majorContour.visible = true;
+  st.drawing.surfaceStyles[0].minorContour.visible = true;
+  st.drawing.userLinesFlat.insert(st.drawing.userLinesFlat.end(), {0.0, 0.0, 0.0, 100.0, 0.0, 0.0});
+  EntityAttributes bndAttr;
+  bndAttr.layer = "V-PROP-BNDY";
+  st.drawing.userLineAttrs.push_back(bndAttr);
+
+  f2f::DrawingLegendOptions withExtras = st.drawing.fieldToFinish.legendOptions;
+  withExtras.includeContours = true;
+  withExtras.includeBoundaryLines = true;
+  REQUIRE(UpdateDrawingLegendOptions(st, withExtras, log));
+  CHECK(legendDefContainsText("Major Contour"));
+  CHECK(legendDefContainsText("Minor Contour"));
+  CHECK(legendDefContainsText("Property / Boundary Line"));
+
+  // 8. Active space Paper Space placement puts F2F_AUTO_LEGEND into paperBlockRefs at 1:1 sheet inches.
+  if (st.drawing.paperLayouts.empty()) st.drawing.paperLayouts.emplace_back();
+  st.activeSpaceIndex = 0;
+  const std::size_t paperRefsBefore = st.drawing.paperLayouts[0].paperBlockRefs.size();
+  char paperPlaceCmd[64] = "LEGEND PLACE, 8.5, 4.0";
+  ProcessCommandLineSubmit(paperPlaceCmd, sizeof(paperPlaceCmd), st, log);
+  REQUIRE(st.drawing.paperLayouts[0].paperBlockRefs.size() == paperRefsBefore + 1u);
+  const CadBlockRef& paperRef = st.drawing.paperLayouts[0].paperBlockRefs.back();
+  CHECK(f2f::CodeEqualsIgnoreCase(paperRef.defName, kAutoLegendBlockName));
+  CHECK(paperRef.xf.sx == Catch::Approx(1.0));
+  CHECK(paperRef.xf.x == Catch::Approx(8.5));
+  CHECK(paperRef.xf.y == Catch::Approx(4.0));
+
+  // 9. Undo removes the Paper Space legend cleanly.
+  REQUIRE(DoUndo(st, log));
+  CHECK(st.drawing.paperLayouts[0].paperBlockRefs.size() == paperRefsBefore);
 }

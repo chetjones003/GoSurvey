@@ -88,6 +88,7 @@
   int fieldPhotoViewerPointId = 0;               ///< Non-zero opens the photo lightbox for this SurveyPoint::id (#1868).
   std::string fieldPhotoViewerInitialId;         ///< Optional FieldPhotoLink::id to focus when opening the lightbox.
   bool showFieldReplayDock = false;              ///< Field Day Replay timeline dock panel (issue #1869).
+  bool showFieldLegendDialog = false;            ///< Automatic drawing legend dialog (issue #1871).
   /// Transient session-only state driving viewport rendering during Field Day Replay (#1869).
   struct FieldReplayViewportState {
     bool active = false;

@@ -365,6 +365,7 @@ private:
   void ShowSurfaceCrossings(int surfaceIndex);
   void ShowSurfaceCoverageDock();
   void SyncSurfaceCoverageDock();
+  void ShowFieldLegendDialog();
   void ShowSurfaceStyles(const QString& focusName, bool surfacesTitle);
   void ShowLayoutManager();
   void ShowPageSetupManager(int layoutIndex = -1);

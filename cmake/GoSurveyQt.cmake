@@ -93,6 +93,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorQuickProfile.cpp
   src/qt/EditorSurfaceVolumes.cpp
   src/qt/EditorSurfaceCrossings.cpp
+  src/qt/EditorFieldLegend.cpp
   src/qt/EditorSurfaceCoverage.cpp
   src/qt/EditorSurfaceStyles.cpp
   src/qt/EditorContextMenu.cpp
@@ -161,7 +162,7 @@ set_source_files_properties(
   src/qt/EditorPointStyleDialog.cpp src/qt/EditorPointTableDialog.cpp
   src/qt/EditorFieldToFinish.cpp src/qt/EditorFieldToFinishTemplate.cpp src/qt/EditorFieldReview.cpp
   src/qt/EditorFieldPhotos.cpp
-  src/qt/EditorFieldReplay.cpp src/qt/EditorSurfaceCoverage.cpp src/qt/EditorRawObs.cpp src/qt/EditorClientStandard.cpp
+  src/qt/EditorFieldReplay.cpp src/qt/EditorFieldLegend.cpp src/qt/EditorSurfaceCoverage.cpp src/qt/EditorRawObs.cpp src/qt/EditorClientStandard.cpp
   src/qt/SvgIconEngine.cpp
   src/qt/ReleaseNotes.cpp  # Batched after files that include windows.h, whose macros break EditorWindow.hpp.
   src/renderer/src/ViewportRenderer.cpp src/renderer/src/ViewportDevice.cpp
