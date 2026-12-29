@@ -546,7 +546,7 @@ void PointCloudFitSession::addPairRows(const AppCommandState& st) {
     addRow("Note", "the pairs do not say how to turn the scan; they are above one another");
   else if (!st.pointCloudFitLevel && !byPairs_->tilted)
     addRow("Note", "it stays level: that takes three pairs that are not in one line");
-  if (byPairs_->turned && byPairs_->scale)
+  if (byPairs_->scale)
     addRow("Size", Text("it would fit best %.6f times as large. Its size is not changed", *byPairs_->scale));
 }
 

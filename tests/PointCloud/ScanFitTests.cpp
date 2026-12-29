@@ -95,6 +95,7 @@ TEST_CASE("Kept level a scan is only turned in plan, and a few pairs settle less
   CHECK(Length(Sub(fit->move.moved(pairs[0].from), pairs[0].to)) < 1e-9);
   pairs.push_back({Add(pairs[0].from, {0, 0, 10}), Add(pairs[0].to, {0, 0, 10})});  // straight above
   CHECK_FALSE(pointcloud::FitPairs(pairs, true)->turned);
+  CHECK(*pointcloud::FitPairs(pairs, true)->scale == Approx(1.0));  // how far apart they are is known all the same
   pairs[0].used = pairs[1].used = false;
   CHECK_FALSE(pointcloud::FitPairs(pairs, true));
   CHECK_FALSE(pointcloud::FitPairs({}, true));

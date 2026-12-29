@@ -39,7 +39,7 @@ The box in the drawing shows where the scan would go. A click on a pair in the l
 | **Off the other scans** | How far the flat pieces of the scan are from the other scans: average, root mean square, and what 95 percent are within |
 | **Laid on them** | How many flat pieces that is, and how much of those where the scans overlap |
 | **Not held** | A way the scan can still be moved without a difference. Flat ground alone does not say where along it a scan belongs. It is left where it was that way: use pairs |
-| **Size** | How many times larger the scan would fit best. Far from 1 means a wrong unit or a wrong point. The scan is never made larger |
+| **Size** | With two or more pairs: how many times larger the scan would fit best. Far from 1 means a wrong unit or a wrong point. The scan is never made larger |
 | **Moves**, **Turns**, **Tips** | What will be done to it |
 
 **Copy Report** puts it all on the clipboard. Moving the scan also writes the pairs to the command log.
@@ -54,6 +54,7 @@ The box in the drawing shows where the scan would go. A click on a pair in the l
 - Clips and classes move with the scan. Hidden points are not used.
 - What was already taken from the scan, such as pipes and survey points, stays where it is. Fit the scan first. A surface linked to it is marked
   out of date.
+- Laying a scan on another does not tell its size: the faces hold that too loosely. Check it with pairs that are far apart.
 - One pair only shifts the scan, two also turn it, three also tip it.
 - Works in any drawing unit.
 - The fit is by the flat faces the scans share. Woods and rubble have few: use pairs there.

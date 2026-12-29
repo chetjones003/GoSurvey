@@ -13,7 +13,9 @@ A scan can have hundreds of millions of points, and other drawings can use the s
 1. **Only the placement of the cloud in the drawing changes** (`CadPointCloud::placement`), by the same path as MOVE and ROTATE. Neither the scan
    file nor its cache is written. It is one undo step.
 2. **The fit moves and turns, and never scales.** A laser scanner measures distances well; a scale other than 1 means a wrong unit, a
-   wrong point, or grid against ground distances. The report tells the scale that would fit best, and leaves it to the user.
+   wrong point, or grid against ground distances. With two or more pairs the report tells the scale that would fit best, and leaves it to the
+   user. Laying a scan on others does not: worked out from the flat faces, a scan 0.1 percent too large came out as too small, and one with a wrong
+   unit does not lie on the others at all.
 3. **It keeps the scan level unless told otherwise.** Scanners level themselves better than a few clicked points can.
 4. **Pairs can be left out of the fit and only checked.** Residuals of the pairs that were used always look better than the fit is.
 5. **A scan is laid on others by point to plane between flat pieces**, each the middle and direction of the points in a cube of 0.25 ft or more.

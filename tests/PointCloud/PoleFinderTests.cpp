@@ -111,6 +111,17 @@ TEST_CASE("A round post without ground in the scan ends where it was last seen",
   CHECK(pole.crownRadius == 0.0);
 }
 
+TEST_CASE("A post with ground at two heights beside it stands on scanned ground", "[pointcloud][pole][issue1953]") {
+  PoleScan scan;  // on a retaining wall, with only a patch of ground on each side
+  scan.shaft({0, 0, 6}, {0, 0, 16}, 0.33, 0.33, 3.2, 0.05);
+  scan.sheet({1.5, 0.3, 6}, {1, 0, 0}, {0, 0.5, 0}, 0.08);
+  scan.sheet({-2.5, -0.8, 3}, {1, 0, 0}, {0, 0.5, 0}, 0.08);
+  const auto pole = Find(scan, {0, -0.33, 10});
+  REQUIRE(pole.ok);
+  CHECK(pole.groundSeen);
+  CHECK(pole.foot.z == Approx(6.0).margin(0.05));
+}
+
 TEST_CASE("A wall, the ground, a level pipe and a stopped search are not poles", "[pointcloud][pole][issue1953]") {
   PoleScan scan;
   scan.sheet({0, 0, 0}, {20, 0, 0}, {0, 0, 12}, 0.08);
