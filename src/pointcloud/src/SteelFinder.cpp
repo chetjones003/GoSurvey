@@ -395,12 +395,30 @@ SteelFit FineFit(const Section& whole, const SteelSection& shape, SteelFit fit) 
   for (const Place2& p : whole.points)
     if (std::hypot(p.x - fit.x, p.y - fit.y) < reach + 0.3)
       section.points.push_back(p);
-  Settle(shape, section, &fit);
-  const Outline o = Placed(shape, fit);
-  const Agreement a = Agree(o, section);
-  fit.score = ScoreOf(o, a, section.on);
-  fit.off = a.off;
-  return fit;
+  // From places a little aside as well: where only one side was seen, a face can settle on the points of the other face of its wall,
+  // and the right shape then looks worse than its neighbours.
+  constexpr double kNear = 0.025, kFar = 0.05, kSame = 1e-3;
+  std::vector<SteelFit> settled;
+  SteelFit best;
+  best.score = -std::numeric_limits<double>::infinity();
+  for (const Place2& aside : {Place2{0, 0}, Place2{kNear, 0}, Place2{-kNear, 0}, Place2{0, kNear}, Place2{0, -kNear}, Place2{kFar, 0},
+                              Place2{-kFar, 0}, Place2{0, kFar}, Place2{0, -kFar}}) {
+    SteelFit tried = fit;
+    tried.x += aside.x, tried.y += aside.y;
+    Settle(shape, section, &tried);
+    if (std::any_of(settled.begin(), settled.end(), [&](const SteelFit& s) {
+          return std::hypot(s.x - tried.x, s.y - tried.y) < kSame && std::fabs(s.turn - tried.turn) < kSame;
+        }))
+      continue;
+    settled.push_back(tried);
+    const Outline o = Placed(shape, tried);
+    const Agreement a = Agree(o, section);
+    tried.score = ScoreOf(o, a, section.on);
+    tried.off = a.off;
+    if (tried.score > best.score)
+      best = tried;
+  }
+  return best;
 }
 
 /// Whether \p fit is more than a wall or the corner of a room: it is seen from two sides, and its sides end where they should.

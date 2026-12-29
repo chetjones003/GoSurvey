@@ -84,9 +84,13 @@ std::vector<std::uint64_t> Changeable(const AppCommandState& st, const char* ver
   return may;
 }
 
+bool ScanJobRunning(const AppCommandState& st) {
+  return st.pointCloudClassifyAsync || st.pointCloudSurfaceAsync || st.pointCloudGridAsync || st.pointCloudShapeAsync || st.pointCloudCompareAsync ||
+         st.pointCloudFitAsync;
+}
+
 bool NoScanJobRunning(const AppCommandState& st, const char* verb, std::vector<std::string>& log) {
-  if (!st.pointCloudClassifyAsync && !st.pointCloudSurfaceAsync && !st.pointCloudGridAsync && !st.pointCloudShapeAsync &&
-      !st.pointCloudCompareAsync && !st.pointCloudFitAsync)
+  if (!ScanJobRunning(st))
     return true;
   log.push_back(std::string(verb) + " - wait for the scan being read to finish, or cancel it.");
   return false;

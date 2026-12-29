@@ -224,6 +224,9 @@ it was **squared up**. See ADR 0028.
 **Residual report**: How far what was found in a scan is from the scan's points, and from level, plumb, 45 and 90 degrees and
 standard sizes. Shown before it is placed, also when it is not squared up.
 
+**Steel tables**: The published sizes that scanned steel is looked up in: those of AISC, or European HE and IPE. One of the two
+at a time, never both.
+
 **Flat face**: A flat part of a scan as far as it goes on without a break, with its outline. Not a face of a solid.
 
 **Edge** (of a scan): A curb or other step, with a top and a bottom line, or a break in the slope of the ground, with one line.

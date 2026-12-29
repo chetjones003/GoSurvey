@@ -88,8 +88,10 @@ class ScanShapeSession : public CommandSession {
   void onReset(AppCommandState& st) final;
 
   using Clouds = std::vector<std::shared_ptr<const CadPointCloud>>;
-  /// The worker is done. \p found is what \ref finder returned, from \p clouds.
-  void found(AppCommandState& st, std::any found, const ray3d::Vec3& clicked, Clouds clouds, std::vector<std::string>& log);
+  /// Looks at the same place once more when a setting has changed what can be found there and no scan is being read. Call every tick.
+  void lookAgainIfDue(AppCommandState& st, std::vector<std::string>& log);
+  /// The worker is done. \p found is what \ref finder returned.
+  void found(AppCommandState& st, std::any found, const ray3d::Vec3& clicked, std::vector<std::string>& log);
 
   [[nodiscard]] const ScanShapeTool& tool() const { return tool_; }
   [[nodiscard]] const char* verb() const { return tool_.verb.c_str(); }
@@ -123,10 +125,14 @@ class ScanShapeSession : public CommandSession {
 
  private:
   void remake(const AppCommandState& st, std::vector<std::string>& log);
+  /// Starts the worker that looks for the shape at \p at, a point of \p clouds.
+  void look(AppCommandState& st, const ray3d::Vec3& at, Clouds clouds, std::vector<std::string>& log);
 
   ScanShapeTool tool_;
   bool has_ = false;
-  Clouds from_;  ///< the clouds as they were when it was found in them
+  Clouds from_;  ///< the clouds that were looked at, as they were then; empty when there is nothing to look at again
+  ray3d::Vec3 clicked_;  ///< on them
+  bool lookAgainDue_ = false;
 };
 
 }  // namespace stepengine

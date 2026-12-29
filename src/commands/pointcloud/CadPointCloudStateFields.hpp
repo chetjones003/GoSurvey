@@ -16,6 +16,7 @@
   double pointCloudSquareTolerance = 3.0;  ///< degrees off that squaring up still puts right
   bool pointCloudPipeFlanges = true;       ///< pipes from a scan get the flanges found on them
   bool pointCloudFlangeNozzle = false;     ///< POINTCLOUDFLANGE makes nozzles
+  bool pointCloudSteelEuropean = false;    ///< POINTCLOUDSTEEL looks in the European tables, not the AISC ones
   bool pointCloudFaceOutline = true;       ///< POINTCLOUDFACE draws the outline of a face
   bool pointCloudFaceMeet = true;          ///< and the lines where it meets the ones before it
   bool pointCloudEdgeStraight = false;     ///< POINTCLOUDEDGE draws long straights instead of every bend scanned

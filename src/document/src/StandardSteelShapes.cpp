@@ -10,11 +10,12 @@ namespace {
 
 using ray3d::Vec3;
 
+constexpr double kInch = 1.0 / 12.0, kMillimeter = kInch / 25.4;  // in feet
+
 template <std::size_t N>
-void Add(const steelshapes::Row (&rows)[N], SteelFamily family, std::vector<StandardSteelShape>* out) {
-  constexpr double kInch = 1.0 / 12.0;
+void Add(const steelshapes::Row (&rows)[N], SteelFamily family, std::vector<StandardSteelShape>* out, double unit = kInch) {
   for (const steelshapes::Row& r : rows)
-    out->push_back({r.name, family, r.depth * kInch, r.width * kInch, r.web * kInch, r.flange * kInch});
+    out->push_back({r.name, family, r.depth * unit, r.width * unit, r.web * unit, r.flange * unit});
 }
 
 brep::Profile ProfileOf(const std::vector<Vec3>& corners, const ucs::Ucs& frame) {
@@ -28,8 +29,8 @@ brep::Profile ProfileOf(const std::vector<Vec3>& corners, const ucs::Ucs& frame)
 
 }  // namespace
 
-const std::vector<StandardSteelShape>& StandardSteelShapes() {
-  static const std::vector<StandardSteelShape> all = [] {
+const std::vector<StandardSteelShape>& StandardSteelShapes(SteelStandard standard) {
+  static const std::vector<StandardSteelShape> aisc = [] {
     std::vector<StandardSteelShape> out;
     Add(steelshapes::kW, SteelFamily::WideFlange, &out);
     Add(steelshapes::kM, SteelFamily::WideFlange, &out);
@@ -41,14 +42,22 @@ const std::vector<StandardSteelShape>& StandardSteelShapes() {
     Add(steelshapes::kHss, SteelFamily::Tube, &out);
     return out;
   }();
-  return all;
+  static const std::vector<StandardSteelShape> european = [] {
+    std::vector<StandardSteelShape> out;
+    Add(steelshapes::kIpe, SteelFamily::WideFlange, &out, kMillimeter);
+    Add(steelshapes::kHea, SteelFamily::WideFlange, &out, kMillimeter);
+    Add(steelshapes::kHeb, SteelFamily::WideFlange, &out, kMillimeter);
+    Add(steelshapes::kHem, SteelFamily::WideFlange, &out, kMillimeter);
+    return out;
+  }();
+  return standard == SteelStandard::European ? european : aisc;
 }
 
-const StandardSteelShape* FindStandardSteelShape(std::string_view name) {
+const StandardSteelShape* FindStandardSteelShape(std::string_view name, SteelStandard standard) {
   const auto same = [](char a, char b) {
     return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
   };
-  for (const StandardSteelShape& s : StandardSteelShapes())
+  for (const StandardSteelShape& s : StandardSteelShapes(standard))
     if (s.name.size() == name.size() && std::equal(name.begin(), name.end(), s.name.begin(), same))
       return &s;
   return nullptr;

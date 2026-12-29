@@ -29,6 +29,8 @@ namespace pointcloudcmd {
 [[nodiscard]] std::vector<std::uint64_t> Changeable(const AppCommandState& st, const char* verb,
                                                     const std::vector<std::uint64_t>& ids, std::vector<std::string>& log);
 
+/// A command is reading a scan in the background.
+[[nodiscard]] bool ScanJobRunning(const AppCommandState& st);
 /// False after a logged refusal while a command is reading a scan in the background. One at a time: what one finds changes
 /// what the others read.
 [[nodiscard]] bool NoScanJobRunning(const AppCommandState& st, const char* verb, std::vector<std::string>& log);

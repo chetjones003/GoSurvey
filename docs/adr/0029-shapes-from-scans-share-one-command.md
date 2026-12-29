@@ -21,7 +21,8 @@ within a tolerance, a report of the difference either way, and nothing placed be
    in feet, and has its own switch.
 5. **Steel is matched to the AISC tables by its whole cross-section**, not by a measured depth and width. A scan rarely shows both
    sides of either. All shapes that fit are ranked and offered. Two sizes can differ by less than the scan's noise, so the window
-   says which others fit nearly as well and never claims to be sure.
+   says which others fit nearly as well and never claims to be sure. European HE and IPE sizes are in tables of their own, which
+   the user chooses (issue #1988): some are a tenth of an inch from an AISC size, so with both at once each would be named as the other.
 6. **Steel and tanks are plain solids.** They are not new object types. Fillets and flange slopes are left out, and a dished head is
    eight straight bands.
 7. **A tank as scanned has the radius that was measured at each height.** Its volume by height is worked out from the same shape,
