@@ -9,6 +9,10 @@ update. Write them for surveyors, not for developers.
   and task numbers, file and function names, compiler behaviour.
 - One line per change. If a change needs a paragraph to explain, it probably needs a shorter one.
 - Keep the newest version at the top.
+- Group the changes under `### ` topic headings, using the topics in `AREAS` in
+  `.github/scripts/beta_release_notes.py`, and start each line with a short bold name for what
+  changed: `- **Point tables:** Civil 3D point tables now import as editable tables.` Use the same
+  form in `resources/whats-new.md`.
 
 The heading must be the plain three-part version (`## 0.5.0`). Every beta in that cycle shows the
 same section, because a beta is a preview of that release. A version with no section here shows a
@@ -19,15 +23,83 @@ time. Current GoSurvey drawings use DWG.
 
 ---
 
+## 0.9.0
+
+### Survey and points
+
+- **Field to Finish:** Survey codes now draw linework, buildings, arcs, trees, utility structures and pipes as points come in, and the drawing updates when the points or codes change.
+- **Code libraries:** Build a code library from presets or a spreadsheet template, import Carlson and Civil 3D code libraries, and rebuild a survey to a different client's standard.
+- **Field Review:** Check a survey for rod-height jumps, unknown codes, crossing breaklines, duplicate points and surface spikes, and fix many of them with one click.
+- **Live tables and legends:** Place structure tables, tree tables and a drawing legend that follow the survey points.
+- **Field photos and replay:** Link field photos to survey points, and replay the day's shots in order with the crew's trail.
+- **Raw data:** RW5 observations are kept, so correcting a rod or instrument height recomputes the affected shots.
+- **Least squares:** Networks use every check measurement, can be adjusted without starting coordinates when the measurements allow it, and are easier to review in the LSA Editor.
+- **Surveyor Calculator:** Press Ctrl+8 for an algebraic or RPN calculator that can pick values from the drawing, or use CAL inside a command.
+- **Measurement entry:** Type lengths as decimals, fractions or feet and inches.
+- **Civil 3D point tables:** Point tables from DWG open as linked tables, and ADDPOINTTABLE makes new ones.
+- **Accuracy:** Coordinates, distances and angles keep more precision through commands and files, and many survey, area and volume calculations were corrected.
+
+### Surfaces and grading
+
+- **Grading Optimization:** Balance cut and fill or reach a target volume, with slope rules, locks, and drainage routed to your drains.
+- **Surface tools:** Place labels, legends, volumes, visibility and quick profiles from the ribbon, and settle breakline crossings from a list.
+- **Automatic spot elevations:** Label peaks, low points and grade breaks, and refresh them when the surface rebuilds.
+- **Coverage map:** See where a surface has too few shots, and export the poor areas as boundaries.
+- **Volume units:** Surface Properties shows cut and fill in cubic yards for drawings in feet or inches.
+
+### Drafting and editing
+
+- **ZOOM:** ZOOM or Z now offers Extents, All, Previous, Window, Center, Scale and Object.
+- **Selecting and moving around:** Panning, zooming and selecting are smoother, and you can select with a lasso.
+- **Grip editing:** Dragging arc and polyline grips keeps neighboring curves in shape.
+- **Tracking and snaps:** Object snap tracking, polar tracking and center snaps are more dependable, and their options are on the status bar's right-click menus.
+
+### 3D modeling
+
+- **Point clouds:** Clip, classify, clean up and thin scans without changing the scan file.
+- **Surfaces from scans:** Find the ground in a scan, and make surfaces and survey points from it.
+- **Objects from scans:** Turn scanned pipes, flanges, steel, tanks, flat faces, curbs, poles, trees and signs into drawing objects or reports. Steel can be matched to American or European sizes.
+- **Checking scans:** Compare a scan with the design, find clashes, and fit a scan to control points or another scan.
+- **Pipe fittings:** Place standard elbows, tees, reducers, caps, nozzles and olets, or have PIPERUN add elbows and tees as you draw.
+- **Fillet and chamfer:** FILLET and CHAMFER handle more solid corners, slanted ends and upright polylines.
+- **Sweeps and solids:** SWEEP follows curved paths more accurately, and CONE and PYRAMID accept a plain number at each prompt.
+
+### Files, import and export
+
+- **Projects:** Each project has a Home page for its drawings, survey points and files, and one form creates a new project.
+- **Turnovers and sharing:** Make a turnover package to send a client, or share a whole project as one file.
+- **DXF:** Hatches, colors, transparency, layer settings, table styles and sheet dimensions carry over more accurately, and coordinates keep full precision.
+- **DWG and LandXML:** Arcs, tilted objects and block positions are kept more accurately, and AutoCAD's AUDIT reports fewer errors.
+
+### Sheets and plotting
+
+- **Sheets:** Sheet dimensions, text and hatches display and plot more accurately, and sheet objects can be edited in Properties.
+- **Fractions:** Architectural dimensions show reduced, stacked fractions.
+- **Project drawings:** Point styles and labels are kept, and plotted labels show their borders and leaders.
+
+### Interface and performance
+
+- **New look:** New icons, a labeled ribbon, and clearer dialogs, Properties, status bar and command line.
+- **PDF viewer:** The viewer now matches the main window. Revision compare catches changed text, and the scale check runs again when you change the scale.
+- **What's New:** Changes are grouped by version and topic.
+
 ## 0.8.84
 
-- Typed Z coordinates now use the absolute elevation in level frames and the UCS Z in tilted frames, and solid and pipe commands correctly place points in a tilted UCS.
-- ORTHO now follows the screen-aware UCS axes in orbited views, and drafting guides no longer obscure the line from its start point to the cursor.
-- Center object snaps can now find circular and elliptical solid rims, including through the Shift+right-click Center override.
-- REVOLVE can create hollow solids from straight-edged profiles, and SUBTRACT supports coaxial stepped bores and socket cuts in cylindrical, stepped, or tapered flanges.
-- In 2D Wireframe, picks now favor the object nearest the cursor; during SUBTRACT, picking skips the source solids so you can select cutters or start a selection window.
-- Tab-locked dynamic input now remains available through viewport refreshes while the shortcut menu is opening or being dismissed.
-- The Start workspace and Settings have been refreshed with drawing cards, previews, project actions, more preferences, and a model background color setting; the window chrome and crosshair have also been refined.
+### Drafting and editing
+
+- **ORTHO:** ORTHO now follows the screen-aware UCS axes in orbited views, and drafting guides no longer obscure the line from its start point to the cursor.
+- **Dynamic input:** Tab-locked dynamic input now remains available through viewport refreshes while the shortcut menu is opening or being dismissed.
+
+### 3D modeling
+
+- **Solid placement:** Typed Z coordinates now use the absolute elevation in level frames and the UCS Z in tilted frames, and solid and pipe commands correctly place points in a tilted UCS.
+- **Hollow solids:** REVOLVE can create hollow solids from straight-edged profiles, and SUBTRACT supports coaxial stepped bores and socket cuts in cylindrical, stepped, or tapered flanges.
+- **Solid picking:** In 2D Wireframe, picks now favor the object nearest the cursor; during SUBTRACT, picking skips the source solids so you can select cutters or start a selection window.
+- **Center snaps:** Center object snaps can now find circular and elliptical solid rims, including through the Shift+right-click Center override.
+
+### Interface and performance
+
+- **Refreshed look:** The Start workspace and Settings have been refreshed with drawing cards, previews, project actions, more preferences, and a model background color setting; the window chrome and crosshair have also been refined.
 
 ## 0.8.66
 

@@ -12,9 +12,8 @@ Constrains picks and rubber-band previews to **horizontal or vertical** from the
 Which of the two you get follows the cursor: move mostly sideways and you get horizontal, mostly up
 or down and you get vertical.
 
-A dashed green guide shows the direction Ortho has locked. It runs out to the edge of the view from
-both ends of the line you are drawing, but not over the line itself, so you can still see where the
-line ends.
+A faint line shows the direction Ortho has locked. It runs across the whole view, underneath the
+drawing, so it never hides the line you are drawing.
 
 In an orbited 3D view, Ortho picks the UCS axis that is closest **on screen** to the cursor.
 Under the World UCS, the line stays at the same height as its first point. Under a tilted UCS, it
@@ -37,6 +36,18 @@ character.
 
 ---
 
+## Polar tracking — `F10`
+
+**Toggle:** `F10`, or the status-bar **Polar** button.
+
+Pulls the cursor onto fixed angles from the last point. **Right-click Polar** to choose the increment
+(90, 45, 30, 22.5, 18, 15, 10 or 5 degrees) and to add angles of your own. Angles follow the active UCS.
+Turning Polar on turns Ortho off, and the other way round.
+
+The pipe compass uses these angles too, and always stops at every 45°. See [[Commands/piperun]].
+
+---
+
 ## Grid
 
 **Toggle:** the status-bar **GRID** button.
@@ -48,9 +59,10 @@ is no snap-to-grid, and the grid spacing is not user-configurable.
 
 ## Dynamic input
 
-Every command's prompt shows at the crosshair in the same card: the command's name as a badge, what the
-step wants (with its default in `<…>`), its options with the key to type in the accent colour, and any key
-hints such as **Enter** done. A value that follows the cursor reads quieter than one you typed, which is held.
+A quiet, see-through line beside the crosshair says what the step wants and holds the values you can type. The
+command's name, options and key hints are on the command line; hide the command line (`Ctrl+9`) and the options
+move to the crosshair. A value that follows the cursor reads quieter than one you typed, which is held and
+underlined. The line is dark over a dark drawing background and light over a light one, whatever the theme.
 
 While a command expects a **coordinate point**, two live fields follow the crosshair showing the
 current **world** X and Y at the display precision from `UNITS`. The active field is highlighted.
@@ -112,18 +124,16 @@ POLYLINE lock the direction so you can enter a distance. Full detail in [[Coordi
 
 ## Object snap
 
-`F3` and the **OSNAP** button. See [[Object Snaps]].
+`F3` and the **Snap** button for 2D snaps, `F4` and the **3D Snap** button for faces, edges and corners of
+solids. **Right-click** either button to choose which snaps stay on. Object snap tracking is `F11` and the
+**Track** button. See [[Object Snaps]].
 
 ---
 
-## Aids that do not work yet
-
-Be aware of these — the controls exist and respond, but nothing happens in the drawing.
+## Aids that GoSurvey does not have
 
 | Aid | State |
 |---|---|
-| **POLAR** (status bar) | The button toggles and lights up, but **polar tracking is not implemented**. Its tooltip says *"Polar tracking (UI only for now)"* |
-| **Object snap tracking** | Not present |
 | **Temporary tracking points** | Not present |
 | **Snap-to-grid** | Not present — the grid is display only |
 | **Parametric constraints** | Not present |

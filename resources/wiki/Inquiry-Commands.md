@@ -1,7 +1,7 @@
 # Inquiry Commands
 
 Three commands that measure and report rather than change the drawing. Results go to the command
-log, so scroll it (or press `F2` for the console) to read them.
+log, so scroll it (or press `F2` for the full log) to read them.
 
 ---
 
@@ -146,7 +146,7 @@ Press **Esc** after the first pick to stop with just the elevation.
 `AREA` reports the area and perimeter of typed points or of a **closed** polyline or circle
 (`Object`). Open polylines are refused. `LIST` reports type, layer, space, and geometry (line
 endpoints, polyline vertex count and closed/open, spline fit/control counts, leader path points).
-`DIST` reports 3D distance between two points. There is no `MASSPROP` command. A circle's area is
+`DIST` reports 3D distance between two points. `MASSPROP` reports volumes, centroids and moments of solids. A circle's area is
 also shown under *Derived* in the Properties panel.
 
 ---

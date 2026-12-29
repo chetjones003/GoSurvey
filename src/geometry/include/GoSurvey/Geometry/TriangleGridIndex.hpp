@@ -29,4 +29,9 @@ struct TriangleGridIndex {
 [[nodiscard]] TriangleGridIndex BuildTriangleGridIndex(const std::vector<double>& vertsXyz,
                                                        const std::vector<std::uint32_t>& indices);
 
+/// The ordinals, each once, of the triangles in every cell the box from (x0, y0) to (x1, y1) touches. No triangle that
+/// reaches into the box is missed; some that only come near it are included.
+[[nodiscard]] std::vector<std::uint32_t> TrianglesNearBox(const TriangleGridIndex& index, double x0, double y0,
+                                                          double x1, double y1);
+
 }  // namespace geometry

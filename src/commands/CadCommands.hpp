@@ -1,12 +1,18 @@
 #pragma once
 
 #include <array>
+#include <bitset>
+#include <atomic>
+#include <any>
+#include <functional>
 #include <limits>
+#include <memory>
 
 #include "CadEntities.hpp"
-#include "HatchPat.hpp"
+#include "HatchPattern.hpp"
 #include "engine/CommandSession.hpp"
 #include "engine/StepEngine.hpp"
+#include "engine/TransparentCommand.hpp"
 #include "modify/CadModifySessions.hpp"
 #include "DrawingContent.hpp"  // ADR-0010: the fields undo frames and tabs share
 #include <GoSurvey/Document/AnnotationBounds.hpp>  // ADR-0011: annotation, multileader and marker boxes
@@ -41,6 +47,10 @@
 // ADR-060 .gscloud out-of-core cache: EXTRACTCENTERLINE (REQ-347) keeps one open cache handle
 // across hover frames rather than re-opening it every frame.
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
+#include "GoSurvey/PointCloud/GroundFinder.hpp"
+#include "GoSurvey/PointCloud/PointsNear.hpp"
+#include "GoSurvey/PointCloud/ScanFit.hpp"
+#include "GoSurvey/PointCloud/Slice.hpp"
 #include "DwgIo.hpp"
 #include "GoSurvey/Pdf/PdfAttach.hpp"
 #include "ProjectPointRules.hpp"  // projpts::Db + projpts::Rules (REQ-376, REQ-377)
@@ -55,6 +65,7 @@
 #include <GoSurvey/Terrain/tinbuild.hpp>       // TinBuildResult, for AppCommandState::SurfaceRebuildAsync (REQ-069)
 #include <GoSurvey/Terrain/surfacevolume.hpp>  // SurfaceVolumeResult, for AppCommandState::VolumeDashboardState (REQ-073)
 #include <GoSurvey/Terrain/surfacequery.hpp>   // SurfaceProfileSample, Quick Profile (REQ-145)
+#include <GoSurvey/Terrain/surfacecoverage.hpp> // SurfaceCoverageSettings/Report, for AppCommandState::SurfaceCoverageOverlay (#1870)
 #include <GoSurvey/Terrain/watershed.hpp>      // WatershedResult, for AppCommandState::SurfaceWatershedCacheEntry (REQ-132)
 #include <GoSurvey/Geometry/geom2d.hpp>        // BulgeArc, for the polyline arc-segment grips (REQ-316 / ADR-047)
 // HoverDwell, for AppCommandState's surface rollover timer (REQ-089). Pure and dependency-free
@@ -83,6 +94,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -174,6 +186,13 @@ struct SelectedEntity {
   int index = 0; ///< Entity index in the parallel container for \p type
 };
 
+struct DrawingOutlier {
+  SelectedEntity entity;
+  bool surveyPoint = false;
+  ray3d::Vec3 min, max;
+  double distance = 0.;  ///< Plan distance from the cluster center to the furthest corner of the bounds.
+};
+
 /// One CAD entity within the pick aperture, with the metrics used to break ties.
 struct CadPickCandidate {
   SelectedEntity entity{};
@@ -226,7 +245,7 @@ struct SelectedSubObject {
 /// `theta` (the raw pick angle) instead for their click-order removal math. `segIndex`: Polyline
 /// only — which edge (0-based) the point lands on.
 struct BreakPoint {
-  float x = 0.f, y = 0.f;
+  double x = 0.0, y = 0.0;
   /// Elevation at the cut, interpolated along the segment the cut fell on.
   ///
   /// A break, fillet or chamfer creates a vertex that did not exist before, so its Z has to come
@@ -234,10 +253,11 @@ struct BreakPoint {
   /// landed, so the honest answer is the linear interpolation between that segment's endpoints —
   /// exact on a level segment and correct on a sloped one. Before this field existed the answer was
   /// `0.f`, which is what flattened polylines to datum (issue 01).
-  float z = 0.f;
-  float param = 0.f;
-  float theta = 0.f;
+  double z = 0.0;
+  double param = 0.0;
+  double theta = 0.0;
   int segIndex = -1;
+  double fraction = 0.0;  ///< Polyline only: how far along that edge, 0 to 1 of its length.
 };
 
 // PaperEntityRef (selected paper-space entity) is defined in PaperSpace.hpp so header-only selection
@@ -270,6 +290,7 @@ struct AppCommandState;
 inline constexpr int FirstDrawingTabIndex() { return 1; }
 
 const CadLayerRow* FindDrawingLayerRowCi(const AppCommandState& st, const std::string& layerName);
+std::string EnsureDrawingLayer(AppCommandState& st, const std::string& name);
 
 float EffectiveEntityTransparency01(const EntityAttributes& e, const CadLayerRow* layer);
 
@@ -304,27 +325,35 @@ bool CadDimAlignedBuildDraft(const AppCommandState& st, double cursorWx, double 
 /// Updates \p st.dimLinearDraftVertical from cursor vs chord midpoint unless user locked with H/V.
 void CadDimLinearUpdateDraftOrientation(AppCommandState& st, double cursorWx, double cursorWy);
 /// \p vertical true = measure |ΔY| (vertical dimension line); false = measure |ΔX| (horizontal dim line).
-/// Locks orientation until the crosshair moves enough to clear the user lock.
+/// Holds until the dimension is placed, as in AutoCAD; the other letter or R changes it.
 void CadDimLinearApplyHVHotkey(AppCommandState& st, bool vertical, std::vector<std::string>& log);
 /// Live DIMLINEAR preview (\p st.active == DimLinear, \p st.dimPhase == WaitDimLinePt).
 bool CadDimLinearBuildDraft(AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
 /// Format a positive angle (radians) as \c D°M'S" with decimal seconds (survey style).
-std::string CadFormatAngleDegMinSecFromRad(float angleRad);
+std::string CadFormatAngleDegMinSecFromRad(double angleRad);
 /// Whole-circle bearing in **degrees** clockwise from north (e.g. from \ref BearingCwNorthDegFromMathAngleRad) as
 /// \c D°M'S" with decimal seconds; normalized to \c [0,360).
-std::string CadFormatBearingCwNorthDegMinSec(float bearingDegClockwiseFromNorth);
+std::string CadFormatBearingCwNorthDegMinSec(double bearingDegClockwiseFromNorth);
 /// Live DIMANGULAR preview (\p st.active == DimAngular, \p dimAngularPhase == WaitArc).
 bool CadDimAngularBuildDraft(const AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
 /// After vertex / ray / radius edits, re-place label along the angle bisector.
-void CadDimAngularSyncTextPlacement(CadAnnotation* ann, float modelUnitsPerPlottedInch);
+void CadDimAngularSyncTextPlacement(CadAnnotation* ann, double modelUnitsPerPlottedInch);
 /// Issue #1676: where a dimension's label is drawn in model space at the current annotation scale —
 /// the stored insertion point once the user has placed it, otherwise just beyond the dimension line
 /// at the current text height. Grips and label drags start from here.
 void CadDimModelSpaceLabelPosition(const AppCommandState& st, const CadAnnotation& a, double* x, double* y);
 /// After editing extension points or dimension offset, restore text from fixed (normal, tangent) offsets vs dim mid.
-void CadDimAlignedApplyInsFromLocalOffset(CadAnnotation* ann, float alongN, float alongT);
+void CadDimAlignedApplyInsFromLocalOffset(CadAnnotation* ann, double alongN, double alongT);
+/// Starts dragging grip \p which of an aligned or linear dimension (0 and 1 the measured points, 2 and 3 the ends of its
+/// line, 4 its text) from (\p x, \p y), in the dimension's own plane. False when it has no geometry to drag.
+bool BeginDimGrip(AppCommandState& st, int annotation, int which, double x, double y);
+/// Moves the aligned or linear dimension grip being dragged to (\p x, \p y), in the dimension's own plane.
+void ApplyDimGripPoint(AppCommandState& st, double x, double y);
+/// Puts the dimension being dragged back exactly as it was.
+void RestoreDimGripOriginal(AppCommandState& st);
 /// Recompute dimension text from current geometry (linear / aligned / angular).
 void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& style, const AngleDisplaySettings& angle);
+[[nodiscard]] std::string CadAnnotationResolvedText(const AppCommandState& st, const CadAnnotation& ann);
 
 // CadArc and CadEllipse are defined in CadEntities.hpp (shared with PaperSpace.hpp, ADR-013).
 
@@ -339,15 +368,15 @@ SelectedEntity::Type SelectionTypeForEntityKind(EntityKind kind);
 double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a);
 /// The height \p a is drawn at in model units: its style, and the current annotation scale when it
 /// is annotative (what a mirrored TEXT is re-placed by, issue #1700).
-float CadAnnotationDrawnTextHeight(const AppCommandState& st, const CadAnnotation& a);
+double CadAnnotationDrawnTextHeight(const AppCommandState& st, const CadAnnotation& a);
 /// A dimension whose size changed re-measures and re-places its text from its style.
 /// \p unitsPerPlottedInch is the space the dimension is drawn in: 0 (the default) for model space's
 /// drawing scale, 1 for a paper sheet, whose geometry is in plotted inches.
 void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a, double unitsPerPlottedInch = 0.0);
 /// REQ-103 STRETCH, model-space apply: each selected entity's points inside the window move by
 /// (dx,dy,dz). See the definition (CadCurveEditCommands.cpp) for the per-kind rule.
-void ApplyStretchToSelection(AppCommandState& st, float dx, float dy, float dz, float mnX, float mxX,
-                             float mnY, float mxY, bool rectInUcsPlane, std::vector<std::string>& log);
+void ApplyStretchToSelection(AppCommandState& st, double dx, double dy, double dz, double mnX, double mxX,
+                             double mnY, double mxY, bool rectInUcsPlane, std::vector<std::string>& log);
 
 // Optional batched polylines / arcs / ellipses for the viewport (nullptr = none).
 struct CadExtendedGeometryInput {
@@ -361,7 +390,7 @@ struct CadExtendedGeometryInput {
   /// states: it is exactly "the extra per-entity data the renderer needs". Null, or shorter than
   /// the circle store, means the missing entries are flat -- which is what every circle that
   /// predates REQ-312 is.
-  const std::vector<float>* circleNormals = nullptr;
+  const std::vector<double>* circleNormals = nullptr;
   const std::vector<CadEllipse>* ellipses = nullptr;
   const std::vector<EntityAttributes>* ellAttrs = nullptr;
   /// REQ-443 splines (NURBS curves), tessellated by the renderer to the view.
@@ -388,11 +417,11 @@ struct CadExtendedGeometryInput {
   const std::vector<EntityAttributes>* polylineAttrs = nullptr;
   /// REQ-316 / ADR-047: per-vertex bulge (parallel to polylineVerts, one per vertex). Null or
   /// empty means every polyline segment is straight — the pre-ADR-047 behaviour.
-  const std::vector<float>* polylineBulge = nullptr;
+  const std::vector<double>* polylineBulge = nullptr;
   /// REQ-325 / ADR-053: per-vertex curve-plane normal (stride 3, parallel to polylineVerts). Null
   /// or empty means every curved segment is flat (world +Z) — the pre-ADR-053 behaviour, and what
   /// every polyline that predates it still is.
-  const std::vector<float>* polylineNormal = nullptr;
+  const std::vector<double>* polylineNormal = nullptr;
   // Feature lines (REQ-087). Same four arrays, same shape — the renderer draws both through one
   // function, so a feature line cannot render differently from a polyline by accident.
   const std::vector<double>* featureLineVerts = nullptr;
@@ -400,7 +429,6 @@ struct CadExtendedGeometryInput {
   const std::vector<int>* featureLineOffsets = nullptr;
   const std::vector<uint8_t>* featureLineClosed = nullptr;
   const std::vector<EntityAttributes>* featureLineAttrs = nullptr;
-  const std::vector<CadLayerRow>* drawingLayers = nullptr;
   /// Sorted stable entity ids hidden by object isolation (REQ-084 (d), ADR-034); nullptr or empty
   /// means nothing is hidden. Carried here rather than as another `RenderScene` parameter — that
   /// signature is already long, and this struct is exactly "the extra per-entity data the renderer
@@ -417,6 +445,8 @@ struct CadExtendedGeometryInput {
   int currentAnnotationScaleIndex = -1;
   /// Patterned hatch linework, parallel to the filled regions handed to the renderer (REQ-043).
   const CadHatchDisplayGeometry* hatchDisplay = nullptr;
+  /// The patterns of hatches inside block inserts, which the renderer lays out itself.
+  const std::vector<hatchpat::Def>* hatchPatternLibrary = nullptr;
 };
 
 /// True when a CSR chain store (polylines, feature lines) holds at least one entity.
@@ -503,18 +533,18 @@ inline bool CadRightClickHoldIsMenu(double heldMs, int thresholdMs) {
 /// Visible text footprint using the frontend's font measurement when available.
 /// \p measure false skips the renderer measurement and returns the cheap estimated quad, for rejecting
 /// far-away text before paying for a Qt layout (hover picks run this for every annotation).
-void CadAnnotationTextPickQuad(const AppCommandState& st, const CadAnnotation& a, float* xs, float* ys,
+void CadAnnotationTextPickQuad(const AppCommandState& st, const CadAnnotation& a, double* xs, double* ys,
                                bool measure = true);
 /// Frame scale an MTEXT is drawn at in model space (issue #1667): the annotation-scale factor for an
 /// annotative MTEXT, else 1. See CadMtextDisplayFactor.
-float CadMtextModelDisplayFactor(const AppCommandState& st, const CadAnnotation& a);
+double CadMtextModelDisplayFactor(const AppCommandState& st, const CadAnnotation& a);
 /// The four corners of MTEXT \p a as drawn in model space — top-left, top-right, bottom-right,
 /// bottom-left — rotated with the text and scaled for an annotative MTEXT. Grips and outlines use these.
-void CadMtextDrawnCorners(const AppCommandState& st, const CadAnnotation& a, float xs[4], float ys[4]);
+void CadMtextDrawnCorners(const AppCommandState& st, const CadAnnotation& a, double xs[4], double ys[4]);
 /// MTEXT auto-height (issue #1667): the height of \p a's laid-out content at its frame width, in the stored
 /// frame's units (the drawing scale). Uses AppCommandState::measureMtextHeight when \p useFrontend and it is
 /// installed, else a word-wrap estimate. -1 when it cannot be measured.
-float CadMtextContentHeight(const AppCommandState& st, const CadAnnotation& a, bool useFrontend = true);
+double CadMtextContentHeight(const AppCommandState& st, const CadAnnotation& a, bool useFrontend = true);
 /// Sets \p a's frame height to its content height, keeping the insertion point and width, as AutoCAD
 /// sizes an MTEXT. Survey-point labels and non-MTEXT are untouched.
 void CadMtextFitHeight(const AppCommandState& st, CadAnnotation& a, bool useFrontend = true);
@@ -524,22 +554,22 @@ void CadMtextFitHeight(const AppCommandState& st, CadAnnotation& a, bool useFron
 }
 /// The grips of a frame-gripped MTEXT: the four drawn corners (as \ref CadMtextDrawnCorners), then the
 /// insertion point at index 4. Viewport grips, grip hit-testing and grip snapping all use these.
-void CadMtextGripPoints(const AppCommandState& st, const CadAnnotation& a, float xs[5], float ys[5]);
+void CadMtextGripPoints(const AppCommandState& st, const CadAnnotation& a, double xs[5], double ys[5]);
 /// Grip resize (issue #1667): the drawn corner opposite the dragged one stays at (\p fixedX, \p fixedY)
 /// and the dragged one follows (\p cursorX, \p cursorY), measured along the text's own axes, so a
 /// rotated MTEXT keeps its rotation and attachment. \p displayFactor comes from CadMtextModelDisplayFactor.
-void CadMtextResizeFromGrip(CadAnnotation& a, float displayFactor, float fixedX, float fixedY, float cursorX,
-                            float cursorY);
+void CadMtextResizeFromGrip(CadAnnotation& a, double displayFactor, double fixedX, double fixedY, double cursorX,
+                            double cursorY);
 // CadAnnotationHeightWorld and CadAnnotationRoughBounds are Document's (AnnotationBounds.hpp).
 
 /// Top-most annotation under point; -1 if none. Uses pixel tolerance from viewport half-height.
 /// \param ray When non-null (an orbited view), each annotation is tested where the camera ray meets
 ///        ITS OWN plane (z = insZ) rather than at \p wx, \p wy on the work plane (GitHub issue #564
 ///        §2). Null keeps the plan-view test exactly.
-int PickCadAnnotationAt(float wx, float wy, const AppCommandState& cmd, float orthoHalfHeightWorld,
-                        float viewportHeightPx, const ray3d::Ray* ray = nullptr);
-int PickCadTableAt(float wx, float wy, const AppCommandState& cmd, float orthoHalfHeightWorld,
-                   float viewportHeightPx);
+int PickCadAnnotationAt(double wx, double wy, const AppCommandState& cmd, float orthoHalfHeightWorld,
+                        double viewportHeightPx, const ray3d::Ray* ray = nullptr);
+int PickCadTableAt(double wx, double wy, const AppCommandState& cmd, float orthoHalfHeightWorld,
+                   double viewportHeightPx);
 void OpenTableCellEditor(AppCommandState& st, int tableIndex, int cellIndex);
 void CommitTableCellEditor(AppCommandState& st, std::vector<std::string>& log);
 void CancelTableCellEditor(AppCommandState& st);
@@ -547,14 +577,14 @@ void MigrateLegacyAnnotationTables(AppCommandState& st);
 
 /// ROTATE live preview angle (rad) about the base point: the angle a pick at the cursor would commit
 /// (RotateSession::onViewportPick), measured in the work plane.
-bool CadRotatePreviewTheta(const AppCommandState& cmd, float curX, float curY, double* outThetaRad);
+bool CadRotatePreviewTheta(const AppCommandState& cmd, double curX, double curY, double* outThetaRad);
 /// \c Kind::Scale, \c modifyPhase == NeedDestination — live scale from cursor (see \ref AppCommandState::scalePhase).
-bool CadScalePreviewFactor(const AppCommandState& cmd, float curX, float curY, float* outScale);
+bool CadScalePreviewFactor(const AppCommandState& cmd, double curX, double curY, double* outScale);
 
 /// The annotations a pick at the cursor would leave under the active MOVE/COPY, PASTE, ARRAY, SCALE,
 /// MIRROR or ROTATE step: ghost text for the viewport overlay, from the same scratch copy the
 /// wireframe preview draws (\ref BuildCadTransformPreviewScratch, issue #1700).
-void CadAnnotationCollectTransformPreviews(const AppCommandState& cmd, float curX, float curY,
+void CadAnnotationCollectTransformPreviews(const AppCommandState& cmd, double curX, double curY,
                                            std::vector<CadAnnotation>* out);
 
 
@@ -581,6 +611,7 @@ struct CadClipboard {
   std::string srcProjectFolder;         ///< UTF-8; tells apart two open projects that share a name (issue #726)
   std::string srcZone;                 ///< CS-MAP code of the source drawing; empty = none
   double      srcMetersPerUnit = 0.0;   ///< the source drawing's unit in meters; 0 = unknown
+  bool        srcTransformApplied = false;  ///< the source drawing is on ground coordinates (REQ-360), not its zone's grid
   double      srcOriginX = 0.0, srcOriginY = 0.0;  ///< the source drawing's document origin: world = local + origin
 
   bool empty() const {
@@ -596,8 +627,8 @@ struct CadClipboard {
 /// REQ-316 / ADR-047: keep the parallel per-vertex polyline bulge array the right length for the
 /// vertex list (3 floats per vertex). Entries added here default to 0 (a straight segment). Call
 /// after any operation that changes a polyline's vertex count without maintaining bulges itself.
-inline void SyncPolylineBulge(std::vector<float>& bulge, std::size_t vertsFloatCount) {
-  bulge.resize(vertsFloatCount / 3, 0.0f);
+inline void SyncPolylineBulge(std::vector<double>& bulge, std::size_t vertsFloatCount) {
+  bulge.resize(vertsFloatCount / 3, 0.0);
 }
 
 /// REQ-325 / ADR-053: keep the parallel per-vertex polyline curve-plane-normal array the right
@@ -605,14 +636,14 @@ inline void SyncPolylineBulge(std::vector<float>& bulge, std::size_t vertsFloatC
 /// (a flat/straight segment's normal is never consulted, but a uniform default keeps every entry
 /// a valid unit vector for docinvariants). Called at every site \ref SyncPolylineBulge already is —
 /// the two arrays' lengths must never drift apart, the same reason bulge itself is synced there.
-inline void SyncPolylineNormal(std::vector<float>& normal, std::size_t vertsFloatCount) {
+inline void SyncPolylineNormal(std::vector<double>& normal, std::size_t vertsFloatCount) {
   const std::size_t n = vertsFloatCount / 3;
   const std::size_t oldN = normal.size() / 3;
   normal.resize(n * 3);
   for (std::size_t i = oldN; i < n; ++i) {
-    normal[i * 3] = 0.f;
-    normal[i * 3 + 1] = 0.f;
-    normal[i * 3 + 2] = 1.f;
+    normal[i * 3] = 0.0;
+    normal[i * 3 + 1] = 0.0;
+    normal[i * 3 + 2] = 1.0;
   }
 }
 
@@ -667,6 +698,34 @@ struct DrawingGeometrySnapshot {
 /// otherwise grow for the life of the session. Ten matches the depth AutoCAD documents.
 constexpr size_t kUcsPreviousDepth = 10;
 
+/// How many previous views `ZOOM Previous` can step back through (issue #1799).
+/// Ten matches the depth AutoCAD documents, using the same bound as \ref kUcsPreviousDepth.
+constexpr size_t kViewPreviousDepth = 10;
+
+/// Camera snapshot captured before a navigation or ZOOM change, for `ZOOM Previous` (issue #1799).
+struct ViewHistoryEntry {
+  int spaceIndex = -1;
+  bool floatingViewport = false;
+  int floatingLayout = -1;
+  int floatingIndex = -1;
+  double vpModelCenterX = 0.0;
+  double vpModelCenterY = 0.0;
+  double vpScaleModelPerPaperIn = 1.0;
+  double panX = 0.0;
+  double panY = 0.0;
+  double panZ = 0.0;
+  float zoom = 1.f;
+  float azimuthDeg = 0.f;
+  float elevationDeg = 90.f;
+  float rollDeg = 0.f;
+  Camera::Projection projection = Camera::Projection::Orthographic;
+  float fovDeg = kDefaultFovDeg;
+};
+
+struct ScanCheck;  // CadPointCloudCompare.hpp
+struct ScanComparison;
+struct ScanClashes;
+
 /// Snapshot of all per-drawing data.  AppCommandState holds the live (active-tab) copy directly;
 /// switching tabs saves the active fields here and restores the target tab's snapshot.
 struct DrawingDocument {
@@ -699,7 +758,12 @@ struct DrawingDocument {
   /// condition in as strong a form as a one-model-view-per-tab application can state it.
   ucs::Ucs activeUcs;
   std::vector<ucs::Ucs> ucsPrevious;
+  std::vector<ViewHistoryEntry> viewPrevious;
   std::string activeViewName;
+  pointcloud::Slice pointCloudSlice;
+  std::shared_ptr<ScanComparison> pointCloudComparison;  ///< Tab-only, like the clashes: never saved.
+  std::shared_ptr<ScanClashes> pointCloudClashes;
+  ucs::Ucs pointCloudUcsBeforeSlice;
   bool ucsFollow = false;
   /// Per-drawing entity-id counter (REQ-076). Saved/restored with the tab so two open drawings
   /// number independently; see AppCommandState::nextEntityId for why undo never rewinds it.
@@ -776,7 +840,27 @@ constexpr int kRibbonTabGeolocationCtx = 12;
 
 /// REQ-171 point-cloud vertex colour source, chosen by the user (session-global — see
 /// `AppCommandState::pointCloudDisplay`).
-enum class PointCloudColorScheme : std::uint8_t { Rgb = 0, Solid = 1, Elevation = 2, Intensity = 3 };
+enum class PointCloudColorScheme : std::uint8_t { Rgb = 0, Solid = 1, Elevation = 2, Intensity = 3, Classification = 4, Comparison = 5 };
+
+/// How far the points of scans are from what they were compared with (issue #1953), to color them by.
+struct ScanDeviations {
+  struct Cloud {
+    std::shared_ptr<const CadPointCloud> cloud;
+    std::shared_ptr<const pointcloudcache::DeviationFile> file;        ///< for the points of its cache
+    std::shared_ptr<const std::vector<pointcloud::Deviation>> preview;  ///< for those of its preview
+    /// Those by \ref pointcloud::PointPriority, in order: for the preview the cloud has after a clip.
+    std::shared_ptr<const std::vector<std::pair<std::uint64_t, pointcloud::Deviation>>> byPlace;
+  };
+  std::vector<Cloud> clouds;
+  double farthest = 1.0;  ///< the distance the largest deviation stands for
+
+  /// The one for exactly \p cloud, or null.
+  [[nodiscard]] const Cloud* of(const std::shared_ptr<const CadPointCloud>& cloud) const {
+    for (const Cloud& c : clouds)
+      if (c.cloud == cloud) return &c;
+    return nullptr;
+  }
+};
 
 /// REQ-171 point-cloud display settings (session-global, not per-cloud — `CadPointCloud`'s payload
 /// is immutable, architecture §11.5, so mutable display prefs live here instead, same reasoning as
@@ -785,6 +869,9 @@ struct PointCloudDisplaySettings {
   float pointSizePx = 2.0f;                 // was the hardcoded glPointSize(2.0f) in ViewportRenderer
   int lodTargetPoints = 800000;             // was the file-local kTargetLodPoints constant
   PointCloudColorScheme colorScheme = PointCloudColorScheme::Rgb;
+  pointcloud::Slice slice;  ///< of the active drawing; `DrawingDocument` keeps those of the others (issue #1953)
+  std::shared_ptr<const ScanDeviations> deviations;  ///< of the active drawing, for PointCloudColorScheme::Comparison
+  double deviationTolerance = 0.1;
 };
 
 /// What the gizmo DOES — chosen by the user, unlike \ref CadGizmoMode which is derived (REQ-060
@@ -847,6 +934,13 @@ struct AppCommandState {
   /// ADR-0012: Active command session holding the command's own phase and scratch state.
   /// Dropped automatically on completion, Esc, or tool reset.
   std::unique_ptr<stepengine::CommandSession> activeSession;
+  /// Active nested transparent command ('BD, 'AD, 'SO, 'PN, etc.) feeding the parent session.
+  /// Esc pops only this session so the parent command stays alive.
+  std::unique_ptr<stepengine::TransparentSession> transparentSession;
+  /// A large coordinate was typed mid-command; the drawing origin shifts once that command ends (issue #1906).
+  bool originShiftWaiting = false;
+  /// A scan attached as the first thing in its drawing, until the view has gone to it (\ref TickPointCloudImport).
+  std::weak_ptr<const CadPointCloud> firstCloudToShow;
 
   template <typename T>
   [[nodiscard]] T* sessionAs() {
@@ -930,6 +1024,11 @@ struct AppCommandState {
     case Kind::MoveTinPoint:       return "SURFACEMOVEPOINT";
     case Kind::DelTinLine:         return "SURFDELLINE";
     case Kind::QuickProfile:       return "QUICKPROFILE";
+    case Kind::SurfaceLabelPick:      return "SURFLABEL";
+    case Kind::SurfaceLegendPick:     return "SURFACELEGEND";
+    case Kind::SurfaceVisibilityPick: return "SURFACEVISIBILITY";
+    case Kind::VolumeTablePick:       return "VOLTABLE";
+    case Kind::DrapePick:             return "DRAPE";
     case Kind::DesignateBreakline: return "DESIGNATEBREAKLINE";
     case Kind::DesignateBoundary:  return "DESIGNATEBOUNDARY";
     case Kind::InsertBlock:        return "INSERT";
@@ -952,6 +1051,18 @@ struct AppCommandState {
     case Kind::PipeFit:            return "PIPEFIT";
     case Kind::PipeSplit:          return "PIPESPLIT";
     case Kind::ExtractCenterline:  return "EXTRACTCENTERLINE";
+    case Kind::PointCloudClip:     return "POINTCLOUDCLIP";
+    case Kind::PointCloudClass:    return "POINTCLOUDCLASS";
+    case Kind::PointCloudPoint:    return "POINTCLOUDPOINT";
+    case Kind::PointCloudPipe:     return "POINTCLOUDPIPE";
+    case Kind::PointCloudSlice:    return "POINTCLOUDSLICE";
+    case Kind::PointCloudFlange:   return "POINTCLOUDFLANGE";
+    case Kind::PointCloudFace:     return "POINTCLOUDFACE";
+    case Kind::PointCloudEdge:     return "POINTCLOUDEDGE";
+    case Kind::PointCloudSteel:    return "POINTCLOUDSTEEL";
+    case Kind::PointCloudTank:     return "POINTCLOUDTANK";
+    case Kind::PointCloudPole:     return "POINTCLOUDPOLE";
+    case Kind::PointCloudFit:      return "POINTCLOUDFIT";
     case Kind::Move3d:             return "3DMOVE";
     case Kind::Rotate3d:           return "3DROTATE";
     case Kind::Scale3d:            return "3DSCALE";
@@ -1090,6 +1201,9 @@ struct AppCommandState {
   /// absolute plane placement through a point the user never aimed at. Starting at -1 makes the
   /// omission fail closed instead: a consumer that needs the kind checks for it.
   int viewportSnapPickKind = -1;
+  /// The snap is only the nearest spot on a solid's face or edge: wherever the cursor is over the solid, not a
+  /// point the user aimed at. A height being dragged ignores it (\ref CadSolidAxisPick).
+  bool viewportSnapPickNearest = false;
   /// Command-line log cache for the selectable read-only multiline (rebuilt each frame from \ref log).
   std::vector<char> commandLogCacheBytes;
   size_t commandLogLastSizeForAutoscroll = 0;
@@ -1124,7 +1238,7 @@ struct AppCommandState {
   /// Last ortho half-height / viewport height / MUP used for survey MTEXT auto-layout (re-run when zoom/size/MUP changes).
   float surveyLabelLayoutCacheHalfH = -1.f;
   float surveyLabelLayoutCacheVpHeightPx = -1.f;
-  float surveyLabelLayoutCacheMup = -1.f;
+  double surveyLabelLayoutCacheMup = -1.0;
   /// Viewport screen-size clamps for TEXT annotation rendering (from paper height × MUP).
   float viewportTextMinPx = 8.f;
   float viewportTextMaxPx = 160.f;
@@ -1311,14 +1425,14 @@ struct AppCommandState {
 
   /// Applied on the next viewport zoom processing step (needs framebuffer size).
   bool pendingZoomExtents = false;
+  bool pendingZoomAll = false;
+  bool pendingZoomObject = false;
   bool pendingZoomWindow = false;
   /// REQ-399: bring the main GoSurvey window to the foreground on the next frame (the main loop owns
   /// the main window handle, so this is a request rather than a direct call from the PDF viewer window).
   bool requestMainWindowFocus = false;
-  float pendingZoomMnX = 0.f;
-  float pendingZoomMxX = 0.f;
-  float pendingZoomMnY = 0.f;
-  float pendingZoomMxY = 0.f;
+  ray3d::Vec3 pendingZoomCorner{};    ///< ZOOM Window's first corner, and the one opposite it on screen
+  ray3d::Vec3 pendingZoomOpposite{};
 
 #include "draw/CadDrawStateFields.hpp"
 
@@ -1337,6 +1451,7 @@ struct AppCommandState {
 #include "connect/CadBlockConnectStateFields.hpp"
 
 #include "surface/CadSurfaceStateFields.hpp"
+#include "pointcloud/CadPointCloudStateFields.hpp"
 
   // --- Selection (idle box pick + move/copy/rotate) ---
   std::vector<SelectedEntity> selection;
@@ -1379,17 +1494,18 @@ struct AppCommandState {
                              // ellipse(0=center/1=major/2=minor)
 
   // Originals for RMB cancel.
-  float entityGripOrigX0 = 0.f, entityGripOrigY0 = 0.f, entityGripOrigX1 = 0.f, entityGripOrigY1 = 0.f; // line
-  float entityGripOrigCx = 0.f, entityGripOrigCy = 0.f, entityGripOrigR = 0.f; // circle/arc
-  float entityGripOrigStartRad = 0.f, entityGripOrigSweepRad = 0.f; // arc
+  double entityGripOrigX0 = 0.0, entityGripOrigY0 = 0.0, entityGripOrigX1 = 0.0, entityGripOrigY1 = 0.0; // line
+  double entityGripOrigCx = 0.0, entityGripOrigCy = 0.0, entityGripOrigR = 0.0; // circle
+  CadArc entityGripOrigArc;
+  bool entityGripArcTurned = false;  ///< the arc was dragged inside out, so its other end is under the cursor
 
   // Polyline: moved vertex index (into vertex accessors, not the flat array).
   int entityGripOrigPolylineXIdx = -1;
-  float entityGripOrigPolyVertX = 0.f, entityGripOrigPolyVertY = 0.f;
+  double entityGripOrigPolyVertX = 0.0, entityGripOrigPolyVertY = 0.0;
   /// REQ-316 / ADR-047: for an arc-segment (bulge) grip drag — the global vertex index whose bulge
   /// is being dragged, and its value before the drag, so RMB / Esc restores it.
   int entityGripOrigPolyBulgeVi = -1;
-  float entityGripOrigPolyBulge = 0.f;
+  double entityGripOrigPolyBulge = 0.0;
   /// Issue #1624: a polyline vertex the grip menu's Add Vertex inserted (global vertex index), being placed
   /// by this drag. RMB / Esc removes it again.
   int entityGripInsertedPolyVertex = -1;
@@ -1404,10 +1520,16 @@ struct AppCommandState {
     double offsetX = 0.0, offsetY = 0.0;
   };
   std::vector<GripCompanion> entityGripCompanions;
+  /// Issue #1908: the arcs of polylines whose ends move with this drag. As in AutoCAD, each still passes through the
+  /// middle it had when the grip was grabbed. RMB / Esc puts its bulge back.
+  struct GripArc {
+    int from = -1, to = -1;  ///< global vertex indices
+    double origBulge = 0.0;
+    ray3d::Vec3 middle;
+  };
+  std::vector<GripArc> entityGripArcs;
 
-  // Ellipse originals.
-  float entityGripOrigEllMajVx = 0.f, entityGripOrigEllMajVy = 0.f;
-  float entityGripOrigEllRatio = 0.f;
+  CadEllipse entityGripOrigEllipse;
 
   /// REQ-443: the whole spline as it was when a grip drag began, so RMB / Esc restores it exactly (a Fit
   /// spline's control points are re-derived on every drag step, so there is no single coordinate to put back).
@@ -1420,24 +1542,24 @@ struct AppCommandState {
   int alignLabelDragAlignment = -1;
   int alignLabelDragIndex = -1;
   alignment::StationOffsetLabel alignLabelDragOriginal;
-  float entityGripOrigEllCx = 0.f, entityGripOrigEllCy = 0.f;
-  float entityGripDownWorldX = 0.f; // reserved
-  float entityGripDownWorldY = 0.f; // reserved
+  double entityGripDownWorldX = 0.0; // reserved
+  double entityGripDownWorldY = 0.0; // reserved
 
   /// Base of the active grip stretch, in local storage coordinates: the grip's position when it was armed.
   /// ORTHO snaps the dragged point onto the H/V line through it, and a typed distance runs along that axis
   /// (REQ-047). Set when the grip is armed; only meaningful while \c entityGripMoveActive.
-  float entityGripAnchorX = 0.f;
-  float entityGripAnchorY = 0.f;
+  double entityGripAnchorX = 0.0;
+  double entityGripAnchorY = 0.0;
+  double entityGripAnchorZ = 0.0;  ///< set for the grips of arcs and ellipses, which may be tilted (issue #1908)
   /// A distance typed on the command line while a grip is armed pins the grip that far along the ORTHO axis
   /// the crosshair indicates, so the cursor stops driving it until the drag is committed or canceled.
   bool  entityGripTypedDistanceValid = false;
-  float entityGripTypedX = 0.f;
-  float entityGripTypedY = 0.f;
+  double entityGripTypedX = 0.0;
+  double entityGripTypedY = 0.0;
   /// Distance from \c entityGripAnchor to the (ORTHO-constrained, snap-aware) point the grip is currently
   /// being dragged to. Written by the viewport drag each frame so the cursor's dynamic-input box can show
   /// the live stretch distance (REQ-024).
-  float entityGripLiveDistance = 0.f;
+  double entityGripLiveDistance = 0.0;
 
   // --- Grip hover menu (REQ-356): Lengthen/Stretch for a line-endpoint grip ---
   /// Set when the drag was armed via the hover menu's "Lengthen" item rather than a plain click-drag:
@@ -1446,8 +1568,8 @@ struct AppCommandState {
   bool entityGripLengthenMode = false;
   /// Unit vector from the FIXED endpoint toward the grip being dragged, at the moment "Lengthen" was
   /// chosen — the line's own angle, frozen for the rest of this drag.
-  float entityGripLengthenDirX = 0.f;
-  float entityGripLengthenDirY = 0.f;
+  double entityGripLengthenDirX = 0.0;
+  double entityGripLengthenDirY = 0.0;
   /// Dwell timer + identity for the grip hover menu: which selected line-endpoint grip (if any) the
   /// cursor is currently resting on, used to open the Lengthen/Stretch popup after ~0.5s and to reset
   /// the timer the instant the hovered grip changes (REQ-356).
@@ -1480,8 +1602,39 @@ GOSURVEY_STATIC_ASSERT_DOUBLE_STORE(DrawingContent, userCirclesCxCyZR);
 GOSURVEY_STATIC_ASSERT_DOUBLE_STORE(DrawingContent, userPolylineVerts);
 #undef GOSURVEY_STATIC_ASSERT_DOUBLE_STORE
 
-inline float DefaultAnnotationTextHeightWorld(const AppCommandState& st) {
+inline double DefaultAnnotationTextHeightWorld(const AppCommandState& st) {
   return st.drawing.defaultPlottedTextHeightInches * st.drawing.modelUnitsPerPlottedInch;
+}
+
+/// The plane the arc leaving polyline vertex \p va turns in, with that vertex at its origin (issue #1908). World XY
+/// unless the polyline was mirrored or tilted.
+[[nodiscard]] inline ucs::Ucs CadPolylineArcPlane(const DrawingContent& d, std::size_t va) {
+  const CadPolyVertex a = d.vertex(va);
+  const std::size_t n = va * 3;
+  const bool has = n + 2 < d.userPolylineVertsNormal.size();
+  return CurvePlane(a.x, a.y, a.z, has ? d.userPolylineVertsNormal[n] : 0.0, has ? d.userPolylineVertsNormal[n + 1] : 0.0,
+                    has ? d.userPolylineVertsNormal[n + 2] : 1.0);
+}
+
+/// The bulge that takes the arc between polyline vertices \p va and \p vb through \p p. 0 when the three are in line.
+[[nodiscard]] inline double CadPolylineBulgeThrough(const DrawingContent& d, std::size_t va, std::size_t vb, const ray3d::Vec3& p) {
+  const ucs::Ucs plane = CadPolylineArcPlane(d, va);
+  const CadPolyVertex b = d.vertex(vb);
+  const ucs::Point2D mid = ucs::WorldToPlane(plane, p), end = ucs::WorldToPlane(plane, {b.x, b.y, b.z});
+  return ArcBulgeThrough(0.0, 0.0, mid.x, mid.y, end.x, end.y);
+}
+
+/// The middle of the arc between polyline vertices \p va and \p vb. False for a straight segment.
+[[nodiscard]] inline bool CadPolylineArcMiddle(const DrawingContent& d, std::size_t va, std::size_t vb, ray3d::Vec3* out) {
+  const double bulge = va < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[va] : 0.0;
+  const ucs::Ucs plane = CadPolylineArcPlane(d, va);
+  const CadPolyVertex b = d.vertex(vb);
+  const ucs::Point2D end = ucs::WorldToPlane(plane, {b.x, b.y, b.z});
+  if (bulge == 0.0 || (end.x == 0.0 && end.y == 0.0))
+    return false;
+  // It stands half the chord times the bulge off the chord's middle, on its right.
+  *out = ucs::PlaneToWorld(plane, {0.5 * (end.x + bulge * end.y), 0.5 * (end.y - bulge * end.x)});
+  return true;
 }
 
 /// REQ-316 / ADR-047: call `fn(seg, midX, midY, midZ)` for every ARC segment of polyline `pi`, with
@@ -1503,20 +1656,9 @@ inline void CadForEachPolylineArcMidGrip(const AppCommandState& st, int pi, F&& 
     const int vb = (s == (v1 - v0) - 1) ? v0 : v0 + s + 1;  // wrap on the closing segment
     if (static_cast<std::size_t>(vb) * 3 + 2 >= st.drawing.userPolylineVerts.size())
       break;
-    const float bulge = static_cast<std::size_t>(va) < st.drawing.userPolylineVertsBulge.size()
-                            ? st.drawing.userPolylineVertsBulge[static_cast<std::size_t>(va)]
-                            : 0.f;
-    if (bulge == 0.f)
-      continue;
-    const std::size_t A = static_cast<std::size_t>(va), B = static_cast<std::size_t>(vb);
-    const BulgeArcSpan arc = BulgeArc(st.drawing.vertex(A).x, st.drawing.vertex(A).y,
-                                      st.drawing.vertex(B).x, st.drawing.vertex(B).y,
-                                      static_cast<double>(bulge));
-    if (!arc.valid)
-      continue;
-    const double mid = arc.startAngle + arc.sweep * 0.5;
-    fn(s, static_cast<float>(arc.cx + arc.radius * std::cos(mid)),
-       static_cast<float>(arc.cy + arc.radius * std::sin(mid)), st.drawing.vertex(A).z);
+    ray3d::Vec3 mid;
+    if (CadPolylineArcMiddle(st.drawing, static_cast<std::size_t>(va), static_cast<std::size_t>(vb), &mid))
+      fn(s, mid.x, mid.y, mid.z);
   }
 }
 
@@ -1537,16 +1679,16 @@ inline void CadForEachPolylineEdgeMidGrip(const AppCommandState& st, int pi, F&&
     const int vb = (s == (v1 - v0) - 1) ? v0 : v0 + s + 1;
     if (static_cast<std::size_t>(vb) >= st.drawing.vertexCount() || static_cast<std::size_t>(va) >= st.drawing.vertexCount())
       break;
-    const float bulge = static_cast<std::size_t>(va) < st.drawing.userPolylineVertsBulge.size()
-                            ? st.drawing.userPolylineVertsBulge[static_cast<std::size_t>(va)] : 0.f;
-    if (bulge != 0.f)
+    const double bulge = static_cast<std::size_t>(va) < st.drawing.userPolylineVertsBulge.size()
+                            ? st.drawing.userPolylineVertsBulge[static_cast<std::size_t>(va)] : 0.0;
+    if (bulge != 0.0)
       continue;
     const auto a = st.drawing.vertex(static_cast<std::size_t>(va));
     const auto b = st.drawing.vertex(static_cast<std::size_t>(vb));
     if (a.x == b.x && a.y == b.y)  // vertical in plan (3D polyline): the grip would sit on both vertex grips
       continue;
-    fn(s, static_cast<float>(0.5 * (a.x + b.x)), static_cast<float>(0.5 * (a.y + b.y)),
-       static_cast<float>(0.5 * (a.z + b.z)));
+    fn(s, 0.5 * (a.x + b.x), 0.5 * (a.y + b.y),
+       static_cast<double>(0.5 * (a.z + b.z)));
   }
 }
 
@@ -1584,6 +1726,8 @@ inline void CadCircleGripPoint(double cx, double cy, double r, int which, double
 
 
 #include "pointcloud/CadPointCloudCommands.hpp"
+#include "pointcloud/CadPointCloudCompare.hpp"
+#include "pointcloud/CadPointCloudFit.hpp"
 
 
 void EnsureEntityIds(AppCommandState& st);
@@ -1606,6 +1750,135 @@ void EnsureEntityIds(AppCommandState& st);
 /// Capture the active tab's current geometry into the undo stack; clears redo stack; trims to undoHistoryMaxSize.
 void PushUndoSnapshot(AppCommandState& st, const std::string& description);
 
+// Field-to-Finish live rebuild & edit-lock helpers (issue #1860; implemented in src/commands/f2f/CadFieldToFinishCommands.cpp).
+struct FieldToFinishRebuildSummary {
+  std::size_t stringsBuilt = 0;
+  std::size_t symbolsBuilt = 0;
+  std::size_t pointsStyled = 0;
+  std::size_t unmatchedPoints = 0;
+  std::size_t curvesFitted = 0;       ///< Arcs fitted without PC/PT codes (issue #1864).
+  std::size_t buildingsSquared = 0;   ///< Buildings squared to exact 90° by least squares (issue #1865).
+  std::size_t utilityStructures = 0;  ///< Utility structures built from rim/invert shots (issue #1866).
+  std::size_t utilityPipes = 0;       ///< Gravity utility pipes built between structures (issue #1866).
+  std::size_t treesBuilt = 0;         ///< Trees built with scaled symbols, canopies, and labels (issue #1867).
+};
+FieldToFinishRebuildSummary RebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log = nullptr,
+                                                 bool forceEvenIfAutoOff = false, bool syncLayerStyles = false);
+[[nodiscard]] bool CadEntityFieldToFinishLocked(const AppCommandState& st, const SelectedEntity& e,
+                                                std::string* outKey = nullptr);
+[[nodiscard]] std::string FieldToFinishLockMessage(const char* action, std::string_view key);
+std::size_t DetachSelectedFieldToFinishEntities(AppCommandState& st, std::vector<std::string>* log = nullptr);
+FieldToFinishRebuildSummary RelinkAndRebuildFieldToFinish(AppCommandState& st, std::vector<std::string>* log = nullptr);
+void MigrateFieldToFinishPointId(AppCommandState& st, int oldPointId, int newPointId);
+/// Breaklines the surface is built from: the ones designated on it and, when it follows Field to Finish, the live ones.
+[[nodiscard]] int SurfaceBreaklineCount(const AppCommandState& st, const CadSurface& surface);
+bool CreateOrLinkFieldToFinishSurface(AppCommandState& st, const std::string& surfaceName = {},
+                                      std::vector<std::string>* log = nullptr);
+[[nodiscard]] GoSurvey::Survey::f2f::FieldReviewThresholds EffectiveFieldReviewThresholds(const AppCommandState& st);
+[[nodiscard]] std::vector<GoSurvey::Survey::f2f::FieldReviewItem> RunFullFieldReview(
+    const AppCommandState& st, std::size_t* outDismissedCount = nullptr);
+bool DismissFieldReviewItem(AppCommandState& st, const std::string& itemKey, std::vector<std::string>* log = nullptr);
+std::size_t RestoreDismissedFieldReviewItems(AppCommandState& st, std::vector<std::string>* log = nullptr);
+bool FocusFieldReviewItem(AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewItem& item,
+                          float viewportAspect = 1.6f, int focusPointId = 0);
+[[nodiscard]] std::vector<GoSurvey::Survey::f2f::FieldReviewResolution> SuggestResolutionsForFieldReviewItem(
+    const AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewItem& item);
+bool ApplyFieldReviewResolution(AppCommandState& st, const GoSurvey::Survey::f2f::FieldReviewResolution& resolution,
+                                std::vector<std::string>* log = nullptr);
+/// Stores a non-destructive code override for \p pointId without rewriting SurveyPoint::rawDescription (#1862).
+bool ApplyFieldCodeOverride(AppCommandState& st, int pointId, const std::string& correctedRaw,
+                            const std::string& rememberFromCode = {}, const std::string& rememberToCode = {},
+                            std::vector<std::string>* log = nullptr);
+/// Applies non-destructive code overrides to every point in the drawing matching \p fromBaseCode (#1862).
+/// Preserves every point's rawDescription untouched; optionally saves the alias for future imports.
+std::size_t FixAllTypoCodeOccurrences(AppCommandState& st, const std::string& fromBaseCode,
+                                      const std::string& toCode, bool rememberAlias,
+                                      std::vector<std::string>* log = nullptr);
+/// Removes a remembered typo alias from the active drawing library and rebuilds Field-to-Finish (#1862).
+bool RemoveRememberedTypoAlias(AppCommandState& st, const std::string& fromBaseCode,
+                               std::vector<std::string>* log = nullptr);
+
+/// One user-confirmed or auto-matched photo assignment ready to copy into Photos/ and link to a survey point (#1868).
+struct FieldPhotoAssignRequest {
+  std::string sourcePath;
+  int pointId = 0;
+  GoSurvey::Survey::PhotoMatchSource matchSource = GoSurvey::Survey::PhotoMatchSource::Manual;
+  double matchDistance = 0.0;
+  GoSurvey::Survey::ExifMetadata exif;
+  std::string caption;
+};
+
+[[nodiscard]] GoSurvey::Survey::ExifMetadata ReadFieldPhotoExifFromFile(const std::string& absPath);
+[[nodiscard]] std::string ComputeFieldPhotoFileHash(const std::string& absPath);
+[[nodiscard]] std::string ResolveFieldPhotoAbsolutePath(const AppCommandState& st,
+                                                        const GoSurvey::Survey::FieldPhotoLink& link);
+[[nodiscard]] std::vector<std::string> ScanFieldPhotoFolder(const std::string& folderPath, bool recursive = false);
+[[nodiscard]] GoSurvey::Survey::PhotoMatchReport MatchFieldPhotoFiles(const AppCommandState& st,
+                                                                      const std::vector<std::string>& filePaths,
+                                                                      double maxGpsDistance = 25.0);
+[[nodiscard]] double DefaultFieldPhotoGpsRadius(int drawingInsUnits);
+int AttachFieldPhotos(AppCommandState& st, const std::vector<FieldPhotoAssignRequest>& requests,
+                      std::vector<std::string>& log);
+void MaterializePendingFieldPhotosForSave(AppCommandState& st, const std::string& savedDrawingPath,
+                                          std::vector<std::string>* log = nullptr);
+bool ReassignFieldPhoto(AppCommandState& st, const std::string& linkId, int newPointId,
+                        std::vector<std::string>& log);
+bool UpdateFieldPhotoCaption(AppCommandState& st, const std::string& linkId, const std::string& caption,
+                             std::vector<std::string>& log);
+bool RemoveFieldPhoto(AppCommandState& st, const std::string& linkId, std::vector<std::string>& log);
+[[nodiscard]] std::vector<GoSurvey::Survey::FieldPhotoLink> FieldPhotosForPoint(const AppCommandState& st, int pointId);
+
+/// Options controlling how a drawing is rebuilt through a different code library / client standard (#1863).
+struct StandardRebuildOptions {
+  GoSurvey::Survey::f2f::DetachedContentPolicy detachedPolicy =
+      GoSurvey::Survey::f2f::DetachedContentPolicy::PreserveDetached;
+  bool preserveRememberedAliases = true;
+  bool autoCreateMissingBlockDefs = true;
+};
+/// Rebuilds the active drawing through \p targetLibrary in one undo step without mutating point IDs,
+/// coordinates, or rawDescription (#1863).
+bool RebuildDrawingWithCodeLibrary(AppCommandState& st, const GoSurvey::Survey::f2f::FieldCodeLibrary& targetLibrary,
+                                   const StandardRebuildOptions& opts = {}, std::vector<std::string>* log = nullptr,
+                                   FieldToFinishRebuildSummary* outSummary = nullptr);
+/// Exports a copy of \p sourceState rebuilt through \p targetLibrary to \p outputPath (DWG/DXF) so two
+/// client CAD standard deliverables exist side by side without modifying the active drawing (#1863).
+bool ExportDrawingWithCodeLibrary(const AppCommandState& sourceState,
+                                  const GoSurvey::Survey::f2f::FieldCodeLibrary& targetLibrary,
+                                  const StandardRebuildOptions& opts, const std::string& outputPath,
+                                  std::vector<std::string>* log = nullptr, std::string* err = nullptr);
+
+/// Summary returned after re-reducing raw observations and syncing survey points (issue #1861).
+struct RawObsRecomputeSummary {
+  std::size_t shotsUpdated = 0;
+  std::size_t pointsMoved = 0;
+  std::size_t skippedHandEdited = 0;
+  double maxDeltaZ = 0.0;
+  double maxDist3d = 0.0;
+};
+/// Current OS username for raw-observation audit entries (issue #1861).
+[[nodiscard]] std::string CurrentRawObsUserName();
+/// Imports a Carlson/TDS RW5 raw observation file into the drawing, reduces shots, creates/updates
+/// SurveyPoints in one undo step, preserves raw observations, and rebuilds Field-to-Finish (#1861).
+bool ImportRw5RawObservations(AppCommandState& st, const std::string& path, bool runAutoF2f = true,
+                              std::vector<std::string>* log = nullptr, std::string* err = nullptr);
+/// Changes the rod height (HR) for the selected shot indices in one undo step, recomputes affected
+/// points/linework/surfaces, and appends an audit trail entry (#1861).
+bool EditRawShotRodHeightByIndices(AppCommandState& st, const std::vector<std::size_t>& shotIndices,
+                                   double newRodHeight, bool overwriteHandEdited = false,
+                                   const std::string& userName = {}, std::vector<std::string>* log = nullptr,
+                                   RawObsRecomputeSummary* outSummary = nullptr);
+/// Changes the rod height (HR) for every raw shot with pointId in [fromPointId, toPointId] in one undo step (#1861).
+bool EditRawShotRodHeightRange(AppCommandState& st, int fromPointId, int toPointId, double newRodHeight,
+                               bool overwriteHandEdited = false, const std::string& userName = {},
+                               std::vector<std::string>* log = nullptr,
+                               RawObsRecomputeSummary* outSummary = nullptr);
+/// Changes the instrument height (HI) for a setup in one undo step, recomputes all affected shots
+/// (including downstream traverse setups), and appends an audit trail entry (#1861).
+bool EditRawSetupInstrumentHeight(AppCommandState& st, int setupIndex, double newHi,
+                                  bool overwriteHandEdited = false, const std::string& userName = {},
+                                  std::vector<std::string>* log = nullptr,
+                                  RawObsRecomputeSummary* outSummary = nullptr);
+
 /// Capture / restore the whole model-geometry set as a value (same fields the undo stack uses).
 /// Public so the block editor (ADR-043) can stash the drawing while a definition is edited in place.
 [[nodiscard]] DrawingGeometrySnapshot CadCaptureGeometrySnapshot(const AppCommandState& st,
@@ -1624,7 +1897,13 @@ bool CanUndo(const AppCommandState& st);
 bool CanRedo(const AppCommandState& st);
 
 
+/// Refreshes dynamic point tables from their points and groups: values, rows, and split segments.
+void RefreshSurveyPointTableValues(AppCommandState& st);
+/// Erases table \p tableIndex, keeping the selection and an open cell editor in step.
+void EraseCadTableAtIndex(AppCommandState& st, size_t tableIndex);
+
 inline void BumpCadGpuCache(AppCommandState& st) {
+  RefreshSurveyPointTableValues(st);
   ++st.cadGpuRevision;
   ++st.cadGpuCacheRevision;
 }
@@ -1648,6 +1927,7 @@ void EnsureAttrCounts(AppCommandState& st);
 #include "layers/CadLayerStyleCommands.hpp"
 
 #include "annotation/CadAnnotationCommands.hpp"
+#include "f2f/CadFieldLegendCommands.hpp"
 
 
 #include "selection/CadSelectionCommands.hpp"
@@ -1665,6 +1945,162 @@ void StartPolylineCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartPolyline3dCommand(AppCommandState& st, std::vector<std::string>& log);
 /// REQ-398 — GRADING: side slopes from a feature line baseline out to a surface.
 void StartGradingCommand(AppCommandState& st, std::vector<std::string>& log);
+/// Issue #813: what a Grading Optimization run reads. The TINs are shared, not copied: a surface's TIN is replaced
+/// wholesale and never written through, so a worker thread may read these while the drawing moves on.
+struct GradingOptimizationInputs {
+  std::string groundName, groupName;
+  std::shared_ptr<const CadTin> ground, design;
+  double targetNetFt3 = 0.0;
+};
+/// Issue #813: checks the ground, the group and the target, and fills \p out for a run. On refusal returns false and
+/// puts the reason in \p why. GRADINGOPTIMIZE and the Grading Optimization window both start here.
+[[nodiscard]] bool PrepareGradingOptimization(const AppCommandState& st, const std::string& groundName,
+                                              const std::string& groupName, double targetNetYd3,
+                                              GradingOptimizationInputs* out, std::string* why);
+/// ADR-0019: a grading group's members and sources resolved to plain data, so a worker can move the group without
+/// touching the drawing. Fixed members stay put; Slope members re-run their side slopes; Hard-edge members, and
+/// gradings whose target surface is missing, move whole.
+struct GradingOptimizationPlan;
+namespace GoSurvey::Terrain {
+struct GradingOptimizationResult;
+struct GradingOptimizationStep;
+}  // namespace GoSurvey::Terrain
+/// Issue #1783 / ADR-0019: how one rule fared on an answer. `excess` is how far past the rule it is, in the rule's own
+/// unit (ft, % or degrees), and infinite when the rule cannot be measured.
+struct GradingRuleStatus {
+  int number = 0;  ///< as GRADINGRULE lists it; 0 for a drain's own rule
+  std::string label, detail;
+  std::string type, appliesTo, value;  ///< the label in columns, for the window's Rules table
+  bool must = true, met = true;
+  double excess = 0.0;    ///< how far off, in the rule's own unit (ft, % or deg); infinite when it cannot be judged
+  double severity = 0.0;  ///< excess over its unit's scale (0.1 ft, 1 %, 10 deg), so rules of any unit compare
+};
+/// The group's rules: as GRADINGRULE set them, or Must drain alone until they are first edited.
+[[nodiscard]] std::vector<CadGradingRule> EffectiveGradingRules(const CadSurface& group);
+/// ADR-0019: one answer's move. `shape` sets each unit's own move (see GradingOptimizationPlan::Unit); `offset` then
+/// raises every unit together along its closest-to-uniform raise, which is how the net target is met.
+struct GradingMove {
+  std::vector<double> shape;  ///< empty means all zero
+  double offset = 0.0;
+};
+/// Builds the plan for \p groupName, or returns null with the reason in \p why (no such group, every member Fixed or
+/// held). \p rigid is the v1 behaviour: only the group's strips move and every footprint stays.
+[[nodiscard]] std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(
+    const AppCommandState& st, const std::string& groupName, bool rigid, std::string* why, bool drainage = false);
+/// ADR-0019: what a Grading Optimization run reads from the drawing, as text: the surfaces, every group's members,
+/// modes, edges, locks and rules, the drains, and the elevations of the groups' source lines. A change in it means a
+/// search must start again.
+[[nodiscard]] std::string GradingOptimizationInputsSignature(const AppCommandState& st);
+/// ADR-0019: the feature lines that name \p group's members: each member's own line and, for a grading, its baseline.
+[[nodiscard]] std::vector<std::uint64_t> GradingMemberLines(const AppCommandState& st, const CadSurface& group);
+/// The elevation of the vertex \p lock holds, or false when its line is gone or no vertex is where it was locked.
+[[nodiscard]] bool GradingLockElevation(const AppCommandState& st, const CadGradingVertexLock& lock, double* z);
+/// Where the views draw a lock: each locked vertex, and each Fixed member at the middle of its footprint.
+struct GradingLockMark {
+  double x = 0.0, y = 0.0, z = 0.0;  ///< drawing-local
+  bool wholeMember = false;          ///< a Fixed member rather than one vertex
+};
+[[nodiscard]] std::vector<GradingLockMark> GradingGroupLockMarks(const AppCommandState& st, const CadSurface& group);
+/// A drain on a grading group, as the Grading Optimization window marks it.
+struct GradingDrainMark {
+  std::string name;
+  double x = 0.0, y = 0.0;  ///< drawing-local
+  bool fixedRim = false;    ///< its rim is Fixed, so it is a lock as well
+};
+/// Every drain as an outlet for the ponding check: drawing-local x, y pairs. Water that reaches one drains away.
+[[nodiscard]] std::vector<double> GradingDrainOutletsXy(const AppCommandState& st);
+/// The drawing's drains that lie on one of \p group's members.
+[[nodiscard]] std::vector<GradingDrainMark> GradingGroupDrainMarks(const AppCommandState& st, const CadSurface& group);
+/// Where a drain's symbol sits: on a grading group's grade at the drain when one covers it, else at its rim or the
+/// middle of its range, else 0.
+[[nodiscard]] double GradingDrainElevation(const AppCommandState& st, const CadDrain& drain);
+/// Judges the plan's answer \p move against its rules. Empty when the trial cannot be built.
+[[nodiscard]] std::vector<GradingRuleStatus> JudgeGradingPlanAt(const GradingOptimizationPlan& plan,
+                                                                const GradingMove& move, const CadTin& ground,
+                                                                double pondingMinDepthFt);
+/// ADR-0019: one answer of the search: its move, its volumes, how it fares on the rules, and how far it moves the
+/// drawn design (RMS over the units' vertices).
+struct GradingAnswer {
+  GradingMove move;
+  double cutFt3 = 0.0, fillFt3 = 0.0, netFt3 = 0.0;
+  std::vector<GradingRuleStatus> rules;
+  int mustBroken = 0, shouldBroken = 0;             ///< how many Must and Should rules it breaks
+  double mustSeverity = 0.0, shouldSeverity = 0.0;  ///< their summed severity (see GradingRuleStatus)
+  double changeFt = 0.0;
+};
+struct GradingSearchResult {
+  bool succeeded = false, cancelled = false;
+  std::string message;
+  std::vector<GradingAnswer> answers;  ///< best first, up to three that differ
+  double targetNetFt3 = 0.0;
+  int evaluations = 0, starts = 0;
+};
+/// ADR-0019: the multi-start search for the answer that meets the net target with the least earthwork, breaking the
+/// rules least, within \p settings' tolerance and time limit. \p onCandidate sees every answer judged, on the
+/// calling thread.
+[[nodiscard]] GradingSearchResult SearchGradingGroup(const GradingOptimizationPlan& plan, const CadTin& ground,
+                                                     double targetNetFt3, const CadGradingOptimizeSettings& settings,
+                                                     const std::atomic<bool>* cancel,
+                                                     const std::function<void(const GradingAnswer&)>& onCandidate);
+/// True when \p a ranks above \p b: fewer broken Must rules (by how far), then Should, then less earthwork, then
+/// less change from the drawn design. The search ranks by it, and so does the window's chart.
+[[nodiscard]] bool GradingAnswerBetter(const GradingAnswer& a, const GradingAnswer& b);
+/// Judges one move: volumes and rules, the drain rule on a raster of \p pictureCells. \p ok is false, with why, when
+/// the move cannot be built.
+[[nodiscard]] GradingAnswer JudgeGradingAnswer(const GradingOptimizationPlan& plan, const CadTin& ground,
+                                               const GradingMove& move, double pondingMinDepthFt, int pictureCells,
+                                               bool* ok, std::string* why);
+/// True, with the lift in \p dzFt, when the plan has one unit that only shifts, so the move is one number.
+[[nodiscard]] bool GradingMoveIsShift(const GradingOptimizationPlan& plan, const GradingMove& move, double* dzFt);
+/// One line per unit: "\"Pad Edge\": raise 0.9163 ft, tilted 1.20% falling toward 45 deg".
+[[nodiscard]] std::vector<std::string> DescribeGradingMove(const GradingOptimizationPlan& plan,
+                                                           const GradingMove& move, int precision);
+/// How \p move moves each of the group's members, parallel to them: its unit's move ("raise 0.9163 ft, tilted ..."),
+/// or why it stays put.
+[[nodiscard]] std::vector<std::string> DescribeGradingMemberMoves(const GradingOptimizationPlan& plan,
+                                                                  const GradingMove& move, int precision);
+/// ADR-0019: a grading group's member as the Grading Optimization window lists it.
+struct GradingMemberRow {
+  std::string name;  ///< its feature line's name
+  CadGradingGroupMember::Mode mode = CadGradingGroupMember::Mode::Auto;
+  CadGradingGroupMember::Edge edge = CadGradingGroupMember::Edge::Slope;
+  bool hasSlopes = false;  ///< a grading, or an infill on one: its edge can re-run
+  bool missing = false;    ///< its feature line is gone, so nothing about it can be set
+};
+/// One row per member of \p group, in order.
+[[nodiscard]] std::vector<GradingMemberRow> GradingGroupMemberRows(const AppCommandState& st, const CadSurface& group);
+/// ADR-0019: previews or applies answer \p pick of \p search and reports it as GRADINGOPTIMIZE does. Apply is one
+/// undo step; the typed command and the window both finish here.
+struct GradingDrainageOutcome;
+void FinishGradingOptimization(AppCommandState& st, const std::string& groupName, const GradingOptimizationPlan& plan,
+                               const CadTin& ground, const GradingSearchResult& search, size_t pick,
+                               const CadGradingOptimizeSettings& settings, bool previewOnly,
+                               std::vector<std::string>& log, const GradingDrainageOutcome* prepared = nullptr);
+/// ADR-0020: \p answer with the group's Auto infills regraded so every point drains, as GRADINGOPTIMIZE's Drainage
+/// option makes it: its volumes and rules, the regraded group, and the valleys and ridges it drew.
+struct GradingDrainedAnswer {
+  bool ran = false;                    ///< false: nothing was regraded, and report says why
+  bool meetsNet = false;
+  double netMissFt3 = 0.0;
+  GradingAnswer answer;                ///< the move as given, with the regraded group's volumes and rules
+  std::shared_ptr<const CadTin> tin;   ///< the regraded group
+  std::shared_ptr<const GradingDrainageOutcome> outcome;
+  std::vector<std::vector<double>> valleys, ridges;  ///< drawing-local XYZ polylines
+  int points = 0, draining = 0;        ///< interior points traced, and how many of them reach an outlet
+  std::vector<std::string> report;     ///< what GRADINGOPTIMIZE says about it
+};
+[[nodiscard]] bool GradingDrainedBetter(const GradingDrainedAnswer& a, const GradingDrainedAnswer& b);
+[[nodiscard]] GradingDrainedAnswer DrainGradingAnswer(const GradingOptimizationPlan& plan, const CadTin& ground,
+                                                      const GradingAnswer& answer, double targetNetFt3,
+                                                      const CadGradingOptimizeSettings& settings,
+                                                      const std::atomic<bool>* cancel);
+/// The plan's rules, with their columns but not yet judged (every one counts as met).
+[[nodiscard]] std::vector<GradingRuleStatus> UnjudgedGradingRules(const GradingOptimizationPlan& plan);
+/// The group surface moved by \p move, or null with why.
+[[nodiscard]] std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan,
+                                                                   const GradingMove& move, std::string* why);
+/// Issue #1783: a drain's rim as its label shows it: "RIM 101.50", "RIM 101.00 to 102.00" or "RIM FREE".
+[[nodiscard]] std::string DrainRimText(const CadDrain& drain, int precision);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartEllipseCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartSplineCommand(AppCommandState& st, std::vector<std::string>& log);
@@ -1682,8 +2118,9 @@ void StartTableCommand(AppCommandState& st, std::vector<std::string>& log);
 /// ADDPOINTTABLE (REQ-474): opens the point table dialog in the Qt editor, or runs typed prompts.
 void StartAddPointTableCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Continues ADDPOINTTABLE with points chosen in the dialog; returns false (and logs why) when none apply.
+/// A dynamic table follows \p groups' membership as well as the individual \p ids.
 bool BeginAddPointTableWithPoints(AppCommandState& st, const std::string& styleName, std::vector<int> ids,
-                                  std::vector<std::string>& log);
+                                  std::vector<std::string>& log, const std::vector<std::string>& groups = {});
 void ExecutePdModeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void ExecutePdSizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void CommitCadPointAt(AppCommandState& st, double x, double y, double z, std::vector<std::string>& log);
@@ -1740,7 +2177,7 @@ bool HandleSectionPlaneTextInput(const std::string& line, AppCommandState& st,
 
 /// The viewport click that answers SECTIONPLANE's point prompts, in plan-space world coordinates —
 /// the same shape of entry point `SECTION` uses for its own three points.
-void SubmitSectionPlanePointPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitSectionPlanePointPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 
 /// Track the cursor while SECTIONPLANE is asking for its through point, so the plane can be drawn
 /// where it would land (REQ-342, 2026-09-18). Resolves the ray exactly as the click does — on the
@@ -1766,20 +2203,41 @@ bool SubmitSectionPlaneFacePick(AppCommandState& st, const ray3d::Ray& ray,
 
 
 
-/// Drops any queued ZOOM EXTENTS / ZOOM WINDOW request.
+/// Drops any queued ZOOM request (Extents / All / Object / Window).
 void ClearPendingViewportZoom(AppCommandState& st);
+/// Records the current view onto \ref AppCommandState::viewPrevious for `ZOOM Previous` (issue #1799).
+void PushViewHistory(AppCommandState& st);
 /// Queues a ZOOM EXTENTS for the viewport's next paint, replacing any queued zoom. Unlike
 /// StartZoomExtentsCommand it has no active-command guard: the REQ-120 middle double-click is a
 /// transparent view operation and changes the camera only.
 void RequestZoomExtents(AppCommandState& st);
+/// Queues a ZOOM ALL (all visible objects without outlier skipping, unioned with drawing limits).
+void RequestZoomAll(AppCommandState& st);
+/// Queues a ZOOM OBJECT (selected objects).
+void RequestZoomObject(AppCommandState& st);
+/// Restores the most recent view from \ref AppCommandState::viewPrevious for the active space/viewport.
+bool ApplyZoomPrevious(AppCommandState& st, std::vector<std::string>& log);
+/// Applies a `ZOOM` scale factor: relative `nX` / bare `n`, or paper-space viewport `nXP`.
+bool ApplyZoomScale(AppCommandState& st, double factor, bool isXp, std::vector<std::string>& log);
+/// Applies `ZOOM Center` at local point \p centerLocal with optional magnification (`isMagnification`) or height.
+bool ApplyZoomCenter(AppCommandState& st, const ray3d::Vec3& centerLocal, double value, bool isMagnification,
+                     bool hasValue, std::vector<std::string>& log);
+/// The view for a Recent drawings thumbnail: zoom extents, or the main cluster when an outlying group
+/// would shrink it to a few pixels. \p outZoom receives the matching viewportZoom.
+Camera RecentDrawingCamera(const AppCommandState& state, float aspect, float* outZoom = nullptr);
+std::optional<std::vector<DrawingOutlier>> FindOutliers(const AppCommandState& st, std::vector<std::string>& log);
+void FocusDrawingOutliers(AppCommandState& st, const std::vector<DrawingOutlier>& outliers, float zoomFactor = 1.f);
+std::vector<std::string> DescribeModelEntity(const AppCommandState& st, const SelectedEntity& entity);
 
+void StartZoomCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
+bool ProcessZoomCommandLine(AppCommandState& st, const std::string& line, std::vector<std::string>& log);
 void StartZoomExtentsCommand(AppCommandState& st, std::vector<std::string>& log);
 
 /// Commits a circle at (\p cx,\p cy,\p cz) with radius \p r, normal (\p nx,\p ny,\p nz), local
 /// coordinates (REQ-312 plane convention) - the same commit the CIRCLE command uses, exposed for
 /// REQ-399's bare northing/easting candidates (the CIRCLE command's own commit function has internal
 /// linkage inside CadCommands.cpp, so this is a thin externally-visible forwarder, not a rename).
-void CommitCircleExternal(AppCommandState& st, float cx, float cy, float cz, float r, float nx, float ny, float nz,
+void CommitCircleExternal(AppCommandState& st, double cx, double cy, double cz, double r, double nx, double ny, double nz,
                           std::vector<std::string>& log);
 void StartZoomWindowCommand(AppCommandState& st, std::vector<std::string>& log);
 /// PAN command (REQ-045): enters interactive pan mode — left-drag pans the active view (hand cursor);
@@ -1898,7 +2356,10 @@ struct SubObjectHoverRow {
 /// Move the armed grip to (x, y) in local storage coordinates — the one place grip geometry is written, so
 /// the mouse drag and command-line distance entry cannot drift apart. No-op when no grip is armed.
 /// Callers own the undo snapshot and \ref BumpCadGpuCache.
-void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z);
+void ApplyEntityGripPoint(AppCommandState& st, double x, double y, double z);
+/// The Z to hand \ref ApplyEntityGripPoint for a cursor at \p cursorZ. A cursor that snapped to nothing is on the work
+/// plane; on a level one the grip keeps its own height, as in AutoCAD, instead of falling to that plane (issue #1908).
+[[nodiscard]] double CadGripDragElevation(const AppCommandState& st, double cursorZ);
 
 void SelectSimilarToCurrentSelection(AppCommandState& st, std::vector<std::string>* log);
 
@@ -1924,15 +2385,15 @@ void ClearSelection(AppCommandState& st);
 /// selection to that point only. Shift+click toggles membership (add if absent, remove if present).
 void ApplySurveyPointClickSelection(AppCommandState& st, int surveyPointIndex, bool shiftModifier,
                                     std::vector<std::string>* log);
-void BeginSelectionBoxCorner(AppCommandState& st, float wx, float wy, float anchorScreenX, float anchorScreenY);
+void BeginSelectionBoxCorner(AppCommandState& st, double wx, double wy, double anchorScreenX, double anchorScreenY);
 
 /// REQ-370 live preview: refreshes `st.selBoxPreview` with what releasing the selection box at
 /// (\p wx, \p wy) would add to the selection, using the very hit test the click uses
 /// (`ComputeSelectionFromRect`), so the lit objects are the selected objects. `st.selection` and the
 /// survey-point selection are left exactly as they were. Recomputed only when an input changed. Pass
 /// \p cam null in plan view, like the click does. Clears the preview when no box is open.
-void UpdateSelectionBoxPreview(AppCommandState& st, float wx, float wy, bool windowMode, const Camera* cam,
-                               float vpW, float vpH);
+void UpdateSelectionBoxPreview(AppCommandState& st, double wx, double wy, bool windowMode, const Camera* cam,
+                               double vpW, double vpH);
 
 void CancelActiveCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Clears Shift+RMB one-shot snap (call on pick submit, cancel, reset, clear geometry).
@@ -1947,7 +2408,7 @@ bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::
 /// point were (x,y). 0 in LINE mode; in ARC mode the arc is tangent to the previous segment unless
 /// a radius or included angle was typed. Shared by the vertex-commit path and the live preview so
 /// the drawn arc matches the committed one exactly.
-float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, double y);
+double CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, double y);
 
 /// Viewport left-click during active commands.
 ///
@@ -1977,9 +2438,9 @@ void SubmitViewportPick(AppCommandState& st, double localX, double localY, std::
 /// toggled; false when a box corner was armed instead (or when \p beginBoxOnMiss is false and the
 /// click missed).
 bool SubmitViewportSelectionAccumulateClick(AppCommandState& st, double rawLocalX, double rawLocalY,
-                                            float anchorScreenX, float anchorScreenY, bool shiftModifier,
+                                            double anchorScreenX, double anchorScreenY, bool shiftModifier,
                                             bool ctrlModifier, const ray3d::Ray* pickRay,
-                                            float viewportWidthPx, float viewportHeightPx, float orthoHalfH,
+                                            double viewportWidthPx, double viewportHeightPx, float orthoHalfH,
                                             std::vector<std::string>& log, bool beginBoxOnMiss = true);
 
 void ProcessCommandLineSubmit(char* cmdBuf, int cmdBufSize, AppCommandState& st, std::vector<std::string>& log);
@@ -2000,6 +2461,7 @@ std::vector<std::string> FuzzyCommandMatches(const std::string& query, int maxRe
 struct CommandSuggestion {
   std::string name;         ///< primary command name, uppercased (e.g. "LINE")
   std::string description;  ///< short human description shown in parentheses
+  std::string alias;        ///< the alias the query matched, uppercased; empty when the name matched
   bool exactMatch = false;  ///< query exactly names the primary command or one of its aliases
 };
 
@@ -2063,7 +2525,8 @@ GoSurvey::Document::EntityBoundsContext CadEntityBoundsContext(const AppCommandS
 /// \ref ComputeWorldExtents samples (arcs, ellipses, polyline bulges, tilted circles), so with nothing
 /// skipped the two can still differ by that sampling.
 bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double* outMxX, double* outMnY,
-                               double* outMxY, int* outSkipped, const Viewport* vpFilter = nullptr);
+                               double* outMxY, int* outSkipped, const Viewport* vpFilter = nullptr,
+                               double outlierTailFraction = 0.05);
 // The camera side of zoom-extents is `zoomframing::FrameWorldRect` (ZoomFraming.hpp) — pure, shared
 // by every fit path, and tested there (REQ-122).
 
@@ -2072,7 +2535,7 @@ bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double
 /// with its elevation range. Far outliers are dropped by the same plan-centre rule. False when there
 /// is nothing to frame.
 bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d::Vec3* outMax,
-                           int* outSkipped);
+                           int* outSkipped, double outlierTailFraction = 0.05);
 
 /// The box the section-clip indicator is sized to cover (REQ-341, D-2026-09-16-b), in storage
 /// coordinates: the drawing's extents as ZOOM EXTENTS measures them — every entity kind the clip can
@@ -2084,5 +2547,13 @@ bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d
 /// feet off screen in a state-plane drawing with no solids (code review on #478, finding 8).
 bool ComputeSectionClipIndicatorBounds(const AppCommandState& st, ray3d::Vec3* outMin, ray3d::Vec3* outMax);
 
-bool ComputeCircumcircle(float ax, float ay, float bx, float by, float cx, float cy, float* ox, float* oy,
-                         float* r);
+bool ComputeCircumcircle(double ax, double ay, double bx, double by, double cx, double cy, double* ox, double* oy,
+                         double* r);
+
+/// The project the project commands act on: the active drawing's, or, with no drawing active, the one whose
+/// Home page is showing (#1931). 0 = none.
+inline uint32_t ActiveOrHomeProjectUid(const AppCommandState& st) {
+  if (st.activeDrawingIdx <= 0) return st.projectHomeUid;
+  const auto i = static_cast<size_t>(st.activeDrawingIdx);
+  return i < st.drawingTabs.size() ? st.drawingTabs[i].projectUid : 0u;
+}

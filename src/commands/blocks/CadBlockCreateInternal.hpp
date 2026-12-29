@@ -1,5 +1,6 @@
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
+#include <GoSurvey/Document/EntityKindEdit.hpp>
 #include <string>
 #include <vector>
 
@@ -29,9 +30,22 @@ void NoteRecent(AppCommandState& st, const std::string& name) {
   return a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext;
 }
 
-/// Copies the selection into \p c relative to the base point. A tilted TEXT or MTEXT keeps its
+/// Whether \p e is a polyline a block can hold: a block's polylines keep no plane of their own, so not one with an arc
+/// out of plan.
+[[nodiscard]] inline bool IsBlockPolyline(const DrawingContent& d, const SelectedEntity& e) {
+  if (e.type != SelectedEntity::Type::Polyline || e.index < 0 || static_cast<size_t>(e.index) + 1 >= d.userPolylineOffsets.size())
+    return false;
+  for (size_t v = static_cast<size_t>(d.userPolylineOffsets[static_cast<size_t>(e.index)]);
+       v < static_cast<size_t>(d.userPolylineOffsets[static_cast<size_t>(e.index) + 1]); ++v)
+    if (v < d.userPolylineVertsBulge.size() && d.userPolylineVertsBulge[v] != 0.0 && v * 3 + 2 < d.userPolylineVertsNormal.size() &&
+        !IsFlatNormal(d.userPolylineVertsNormal[v * 3], d.userPolylineVertsNormal[v * 3 + 1], d.userPolylineVertsNormal[v * 3 + 2]))
+      return false;
+  return true;
+}
+
+/// Copies the selection into \p c, an empty content, relative to the base point. A tilted TEXT or MTEXT keeps its
 /// plane; a tilted dimension (issue #1700) goes in laid flat, and \p log, when given, says how many.
-void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float bx, float by, float bz,
+void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, double bx, double by, double bz,
                           std::vector<std::string>* log = nullptr, const char* commandName = "BLOCK") {
   assert(c != nullptr);
   if (log) {
@@ -46,19 +60,13 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
       log->push_back(std::string(commandName) + " — " + std::to_string(tilted) +
                      " dimension(s) in a tilted plane laid flat in the block: a block's dimensions are in plan.");
   }
+  int left = 0;
   for (const SelectedEntity& e : st.selection) {
     if (e.type == SelectedEntity::Type::LineSeg) {
       const size_t li = static_cast<size_t>(e.index);
       if (li >= st.drawing.lineCount())
         continue;
-      CadLineRecord ln = st.drawing.line(li);
-      ln.x0 -= bx;
-      ln.y0 -= by;
-      ln.z0 -= bz;
-      ln.x1 -= bx;
-      ln.y1 -= by;
-      ln.z1 -= bz;
-      c->pushLine(ln);
+      c->pushLine(st.drawing.line(li));
       EntityAttributes a{};
       if (static_cast<size_t>(e.index) < st.drawing.userLineAttrs.size())
         a = st.drawing.userLineAttrs[static_cast<size_t>(e.index)];
@@ -68,16 +76,12 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
       const size_t ci = static_cast<size_t>(e.index);
       if (ci >= st.drawing.circleCount())
         continue;
-      CadCircleRecord cr = st.drawing.circle(ci);
-      cr.cx -= bx;
-      cr.cy -= by;
-      cr.cz -= bz;
-      c->pushCircle(cr);
+      c->pushCircle(st.drawing.circle(ci));
       EntityAttributes a{};
       if (static_cast<size_t>(e.index) < st.drawing.userCircleAttrs.size())
         a = st.drawing.userCircleAttrs[static_cast<size_t>(e.index)];
       c->userCircleAttrs.push_back(a);
-      float bnx = 0.f, bny = 0.f, bnz = 1.f;
+      double bnx = 0.0, bny = 0.0, bnz = 1.0;
       CircleNormalAt(st.drawing.userCircleNormals, static_cast<size_t>(e.index), &bnx, &bny, &bnz);
       PushCircleNormal(c->userCircleNormals, bnx, bny, bnz);
       c->circleVis.push_back("");
@@ -87,10 +91,6 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
       CadAnnotation t = st.drawing.cadAnnotations[static_cast<size_t>(e.index)];
       if (!IsPlainText(t))
         CadAnnotationFlattenToPlan(t);  // a block's dimensions are in plan (issue #1700)
-      // Everything it keeps, an MTEXT's frame and a dimension's points too, moves to the block's base point.
-      float px = 0.f, py = 0.f, pz = 0.f;
-      CadAnnotationPlaneDelta(t, -bx, -by, -bz, &px, &py, &pz);
-      CadAnnotationShiftInPlane(t, px, py, pz);
       c->cadAnnotations.push_back(std::move(t));
       EntityAttributes a{};
       if (static_cast<size_t>(e.index) < st.drawing.cadAnnotationAttrs.size())
@@ -99,24 +99,45 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
     } else if (e.type == SelectedEntity::Type::Arc) {
       if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userArcs.size())
         continue;
-      CadArc a = st.drawing.userArcs[static_cast<size_t>(e.index)];
-      a.cx -= bx;
-      a.cy -= by;
-      c->userArcs.push_back(a);
+      c->userArcs.push_back(st.drawing.userArcs[static_cast<size_t>(e.index)]);
       EntityAttributes at{};
       if (static_cast<size_t>(e.index) < st.drawing.userArcAttrs.size())
         at = st.drawing.userArcAttrs[static_cast<size_t>(e.index)];
       c->userArcAttrs.push_back(at);
+    } else if (e.type == SelectedEntity::Type::Ellipse) {
+      if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userEllipses.size())
+        continue;
+      c->userEllipses.push_back(st.drawing.userEllipses[static_cast<size_t>(e.index)]);
+      c->userEllAttrs.push_back(static_cast<size_t>(e.index) < st.drawing.userEllAttrs.size()
+                                    ? st.drawing.userEllAttrs[static_cast<size_t>(e.index)]
+                                    : EntityAttributes{});
+    } else if (IsBlockPolyline(st.drawing, e)) {
+      const size_t p = static_cast<size_t>(e.index);
+      if (c->userPolylineOffsets.empty())
+        c->userPolylineOffsets.push_back(0);
+      for (size_t v = static_cast<size_t>(st.drawing.userPolylineOffsets[p]);
+           v < static_cast<size_t>(st.drawing.userPolylineOffsets[p + 1]) && v < st.drawing.vertexCount(); ++v) {
+        c->pushVertex(st.drawing.vertex(v));
+        c->userPolylineVertsBulge.push_back(v < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[v] : 0.0);
+      }
+      c->userPolylineOffsets.push_back(static_cast<int>(c->vertexCount()));
+      c->userPolylineClosed.push_back(p < st.drawing.userPolylineClosed.size() ? st.drawing.userPolylineClosed[p] : 0);
+      c->userPolylineAttrs.push_back(p < st.drawing.userPolylineAttrs.size() ? st.drawing.userPolylineAttrs[p] : EntityAttributes{});
     } else if (e.type == SelectedEntity::Type::BlockRef) {
       if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
         continue;
       CadBlockNested n;
       n.defName = st.drawing.cadBlockRefs[static_cast<size_t>(e.index)].defName;
       n.xf = st.drawing.cadBlockRefs[static_cast<size_t>(e.index)].xf;
-      n.xf.x -= bx;
-      n.xf.y -= by;
-      n.xf.z -= bz;
       c->nested.push_back(std::move(n));
+    } else if (e.type == SelectedEntity::Type::FilledRegion) {
+      if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadFilledRegions.size())
+        continue;
+      c->cadFilledRegions.push_back(st.drawing.cadFilledRegions[static_cast<size_t>(e.index)]);
+      EntityAttributes a{};
+      if (static_cast<size_t>(e.index) < st.drawing.cadFilledRegionAttrs.size())
+        a = st.drawing.cadFilledRegionAttrs[static_cast<size_t>(e.index)];
+      c->cadFilledRegionAttrs.push_back(a);
     } else if (e.type == SelectedEntity::Type::Mesh) {
       if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadMeshes.size())
         continue;
@@ -131,16 +152,19 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
       const CadSolidPtr& sp = st.drawing.cadSolids[static_cast<size_t>(e.index)];
       if (!sp)
         continue;
-      brep::Solid local =
-          brep::Translate(*sp, brep::Vec3{-static_cast<double>(bx), -static_cast<double>(by),
-                                           -static_cast<double>(bz)});
-      c->cadSolids.push_back(std::make_shared<const brep::Solid>(std::move(local)));
+      c->cadSolids.push_back(sp);
       EntityAttributes a{};
       if (static_cast<size_t>(e.index) < st.drawing.cadSolidAttrs.size())
         a = st.drawing.cadSolidAttrs[static_cast<size_t>(e.index)];
       c->cadSolidAttrs.push_back(a);
+    } else {
+      ++left;
     }
   }
+  CadBlockShiftContent(c, -bx, -by, -bz);
+  if (log && left > 0)
+    log->push_back(std::string(commandName) + " — " + std::to_string(left) +
+                   " selected object(s) left as they are: a block cannot hold their kind.");
 }
 
 void EraseSelectedSources(AppCommandState& st) {
@@ -154,7 +178,7 @@ void EraseSelectedSources(AppCommandState& st) {
   // REQ-320 — so BLOCK's "Convert to block" and "Delete" left the original solid in the drawing
   // alongside a block reference holding a copy of it, silently duplicating the geometry (found by
   // the `block-create-basepoint-pick` GUI test, 2026-09-23).
-  std::vector<int> solids;
+  std::vector<int> solids, polylines, ellipses, fills;
   for (const SelectedEntity& e : st.selection) {
     if (e.type == SelectedEntity::Type::LineSeg)
       lines.push_back(e.index);
@@ -170,7 +194,21 @@ void EraseSelectedSources(AppCommandState& st) {
       refs.push_back(e.index);
     else if (e.type == SelectedEntity::Type::Solid)
       solids.push_back(e.index);
+    else if (e.type == SelectedEntity::Type::Ellipse)
+      ellipses.push_back(e.index);
+    else if (IsBlockPolyline(st.drawing, e))
+      polylines.push_back(e.index);
+    else if (e.type == SelectedEntity::Type::FilledRegion)
+      fills.push_back(e.index);
   }
+  const auto erase = [&](std::vector<int>& idx, EntityKind kind) {
+    std::sort(idx.begin(), idx.end(), std::greater<int>());
+    idx.erase(std::unique(idx.begin(), idx.end()), idx.end());
+    for (const int k : idx)
+      GoSurvey::Document::EraseEntity(st.drawing, EntityRef{kind, k});
+  };
+  erase(polylines, EntityKind::Polyline);
+  erase(ellipses, EntityKind::Ellipse);
   auto dropLines = [&](std::vector<int>& idx) {
     std::sort(idx.begin(), idx.end());
     idx.erase(std::unique(idx.begin(), idx.end()), idx.end());
@@ -189,6 +227,14 @@ void EraseSelectedSources(AppCommandState& st) {
     std::sort(v.begin(), v.end());
     v.erase(std::unique(v.begin(), v.end()), v.end());
   };
+  dedup(fills);
+  for (int i = static_cast<int>(fills.size()) - 1; i >= 0; --i) {
+    const int k = fills[static_cast<size_t>(i)];
+    if (k >= 0 && static_cast<size_t>(k) < st.drawing.cadFilledRegions.size())
+      st.drawing.cadFilledRegions.erase(st.drawing.cadFilledRegions.begin() + k);
+    if (k >= 0 && static_cast<size_t>(k) < st.drawing.cadFilledRegionAttrs.size())
+      st.drawing.cadFilledRegionAttrs.erase(st.drawing.cadFilledRegionAttrs.begin() + k);
+  }
   dedup(circles);
   for (int i = static_cast<int>(circles.size()) - 1; i >= 0; --i) {
     const int k = circles[static_cast<size_t>(i)];

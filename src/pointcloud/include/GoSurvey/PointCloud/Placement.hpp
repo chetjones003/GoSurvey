@@ -21,6 +21,13 @@ struct Placement {
   double yAxis[3] = {0.0, 1.0, 0.0};
   double zAxis[3] = {0.0, 0.0, 1.0};
 
+  friend bool operator==(const Placement& a, const Placement& b) {
+    for (int i = 0; i < 3; ++i)
+      if (a.origin[i] != b.origin[i] || a.xAxis[i] != b.xAxis[i] || a.yAxis[i] != b.yAxis[i] || a.zAxis[i] != b.zAxis[i])
+        return false;
+    return true;
+  }
+
   [[nodiscard]] bool isIdentity() const {
     return origin[0] == 0.0 && origin[1] == 0.0 && origin[2] == 0.0 && xAxis[0] == 1.0 && xAxis[1] == 0.0 &&
            xAxis[2] == 0.0 && yAxis[0] == 0.0 && yAxis[1] == 1.0 && yAxis[2] == 0.0 && zAxis[0] == 0.0 &&

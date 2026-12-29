@@ -1,3 +1,4 @@
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Survey/DrawingConversion.hpp>
 
 #include <GoSurvey/Survey/CoordinateSystems.hpp>
@@ -139,7 +140,7 @@ ConversionPlan PlanConversion(const ConversionInput& in) {
   plan.residualMeters = worst;
   if (worst > kMaxResidualMeters) {
     char buf[200];
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "A single shift, turn and scale would be off by up to %.3f m somewhere in this drawing (the "
                   "limit is %.2f m), so it cannot be converted.",
                   worst, kMaxResidualMeters);

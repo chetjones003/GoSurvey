@@ -169,14 +169,15 @@ stand; a tilted dimension goes into a block laid flat.
 Creates a parallel copy at a distance. Works on **lines, circles, arcs, ellipses, and polylines**.
 
 ```
-OFFSET: Pick line, circle, arc, ellipse, or polyline | ESC cancel
-OFFSET: Type distance then pick side — or through-click (line / circle / arc) | ESC cancel
+OFFSET: Specify offset distance or [Through] | ESC cancel
+OFFSET: Pick line, circle, arc, ellipse, or polyline | Enter to finish | ESC cancel
 OFFSET: Pick side of object (polyline/ellipse use closest edge) | ESC cancel
 ```
 
-1. **Pick the object.**
-2. Either **type a positive distance** and then click the side to offset toward, or **click a
-   through-point** the offset must pass through (lines, circles, and arcs only).
+1. **Type a positive distance**, or choose **Through** (`T`) to click a point the offset must pass through
+   (lines, circles, and arcs only).
+2. **Pick the object.**
+3. **Click the side** to offset toward, or the through-point.
 
 Circles and arcs offset **concentrically**. Polylines and ellipses offset as a whole, using the
 closest edge to decide the side.
@@ -333,8 +334,12 @@ Grips follow AutoCAD's set:
 - **Joined objects stretch together.** When the selected lines and polylines share an endpoint or
   vertex, dragging it moves every one of them. Points at different heights are not joined.
 - **Circles** have a centre grip (move) and four quadrant grips (radius).
+- **Arcs** have a centre grip (move) and one at each end. Drag an end and the other end stays put: the arc still
+  passes through its old middle point.
 - **Polylines, rectangles and 3D polylines** have a grip on every vertex and on the middle of every
-  straight segment. Dragging a segment grip moves the whole segment. Hover a grip for its menu:
+  straight segment. Dragging a segment grip moves the whole segment. An arc beside a moved vertex or
+  segment still passes through its old middle point. Hover a grip for its menu. It opens beside the
+  grip, so you can ignore it and click or drag the grip as usual:
   - vertex — **Stretch Vertex**, **Add Vertex**, **Remove Vertex**;
   - segment middle — **Stretch**, **Add Vertex**.
 
@@ -380,12 +385,6 @@ is set in **Settings → User Preferences**; a history log is written to
 `%APPDATA%\GoSurvey\history.log`.
 
 ---
-
-## Not implemented
-
-**MIRROR** appears on the Modify ribbon but is **disabled** — hovering it says *"Mirror — flip
-selection across a mirror line (not implemented yet)."* There is no STRETCH, EXTEND, BREAK, FILLET,
-CHAMFER, ARRAY, or EXPLODE command. See [[Known Limitations]].
 
 ### TRIM hover feedback
 

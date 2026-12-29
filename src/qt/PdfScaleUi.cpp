@@ -74,7 +74,7 @@ QString VerdictButtonStyle(bool haveVerdict, Verdict worst) {
   const QString disabledStyle =
       QtApplyTheme(QStringLiteral("QPushButton:disabled{background:@n4/2@;color:@n11/9@;border:1px solid @n5/4@;}"), dark);
   return QString("QPushButton{background:%1;color:white;font-weight:600;border:1px solid rgba(255,255,255,95);"
-                 "border-radius:5px;padding:2px 10px;} ").arg(base) + disabledStyle;
+                 "border-radius:5px;padding:1px 10px;min-height:14px;} ").arg(base) + disabledStyle;
 }
 
 std::string Signed(double value, int decimals) { return (value >= 0.0 ? "+" : "-") + FormatValue(std::fabs(value), decimals); }
@@ -153,7 +153,7 @@ QTableWidgetItem* Cell(const QString& text, Qt::Alignment alignment = Qt::AlignR
 }
 
 QTableWidget* MakeTable(QWidget* parent, const char* name, const QStringList& headers) {
-  auto* table = new QTableWidget(0, headers.size() + 1, parent); // the extra, empty last column takes the spare width
+  auto* table = new QTableWidget(0, static_cast<int>(headers.size()) + 1, parent); // the extra, empty last column takes the spare width
   table->setObjectName(name);
   table->setHorizontalHeaderLabels(QStringList(headers) << QString());
   table->setAlternatingRowColors(true);
@@ -163,37 +163,14 @@ QTableWidget* MakeTable(QWidget* parent, const char* name, const QStringList& he
   table->setSelectionMode(QAbstractItemView::SingleSelection);
   table->setEditTriggers(QAbstractItemView::NoEditTriggers);
   table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-  table->horizontalHeader()->setSectionResizeMode(headers.size(), QHeaderView::Stretch);
+  table->horizontalHeader()->setSectionResizeMode(static_cast<int>(headers.size()), QHeaderView::Stretch);
   return table;
 }
 
-// The look of the scale dialogs, using the application graphite palette.
+// The application stylesheet does the rest; these dialogs also fill their default button outside a button box.
 QString DialogStyle() {
-  const bool dark = !qApp->property("cadLightTheme").toBool();
-  QString style = QString(
-      "QRadioButton::indicator{width:14px;height:14px;border-radius:8px;border:2px solid @n8/6@;background:@n3/1@;}"
-      "QRadioButton::indicator:checked{border:2px solid @strong@;background:qradialgradient(cx:0.5,cy:0.5,radius:0.5,fx:0.5,fy:0.5,"
-      "stop:0 @strong@,stop:0.5 @strong@,stop:0.6 @n3/1@,stop:1 @n3/1@);}"
-      "QCheckBox::indicator{width:15px;height:15px;border:2px solid @n8/6@;border-radius:3px;background:@n3/1@;}"
-      "QCheckBox::indicator:checked{background:@strong@;border-color:@strong@;image:url(@checkmark@);}"
-      "QDialog{background:@n4/2@;} QLabel{color:@n19@;} QLabel:disabled{color:@n13/12@;} QCheckBox,QRadioButton{color:@n19@;}"
-      "QGroupBox{background:@n5/3@;border:1px solid @n6/5@;border-radius:8px;margin-top:14px;padding:5px;color:@n19@;}"
-      "QGroupBox::title{subcontrol-origin:margin;left:12px;padding:0 6px;color:@strong@;font-weight:600;}"
-      "QPushButton{background:@n5/3@;border:1px solid @n6@;border-radius:5px;padding:3px 10px;color:@n19@;}"
-      "QPushButton:hover{background:@n6/4@;} QPushButton:disabled{color:@n11/12@;background:@n4/2@;}"
-      "QPushButton:default{background:@fill@;color:white;border-color:@strong@;font-weight:600;}"
-      "QLineEdit,QDoubleSpinBox,QSpinBox,QComboBox{background:@n3/1@;border:1px solid @n6@;border-radius:4px;padding:1px 5px;color:@n20/19@;}"
-      "QLineEdit:focus,QDoubleSpinBox:focus,QSpinBox:focus,QComboBox:focus{border:1px solid @strong@;}"
-      "QComboBox QAbstractItemView{background:@n3/1@;color:@n20/19@;selection-background-color:@fill@;}"
-      "QTableWidget{background:@n4/2@;alternate-background-color:@n5/3@;border:1px solid @n6/5@;color:@n17@;"
-      "selection-background-color:@tint@;selection-color:white;}"
-      "QHeaderView::section{background:@n5/3@;color:@n19@;padding:3px 8px;border:0;border-right:1px solid @n6@;font-weight:600;}"
-      "QTabWidget::pane{border:1px solid @n6/5@;background:@n4/2@;} QTabBar::tab{padding:3px 10px;background:@n4/3@;color:@n17@;"
-      "border-top-left-radius:6px;border-top-right-radius:6px;margin-right:2px;}"
-      "QTabBar::tab:selected{background:@n5/3@;color:@n20/19@;border-bottom:2px solid @strong@;font-weight:600;}");
-  style.replace("@checkmark@", QCoreApplication::applicationDirPath() + "/resources/icons/checkmark_white.svg");
-  style += QtInputSubcontrolStyle(dark);
-  return QtApplyTheme(style, dark);
+  return QtApplyTheme("QPushButton:default{background:@fill@;color:white;border-color:@strong@;font-weight:600;}",
+                      !qApp->property("cadLightTheme").toBool());
 }
 
 void StyleDialog(QDialog& dialog, QVBoxLayout* layout) {
@@ -259,7 +236,8 @@ QPointF PdfWindow::PageToCanvas(float x, float y) const { // in the active page'
 
 // The scale and snap controls; the ribbon's Measure tab places them.
 void PdfWindow::BuildScaleControls() {
-  m_SetScaleAction = new QAction(CadCommandIcon("Scale_List.png"), "Set scale...", this);
+  m_SetScaleAction = new QAction("Set scale...", this);
+  pdfribbon::SetCadIcon(m_SetScaleAction, "scale-list.svg");
   m_SetScaleAction->setObjectName("pdfSetScaleAction");
   m_SetScaleAction->setToolTip("Set the drawing scale of this page (preset, typed ratio, or calibrate from two points)");
   connect(m_SetScaleAction, &QAction::triggered, this, [this] { ShowSetScale(); });
@@ -275,7 +253,8 @@ void PdfWindow::BuildScaleControls() {
   m_ShowChecksBox->setChecked(true);
   m_ShowChecksBox->setToolTip("Show or hide the check lines and labels drawn on the sheet");
   connect(m_ShowChecksBox, &QCheckBox::toggled, this, [this] { m_Page->update(); });
-  m_SnapAction = new QAction(CadCommandIcon("Snap_Mode.png"), "Snap: off", this);
+  m_SnapAction = new QAction("Snap: off", this);
+  pdfribbon::SetCadIcon(m_SnapAction, "snap.svg");
   m_SnapAction->setObjectName("pdfSnapAction");
   m_SnapAction->setCheckable(true);
   m_SnapAction->setShortcut(QKeySequence(Qt::Key_F3));
@@ -315,7 +294,7 @@ void PdfWindow::UpdateStatusBarLayout() {
     next->setVisible(true);
   m_StatusMore->setVisible(compact);
   m_ToolStatus->setMinimumWidth(compact ? 64 : 0);
-  m_PageNumber->setFixedWidth(40);
+  m_PageNumber->setFixedWidth(36);
   m_StatusPageCount->setMinimumWidth(0);
   m_ZoomBox->setFixedWidth(48);
 }
@@ -358,6 +337,10 @@ void PdfWindow::SceneChanged() {
   m_SelectedMore.clear();
   setWindowModified(HasUnsavedChanges());
   UpdateScaleDisplay();
+  if (m_AuditReady) {
+    const PageScale* scale = EffectiveScale(m_AuditPage);
+    if (!((scale ? *scale : PageScale{}) == m_AuditScale)) RefreshScaleAudit();
+  }
   m_Page->update();
 }
 
@@ -379,7 +362,7 @@ void PdfWindow::UpdateScaleDisplay() {
     const auto unusable = m_Annotations.Scales().count(page) ? m_FileScales.unusable.end() : m_FileScales.unusable.find(page);
     text = unusable != m_FileScales.unusable.end() ? "Unscaled (" + Q(unusable->second) + ")" : QString("Unscaled");
   }
-  m_ScaleLabel->setText(m_ScaleLabel->fontMetrics().elidedText(text, Qt::ElideRight, 168));
+  m_ScaleLabel->setText(m_ScaleLabel->fontMetrics().elidedText(text, Qt::ElideRight, 158));
   m_ScaleLabel->setToolTip(text);
   int count = 0;
   bool haveVerdict = false;
@@ -553,8 +536,8 @@ void PdfWindow::UpdateSnap(QPointF point) {
   QString status;
   if (m_SnapOn && m_Document) {
     const auto found = m_SnapPages.find(ActivePage());
-    if (found != m_SnapPages.end() && found->second.reading.valid()) status = "reading this page...";
-    else if (found != m_SnapPages.end() && found->second.failed) status = "this page has nothing to snap to";
+    if (found != m_SnapPages.end() && found->second.reading.valid()) status = "Snap: reading this page...";
+    else if (found != m_SnapPages.end() && found->second.failed) status = "Snap: this page has nothing to snap to";
   }
   if (m_SnapStatus->text() != status) m_SnapStatus->setText(status);
   if (hadHit != m_SnapHit || (m_SnapHit && (oldX != m_SnapX || oldY != m_SnapY)) || m_Tool == kToolCheck || ((placing || m_Tool == kToolSelect) && !m_Draft.empty())) m_Page->update();

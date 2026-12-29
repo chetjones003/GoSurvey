@@ -33,6 +33,7 @@ gosurvey_tool(gosurvey_headless
 # %DATA% in a transcript resolves here, so fixtures are named relative to the repository.
 target_compile_definitions(gosurvey_headless PRIVATE GOSURVEY_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/samples")
 gosurvey_target_warnings(gosurvey_headless TEST)
+gosurvey_copy_pdfium(gosurvey_headless)
 
 # GsJsonDwgFixture: converts readable JSON to and from samples/*.dwg test fixtures (tools/Make-*.ps1).
 gosurvey_tool(GsJsonDwgFixture tools/GsJsonDwgFixture.cpp)

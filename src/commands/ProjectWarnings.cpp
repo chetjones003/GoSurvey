@@ -1,3 +1,4 @@
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/Units.hpp>
 
 #include "ProjectWarnings.hpp"
@@ -76,7 +77,7 @@ PointEditRisks FindPointEditRisks(const std::vector<SurveyPoint>& baseWorld, con
     if (baseIds.count(p.id))
       continue;
     const auto d = dbById.find(p.id);
-    if (d != dbById.end() && !projpts::SamePoint(*d->second, p))
+    if (d != dbById.end() && !projpts::SamePointIgnoringShotOrder(*d->second, p))
       r.conflicts.push_back(p.id);
   }
   return r;
@@ -182,8 +183,10 @@ void TagClipboardOrigin(AppCommandState& st) {
   cb.srcProjectFolder = s ? s->project.Folder().u8string() : std::string();
   cb.srcZone = st.drawing.drawingSettings.zoneCode;
   cb.srcMetersPerUnit = MetersPerUnitOf(st);
+  cb.srcTransformApplied = st.drawing.drawingSettings.transform.apply;
   cb.srcOriginX = st.drawing.worldDocumentOriginX;
   cb.srcOriginY = st.drawing.worldDocumentOriginY;
+  cb.content.drawingLayerTable = st.drawing.drawingLayerTable;  // see AddClipboardLayers
 }
 
 namespace {
@@ -207,7 +210,9 @@ geo::ConversionPlan PlanClipboardConversion(const AppCommandState& st, std::stri
     why = plan.error;
     return plan;
   }
-  const std::vector<std::string> blockers = UnconvertibleKinds(cb, plan.zoneDiffers);
+  std::vector<std::string> blockers = UnconvertibleKinds(cb, plan.zoneDiffers);
+  if (plan.zoneDiffers && st.drawing.drawingSettings.transform.apply && !cb.srcTransformApplied)
+    blockers.push_back("into a drawing with a ground-to-grid transformation");
   if (!blockers.empty()) {
     plan.ok = false;
     why = "Convert cannot move";
@@ -254,7 +259,7 @@ PasteCheck CheckClipboardPaste(const AppCommandState& st) {
     pc.canConvert = plan.ok;
     if (plan.ok) {
       char buf[96];
-      std::snprintf(buf, sizeof buf, " The leftover error after converting is %.4f m.", plan.residualMeters);
+      PrintRounded(buf, sizeof buf, " The leftover error after converting is %.4f m.", plan.residualMeters);
       pc.text += " Convert moves them into this drawing's coordinate system and units, keeping their place on the ground." +
                  std::string(buf);
     } else {
@@ -309,7 +314,7 @@ bool ConvertClipboardForPaste(AppCommandState& st, std::vector<std::string>& log
   cb.srcZone = st.drawing.drawingSettings.zoneCode;
   cb.srcMetersPerUnit = MetersPerUnitOf(st);
   char buf[96];
-  std::snprintf(buf, sizeof buf, " (leftover error %.4f m).", plan.residualMeters);
+  PrintRounded(buf, sizeof buf, " (leftover error %.4f m).", plan.residualMeters);
   std::string what = plan.zoneDiffers ? "coordinate system" : "unit";
   if (plan.zoneDiffers && plan.unitsDiffer)
     what += " and unit";

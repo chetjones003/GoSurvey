@@ -24,7 +24,7 @@ const std::vector<double> kRectCcw = {0, 0, 10, 0, 10, 6, 0, 6};
 double OutsideRect(double x, double y) { return std::max({-x, x - 10.0, -y, y - 6.0}); }
 
 // The point halfway round segment i of a built cloud.
-void ArcMid(const std::vector<double>& xy, const std::vector<float>& b, std::size_t i, double* mx, double* my) {
+void ArcMid(const std::vector<double>& xy, const std::vector<double>& b, std::size_t i, double* mx, double* my) {
   const std::size_t j = (i + 1) % b.size();
   const BulgeArcSpan a = BulgeArc(xy[i * 2], xy[i * 2 + 1], xy[j * 2], xy[j * 2 + 1], b[i]);
   REQUIRE(a.valid);
@@ -38,7 +38,7 @@ void ArcMid(const std::vector<double>& xy, const std::vector<float>& b, std::siz
 TEST_CASE("a cloud round a rectangle closes on itself, every segment an arc no longer than the arc length",
           "[revcloud][req441]") {
   std::vector<double> xy;
-  std::vector<float> b;
+  std::vector<double> b;
   std::string why;
   REQUIRE(BuildRevisionCloud(kRectCcw, 1.0, false, &xy, &b, &why));
 
@@ -59,7 +59,7 @@ TEST_CASE("a cloud round a rectangle closes on itself, every segment an arc no l
 
 TEST_CASE("the arcs bulge away from the area, so the cloud contains it", "[revcloud][req441]") {
   std::vector<double> xy;
-  std::vector<float> b;
+  std::vector<double> b;
   REQUIRE(BuildRevisionCloud(kRectCcw, 1.0, false, &xy, &b, nullptr));
   for (std::size_t i = 0; i < b.size(); ++i) {
     double mx = 0, my = 0;
@@ -72,7 +72,7 @@ TEST_CASE("which way round the corners were clicked does not change which side t
           "[revcloud][req441]") {
   const std::vector<double> cw = {0, 6, 10, 6, 10, 0, 0, 0};  // the same rectangle, clockwise
   std::vector<double> xy;
-  std::vector<float> b;
+  std::vector<double> b;
   REQUIRE(BuildRevisionCloud(cw, 1.0, false, &xy, &b, nullptr));
   CHECK(b[0] < 0.f);  // clockwise travel: outside is on the LEFT, so a negative bulge
   for (std::size_t i = 0; i < b.size(); ++i) {
@@ -84,7 +84,7 @@ TEST_CASE("which way round the corners were clicked does not change which side t
 
 TEST_CASE("reverse direction swings every arc into the area", "[revcloud][req441]") {
   std::vector<double> xy, xyRev;
-  std::vector<float> b, bRev;
+  std::vector<double> b, bRev;
   REQUIRE(BuildRevisionCloud(kRectCcw, 1.0, false, &xy, &b, nullptr));
   REQUIRE(BuildRevisionCloud(kRectCcw, 1.0, true, &xyRev, &bRev, nullptr));
   REQUIRE(b.size() == bRev.size());
@@ -99,7 +99,7 @@ TEST_CASE("a corner repeated, or the path closing back onto its start, is not a 
           "[revcloud][req441]") {
   const std::vector<double> messy = {0, 0, 0, 0, 10, 0, 10, 6, 10, 6, 0, 6, 0, 0};
   std::vector<double> a, c;
-  std::vector<float> ba, bc;
+  std::vector<double> ba, bc;
   REQUIRE(BuildRevisionCloud(messy, 1.0, false, &a, &ba, nullptr));
   REQUIRE(BuildRevisionCloud(kRectCcw, 1.0, false, &c, &bc, nullptr));
   CHECK(ba.size() == bc.size());
@@ -107,7 +107,7 @@ TEST_CASE("a corner repeated, or the path closing back onto its start, is not a 
 
 TEST_CASE("a cloud that cannot be built says why and writes nothing", "[revcloud][req441]") {
   std::vector<double> xy = {99};
-  std::vector<float> b = {99.f};
+  std::vector<double> b = {99.0};
   std::string why;
 
   SECTION("fewer than three corners") {
@@ -130,5 +130,5 @@ TEST_CASE("a cloud that cannot be built says why and writes nothing", "[revcloud
   }
   // The outputs were not touched by any of the refusals.
   CHECK(xy == std::vector<double>{99});
-  CHECK(b == std::vector<float>{99.f});
+  CHECK(b == std::vector<double>{99.0});
 }

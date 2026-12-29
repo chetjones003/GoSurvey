@@ -6,5 +6,5 @@
 struct CadRasterImage;
 
 bool ProbeRasterImage(const std::string& path, int* pixelW, int* pixelH, std::string* why);
-bool MakeSheetRasterImage(const std::string& path, float insX, float insY, float width, float height,
-                          float rotationRad, CadRasterImage* out, std::string* why);
+bool MakeSheetRasterImage(const std::string& path, double insX, double insY, double width, double height,
+                          double rotationRad, CadRasterImage* out, std::string* why);

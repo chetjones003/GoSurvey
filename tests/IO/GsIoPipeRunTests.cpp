@@ -35,6 +35,9 @@ TEST_CASE("A named CadPipeRun survives document-payload serialization and loadin
   run.vertsXyz = {0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 10.0, 10.0, 0.0};
   run.nominalSize = "4in";
   run.pressureClassTag = "CS150";
+  run.exactBends = true;
+  run.measuredOdIn = 4.62;
+  run.bendRadiusFt = 0.61;
   st.drawing.cadPipeRuns.push_back(run);
   st.drawing.cadPipeRunAttrs.push_back(EntityAttributes{});
 
@@ -49,6 +52,9 @@ TEST_CASE("A named CadPipeRun survives document-payload serialization and loadin
   CHECK(r.name == "Cooling Loop A");
   CHECK(r.nominalSize == "4in");
   CHECK(r.pressureClassTag == "CS150");
+  CHECK(r.exactBends);
+  CHECK(r.measuredOdIn == Catch::Approx(4.62));
+  CHECK(r.bendRadiusFt == Catch::Approx(0.61));
   REQUIRE(r.vertsXyz.size() == 9);
   CHECK(r.vertsXyz[3] == Catch::Approx(10.0));
   CHECK(r.vertsXyz[7] == Catch::Approx(10.0));

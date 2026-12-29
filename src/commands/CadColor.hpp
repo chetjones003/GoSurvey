@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DxfColors.hpp"  // the stored forms and their index and true-color values
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -9,16 +11,8 @@
 /// `"ByBlock"` are unchanged. Legacy palette names (`Red`, `White`, …) still
 /// parse for older drawings.
 
-[[nodiscard]] bool CadColorIsByLayer(std::string_view storage);
-[[nodiscard]] bool CadColorIsByBlock(std::string_view storage);
-
-/// Writes the ACI index (1..255) when the storage maps to a palette colour
-/// (including legacy names and `#RRGGBB` via nearest-index lookup).
-[[nodiscard]] bool CadColorTryGetAci(const std::string& storage, int* outAci);
-
-[[nodiscard]] std::string CadColorStorageFromAci(int aci);
-[[nodiscard]] std::string CadColorStorageFromRgbPacked(uint32_t rgbPacked);
-
+/// Index color 7 (or "White"), which shows black on paper; a true-color white stays white.
+[[nodiscard]] bool CadColorIsPaperBlack(const std::string& storage);
 /// A colour as a user types it at a prompt (CHPROP, REQ-356): `ByLayer` / `ByBlock` (any case), an
 /// index `1`..`255`, a colour name (`red`, `Blue`, ...) or `#RRGGBB`. Writes the storage string and
 /// returns true; false (and \p out untouched) for anything else, an index out of range included.

@@ -31,17 +31,17 @@ float DrawnLength(const std::vector<float>& v) {
 
 }  // namespace
 
-TEST_CASE("An unset lineweight plots at the historical 0.5 pt stroke (REQ-446)", "[plotstroke]") {
+TEST_CASE("A default lineweight plots as wide as AutoCAD's, 0.25 mm", "[plotstroke]") {
   using Catch::Matchers::WithinAbs;
-  REQUIRE_THAT(plotstroke::WidthPt(-1.f), WithinAbs(0.5, 1e-6));
-  REQUIRE(plotstroke::WidthKey(plotstroke::WidthPt(-1.f)) == 50u);
+  REQUIRE_THAT(plotstroke::WidthPt(-1.f), WithinAbs(0.25 * 72.0 / 25.4, 1e-6));
+  REQUIRE(plotstroke::WidthKey(plotstroke::WidthPt(-1.f)) == plotstroke::WidthKey(plotstroke::WidthPt(0.25f)));
 }
 
 TEST_CASE("A 2 mm lineweight plots measurably thicker than the default line (REQ-446 acceptance 1)", "[plotstroke]") {
   using Catch::Matchers::WithinAbs;
   const float w = plotstroke::WidthPt(2.f);  // 2 mm = 5.67 pt
   REQUIRE_THAT(w, WithinAbs(2.f * 72.f / 25.4f, 1e-4));
-  REQUIRE(w > 10.f * plotstroke::kDefaultWidthPt);
+  REQUIRE(w > 7.f * plotstroke::kDefaultWidthPt);
 }
 
 TEST_CASE("A lineweight of 0 mm is a zero-width stroke, not the default (REQ-446)", "[plotstroke]") {

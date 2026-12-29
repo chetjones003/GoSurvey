@@ -723,7 +723,7 @@ TEST_CASE("A tilted multileader is picked by its label where it stands, and STRE
   CHECK(GoSurvey::Document::CadMultileaderHit(ml, 0.001, 14.05, 0.01f, &d2));
   CHECK_FALSE(GoSurvey::Document::CadMultileaderHit(ml, 0.5, 14.05, 0.01f, &d2));
   // Its plan box spans where it stands, not its plane coordinates.
-  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  double mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
   CadMultileaderLocalBox(ml, &mnX, &mnY, &mxX, &mxY);
   CHECK(mnX == Catch::Approx(0.f).margin(1e-3));
   CHECK(mxX == Catch::Approx(0.f).margin(1e-3));
@@ -773,7 +773,7 @@ TEST_CASE("A multileader label turned 90 degrees in plan is picked and bounded a
   ml.label.insY = 10.f;
   ml.label.rotationRad = static_cast<float>(3.14159265358979323846 / 2.0);
   CadMtextPlaceFrame(ml.label, 4.f, 0.5f);
-  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  double mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
   CadMultileaderLabelPlanBox(ml, &mnX, &mnY, &mxX, &mxY);
   CHECK(mnX == Catch::Approx(10.f).margin(1e-4));
   CHECK(mxX == Catch::Approx(10.5f).margin(1e-4));
@@ -1023,7 +1023,7 @@ TEST_CASE("Moving the document origin moves every kind of object with it (issue 
   st.drawing.cadPointClouds.push_back(cloud);
   const ray3d::Vec3 label = CadAnnotationPlaneToLocal(st.drawing.cadMultileaders[1].label, st.drawing.cadMultileaders[1].label.insX,
                                                       st.drawing.cadMultileaders[1].label.insY);
-  const float tiltedTipX = st.drawing.cadMultileaders[1].pathXyz[0];
+  const double tiltedTipX = st.drawing.cadMultileaders[1].pathXyz[0];
 
   CadCoord::ShiftAllStorageBy(st, dx, dy);
 
@@ -1118,7 +1118,7 @@ TEST_CASE("A table whose rows run up writes each cell's text inside its cell to 
         const double cs = std::cos(a.rotationRad), sn = std::sin(a.rotationRad);
         const double wx = a.insX + in.drawing.worldDocumentOriginX + along * cs - up * sn;
         const double wy = a.insY + in.drawing.worldDocumentOriginY + along * sn + up * cs;
-        float lx = 0.f, ly = 0.f;
+        double lx = 0.f, ly = 0.f;
         CadTableWorldToLocal(t, static_cast<float>(wx), static_cast<float>(wy), &lx, &ly);
         INFO(a.text << " at " << lx << "," << ly << " cell " << r.x0 << ".." << r.x1 << " " << r.y0 << ".." << r.y1);
         CHECK(lx > r.x0);
@@ -1709,4 +1709,87 @@ TEST_CASE("DWG round-trips entity and layer lineweight (REQ-170, issue #609)",
   }
   REQUIRE(heavy != nullptr);
   CHECK(heavy->lineweightMm == Catch::Approx(0.35f).margin(0.02f));
+}
+
+TEST_CASE("A hatch inside a block survives DWG and .gs saves", "[dwg][libredwg][block][hatch]") {
+  ScratchDir dir("roundtrip-block-hatch");
+  const auto p = (dir.path / "rt-block-hatch.dwg").string();
+  AppCommandState st;
+  CadBlockDefinition def;
+  def.name = "ARROW";
+  def.content.cadFilledRegions.push_back(SquareHatchRegion(1.f, 2.f, 3.f));
+  def.content.cadFilledRegionAttrs.resize(1);
+  def.content.cadFilledRegionAttrs[0].color = "ByBlock";
+  def.content.cadFilledRegionAttrs[0].lineweightMm = kLineweightByBlockMm;
+  st.drawing.blockDefs.push_back(def);
+  CadBlockRef ref;
+  ref.defName = "ARROW";
+  st.drawing.cadBlockRefs.push_back(ref);
+  st.drawing.cadBlockRefAttrs.push_back(EntityAttributes{});
+
+  const auto check = [&](const AppCommandState& back) {
+    const int di = CadBlockFindDef(back.drawing.blockDefs, "ARROW");
+    REQUIRE(di >= 0);
+    const CadBlockContent& c = back.drawing.blockDefs[static_cast<size_t>(di)].content;
+    REQUIRE(c.cadFilledRegions.size() == 1);
+    REQUIRE(c.cadFilledRegionAttrs.size() == 1);
+    CHECK(CadBlockEqCi(c.cadFilledRegionAttrs[0].color, "ByBlock"));
+    CHECK(c.cadFilledRegionAttrs[0].lineweightMm == kLineweightByBlockMm);
+    EntityAttributes insert;
+    insert.lineweightMm = 0.05f;
+    CHECK(CadBlockResolveAttr(c.cadFilledRegionAttrs[0], insert).lineweightMm == 0.05f);
+    CHECK(c.cadFilledRegions[0].isSolid());
+    CHECK(c.cadFilledRegions[0].loopStart == def.content.cadFilledRegions[0].loopStart);
+    REQUIRE(c.cadFilledRegions[0].vertsXyz.size() == def.content.cadFilledRegions[0].vertsXyz.size());
+    for (size_t i = 0; i < c.cadFilledRegions[0].vertsXyz.size(); ++i)
+      CHECK(c.cadFilledRegions[0].vertsXyz[i] == Catch::Approx(def.content.cadFilledRegions[0].vertsXyz[i]).margin(1e-9));
+  };
+  std::vector<std::string> log;
+  AppCommandState json;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(json, SerializeGoSurveyJson(st), log));
+  check(json);
+
+  REQUIRE(ExportDwgFile(st, p.c_str(), log));
+  StripGosurveyDwgTrailer(p);
+  AppCommandState in;
+  REQUIRE(ImportDwgFile(in, p.c_str(), log));
+  check(in);
+}
+
+TEST_CASE("A block's hatch turns, mirrors and scales with its insert", "[block][hatch]") {
+  std::vector<CadBlockDefinition> defs(1);
+  defs[0].name = "B";
+  CadFilledRegion fill = SquareHatchRegion(0.f, 0.f, 1.f);
+  fill.patternName = "ANSI31";
+  fill.patternAngleDeg = 10.0;
+  fill.patternScale = 1.5;
+  defs[0].content.cadFilledRegions.push_back(fill);
+  CadBlockRef ref;
+  ref.defName = "B";
+  ref.xf.x = 100.0;
+  ref.xf.y = 50.0;
+  ref.xf.rotZ = 1.5707963267948966;
+  ref.xf.sx = ref.xf.sy = ref.xf.sz = 2.0;
+  EntityAttributes insert;
+  insert.layer = "NORTH";
+  const auto placed = [&] {
+    std::vector<CadFilledRegion> out;
+    std::vector<EntityAttributes> attrs;
+    CadBlockCollectWorldFills(defs, ref, insert, &out, &attrs);
+    REQUIRE(out.size() == 1);
+    REQUIRE(attrs.size() == 1);
+    CHECK(attrs[0].layer == "NORTH");
+    CHECK(out[0].nz == 1.0);
+    return out[0];
+  };
+  const CadFilledRegion turned = placed();
+  for (size_t i = 0; i < fill.vertsXyz.size(); i += 3) {
+    CHECK(turned.vertsXyz[i] == Catch::Approx(100.0 - 2.0 * fill.vertsXyz[i + 1]));
+    CHECK(turned.vertsXyz[i + 1] == Catch::Approx(50.0 + 2.0 * fill.vertsXyz[i]));
+  }
+  CHECK(turned.patternAngleDeg == Catch::Approx(100.0));
+  CHECK(turned.patternScale == Catch::Approx(3.0));
+  ref.xf.rotZ = 0.0;
+  ref.xf.sx = -2.0;
+  CHECK(placed().patternAngleDeg == Catch::Approx(170.0));
 }

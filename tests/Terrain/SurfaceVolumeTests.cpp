@@ -3,14 +3,19 @@
 // example and wrong on exactly the cases a real grading comparison needs — no overlap, self vs self,
 // partial overlap.
 
+#include <GoSurvey/Terrain/gradingoptimize.hpp>
 #include <GoSurvey/Terrain/surfacevolume.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
 #include <GoSurvey/Debug/BenchScene.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <string>
 #include <vector>
 
 using Catch::Matchers::WithinAbs;
@@ -303,4 +308,178 @@ TEST_CASE("Volume computation over a REQ-100-density surface completes in near-l
   // does not apply here (this runs off the UI thread), so the bound only needs to catch a return to
   // quadratic behaviour, not to prove interactivity.
   CHECK(ms < 5000.0);
+}
+
+// Issue #813: grading optimization moves the design up or down until its net volume hits the target.
+TEST_CASE("Grading optimization finds the offset that balances or hits a target net", "[volume][grading-optimize]") {
+  using GoSurvey::Terrain::OptimizeGradingElevationOffset;
+  const FlatRect ground = MakeFlatRect(0, 0, 10, 10, 100.0);
+  const FlatRect design = MakeFlatRect(0, 0, 10, 10, 98.0);
+
+  // Design 2 ft below ground over 100 ft2: balance needs +2 ft.
+  const auto balance = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, design.vertsXyz,
+                                                      design.indices, 0.0);
+  REQUIRE(balance.succeeded);
+  CHECK_THAT(balance.elevationOffset, WithinAbs(2.0, 0.01));
+  CHECK_THAT(balance.volumes.netFt3, WithinAbs(0.0, 0.27));
+  CHECK(std::abs(balance.targetErrorFt3) <= 0.27);
+
+  // +200 ft3 of net fill needs the design 2 ft ABOVE ground: +4 ft.
+  const auto fill = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, design.vertsXyz,
+                                                   design.indices, 200.0);
+  REQUIRE(fill.succeeded);
+  CHECK_THAT(fill.elevationOffset, WithinAbs(4.0, 0.01));
+  CHECK_THAT(fill.volumes.netFt3, WithinAbs(200.0, 0.27));
+
+  // Lowering works too: -500 ft3 net cut from a design already 2 ft below needs -3 ft.
+  const auto cut = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, design.vertsXyz,
+                                                  design.indices, -500.0);
+  REQUIRE(cut.succeeded);
+  CHECK_THAT(cut.elevationOffset, WithinAbs(-3.0, 0.01));
+}
+
+TEST_CASE("Grading optimization counts only the common area and leaves an already-met target alone",
+          "[volume][grading-optimize]") {
+  using GoSurvey::Terrain::OptimizeGradingElevationOffset;
+  // The design spills past the ground: only the 50 ft2 overlap counts, so +100 ft3 needs +2 ft.
+  const FlatRect ground = MakeFlatRect(0, 0, 10, 5, 50.0);
+  const FlatRect design = MakeFlatRect(0, 0, 20, 20, 50.0);
+  const auto partial = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, design.vertsXyz,
+                                                      design.indices, 100.0);
+  REQUIRE(partial.succeeded);
+  CHECK_THAT(partial.elevationOffset, WithinAbs(2.0, 0.01));
+
+  const auto met = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, design.vertsXyz,
+                                                  design.indices, 0.0);
+  REQUIRE(met.succeeded);
+  CHECK(met.elevationOffset == 0.0);
+  CHECK(met.evaluations == 1);
+}
+
+TEST_CASE("Grading optimization refuses inputs it cannot solve, with a reason", "[volume][grading-optimize]") {
+  using GoSurvey::Terrain::OptimizeGradingElevationOffset;
+  const FlatRect ground = MakeFlatRect(0, 0, 10, 10, 100.0);
+  const FlatRect apart = MakeFlatRect(50, 50, 60, 60, 100.0);
+  const auto noOverlap = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, apart.vertsXyz,
+                                                        apart.indices, 0.0);
+  CHECK_FALSE(noOverlap.succeeded);
+  CHECK(noOverlap.elevationOffset == 0.0);
+  CHECK(noOverlap.message.find("common area") != std::string::npos);
+
+  const auto nanTarget = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, ground.vertsXyz,
+                                                        ground.indices, std::nan(""));
+  CHECK_FALSE(nanTarget.succeeded);
+  CHECK(nanTarget.evaluations == 0);
+
+  FlatRect broken = ground;
+  broken.indices[2] = 99;  // points past the vertex list
+  const auto malformed = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, broken.vertsXyz,
+                                                        broken.indices, 0.0);
+  CHECK_FALSE(malformed.succeeded);
+  CHECK(malformed.evaluations == 0);
+}
+
+// ADR-0019: a re-daylight trial grows the footprint as the design rises, so net is not linear in the offset.
+TEST_CASE("Grading optimization reaches the target when net volume bends with the offset",
+          "[volume][grading-optimize]") {
+  using GoSurvey::Terrain::kGradingOptimizationToleranceFt3;
+  using GoSurvey::Terrain::OptimizeGradingOffset;
+
+  // Net = 1000 (o - 1.5) + 400 o^2: the slope at 0 sends the first estimate to 1.5, past the answer.
+  const auto bent = [](double o, SurfaceVolumeResult* v) {
+    v->overlapped = true;
+    v->commonAreaFt2 = 1000.0 + 800.0 * o;
+    v->netFt3 = 1000.0 * (o - 1.5) + 400.0 * o * o;
+    return true;
+  };
+  const auto r = OptimizeGradingOffset(bent, 0.0);
+  REQUIRE(r.succeeded);
+  CHECK(std::abs(r.targetErrorFt3) <= kGradingOptimizationToleranceFt3);
+  CHECK_THAT(r.elevationOffset, WithinAbs((-1000.0 + std::sqrt(1000.0 * 1000.0 + 4.0 * 400.0 * 1500.0)) / 800.0,
+                                         1e-3));
+  CHECK(r.evaluations > 2);  // it took real steps, not one linear jump
+
+  // A trial that cannot be built ends the search with a failure, not a made-up answer.
+  const auto refuses = [](double o, SurfaceVolumeResult* v) {
+    if (o != 0.0) return false;
+    v->overlapped = true;
+    v->commonAreaFt2 = 100.0;
+    v->netFt3 = -500.0;
+    return true;
+  };
+  const auto failed = OptimizeGradingOffset(refuses, 0.0);
+  CHECK_FALSE(failed.succeeded);
+  CHECK(failed.elevationOffset == 0.0);
+
+  // A looser tolerance stops sooner, still inside it; a tolerance that is not above zero is refused.
+  const auto loose = OptimizeGradingOffset(bent, 0.0, 200.0);
+  REQUIRE(loose.succeeded);
+  CHECK(std::abs(loose.targetErrorFt3) <= 200.0);
+  CHECK(loose.evaluations < r.evaluations);
+  for (const double bad : {0.0, -1.0, std::nan("")}) {
+    const auto refused = OptimizeGradingOffset(bent, 0.0, bad);
+    CHECK_FALSE(refused.succeeded);
+    CHECK(refused.evaluations == 0);
+  }
+}
+
+namespace {
+// A regular grid TIN over [x0,x1] x [y0,y1] with elevations from `z`.
+template <class F>
+FlatRect MakeGrid(double x0, double y0, double x1, double y1, double step, F z) {
+  FlatRect g;
+  const int nx = static_cast<int>(std::lround((x1 - x0) / step)) + 1, ny = static_cast<int>(std::lround((y1 - y0) / step)) + 1;
+  for (int j = 0; j < ny; ++j)
+    for (int i = 0; i < nx; ++i) {
+      const double x = x0 + i * step, y = y0 + j * step;
+      g.vertsXyz.insert(g.vertsXyz.end(), {x, y, z(x, y)});
+    }
+  for (int j = 0; j + 1 < ny; ++j)
+    for (int i = 0; i + 1 < nx; ++i) {
+      const auto v = static_cast<std::uint32_t>(j * nx + i), w = static_cast<std::uint32_t>(nx);
+      g.indices.insert(g.indices.end(), {v, v + 1, v + w + 1, v, v + w + 1, v + w});
+    }
+  return g;
+}
+}  // namespace
+
+TEST_CASE("A bowl in the design holds water and a sloped design does not", "[volume][grading-optimize][ponding]") {
+  using namespace GoSurvey::Terrain;
+  const FlatRect ground = MakeFlatRect(-50, -50, 150, 150, 10.0);
+  // A paraboloid bowl 1 ft deep at (50,50) whose rim meets the ground at the middle of each side: water stands at 10
+  // over the circle of radius 50, so the pond holds pi * 50^2 / 2 = 3927 ft3.
+  const FlatRect bowl = MakeGrid(0, 0, 100, 100, 5, [](double x, double y) {
+    return 9.0 + 0.0004 * ((x - 50) * (x - 50) + (y - 50) * (y - 50));
+  });
+  const auto picture = PictureGradingOptimization(ground.vertsXyz, ground.indices, bowl.vertsXyz, bowl.indices, 40000, 50);
+  const GradingPonding wet = FindGradingPonding(picture, 0.0);
+  REQUIRE(wet.ponds.size() == 1);
+  CHECK(wet.ponds[0].maxDepthFt == Catch::Approx(1.0).margin(0.05));
+  CHECK(wet.ponds[0].volumeFt3 == Catch::Approx(3927.0).epsilon(0.04));
+  CHECK(wet.ponds[0].waterElevation == Catch::Approx(10.0).margin(0.05));
+  CHECK(wet.ponds[0].centroidX == Catch::Approx(50.0).margin(1.0));
+  // The 1 ft bowl is reported down to a 0.9 ft threshold and not past it.
+  CHECK(FindGradingPonding(picture, 0.0, 0.9).ponds.size() == 1);
+  CHECK(FindGradingPonding(picture, 0.0, 1.2).ponds.empty());
+  // A drain at the bottom lets it all out; one up the side leaves the water below it standing.
+  CHECK(FindGradingPonding(picture, 0.0, kPondingMinDepthFt, {50.0, 50.0}).ponds.empty());
+  const GradingPonding perched = FindGradingPonding(picture, 0.0, kPondingMinDepthFt, {50.0, 80.0});
+  REQUIRE(perched.ponds.size() == 1);
+  CHECK(perched.ponds[0].waterElevation == Catch::Approx(9.0 + 0.0004 * 900).margin(0.05));
+
+  const FlatRect slope = MakeGrid(0, 0, 100, 100, 5, [](double x, double) { return 10.0 + 0.02 * x; });
+  const auto dryPicture = PictureGradingOptimization(ground.vertsXyz, ground.indices, slope.vertsXyz, slope.indices, 40000, 50);
+  CHECK(FindGradingPonding(dryPicture, 0.0).ponds.empty());
+  CHECK_FALSE(FindGradingPonding(dryPicture, -3.0).ponds.empty());  // sunk 3 ft into the ground it is a pit
+}
+
+TEST_CASE("A hollow in the ground away from the design is not reported", "[volume][grading-optimize][ponding]") {
+  using namespace GoSurvey::Terrain;
+  // A 1 ft hollow at (-12, 52), inside the picture's margin but more than a cell away from the pad at x >= 0.
+  const FlatRect ground = MakeGrid(-60, -60, 160, 160, 4, [](double x, double y) {
+    return 10.0 - std::max(0.0, 1.0 - std::hypot(x + 12, y - 52) / 6.0);
+  });
+  const FlatRect pad = MakeFlatRect(0, 0, 100, 100, 10.5);
+  const auto picture = PictureGradingOptimization(ground.vertsXyz, ground.indices, pad.vertsXyz, pad.indices, 40000, 50);
+  CHECK(FindGradingPonding(picture, 0.0).ponds.empty());
 }

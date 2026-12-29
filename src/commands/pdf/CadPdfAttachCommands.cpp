@@ -69,11 +69,63 @@ void StartPdfAttachBuild(AppCommandState& cmd, std::vector<std::string>& log) {
   log.push_back("PDFATTACH — rasterizing, please wait...");
 }
 
-void SubmitPdfAttachInsertPoint(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
-  const auto* sess = st.sessionAs<stepengine::PdfAttachSession>();
-  if (!sess || sess->phase != stepengine::PdfAttachPhase::WaitInsertPoint)
-    return;
+static constexpr double kPointsPerInch = 72.0;
 
+void PdfAttachPlaceAtCursor(const AppCommandState& st, double wx, double wy, PdfAttachment& att) {
+  const auto* sess = st.sessionAs<stepengine::PdfAttachSession>();
+  const auto phase = sess ? sess->phase : stepengine::PdfAttachPhase::WaitInsertPoint;
+  const bool placed = phase == stepengine::PdfAttachPhase::WaitScaleRef ||
+                      phase == stepengine::PdfAttachPhase::WaitRotationPt;
+  att.insertX = placed ? st.pdfAttachInsertX : wx;
+  att.insertY = placed ? st.pdfAttachInsertY : wy;
+  att.scale = st.pdfAttachScale / kPointsPerInch;
+  att.rotationDeg = st.pdfAttachRotDeg;
+  const double dx = wx - att.insertX, dy = wy - att.insertY;
+  const double distance = std::hypot(dx, dy);
+  if (!(distance > 1e-9))
+    return;
+  if (phase == stepengine::PdfAttachPhase::WaitScaleRef && att.pageWidthPts > 0.f)
+    att.scale = distance / static_cast<double>(att.pageWidthPts);
+  else if (phase == stepengine::PdfAttachPhase::WaitRotationPt)
+    att.rotationDeg = std::atan2(dy, dx) * 180.0 / 3.14159265358979323846;
+}
+
+static void CommitPdfAttach(AppCommandState& st, std::vector<std::string>& log);
+
+void ContinuePdfAttach(AppCommandState& st, std::vector<std::string>& log) {
+  using Phase = stepengine::PdfAttachPhase;
+  auto* sess = st.sessionAs<stepengine::PdfAttachSession>();
+  if (!sess)
+    return;
+  if (sess->phase == Phase::WaitInsertPoint && st.pdfAttachSpecifyScale) {
+    sess->phase = Phase::WaitScaleRef;
+    log.push_back("PDFATTACH — pick how wide the sheet is, or type the drawing units one sheet inch stands for.");
+  } else if (sess->phase != Phase::WaitRotationPt && st.pdfAttachSpecifyRot) {
+    sess->phase = Phase::WaitRotationPt;
+    log.push_back("PDFATTACH — pick the direction of the sheet's bottom edge, or type an angle.");
+  } else {
+    CommitPdfAttach(st, log);
+  }
+}
+
+void SubmitPdfAttachInsertPoint(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
+  using Phase = stepengine::PdfAttachPhase;
+  const auto* sess = st.sessionAs<stepengine::PdfAttachSession>();
+  if (!sess || (sess->phase != Phase::WaitInsertPoint && sess->phase != Phase::WaitScaleRef &&
+                sess->phase != Phase::WaitRotationPt))
+    return;
+  PdfAttachment placed;
+  placed.pageWidthPts = st.pdfAttachPreview.pageWidthPts;
+  PdfAttachPlaceAtCursor(st, wx, wy, placed);
+  st.pdfAttachInsertX = placed.insertX;
+  st.pdfAttachInsertY = placed.insertY;
+  st.pdfAttachScale = placed.scale * kPointsPerInch;
+  st.pdfAttachRotDeg = placed.rotationDeg;
+  ContinuePdfAttach(st, log);
+}
+
+/// Adds the underlay at the insertion point, scale and rotation now in \p st, and ends the command.
+static void CommitPdfAttach(AppCommandState& st, std::vector<std::string>& log) {
   PdfAttachment att;
   bool ok = false;
 
@@ -95,9 +147,9 @@ void SubmitPdfAttachInsertPoint(AppCommandState& st, float wx, float wy, std::ve
   }
 
   if (ok) {
-    att.insertX     = wx;
-    att.insertY     = wy;
-    att.scale       = st.pdfAttachScale;
+    att.insertX     = st.pdfAttachInsertX;
+    att.insertY     = st.pdfAttachInsertY;
+    att.scale       = st.pdfAttachScale / kPointsPerInch;
     att.rotationDeg = st.pdfAttachRotDeg;
     const int nSnapLines   = att.snapData ? static_cast<int>(att.snapData->snapLinesFlat.size())    / 4 : 0;
     const int nSnapCircles = att.snapData ? static_cast<int>(att.snapData->snapCirclesCxCyR.size()) / 3 : 0;

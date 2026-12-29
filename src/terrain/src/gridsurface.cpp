@@ -1,23 +1,16 @@
 #include <GoSurvey/Terrain/gridsurface.hpp>
-#include <GoSurvey/Terrain/surfacequery.hpp>
 
 #include <cmath>
 #include <limits>
 
-bool GridIndexValid(int cols, int rows, const std::vector<float>& z) {
+bool GridIndexValid(int cols, int rows, const std::vector<double>& z) {
   if (cols < 2 || rows < 2)
     return false;
   return z.size() == static_cast<size_t>(cols) * static_cast<size_t>(rows);
 }
 
-bool GridElevationAt(double originX, double originY, double spacingX, double spacingY, int cols, int rows,
-                     const std::vector<float>& z, double x, double y, double* outZ) {
-  const GridSurfaceQuery q(originX, originY, spacingX, spacingY, cols, rows, z);
-  return q.elevationAt(x, y, outZ);
-}
-
 void GridBuildDisplayTin(double originX, double originY, double spacingX, double spacingY, int cols, int rows,
-                         const std::vector<float>& z, TinBuildResult* out) {
+                         const std::vector<double>& z, TinBuildResult* out) {
   if (!out)
     return;
   *out = {};
@@ -30,8 +23,8 @@ void GridBuildDisplayTin(double originX, double originY, double spacingX, double
   for (int j = 0; j < rows; ++j) {
     for (int i = 0; i < cols; ++i) {
       const int vi = j * cols + i;
-      out->vertsXyz[static_cast<size_t>(vi) * 3 + 0] = static_cast<float>(originX + static_cast<double>(i) * spacingX);
-      out->vertsXyz[static_cast<size_t>(vi) * 3 + 1] = static_cast<float>(originY + static_cast<double>(j) * spacingY);
+      out->vertsXyz[static_cast<size_t>(vi) * 3 + 0] = originX + static_cast<double>(i) * spacingX;
+      out->vertsXyz[static_cast<size_t>(vi) * 3 + 1] = originY + static_cast<double>(j) * spacingY;
       out->vertsXyz[static_cast<size_t>(vi) * 3 + 2] = z[static_cast<size_t>(vi)];
     }
   }
@@ -42,12 +35,11 @@ void GridBuildDisplayTin(double originX, double originY, double spacingX, double
       const std::uint32_t b = a + 1;
       const std::uint32_t c = static_cast<std::uint32_t>((j + 1) * cols + i);
       const std::uint32_t d = c + 1;
-      out->indices.push_back(a);
-      out->indices.push_back(b);
-      out->indices.push_back(d);
-      out->indices.push_back(a);
-      out->indices.push_back(d);
-      out->indices.push_back(c);
+      const auto has = [&z](std::uint32_t node) { return std::isfinite(z[node]); };
+      if (has(a) && has(b) && has(d))
+        out->indices.insert(out->indices.end(), {a, b, d});
+      if (has(a) && has(d) && has(c))
+        out->indices.insert(out->indices.end(), {a, d, c});
     }
   }
   out->status = TinBuildStatus::Ok;
@@ -55,7 +47,7 @@ void GridBuildDisplayTin(double originX, double originY, double spacingX, double
 }
 
 bool GridVolumeSubtract(double originX, double originY, double spacingX, double spacingY, int cols, int rows,
-                        const std::vector<float>& baseZ, const std::vector<float>& compZ, std::vector<float>* outZ,
+                        const std::vector<double>& baseZ, const std::vector<double>& compZ, std::vector<double>* outZ,
                         std::string* why) {
   (void)originX;
   (void)originY;
@@ -72,8 +64,8 @@ bool GridVolumeSubtract(double originX, double originY, double spacingX, double 
   outZ->resize(baseZ.size());
   int overlap = 0;
   for (size_t i = 0; i < baseZ.size(); ++i) {
-    const float a = baseZ[i];
-    const float b = compZ[i];
+    const double a = baseZ[i];
+    const double b = compZ[i];
     if (std::isfinite(a) && std::isfinite(b)) {
       (*outZ)[i] = b - a;
       ++overlap;

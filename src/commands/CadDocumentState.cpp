@@ -8,6 +8,7 @@
 #include <GoSurvey/Core/StringUtil.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <limits>
 #include <sstream>
@@ -45,7 +46,7 @@ void FillEmptyDrawingContentTables(DrawingContent& c) {
   if (TextStyles::Find(c.textStyles, c.activeTextStyleName) == nullptr) {
     c.activeTextStyleName = TextStyles::kStandardName;
     if (const TextStyle* s = TextStyles::Find(c.textStyles, c.activeTextStyleName))
-      c.defaultPlottedTextHeightInches = std::max(s->heightInches, 1.e-6f);
+      c.defaultPlottedTextHeightInches = std::max(s->heightInches, 1.0e-6);
   }
 }
 
@@ -72,7 +73,7 @@ void RestoreGeometrySnapshot(AppCommandState& st, const DrawingGeometrySnapshot&
     std::vector<std::string> ignored;
     ExitFloatingModelSpace(st, ignored);
   }
-  const float previousPlotScale = st.drawing.modelUnitsPerPlottedInch;
+  const double previousPlotScale = st.drawing.modelUnitsPerPlottedInch;
   st.drawing = snap.content;
   FillEmptyDrawingContentTables(st.drawing);
   st.pipeRunWorldSolidsSig = 0;
@@ -112,7 +113,8 @@ const EntityKind kEntityKindsInSweepOrder[] = {
     EntityKind::Polyline,       EntityKind::Annotation,     EntityKind::FilledRegion, EntityKind::Mesh,
     EntityKind::FeatureLine,    EntityKind::Surface,        EntityKind::Table,     EntityKind::BlockRef,
     EntityKind::Solid,          EntityKind::PointCloud,     EntityKind::PositionMarker,
-    EntityKind::Multileader,    EntityKind::Spline,         EntityKind::Point};
+    EntityKind::Multileader,    EntityKind::Spline,         EntityKind::Point,
+    EntityKind::PipeRun};
 
 template <typename StateT>
 auto* AttrsForKind(StateT& st, EntityKind k) {
@@ -163,6 +165,21 @@ void RenameBlockNameInList(std::vector<std::string>& names, std::string_view old
 
 } // namespace
 
+static std::uint32_t TabUid(const AppCommandState& cmd, int idx) {
+  return idx > 0 && static_cast<size_t>(idx) < cmd.drawingTabs.size() ? cmd.drawingTabs[static_cast<size_t>(idx)].uid : 0u;
+}
+
+/// Surfaces are known by ids that start over in every drawing, so what was measured in one is not shown in another. The
+/// surfaces compared and the results kept come back with their drawing.
+static void RestoreSurfaceResults(AppCommandState& cmd, int idx) {
+  cmd.volumeDashboard = {};
+  if (const auto parked = cmd.parkedVolumeDashboards.find(TabUid(cmd, idx)); parked != cmd.parkedVolumeDashboards.end())
+    static_cast<AppCommandState::VolumeComparison&>(cmd.volumeDashboard) = parked->second;
+  cmd.hasLastVolumeResult = false;
+  cmd.lastVolumeReportText.clear();
+  cmd.quickProfile = {};
+}
+
 void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
   if (idx < 0 || static_cast<size_t>(idx) >= cmd.documents.size()) return;
   DrawingDocument& doc = cmd.documents[static_cast<size_t>(idx)];
@@ -187,7 +204,12 @@ void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
   doc.viewportSectionClipExtent = cmd.viewportSectionClipExtent;
   doc.activeUcs = CadDrawingScopedUcs(cmd);
   doc.ucsPrevious = cmd.ucsPrevious;
+  doc.viewPrevious = cmd.viewPrevious;
   doc.activeViewName = cmd.activeViewName;
+  doc.pointCloudSlice = cmd.pointCloudDisplay.slice;
+  doc.pointCloudComparison = cmd.pointCloudComparison;
+  doc.pointCloudClashes = cmd.pointCloudClashes;
+  doc.pointCloudUcsBeforeSlice = cmd.pointCloudUcsBeforeSlice;
   doc.ucsFollow = cmd.ucsFollow;
   doc.content = static_cast<const DrawingContent&>(cmd.drawing);
   doc.dwgImportedLights = cmd.dwgImportedLights;
@@ -213,10 +235,13 @@ void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
   doc.cadGpuRevision = cmd.cadGpuRevision;
   doc.savedRevision = cmd.activeDocSavedRevision;
   doc.filePath = cmd.activeDocFilePath;
+  cmd.parkedVolumeDashboards[TabUid(cmd, idx)] = cmd.volumeDashboard;
 }
 
 void RestoreDocumentFromSnapshot(AppCommandState& cmd, int idx) {
   if (idx < 0 || static_cast<size_t>(idx) >= cmd.documents.size()) return;
+  RestoreSurfaceResults(cmd, idx);
+  CancelScanJobs(cmd);
   const DrawingDocument& doc = cmd.documents[static_cast<size_t>(idx)];
   cmd.currentViewportZoomScaleIndex = doc.currentViewportZoomScaleIndex;
   cmd.currentAnnotationScaleIndex = doc.currentAnnotationScaleIndex;
@@ -238,10 +263,15 @@ void RestoreDocumentFromSnapshot(AppCommandState& cmd, int idx) {
   cmd.viewAnimActive = false;
   cmd.activeUcs = doc.activeUcs;
   cmd.ucsPrevious = doc.ucsPrevious;
+  cmd.viewPrevious = doc.viewPrevious;
+  ++cmd.viewHistoryMutationSerial;
   cmd.activeViewName = doc.activeViewName;
+  cmd.pointCloudDisplay.slice = doc.pointCloudSlice;
+  cmd.pointCloudUcsBeforeSlice = doc.pointCloudUcsBeforeSlice;
   cmd.ucsFollow = doc.ucsFollow;
   cmd.drawing = doc.content;
   FillEmptyDrawingContentTables(cmd.drawing);
+  ResumePointCloudCompare(cmd, doc.pointCloudComparison, doc.pointCloudClashes);
   cmd.dwgImportedLights = doc.dwgImportedLights;
   cmd.dwgImportedSun = doc.dwgImportedSun;
   cmd.dwgImportedSunPresent = doc.dwgImportedSunPresent;
@@ -386,9 +416,17 @@ bool DoUndo(AppCommandState& st, std::vector<std::string>& log) {
     return false;
   }
   DrawingGeometrySnapshot current = CaptureGeometrySnapshot(st, "");
+  const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias> aliasesBefore =
+      st.drawing.fieldToFinish.library.aliases;
   const DrawingGeometrySnapshot& frame = doc.undoStack.back();
   const std::string desc = frame.description;
   RestoreGeometrySnapshot(st, frame);
+  if (st.drawing.fieldToFinish.library.aliases != aliasesBefore) {
+    if (!st.pendingF2fAliasSync) {
+      st.pendingF2fAliasesBefore = aliasesBefore;
+      st.pendingF2fAliasSync = true;
+    }
+  }
   for (auto it = frame.blockSessionRenames.rbegin(); it != frame.blockSessionRenames.rend(); ++it) {
     CadRenameBlockSessionFields(st, it->toName, it->fromName);
     current.blockSessionRenames.push_back({it->toName, it->fromName});
@@ -415,9 +453,17 @@ bool DoRedo(AppCommandState& st, std::vector<std::string>& log) {
     return false;
   }
   DrawingGeometrySnapshot current = CaptureGeometrySnapshot(st, "");
+  const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias> aliasesBefore =
+      st.drawing.fieldToFinish.library.aliases;
   const DrawingGeometrySnapshot& frame = doc.redoStack.back();
   const std::string desc = frame.description;
   RestoreGeometrySnapshot(st, frame);
+  if (st.drawing.fieldToFinish.library.aliases != aliasesBefore) {
+    if (!st.pendingF2fAliasSync) {
+      st.pendingF2fAliasesBefore = aliasesBefore;
+      st.pendingF2fAliasSync = true;
+    }
+  }
   for (auto it = frame.blockSessionRenames.rbegin(); it != frame.blockSessionRenames.rend(); ++it) {
     CadRenameBlockSessionFields(st, it->toName, it->fromName);
     current.blockSessionRenames.push_back({it->toName, it->fromName});
@@ -439,11 +485,11 @@ void ResetAllCadDraftTools(AppCommandState& st) {
   st.sectionPlaneGripDrag = static_cast<int>(SectionPlaneGrip::None);
   st.sectionPlaneGripHover = static_cast<int>(SectionPlaneGrip::None);
   st.resolvedPointZValid = false;
-  st.resolvedPointZ = 0.f;
+  st.resolvedPointZ = 0.0;
   st.resolvedPointZTyped = false;
   st.polylineTypedZValid = false;
   st.polylineTypedZRelative = false;
-  st.polylineTypedZ = 0.f;
+  st.polylineTypedZ = 0.0;
   CloseMtextRichEditorUi(st);
   ClearDimGripInteraction(st);
   AbortMtextGripInteraction(st);
@@ -462,22 +508,93 @@ EntityAttributes MakeNewEntityAttrs(const AppCommandState& st) {
   return a;
 }
 
-bool ParseTwoDoubles(std::string s, double* x, double* y) {
-  for (char& c : s) {
-    if (c == ',')
-      c = ' ';
+/// True when nothing but a foot, degree or percent sign is left after a number. Anything else means the number was cut
+/// short (5'6" is not 5, and 30,40 is a point), so the caller must refuse the text.
+static bool OnlyAUnitIsLeft(std::istringstream& iss) {
+  std::string rest;
+  iss.clear();
+  iss >> rest;
+  const std::string unit = StringUtil::toLowerAsciiCopy(rest);
+  iss.clear();
+  std::string more;
+  return (unit.empty() || unit == "'" || unit == "ft" || unit == "%" || unit == "\xC2\xB0") && !(iss >> more);
+}
+
+bool ParseTwoDoubles(std::string s, double* x, double* y, int insUnits, bool usSurveyFoot) {
+  if (!x || !y)
+    return false;
+  const std::string trimmed = StringUtil::trimCopy(s);
+  if (trimmed.empty())
+    return false;
+  if (trimmed.find(',') != std::string::npos) {
+    const std::size_t c1 = trimmed.find(',');
+    const std::size_t c2 = trimmed.find(',', c1 + 1);
+    if (c2 != std::string::npos && trimmed.find(',', c2 + 1) != std::string::npos)
+      return false;
+    const std::string p0 = trimmed.substr(0, c1);
+    const std::string p1 = c2 == std::string::npos ? trimmed.substr(c1 + 1) : trimmed.substr(c1 + 1, c2 - c1 - 1);
+    double vx = 0.0;
+    double vy = 0.0;
+    if (!GoSurvey::Core::ParseLinearMeasurement(p0, &vx, insUnits, usSurveyFoot) ||
+        !GoSurvey::Core::ParseLinearMeasurement(p1, &vy, insUnits, usSurveyFoot))
+      return false;
+    if (c2 != std::string::npos) {
+      double vz = 0.0;
+      if (!GoSurvey::Core::ParseLinearMeasurement(trimmed.substr(c2 + 1), &vz, insUnits, usSurveyFoot))
+        return false;
+    }
+    *x = vx;
+    *y = vy;
+    return true;
   }
-  std::istringstream iss(s);
-  if (!(iss >> *x))
+
+  // Without a comma, a single linear measurement containing internal spaces (such as `5' 8"`,
+  // `5' 8 1/2"`, or `8 1/2`) is one distance, not a space-separated 2D coordinate pair.
+  double singleVal = 0.0;
+  if (GoSurvey::Core::ParseLinearMeasurement(trimmed, &singleVal, insUnits, usSurveyFoot))
     return false;
-  if (!(iss >> *y))
+
+  std::istringstream iss(trimmed);
+  std::vector<std::string> tokens;
+  std::string tok;
+  while (iss >> tok) {
+    tokens.push_back(tok);
+    if (tokens.size() > 3)
+      return false;
+  }
+  if (tokens.size() < 2)
     return false;
+  double vx = 0.0;
+  double vy = 0.0;
+  if (!GoSurvey::Core::ParseLinearMeasurement(tokens[0], &vx, insUnits, usSurveyFoot) ||
+      !GoSurvey::Core::ParseLinearMeasurement(tokens[1], &vy, insUnits, usSurveyFoot))
+    return false;
+  if (tokens.size() == 3) {
+    double vz = 0.0;
+    const std::string low = StringUtil::toLowerAsciiCopy(tokens[2]);
+    const bool isUnit = (low == "'" || low == "ft" || low == "%" || low == "\xC2\xB0");
+    if (!isUnit && !GoSurvey::Core::ParseLinearMeasurement(tokens[2], &vz, insUnits, usSurveyFoot))
+      return false;
+  }
+  *x = vx;
+  *y = vy;
   return true;
 }
 
-bool ParseOneFloat(const std::string& s, float* v) {
+/// The whole of \p s as one number (decimal, fraction, or feet-and-inches; plus bare `%` / `°`).
+bool ParseOneFloat(const std::string& s, double* v, int insUnits, bool usSurveyFoot) {
+  if (!v)
+    return false;
+  double parsed = 0.0;
+  if (GoSurvey::Core::ParseLinearMeasurement(s, &parsed, insUnits, usSurveyFoot)) {
+    if (!(std::fabs(parsed) <= std::numeric_limits<float>::max()))
+      return false;
+    *v = parsed;
+    return true;
+  }
   std::istringstream iss(StringUtil::trimCopy(s));
-  return static_cast<bool>(iss >> *v);
+  // Refuses a number no viewport buffer can hold, as reading it into a float used to.
+  return static_cast<bool>(iss >> *v) && std::fabs(*v) <= std::numeric_limits<float>::max() && OnlyAUnitIsLeft(iss);
 }
 
 bool ActiveProjectPointsReadOnly(const AppCommandState& st) {
@@ -494,7 +611,7 @@ bool ActiveProjectPointsReadOnly(const AppCommandState& st) {
 
 void StartTraverseEditorCommand(AppCommandState& st, std::vector<std::string>& log) {
   st.showTraverseEditorWindow = true;
-  log.push_back("TRAVERSE — traverse editor opened.");
+  log.push_back("LSAEDITOR — LSA Editor opened.");
 }
 
 void StartOptionsCommand(AppCommandState& st, std::vector<std::string>& log) {
@@ -505,7 +622,11 @@ void StartOptionsCommand(AppCommandState& st, std::vector<std::string>& log) {
 void ClearCadGeometry(AppCommandState& st) {
   st.drawing.clearCadGeometry();
   st.activeUcs = ucs::Ucs{};
+  st.pointCloudDisplay.slice = {};
+  EndPointCloudCompare(st);
   st.ucsPrevious.clear();
+  st.viewPrevious.clear();
+  ++st.viewHistoryMutationSerial;
   st.ucsFollow = false;
   st.activeViewName.clear();
   st.nextEntityId = 1;

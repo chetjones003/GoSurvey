@@ -1,12 +1,16 @@
 #pragma once
+#include <QHash>
 #include <QMainWindow>
 #include <QColor>
 #include <QPoint>
 #include <QPointF>
 #include <QPointer>
 #include <functional>
+#include <future>
+#include <map>
 #include <memory>
 #include <optional>
+#include <vector>
 #include "CadCommands.hpp"
 #include "CadDynInput.hpp"
 #include "WikiContent.hpp"
@@ -16,9 +20,13 @@ namespace update { struct UpdateState; }
 namespace telemetry { struct TelemetryTask; }
 namespace toolspace { struct SelectionSummary; }
 namespace autosave { struct RecoveryEntry; }
+namespace recent { struct Entry; }
 struct EditorAutosaveState;
 
 class EditorViewport;
+class ProjectHomePage;
+struct ProjectHomeModel;
+struct TurnoverCheck;
 class PdfWindow;
 class QTabBar;
 class QImage;
@@ -54,6 +62,35 @@ class QTimer;
 class QDockWidget;
 class QToolBar;
 
+/// One running object snap a user can switch on or off, as Settings and the Snap button's menu list it.
+struct ObjectSnapMode {
+  const char* label;
+  bool AppCommandState::*on;
+};
+
+inline const std::vector<ObjectSnapMode> kObjectSnapModes = {
+    {"Endpoint", &AppCommandState::objectSnapEndpoint},
+    {"Midpoint", &AppCommandState::objectSnapMidpoint},
+    {"Center", &AppCommandState::objectSnapCenter},
+    {"Geometric center", &AppCommandState::objectSnapGeometricCenter},
+    {"Quadrant", &AppCommandState::objectSnapQuadrant},
+    {"Intersection", &AppCommandState::objectSnapIntersection},
+    {"Apparent intersection", &AppCommandState::objectSnapApparentIntersection},
+    {"Perpendicular", &AppCommandState::objectSnapPerpendicular},
+    {"Station", &AppCommandState::objectSnapStation},
+    {"Node", &AppCommandState::objectSnapNode},
+    {"Survey point", &AppCommandState::objectSnapSurveyPoint},
+    {"Surface", &AppCommandState::objectSnapSurface},
+    {"Point cloud", &AppCommandState::objectSnapPointCloud}};
+
+inline const std::vector<ObjectSnapMode> kObjectSnap3dModes = {
+    {"Vertex", &AppCommandState::objectSnap3dVertex},
+    {"Edge midpoint", &AppCommandState::objectSnap3dMidpointEdge},
+    {"Nearest point on face", &AppCommandState::objectSnap3dNearestFace},
+    {"Face center", &AppCommandState::objectSnap3dCenterFace},
+    {"Knot", &AppCommandState::objectSnap3dKnot},
+    {"Perpendicular to face", &AppCommandState::objectSnap3dPerpendicular}};
+
 class EditorWindow final : public QMainWindow {
   friend class PdfWindow;
 public:
@@ -76,10 +113,14 @@ public:
   /// the entry point, immediately after the main window is first shown.
   void ScheduleInitialUpdateOffer();
   void OpenDrawing(const QString& path);
+  /// Opens what Windows handed over: a drawing, a project, or a project someone sent.
+  void OpenFile(const QString& path);
   AppCommandState& State() { return m_State; }
   bool CommitPdfCoordinate(const pdfview::CoordCandidate& candidate);
   std::size_t CommitPdfCoordinates(const std::vector<pdfview::CoordCandidate>& candidates); ///< one redraw for the lot; returns how many were created
   bool RunSmokeChecks(QString& error);
+  bool RunTransparentTourCapture(const QString& outDir);
+  void ToggleQuickCalc();
   void PickRibbonAnnotStyle(const QString& galleryObjectName, const QString& styleName);
   void OpenRibbonStyleManager(const QString& galleryObjectName);
   void ShowTableStyles();
@@ -104,7 +145,7 @@ private:
   void BuildRibbon();
   void BuildRibbonPages();
   void RefreshRibbon();
-  void ApplyRibbonAppearance(bool dark);
+  void ApplyRibbonAppearance();
   void RefreshToolspace();
   void RunRibbonAction(const QString& id);
   void ShowGradingTools();
@@ -122,6 +163,8 @@ private:
   void PlaceDynamicInput();
   /// The command line's prompt: the active step's prompt read the same way as the cursor's, options clickable.
   void RefreshCommandBarPrompt(const QString& hint);
+  /// The artwork for a command, for CadCommandIcon: its ribbon icon where it has one, else one for its kind of work.
+  QString CommandIconName(const QString& command, const QString& description = {});
   void ResetDraftingInput();
   void UpdateDraftingInputFromCommandLine(const QString& text);
   void UpdateCommandLineFromDraftingInput();
@@ -131,6 +174,7 @@ private:
   bool DraftingInputEvent(QObject* watched, QEvent* event);
   void CancelDraftingInput();
   void ShowPolarSettings();
+  void ShowSnapModes(QToolButton* button, const std::vector<ObjectSnapMode>& modes);
   void ShowSnapOverride(const QPoint& position);
   /// The user manual, open at `topicCommand`'s page, else the page for the hovered control's
   /// `uiTooltip`, else (both empty) the running or last command's.
@@ -139,7 +183,7 @@ private:
   struct InPlaceFrame {
     QPointF topLeft;
     double fontPx = 0, widthPx = 0, heightWorld = 0, pxPerWorld = 0;
-    float unitsPerInch = 1.f;
+    double unitsPerInch = 1.0;
     std::string family, styleName;
     int attach = 1;
     bool annotative = false, paper = false;
@@ -174,6 +218,7 @@ private:
   void PropertiesInputEvent(QObject* watched, QEvent* event);
   void BuildPropertiesPanel();
   void RefreshProperties();
+  void AddPipeRunProperties(const std::vector<int>& runs, QWidget* body, const std::function<void(const QString&, QWidget*)>& addRow);
   void Refresh();
   void NewDrawing(std::uint32_t projectUid = 0);
   bool CreateDrawingFromTemplate(std::uint32_t projectUid = 0, const QString& templatePath = {});
@@ -193,6 +238,21 @@ private:
     bool dxf = false;
   };
   std::optional<DrawingSavePrompt> m_DrawingSavePrompt;
+  struct BackgroundSave {
+    std::uint32_t uid;
+    std::uint32_t revision;
+    QString path;
+    bool hasDwgLoss;
+    std::future<bool> work;
+    std::shared_ptr<const AppCommandState> snapshot;
+    std::shared_ptr<std::vector<std::string>> log;
+  };
+  std::optional<BackgroundSave> m_BackgroundSave;
+  void ServiceBackgroundSave();
+  /// Reading a DWG shares LibreDWG with the background writer. Show the wait instead of freezing silently.
+  void WaitForBackgroundSave();
+  void FinishDrawingSave(int index, std::uint32_t revision, const QString& path, bool hasDwgLoss,
+                         const DrawingContent& savedContent);
   bool m_SetFileDialogPending = false;
   bool SaveDrawing(DrawingSaveMode mode = DrawingSaveMode::QuickSave, bool command = false,
                    const DrawingSavePrompt* destination = nullptr);
@@ -203,7 +263,7 @@ private:
   void CreateStartPage(std::filesystem::path dataDir);
   static bool HasVisibleDrawingPreview(const QImage& image);
   void RefreshRecentDrawings();
-  void RefreshRecentProjects();
+  void RefreshRecentProjects(bool keepPictures = false);
   void MaybeAutoOpenWhatsNew();
   void ShowPdf();
   void ShowPdfSplit();
@@ -214,13 +274,34 @@ private:
   /// A failed load leaves geo::DictionaryError() set for the Zone group and the online map to report.
   void LoadCoordinateSystemDictionaries();
   void ShowProjectHealth(std::uint32_t projectUid);
-  void ShowProjectPack(std::uint32_t projectUid);
+  void ShowProjectShare(std::uint32_t projectUid);
+  /// Saves the drawing in \p tab and comes back to what was on screen.
+  void SaveDrawingInPlace(int tab);
   void ShowProjectTurnover(std::uint32_t projectUid);
-  void OpenPackedProject();
+  void OpenPackedProject(const QString& pack = {});  ///< asks which file when \p pack is empty
   void RefreshProjectFiles();
   void ShowAddDrawing(std::uint32_t projectUid, const QString& sourcePath = {});
-  std::uint32_t OpenProject(const QString& path, bool createDrawing);
-  void NewProject();
+  /// Opens a project, or finds it already open. `showHome` brings its Home page to the front.
+  std::uint32_t OpenProject(const QString& path, bool showHome);
+  /// The project Home page (#1931): the document tab every open project has, beside its drawings' tabs.
+  void CreateProjectHomePage();
+  void ShowProjectHome(std::uint32_t projectUid);
+  void RefreshProjectHome();
+  ProjectHomeModel BuildProjectHomeModel(std::uint32_t projectUid);
+  /// Compares past turnovers with the files on disk, off the UI thread.
+  void ServiceTurnoverCheck();
+  /// Closes the project's drawings, asking about unsaved work, then the project. False when the user cancels.
+  bool CloseProject(std::uint32_t projectUid);
+  /// Makes a drawing of the project active: an open one, else its last saved one, else a new one.
+  bool ActivateProjectDrawing(std::uint32_t projectUid);
+  /// The document tabs are Start, one Home per open project, then the drawings.
+  [[nodiscard]] int DocumentTabOf(int drawingIndex) const;
+  void ActivateDocumentTab(int tab);
+  void CloseDocumentTab(int tab);
+  /// The saved picture of a recent drawing, or null (EditorStartPage.cpp).
+  [[nodiscard]] QImage DrawingThumbnail(const QString& drawingPath, const std::vector<recent::Entry>& recents) const;
+  /// Opens the New Project form, with \p files already listed to bring in.
+  void NewProject(const QStringList& files = {});
   void RefreshProjects();
   void ServiceUiRequests();
   void ShowLayers();
@@ -230,6 +311,31 @@ private:
   void ShowViewManager();
   void ShowCreatePoints();
   void ShowPoints(bool database);
+  void ShowFieldToFinishLibrary();
+  void ShowFieldToFinishTemplateCreator();
+  void ShowFieldReviewDock();
+  void ShowClientStandardWindow();
+  void ShowRawObservationsWindow(int focusPointId = 0);
+  void PromptImportRw5RawObservations();
+  void ShowFieldPhotosDialog();
+  void ShowFieldPhotoViewer(int pointId, const std::string& initialPhotoId = {});
+  void ShowFieldReplayDock();
+  void SyncFieldReplayDock();
+  static QPixmap LoadFieldPhotoThumbnailPixmap(const QString& absPath, QSize maxSize = QSize(220, 150));
+  QString BundledFieldCodeTemplatesDir() const;
+  void SeedFieldToFinishLibraryForActiveDrawing(std::uint32_t projectUid);
+  bool SaveFieldToFinishLibraryToUserDefault(const GoSurvey::Survey::f2f::FieldCodeLibrary& lib, std::string* err);
+  bool SaveFieldToFinishLibraryToProject(std::uint32_t projectUid, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                         std::string* err);
+  /// Merges ONLY the alias additions/removals between \p beforeAliases and \p afterAliases into the
+  /// user default library and active writable project library without overwriting their code entries.
+  bool SyncRememberedAliasDeltas(const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias>& beforeAliases,
+                                 const std::vector<GoSurvey::Survey::f2f::FieldCodeAlias>& afterAliases,
+                                 std::string* err);
+  bool ImportFieldToFinishLibraryFromFile(const QString& path, GoSurvey::Survey::f2f::FieldCodeLibrary* outLib,
+                                          QString* outSummary, QString* outErr);
+  bool ExportFieldToFinishLibraryToFile(const QString& path, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib,
+                                        QString* outErr);
   void EditPointLabelStyle(const QString& styleName);
   void CopyPointLabelStyle(const QString& styleName);
   void CreatePointLabelStyle();
@@ -254,6 +360,12 @@ private:
   void ShowCreateSurface();
   void ShowSurfaceProperties(int surfaceIndex);
   void ShowSurfaceManager();
+  void ShowQuickProfile();
+  void ShowVolumes();
+  void ShowSurfaceCrossings(int surfaceIndex);
+  void ShowSurfaceCoverageDock();
+  void SyncSurfaceCoverageDock();
+  void ShowFieldLegendDialog();
   void ShowSurfaceStyles(const QString& focusName, bool surfacesTitle);
   void ShowLayoutManager();
   void ShowPageSetupManager(int layoutIndex = -1);
@@ -261,6 +373,8 @@ private:
   void ShowViewportScale();
   void ShowViewportsManager();
   bool ActiveDrawingReadOnly() const;
+  /// True, with a line in the command history, when the active drawing is read-only and must not be edited.
+  bool RefuseReadOnlyEdit();
   void CutSelection();  // Cut (issue #805): ribbon, context menu and Ctrl+X share the read-only guard.
   /// LandXML import (REQ-506): asks Overwrite or Offset for point numbers that already exist.
   void AskLandXmlPointConflicts();
@@ -279,6 +393,26 @@ private:
   void ShowPointCloudAttach();
   void ShowPointCloudExport(int formatIndex = 0);
   void ServicePointCloudImport();
+  // Issue #1953: a scan's classes, and the tools that work on a whole scan.
+  void ShowPointCloudClasses();
+  void ShowPointCloudGround();
+  /// Settings of a new surface from the scan, or of the one at \p surfaceIndex, which is linked to a scan.
+  void ShowPointCloudSurface(int surfaceIndex = -1);
+  void ShowPointCloudPoint();
+  void ShowPointCloudGrid();
+  /// Whether there is a scan to work on and it may be; tells the user when not.
+  bool PointCloudToolReady(const QString& title);
+  /// Ends whatever command is active and runs \p command.
+  void RunPointCloudTool(const QString& command);
+  void ServicePointCloudTools();
+  void ShowPointCloudSlice();
+  void ServicePointCloudShapes();
+  /// The windows of POINTCLOUDCOMPARE and POINTCLOUDCLASH.
+  void ShowPointCloudCompare();
+  void ShowPointCloudClash();
+  void ServicePointCloudChecks();
+  /// The window of POINTCLOUDFIT.
+  void ServicePointCloudFit();
   void ShowSettings();
   void ShowSurveyPointDisplay();
   void SyncSurveyPointDisplay();
@@ -286,6 +420,7 @@ private:
   void ShowDrawingContextMenu(const QPoint& globalPosition);
   void ShowRightClickCustomization();
   void ShowSelectionList();
+  void ShowOutlierInspector(std::vector<DrawingOutlier> outliers);
   void ShowBlockAuthoringPalette();
   // Issue #1084: the REQ-350 Pipe Fittings palette (EditorPipePalette.cpp).
   void ShowPipeFittingPalette();
@@ -298,7 +433,11 @@ private:
   /// The dialog PIPERUN opens when it is run alone: size, pressure class and wall from drop-downs. Returns the
   /// PIPERUN command those answers make, so the typed and the dialog forms share one path; empty when cancelled.
   [[nodiscard]] QString RunPipeRunDialog();
-  void RefreshPipeFittingPalette(QDialog* dialog);
+  /// Issue #813: the Grading Optimization window (EditorGradingOptimizer.cpp): watch the solver step by step, then Apply.
+  /// Returns the GRADINGOPTIMIZE command to submit for the applied result; empty when closed without applying.
+  /// Issue #1783: opens the modeless Grading Optimization window, or brings back the one already open.
+  void ShowGradingOptimizationWindow();
+  void RefreshPipeFittingPalette(QDialog* dialog, bool opening = false);
   void ShowBlockEditorPicker();
   void ShowConnectionModes();
   void ShowBlockEditorClosePrompt();
@@ -322,6 +461,7 @@ private:
   [[nodiscard]] std::filesystem::path AutosaveRootDirectory() const;
   QString m_DevelopmentBranchLabel;
   std::uint64_t m_DocumentGeneration = 0;
+  std::uint64_t m_SurfaceWindowsGeneration = 0;
   bool m_ModalOpen = false;
   AppCommandState m_State;
   std::vector<std::string> m_Log;
@@ -331,21 +471,27 @@ private:
   QTabBar* m_Tabs = nullptr;
   QTabBar* m_SpaceTabs = nullptr;
   QStackedWidget* m_Pages = nullptr;
+  ProjectHomePage* m_ProjectHome = nullptr;
+  std::shared_ptr<TurnoverCheck> m_TurnoverCheck;
   std::filesystem::path m_StartDataDirectory;
   QWidget* m_RecentTiles = nullptr;
   QWidget* m_ProjectTiles = nullptr;
   QLineEdit* m_RecentSearch = nullptr;
+  std::vector<std::pair<std::filesystem::path, QImage>> m_ProjectPictures;  ///< a picture for each recent project, by its file
+  struct RecentProjectFacts {
+    QString jobNumber, client, location;
+    int drawings = -1;  ///< -1 when the project file cannot be read
+  };
+  std::map<std::string, RecentProjectFacts> m_ProjectFacts;  ///< for each recent project, by its path in the list
   QPlainTextEdit* m_Transcript = nullptr;
   QLineEdit* m_Command = nullptr;
   QListView* m_CommandSuggestions = nullptr;
   QStandardItemModel* m_CommandSuggestionModel = nullptr;
   FloatingCommandBar* m_CommandBar = nullptr;
   QFrame* m_DynamicInput = nullptr;
-  QLabel* m_DynamicCommand = nullptr;  ///< the command's name, the same badge for every command
   QLabel* m_DynamicPrompt = nullptr;
   QWidget* m_DynamicFieldRow = nullptr;
-  QLabel* m_DynamicOptions = nullptr;  ///< the prompt's keyword options
-  QLabel* m_DynamicNotes = nullptr;    ///< the prompt's key hints and remarks
+  QWidget* m_DynamicOptions = nullptr;  ///< the prompt's keyword options, while the command line is hidden
   QLabel* m_DynamicAlignment = nullptr;  ///< REQ-501.2: station / offset / bearing near an alignment
   /// The dynamic input is showing for a command (its fields take typing and Enter). During a grip drag with no command
   /// it may show only the alignment readout, and then takes no input.
@@ -358,6 +504,7 @@ private:
   bool m_WikiLoaded = false;
   CadDynInputPrompt m_DynamicGeometry;
   QString m_DynamicHint;
+  QHash<QString, QString> m_CommandIconNames;
   QString m_DynamicPromptKey;  ///< the prompt the card's lines were last read from
   QString m_DynamicDefault;    ///< that prompt's blank-Enter default
   ray3d::Vec3 m_DynamicCursor{};
@@ -365,6 +512,7 @@ private:
   QDockWidget* m_PropertiesDock = nullptr;
   QDockWidget* m_ToolspaceDock = nullptr;
   QPointer<PdfWindow> m_LastActivePdf;
+  QPointer<QDialog> m_GradingOptimizer;  ///< issue #1783: the open Grading Optimization window
   QToolBar* m_PropertiesRail = nullptr;
   QToolBar* m_ToolspaceRail = nullptr;
   bool m_PropertiesRailInstalled = false;
@@ -393,7 +541,7 @@ private:
   struct TextEditChoices {
     std::string styleName;
     double heightWorld = 0, widthWorld = 0;
-    float unitsPerInch = 1.f;
+    double unitsPerInch = 1.0;
     int attach = 0;
     bool annotativeSet = false, annotative = false;
   } m_TextEdit;

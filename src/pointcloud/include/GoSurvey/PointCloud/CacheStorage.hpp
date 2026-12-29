@@ -2,11 +2,14 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "GoSurvey/PointCloud/StreamedChunk.hpp"
 #include "GoSurvey/PointCloud/Octree.hpp"
+#include "GoSurvey/PointCloud/ScanView.hpp"
 
 /// `.gscloud` out-of-core point-cloud cache (REQ-171/172, ADR-060).
 ///
@@ -39,6 +42,17 @@ struct SourceStamp {
   std::int64_t mtimeTicks = 0;
 };
 
+/// How far each point of a cache is from what the scan was compared with, in the cache's own order. It is a temporary file,
+/// deleted with the last thing that uses it.
+struct DeviationFile {
+  explicit DeviationFile(std::string file) : path(std::move(file)) {}
+  ~DeviationFile();
+  DeviationFile(const DeviationFile &) = delete;
+  DeviationFile &operator=(const DeviationFile &) = delete;
+
+  const std::string path;
+};
+
 /// The small, always-in-memory part of an open cache: the octree structure and the flags/counts
 /// needed to interpret leaf point data. Point data itself is read on demand via \ref ReadLeafPoints
 /// — this struct alone is typically a few thousand nodes, not gigabytes.
@@ -54,8 +68,18 @@ struct OpenCache {
   pointcloud::Octree octree;
   bool hasColor = false;
   bool hasIntensity = false;
+  bool hasClasses = false;
   std::int64_t totalPointCount = 0;
   SourceStamp stamp;
+  /// Which points exist for the drawing. Every read of the cache goes through it, so a hidden point reaches nobody. When
+  /// the class file it names is lost, this is the view without it: its painted regions are back in `classEdits`.
+  std::shared_ptr<const pointcloud::ScanView> view;
+  /// The view's class file is there and belongs to this cache.
+  bool classLayerOk = false;
+  /// The class file the view named, when it is missing or belongs to another scan. The scan's own classes are used.
+  std::string lostClassFile;
+  /// When set, \ref ReadLeaf gives points their deviations out of it. They stay without where it cannot be read.
+  std::shared_ptr<const DeviationFile> deviations;
 };
 
 /// Reads a cache's header + octree structure (not point data) from `cachePath`. `ok` is false and
@@ -68,6 +92,36 @@ struct OpenResult {
   OpenCache cache;
 };
 [[nodiscard]] OpenResult Open(const std::string &cachePath);
+/// The same, seen through \p view (may be null): the octree leaves out what is clipped away, and leaves come back
+/// without their hidden points.
+[[nodiscard]] OpenResult Open(const std::string &cachePath, std::shared_ptr<const pointcloud::ScanView> view);
+
+/// Tells one version of a scan file from another by what the cache says of it, never 0. Any change to the file gives
+/// another number, and so does a cache that has classes where the one before had none.
+[[nodiscard]] std::uint64_t ScanVersion(const OpenCache &cache);
+
+/// What to tell the user when the view's class file is missing or belongs to another scan; empty when all is well.
+[[nodiscard]] std::string MissingClassLayer(const OpenCache &cache);
+
+/// Reads one leaf's visible points, with every channel the cache has. False as for \ref ReadLeafPoints.
+[[nodiscard]] bool ReadLeaf(const OpenCache &cache, int leafNodeIndex, pointcloud::PointSet *out);
+
+/// Classes worked out by a command, one byte per point of the cache in the cache's own order, kept beside it as
+/// `<cache>.<layer>.gsclass`. The cache itself is never rewritten.
+[[nodiscard]] std::string ClassFilePath(const std::string &cachePath, const std::string &layer);
+
+/// Writes class file \p layer for \p cache, one leaf after another. \p classify is given a leaf's points and sets their
+/// classes, starting from the ones \p cache reads them with (0 where the scan has none). The cache must be open without
+/// anything hidden. False when a leaf could not be read, the file not written, or \p classify returned false to stop.
+[[nodiscard]] bool WriteClassFile(const OpenCache &cache, const std::string &layer,
+                                  const std::function<bool(pointcloud::PointSet *)> &classify);
+
+/// Writes the file of \p to that \ref OpenCache::deviations reads. \p measure is given a leaf's points and sets their
+/// deviations, all `kNotCompared` before; leaves \p shown hides are passed over. The cache must be open without anything
+/// hidden. False as for \ref WriteClassFile, with \p errorMessage set unless it was \p measure that stopped it.
+[[nodiscard]] bool WriteDeviationFile(const OpenCache &cache, const DeviationFile &to, const pointcloud::ScanView &shown,
+                                      const std::function<bool(pointcloud::PointSet *)> &measure,
+                                      std::string *errorMessage);
 
 /// Reads leaf `leafNodeIndex`'s point data from `cache.cachePath` on disk into `outXyz` (+
 /// `outColorsRgb`/`outIntensity` if the cache carries those channels). Returns false (leaving the

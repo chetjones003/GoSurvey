@@ -11,7 +11,7 @@ With no command active:
 | **Move the cursor over an object** | It highlights, so you can see what you are about to pick |
 | **Click an object** | Selects it. Grips appear and the Properties panel fills in |
 | **Click empty space, then click the opposite corner** | The two clicks define a **selection window** over everything inside |
-| **Drag from empty space and release** | Adds the window's hits to the current selection; hold **Shift** to remove hits |
+| **Hold the button for a second while dragging, then release** | Draws a **lasso** that follows the pointer. It fills in once the second is up; let go sooner and you get the two-click box instead. Drag to the right for only what lies wholly inside it (blue), to the left for everything it touches (green). Hold **Shift** to remove hits |
 | **Click empty space once and press Esc** | Clears the selection (`Selection cleared.`) |
 
 Typing `SELECT` **clears the current selection** and prints a reminder of how to build a new one —
@@ -29,6 +29,8 @@ Commands that need objects (MOVE, COPY, ROTATE, SCALE, DELETE, JOIN, ALIGN) beha
 - **If nothing is selected**, the prompt says **Select objects, ENTER to continue**. Click objects,
   drag a box, or click two empty corners. Selections accumulate until **Enter**; **Shift** removes hits.
   Once the first box corner is placed, the next click completes the box, including over an object.
+  Holding the button for a second while dragging from empty space draws a lasso instead; a press on an
+  object picks it. STRETCH keeps to the box.
 
 TRIM and OFFSET are different — they take individual picks as part of their own workflow rather
 than a window.

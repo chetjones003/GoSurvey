@@ -8,6 +8,7 @@
 
 #include "CadCommands.hpp"
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Survey/LocalGridTransform.hpp>
 
 #include <algorithm>
@@ -32,7 +33,7 @@ std::string FormatDms(double deg, char pos, char neg) {
   const long long m = rem / (60LL * static_cast<long long>(kSecScale));
   const double sec = static_cast<double>(rem % (60LL * static_cast<long long>(kSecScale))) / kSecScale;
   char buf[64];
-  std::snprintf(buf, sizeof(buf), "%lld\xC2\xB0%02lld'%08.5f\"%c", d, m, sec, hemi);
+  PrintRounded(buf, sizeof(buf), "%lld\xC2\xB0%02lld'%08.5f\"%c", d, m, sec, hemi);
   return buf;
 }
 
@@ -376,10 +377,14 @@ bool ParseGeoAngleDegrees(const std::string& raw, bool latitude, double* outDeg)
     return false;
   if (n > 1 && (f[1] < 0.0 || f[1] >= 60.0 || (n == 3 && (f[2] < 0.0 || f[2] >= 60.0))))
     return false;
-  if (hemi && f[0] < 0.0)
+  // Only the last field may have decimals: 30.5 17 0 is a typing slip, not an angle.
+  if ((n > 1 && f[0] != std::trunc(f[0])) || (n > 2 && f[1] != std::trunc(f[1])))
+    return false;
+  const bool minus = std::signbit(f[0]);  // -0 30 0 is half a degree south or west
+  if (hemi && minus)
     return false;  // "-97W" is ambiguous: a sign OR a hemisphere letter, not both
   double deg = std::fabs(f[0]) + f[1] / 60.0 + f[2] / 3600.0;
-  if (f[0] < 0.0)
+  if (minus)
     deg = -deg;
   deg *= sign;
   if (std::fabs(deg) > (latitude ? 90.0 : 180.0))
@@ -493,7 +498,7 @@ void ApplyDwgGeoData(AppCommandState& st, const DwgGeoData& g, std::vector<std::
   ds.transform = t;
 
   char buf[200];
-  std::snprintf(buf, sizeof(buf), "GEODATA — geographic marker at %.3f, %.3f, north %.4f\xC2\xB0 from the X axis.",
+  PrintRounded(buf, sizeof(buf), "GEODATA — geographic marker at %.3f, %.3f, north %.4f\xC2\xB0 from the X axis.",
                 g.designX, g.designY, north);
   log.push_back(buf);
   if (code.empty())
@@ -652,7 +657,7 @@ bool SetGeographicMarker(AppCommandState& st, double localX, double localY, doub
   st.drawing.drawingSettings.markerNorthDeg = north;
   BumpCadGpuCache(st);
   char buf[160];
-  std::snprintf(buf, sizeof(buf), "Geographic marker — design point set; north is %.4f\xC2\xB0 from the X axis.", north);
+  PrintRounded(buf, sizeof(buf), "Geographic marker — design point set; north is %.4f\xC2\xB0 from the X axis.", north);
   log.push_back(buf);
   return true;
 }
@@ -661,18 +666,18 @@ bool SetGeographicMarker(AppCommandState& st, double localX, double localY, doub
 // Position Markers
 // ---------------------------------------------------------------------------
 
-float PositionMarkerRadiusWorld(const AppCommandState& st) {
+double PositionMarkerRadiusWorld(const AppCommandState& st) {
   // Position markers are annotative by default (D-2026-11-06-a): in model space they follow the annotation scale.
-  return kPositionMarkerPlottedRadiusIn * std::max(ModelObjectUnitsPerPlottedInch(true,
+  return kPositionMarkerPlottedRadiusIn * std::max<double>(ModelObjectUnitsPerPlottedInch(true,
       st.activeSpaceIndex == kModelSpaceIndex, st.drawing.modelUnitsPerPlottedInch, st.drawing.annotationScales,
-      st.currentAnnotationScaleIndex), 1.e-6f);
+      st.currentAnnotationScaleIndex), 1.0e-6);
 }
 
-void CadPositionMarkerLocalBox(const AppCommandState& st, size_t i, float* mnX, float* mnY, float* mxX, float* mxY) {
+void CadPositionMarkerLocalBox(const AppCommandState& st, size_t i, double* mnX, double* mnY, double* mxX, double* mxY) {
   CadPositionMarkerBox(st.drawing.cadPositionMarkers[i], PositionMarkerRadiusWorld(st), mnX, mnY, mxX, mxY);
 }
 
-bool CadPositionMarkerHit(const AppCommandState& st, size_t i, double x, double y, float tolWorld, double* distSq) {
+bool CadPositionMarkerHit(const AppCommandState& st, size_t i, double x, double y, double tolWorld, double* distSq) {
   if (i >= st.drawing.cadPositionMarkers.size())
     return false;
   return GoSurvey::Document::PositionMarkerHit(st.drawing.cadPositionMarkers[i],
@@ -710,16 +715,16 @@ int PlacePositionMarkerAtLocal(AppCommandState& st, double localX, double localY
   m.longitudeDeg = ll.x;
   // The label: an MTEXT box beside the marker, up and to the right, sized in plotted inches so it
   // reads the same at every drawing scale (REQ-359 item 3).
-  const float mup = std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
-  const float r = PositionMarkerRadiusWorld(st);
-  const float h = std::max(st.drawing.defaultPlottedTextHeightInches, 0.01f) * mup;
+  const double mup = std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
+  const double r = PositionMarkerRadiusWorld(st);
+  const double h = std::max(st.drawing.defaultPlottedTextHeightInches, 0.01) * mup;
   CadAnnotation& a = m.label;
   a.kind = CadAnnotation::Kind::Mtext;
   a.plottedHeightInches = st.drawing.defaultPlottedTextHeightInches;
-  a.boxMinX = static_cast<float>(localX) + 1.5f * r;
-  a.boxMaxX = a.boxMinX + 22.f * h;
-  a.boxMaxY = static_cast<float>(localY) + 1.5f * r + 2.6f * h;
-  a.boxMinY = a.boxMaxY - 2.6f * h;
+  a.boxMinX = static_cast<double>(localX) + 1.5 * r;
+  a.boxMaxX = a.boxMinX + 22.0 * h;
+  a.boxMaxY = static_cast<double>(localY) + 1.5 * r + 2.6 * h;
+  a.boxMinY = a.boxMaxY - 2.6 * h;
   a.insX = a.boxMinX;
   a.insY = a.boxMinY;
   a.insZ = m.z;
@@ -752,7 +757,7 @@ int PlacePositionMarkerAtLatLong(AppCommandState& st, double latitudeDeg, double
   }
   const int ix = PlacePositionMarkerAtLocal(st, local.x, local.y, log);
   if (ix >= 0) {
-    // Keep exactly what the user typed, not the inverse of the float-rounded grid (and the label).
+    // Keep exactly what the user typed, not the inverse of its grid (and the label).
     CadPositionMarker& m = st.drawing.cadPositionMarkers[static_cast<size_t>(ix)];
     m.latitudeDeg = latitudeDeg;
     m.longitudeDeg = longitudeDeg;
@@ -769,15 +774,15 @@ int PlacePositionMarkerAtLatLong(AppCommandState& st, double latitudeDeg, double
 
 
 void CadMultileaderTranslate(CadMultileader* ml, double dx, double dy, double dz) {
-  const float fx = static_cast<float>(dx);
-  const float fy = static_cast<float>(dy);
-  const float fz = static_cast<float>(dz);
+  const double fx = dx;
+  const double fy = dy;
+  const double fz = dz;
   for (size_t i = 0; i + 2 < ml->pathXyz.size(); i += 3) {
     ml->pathXyz[i] += fx;
     ml->pathXyz[i + 1] += fy;
     ml->pathXyz[i + 2] += fz;
   }
-  for (std::vector<float>& branch : ml->extraLeaderPaths) {
+  for (std::vector<double>& branch : ml->extraLeaderPaths) {
     for (size_t i = 0; i + 2 < branch.size(); i += 3) {
       branch[i] += fx;
       branch[i + 1] += fy;
@@ -785,7 +790,7 @@ void CadMultileaderTranslate(CadMultileader* ml, double dx, double dy, double dz
     }
   }
   // The label moves in its own plane's coordinates when it is tilted (issue #1700).
-  float px = 0.f, py = 0.f, pz = 0.f;
+  double px = 0.0, py = 0.0, pz = 0.0;
   CadAnnotationPlaneDelta(ml->label, fx, fy, fz, &px, &py, &pz);
   ml->label.insX += px;
   ml->label.insY += py;
@@ -851,12 +856,10 @@ bool StartDrawingSettingsPick(AppCommandState& st, AppCommandState::DrawingSetti
 
 namespace {
 
-/// The survey point at a picked LOCAL point (a Survey point snap lands on it), or 0. A typed point
-/// arrives through float (ParseStoragePoint), so the match allows float rounding at that magnitude.
+/// The survey point at a picked LOCAL point (a Survey point snap lands on it), or 0.
 int SurveyPointNumberAt(const AppCommandState& st, double localX, double localY) {
-  const double tol = std::max(1e-6, 4.0 * 1.1920929e-7 * std::max(std::fabs(localX), std::fabs(localY)));
   int best = 0;
-  double bestD = tol;
+  double bestD = 1e-6;
   for (const SurveyPoint& p : st.drawing.surveyPoints) {
     const double d = std::hypot(p.easting - localX, p.northing - localY);
     if (d <= bestD) {
@@ -998,8 +1001,8 @@ bool HandleGeoCommandText(AppCommandState& st, const std::string& line, std::vec
     log.push_back("Capture Area — still gathering the map tiles; ESC cancels.");
     return true;
   }
-  float px = 0.f, py = 0.f;
-  if (!ParseStoragePoint(st, line, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (!ParseStoragePoint(st, line, &px, &py, false, 0.0, 0.0)) {
     log.push_back(std::string(AppCommandState::KindName(st.active)) + " — pick in the viewport or type X,Y.");
     return true;
   }

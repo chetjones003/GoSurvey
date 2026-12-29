@@ -46,6 +46,9 @@ internet connection the check is skipped. If an update exists, its offer appears
 after the main window opens, and *"What's New"* does not open automatically on that launch (you can
 still open it from the **Help** menu).
 
+*"What's New"* groups the changes by topic. Pick another version from the list on the left to read its
+notes, or **Feature overview** for a summary of what GoSurvey can do.
+
 Nothing downloads or installs on its own. When an update exists you choose **Update Now**,
 **Remind Me Later**, or **Skip This Version**. Choosing to update downloads the installer, verifies
 it against a SHA-256 published with the release, prompts you to save open drawings, then installs
@@ -66,13 +69,13 @@ See [[Files and Drawings]] for how drawing compatibility is handled across updat
 
 ## Starting the application
 
-A splash screen appears while the program loads, then the **start screen** opens with recent
-drawings, **Open a Drawing**, and **New Drawing**.
+An animated splash screen appears while the program loads, then the **start screen** opens with your
+projects and recent drawings, and **New project**, **Open drawing** and **New drawing** on the left.
 
 ![GoSurvey start screen](wiki-img:01-main-window.png)
 
-*The start screen when GoSurvey opens — recent drawings in the centre, account and feedback on the
-right. Open a drawing or start a new one to reach model space.*
+*The start screen when GoSurvey opens — actions on the left, recent work as cards.
+Open a drawing or start a new one to reach model space.*
 
 The start screen opens without an active drawing. Commands are available after you open or create
 one. The first drawing you create is **Drawing 1**. Take a moment with
@@ -89,9 +92,9 @@ A new tab appears named `Drawing 1` (then `Drawing 2`, `Drawing 3`, and so on). 
 document**: its own geometry, layers, survey points, paper layouts, plot scale, and undo history.
 Switching tabs switches all of it.
 
-When no project drawing is active, **File → New** creates a drawing from the default `.gst` template
+When no project is active, **File → New** creates a drawing from the default `.gst` template
 configured in **Options → Files**. Choose **Use GoSurvey default** there to use the bundled template.
-The source template is not changed. When a drawing in an open project is active, a new drawing
+The source template is not changed. When a project's Home page or one of its drawings is active, a new drawing
 starts empty with that project's defaults instead.
 
 The startup workspace template is a separate setting; it does not control New Drawing.

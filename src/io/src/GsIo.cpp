@@ -1,7 +1,11 @@
 #include "GsIo.hpp"
 #include "LinetypeIo.hpp"
 #include "GsAnnotationJson.hpp"
+#include "GsPointLooksJson.hpp"
+#include "GsFieldPhotosJson.hpp"
 #include "GoSurvey/IO/PdfPlacementJson.hpp"
+#include <GoSurvey/IO/E57Setups.hpp>
+#include <GoSurvey/IO/FieldCodeLibraryIo.hpp>
 
 #include "CadCommands.hpp"
 #include <GoSurvey/Survey/AlignmentLabelSetPublic.hpp>
@@ -17,9 +21,13 @@
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
 #include "BrepJson.hpp"
+#include "ScanViewJson.hpp"
+#include "SurfaceScanJson.hpp"
 
 #include <algorithm>
+#include <initializer_list>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -311,6 +319,8 @@ void EntityAttributesToJson(const EntityAttributes& e, json& o) {
     if (!e.materialName.empty())
       o["materialName"] = e.materialName;
   }
+  if (!e.fieldToFinishKey.empty())
+    o["fieldToFinishKey"] = e.fieldToFinishKey;
 }
 
 EntityAttributes EntityAttributesFromJson(const json& o) {
@@ -331,6 +341,7 @@ EntityAttributes EntityAttributesFromJson(const json& o) {
   e.materialDiffuseG = o.value("materialDiffuseG", e.materialDiffuseG);
   e.materialDiffuseB = o.value("materialDiffuseB", e.materialDiffuseB);
   e.materialName = o.value("materialName", e.materialName);
+  e.fieldToFinishKey = o.value("fieldToFinishKey", e.fieldToFinishKey);
   return e;
 }
 
@@ -475,6 +486,101 @@ void EntityAttrArrayFromJson(const json& o, const char* key, std::vector<EntityA
       v.push_back(EntityAttributesFromJson(e));
 }
 
+json FilledRegionToJson(const CadFilledRegion& fr) {
+  json o;
+  // The in-memory store is interleaved XYZ (ADR-025 (a)), but the ON-DISK schema keeps the
+  // long-standing XY "verts" array and adds Z as an additive "vertsZ" sidecar (the ADR-020 (d)
+  // tolerant-key pattern, no kGsFormatVersion bump). That is deliberate and is NOT a §11.8
+  // violation — §11.8 governs in-memory geometry stores, not the wire format. Splitting here
+  // buys both directions: an older build still reads "verts" and gets correct flat geometry,
+  // and a newer build reads the Z back. "vertsZ" is omitted entirely when every Z is 0, so
+  // existing drawings continue to serialize byte-identically.
+  json xy = json::array();
+  json zs = json::array();
+  bool anyZ = false;
+  for (size_t i = 0; i + 2 < fr.vertsXyz.size(); i += 3) {
+    xy.push_back(fr.vertsXyz[i + 0]);
+    xy.push_back(fr.vertsXyz[i + 1]);
+    zs.push_back(fr.vertsXyz[i + 2]);
+    anyZ = anyZ || fr.vertsXyz[i + 2] != 0.0;
+  }
+  o["verts"] = std::move(xy);
+  if (anyZ)
+    o["vertsZ"] = std::move(zs);
+  o["loops"] = fr.loopStart;
+  if (!fr.patternName.empty()) {  // omit for solid fills so legacy files stay byte-identical (ADR-018)
+    o["pattern"] = fr.patternName;
+    o["patAngle"] = fr.patternAngleDeg;
+    o["patScale"] = fr.patternScale;
+  }
+  if (fr.annotative)
+    o["annotative"] = true;
+  if (!fr.annotativeVisibleScaleNames.empty())
+    o["annotativeVisibleScaleNames"] = fr.annotativeVisibleScaleNames;
+  if (!hatchgeom::IsFlat(fr))  // omitted in plan, so a flat drawing's file is unchanged
+    o["normal"] = {fr.nx, fr.ny, fr.nz};
+  return o;
+}
+
+CadFilledRegion FilledRegionFromJson(const json& el) {
+  CadFilledRegion fr;
+  // Current form: {verts, loops}. Legacy form (pre-multi-loop): a bare flat vertex array = one loop.
+  if (el.is_object()) {
+    // "verts" is XY on disk; "vertsZ" is the additive per-vertex Z sidecar (REQ-057 /
+    // ADR-025 (a)). Absent or short → Z = 0, which is exactly how every pre-3D drawing
+    // loads: flat, and rendering identically to before.
+    if (el.contains("verts")) {
+      const auto& pv = el["verts"];
+      const bool hasZ = el.contains("vertsZ");
+      const auto& pz = hasZ ? el["vertsZ"] : pv;  // pz unread unless hasZ
+      size_t vi = 0;
+      for (size_t i = 0; i + 1 < pv.size(); i += 2, ++vi) {
+        fr.vertsXyz.push_back(pv[i + 0].get<double>());
+        fr.vertsXyz.push_back(pv[i + 1].get<double>());
+        fr.vertsXyz.push_back(hasZ && vi < pz.size() ? pz[vi].get<double>() : 0.0);
+      }
+    }
+    if (el.contains("loops"))
+      for (const auto& v : el["loops"])
+        fr.loopStart.push_back(v.get<int>());
+    if (el.contains("pattern"))  // absent → solid (ADR-018; legacy fills read back as SOLID)
+      fr.patternName = el["pattern"].get<std::string>();
+    if (el.contains("patAngle"))
+      fr.patternAngleDeg = el["patAngle"].get<double>();
+    if (el.contains("patScale"))
+      fr.patternScale = el["patScale"].get<double>();
+    fr.annotative = el.value("annotative", false);
+    if (el.contains("annotativeVisibleScaleNames") && el["annotativeVisibleScaleNames"].is_array())
+      fr.annotativeVisibleScaleNames = el["annotativeVisibleScaleNames"].get<std::vector<std::string>>();
+    if (const auto nIt = el.find("normal");
+        nIt != el.end() && nIt->is_array() && nIt->size() == 3 && (*nIt)[0].is_number() &&
+        (*nIt)[1].is_number() && (*nIt)[2].is_number()) {
+      const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
+      if (std::isfinite(nx) && std::isfinite(ny) && std::isfinite(nz) && nx * nx + ny * ny + nz * nz > 0.25) {
+        fr.nx = nx;
+        fr.ny = ny;
+        fr.nz = nz;
+      }
+    } else if (ray3d::Vec3 n; hatchgeom::BoundaryPlaneNormal(fr, &n) && std::fabs(n.z) < 1.0 - 1e-9) {
+      // Saved before hatches had a plane (issue #1700), after ROTATE3D stood one up: its
+      // boundary still says which plane it is in.
+      fr.nx = n.x;
+      fr.ny = n.y;
+      fr.nz = n.z;
+    }
+  } else if (el.is_array()) {
+    // Legacy pre-multi-loop form: a bare flat XY array = one loop. Expand to XYZ at Z = 0.
+    for (size_t i = 0; i + 1 < el.size(); i += 2) {
+      fr.vertsXyz.push_back(el[i + 0].get<double>());
+      fr.vertsXyz.push_back(el[i + 1].get<double>());
+      fr.vertsXyz.push_back(0.0);
+    }
+  }
+  if (fr.loopStart.empty() && fr.vertsXyz.size() >= 9)  // >= 3 vertices × 3 floats
+    fr.loopStart.push_back(0);
+  return fr;
+}
+
 json CadBlockContentToJson(const CadBlockContent& c) {
   json o;
   o["lines"] = c.userLinesFlat;
@@ -533,8 +639,8 @@ json CadBlockContentToJson(const CadBlockContent& c) {
   o["polyVerts"] = c.userPolylineVerts;
   {
     bool anyBulge = false;
-    for (float b : c.userPolylineVertsBulge)
-      if (b != 0.0f) { anyBulge = true; break; }
+    for (double b : c.userPolylineVertsBulge)
+      if (b != 0.0) { anyBulge = true; break; }
     if (anyBulge)
       o["polyVertsBulge"] = c.userPolylineVertsBulge;  // REQ-316 / ADR-047, additive
   }
@@ -592,6 +698,15 @@ json CadBlockContentToJson(const CadBlockContent& c) {
   json textAttrs;
   EntityAttrArrayToJson(c.cadAnnotationAttrs, textAttrs);
   o["textAttrs"] = std::move(textAttrs);
+  if (!c.cadFilledRegions.empty()) {
+    json fills = json::array();
+    for (const CadFilledRegion& fr : c.cadFilledRegions)
+      fills.push_back(FilledRegionToJson(fr));
+    o["filledRegions"] = std::move(fills);
+    json fillAttrs;
+    EntityAttrArrayToJson(c.cadFilledRegionAttrs, fillAttrs);
+    o["filledRegionAttrs"] = std::move(fillAttrs);
+  }
   return o;
 }
 
@@ -611,7 +726,7 @@ CadBlockContent CadBlockContentFromJson(const json& o) {
   if (o.contains("circleVis") && o["circleVis"].is_array())
     c.circleVis = o["circleVis"].get<std::vector<std::string>>();
   if (o.contains("circleNormals") && o["circleNormals"].is_array())
-    c.userCircleNormals = o["circleNormals"].get<std::vector<float>>();   // REQ-312
+    c.userCircleNormals = o["circleNormals"].get<std::vector<double>>();   // REQ-312
   EnsureCircleNormals(c.userCircleNormals, c.circleCount());   // absent or short → flat default
 
   if (o.contains("arcs") && o["arcs"].is_array())
@@ -629,7 +744,7 @@ CadBlockContent CadBlockContentFromJson(const json& o) {
   if (o.contains("polyVerts") && o["polyVerts"].is_array())
     c.userPolylineVerts = o["polyVerts"].get<std::vector<double>>();
   if (o.contains("polyVertsBulge") && o["polyVertsBulge"].is_array())  // REQ-316 / ADR-047
-    c.userPolylineVertsBulge = o["polyVertsBulge"].get<std::vector<float>>();
+    c.userPolylineVertsBulge = o["polyVertsBulge"].get<std::vector<double>>();
   if (o.contains("polyClosed") && o["polyClosed"].is_array())
     for (const auto& v : o["polyClosed"])
       c.userPolylineClosed.push_back(static_cast<std::uint8_t>(std::clamp(v.get<int>(), 0, 1)));
@@ -670,6 +785,11 @@ CadBlockContent CadBlockContentFromJson(const json& o) {
       c.cadAnnotations.push_back(CadAnnotationFromJson(t));
   }
   EntityAttrArrayFromJson(o, "textAttrs", c.cadAnnotationAttrs);
+  if (o.contains("filledRegions") && o["filledRegions"].is_array())
+    for (const auto& el : o["filledRegions"])
+      c.cadFilledRegions.push_back(FilledRegionFromJson(el));
+  EntityAttrArrayFromJson(o, "filledRegionAttrs", c.cadFilledRegionAttrs);
+  c.cadFilledRegionAttrs.resize(c.cadFilledRegions.size());
   return c;
 }
 
@@ -756,6 +876,8 @@ json CadBlockDefToJson(const CadBlockDefinition& d) {
       if (!c.compatibilityTag.empty())
         cj["compatibilityTag"] = c.compatibilityTag;
       cj["engagementLength"] = c.engagementLength;
+      if (c.centreToEnd != 0.0)
+        cj["centreToEnd"] = c.centreToEnd;
       if (!c.modes.empty()) {
         json modes = json::array();
         for (const CadBlockConnectionMode& m : c.modes) {
@@ -800,11 +922,11 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
       a.tag = aj.value("tag", "");
       a.prompt = aj.value("prompt", "");
       a.defaultValue = aj.value("defaultValue", "");
-      a.localX = aj.value("localX", 0.f);
-      a.localY = aj.value("localY", 0.f);
-      a.localZ = aj.value("localZ", 0.f);
-      a.height = aj.value("height", 0.125f);
-      a.rotationRad = aj.value("rotationRad", 0.f);
+      a.localX = aj.value("localX", 0.0);
+      a.localY = aj.value("localY", 0.0);
+      a.localZ = aj.value("localZ", 0.0);
+      a.height = aj.value("height", 0.125);
+      a.rotationRad = aj.value("rotationRad", 0.0);
       a.invisible = aj.value("invisible", false);
       a.constant = aj.value("constant", false);
       if (aj.contains("attrs"))
@@ -818,7 +940,7 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
       CadBlockParameter p;
       p.name = pj.value("name", "");
       p.kind = static_cast<CadBlockParamKind>(pj.value("kind", 0));
-      p.value = pj.value("value", 0.f);
+      p.value = pj.value("value", 0.0);
       d.parameters.push_back(std::move(p));
     }
   }
@@ -827,11 +949,11 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
       CadBlockAction a;
       a.kind = static_cast<CadBlockActionKind>(aj.value("kind", 0));
       a.paramName = aj.value("paramName", "");
-      a.originX = aj.value("originX", 0.f);
-      a.originY = aj.value("originY", 0.f);
-      a.dirX = aj.value("dirX", 1.f);
-      a.dirY = aj.value("dirY", 0.f);
-      a.threshold = aj.value("threshold", 0.f);
+      a.originX = aj.value("originX", 0.0);
+      a.originY = aj.value("originY", 0.0);
+      a.dirX = aj.value("dirX", 1.0);
+      a.dirY = aj.value("dirY", 0.0);
+      a.threshold = aj.value("threshold", 0.0);
       a.applyTo = aj.value("applyTo", "");
       a.labelGroup = aj.value("labelGroup", "");
       d.actions.push_back(std::move(a));
@@ -844,16 +966,17 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
     for (const auto& cj : o["connections"]) {
       CadBlockConnection c;
       c.name = cj.value("name", "");
-      c.x = cj.value("x", 0.f);
-      c.y = cj.value("y", 0.f);
-      c.z = cj.value("z", 0.f);
-      c.nx = cj.value("nx", 0.f);
-      c.ny = cj.value("ny", 0.f);
-      c.nz = cj.value("nz", 1.f);
+      c.x = cj.value("x", 0.0);
+      c.y = cj.value("y", 0.0);
+      c.z = cj.value("z", 0.0);
+      c.nx = cj.value("nx", 0.0);
+      c.ny = cj.value("ny", 0.0);
+      c.nz = cj.value("nz", 1.0);
       c.nominalSize = cj.value("nominalSize", "");
       c.role = ParseCadBlockConnectionRole(cj.value("role", std::string()));
       c.compatibilityTag = cj.value("compatibilityTag", "");
-      c.engagementLength = cj.value("engagementLength", 0.f);
+      c.engagementLength = cj.value("engagementLength", 0.0);
+      c.centreToEnd = cj.value("centreToEnd", 0.0);
       if (cj.contains("modes") && cj["modes"].is_array()) {
         for (const auto& mj : cj["modes"]) {
           CadBlockConnectionMode m;
@@ -861,7 +984,7 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
           m.target = ParseCadConnectionModeTarget(mj.value("target", std::string()));
           m.role = ParseCadBlockConnectionRole(mj.value("role", std::string()));
           m.compatibilityTag = mj.value("compatibilityTag", "");
-          m.engagementLength = mj.value("engagementLength", 0.f);
+          m.engagementLength = mj.value("engagementLength", 0.0);
           m.isDefault = mj.value("isDefault", false);
           c.modes.push_back(std::move(m));
         }
@@ -931,14 +1054,14 @@ CadBlockRef CadBlockRefFromJson(const json& o) {
       v.value = e.value("value", "");
       if (e.contains("at") && e["at"].is_array() && e["at"].size() == 8) {
         v.placed = true;
-        v.localX = e["at"][0].get<float>();
-        v.localY = e["at"][1].get<float>();
-        v.localZ = e["at"][2].get<float>();
-        v.height = e["at"][3].get<float>();
-        v.rotationRad = e["at"][4].get<float>();
-        v.nx = e["at"][5].get<float>();
-        v.ny = e["at"][6].get<float>();
-        v.nz = e["at"][7].get<float>();
+        v.localX = e["at"][0].get<double>();
+        v.localY = e["at"][1].get<double>();
+        v.localZ = e["at"][2].get<double>();
+        v.height = e["at"][3].get<double>();
+        v.rotationRad = e["at"][4].get<double>();
+        v.nx = e["at"][5].get<double>();
+        v.ny = e["at"][6].get<double>();
+        v.nz = e["at"][7].get<double>();
       }
       v.ownLook = e.value("ownLook", false);
       if (v.ownLook) {
@@ -954,7 +1077,7 @@ CadBlockRef CadBlockRefFromJson(const json& o) {
     for (const auto& e : o["paramState"]) {
       CadBlockParameter p;
       p.name = e.value("name", "");
-      p.value = e.value("value", 0.f);
+      p.value = e.value("value", 0.0);
       r.paramState.push_back(std::move(p));
     }
   }
@@ -998,7 +1121,7 @@ void CadArcToJson(const CadArc& a, json& o) {
   o["sweepRad"] = a.sweepRad;
   // Additive, and omitted when flat (REQ-057 / ADR-025): a drawing with no elevations still
   // serializes byte-identically to a pre-3D one, and older builds ignore the key.
-  if (a.z != 0.f)
+  if (a.z != 0.0)
     o["z"] = a.z;
   // The plane normal (REQ-312, D-2026-08-31-f), under the same rule and for the same reason: it is
   // world +Z on every arc that predates the field and on every arc in a flat drawing, so omitting
@@ -1035,7 +1158,7 @@ void CadEllipseToJson(const CadEllipse& e, json& o) {
   o["majVx"] = e.majVx;
   o["majVy"] = e.majVy;
   o["ratio"] = e.ratio;
-  if (e.z != 0.f)  // additive, omitted when flat — see CadArcToJson
+  if (e.z != 0.0)  // additive, omitted when flat — see CadArcToJson
     o["z"] = e.z;
   // Additive and omitted when flat, exactly as a tilted arc's is (REQ-312 / GitHub #531): a drawing
   // with no tilted ellipse re-saves byte-identically, and a pre-#531 file loads with world +Z.
@@ -1147,6 +1270,69 @@ SurveyLabelStyleTemplates SurveyLabelTemplatesFromJson(const json& o) {
 // The solid `internal document payload` encoding lives in BrepJson.hpp (namespace `gsio`) so it is linkable without the
 // command layer this file drags in. `gsio::SolidToJson` / `gsio::SolidFromJson` are used below.
 
+/// A multileader in the space that owns it: model units in model space, paper inches on a sheet.
+static json CadMultileaderToJson(const CadMultileader& ml) {
+  json o;
+  o["path"] = ml.pathXyz;
+  o["arrowSizeWorld"] = ml.arrowSizeWorld;
+  o["labelWidthWorld"] = ml.labelWidthWorld;
+  o["labelHeightWorld"] = ml.labelHeightWorld;
+  if (ml.annotative)
+    o["annotative"] = true;
+  if (ml.splinePath)
+    o["splinePath"] = true;
+  if (!ml.showArrow)
+    o["showArrow"] = false;
+  if (!ml.styleName.empty())
+    o["styleName"] = ml.styleName;
+  if (!ml.annotativeVisibleScaleNames.empty())
+    o["annotativeVisibleScaleNames"] = ml.annotativeVisibleScaleNames;
+  if (!ml.extraLeaderPaths.empty()) {
+    json extras = json::array();
+    for (const std::vector<double>& branch : ml.extraLeaderPaths)
+      extras.push_back(branch);
+    o["extraPaths"] = std::move(extras);
+  }
+  json label;
+  CadAnnotationToJson(ml.label, label);
+  o["label"] = std::move(label);
+  return o;
+}
+
+static CadMultileader CadMultileaderFromJson(const json& o) {
+  CadMultileader ml;
+  ml.arrowSizeWorld = o.value("arrowSizeWorld", ml.arrowSizeWorld);
+  ml.labelWidthWorld = o.value("labelWidthWorld", ml.labelWidthWorld);
+  ml.labelHeightWorld = o.value("labelHeightWorld", ml.labelHeightWorld);
+  if (o.contains("path") && o["path"].is_array()) {
+    for (const auto& v : o["path"])
+      if (v.is_number())
+        ml.pathXyz.push_back(v.get<double>());
+  }
+  ml.annotative = o.value("annotative", false);
+  ml.splinePath = o.value("splinePath", false);
+  ml.showArrow = o.value("showArrow", true);
+  ml.styleName = o.value("styleName", std::string("Standard"));
+  if (o.contains("annotativeVisibleScaleNames") && o["annotativeVisibleScaleNames"].is_array())
+    ml.annotativeVisibleScaleNames = o["annotativeVisibleScaleNames"].get<std::vector<std::string>>();
+  if (o.contains("extraPaths") && o["extraPaths"].is_array()) {
+    for (const auto& branch : o["extraPaths"]) {
+      if (!branch.is_array())
+        continue;
+      std::vector<double> path;
+      for (const auto& v : branch)
+        if (v.is_number())
+          path.push_back(v.get<double>());
+      if (path.size() >= 6)
+        ml.extraLeaderPaths.push_back(std::move(path));
+    }
+  }
+  if (o.contains("label") && o["label"].is_object())
+    ml.label = CadAnnotationFromJson(o["label"]);
+  ml.label.kind = CadAnnotation::Kind::Mtext;
+  return ml;
+}
+
 // REQ-443 / REQ-113 (issue #1010): spline <-> trailer JSON, shared by the model-space and sheet stores.
 static json CadSplineToJson(const CadSpline& s) {
   json o;
@@ -1248,6 +1434,7 @@ bool CheckSetFromJson(const json& o, alignment::AlignmentCheckSet* s) {
   return true;
 }
 
+#include "GsSurfaceAutoSpotJson.inl"
 #include "GsDocumentJsonWrite.inl"
 
 bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
@@ -1339,6 +1526,24 @@ bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
   if (doc.contains("surfaces") && doc["surfaces"].is_array()) {
     for (const auto& surface : doc["surfaces"]) {
       if (!surface.is_object() || !surface.contains("gradingMembers")) continue;
+      if (surface.contains("gradingOptimize")) {
+        const auto& g = surface["gradingOptimize"];
+        const auto positive = [&g](const char* key, bool allowZero) {
+          if (!g.contains(key)) return true;
+          if (!g[key].is_number()) return false;
+          const double v = g[key].get<double>();
+          return std::isfinite(v) && (allowZero ? v >= 0.0 : v > 0.0);
+        };
+        if (!g.is_object() || !positive("toleranceFt3", false) || !positive("pondingMinDepthFt", true) ||
+            !positive("searchSeconds", false) || !positive("drainageSpacingFt", false) ||
+            !positive("drainageSmoothness", true) ||
+            (g.contains("drainageSmoothness") && g["drainageSmoothness"].get<double>() > 1.0) ||
+            (g.contains("rigid") && !g["rigid"].is_boolean()) ||
+            (g.contains("drainage") && !g["drainage"].is_boolean())) {
+          log.push_back("Invalid grading optimization settings in drawing.");
+          return false;
+        }
+      }
       const auto& members = surface["gradingMembers"];
       if (!members.is_array()) {
         log.push_back("Invalid grading group membership in drawing.");
@@ -1353,6 +1558,59 @@ bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
         }
         if (row.contains("infill") && !row["infill"].is_boolean()) {
           log.push_back("Invalid grading group member in drawing.");
+          return false;
+        }
+        if (row.contains("spots")) {
+          const auto& spots = row["spots"];
+          if (!row.value("infill", false) || !spots.is_array() || spots.size() % 3 != 0 ||
+              !std::all_of(spots.begin(), spots.end(), [](const json& v) {
+                return v.is_number() && std::isfinite(v.get<double>());
+              })) {
+            log.push_back("Invalid grading spot elevations in drawing.");
+            return false;
+          }
+        }
+        if (row.contains("outlets")) {
+          const auto& outlets = row["outlets"];
+          if (!row.value("infill", false) || !outlets.is_array() ||
+              !std::all_of(outlets.begin(), outlets.end(), [](const json& outlet) {
+                return outlet.is_array() && outlet.size() == 4 &&
+                       std::all_of(outlet.begin(), outlet.end(), [](const json& v) {
+                         return v.is_number() && std::isfinite(v.get<double>());
+                       });
+              })) {
+            log.push_back("Invalid grading outlets in drawing.");
+            return false;
+          }
+        }
+        if (row.contains("breaklines") || row.contains("breaklineIds") || row.contains("valleyLines")) {
+          const json* lines = row.contains("breaklines") ? &row["breaklines"] : nullptr;
+          const json* ids = row.contains("breaklineIds") ? &row["breaklineIds"] : nullptr;
+          const bool ok =
+              row.value("infill", false) && lines && ids && lines->is_array() && ids->is_array() &&
+              lines->size() == ids->size() &&
+              (!row.contains("valleyLines") ||
+               (row["valleyLines"].is_number_unsigned() && row["valleyLines"].get<size_t>() <= ids->size())) &&
+              std::all_of(ids->begin(), ids->end(), [](const json& v) { return v.is_number_unsigned(); }) &&
+              std::all_of(lines->begin(), lines->end(), [](const json& line) {
+                return line.is_array() && line.size() >= 6 && line.size() % 3 == 0 &&
+                       std::all_of(line.begin(), line.end(), [](const json& v) {
+                         return v.is_number() && std::isfinite(v.get<double>());
+                       });
+              });
+          if (!ok) {
+            log.push_back("Invalid grading ridge or valley lines in drawing.");
+            return false;
+          }
+        }
+        CadGradingGroupMember::Mode mode{};
+        CadGradingGroupMember::Edge edge{};
+        const auto knownWord = [&row](const char* key, const auto& parse) {
+          return !row.contains(key) || (row[key].is_string() && parse(row[key].get<std::string>()));
+        };
+        if (!knownWord("mode", [&](const std::string& w) { return ParseGradingModeWord(w, &mode); }) ||
+            !knownWord("edge", [&](const std::string& w) { return ParseGradingEdgeWord(w, &edge); })) {
+          log.push_back("Invalid grading group member mode or edge in drawing.");
           return false;
         }
         const auto id = row["gradingId"].get<std::uint64_t>();
@@ -1600,7 +1858,7 @@ bool SaveGoSurveyTemplateFile(const AppCommandState& st, const char* pathUtf8, s
              "multileaderAttrs", "cadPoints", "cadPointAttrs", "blockRefs", "blockRefAttrs", "filledRegions",
              "filledRegionAttrs", "meshes", "meshAttrs", "pointClouds",
              "pointCloudAttrs", "solids", "solidAttrs", "pipeRuns", "pipeRunAttrs", "pipingSystems", "alignments", "viewFrameGroups", "sampleLines", "designProfiles", "surfaceProfiles", "surfaces",
-             "surfaceAttrs", "surveyPoints", "modelImages", "pdfAttachments", "blockFavorites", "blockRecent"})
+             "surfaceAttrs", "surveyPoints", "pointLooks", "modelImages", "pdfAttachments", "blockFavorites", "blockRecent"})
       doc[key] = json::array();
     // Captured map tiles are source-drawing imagery, not reusable template settings.
     if (doc.contains("drawingSettings") && doc["drawingSettings"].is_object())

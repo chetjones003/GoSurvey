@@ -13,6 +13,7 @@
 #include "CadCommands.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -47,12 +48,15 @@ enum class TextField : std::uint8_t {
 /// The smallest radius a circle keeps — the 0.7.4 panel floors a typed radius at this value.
 inline constexpr double kMinCircleRadius = 1e-6;
 /// What a non-positive plotted text height becomes — the 0.7.4 panel's reset value.
-inline constexpr float kDefaultPlottedTextHeightInches = 0.0625f;
+inline constexpr double kDefaultPlottedTextHeightInches = 0.0625;
 
 [[nodiscard]] Outcome SetLineField(AppCommandState& st, int lineIndex, LineField field, double value);
 [[nodiscard]] Outcome SetCircleField(AppCommandState& st, int circleIndex, CircleField field, double value);
 [[nodiscard]] Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field, double value);
 [[nodiscard]] Outcome SetTextContent(AppCommandState& st, int annotationIndex, const std::string& text);
+/// The same edits for the open sheet's text, in paper inches. The content edit also takes a multileader's label.
+[[nodiscard]] Outcome SetSheetTextNumber(AppCommandState& st, PaperEntityRef ref, TextField field, double value);
+[[nodiscard]] Outcome SetSheetTextContent(AppCommandState& st, PaperEntityRef ref, const std::string& text);
 
 /// Live model-space readout for a dimension in Properties (issue #1676): drawn text height,
 /// arrow length, and label anchor (auto-placed until dragged or edited).
@@ -74,5 +78,9 @@ struct GeneralAttrs {
   bool lineweightMixed = false, transparencyMixed = false;
 };
 [[nodiscard]] GeneralAttrs ReadGeneralAttrs(const AppCommandState& st);
+
+/// The length of a line, arc, ellipse, spline or polyline, arcs and closing leg included (a spline's own length, the
+/// others' in plan). Empty for what has none.
+[[nodiscard]] std::optional<double> PlanLength(const DrawingContent& d, const SelectedEntity& e);
 
 }  // namespace propedit

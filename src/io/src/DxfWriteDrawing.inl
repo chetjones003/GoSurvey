@@ -3,8 +3,6 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     log.push_back("DXF export — no path.");
     return false;
   }
-  std::unordered_map<std::string, uint32_t> layerRgbHint;
-  BuildExportLayerRgbHint(st, &layerRgbHint);
 
   // Emit only block definitions reachable from a model, paper, or nested INSERT.
   std::vector<size_t> dxfBlockDefIndices;
@@ -72,7 +70,13 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
         includeBlockDef(index, 0);
     }
 
-  std::unordered_set<std::string> layerNames;
+  // Layer 0 leads, as AutoCAD's audit requires; the rest by name, so a file comes out the same every time.
+  struct ZeroFirst {
+    bool operator()(const std::string& a, const std::string& b) const {
+      return (a == "0" || b == "0") ? a == "0" && b != "0" : a < b;
+    }
+  };
+  std::set<std::string, ZeroFirst> layerNames;
   auto addLayerName = [&](const std::string& raw) {
     layerNames.insert(raw.empty() ? std::string("0") : raw);
   };
@@ -99,10 +103,14 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     addLayerName(st.drawing.userArcAttrs[i].layer);
   for (size_t i = 0; i < st.drawing.userEllAttrs.size(); ++i)
     addLayerName(st.drawing.userEllAttrs[i].layer);
+  for (const auto* attrs : {&st.drawing.cadSplineAttrs, &st.drawing.cadPointAttrs})
+    for (const EntityAttributes& at : *attrs)
+      addLayerName(at.layer);
   for (const PaperLayout& pl : st.drawing.paperLayouts) {
     for (const auto* attrs : {&pl.paperLineAttrs, &pl.paperCircleAttrs, &pl.paperArcAttrs, &pl.paperEllAttrs,
                               &pl.paperPolyAttrs, &pl.paperTextAttrs, &pl.paperFilledRegionAttrs,
-                              &pl.paperMultileaderAttrs, &pl.paperTableAttrs})
+                              &pl.paperMultileaderAttrs, &pl.paperTableAttrs, &pl.paperSplineAttrs,
+                              &pl.paperPointAttrs})
       for (const EntityAttributes& at : *attrs)
         addLayerName(at.layer);
     for (const Viewport& gv : pl.viewports) {
@@ -120,7 +128,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   for (size_t di : dxfBlockDefIndices) {
     const CadBlockContent& content = st.drawing.blockDefs[di].content;
     for (const auto* attrs : {&content.userLineAttrs, &content.userCircleAttrs, &content.userArcAttrs, &content.userEllAttrs,
-                              &content.userPolylineAttrs, &content.cadAnnotationAttrs})
+                              &content.userPolylineAttrs, &content.cadAnnotationAttrs, &content.cadFilledRegionAttrs})
       for (const EntityAttributes& at : *attrs)
         addLayerName(at.layer);
     for (const CadBlockNested& nested : content.nested)
@@ -193,7 +201,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   // Registered APPID for survey-point XDATA (REQ-023, ADR-005). Appended at the end
   // of the symbol-handle range so no existing handle shifts.
   const uint64_t symGoSurveyAppid = symAfterLayers + 15;
-  const uint64_t symBlockRecordBase = symAfterLayers + 16;
+  const uint64_t symLayerTransparencyAppid = symAfterLayers + 16;
+  const uint64_t symBlockRecordBase = symAfterLayers + 17;
   const uint64_t lastSymHandle = symBlockRecordBase + static_cast<uint64_t>(dxfBlockDefIndices.size()) -
                                  (dxfBlockDefIndices.empty() ? 1ull : 0ull);
   std::unordered_map<std::string, std::string> dxfBlockRecordHandleByName;
@@ -222,34 +231,13 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
                                static_cast<uint64_t>(st.drawing.userEllipses.size()) +
                                static_cast<uint64_t>(st.drawing.cadSplines.size()) +
                                static_cast<uint64_t>(st.drawing.cadPoints.size());
-  // Dimension geometry comes from CadDimStroke.hpp - the same module the viewport (CadUi) and the
-  // plot (PdfPlot) already use - rather than being rebuilt here. The block this replaces handled
-  // DimAligned and DimLinear only, so an angular dimension exported as a bare label with no arc, no
-  // extension rays and no vertex (issue #252). Sharing the module fixes that kind, fixes every kind
-  // added later for free, and stops the three output paths disagreeing about what a dimension is.
-  // Model space is exported at the current annotation scale with the drawing arrow multiplier (issue #1676).
-  auto dxfDimParamsFor = [&](const CadAnnotation& an, const DimensionStyle& style) {
-    return CadDimStrokeParamsFor(an, style, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
-                                 st.currentAnnotationScaleIndex, nullptr, true, st.viewportDimArrowScale);
-  };
-  // An exploded dimension costs one LINE per stroke (strokes.segs already includes the arrowhead
-  // outline as Arrow-kind segments - this writer has no filled-triangle entity, and strokes.arrows
-  // only repeats those same three edges) plus one TEXT for the label. The count pre-pass and the
-  // emit below MUST agree - a mismatch shifts every later entity handle - so both ask this function.
-  const auto dxfDimEntityCount = [](const CadDimWorldStrokes& s) {
-    return static_cast<uint64_t>(s.segs.size() + 1u);
-  };
   for (size_t ai = 0; ai < st.drawing.cadAnnotations.size(); ++ai) {
     const CadAnnotation& an = st.drawing.cadAnnotations[ai];
     if (an.kind == CadAnnotation::Kind::Text)
       ++entityHandleCount;
-    else if (CadAnnotationIsDimension(an)) {
-      CadDimWorldStrokes strokes;
-      const auto& dimensionStyle = CadDimensionStyleForAnnotation(st, an);
-      if (!CadDimBuildWorldStrokes(an, dxfDimParamsFor(an, dimensionStyle), &strokes))
-        continue;
-      entityHandleCount += dxfDimEntityCount(strokes);
-    } else
+    else if (CadAnnotationIsDimension(an))
+      entityHandleCount += DxfDimensionEntityCount(st, an, /*onSheet=*/false);
+    else
       ++entityHandleCount;
   }
   const uint64_t entityHandleStart = std::max(0x1000ull, lastSymHandle + 1ull);
@@ -264,7 +252,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   const uint64_t paperHandleBase = objPlotPlaceholder + static_cast<uint64_t>(plotStyleNames.size());
   uint64_t paperHandleCount = st.drawing.paperLayouts.empty() ? 0ull : 2ull;  // dictionary + Model LAYOUT
   for (size_t li = 0; li < st.drawing.paperLayouts.size(); ++li)
-    paperHandleCount += DxfPaperLayoutEntityCount(st.drawing.paperLayouts[li]) + 1ull + (li == 0 ? 0ull : 3ull);
+    paperHandleCount += DxfPaperLayoutEntityCount(st, st.drawing.paperLayouts[li]) + 1ull + (li == 0 ? 0ull : 3ull);
   struct PaperHandles {
     uint64_t br = 0, b0 = 0, b1 = 0, layout = 0, ent = 0;
   };
@@ -284,7 +272,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     }
     x.layout = paperNext++;
     x.ent = paperNext;
-    paperNext += DxfPaperLayoutEntityCount(st.drawing.paperLayouts[li]);
+    paperNext += DxfPaperLayoutEntityCount(st, st.drawing.paperLayouts[li]);
     paperH.push_back(x);
   }
   const uint64_t userBlockHandleBase = paperHandleBase + paperHandleCount;
@@ -294,7 +282,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   for (size_t i = 0; i < dxfBlockDefIndices.size(); ++i) {
     const CadBlockDefinition& def = st.drawing.blockDefs[dxfBlockDefIndices[i]];
     blockDefinitionPairs[i] = DxfBlockDefinitionEntityPairs(
-        st, def, dxfBlockRecordHandleByName[def.name], layerRgbHint, layerHandleHex,
+        st, def, dxfBlockRecordHandleByName[def.name], layerHandleHex,
         nestedBlockNamesByDefinition[dxfBlockDefIndices[i]], &nextBlockEntityHandle,
         &unsupportedBlockParts);
   }
@@ -336,19 +324,16 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   bool extAny = false;
   bool extZAny = false;
 
-  // The sweep MUST see the coordinates a READER reconstructs from this file, not the full-precision
-  // doubles in memory (the note further down on `ComputeWorldExtents` agreement). Every coordinate is
-  // written by `std::to_string` (six decimals), so the reader holds `stod(to_string(world))`. With
-  // `float` storage this was free — a `float` at model magnitude already round-trips through six-ish
-  // significant digits — but `double` storage carries 15+, so a large centre and radius that nearly
-  // cancel (a shallow, huge-radius arc — issue #111) land ~1e-6 apart on the second export unless
-  // each input is snapped to the written grid here first. `q6` snaps a bare value; `q6l` snaps a
-  // local X/Y the way the entity record does (world round-tripped, then back to local).
-  const auto q6 = [](double v) { return std::isfinite(v) ? std::stod(std::to_string(v)) : v; };
+  // The sweep MUST see the coordinates a READER reconstructs from this file, not the raw in-memory
+  // local coordinates (the note further down on `ComputeWorldExtents` agreement). `DxfFormatDouble`
+  // round-trips every finite nonzero double exactly and maps -0.0/non-finite to 0, so `snapWrite`
+  // matches the writer without string re-parsing, and `snapLocalX`/`snapLocalY` model the exact
+  // `(local + origin) - origin` round-trip the reader performs when rebasing back to local space.
+  const auto snapWrite = [](double v) { return !std::isfinite(v) || v == 0.0 ? 0.0 : v; };
   const double sweepOx = st.drawing.worldDocumentOriginX;
   const double sweepOy = st.drawing.worldDocumentOriginY;
-  const auto q6lx = [&](double lx) { return q6(lx + sweepOx) - sweepOx; };
-  const auto q6ly = [&](double ly) { return q6(ly + sweepOy) - sweepOy; };
+  const auto snapLocalX = [&](double lx) { return snapWrite(lx + sweepOx) - sweepOx; };
+  const auto snapLocalY = [&](double ly) { return snapWrite(ly + sweepOy) - sweepOy; };
   auto accExt = [&](double x, double y) {
     if (!extAny) {
       extMnX = extMxX = x;
@@ -372,41 +357,40 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   };
   for (size_t i = 0; i < nSeg; ++i) {
     const CadLineRecord ln = st.drawing.line(i);
-    accExt(q6lx(ln.x0), q6ly(ln.y0));
-    accExt(q6lx(ln.x1), q6ly(ln.y1));
+    accExt(snapLocalX(ln.x0), snapLocalY(ln.y0));
+    accExt(snapLocalX(ln.x1), snapLocalY(ln.y1));
     accExtZ(ln.z0);
     accExtZ(ln.z1);
   }
   for (size_t ci = 0; ci < nCirc; ++ci) {
     const CadCircleRecord circle = st.drawing.circle(ci);
-    const double cx = q6lx(circle.cx);
-    const double cy = q6ly(circle.cy);
-    const double rr = q6(std::fabs(circle.r));
+    const double cx = snapLocalX(circle.cx);
+    const double cy = snapLocalY(circle.cy);
+    const double rr = snapWrite(std::fabs(circle.r));
     accExt(cx - rr, cy - rr);
     accExt(cx + rr, cy + rr);
   }
   for (const CadAnnotation& an : st.drawing.cadAnnotations) {
-    float amnX = 0.f, amnY = 0.f, amxX = 0.f, amxY = 0.f;
+    double amnX = 0.0, amnY = 0.0, amxX = 0.0, amxY = 0.0;
     CadAnnotationRoughBounds(an, st.drawing.modelUnitsPerPlottedInch, &amnX, &amnY, &amxX, &amxY);
     accExt(static_cast<double>(amnX), static_cast<double>(amnY));
     accExt(static_cast<double>(amxX), static_cast<double>(amxY));
   }
   for (const CadTable& t : st.drawing.cadTables) {
-    float tmnX = 0.f, tmnY = 0.f, tmxX = 0.f, tmxY = 0.f;
+    double tmnX = 0.0, tmnY = 0.0, tmxX = 0.0, tmxY = 0.0;
     CadTableWorldAabb(t, &tmnX, &tmnY, &tmxX, &tmxY);
     accExt(static_cast<double>(tmnX), static_cast<double>(tmnY));
     accExt(static_cast<double>(tmxX), static_cast<double>(tmxY));
-    const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
-    const float lx[4] = {0.f, w, w, 0.f}, ly[4] = {0.f, 0.f, h, h};
+    const double w = std::max<double>(t.width, 1.0e-3), h = std::max<double>(t.height, 1.0e-3);
+    const double lx[4] = {0.0, w, w, 0.0}, ly[4] = {0.0, 0.0, h, h};
     for (int k = 0; k < 4; ++k)  // its corners' heights: in its plane when tilted (issue #1700)
       accExtZ(CadTableLocalToPoint3(t, lx[k], ly[k]).z);
   }
   for (const SurveyPoint& p : st.drawing.surveyPoints) {
-    // Same q6 reader-agreement technique as every other entity kind here (Phase B): the extent
-    // sweep must see what a reader reconstructs from the written six-decimal-place text, not the
-    // in-memory double.
-    accExt(q6lx(p.easting), q6ly(p.northing));
-    accExtZ(q6(p.elevation));
+    // Same reader-agreement technique as every other entity kind here: the extent sweep must see
+    // what a reader reconstructs from the written DXF text.
+    accExt(snapLocalX(p.easting), snapLocalY(p.northing));
+    accExtZ(snapWrite(p.elevation));
   }
   // Polylines are geometry too, and this sweep did not know they existed — REQ-053 gave the exporter
   // a LWPOLYLINE branch but not an extents branch. The omission travels, because the IMPORTER sets
@@ -416,8 +400,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     const size_t nPolyVert =
         st.drawing.userPolylineOffsets.empty() ? 0u : static_cast<size_t>(st.drawing.userPolylineOffsets.back());
     for (size_t vi = 0; vi < nPolyVert && vi * 3 + 2 < st.drawing.userPolylineVerts.size(); ++vi) {
-      accExt(q6lx(st.drawing.vertex(static_cast<size_t>(vi)).x),
-                    q6ly(st.drawing.vertex(static_cast<size_t>(vi)).y));
+      accExt(snapLocalX(st.drawing.vertex(static_cast<size_t>(vi)).x),
+                    snapLocalY(st.drawing.vertex(static_cast<size_t>(vi)).y));
       accExtZ(static_cast<double>(st.drawing.vertex(static_cast<size_t>(vi)).z));
     }
   }
@@ -447,7 +431,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   // its `ComputeWorldExtents` matches this sweep rather than merely coming close.
   for (const CadArc& a : st.drawing.userArcs) {
     const DxfArcAsWritten aw = DxfArcToWrite(a);
-    const double dr = q6(std::fabs(a.r));
+    const double dr = snapWrite(std::fabs(a.r));
     if (dr <= 1e-12)
       continue;
     const int n =
@@ -458,27 +442,17 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     // agreement the note above depends on is then lost in the direction that crops geometry.
     const bool arcFlat = IsFlatNormal(a.nx, a.ny, a.nz);
 
-    // The centre is the one THIS FILE STATES too (issue #188), for the same reason `aw` gives the
-    // angles: a tilted arc's group 10/20/30 is an OCS coordinate `std::to_string` rounds to six
-    // decimals, and at state-plane magnitude that rounding, projected back through the group-210
-    // frame, lands the reader's centre a sub-micron off the in-memory one. Sweeping from the
-    // in-memory centre then makes `$EXTMIN/$EXTMAX` describe a drawing the entity records do not
-    // contain, the import rebase shifts every coordinate through `float`, and the file never
-    // byte-settles. Reconstructing the reader's centre here makes the rebase delta zero — its own
-    // `< 1e-9` early-out then fires and nothing shifts. A flat arc's OCS point is its world point
-    // unchanged, so this is a no-op for it.
-    double dcx = q6lx(a.cx);
-    double dcy = q6ly(a.cy);
+    // Reconstruct the reader's centre through the OCS round-trip so the header sweep matches what
+    // the reader imports (issue #188). A flat arc's OCS point is its world point unchanged.
+    double dcx = snapLocalX(a.cx);
+    double dcy = snapLocalY(a.cy);
     double dcz = static_cast<double>(a.z);
     if (!arcFlat) {
-      const auto snap6 = [](double v) {
-        return std::isfinite(v) ? std::stod(std::to_string(v)) : v;
-      };
       ray3d::Vec3 ocs{}, wc{};
-      if (DxfWorldToOcs(dcx + st.drawing.worldDocumentOriginX, dcy + st.drawing.worldDocumentOriginY, dcz,
+      if (WorldToOcs(dcx + st.drawing.worldDocumentOriginX, dcy + st.drawing.worldDocumentOriginY, dcz,
                         static_cast<double>(a.nx), static_cast<double>(a.ny),
                         static_cast<double>(a.nz), &ocs) &&
-          DxfOcsToWorld(snap6(ocs.x), snap6(ocs.y), snap6(ocs.z), static_cast<double>(a.nx),
+          DxfOcsToWorld(snapWrite(ocs.x), snapWrite(ocs.y), snapWrite(ocs.z), static_cast<double>(a.nx),
                         static_cast<double>(a.ny), static_cast<double>(a.nz), &wc)) {
         dcx = wc.x - st.drawing.worldDocumentOriginX;
         dcy = wc.y - st.drawing.worldDocumentOriginY;
@@ -504,8 +478,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   }
   for (const CadEllipse& el : st.drawing.userEllipses) {
     // Swept from the ellipse THIS FILE STATES — `DxfEllipseToWrite` is the single answer to
-    // which that is (issue #113). The in-memory `ratio`/`majV` do not survive six decimals,
-    // so a header swept from them describes a drawing the entity records below do not contain.
+    // which that is (issue #113), so the header and the entity records below cannot disagree.
     const DxfEllipseAsWritten ew = DxfEllipseToWrite(el);
     const double ma = std::hypot(static_cast<double>(ew.majVx), static_cast<double>(ew.majVy));
     if (ma < 1e-12)
@@ -517,8 +490,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     const double px = -uy;
     const double py = ux;
     const double mb = ma * static_cast<double>(ew.ratio);
-    const double ecx = q6lx(el.cx);
-    const double ecy = q6ly(el.cy);
+    const double ecx = snapLocalX(el.cx);
+    const double ecy = snapLocalY(el.cy);
     for (int i = 0; i < n; ++i) {
       const double ang = kTwoPi * static_cast<double>(i) / static_cast<double>(n);
       const double c = std::cos(ang);
@@ -535,13 +508,13 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       points.clear();
       spline::Tessellate(sp, kSplineSampleTolerance, &points);
       for (const auto& p : points) {
-        accExt(q6lx(p.x), q6ly(p.y));
+        accExt(snapLocalX(p.x), snapLocalY(p.y));
         accExtZ(p.z);
       }
     }
   }
   for (const CadPoint& p : st.drawing.cadPoints) {
-    accExt(q6lx(p.x), q6ly(p.y));
+    accExt(snapLocalX(p.x), snapLocalY(p.y));
     accExtZ(p.z);
   }
   if (!extAny) {
@@ -576,28 +549,16 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     }
   }
 
-  // Every number in this file is written by `std::to_string`, which rounds to six decimals. Snap
-  // the extents to that grid HERE, before anything is derived from them, so the variables below
-  // hold exactly what the file will state.
-  //
-  // The header view (VPORT groups 12/22/40/41) is derived from the extents, and `* 1.1 + 1.0`
-  // AMPLIFIES: two runs whose raw extents differ by less than half of the last written decimal —
-  // which is all a DXF round trip can leave behind, since a re-imported coordinate is the
-  // six-decimal text read back — round to the SAME $EXTMIN/$EXTMAX and still land on different
-  // sixth decimals in the view height. That is issue #98: a first export and a second differed on
-  // group 40 alone, by 1e-6, with every other byte identical. Deriving from the snapped extents
-  // removes the amplifier — the view this file states is exactly the view a reader derives from
-  // the extents the same file states — so the FIRST export is already a fixed point (REQ-204
-  // stability invariant), with no idempotence carve-out of the kind REQ-079 needed for `internal document payload`.
-  const auto snapToWritePrecision = [](double v) {
-    return std::isfinite(v) ? std::stod(std::to_string(v)) : v;
-  };
-  extMnX = snapToWritePrecision(extMnX);
-  extMxX = snapToWritePrecision(extMxX);
-  extMnY = snapToWritePrecision(extMnY);
-  extMxY = snapToWritePrecision(extMxY);
-  extMnZ = snapToWritePrecision(extMnZ);
-  extMxZ = snapToWritePrecision(extMxZ);
+  // Snap the extents through the same formatter used for $EXTMIN/$EXTMAX before deriving the
+  // header view (VPORT groups 12/22/40/41), so the view this file states matches what a reader
+  // derives from its extents and the first export is already a byte-for-byte fixed point
+  // (issue #98, REQ-204, issue #1811).
+  extMnX = snapWrite(extMnX);
+  extMxX = snapWrite(extMxX);
+  extMnY = snapWrite(extMnY);
+  extMxY = snapWrite(extMxY);
+  extMnZ = snapWrite(extMnZ);
+  extMxZ = snapWrite(extMxZ);
 
   const double vCx = (extMnX + extMxX) * 0.5;
   const double vCy = (extMnY + extMxY) * 0.5;
@@ -617,42 +578,22 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     out << code << "\r\n" << val << "\r\n";
   };
   auto emitDoublePair = [&](int code, double val) {
-    std::ostringstream formatted;
-    formatted << std::setprecision(16) << val;
-    emitPair(code, formatted.str());
+    emitPair(code, DxfFormatDouble(val));
   };
 
-  auto dxfEmitTransparency440IfNeeded = [&](float transparency01) {
-    int pack = 0;
-    if (DxfTransparency440(transparency01, &pack))
-      emitPair(440, std::to_string(pack));
-  };
-  // Same packing, but returning the value instead of emitting it — for record descriptors
-  // (DxfEntityEmit.hpp) that carry group 440 as an optional pre-formatted field.
-  auto dxfTransparency440Str = [](float transparency01, std::string* out) -> bool {
-    int pack = 0;
-    if (!DxfTransparency440(transparency01, &pack))
-      return false;
-    if (out)
-      *out = std::to_string(pack);
-    return true;
+  const auto emitPairs = [&](const std::vector<DxfOutPair>& pairs) {
+    for (const DxfOutPair& p : pairs)
+      emitPair(p.code, p.value);
   };
   auto emitTextRecord = [&](const DxfTextRecord& rec) {
     std::vector<DxfOutPair> pairs;
     DxfAppendTextRecord(rec, &pairs);
-    for (const DxfOutPair& p : pairs)
-      emitPair(p.code, p.value);
+    emitPairs(pairs);
   };
   auto emitLwPolylineRecord = [&](const DxfLwPolylineRecord& rec) {
     std::vector<DxfOutPair> pairs;
     DxfAppendLwPolylineRecord(rec, &pairs);
-    for (const DxfOutPair& p : pairs)
-      emitPair(p.code, p.value);
-  };
-  auto dxfEntityLineweight370Str = [](const EntityAttributes& at) -> std::string {
-    if (at.lineweightMm < 0.f)
-      return "-1";
-    return std::to_string(CadDxfLineweightEnum370FromMm(at.lineweightMm));
+    emitPairs(pairs);
   };
   auto dxfLayerLineweight370Str = [](const CadLayerRow* row) -> std::string {
     if (!row || row->lineweightMm < 0.f)
@@ -688,13 +629,13 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(70, std::to_string(DrawingAunitsCode(st.drawing.drawingSettings.angularUnits)));
   }
   emitPair(9, "$EXTMIN");
-  emitPair(10, std::to_string(extMnX));
-  emitPair(20, std::to_string(extMnY));
-  emitPair(30, std::to_string(extMnZ));
+  emitPair(10, DxfFormatDouble(extMnX));
+  emitPair(20, DxfFormatDouble(extMnY));
+  emitPair(30, DxfFormatDouble(extMnZ));
   emitPair(9, "$EXTMAX");
-  emitPair(10, std::to_string(extMxX));
-  emitPair(20, std::to_string(extMxY));
-  emitPair(30, std::to_string(extMxZ));
+  emitPair(10, DxfFormatDouble(extMxX));
+  emitPair(20, DxfFormatDouble(extMxY));
+  emitPair(30, DxfFormatDouble(extMxZ));
   emitPair(9, "$LIMMIN");
   emitPair(10, "0.0");
   emitPair(20, "0.0");
@@ -715,7 +656,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(9, "$PDMODE");
     emitPair(70, std::to_string(!st.drawing.cadPoints.empty() ? st.drawing.pdMode : 3));
     emitPair(9, "$PDSIZE");
-    emitPair(40, std::to_string(!st.drawing.cadPoints.empty() ? st.drawing.pdSize : 0.0));
+    emitPair(40, DxfFormatDouble(!st.drawing.cadPoints.empty() ? st.drawing.pdSize : 0.0));
   }
   emitPair(9, "$LTSCALE");
   emitPair(40, "1.0");
@@ -1031,13 +972,10 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   for (const std::string& lyr : layerNames) {
     char hbuf[16];
     std::snprintf(hbuf, sizeof(hbuf), "%X", layerRowHandle++);
-    uint32_t lr = DxfRgbPackedFromAci(7);
-    auto it = layerRgbHint.find(lyr);
-    if (it != layerRgbHint.end())
-      lr = it->second & 0xFFFFFFu;
-    const int lac = DxfNearestAciFromRgbPacked(lr);
-
     const CadLayerRow* row = FindLayerRowDxfExport(st, lyr);
+    DxfColorGroups color = DxfColorToWrite(row ? row->color : std::string());
+    if (color.aci == 256 || color.aci == 0)
+      color.aci = 7;  // a layer has a color of its own
     std::string ltype6 = "Continuous";
     if (row && !row->linetype.empty()) {
       ltype6 = CadCanonicalLinetypeNameForDxf(row->linetype);
@@ -1051,14 +989,19 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(100, "AcDbSymbolTableRecord");
     emitPair(100, "AcDbLayerTableRecord");
     emitPair(2, lyr);
-    emitPair(70, "0");
-    emitPair(62, std::to_string(lac));
+    emitPair(70, std::to_string(row ? (row->frozen ? 1 : 0) | (row->locked ? 4 : 0) : 0));
+    emitPair(62, std::to_string(row && !row->on ? -color.aci : color.aci));  // negative = turned off
+    if (!color.rgb420.empty())
+      emitPair(420, color.rgb420);
     emitPair(6, ltype6);
-    emitPair(290, "1");
+    emitPair(290, row && !row->plottable ? "0" : "1");
     emitPair(370, dxfLayerLineweight370Str(row));
-    if (row)
-      dxfEmitTransparency440IfNeeded(row->transparency);
     emitPair(390, plotStyleHandleHex(row ? row->plotStyleName : "Normal"));
+    int transparency = 0;
+    if (row && row->transparency > 0.f && DxfTransparency440(row->transparency, &transparency)) {
+      emitPair(1001, kDxfLayerTransparencyApp);
+      emitPair(1071, std::to_string(transparency));
+    }
   }
 
   emitPair(0, "ENDTAB");
@@ -1078,8 +1021,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   emitPair(20, "0.0");
   emitPair(11, "1.0");
   emitPair(21, "1.0");
-  emitPair(12, std::to_string(vCx));
-  emitPair(22, std::to_string(vCy));
+  emitPair(12, DxfFormatDouble(vCx));
+  emitPair(22, DxfFormatDouble(vCy));
   emitPair(13, "0.0");
   emitPair(23, "0.0");
   emitPair(14, "10.0");
@@ -1092,8 +1035,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   emitPair(17, "0.0");
   emitPair(27, "0.0");
   emitPair(37, "0.0");
-  emitPair(40, std::to_string(vViewH));
-  emitPair(41, std::to_string(vAsp));
+  emitPair(40, DxfFormatDouble(vViewH));
+  emitPair(41, DxfFormatDouble(vAsp));
   emitPair(42, "50.0");
   emitPair(43, "0.0");
   emitPair(44, "0.0");
@@ -1142,7 +1085,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   emitPair(2, "APPID");
   emitPair(5, hAppidTab);
   emitPair(100, "AcDbSymbolTable");
-  emitPair(70, "2");
+  emitPair(70, "3");
   emitPair(0, "APPID");
   emitPair(5, hAppidAcad);
   emitPair(100, "AcDbSymbolTableRecord");
@@ -1155,6 +1098,12 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   emitPair(100, "AcDbSymbolTableRecord");
   emitPair(100, "AcDbRegAppTableRecord");
   emitPair(2, "GOSURVEY");
+  emitPair(70, "0");
+  emitPair(0, "APPID");
+  emitPair(5, DxfHex(symLayerTransparencyAppid));
+  emitPair(100, "AcDbSymbolTableRecord");
+  emitPair(100, "AcDbRegAppTableRecord");
+  emitPair(2, kDxfLayerTransparencyApp);
   emitPair(70, "0");
   emitPair(0, "ENDTAB");
 
@@ -1188,7 +1137,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   emitPair(143, "0.03937007874016");
   emitPair(144, "1.0");
   emitPair(145, "0.0");
-  emitPair(146, "0.0");
+  emitPair(146, "1.0");
   emitPair(147, "0.625");
   emitPair(148, "0.0");
   emitPair(71, "0");
@@ -1241,7 +1190,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   size_t nPaperBlockRefsSkipped = 0;
   for (size_t li = 0; li < st.drawing.paperLayouts.size(); ++li) {
     uint64_t h = paperH[li].ent;
-    DxfAppendPaperLayoutEntities(st, st.drawing.paperLayouts[li], DxfHex(paperH[li].br), layerRgbHint, layerHandleHex,
+    DxfAppendPaperLayoutEntities(st, st.drawing.paperLayouts[li], DxfHex(paperH[li].br), layerHandleHex,
                                  dxfBlockDefNames, &h, &paperPairs[li], &nPaperWritten, &nPaperBlockRefsSkipped);
   }
   for (size_t li = 1; li < paperH.size(); ++li) {
@@ -1330,9 +1279,9 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(100, "AcDbBlockBegin");
     emitPair(2, def.name);
     emitPair(70, "0");
-    emitPair(10, std::to_string(def.baseX));
-    emitPair(20, std::to_string(def.baseY));
-    emitPair(30, std::to_string(def.baseZ));
+    emitPair(10, DxfFormatDouble(def.baseX));
+    emitPair(20, DxfFormatDouble(def.baseY));
+    emitPair(30, DxfFormatDouble(def.baseZ));
     emitPair(3, def.name);
     for (const DxfOutPair& pp : blockDefinitionPairs[i])
       emitPair(pp.code, pp.value);
@@ -1370,9 +1319,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   // Flat curves never reach this - they emit the literal "0.0"/"0.0"/"1.0" below, unchanged, so no
   // existing DXF changes by a byte.
   auto extrusionText = [](double v) {
-    char buf[40];
-    std::snprintf(buf, sizeof(buf), "%.17g", v);
-    return std::string(buf);
+    return DxfFormatDouble(v);
   };
 
   // A curve's group 10/20/30 in the OCS its group 210 implies (REQ-312).
@@ -1384,24 +1331,31 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   // for a +Z normal it returns the world axes exactly - so a flat curve's OCS point is its world
   // point, bit for bit, and the flat path below is unchanged.
   auto ocsPointOf = [](double wx, double wy, double wz, double nx, double ny, double nz) {
-    ucs::Ucs frame;
-    if (!ucs::FromNormal({0.0, 0.0, 0.0}, {nx, ny, nz}, &frame))
+    ray3d::Vec3 ocs{};
+    if (!WorldToOcs(wx, wy, wz, nx, ny, nz, &ocs))
       return ray3d::Vec3{wx, wy, wz};  // refused upstream; never a silent garbage frame (REQ-201)
-    return ucs::WorldToUcs(frame, {wx, wy, wz});
+    return ocs;
+  };
+  const auto emitColorToTransparency = [&](const DxfEntityLook& look, const std::string& plotStyleName) {
+    emitPair(62, look.colorAci);
+    if (!look.trueColor420.empty())
+      emitPair(420, look.trueColor420);
+    emitPair(370, look.lineweight370);
+    if (!plotStyleName.empty())
+      emitPair(390, plotStyleHandleHex(plotStyleName));
+    if (look.hasTransparency)
+      emitPair(440, look.transparency440);
   };
   // Common DXF entity header: handle, model-space owner, AcDbEntity subclass, layer, linetype, color, lineweight, transparency.
-  auto emitEntityHeader = [&](const char* hb, const std::string& layer8, const EntityAttributes& at,
-                               int aci, const CadLayerRow* lyr) {
+  auto emitEntityHeader = [&](const char* hb, const std::string& layer8, const EntityAttributes& at) {
     emitPair(5, hb);
     emitPair(330, hBrModel);
     emitPair(100, "AcDbEntity");
     emitPair(8, layer8);
-    emitPair(6, DxfExportEntityLtype6(at));
-    emitPair(62, std::to_string(aci));
-    emitPair(370, dxfEntityLineweight370Str(at));
-    if (!at.plotStyleName.empty())
-      emitPair(390, plotStyleHandleHex(at.plotStyleName));
-    dxfEmitTransparency440IfNeeded(EffectiveEntityTransparency01(at, lyr));
+    DxfEntityLook look;
+    DxfSetRecordLook(at, &look);
+    emitPair(6, look.linetype);
+    emitColorToTransparency(look, at.plotStyleName);
   };
 
   uint64_t entHandle = entityHandleStart;
@@ -1420,22 +1374,18 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     if (i < st.drawing.userLineAttrs.size())
       at = st.drawing.userLineAttrs[i];
-    const uint32_t rgb =
-        AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
 
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
-    const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
 
     emitPair(0, "LINE");
-    emitEntityHeader(hb, layer8, at, entAci, lyr);
+    emitEntityHeader(hb, layer8, at);
     emitPair(100, "AcDbLine");
-    emitPair(10, std::to_string(worldX(x0)));
-    emitPair(20, std::to_string(worldY(y0)));
-    emitPair(30, std::to_string(z0));
-    emitPair(11, std::to_string(worldX(x1)));
-    emitPair(21, std::to_string(worldY(y1)));
-    emitPair(31, std::to_string(z1));
+    emitPair(10, DxfFormatDouble(worldX(x0)));
+    emitPair(20, DxfFormatDouble(worldY(y0)));
+    emitPair(30, DxfFormatDouble(z0));
+    emitPair(11, DxfFormatDouble(worldX(x1)));
+    emitPair(21, DxfFormatDouble(worldY(y1)));
+    emitPair(31, DxfFormatDouble(z1));
     emitPair(210, "0.0");
     emitPair(220, "0.0");
     emitPair(230, "1.0");
@@ -1447,35 +1397,31 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     if (ci < st.drawing.userCircleAttrs.size())
       at = st.drawing.userCircleAttrs[ci];
-    const uint32_t rgb =
-        AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
     const CadCircleRecord circle = st.drawing.circle(ci);
-    const float cx = static_cast<float>(circle.cx);
-    const float cy = static_cast<float>(circle.cy);
-    const float cz = static_cast<float>(circle.cz);
-    const float rr = static_cast<float>(circle.r);
+    const double cx = circle.cx;
+    const double cy = circle.cy;
+    const double cz = circle.cz;
+    const double rr = circle.r;
 
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
-    const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
 
-    float cnx = kFlatNormalX;
-    float cny = kFlatNormalY;
-    float cnz = kFlatNormalZ;
+    double cnx = kFlatNormalX;
+    double cny = kFlatNormalY;
+    double cnz = kFlatNormalZ;
     CircleNormalAt(st.drawing.userCircleNormals, ci, &cnx, &cny, &cnz);
     const bool circFlat = IsFlatNormal(cnx, cny, cnz);
     const ray3d::Vec3 p10 =
-        circFlat ? ray3d::Vec3{worldX(cx), worldY(cy), static_cast<double>(cz)}
-                 : ocsPointOf(worldX(cx), worldY(cy), static_cast<double>(cz), static_cast<double>(cnx),
+        circFlat ? ray3d::Vec3{worldX(cx), worldY(cy), cz}
+                 : ocsPointOf(worldX(cx), worldY(cy), cz, static_cast<double>(cnx),
                               static_cast<double>(cny), static_cast<double>(cnz));
 
     emitPair(0, "CIRCLE");
-    emitEntityHeader(hb, layer8, at, entAci, lyr);
+    emitEntityHeader(hb, layer8, at);
     emitPair(100, "AcDbCircle");
-    emitPair(10, std::to_string(p10.x));
-    emitPair(20, std::to_string(p10.y));
-    emitPair(30, std::to_string(p10.z));  // elevation (REQ-057), absolute; OCS Z when tilted
-    emitPair(40, std::to_string(static_cast<double>(rr)));
+    emitPair(10, DxfFormatDouble(p10.x));
+    emitPair(20, DxfFormatDouble(p10.y));
+    emitPair(30, DxfFormatDouble(p10.z));  // elevation (REQ-057), absolute; OCS Z when tilted
+    emitPair(40, DxfFormatDouble(rr));
     if (circFlat) {
       emitPair(210, "0.0");
       emitPair(220, "0.0");
@@ -1500,11 +1446,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     if (ai < st.drawing.userArcAttrs.size())
       at = st.drawing.userArcAttrs[ai];
-    const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
 
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
-    const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
 
     // The one answer to what arc this file states — the same one the header extents above were
     // swept from (issue #111).
@@ -1521,12 +1464,12 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
                              static_cast<double>(arc.nz));
 
     emitPair(0, "ARC");
-    emitEntityHeader(hb, layer8, at, entAci, lyr);
+    emitEntityHeader(hb, layer8, at);
     emitPair(100, "AcDbCircle");
-    emitPair(10, std::to_string(a10.x));
-    emitPair(20, std::to_string(a10.y));
-    emitPair(30, std::to_string(a10.z));  // elevation (REQ-057), absolute; OCS Z when tilted
-    emitPair(40, std::to_string(static_cast<double>(arc.r)));
+    emitPair(10, DxfFormatDouble(a10.x));
+    emitPair(20, DxfFormatDouble(a10.y));
+    emitPair(30, DxfFormatDouble(a10.z));  // elevation (REQ-057), absolute; OCS Z when tilted
+    emitPair(40, DxfFormatDouble(static_cast<double>(arc.r)));
     if (arcFlat) {
       emitPair(210, "0.0");
       emitPair(220, "0.0");
@@ -1549,12 +1492,9 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
     EntityAttributes at{};
     if (si < st.drawing.cadSplineAttrs.size()) at = st.drawing.cadSplineAttrs[si];
-    const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
-    const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
     emitPair(0, "SPLINE");
-    emitEntityHeader(hb, layer8, at, entAci, lyr);
+    emitEntityHeader(hb, layer8, at);
     emitPair(100, "AcDbSpline");
     emitPair(70, std::to_string((s.periodic ? 3 : 0) | (!s.weights.empty() ? 4 : 0)));
     emitPair(71, std::to_string(s.degree));
@@ -1581,16 +1521,13 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
     EntityAttributes at{};
     if (pi < st.drawing.cadPointAttrs.size()) at = st.drawing.cadPointAttrs[pi];
-    const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
-    const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
     emitPair(0, "POINT");
-    emitEntityHeader(hb, layer8, at, entAci, lyr);
+    emitEntityHeader(hb, layer8, at);
     emitPair(100, "AcDbPoint");
-    emitPair(10, std::to_string(worldX(p.x)));
-    emitPair(20, std::to_string(worldY(p.y)));
-    emitPair(30, std::to_string(p.z));
+    emitPair(10, DxfFormatDouble(worldX(p.x)));
+    emitPair(20, DxfFormatDouble(worldY(p.y)));
+    emitPair(30, DxfFormatDouble(p.z));
     emitPair(210, "0.0");
     emitPair(220, "0.0");
     emitPair(230, "1.0");
@@ -1598,9 +1535,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
 
   // Ellipses (#63), dropped the same way and by the same omission. Group 11/21/31 is the major-axis
   // ENDPOINT RELATIVE TO THE CENTRE — a vector, not a point — so it takes no document-origin shift,
-  // unlike the centre above. `CadEllipse` holds no parameter range, so every ellipse it can describe
-  // is a full one: 41/42 span exactly one turn. A trimmed ELLIPSE read from another program is
-  // tessellated on import and never reaches this store (TASK-114 DEBT-1).
+  // unlike the centre above. `DxfEllipseToWrite` states its span.
   for (size_t ei = 0; ei < st.drawing.userEllipses.size(); ++ei) {
     char hb[24];
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
@@ -1608,24 +1543,21 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     if (ei < st.drawing.userEllAttrs.size())
       at = st.drawing.userEllAttrs[ei];
-    const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
 
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
-    const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
 
     emitPair(0, "ELLIPSE");
-    emitEntityHeader(hb, layer8, at, entAci, lyr);
+    emitEntityHeader(hb, layer8, at);
     emitPair(100, "AcDbEllipse");
     // The one answer to what ellipse this file states — the same one the header extents
     // above were swept from (issue #113).
     const DxfEllipseAsWritten ewEmit = DxfEllipseToWrite(el);
-    emitPair(10, std::to_string(worldX(el.cx)));
-    emitPair(20, std::to_string(worldY(el.cy)));
-    emitPair(30, std::to_string(static_cast<double>(el.z)));  // elevation (REQ-057), absolute
+    emitPair(10, DxfFormatDouble(worldX(el.cx)));
+    emitPair(20, DxfFormatDouble(worldY(el.cy)));
+    emitPair(30, DxfFormatDouble(static_cast<double>(el.z)));  // elevation (REQ-057), absolute
     if (EllipseIsFlat(el)) {
-      emitPair(11, std::to_string(static_cast<double>(ewEmit.majVx)));
-      emitPair(21, std::to_string(static_cast<double>(ewEmit.majVy)));
+      emitPair(11, DxfFormatDouble(static_cast<double>(ewEmit.majVx)));
+      emitPair(21, DxfFormatDouble(static_cast<double>(ewEmit.majVy)));
       emitPair(31, "0.0");
       emitPair(210, "0.0");
       emitPair(220, "0.0");
@@ -1639,25 +1571,20 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       const ray3d::Vec3 centreW = ucs::PlaneToWorld(plane, ucs::Point2D{0.0, 0.0});
       const ray3d::Vec3 majW = ucs::PlaneToWorld(
           plane, ucs::Point2D{static_cast<double>(ewEmit.majVx), static_cast<double>(ewEmit.majVy)});
-      emitPair(11, std::to_string(majW.x - centreW.x));
-      emitPair(21, std::to_string(majW.y - centreW.y));
-      emitPair(31, std::to_string(majW.z - centreW.z));
-      emitPair(210, std::to_string(static_cast<double>(el.nx)));
-      emitPair(220, std::to_string(static_cast<double>(el.ny)));
-      emitPair(230, std::to_string(static_cast<double>(el.nz)));
+      emitPair(11, DxfFormatDouble(majW.x - centreW.x));
+      emitPair(21, DxfFormatDouble(majW.y - centreW.y));
+      emitPair(31, DxfFormatDouble(majW.z - centreW.z));
+      emitPair(210, DxfFormatDouble(static_cast<double>(el.nx)));
+      emitPair(220, DxfFormatDouble(static_cast<double>(el.ny)));
+      emitPair(230, DxfFormatDouble(static_cast<double>(el.nz)));
     }
-    emitPair(40, std::to_string(static_cast<double>(ewEmit.ratio)));
+    emitPair(40, DxfFormatDouble(static_cast<double>(ewEmit.ratio)));
     // Groups 41/42 are the start and end parameter of the span actually drawn — a full turn for a
     // closed ellipse, which is what every ellipse was before an elliptical ARC could exist
     // (GitHub #520 follow-up). Written from the entity rather than assumed, or the arc of a cut that
     // runs off a pipe's end would export as the whole ellipse it was cut from.
-    if (EllipseIsFullTurn(el)) {
-      emitPair(41, "0.0");
-      emitPair(42, std::to_string(2.0 * kPi));
-    } else {
-      emitPair(41, std::to_string(static_cast<double>(el.startRad)));
-      emitPair(42, std::to_string(static_cast<double>(el.startRad) + static_cast<double>(el.sweepRad)));
-    }
+    emitPair(41, DxfFormatDouble(ewEmit.from));
+    emitPair(42, DxfFormatDouble(ewEmit.to));
   }
 
   // Polylines — including every RECT, which is stored as a 4-vertex closed polyline (REQ-053). Before this
@@ -1745,44 +1672,38 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     /// section came back as a zero-area sliver.
     auto emitPolylineRunOcs = [&](int vStart, int vEndIncl, bool closed, const EntityAttributes& at,
                                   const std::vector<ray3d::Vec3>& w, const ray3d::Vec3& normal) {
-      const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
       const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
-      const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
       char hb[24];
       std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
       DxfLwPolylineRecord rec;
       rec.handleHex = hb;
       rec.ownerHandleHex = hBrModel;
       rec.layer = layer8;
-      rec.linetype = DxfExportEntityLtype6(at);
-      rec.colorAci = std::to_string(DxfNearestAciFromRgbPacked(rgb));
-      rec.lineweight370 = dxfEntityLineweight370Str(at);
-      rec.hasTransparency =
-          dxfTransparency440Str(EffectiveEntityTransparency01(at, lyr), &rec.transparency440);
+      DxfSetRecordLook(at, &rec);
       rec.closed = closed;
-      rec.extrusionX = std::to_string(normal.x);
-      rec.extrusionY = std::to_string(normal.y);
-      rec.extrusionZ = std::to_string(normal.z);
+      rec.extrusionX = DxfFormatDouble(normal.x);
+      rec.extrusionY = DxfFormatDouble(normal.y);
+      rec.extrusionZ = DxfFormatDouble(normal.z);
       double elev = 0.0;
       rec.vertices.reserve(w.size());
       for (size_t i = 0; i < w.size(); ++i) {
         ray3d::Vec3 o{};
-        if (!DxfWorldToOcs(w[i].x, w[i].y, w[i].z, normal.x, normal.y, normal.z, &o))
+        if (!WorldToOcs(w[i].x, w[i].y, w[i].z, normal.x, normal.y, normal.z, &o))
           return false;
         if (i == 0)
           elev = o.z;
-        rec.vertices.emplace_back(std::to_string(o.x), std::to_string(o.y));
+        rec.vertices.emplace_back(DxfFormatDouble(o.x), DxfFormatDouble(o.y));
       }
-      rec.elevation38 = std::to_string(elev);
+      rec.elevation38 = DxfFormatDouble(elev);
       bool anyBulge = false;
       for (int vi = vStart; vi <= vEndIncl && vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size()); ++vi)
-        if (st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0f) { anyBulge = true; break; }
+        if (st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0) { anyBulge = true; break; }
       if (anyBulge) {
         rec.bulges.reserve(w.size());
         for (int vi = vStart; vi <= vEndIncl; ++vi) {
-          const float b = vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size())
-                              ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.0f;
-          rec.bulges.push_back(b == 0.0f ? std::string("0") : std::to_string(static_cast<double>(b)));
+          const double b = vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size())
+                              ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.0;
+          rec.bulges.push_back(b == 0.0 ? std::string("0") : DxfFormatDouble(static_cast<double>(b)));
         }
       }
       emitLwPolylineRecord(rec);
@@ -1795,15 +1716,9 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     /// has no bulge, so a curved segment cannot arrive here — one that is curved is planar by
     /// construction and took the OCS path above.
     auto emitPolyline3d = [&](bool closed, const EntityAttributes& at, const std::vector<ray3d::Vec3>& w) {
-      const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
       const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
-      const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
-      std::string transparency;
-      const bool hasTransparency =
-          dxfTransparency440Str(EffectiveEntityTransparency01(at, lyr), &transparency);
-      const std::string ltype = DxfExportEntityLtype6(at);
-      const std::string aci = std::to_string(DxfNearestAciFromRgbPacked(rgb));
-      const std::string lw370 = dxfEntityLineweight370Str(at);
+      DxfEntityLook look;
+      DxfSetRecordLook(at, &look);
       char hb[24];
       std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
       emitPair(0, "POLYLINE");
@@ -1811,11 +1726,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       emitPair(330, hBrModel);
       emitPair(100, "AcDbEntity");
       emitPair(8, layer8);
-      emitPair(6, ltype);
-      emitPair(62, aci);
-      emitPair(370, lw370);
-      if (hasTransparency)
-        emitPair(440, transparency);
+      emitPair(6, look.linetype);
+      emitColorToTransparency(look, {});
       emitPair(100, "AcDb3dPolyline");
       emitPair(66, "1");  // vertices follow
       emitPair(10, "0.0");
@@ -1832,9 +1744,9 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
         emitPair(8, layer8);
         emitPair(100, "AcDbVertex");
         emitPair(100, "AcDb3dPolylineVertex");
-        emitPair(10, std::to_string(p.x));
-        emitPair(20, std::to_string(p.y));
-        emitPair(30, std::to_string(p.z));
+        emitPair(10, DxfFormatDouble(p.x));
+        emitPair(20, DxfFormatDouble(p.y));
+        emitPair(30, DxfFormatDouble(p.z));
         emitPair(70, "32");  // bit 32: a 3D polyline vertex
       }
       char shb[24];
@@ -1866,7 +1778,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
           stored = ray3d::Vec3{st.drawing.userPolylineVertsNormal[k], st.drawing.userPolylineVertsNormal[k + 1],
                                st.drawing.userPolylineVertsNormal[k + 2]};
           if (vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size()) &&
-              st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0f)
+              st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0)
             curved = true;  // an arc that turns out of the level plane (GitHub #521)
         }
         const RunPlane rp = classifyRunPlane(w, stored, curved);
@@ -1877,42 +1789,36 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
           return;
         }
       }
-      const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
       const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
-      const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
       char hb[24];
       std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
       DxfLwPolylineRecord rec;
       rec.handleHex = hb;
       rec.ownerHandleHex = hBrModel;
       rec.layer = layer8;
-      rec.linetype = DxfExportEntityLtype6(at);
-      rec.colorAci = std::to_string(DxfNearestAciFromRgbPacked(rgb));
-      rec.lineweight370 = dxfEntityLineweight370Str(at);
-      rec.hasTransparency =
-          dxfTransparency440Str(EffectiveEntityTransparency01(at, lyr), &rec.transparency440);
+      DxfSetRecordLook(at, &rec);
       rec.closed = closed;
       // LWPOLYLINE carries ONE elevation (group 38) for the whole polyline, so a genuinely 3D
       // polyline cannot round-trip through it — the first vertex's Z is written and the rest are
       // dropped. Recorded as technical debt in the TASK-034 log: carrying per-vertex Z needs the
       // 3D POLYLINE/VERTEX entity pair, which is its own change.
-      rec.elevation38 = std::to_string(static_cast<double>(st.drawing.vertex(static_cast<size_t>(vStart)).z));
+      rec.elevation38 = DxfFormatDouble(static_cast<double>(st.drawing.vertex(static_cast<size_t>(vStart)).z));
       rec.vertices.reserve(static_cast<size_t>(vEndIncl - vStart + 1));
       for (int vi = vStart; vi <= vEndIncl; ++vi)
-        rec.vertices.emplace_back(std::to_string(worldX(st.drawing.vertex(static_cast<size_t>(vi)).x)),
-                                  std::to_string(worldY(st.drawing.vertex(static_cast<size_t>(vi)).y)));
+        rec.vertices.emplace_back(DxfFormatDouble(worldX(st.drawing.vertex(static_cast<size_t>(vi)).x)),
+                                  DxfFormatDouble(worldY(st.drawing.vertex(static_cast<size_t>(vi)).y)));
       // REQ-316 / ADR-047: per-vertex bulge (group 42). Only emitted when this run has any curved
       // segment; a straight run writes no group 42 and round-trips exactly as before.
       {
         bool anyBulge = false;
         for (int vi = vStart; vi <= vEndIncl && vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size()); ++vi)
-          if (st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0f) { anyBulge = true; break; }
+          if (st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0) { anyBulge = true; break; }
         if (anyBulge) {
           rec.bulges.reserve(static_cast<size_t>(vEndIncl - vStart + 1));
           for (int vi = vStart; vi <= vEndIncl; ++vi) {
-            const float b = vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size())
-                                ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.0f;
-            rec.bulges.push_back(b == 0.0f ? std::string("0") : std::to_string(static_cast<double>(b)));
+            const double b = vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size())
+                                ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.0;
+            rec.bulges.push_back(b == 0.0 ? std::string("0") : DxfFormatDouble(static_cast<double>(b)));
           }
         }
       }
@@ -1927,10 +1833,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     auto emitSyntheticArc = [&](const CadArc& arc, const EntityAttributes& at) {
       char hb[24];
       std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
-      const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-      const int entAci = DxfNearestAciFromRgbPacked(rgb);
       const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
-      const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
       const DxfArcAsWritten aw = DxfArcToWrite(arc);
       const bool arcFlat = IsFlatNormal(arc.nx, arc.ny, arc.nz);
       const ray3d::Vec3 a10 =
@@ -1939,12 +1842,12 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
                                static_cast<double>(arc.nx), static_cast<double>(arc.ny),
                                static_cast<double>(arc.nz));
       emitPair(0, "ARC");
-      emitEntityHeader(hb, layer8, at, entAci, lyr);
+      emitEntityHeader(hb, layer8, at);
       emitPair(100, "AcDbCircle");
-      emitPair(10, std::to_string(a10.x));
-      emitPair(20, std::to_string(a10.y));
-      emitPair(30, std::to_string(a10.z));
-      emitPair(40, std::to_string(static_cast<double>(arc.r)));
+      emitPair(10, DxfFormatDouble(a10.x));
+      emitPair(20, DxfFormatDouble(a10.y));
+      emitPair(30, DxfFormatDouble(a10.z));
+      emitPair(40, DxfFormatDouble(static_cast<double>(arc.r)));
       if (arcFlat) {
         emitPair(210, "0.0");
         emitPair(220, "0.0");
@@ -1961,7 +1864,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
 
     // REQ-325 / ADR-053 (shared helper): the same construction now lives in
     // PolylineTiltedArc.hpp so DXF and DWG cannot disagree.
-    auto buildTiltedSegmentArc = [&](int ia, int ib, float bulge, float nx, float ny, float nz,
+    auto buildTiltedSegmentArc = [&](int ia, int ib, double bulge, double nx, double ny, double nz,
                                      CadArc* out) -> bool {
       const ray3d::Vec3 pA{st.drawing.vertex(ia).x,
                            st.drawing.vertex(ia).y,
@@ -1988,24 +1891,24 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       const bool closed = static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() &&
                           st.drawing.userPolylineClosed[static_cast<size_t>(pi)] != 0;
 
-      auto normalAt = [&](int vi, float* nx, float* ny, float* nz) {
+      auto normalAt = [&](int vi, double* nx, double* ny, double* nz) {
         const size_t k = static_cast<size_t>(vi) * 3;
         if (k + 2 < st.drawing.userPolylineVertsNormal.size()) {
           *nx = st.drawing.userPolylineVertsNormal[k];
           *ny = st.drawing.userPolylineVertsNormal[k + 1];
           *nz = st.drawing.userPolylineVertsNormal[k + 2];
         } else {
-          *nx = 0.f; *ny = 0.f; *nz = 1.f;
+          *nx = 0.0; *ny = 0.0; *nz = 1.0;
         }
       };
-      auto bulgeAt = [&](int vi) -> float {
+      auto bulgeAt = [&](int vi) -> double {
         return static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size()
-                   ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.f;
+                   ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.0;
       };
       auto isTiltedEdge = [&](int vi) {
-        float nx = 0.f, ny = 0.f, nz = 1.f;
+        double nx = 0.0, ny = 0.0, nz = 1.0;
         normalAt(vi, &nx, &ny, &nz);
-        return bulgeAt(vi) != 0.f && !IsFlatNormal(nx, ny, nz);
+        return bulgeAt(vi) != 0.0 && !IsFlatNormal(nx, ny, nz);
       };
 
       bool hasTilted = false;
@@ -2027,12 +1930,12 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       // as the cost of the split; in this case the cost is now avoidable.
       {
         bool oneP1ane = true;
-        float n0x = 0.f, n0y = 0.f, n0z = 1.f;
+        double n0x = 0.0, n0y = 0.0, n0z = 1.0;
         normalAt(v0, &n0x, &n0y, &n0z);
         for (int vi = v0; vi < v1 && oneP1ane; ++vi) {
-          float nx = 0.f, ny = 0.f, nz = 1.f;
+          double nx = 0.0, ny = 0.0, nz = 1.0;
           normalAt(vi, &nx, &ny, &nz);
-          if (bulgeAt(vi) == 0.f)
+          if (bulgeAt(vi) == 0.0)
             continue;  // a straight segment turns in no plane of its own
           const ray3d::Vec3 a{n0x, n0y, n0z};
           const ray3d::Vec3 b{nx, ny, nz};
@@ -2059,7 +1962,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
           continue;
         emitPolylineRun(runStart, vi, false, at);
         CadArc arc{};
-        float nx = 0.f, ny = 0.f, nz = 1.f;
+        double nx = 0.0, ny = 0.0, nz = 1.0;
         normalAt(vi, &nx, &ny, &nz);
         if (buildTiltedSegmentArc(vi, vi + 1, bulgeAt(vi), nx, ny, nz, &arc))
           emitSyntheticArc(arc, at);
@@ -2068,7 +1971,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       if (closed && v1 - v0 >= 2 && isTiltedEdge(v1 - 1)) {
         emitPolylineRun(runStart, v1 - 1, false, at);
         CadArc arc{};
-        float nx = 0.f, ny = 0.f, nz = 1.f;
+        double nx = 0.0, ny = 0.0, nz = 1.0;
         normalAt(v1 - 1, &nx, &ny, &nz);
         if (buildTiltedSegmentArc(v1 - 1, v0, bulgeAt(v1 - 1), nx, ny, nz, &arc))
           emitSyntheticArc(arc, at);
@@ -2085,17 +1988,14 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     at.layer = p.layer.empty() ? std::string("0") : p.layer;
     at.color = "ByLayer";
-    const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
     const std::string layer = at.layer;
-    const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer);
 
     emitPair(0, "POINT");
-    emitEntityHeader(hb, layer, at, entAci, lyr);
+    emitEntityHeader(hb, layer, at);
     emitPair(100, "AcDbPoint");
-    emitPair(10, std::to_string(worldX(p.easting)));
-    emitPair(20, std::to_string(worldY(p.northing)));
-    emitPair(30, std::to_string(static_cast<double>(p.elevation)));
+    emitPair(10, DxfFormatDouble(worldX(p.easting)));
+    emitPair(20, DxfFormatDouble(worldY(p.northing)));
+    emitPair(30, DxfFormatDouble(static_cast<double>(p.elevation)));
     emitPair(39, "0.0");
     emitPair(210, "0.0");
     emitPair(220, "0.0");
@@ -2124,14 +2024,6 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     ++nPointOut;
   }
 
-  auto sanitizeDxfText = [](std::string t) {
-    for (char& c : t) {
-      if (c == '\r' || c == '\n')
-        c = ' ';
-    }
-    return t;
-  };
-
   size_t nTextOut = 0;
   size_t nMtextOut = 0;
   size_t nDimExplodedLines = 0;
@@ -2140,17 +2032,13 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     if (ai < st.drawing.cadAnnotationAttrs.size())
       at = st.drawing.cadAnnotationAttrs[ai];
-    const uint32_t rgb =
-        AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
     const std::string layer = at.layer.empty() ? std::string("0") : at.layer;
-    const CadLayerRow* annLyr = FindLayerRowDxfExport(st, layer);
 
     if (an.kind == CadAnnotation::Kind::Text) {
       char hb[24];
       std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
       // Underline round-trips through the AutoCAD %%u toggle.
-      const std::string txt = (an.underline ? std::string("%%u") : std::string()) + sanitizeDxfText(an.text);
+      const std::string txt = (an.underline ? std::string("%%u") : std::string()) + DxfOneLine(an.text);
       const double rotRad = static_cast<double>(an.rotationRad);
       const double hWorld = static_cast<double>(CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch));
       // Record layout (incl. the mandatory second AcDbText subclass) lives in DxfEntityEmit.hpp
@@ -2159,18 +2047,14 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.handleHex = hb;
       rec.ownerHandleHex = hBrModel;
       rec.layer = layer;
-      rec.linetype = DxfExportEntityLtype6(at);
-      rec.colorAci = std::to_string(entAci);
-      rec.lineweight370 = dxfEntityLineweight370Str(at);
-      rec.hasTransparency = dxfTransparency440Str(EffectiveEntityTransparency01(at, annLyr),
-                                                  &rec.transparency440);
+      DxfSetRecordLook(at, &rec);
       // A model TEXT's insertion is its baseline, DXF group 10/20.
-      rec.x = std::to_string(static_cast<double>(an.insX));
-      rec.y = std::to_string(static_cast<double>(an.insY));
-      rec.z = std::to_string(static_cast<double>(an.insZ));  // elevation (REQ-057)
-      rec.height = std::to_string(hWorld);
+      rec.x = DxfFormatDouble(worldX(an.insX));
+      rec.y = DxfFormatDouble(worldY(an.insY));
+      rec.z = DxfFormatDouble(static_cast<double>(an.insZ));  // elevation (REQ-057)
+      rec.height = DxfFormatDouble(hWorld);
       rec.text = txt;
-      rec.rotationDeg = std::to_string(rotRad * (180.0 / kPi)); // DXF group 50 is DEGREES
+      rec.rotationDeg = DxfFormatDouble(rotRad * (180.0 / kPi)); // DXF group 50 is DEGREES
       if (CadAnnotationTilted(an)) {
         // A tilted TEXT (issue #1700): groups 10/20/30 and 50 in its OCS, the frame of group 210.
         // The baseline point is mapped into the drawing (world coordinates), then into the OCS.
@@ -2178,9 +2062,9 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
         const ray3d::Vec3 world{worldX(base.x), worldY(base.y), base.z};
         const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
         const ray3d::Vec3 q = ucs::WorldToUcs(ocs, world);
-        rec.x = std::to_string(q.x);
-        rec.y = std::to_string(q.y);
-        rec.z = std::to_string(q.z);
+        rec.x = DxfFormatDouble(q.x);
+        rec.y = DxfFormatDouble(q.y);
+        rec.z = DxfFormatDouble(q.z);
         rec.extrusionX = extrusionText(static_cast<double>(an.nx));
         rec.extrusionY = extrusionText(static_cast<double>(an.ny));
         rec.extrusionZ = extrusionText(static_cast<double>(an.nz));
@@ -2198,94 +2082,33 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
         rec.handleHex = hb;
         rec.ownerHandleHex = hBrModel;
         rec.layer = layer;
-        rec.linetype = DxfExportEntityLtype6(at);
-        rec.colorAci = std::to_string(entAci);
-        rec.lineweight370 = dxfEntityLineweight370Str(at);
-        rec.hasTransparency = dxfTransparency440Str(EffectiveEntityTransparency01(at, annLyr),
-                                                    &rec.transparency440);
-        rec.x = std::to_string(worldX(cells[ci].x0));
-        rec.y = std::to_string(worldY(static_cast<float>(static_cast<double>(cells[ci].y1) - hWorld)));
-        rec.z = std::to_string(static_cast<double>(an.insZ));
-        rec.height = std::to_string(hWorld);
-        rec.text = sanitizeDxfText(an.tableCells[ci]);
+        DxfSetRecordLook(at, &rec);
+        rec.x = DxfFormatDouble(worldX(cells[ci].x0));
+        rec.y = DxfFormatDouble(worldY(static_cast<double>(cells[ci].y1) - hWorld));
+        rec.z = DxfFormatDouble(static_cast<double>(an.insZ));
+        rec.height = DxfFormatDouble(hWorld);
+        rec.text = DxfOneLine(an.tableCells[ci]);
         rec.rotationDeg = "0";
         emitTextRecord(rec);
         ++nTextOut;
       }
     } else if (CadAnnotationIsDimension(an)) {
+      CadDimStrokeParams params;
       CadDimWorldStrokes strokes;
-      const auto& dimensionStyle = CadDimensionStyleForAnnotation(st, an);
-      const CadDimStrokeParams dxfDimParams = dxfDimParamsFor(an, dimensionStyle);
-      if (!CadDimBuildWorldStrokes(an, dxfDimParams, &strokes))
+      if (!DxfDimensionStrokes(st, an, /*onSheet=*/false, &params, &strokes))
         continue;
-      char labelHandle[24];
-      std::snprintf(labelHandle, sizeof(labelHandle), "%llX",
-                    static_cast<unsigned long long>(entHandle + strokes.segs.size()));
-      auto emitLine = [&](float x0, float y0, float x1, float y1) {
-        char hb[24];
-        std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
-        emitPair(0, "LINE");
-        emitEntityHeader(hb, layer, at, entAci, annLyr);
-        emitPair(100, "AcDbLine");
-        // A dimension's strokes sit on the dimension's own plane (REQ-057): at its elevation in plan,
-        // in its tilted plane otherwise (issue #1700). Written in the drawing's world coordinates.
-        const ray3d::Vec3 p0 = CadAnnotationPlaneToLocal(an, x0, y0);
-        const ray3d::Vec3 p1 = CadAnnotationPlaneToLocal(an, x1, y1);
-        emitPair(10, std::to_string(worldX(p0.x)));
-        emitPair(20, std::to_string(worldY(p0.y)));
-        emitPair(30, std::to_string(p0.z));
-        emitPair(11, std::to_string(worldX(p1.x)));
-        emitPair(21, std::to_string(worldY(p1.y)));
-        emitPair(31, std::to_string(p1.z));
-        emitPair(210, "0.0");
-        emitPair(220, "0.0");
-        emitPair(230, "1.0");
-        emitPair(1001, "GOSURVEY");
-        emitPair(1000, dxf_dimension::kMarker);
-        emitPair(1000, labelHandle);
-        ++nDimExplodedLines;
-      };
-      // Every stroke, including the arrowhead outlines. The stroke module emits each arrowhead as
-      // three Arrow-kind segments in strokes.segs (and insets the dimension line by the arrow length
-      // at each end, so dropping them would leave a visible gap where the head belongs). strokes.arrows
-      // carries the same three edges as a triangle for a filled renderer; emitting it here too would
-      // just double every arrowhead line. A filled head would want a DXF SOLID, which this writer has
-      // no other use for - the outline reads correctly at every scale and stays within LINE + TEXT.
-      for (const CadDimWorldSeg& sg : strokes.segs)
-        emitLine(sg.x0, sg.y0, sg.x1, sg.y1);
-      char hb[24];
-      std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
-      const std::string txt = sanitizeDxfText(an.text);
       DxfTextRecord rec;
-      rec.handleHex = hb;
+      rec.handleHex = DxfHex(entHandle + strokes.segs.size());
+      DxfWriteDimensionLines(an, strokes, worldX(0.0), worldY(0.0), rec.handleHex, [&] {
+        emitPair(0, "LINE");
+        emitEntityHeader(DxfHex(entHandle++).c_str(), layer, at);
+      }, emitPair);
+      nDimExplodedLines += strokes.segs.size();
+      ++entHandle;  // the label's
       rec.ownerHandleHex = hBrModel;
       rec.layer = layer;
-      rec.linetype = DxfExportEntityLtype6(at);
-      rec.colorAci = std::to_string(entAci);
-      rec.lineweight370 = dxfEntityLineweight370Str(at);
-      rec.hasTransparency = dxfTransparency440Str(EffectiveEntityTransparency01(at, annLyr),
-                                                  &rec.transparency440);
-      // The label goes where the stroke module puts it, not at the raw insertion point: for an
-      // angular dimension those differ, the label riding the arc rather than sitting at insX/insY.
-      rec.x = std::to_string(worldX(strokes.labelX));
-      rec.y = std::to_string(worldY(strokes.labelY));
-      rec.z = std::to_string(static_cast<double>(an.insZ));  // elevation (REQ-057)
-      if (CadAnnotationTilted(an)) {
-        // A tilted dimension's label (issue #1700): groups 10/20/30 and 50 in the OCS of group 210.
-        const ray3d::Vec3 lp = CadAnnotationPlaneToLocal(an, strokes.labelX, strokes.labelY);
-        const ray3d::Vec3 q = ucs::WorldToUcs(CadAnnotationPlaneAxes(an), {worldX(lp.x), worldY(lp.y), lp.z});
-        rec.x = std::to_string(q.x);
-        rec.y = std::to_string(q.y);
-        rec.z = std::to_string(q.z);
-        rec.extrusionX = extrusionText(static_cast<double>(an.nx));
-        rec.extrusionY = extrusionText(static_cast<double>(an.ny));
-        rec.extrusionZ = extrusionText(static_cast<double>(an.nz));
-      }
-      rec.height = std::to_string(static_cast<double>(
-          CadDimTextHeightWorld(an, &dimensionStyle, dxfDimParams.modelUnitsPerPlottedInch)));  // issue #1676
-      rec.text = txt;
-      rec.rotationDeg =
-          std::to_string(static_cast<double>(strokes.labelRotRad) * (180.0 / kPi)); // group 50 is DEGREES
+      DxfSetRecordLook(at, &rec);
+      DxfPlaceDimensionLabel(st, an, strokes, params, worldX(0.0), worldY(0.0), &rec);
       emitTextRecord(rec);
       dxf_dimension::WriteDefinition(an, st.drawing.worldDocumentOriginX,
                                      st.drawing.worldDocumentOriginY, emitPair);
@@ -2293,9 +2116,9 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     } else {
       char hb[24];
       std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
-      const std::string txt = sanitizeDxfText(MtextRichFlattenToPlain(an.text));
-      const float bw =
-          std::max(1.f, std::fabs(an.boxMaxX - an.boxMinX));
+      const std::string txt = DxfOneLine(MtextRichFlattenToPlain(an.text));
+      const double bw =
+          std::max<double>(1.0, std::fabs(an.boxMaxX - an.boxMinX));
       const double rotRad = static_cast<double>(an.rotationRad);
       const double m11 = std::cos(rotRad);
       const double m21 = std::sin(rotRad);
@@ -2304,33 +2127,33 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       emitPair(330, hBrModel);
       emitPair(100, "AcDbEntity");
       emitPair(8, layer);
-      emitPair(6, DxfExportEntityLtype6(at));
+      DxfEntityLook look;
+      DxfSetRecordLook(at, &look);
+      emitPair(6, look.linetype);
       emitPair(7, "Standard");
-      emitPair(62, std::to_string(entAci));
-      emitPair(370, dxfEntityLineweight370Str(at));
-      dxfEmitTransparency440IfNeeded(EffectiveEntityTransparency01(at, annLyr));
+      emitColorToTransparency(look, {});
       emitPair(100, "AcDbMText");
       // Insertion point is the box corner/edge selected by the attachment (group 71):
       // col 0/1/2 = left/center/right (min/mid/max X), row 0/1/2 = top/middle/bottom (max/mid/min Y).
       // Issue #1667: the attachment point on the rotated frame.
       const int attach = std::clamp(an.mtextAttach, 1, 9);
-      float insXf = 0.f, insYf = 0.f;
+      double insXf = 0.0, insYf = 0.0;
       CadMtextInsertionFromBox(an, &insXf, &insYf);
       const bool tiltedMtext = CadAnnotationTilted(an);
       if (tiltedMtext) {
         // A tilted MTEXT (issue #1700): group 10 and the X direction in world coordinates, group 210
         // its plane.
         const ray3d::Vec3 p = CadAnnotationPlaneToLocal(an, insXf, insYf);
-        emitPair(10, std::to_string(worldX(p.x)));
-        emitPair(20, std::to_string(worldY(p.y)));
-        emitPair(30, std::to_string(p.z));
+        emitPair(10, DxfFormatDouble(worldX(p.x)));
+        emitPair(20, DxfFormatDouble(worldY(p.y)));
+        emitPair(30, DxfFormatDouble(p.z));
       } else {
-        emitPair(10, std::to_string(static_cast<double>(insXf)));
-        emitPair(20, std::to_string(static_cast<double>(insYf)));
-        emitPair(30, std::to_string(static_cast<double>(an.insZ)));  // elevation (REQ-057)
+        emitPair(10, DxfFormatDouble(worldX(insXf)));
+        emitPair(20, DxfFormatDouble(worldY(insYf)));
+        emitPair(30, DxfFormatDouble(static_cast<double>(an.insZ)));  // elevation (REQ-057)
       }
-      emitPair(40, std::to_string(static_cast<double>(CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch))));
-      emitPair(41, std::to_string(static_cast<double>(bw)));
+      emitPair(40, DxfFormatDouble(static_cast<double>(CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch))));
+      emitPair(41, DxfFormatDouble(static_cast<double>(bw)));
       emitPair(71, std::to_string(attach));
       emitPair(72, "0");
       if (tiltedMtext) {
@@ -2339,15 +2162,15 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
         emitPair(11, extrusionText(d.x));
         emitPair(21, extrusionText(d.y));
         emitPair(31, extrusionText(d.z));
-        emitPair(50, std::to_string(rotRad * (180.0 / kPi)));  // in its OCS, DEGREES
+        emitPair(50, DxfFormatDouble(rotRad * (180.0 / kPi)));  // in its OCS, DEGREES
         emitPair(210, extrusionText(static_cast<double>(an.nx)));
         emitPair(220, extrusionText(static_cast<double>(an.ny)));
         emitPair(230, extrusionText(static_cast<double>(an.nz)));
       } else {
-        emitPair(11, std::to_string(m11));
-        emitPair(21, std::to_string(m21));
+        emitPair(11, DxfFormatDouble(m11));
+        emitPair(21, DxfFormatDouble(m21));
         emitPair(31, "0.0");
-        emitPair(50, std::to_string(rotRad * (180.0 / kPi))); // DXF group 50 is DEGREES
+        emitPair(50, DxfFormatDouble(rotRad * (180.0 / kPi))); // DXF group 50 is DEGREES
         emitPair(210, "0.0");
         emitPair(220, "0.0");
         emitPair(230, "1.0");
@@ -2368,9 +2191,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     if (mi < st.drawing.cadPositionMarkerAttrs.size())
       at = st.drawing.cadPositionMarkerAttrs[mi];
-    const int entAci = DxfNearestAciFromRgbPacked(AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu);
     const std::string layer = at.layer.empty() ? std::string("0") : at.layer;
-    const CadLayerRow* mLyr = FindLayerRowDxfExport(st, layer);
     const double r = static_cast<double>(PositionMarkerRadiusWorld(st));
     const double cx = worldX(m.x);
     const double cy = worldY(m.y);
@@ -2378,36 +2199,36 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     char hb[24];
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
     emitPair(0, "CIRCLE");
-    emitEntityHeader(hb, layer, at, entAci, mLyr);
+    emitEntityHeader(hb, layer, at);
     emitPair(100, "AcDbCircle");
-    emitPair(10, std::to_string(cx));
-    emitPair(20, std::to_string(cy));
-    emitPair(30, std::to_string(cz));
-    emitPair(40, std::to_string(r));
+    emitPair(10, DxfFormatDouble(cx));
+    emitPair(20, DxfFormatDouble(cy));
+    emitPair(30, DxfFormatDouble(cz));
+    emitPair(40, DxfFormatDouble(r));
     for (int arm = 0; arm < 2; ++arm) {
       const double ax = arm == 0 ? r : 0.0;
       const double ay = arm == 0 ? 0.0 : r;
       std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
       emitPair(0, "LINE");
-      emitEntityHeader(hb, layer, at, entAci, mLyr);
+      emitEntityHeader(hb, layer, at);
       emitPair(100, "AcDbLine");
-      emitPair(10, std::to_string(cx - ax));
-      emitPair(20, std::to_string(cy - ay));
-      emitPair(30, std::to_string(cz));
-      emitPair(11, std::to_string(cx + ax));
-      emitPair(21, std::to_string(cy + ay));
-      emitPair(31, std::to_string(cz));
+      emitPair(10, DxfFormatDouble(cx - ax));
+      emitPair(20, DxfFormatDouble(cy - ay));
+      emitPair(30, DxfFormatDouble(cz));
+      emitPair(11, DxfFormatDouble(cx + ax));
+      emitPair(21, DxfFormatDouble(cy + ay));
+      emitPair(31, DxfFormatDouble(cz));
     }
     const CadAnnotation& an = m.label;
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
     emitPair(0, "MTEXT");
-    emitEntityHeader(hb, layer, at, entAci, mLyr);
+    emitEntityHeader(hb, layer, at);
     emitPair(100, "AcDbMText");
-    emitPair(10, std::to_string(worldX(std::min(an.boxMinX, an.boxMaxX))));  // attachment 1: top-left
-    emitPair(20, std::to_string(worldY(std::max(an.boxMinY, an.boxMaxY))));
-    emitPair(30, std::to_string(static_cast<double>(an.insZ)));
-    emitPair(40, std::to_string(static_cast<double>(CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch))));
-    emitPair(41, std::to_string(static_cast<double>(std::max(1.f, std::fabs(an.boxMaxX - an.boxMinX)))));
+    emitPair(10, DxfFormatDouble(worldX(std::min(an.boxMinX, an.boxMaxX))));  // attachment 1: top-left
+    emitPair(20, DxfFormatDouble(worldY(std::max(an.boxMinY, an.boxMaxY))));
+    emitPair(30, DxfFormatDouble(static_cast<double>(an.insZ)));
+    emitPair(40, DxfFormatDouble(static_cast<double>(CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch))));
+    emitPair(41, DxfFormatDouble(static_cast<double>(std::max<double>(1.0, std::fabs(an.boxMaxX - an.boxMinX)))));
     emitPair(71, "1");
     emitPair(72, "1");
     // The rich wire as AutoCAD codes: line breaks as \P, formatting kept (issue #1624).
@@ -2423,10 +2244,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     if (ti < st.drawing.cadTableAttrs.size())
       at = st.drawing.cadTableAttrs[ti];
-    const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
     const std::string layer = at.layer.empty() ? std::string("0") : at.layer;
-    const CadLayerRow* tblLyr = FindLayerRowDxfExport(st, layer);
     std::vector<CadTableCellRect> cells;
     CadTableLayoutWorldCells(t, &cells);
     const double hWorld = static_cast<double>(CadTableHeightWorld(t, st.drawing.modelUnitsPerPlottedInch));
@@ -2438,27 +2256,24 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.handleHex = hb;
       rec.ownerHandleHex = hBrModel;
       rec.layer = layer;
-      rec.linetype = DxfExportEntityLtype6(at);
-      rec.colorAci = std::to_string(entAci);
-      rec.lineweight370 = dxfEntityLineweight370Str(at);
-      rec.hasTransparency = dxfTransparency440Str(EffectiveEntityTransparency01(at, tblLyr), &rec.transparency440);
+      DxfSetRecordLook(at, &rec);
       // The baseline start: one text height down the cell from its text's top-left, at any table angle.
       const CadTableCellRect cellRect = CadTableLocalCellRect(t, static_cast<int>(ci));
-      const float downCell = static_cast<float>(t.localYFlipped ? -hWorld : hWorld);
+      const double downCell = t.localYFlipped ? -hWorld : hWorld;
       const ray3d::Vec3 cellBase = CadTableLocalToPoint3(t, cellRect.x0, CadTableCellTextTop(t, cellRect) + downCell);
-      rec.x = std::to_string(worldX(cellBase.x));
-      rec.y = std::to_string(worldY(cellBase.y));
-      rec.z = std::to_string(static_cast<double>(t.insZ));
-      rec.height = std::to_string(hWorld);
-      rec.text = sanitizeDxfText(t.cells[ci]);
-      rec.rotationDeg = std::to_string(rotDeg);
+      rec.x = DxfFormatDouble(worldX(cellBase.x));
+      rec.y = DxfFormatDouble(worldY(cellBase.y));
+      rec.z = DxfFormatDouble(static_cast<double>(t.insZ));
+      rec.height = DxfFormatDouble(hWorld);
+      rec.text = DxfOneLine(t.cells[ci]);
+      rec.rotationDeg = DxfFormatDouble(rotDeg);
       if (CadTableTilted(t)) {
         // A tilted table (issue #1700): each cell's text in the table's plane, groups 10/20/30 and 50
         // in the OCS of group 210.
         const ray3d::Vec3 q = ucs::WorldToUcs(CadTablePlaneAxes(t), {worldX(cellBase.x), worldY(cellBase.y), cellBase.z});
-        rec.x = std::to_string(q.x);
-        rec.y = std::to_string(q.y);
-        rec.z = std::to_string(q.z);
+        rec.x = DxfFormatDouble(q.x);
+        rec.y = DxfFormatDouble(q.y);
+        rec.z = DxfFormatDouble(q.z);
         rec.extrusionX = extrusionText(static_cast<double>(t.nx));
         rec.extrusionY = extrusionText(static_cast<double>(t.ny));
         rec.extrusionZ = extrusionText(static_cast<double>(t.nz));
@@ -2468,7 +2283,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     }
   }
 
-  // Filled regions (ADR-011) → SOLID HATCH; each boundary loop (outer + holes) is one polyline path.
+  // Filled regions (ADR-011) → HATCH, solid or patterned; each boundary loop (outer + holes) is one polyline path.
   size_t nHatchOut = 0;
   for (size_t fi = 0; fi < st.drawing.cadFilledRegions.size(); ++fi) {
     const CadFilledRegion& fr = st.drawing.cadFilledRegions[fi];
@@ -2477,73 +2292,14 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     EntityAttributes at{};
     if (fi < st.drawing.cadFilledRegionAttrs.size())
       at = st.drawing.cadFilledRegionAttrs[fi];
-    const uint32_t rgb = AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu;
-    const int entAci = DxfNearestAciFromRgbPacked(rgb);
     const std::string layer = at.layer.empty() ? std::string("0") : at.layer;
-    const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer);
     char hb[24];
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
-    // A tilted hatch (issue #1700) is written in its OCS: group 210 is its normal, the boundary its
-    // Arbitrary Axis Algorithm X/Y, and the elevation point its distance along the normal.
-    ucs::Ucs hatchOcs;
-    const bool hatchTilted =
-        !hatchgeom::IsFlat(fr) &&
-        ucs::FromNormal({0.0, 0.0, 0.0}, {static_cast<double>(fr.nx), static_cast<double>(fr.ny), static_cast<double>(fr.nz)},
-                        &hatchOcs);
-    const auto hatchPt = [&](size_t vi, double* x, double* y) {
-      const double wx = worldX(fr.vertsXyz[vi * 3]), wy = worldY(fr.vertsXyz[vi * 3 + 1]);
-      if (!hatchTilted) {
-        *x = wx;
-        *y = wy;
-        return;
-      }
-      const ucs::Point2D q = ucs::WorldToPlane(hatchOcs, {wx, wy, fr.vertsXyz[vi * 3 + 2]});
-      *x = q.x;
-      *y = q.y;
-    };
-    const double hatchElev =
-        hatchTilted ? ray3d::Dot({worldX(fr.vertsXyz[0]), worldY(fr.vertsXyz[1]), fr.vertsXyz[2]}, hatchOcs.zAxis)
-                    : (fr.vertsXyz.size() >= 3 ? fr.vertsXyz[2] : 0.0);
     emitPair(0, "HATCH");
-    emitEntityHeader(hb, layer, at, entAci, lyr);
-    emitPair(100, "AcDbHatch");
-    emitPair(10, "0.0");  // elevation point
-    emitPair(20, "0.0");
-    // A flat hatch at Z 0 is written exactly as before this change, byte for byte. Group 210 is
-    // written at full precision, as for every tilted curve (REQ-312): the reader rebuilds the OCS
-    // from it, so six decimals would turn the boundary about the world origin.
-    emitPair(30, hatchTilted || hatchElev != 0.0 ? std::to_string(hatchElev) : std::string("0.0"));
-    emitPair(210, hatchTilted ? extrusionText(static_cast<double>(fr.nx)) : std::string("0.0"));
-    emitPair(220, hatchTilted ? extrusionText(static_cast<double>(fr.ny)) : std::string("0.0"));
-    emitPair(230, hatchTilted ? extrusionText(static_cast<double>(fr.nz)) : std::string("1.0"));
-    emitPair(2, "SOLID");
-    emitPair(70, "1");  // solid fill
-    emitPair(71, "0");  // non-associative
-    emitPair(91, std::to_string(fr.loopStart.size()));  // boundary path count
-    for (size_t li = 0; li < fr.loopStart.size(); ++li) {
-      const int begin = fr.loopStart[li];
-      const int cnt = fr.loopCount(li);
-      if (cnt < 3)
-        continue;
-      emitPair(92, "3");  // external (1) + polyline (2)
-      emitPair(72, "0");  // polyline boundary, no bulges
-      emitPair(73, "1");  // closed
-      emitPair(93, std::to_string(cnt));
-      for (int v = 0; v < cnt; ++v) {
-        double hx = 0.0, hy = 0.0;
-        hatchPt(static_cast<size_t>(begin + v), &hx, &hy);
-        emitPair(10, std::to_string(hx));
-        emitPair(20, std::to_string(hy));
-      }
-      emitPair(97, "0");  // number of source boundary objects
-    }
-    emitPair(75, "0");  // hatch style = normal
-    emitPair(76, "1");  // predefined pattern type
-    emitPair(98, "1");  // one seed point
-    double seedX = 0.0, seedY = 0.0;
-    hatchPt(0, &seedX, &seedY);
-    emitPair(10, std::to_string(seedX));
-    emitPair(20, std::to_string(seedY));
+    emitEntityHeader(hb, layer, at);
+    std::vector<DxfOutPair> body;
+    DxfAppendHatchBody(fr, st.hatchPatternLibrary, worldX(0.0), worldY(0.0), &body);
+    emitPairs(body);
     ++nHatchOut;
   }
 
@@ -2556,31 +2312,29 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     }
     ray3d::Vec3 insertOcs;
     double nx = 0.0, ny = 0.0, nz = 1.0, rotationRad = 0.0;
-    if (!DxfInsertToOcs(ref.xf, worldX(ref.xf.x), worldY(ref.xf.y), ref.xf.z,
+    if (!InsertToOcs(ref.xf, worldX(ref.xf.x), worldY(ref.xf.y), ref.xf.z,
                         &insertOcs, &nx, &ny, &nz, &rotationRad)) {
       ++nModelBlockRefsSkipped;
       continue;
     }
     const EntityAttributes at = ri < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[ri] : EntityAttributes{};
     const std::string layer = at.layer.empty() ? std::string("0") : at.layer;
-    const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer);
-    const int aci = DxfNearestAciFromRgbPacked(AttrResolvedRgbPacked(at, layerRgbHint) & 0xFFFFFFu);
     char hb[24];
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
     emitPair(0, "INSERT");
-    emitEntityHeader(hb, layer, at, aci, lyr);
+    emitEntityHeader(hb, layer, at);
     emitPair(100, "AcDbBlockReference");
     emitPair(2, ref.defName);
-    emitPair(10, std::to_string(insertOcs.x));
-    emitPair(20, std::to_string(insertOcs.y));
-    emitPair(30, std::to_string(insertOcs.z));
-    emitPair(41, std::to_string(ref.xf.sx));
-    emitPair(42, std::to_string(ref.xf.sy));
-    emitPair(43, std::to_string(ref.xf.sz));
-    emitPair(50, std::to_string(rotationRad * 180.0 / kPi));
-    emitPair(210, std::to_string(nx));
-    emitPair(220, std::to_string(ny));
-    emitPair(230, std::to_string(nz));
+    emitPair(10, DxfFormatDouble(insertOcs.x));
+    emitPair(20, DxfFormatDouble(insertOcs.y));
+    emitPair(30, DxfFormatDouble(insertOcs.z));
+    emitPair(41, DxfFormatDouble(ref.xf.sx));
+    emitPair(42, DxfFormatDouble(ref.xf.sy));
+    emitPair(43, DxfFormatDouble(ref.xf.sz));
+    emitPair(50, DxfFormatDouble(rotationRad * 180.0 / kPi));
+    emitPair(210, DxfFormatDouble(nx));
+    emitPair(220, DxfFormatDouble(ny));
+    emitPair(230, DxfFormatDouble(nz));
   }
 
   // Paper space (REQ-113, issue #765): each layout's entities, owned by that layout's block record.
@@ -2689,8 +2443,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       emitPair(6, "");
       for (int g : {40, 41, 42, 43})
         emitPair(g, "0.0");
-      emitPair(44, std::to_string(wIn));
-      emitPair(45, std::to_string(hIn));
+      emitPair(44, DxfFormatDouble(wIn));
+      emitPair(45, DxfFormatDouble(hIn));
       for (int g : {46, 47, 48, 49, 140, 141})
         emitPair(g, "0.0");
       emitPair(142, "1.0");
@@ -2710,16 +2464,16 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       emitPair(71, std::to_string(tabOrder));
       emitPair(10, "0.0");
       emitPair(20, "0.0");
-      emitPair(11, std::to_string(wIn));
-      emitPair(21, std::to_string(hIn));
+      emitPair(11, DxfFormatDouble(wIn));
+      emitPair(21, DxfFormatDouble(hIn));
       emitPair(12, "0.0");
       emitPair(22, "0.0");
       emitPair(32, "0.0");
       emitPair(14, "0.0");
       emitPair(24, "0.0");
       emitPair(34, "0.0");
-      emitPair(15, std::to_string(wIn));
-      emitPair(25, std::to_string(hIn));
+      emitPair(15, DxfFormatDouble(wIn));
+      emitPair(25, DxfFormatDouble(hIn));
       emitPair(35, "0.0");
       emitPair(146, "0.0");
       emitPair(13, "0.0");
@@ -2756,6 +2510,13 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
                 std::to_string(nPointOut) + " POINT(s), " + std::to_string(nTextOut) + " TEXT, " +
                 std::to_string(nMtextOut) + " MTEXT, " + std::to_string(nDimExplodedLines) + " LINE(s) from dimensions, " +
                 std::to_string(nHatchOut) + " HATCH(es).");
+  std::vector<const CadBlockDefinition*> writtenBlocks;
+  for (const size_t index : dxfBlockDefIndices)
+    writtenBlocks.push_back(&st.drawing.blockDefs[index]);
+  LogMissingHatchPatterns(st, writtenBlocks, "DXF export", "were written without their lines", &log);
+  if (!st.drawing.cadMultileaders.empty())
+    log.push_back("DXF export — excluded " + std::to_string(st.drawing.cadMultileaders.size()) +
+                  " model-space multileader(s): not written to DXF yet. Save to DWG to keep them.");
 
   // REQ-068 / ADR-028 (f): surfaces have no lossless DXF representation and are not written. The
   // exclusion is NAMED rather than left to be discovered — a drawing that quietly lost its surface

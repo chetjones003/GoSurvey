@@ -73,7 +73,7 @@ struct Spline {
 /// spline yields an empty polyline.
 void Tessellate(const Spline& s, double tolerance, std::vector<Vec3>* out);
 
-/// Length of the curve, from a tessellation fine enough that it is exact to well inside REQ-101.
+/// Length of the curve, summed along it rather than along chords, which always come out short (issue #1908).
 [[nodiscard]] double Length(const Spline& s);
 
 /// The point of the curve nearest \p p, its parameter in \p tOut, and the distance in \p distOut.

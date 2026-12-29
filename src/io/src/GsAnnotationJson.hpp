@@ -50,7 +50,7 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   o["kind"] = AnnotationKindTag(a.kind);
   o["insX"] = a.insX;
   o["insY"] = a.insY;
-  if (a.insZ != 0.f)
+  if (a.insZ != 0.0)
     o["insZ"] = a.insZ;
   o["plottedHeightInches"] = a.plottedHeightInches;
   o["rotationRad"] = a.rotationRad;
@@ -63,6 +63,10 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   o["boxMaxY"] = a.boxMaxY;
   if (a.kind == CadAnnotation::Kind::Mtext && a.mtextAttach != 1)
     o["mtextAttach"] = a.mtextAttach;
+  if (a.kind == CadAnnotation::Kind::Mtext && a.mtextBaselineSpacing != 1.4)
+    o["mtextBaselineSpacing"] = a.mtextBaselineSpacing;
+  if (a.kind == CadAnnotation::Kind::Mtext && a.mtextExactSpacing)
+    o["mtextExactSpacing"] = true;
   if (!a.fontFamily.empty())
     o["fontFamily"] = a.fontFamily;
   if (a.bold)
@@ -76,7 +80,7 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   if (!a.dimensionStyleName.empty())
     o["dimensionStyleName"] = a.dimensionStyleName;
   if (!a.dimensionTextOverride.empty()) o["dimensionTextOverride"] = a.dimensionTextOverride;
-  if (a.obliqueDeg != 0.f)
+  if (a.obliqueDeg != 0.0)
     o["obliqueDeg"] = a.obliqueDeg;
   if (a.ovFont)
     o["ovFont"] = true;
@@ -99,12 +103,24 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   o["dimAngVertexX"] = a.dimAngVertexX;
   o["dimAngVertexY"] = a.dimAngVertexY;
   o["dimSignedOffset"] = a.dimSignedOffset;
+  if (a.dimAngReflex)
+    o["dimAngReflex"] = true;
   if (a.kind == CadAnnotation::Kind::DimLinear)
     o["dimLinearRotation"] = a.dimLinearRotationRad;
   if (a.dimTextHeightModel > 0.0)  // issue #1676: one-off sizes, model units
     o["dimTextHeightModel"] = a.dimTextHeightModel;
   if (a.dimArrowSizeModel > 0.0)
     o["dimArrowSizeModel"] = a.dimArrowSizeModel;
+  if (!a.dimOverrides.textColor.empty())
+    o["dimTextColor"] = a.dimOverrides.textColor;
+  if (!a.dimOverrides.dimLineColor.empty())
+    o["dimLineColor"] = a.dimOverrides.dimLineColor;
+  if (!a.dimOverrides.extLineColor.empty())
+    o["dimExtLineColor"] = a.dimOverrides.extLineColor;
+  if (a.dimOverrides.angularUnit >= 0)
+    o["dimAngularUnit"] = a.dimOverrides.angularUnit;
+  if (a.dimOverrides.angularPrecision >= 0)
+    o["dimAngularPrecision"] = a.dimOverrides.angularPrecision;
   if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear ||
       a.kind == CadAnnotation::Kind::DimAngular)
     o["dimTextUserPlaced"] = a.dimTextUserPlaced;
@@ -151,9 +167,9 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
     const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
     const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
     if (std::isfinite(len) && len > 0.5 && len < 2.0) {
-      a.nx = static_cast<float>(nx / len);
-      a.ny = static_cast<float>(ny / len);
-      a.nz = static_cast<float>(nz / len);
+      a.nx = nx / len;
+      a.ny = ny / len;
+      a.nz = nz / len;
     }
   }
   a.text = o.value("text", a.text);
@@ -162,6 +178,9 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.boxMaxX = o.value("boxMaxX", a.boxMaxX);
   a.boxMaxY = o.value("boxMaxY", a.boxMaxY);
   a.mtextAttach = o.value("mtextAttach", a.mtextAttach);
+  const double spacing = o.value("mtextBaselineSpacing", a.mtextBaselineSpacing);
+  if (std::isfinite(spacing) && spacing > 0.0) a.mtextBaselineSpacing = spacing;
+  a.mtextExactSpacing = o.value("mtextExactSpacing", false);
   a.fontFamily = o.value("fontFamily", a.fontFamily);
   a.bold = o.value("bold", a.bold);
   a.italic = o.value("italic", a.italic);
@@ -188,6 +207,12 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.dimAngVertexX = o.value("dimAngVertexX", a.dimAngVertexX);
   a.dimAngVertexY = o.value("dimAngVertexY", a.dimAngVertexY);
   a.dimSignedOffset = o.value("dimSignedOffset", a.dimSignedOffset);
+  a.dimOverrides.textColor = o.value("dimTextColor", a.dimOverrides.textColor);
+  a.dimOverrides.dimLineColor = o.value("dimLineColor", a.dimOverrides.dimLineColor);
+  a.dimOverrides.extLineColor = o.value("dimExtLineColor", a.dimOverrides.extLineColor);
+  a.dimOverrides.angularUnit = o.value("dimAngularUnit", a.dimOverrides.angularUnit);
+  a.dimOverrides.angularPrecision = o.value("dimAngularPrecision", a.dimOverrides.angularPrecision);
+  a.dimAngReflex = a.kind == CadAnnotation::Kind::DimAngular && o.value("dimAngReflex", false);
   if (a.kind == CadAnnotation::Kind::DimLinear)
     if (o.contains("dimLinearRotation")) {
       const auto& r = o["dimLinearRotation"];
@@ -237,7 +262,7 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
 inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   o["insX"] = t.insX;
   o["insY"] = t.insY;
-  if (t.insZ != 0.f)
+  if (t.insZ != 0.0)
     o["insZ"] = t.insZ;
   o["width"] = t.width;
   o["height"] = t.height;
@@ -256,14 +281,28 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   if (!t.columnWeights.empty()) o["columnWeights"] = t.columnWeights;
   if (!t.rowWeights.empty()) o["rowWeights"] = t.rowWeights;
   if (!t.rowTextHeightsInches.empty()) o["rowTextHeightsInches"] = t.rowTextHeightsInches;
+  if (!t.cellTextHeightsInches.empty()) o["cellTextHeightsInches"] = t.cellTextHeightsInches;
+  if (!t.cellAlignments.empty()) o["cellAlignments"] = t.cellAlignments;
   if (t.mergeTitleRow) o["mergeTitleRow"] = true;
   if (t.nativeDwgTable) o["nativeDwgTable"] = true;
+  if (t.styleMarginScale != 1.0) o["styleMarginScale"] = t.styleMarginScale;
   if (t.centerText) o["centerText"] = true;
   if (t.surveyPointDataRows) o["surveyPointDataRows"] = true;
+  if (CadTableIsDynamicPointTable(t)) {
+    if (!t.surveyPointIds.empty()) o["surveyPointIds"] = t.surveyPointIds;
+    if (!t.surveyPointGroups.empty()) o["surveyPointGroups"] = t.surveyPointGroups;
+    if (t.pointSplit.setId != 0)
+      o["pointSplit"] = {{"setId", t.pointSplit.setId}, {"firstRow", t.pointSplit.firstRow},
+                         {"maxRows", t.pointSplit.maxRows}, {"stack", t.pointSplit.stack},
+                         {"tileAcross", t.pointSplit.tileAcross}, {"gap", t.pointSplit.gap}};
+    o["surveyPointPrecision"] = t.surveyPointPrecision;
+  }
   if (t.surfaceLegendForId != 0) {
     o["surfaceLegendForId"] = t.surfaceLegendForId;
     o["surfaceLegendKind"] = t.surfaceLegendKind;
   }
+  if (t.utilityStructureTable) o["utilityStructureTable"] = true;
+  if (t.treeTable) o["treeTable"] = true;
 }
 
 [[nodiscard]] inline CadTable CadTableFromJson(const nlohmann::json& o) {
@@ -280,9 +319,9 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
     const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
     const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
     if (std::isfinite(len) && len > 0.5 && len < 2.0) {
-      t.nx = static_cast<float>(nx / len);
-      t.ny = static_cast<float>(ny / len);
-      t.nz = static_cast<float>(nz / len);
+      t.nx = nx / len;
+      t.ny = ny / len;
+      t.nz = nz / len;
     }
   }
   t.localYFlipped = o.value("localYFlipped", t.localYFlipped);
@@ -295,11 +334,28 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   t.columnWeights = o.value("columnWeights", t.columnWeights);
   t.rowWeights = o.value("rowWeights", t.rowWeights);
   t.rowTextHeightsInches = o.value("rowTextHeightsInches", t.rowTextHeightsInches);
+  t.cellTextHeightsInches = o.value("cellTextHeightsInches", t.cellTextHeightsInches);
+  t.cellAlignments = o.value("cellAlignments", t.cellAlignments);
   t.mergeTitleRow = o.value("mergeTitleRow", t.mergeTitleRow);
   t.nativeDwgTable = o.value("nativeDwgTable", false);
+  t.styleMarginScale = o.value("styleMarginScale", t.styleMarginScale);
   t.centerText = o.value("centerText", t.centerText);
   t.surveyPointDataRows = o.value("surveyPointDataRows", t.surveyPointDataRows);
+  t.surveyPointIds = o.value("surveyPointIds", std::vector<int>{});
+  t.surveyPointGroups = o.value("surveyPointGroups", std::vector<std::string>{});
+  if (const auto split = o.find("pointSplit"); split != o.end() && split->is_object()) {
+    t.pointSplit.setId = split->value("setId", std::uint64_t{0});
+    t.pointSplit.firstRow = std::max(0, split->value("firstRow", 0));
+    t.pointSplit.maxRows = std::max(0, split->value("maxRows", 0));
+    t.pointSplit.stack = std::max(0, split->value("stack", 0));
+    t.pointSplit.tileAcross = split->value("tileAcross", true);
+    const double gap = split->value("gap", 0.0);
+    t.pointSplit.gap = std::isfinite(gap) ? std::max(0.0, gap) : 0.0;
+  }
+  t.surveyPointPrecision = o.value("surveyPointPrecision", t.surveyPointPrecision);
   t.surfaceLegendForId = o.value("surfaceLegendForId", t.surfaceLegendForId);
   t.surfaceLegendKind = o.value("surfaceLegendKind", t.surfaceLegendKind);
+  t.utilityStructureTable = o.value("utilityStructureTable", false);
+  t.treeTable = o.value("treeTable", false);
   return t;
 }

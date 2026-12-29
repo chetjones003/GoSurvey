@@ -786,27 +786,42 @@ TEST_CASE("A Boolean result's centroid matches the composite of its parts", "[br
   CHECK(mp.centroid.z == Approx(6.0).margin(1e-9));
 }
 
-TEST_CASE("A solid whose faces this increment does not cover reports no centroid, and still reports "
-          "its volume", "[brep][req334][req149][req201]") {
-  // ADR-055 (d). A cylindrical bore meets the box along `Intersection` curves, and a face bounded by
-  // one has a domain this increment's integrator does not describe. The refusal is the point: the
-  // volume and surface area stay exactly as trustworthy as they were, and only the figure that was
-  // not computed is withheld. Reporting a centroid here as though the face were simple would be the
-  // plausible-wrong-number failure REQ-201 exists to prevent.
+TEST_CASE("A box with a round hole through it balances where its parts say", "[brep][req334][req149][issue1908]") {
+  // The two pierced faces are flat faces with a hole, whose loop runs the other way round.
   Problem why = Problem::Ok;
   Solid box, bore;
   REQUIRE(brep::MakeBox(World(), 30, 20, 12, &box, &why));
   REQUIRE(brep::MakeCylinder(At(8, 0, -1), 4, 14, &bore, &why));
-
   std::vector<Solid> out;
-  if (!brep::BooleanSubtract(box, bore, &out, &why) || out.size() != 1)
-    return;  // the boolean itself is Phase 4's; if it declines, there is nothing to assert here
-
+  REQUIRE(brep::BooleanSubtract(box, bore, &out, &why));
+  REQUIRE(out.size() == 1);
+  const double vBox = 30.0 * 20.0 * 12.0, vBore = kPi * 16.0 * 12.0, v = vBox - vBore;
+  const double cx = -vBore * 8.0 / v;
   const brep::MassProperties mp = brep::ComputeMassProperties(out[0]);
-  REQUIRE(mp.valid);           // volume and area are unaffected ...
-  CHECK(mp.volume > 0.0);
-  CHECK(mp.surfaceArea > 0.0);
-  CHECK_FALSE(mp.centroidValid);  // ... and only the centroid is withheld
+  REQUIRE(mp.centroidValid);
+  CHECK(std::fabs(mp.volume - v) < 1e-8);
+  CHECK(std::fabs(mp.centroid.x - cx) < 1e-11);
+  CHECK(std::fabs(mp.centroid.y) < 1e-11);
+  CHECK(std::fabs(mp.centroid.z - 6.0) < 1e-11);
+  REQUIRE(mp.inertiaValid);
+  const double izz = vBox * (900.0 + 400.0) / 12.0 - vBore * (16.0 / 2.0 + 64.0) - v * cx * cx;
+  CHECK(std::fabs(mp.Izz - izz) < 1e-6);
+}
+
+TEST_CASE("A solid whose faces this increment does not cover reports no centroid, and still reports "
+          "its volume", "[brep][req334][req149][req201]") {
+  // ADR-055 (d): a cylinder cut on a slant is bounded by an ellipse, a domain the centroid's integrator does not
+  // describe. Volume and area stay as trustworthy as they were; only the figure not computed is withheld.
+  Problem why = Problem::Ok;
+  Solid cylinder;
+  REQUIRE(brep::MakeCylinder(World(), 4, 14, &cylinder, &why));
+  Solid cut;
+  REQUIRE(brep::Slice(cylinder, {0, 0, 7}, ray3d::Normalize({0.5, 0, 1}), brep::SliceKeep::Below, nullptr, &cut, &why));
+  const brep::MassProperties mp = brep::ComputeMassProperties(cut);
+  REQUIRE(mp.valid);
+  CHECK(std::fabs(mp.volume - kPi * 16.0 * 7.0) < 1e-6);
+  CHECK_FALSE(mp.centroidValid);
+  CHECK_FALSE(mp.inertiaValid);
 }
 
 // ================================================================================================
@@ -1171,22 +1186,6 @@ TEST_CASE("A self-intersecting solid is refused for inertia", "[brep][req460][re
   CHECK_FALSE(mp.valid);
   CHECK_FALSE(mp.inertiaValid);
   CHECK_FALSE(mp.centroidValid);
-}
-
-TEST_CASE("A solid whose faces this increment does not cover withholds inertia and keeps volume", "[brep][req460][req201]") {
-  Problem why = Problem::Ok;
-  Solid box, bore;
-  REQUIRE(brep::MakeBox(World(), 30, 20, 12, &box, &why));
-  REQUIRE(brep::MakeCylinder(At(8, 0, -1), 4, 14, &bore, &why));
-  std::vector<Solid> out;
-  if (!brep::BooleanSubtract(box, bore, &out, &why) || out.size() != 1)
-    return;
-  const auto mp = brep::ComputeMassProperties(out[0]);
-  REQUIRE(mp.valid);
-  CHECK(mp.volume > 0);
-  CHECK(mp.surfaceArea > 0);
-  // Cylindrical bore introduces Intersection edges — withheld in increment 1
-  CHECK_FALSE(mp.inertiaValid);
 }
 
 // ================================================================================================

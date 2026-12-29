@@ -7,6 +7,8 @@
 
 Move a TIN definition point: SURFACEMOVEPOINT <surface>[, <x1>, <y1>, <x2>, <y2>, <z2>]
 
+Or choose **Edit Surface → Move Point**, click the point and its new place, and type the elevation.
+
 See [[Point Groups and Surfaces]] for related tools and workflows.
 
 ---

@@ -5,6 +5,7 @@
   bool multiSelectionEnabled = false;
   /// Floating Selection panel (checkbox list), opened from the right-click menu — not from the toggle.
   bool showSelectionCyclingWindow = false;
+  std::optional<std::vector<DrawingOutlier>> pendingOutlierInspector;
   /// Stable snapshot of the selection taken when the Selection panel is opened; entities remain listed even after deselection.
   std::vector<SelectedEntity> selectionCycleEntities;
   std::vector<int> selectionCycleSurveyPoints;
@@ -29,7 +30,7 @@
   /// \ref SubmitPolylineVertex / FEATURELINE and cleared there.
   bool  polylineTypedZValid = false;
   bool  polylineTypedZRelative = false;  ///< `@dx,dy,dz` — dz is relative to the previous vertex.
-  float polylineTypedZ = 0.f;
+  double polylineTypedZ = 0.0;
 
   bool showViewPointsWindow = false;
   bool showSettingsWindow = false;
@@ -76,6 +77,46 @@
   /// When true, the style/analysis editor uses the title "Surfaces" (Toolspace / Survey ribbon).
   bool surfaceStyleUseSurfacesTitle = false;
   bool showPointGroupManagerWindow = false;  ///< Point Group manager (REQ-067).
+  bool showFieldToFinishLibraryWindow = false;   ///< Field-to-Finish Code Library dialog (issue #1860).
+  bool showFieldToFinishTemplateWindow = false;  ///< Field-to-Finish Template Creator window (issue #1860).
+  bool showFieldReviewDock = false;              ///< Field Review dock panel (issue #1860 Slice 4).
+  bool showClientStandardWindow = false;         ///< Switch / export client CAD standard dialog (issue #1863).
+  bool showRawObservationsWindow = false;        ///< Raw Observations Editor (issue #1861).
+  bool importRw5DialogRequested = false;         ///< Trigger file picker for IMPORTRW5 (issue #1861).
+  int rawObservationsFocusPointId = 0;           ///< Optional point ID to highlight when opening RAWDATA.
+  bool showFieldPhotosDialog = false;            ///< Field Photos folder match & manager dialog (issue #1868).
+  int fieldPhotoViewerPointId = 0;               ///< Non-zero opens the photo lightbox for this SurveyPoint::id (#1868).
+  std::string fieldPhotoViewerInitialId;         ///< Optional FieldPhotoLink::id to focus when opening the lightbox.
+  bool showFieldReplayDock = false;              ///< Field Day Replay timeline dock panel (issue #1869).
+  bool showFieldLegendDialog = false;            ///< Automatic drawing legend dialog (issue #1871).
+  /// Transient session-only state driving viewport rendering during Field Day Replay (#1869).
+  struct FieldReplayViewportState {
+    bool active = false;
+    int currentShotIndex = -1;
+    int setupFilter = -1;                        ///< -1 = all setups, 0 = GNSS/unassigned, >0 = setupNumber.
+    bool showTrail = true;
+    bool ghostFutureShots = false;
+    std::uint64_t revision = 0;
+    std::unordered_set<int> visiblePointIds;     ///< Points shot at or before currentShotIndex.
+    std::unordered_set<int> filteredAllPointIds; ///< All points in the active setup filter.
+    int currentPointId = 0;
+    struct TrailPoint {
+      double easting = 0.0;
+      double northing = 0.0;
+      double elevation = 0.0;
+      int pointId = 0;
+      bool startsNewSegment = false;
+      bool isGapBreak = false;
+      bool isSetupBreak = false;
+    };
+    std::vector<TrailPoint> trail;
+    std::string hudTitle;
+    std::string hudSubtitle;
+    int pendingJumpToPointId = 0;                ///< Set on viewport click to jump the replay timeline to a shot.
+  } fieldReplay;
+  /// Set by DoUndo/DoRedo when a drawing snapshot restores a different remembered-alias set (issue #1862).
+  bool pendingF2fAliasSync = false;
+  std::vector<GoSurvey::Survey::f2f::FieldCodeAlias> pendingF2fAliasesBefore;
   /// When set, the Point Group manager selects this named group on the next draw.
   std::string pointGroupManagerFocusName;
   bool showSurveyPointGridWindow = false;  ///< Survey Point Database grid (REQ-400).
@@ -223,7 +264,7 @@
   // Display tab — Display resolution. Wired: arcCircleSmoothness caps CircleTessellationSegmentCount.
   int displayArcCircleSmoothness = 1000;       ///< Max segments per full circle (1..20000). AutoCAD VIEWRES analog.
   int displayPolylineCurveSegments = 8;        ///< Placeholder; current pipeline uses pixel-chord adaptive segments.
-  float displayRenderedObjectSmoothness = 0.5f;///< Placeholder (3D-style smoothness factor).
+  double displayRenderedObjectSmoothness = 0.5;///< Placeholder (3D-style smoothness factor).
   int displayContourLinesPerSurface = 4;       ///< Placeholder.
 
   // Display tab — Display performance. Placeholders (UI only).
@@ -239,10 +280,10 @@
   bool displayLargeToolbarButtons = false;
   bool displayResizeRibbonIcons = true;
   bool displayShowTooltips = true;
-  float displayTooltipDelaySec = 1.0f;
+  double displayTooltipDelaySec = 1.0;
   bool displayShowShortcutKeysInTooltips = true;
   bool displayShowExtendedTooltips = true;
-  float displayExtendedTooltipDelaySec = 2.0f;
+  double displayExtendedTooltipDelaySec = 2.0;
   bool displayShowRolloverTooltips = true;
   bool displayShowFileTabs = true;
 
@@ -273,6 +314,10 @@
   int    angleDisplayPrecision = 1;   ///< decimals on the smallest unit (deg for DD; sec for DMS/Surveyor)
   bool   angleDisplayClockwise = true;
   double angleDisplayBaseDeg = 0.0;   ///< canonical CW-from-north degrees of the 0° direction (N=0,E=90,S=180,W=270)
+  /// When true, bare decimal angles like 45.3030 are entered as DD.MMSS (45°30′30″).
+  bool   angleInputDdmmss = false;
+  /// Modeless Surveyor QuickCalc window (Ctrl+8 / QUICKCALC).
+  bool   showQuickCalcWindow = false;
 
   // Display tab — Zoom. Wheel zoom factor per notch (AutoCAD ZOOMFACTOR analog). 1.10 = 10% per notch.
   // Clamped 1.01..3.0 at the call site; higher = faster zoom, lower = finer control.
@@ -406,7 +451,7 @@
   bool copySurveyDupModalOpenRequested = false;
   double pendingCopyDx = 0.0;
   double pendingCopyDy = 0.0;
-  float pendingCopyDz = 0.f;  // REQ-329 increment 1: COPY under a UCS carries a Z delta to survey points
+  double pendingCopyDz = 0.0;  // REQ-329 increment 1: COPY under a UCS carries a Z delta to survey points
   SurveyDuplicatePolicy copySurveyDuplicatePolicy = SurveyDuplicatePolicy::Renumber;
   /// DXF import merges its embedded survey points with existing ones. Points whose ID collides are held
   /// here (in WORLD coordinates) until the user resolves them via the conflict modal.

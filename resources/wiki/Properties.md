@@ -23,8 +23,8 @@ The panel shows the settings that new objects will inherit:
 
 ## General section
 
-Present for every selected object. The panel header reports what is selected — `Selected: 1
-object(s)` — and names the type below it.
+Present for every selected object. The card at the top names the type and says how many objects are
+selected, for example **Line**, *1 object selected*.
 
 | Field | Notes |
 |---|---|
@@ -85,12 +85,14 @@ report station range, length, endpoints, bearings and design criteria where conf
 ### 3D and reference objects
 
 Pipe runs report their name, nominal size, route vertices and length, pressure class, and stated wall
-thickness. Solids show topology counts and XYZ bounds; meshes show source, vertex and triangle
+thickness. Solids show topology counts and XYZ bounds (measured around curved edges and faces, not
+just the corner vertices; a curved face that has been sliced or cut can make them a little larger
+than the solid); meshes show source, vertex and triangle
 counts, and bounds; block references show definition, insertion, scale, rotation, and attribute
 count; tables show rows, columns, insertion, dimensions, and style; filled regions show loops,
 vertices, and pattern; multileaders show branches, path vertices, text, and style; PDF underlays show
 file, page, insertion, scale, rotation, and page size. Point clouds show source and total/preview
-counts. A single selected survey point shows ID, easting, northing, elevation, description, and raw
+counts, and about how many points are left when some are hidden. A single selected survey point shows ID, easting, northing, elevation, description, and raw
 code. Values are read-only; use the relevant contextual tools or manager to edit the object.
 
 ### Annotation — TEXT and MTEXT
@@ -172,11 +174,10 @@ Hatch pattern, colour, transparency, layer, angle, and scale are edited from the
 ## Multiple selection
 
 **Several objects of one type** — the shared fields are shown. Where values differ the field reads
-`(mixed)` and the header says *Mixed — enter applies to all*. Typing a value applies it to every
-selected object.
+`*varies*` (lists read `(varies)`). Typing a value applies it to every selected object.
 
-**A mixed-type selection** — a summary is shown instead of editable geometry, for example
-`(Mixed: Line 4, Circle 2, Ann 1, PDF 0)`, along with the General section, which still applies to
+**A mixed-type selection** — the card reads **Mixed selection** and counts each type instead of
+showing editable geometry, for example *Line 4, Circle 2, Text 1*, along with the General section, which still applies to
 all of them.
 
 ---

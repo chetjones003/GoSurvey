@@ -29,7 +29,7 @@ template <typename ViewportValue>
   // Half-height of the ortho view volume, in model units: half the sheet height the viewport rect
   // occupies, times model-units-per-paper-inch. This is the exact relationship `ModelToPaperIn`
   // encodes, which is why plan view stays bit-for-bit identical.
-  c.orthoHalfH = 0.5f * vp.paperHIn * vp.safeScale();
+  c.orthoHalfH = static_cast<float>(0.5 * vp.paperHIn * vp.safeScale());
   return c;
 }
 
@@ -42,22 +42,22 @@ template <typename ViewportValue>
 /// square model feature stays square on the sheet.
 template <typename ViewportValue>
 inline void ModelToPaperInThroughCamera(const ViewportValue& vp, double mx, double my, double mz,
-                                        float* outPaperX, float* outPaperY) {
+                                        double* outPaperX, double* outPaperY) {
   if (!outPaperX || !outPaperY)
     return;
   if (vp.cameraIsPlan()) {
-    const float scale = vp.safeScale();
-    const float centerX = vp.paperXIn + vp.paperWIn * 0.5f;
-    const float centerY = vp.paperYIn + vp.paperHIn * 0.5f;
-    *outPaperX = centerX + static_cast<float>((mx - vp.modelCenterX) / static_cast<double>(scale));
-    *outPaperY = centerY + static_cast<float>((my - vp.modelCenterY) / static_cast<double>(scale));
+    const double scale = vp.safeScale();
+    const double centerX = vp.paperXIn + vp.paperWIn * 0.5;
+    const double centerY = vp.paperYIn + vp.paperHIn * 0.5;
+    *outPaperX = centerX + static_cast<double>((mx - vp.modelCenterX) / static_cast<double>(scale));
+    *outPaperY = centerY + static_cast<double>((my - vp.modelCenterY) / static_cast<double>(scale));
     return;
   }
   const Camera c = CameraForViewport(vp);
   // WorldToScreen maps into a pixel box with the origin at the TOP-LEFT and Y pointing DOWN. Feed
   // it paper inches as the box size, then flip Y back to the sheet's Y-up convention.
-  float sx = 0.f, sy = 0.f;
-  c.WorldToScreen(mx, my, mz, vp.paperWIn, vp.paperHIn, &sx, &sy);
+  double sx = 0.0, sy = 0.0;
+  c.WorldToScreen(mx, my, mz, static_cast<float>(vp.paperWIn), static_cast<float>(vp.paperHIn), &sx, &sy);
   *outPaperX = vp.paperXIn + sx;
   *outPaperY = vp.paperYIn + (vp.paperHIn - sy);
 }

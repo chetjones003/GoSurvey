@@ -1,7 +1,7 @@
 # Troubleshooting
 
 **Read the command log first.** GoSurvey states what it wants, what it did, and why it refused.
-Press `F2` for the full console and scroll back — most of the answers below are already in there.
+Press `F2` for the full command log and scroll back — most of the answers below are already in there.
 
 ---
 
@@ -94,6 +94,7 @@ Press `F2` for the full console and scroll back — most of the answers below ar
 | Vertical angles reduce wrongly | The **Zenith°** checkbox does not match the instrument | Checked = zenith (90° level); unchecked = elevation angle (0° level) |
 | A slope distance is ignored | No vertical angle to reduce it with | Enter the vertical angle |
 | `Least squares unavailable` | Not enough redundancy, or degenerate geometry | Add observations; check for a duplicated station |
+| `No position could be worked out for station …` | Nothing in the network ties that station to the control | Add a measurement to it, or give it approximate coordinates with `CTRL` |
 | Std dev of unit weight is far from 1 | The a-priori standard errors do not describe the observations | Adjust **Angle σ**, **Dist σ**, **Dist ppm** |
 | One residual is far larger than the rest | A blunder in that observation | Go back and check it — do not adjust it away |
 | ALIGN left the drawing slightly the wrong size | Scale was applied when it should not have been | Undo; re-apply with **Apply Scale** unticked |
@@ -113,8 +114,7 @@ Press `F2` for the full console and scroll back — most of the answers below ar
 | CSV import brings in nothing | The column order does not match | Check the **File preview** and change **Column order** |
 | Civil 3D points did not import | They are custom objects, absent from the DXF | Export a PNEZD CSV from Civil 3D |
 | Point IDs collided | Two sources numbered from 1 | Choose **Renumber** in the duplicate policy, or **offset** at the DXF merge prompt |
-| DWG menu items are greyed out | No converter installed | Install the free ODA File Converter, or set `GOSURVEY_DWG_CONVERTER` |
-| DWG conversion timed out | A large file, or the converter could not start | Check the path; try converting to DXF outside GoSurvey |
+| `IMPORTMODEL` on a DWG timed out | A large file, or the converter could not start | Check the path, or export the solids as STL or glTF |
 | `IMPORTMODEL` refuses the scale | Zero or non-finite | Give a non-zero finite number |
 | Part of an imported model is missing | Only geometry is imported | The log names what was skipped — *"Not imported (geometry only): …"* |
 
@@ -126,7 +126,6 @@ Press `F2` for the full console and scroll back — most of the answers below ar
 |---|---|---|
 | Some entities are missing from the DXF | Those types have no export branch yet | Read the `DXF export — excluded …` log line; see [[Known Limitations]] |
 | Dimensions are not live in AutoCAD | Standard DXF exports show dimensions as **lines plus text** | Recreate them in the receiving program if they must be associative |
-| DWG export lost blocks | Block definitions and inserts are written as exploded geometry | Recreate blocks in the receiving program if needed |
 | `DXF export — could not open file for writing` | The path is not writable, or the file is open elsewhere | Close it and retry |
 
 ---
@@ -186,7 +185,7 @@ Press `F2` for the full console and scroll back — most of the answers below ar
 ## Still stuck
 
 1. Press `F2` and read the log from the point where things went wrong.
-2. **Right-click the log ▸ Copy log to clipboard.**
+2. **Choose Copy all in the command log's header.**
 3. [Open an issue](https://github.com/chetjones003/GoSurvey/issues) with the log, the version from
    **Settings → System**, and what you were doing.
 

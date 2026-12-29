@@ -11,6 +11,7 @@
 #include "QtTheme.hpp"
 #include "QtAppearance.hpp"
 #include "QtText.hpp"
+#include "SvgIconEngine.hpp"
 #include "UserPrefs.hpp"
 #include <QAbstractButton>
 #include <QAction>
@@ -67,6 +68,7 @@
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 #include <QWidgetAction>
+#include <QStyledItemDelegate>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -75,40 +77,44 @@
 void InstallDrawingDocumentTabStripImpl(QMainWindow* window, QTabBar* tabs);
 
 QIcon CadCommandIcon(const QString& icon) {
-  const auto path = QtAsset("icons/" + icon);
+  if (icon.isEmpty()) return {};
+  // "ribbon:" asks for the two-tone ribbon version of the artwork.
+  const bool ribbon = icon.startsWith("ribbon:");
+  QString name = ribbon ? icon.mid(7) : icon;
+  if (name.endsWith(".png", Qt::CaseInsensitive) && name.compare("app.png", Qt::CaseInsensitive) != 0)
+    name = name.left(name.size() - 4) + ".svg";
+  else if (!name.endsWith(".svg", Qt::CaseInsensitive) && !name.endsWith(".png", Qt::CaseInsensitive))
+    name += ".svg";
+  const auto path = QtAsset("icons/" + name);
   if (path.isEmpty()) return {};
-  auto image = QImage(path).convertToFormat(QImage::Format_ARGB32);
-  // Keep the supplied icon artwork; give its neutral white strokes contrast on light controls.
-  if (qApp->palette().color(QPalette::Window).lightness() > 128) {
-    for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
-      const auto color = image.pixelColor(x, y);
-      if (color.alpha() && std::max({color.red(), color.green(), color.blue()}) - std::min({color.red(), color.green(), color.blue()}) < 28)
-        image.setPixelColor(x, y, QColor(48, 57, 66, color.alpha()));
-    }
-  } else {
-    // Keep command artwork neutral-light on the graphite workspace while preserving semantic colors
-    // such as the amber accents in the supplied icon set.
-    for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
-      const auto color = image.pixelColor(x, y);
-      const int high = std::max({color.red(), color.green(), color.blue()});
-      const int low = std::min({color.red(), color.green(), color.blue()});
-      if (color.alpha() && high - low < 32)
-        image.setPixelColor(x, y, QColor(226, 230, 234, color.alpha()));
-    }
-  }
-  const QPixmap normal = QPixmap::fromImage(image);
-  QIcon result(normal);
-  QImage disabled = image;
-  const bool darkPalette = qApp->palette().color(QPalette::Window).lightness() <= 128;
-  const QColor disabledInk(QtNeutral(darkPalette, 13));
-  for (int y = 0; y < disabled.height(); ++y) for (int x = 0; x < disabled.width(); ++x) {
-    auto color = disabled.pixelColor(x, y);
-    if (color.alpha()) disabled.setPixelColor(x, y, QColor(disabledInk.red(), disabledInk.green(),
-                                                           disabledInk.blue(), color.alpha()));
-  }
-  result.addPixmap(QPixmap::fromImage(disabled), QIcon::Disabled);
-  return result;
+  if (path.endsWith(".svg", Qt::CaseInsensitive)) return ribbon ? MakeRibbonSvgIcon(path) : MakeSvgIcon(path);
+  return QIcon(path);
 }
+
+constexpr int kSuggestionDescriptionRole = Qt::UserRole + 1;
+constexpr int kSuggestionAliasRole = Qt::UserRole + 2;
+
+/// A suggested command and, quieter beside it, the short name that matched and what the command does.
+class CommandSuggestionDelegate final : public QStyledItemDelegate {
+ public:
+  using QStyledItemDelegate::QStyledItemDelegate;
+  void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+    QStyledItemDelegate::paint(painter, option, index);
+    const QString description = index.data(kSuggestionDescriptionRole).toString();
+    const QString alias = index.data(kSuggestionAliasRole).toString();
+    const QString shortName = alias.isEmpty() ? QString() : "(" + alias + ")";
+    const int aliasStart = 44 + option.fontMetrics.horizontalAdvance(index.data(Qt::DisplayRole).toString()) + 6;
+    const int nameEnd = aliasStart + option.fontMetrics.horizontalAdvance(shortName) + 8;
+    const QRect box = option.rect.adjusted(std::max(190, nameEnd), 0, -12, 0);
+    const bool dark = !qApp->property("cadLightTheme").toBool();
+    painter->save();
+    painter->setPen(QColor(QtNeutral(dark, option.state.testFlag(QStyle::State_Selected) ? 16 : 12)));
+    painter->drawText(option.rect.adjusted(aliasStart, 0, -12, 0), Qt::AlignLeft | Qt::AlignVCenter, shortName);
+    if (box.width() >= 60)
+      painter->drawText(box, Qt::AlignLeft | Qt::AlignVCenter, option.fontMetrics.elidedText(description, Qt::ElideRight, box.width()));
+    painter->restore();
+  }
+};
 
 void ApplyCommandSuggestionAppearance(QListView* suggestions, bool dark) {
   if (!suggestions) return;
@@ -175,6 +181,62 @@ QString GeneratedCommandIconFamily(const QString& name, const QString& descripti
   return "utility";
 }
 
+QString EditorWindow::CommandIconName(const QString& command, const QString& description) {
+  const QString name = command.toUpper();
+  if (m_CommandIconNames.isEmpty())
+    for (const auto* action : findChildren<QAction*>()) {
+      QString actionCommand = action->property("ribbonCommand").toString();
+      if (actionCommand.isEmpty() && action->objectName().startsWith("command_"))
+        actionCommand = action->objectName().mid(QString("command_").size());
+      const QString icon = action->property("cadIcon").toString();
+      if (!actionCommand.isEmpty() && !icon.isEmpty())
+        m_CommandIconNames.insert(actionCommand.toUpper(), icon.startsWith("ribbon:") ? icon.mid(7) : icon);
+    }
+  if (const auto known = m_CommandIconNames.constFind(name); known != m_CommandIconNames.cend()) return *known;
+  static const QHash<QString, QString> resourceIcons = [] {
+    QHash<QString, QString> icons;
+    const QDir commandIconDirectory(QtAsset("icons"));
+    for (const auto& entry : commandIconDirectory.entryInfoList({"*.svg"}, QDir::Files)) {
+      const QString key = NormalizedCommandIconName(entry.completeBaseName());
+      if (!key.isEmpty() && !icons.contains(key)) icons.insert(key, entry.fileName());
+    }
+    return icons;
+  }();
+  static const QHash<QString, QString> semanticIconNames{
+      {"CIRCLE", "draw-circle.svg"}, {"RECT", "draw-rect.svg"}, {"3DPOLY", "draw-polyline-3d.svg"},
+      {"FEATURELINE", "feature-line.svg"}, {"GRADING", "grading.svg"},
+      {"TRIMSTATE", "trim.svg"}, {"EXPORTPTS", "survey-points-export.svg"},
+      {"EXPORTPOINTS", "survey-points-export.svg"}, {"QUICKPROFILE", "profile.svg"},
+      {"SURFACECREATE", "surface-tin.svg"}, {"ZOOMEXTENTS", "zoom-extents.svg"},
+      {"MOVESEL", "move-3d.svg"}, {"ROTATESEL", "rotate-3d.svg"},
+      {"SCALESEL", "scale.svg"}, {"MIRRORSEL", "modify-mirror.svg"},
+      {"DELETE", "erase.svg"}, {"MATCHPROP", "match-props.svg"},
+      {"DRAWINGSETTINGS", "drawing-settings.svg"}, {"PROJECTSETTINGS", "settings.svg"},
+      {"PROJECTHEALTH", "settings.svg"}, {"PACKPROJECT", "file-save.svg"},
+      {"TURNOVER", "file-active.svg"}, {"OPENPACK", "file-open.svg"},
+      {"BLOCKLIST", "blocks-palette.svg"}, {"BLOCKLIB", "blocks-palette.svg"},
+      {"BLOCKFAV", "blocks-palette.svg"}, {"BLOCKRECENT", "blocks-palette.svg"},
+      {"COPYCLIP", "copy-clip.svg"}, {"PASTEBLOCK", "paste.svg"},
+      {"PDFATTACH", "file-pdf.svg"}, {"PDFVIEW", "file-pdf.svg"}, {"PDFSPLIT", "file-pdf.svg"},
+      {"IMPORTPOINTS", "survey-points-transfer.svg"}, {"EXPORTLANDXML", "file-export.svg"},
+      {"VOLDASH", "surface-tin.svg"}, {"SURFACEIMPORTFILE", "surface-tin.svg"},
+      {"PIPERUN", "pipe-network.svg"}, {"PIPESYS", "pipe-network.svg"},
+      {"PIPECATALOG", "pipe-network.svg"}, {"BEDIT", "block-edit.svg"},
+      {"BSAVE", "file-save.svg"}, {"BSAVEAS", "file-save-as.svg"}};
+  QString icon = semanticIconNames.value(name);
+  if (icon.isEmpty()) icon = resourceIcons.value(NormalizedCommandIconName(name));
+  if (icon.isEmpty()) {
+    // The family is read from the description too, so a running command, which has only its name, looks its own up.
+    QString about = description;
+    if (about.isEmpty())
+      if (const auto known = FuzzyCommandSuggestions(name.toUtf8().toStdString(), 1); !known.empty() && known.front().exactMatch)
+        about = QString::fromUtf8(known.front().description.c_str());
+    icon = "commands/" + GeneratedCommandIconFamily(name, about) + ".svg";
+  }
+  m_CommandIconNames.insert(name, icon);
+  return icon;
+}
+
 void EditorWindow::ShowStatusNotice(const QString& text, int milliseconds) {
   auto* notice = findChild<QLabel*>("statusNotice");
   if (!notice) return;
@@ -232,33 +294,33 @@ void EditorWindow::BuildRibbon() {
   applicationMenu->setObjectName("goSurveyApplicationMenu");
   auto* file = applicationMenu->addMenu("&File");
   file->setObjectName("fileMenu");
-  file->addAction(CommandAction("&New", "New.png", "NEW", QKeySequence::New));
-  file->addAction(CommandAction("&Open...", "Open.png", "OPEN", QKeySequence::Open));
-  file->addAction(CommandAction("&Save", "Save.png", "QSAVE", QKeySequence::Save));
-  file->addAction(CommandAction("Save &as...", "Save_As.png", "SAVEAS", QKeySequence::SaveAs));
-  file->addAction(CommandAction("Save as &Template...", "Save_As.png", "SAVETEMPLATE")); file->addAction(CommandAction("Drawing &Recovery...", "Open.png", "DRAWINGRECOVERY"));
+  file->addAction(CommandAction("&New", "file-new.svg", "NEW", QKeySequence::New));
+  file->addAction(CommandAction("&Open...", "file-open.svg", "OPEN", QKeySequence::Open));
+  file->addAction(CommandAction("&Save", "file-save.svg", "QSAVE", QKeySequence::Save));
+  file->addAction(CommandAction("Save &as...", "file-save-as.svg", "SAVEAS", QKeySequence::SaveAs));
+  file->addAction(CommandAction("Save as &Template...", "file-save-as.svg", "SAVETEMPLATE")); file->addAction(CommandAction("Drawing &Recovery...", "file-open.svg", "DRAWINGRECOVERY"));
   file->addSeparator();
-  file->addAction(CommandAction("Drawing Settings...", "settings.png", "DRAWINGSETTINGS"));
+  file->addAction(CommandAction("Drawing Settings...", "settings.svg", "DRAWINGSETTINGS"));
   file->addSeparator();
-  file->addAction(CommandAction("New project...", "New_Drawing.png", "NEWPROJECT"));
-  file->addAction(CommandAction("Open project...", "Open.png", "OPENPROJECT"));
-  file->addAction(CommandAction("Project Settings...", "settings.png", "PROJECTSETTINGS"));
-  file->addAction(CommandAction("Project Health...", "settings.png", "PROJECTHEALTH"));
-  file->addAction(CommandAction("Refresh Project Files...", "Refresh.png", "REFRESH"));
-  file->addAction(CommandAction("Pack Project...", "Save.png", "PACKPROJECT"));
-  file->addAction(CommandAction("Open Packed Project...", "Open.png", "OPENPACK"));
-  file->addAction(CommandAction("Create Turnover...", "Active_File.png", "TURNOVER"));
-  file->addAction(CommandAction("Add PDF to project...", "Pdf.png", "ADDPDFTOPROJECT"));
-  file->addAction(CommandAction("Add Drawing to Project...", "Active_File.png", "ADDDRAWING"));
+  file->addAction(CommandAction("New project...", "file-new.svg", "NEWPROJECT"));
+  file->addAction(CommandAction("Open project...", "file-open.svg", "OPENPROJECT"));
+  file->addAction(CommandAction("Project Settings...", "settings.svg", "PROJECTSETTINGS"));
+  file->addAction(CommandAction("Project Health...", "settings.svg", "PROJECTHEALTH"));
+  file->addAction(CommandAction("Refresh Project Files...", "refresh.svg", "REFRESH"));
+  file->addAction(CommandAction("Share Project...", "file-save.svg", "PACKPROJECT"));
+  file->addAction(CommandAction("Open Project You Were Sent...", "file-open.svg", "OPENPACK"));
+  file->addAction(CommandAction("Create Turnover...", "file-active.svg", "TURNOVER"));
+  file->addAction(CommandAction("Add PDF to project...", "file-pdf.svg", "ADDPDFTOPROJECT"));
+  file->addAction(CommandAction("Add Drawing to Project...", "file-active.svg", "ADDDRAWING"));
   file->addSeparator();
-  file->addAction(CommandAction("PDF viewer...", "Pdf.png", "PDFVIEW"));
+  file->addAction(CommandAction("PDF viewer...", "file-pdf.svg", "PDFVIEW"));
   file->addSeparator();
   file->addAction("Exit", this, &QWidget::close);
   auto* edit = applicationMenu->addMenu("&Edit");
-  edit->addAction(CommandAction("Undo", "Undo.png", "UNDO", QKeySequence::Undo));
-  edit->addAction(CommandAction("Redo", "Redo.png", "REDO", QKeySequence::Redo));
-  edit->addAction(CommandAction("Copy", "Copy.png", "COPYCLIP", QKeySequence::Copy));
-  edit->addAction(CommandAction("Paste", "Paste.png", "PASTE", QKeySequence::Paste));
+  edit->addAction(CommandAction("Undo", "undo.svg", "UNDO", QKeySequence::Undo));
+  edit->addAction(CommandAction("Redo", "redo.svg", "REDO", QKeySequence::Redo));
+  edit->addAction(CommandAction("Copy", "copy.svg", "COPYCLIP", QKeySequence::Copy));
+  edit->addAction(CommandAction("Paste", "paste.svg", "PASTE", QKeySequence::Paste));
   auto* viewMenu = applicationMenu->addMenu("&View"); viewMenu->setObjectName("viewMenu");
   auto* surveyReports = viewMenu->addAction("Survey reports");
   surveyReports->setObjectName("viewSurveyReports");
@@ -269,7 +331,7 @@ void EditorWindow::BuildRibbon() {
   for (const auto& view : {View{"Top", 0, 90}, View{"Front", 0, 0}, View{"Right", 90, 0},
       View{"Back", 180, 0}, View{"Left", -90, 0}, View{"Bottom", 0, -90}, View{"Home", 45, 35.264f}})
     connect(orientation->addAction(view.name), &QAction::triggered, this, [this, view] { m_Viewport->SetOrientation(view.azimuth, view.elevation); });
-  auto* zoomExtents = CommandAction("Zoom extents", "Zoom_Extents.png", "ZOOMEXTENTS");
+  auto* zoomExtents = CommandAction("Zoom extents", "zoom-extents.svg", "ZOOMEXTENTS");
   zoomExtents->setObjectName("viewZoomExtents");
   viewMenu->addAction(zoomExtents);
   auto* appearance = viewMenu->addMenu("Appearance");
@@ -284,7 +346,7 @@ void EditorWindow::BuildRibbon() {
   viewMenu->addSeparator();
   connect(viewMenu->addAction("Settings…"), &QAction::triggered, this, [this] { ShowSettings(); });
   viewMenu->addSeparator();
-  applicationMenu->addMenu("&Survey")->addAction(CommandAction("Least-squares adjustment...", "Adjust.png", "LSA"));
+  applicationMenu->addMenu("&Survey")->addAction(CommandAction("LSA Editor...", "adjust.svg", "LSAEDITOR"));
   auto* help = applicationMenu->addMenu("&Help");
   auto* whatsNewAction = help->addAction("What's new", this, [this] { ShowWhatsNew(); });
   whatsNewAction->setObjectName("helpWhatsNewAction");
@@ -294,7 +356,9 @@ void EditorWindow::BuildRibbon() {
   BuildRibbonPages();
   InstallDrawingDocumentTabStripImpl(this, m_Tabs);
   if (auto* newTab = findChild<QToolButton*>("drawingTabNew"))
-    connect(newTab, &QToolButton::clicked, this, [this] { NewDrawing(); });
+    connect(newTab, &QToolButton::clicked, this, [this] {
+      NewDrawing(m_State.activeDrawingIdx == 0 ? m_State.projectHomeUid : 0);  // from a project's Home it belongs to it
+    });
 }
 
 // Tab order in the Toolspace: Project, Prospector, Settings (REQ-142).
@@ -388,7 +452,7 @@ void EditorWindow::BuildDocks() {
         "QToolBar#adaptivePropertiesRail QToolButton, QToolBar#adaptiveToolspaceRail QToolButton { min-width:20px; min-height:22px; padding:2px; border:1px solid palette(mid); border-radius:5px; background:palette(button); }"
         "QToolBar#adaptivePropertiesRail QToolButton:hover, QToolBar#adaptiveToolspaceRail QToolButton:hover { border-color:palette(highlight); background:palette(midlight); }");
     auto* toggle = dock->toggleViewAction();
-    const QString iconName = dock == m_PropertiesDock ? "c3d_properties.png" : "toolspace.png";
+    const QString iconName = dock == m_PropertiesDock ? "properties.svg" : "toolspace.svg";
     toggle->setText(title);
     toggle->setProperty("cadIcon", iconName);
     toggle->setToolTip(QString("Show or hide the %1 panel").arg(title));
@@ -455,51 +519,41 @@ void EditorWindow::BuildDocks() {
   ApplyCommandSuggestionAppearance(m_CommandSuggestions, !qApp->property("cadLightTheme").toBool());
   m_CommandSuggestionModel = new QStandardItemModel(m_CommandSuggestions);
   m_CommandSuggestions->setModel(m_CommandSuggestionModel);
+  m_CommandSuggestions->setItemDelegate(new CommandSuggestionDelegate(m_CommandSuggestions));
 
-  QHash<QString, QIcon> commandIcons;
-  for (const auto* action : findChildren<QAction*>()) {
-    QString name = action->property("ribbonCommand").toString();
-    if (name.isEmpty() && action->objectName().startsWith("command_"))
-      name = action->objectName().mid(QString("command_").size());
-    if (name.isEmpty()) continue;
-    const QString iconName = action->property("cadIcon").toString();
-    const QIcon icon = iconName.isEmpty() ? action->icon() : CadCommandIcon(iconName);
-    if (!icon.isNull()) commandIcons.insert(name.toUpper(), icon);
-  }
-  static const QHash<QString, QString> resourceIcons = [] {
-    QHash<QString, QString> icons;
-    const QDir commandIconDirectory(QtAsset("icons"));
-    for (const auto& entry : commandIconDirectory.entryInfoList({"*.png", "*.svg"}, QDir::Files)) {
-      const QString key = NormalizedCommandIconName(entry.completeBaseName());
-      if (!key.isEmpty() && !icons.contains(key)) icons.insert(key, entry.fileName());
-    }
-    return icons;
-  }();
-  const QHash<QString, QString> semanticIconNames{
-      {"CIRCLE", "Circle_Center_Radius.png"}, {"3DPOLY", "3D_Polyline.png"},
-      {"FEATURELINE", "c3d_featureline.png"}, {"GRADING", "c3d_grading.png"},
-      {"TRIMSTATE", "Auto_Trimming.png"}, {"EXPORTPTS", "c3d_exportpoints.png"},
-      {"EXPORTPOINTS", "c3d_exportpoints.png"}, {"QUICKPROFILE", "c3d_quickprofile.png"},
-      {"SURFACECREATE", "c3d_surfaces.png"}, {"ZOOMEXTENTS", "Zoom_Extensis.png"},
-      {"MOVESEL", "3D_Move.png"}, {"ROTATESEL", "3D_Rotate.png"},
-      {"SCALESEL", "Scale.png"}, {"MIRRORSEL", "3D_Mirror.png"},
-      {"DELETE", "erase.png"}, {"MATCHPROP", "Match_Properties.png"},
-      {"DRAWINGSETTINGS", "c3d_dwgsettings.png"}, {"PROJECTSETTINGS", "settings.png"},
-      {"PROJECTHEALTH", "settings.png"}, {"PACKPROJECT", "Save.png"},
-      {"TURNOVER", "Active_File.png"}, {"OPENPACK", "Open.png"},
-      {"BLOCKLIST", "Blocks_Palette.png"}, {"BLOCKLIB", "Blocks_Palette.png"},
-      {"BLOCKFAV", "Blocks_Palette.png"}, {"BLOCKRECENT", "Blocks_Palette.png"},
-      {"COPYCLIP", "Copy_Clip.png"}, {"PASTEBLOCK", "Paste.png"},
-      {"PDFATTACH", "Pdf.png"}, {"PDFVIEW", "Pdf.png"}, {"PDFSPLIT", "Pdf.png"},
-      {"IMPORTPOINTS", "c3d_transferpoints.png"}, {"EXPORTLANDXML", "c3d_exportto.png"},
-      {"VOLDASH", "c3d_surfaces.png"}, {"SURFACEIMPORTFILE", "c3d_surfaces.png"},
-      {"PIPERUN", "c3d_pipenet.png"}, {"PIPESYS", "c3d_pipenet.png"},
-      {"PIPECATALOG", "c3d_pipenet.png"}, {"BEDIT", "Block_Editor.png"},
-      {"BSAVE", "Save.png"}, {"BSAVEAS", "Save_As.png"}};
   connect(m_Command, &QLineEdit::textEdited, this,
-          [this, commandIcons, semanticIconNames](const QString& text) mutable {
+          [this](const QString& text) {
+    if (m_Viewport) m_Viewport->SetTransparentLiveText(text);
     if (m_DrawingSavePrompt || m_SetFileDialogPending) {
       m_CommandSuggestions->hide();
+      return;
+    }
+    const QString query = text.trimmed();
+    // Transparent command `'` quick-picker whenever a parent command accepts transparent input.
+    if (query.startsWith('\'') && stepengine::ParentAcceptsAnyTransparent(m_State)) {
+      m_CommandSuggestionModel->clear();
+      const auto matches = stepengine::FilterTransparentCommands(m_State, query.toUtf8().toStdString());
+      for (const auto& info : matches) {
+        const QString code = QString::fromUtf8(info.code);
+        const QString desc = QString("%1 — %2").arg(QString::fromUtf8(info.name), QString::fromUtf8(info.description));
+        auto* item = new QStandardItem(CadCommandIcon("ribbon:survey-inverse.svg"), code);
+        item->setEditable(false);
+        item->setToolTip(desc);
+        item->setData(desc, kSuggestionDescriptionRole);
+        item->setData(QString::fromUtf8(info.category), kSuggestionAliasRole);
+        m_CommandSuggestionModel->appendRow(item);
+      }
+      const int rows = m_CommandSuggestionModel->rowCount();
+      if (rows == 0) { m_CommandSuggestions->hide(); return; }
+      const int visibleRows = std::min(rows, 8);
+      const int popupHeight = visibleRows * m_CommandSuggestions->sizeHintForRow(0) + 12;
+      const QPoint inputTop(m_CommandBar->mapToGlobal(QPoint(0, 0)).x(), m_Command->mapToGlobal(QPoint(0, 0)).y());
+      m_CommandSuggestions->setGeometry(inputTop.x(), inputTop.y() - popupHeight - 10, m_CommandBar->width(), popupHeight);
+      const QModelIndex first = m_CommandSuggestionModel->index(0, 0);
+      m_CommandSuggestions->setCurrentIndex(first);
+      m_CommandSuggestions->scrollToTop();
+      m_CommandSuggestions->show();
+      m_CommandSuggestions->raise();
       return;
     }
     if (DynamicInputAcceptsInput()) {
@@ -508,38 +562,26 @@ void EditorWindow::BuildDocks() {
       return;
     }
     m_CommandSuggestionModel->clear();
-    const QString query = text.trimmed();
     const auto suggestions = query.isEmpty()
         ? std::vector<CommandSuggestion>{}
         : FuzzyCommandSuggestions(query.toUtf8().toStdString(), 30);
     for (const auto& suggestion : suggestions) {
       const QString name = QString::fromUtf8(suggestion.name.c_str());
-      QIcon icon = commandIcons.value(name);
-      if (icon.isNull()) {
-        const QString semanticFile = semanticIconNames.value(name);
-        if (!semanticFile.isEmpty()) icon = CadCommandIcon(semanticFile);
-      }
-      if (icon.isNull()) {
-        const QString resourceFile = resourceIcons.value(NormalizedCommandIconName(name));
-        if (!resourceFile.isEmpty()) icon = CadCommandIcon(resourceFile);
-      }
-      if (icon.isNull()) {
-        const QString generated = GeneratedCommandIconFamily(name, QString::fromUtf8(suggestion.description.c_str()));
-        icon = CadCommandIcon("commands/" + generated + ".svg");
-      }
-      commandIcons.insert(name, icon);
-      auto* item = new QStandardItem(icon, name);
+      const QString description = QString::fromUtf8(suggestion.description.c_str());
+      auto* item = new QStandardItem(CadCommandIcon("ribbon:" + CommandIconName(name, description)), name);
       item->setEditable(false);
-      item->setToolTip(QString::fromUtf8(suggestion.description.c_str()));
+      item->setToolTip(description);
+      item->setData(description, kSuggestionDescriptionRole);
+      item->setData(QString::fromUtf8(suggestion.alias.c_str()), kSuggestionAliasRole);
       m_CommandSuggestionModel->appendRow(item);
     }
     const int rows = m_CommandSuggestionModel->rowCount();
     if (rows == 0) { m_CommandSuggestions->hide(); return; }
     const int visibleRows = std::min(rows, 8);
-    const int popupHeight = visibleRows * 32 + 10;
-    const QPoint inputTop = m_Command->mapToGlobal(QPoint(0, 0));
-    m_CommandSuggestions->setGeometry(inputTop.x(), inputTop.y() - popupHeight,
-                                      m_Command->width(), popupHeight);
+    const int popupHeight = visibleRows * m_CommandSuggestions->sizeHintForRow(0) + 12;
+    // As wide as the command line and just above its input.
+    const QPoint inputTop(m_CommandBar->mapToGlobal(QPoint(0, 0)).x(), m_Command->mapToGlobal(QPoint(0, 0)).y());
+    m_CommandSuggestions->setGeometry(inputTop.x(), inputTop.y() - popupHeight - 10, m_CommandBar->width(), popupHeight);
     const QModelIndex first = m_CommandSuggestionModel->index(0, 0);
     m_CommandSuggestions->setCurrentIndex(first);
     m_CommandSuggestions->scrollToTop();
@@ -547,16 +589,18 @@ void EditorWindow::BuildDocks() {
     m_CommandSuggestions->raise();
   });
   connect(m_CommandSuggestions, &QListView::clicked, this, [this](const QModelIndex& index) {
-    if (!index.isValid() || (DynamicInputAcceptsInput())) return;
+    if (!index.isValid()) return;
+    const QString command = index.data(Qt::DisplayRole).toString();
+    if (DynamicInputAcceptsInput() && !command.startsWith('\'')) return;
     if (m_State.activeDrawingIdx == 0) {
       m_CommandSuggestions->hide();
       m_Command->clear();
       m_CommandBar->Append("Open or create a drawing before entering commands.");
       return;
     }
-    const QString command = index.data(Qt::DisplayRole).toString();
     m_CommandSuggestions->hide();
     m_Command->clear();
+    if (m_Viewport) m_Viewport->SetTransparentLiveText({});
     Submit(command);
     m_Command->setFocus(Qt::OtherFocusReason);
   });
@@ -700,7 +744,7 @@ bool EditorWindow::eventFilter(QObject* watched, QEvent* event) {
         });
       }
       m_Command->setFocus(Qt::OtherFocusReason);
-      QKeyEvent input(key->type(), key->key(), key->modifiers(), key->text(), key->isAutoRepeat(), key->count());
+      QKeyEvent input(key->type(), key->key(), key->modifiers(), key->text(), key->isAutoRepeat(), static_cast<quint16>(key->count()));
       QApplication::sendEvent(m_Command, &input);
       key->accept();
       return true;
@@ -722,33 +766,18 @@ void EditorWindow::changeEvent(QEvent* event) {
       toolspace::ApplyDockTitleBarAppearance(layersDock, dark);
     if (auto* alignDock = findChild<QDockWidget*>("alignmentLayoutDock"))
       toolspace::ApplyDockTitleBarAppearance(alignDock, dark);
+    if (auto* outlierDock = findChild<QDockWidget*>("outlierInspector"))
+      toolspace::ApplyDockTitleBarAppearance(outlierDock, dark);
     if (auto* pipePalette = findChild<QDialog*>("pipeFittingPalette"); pipePalette && pipePalette->isVisible())
       ShowPipeFittingPalette();
     ApplySurveyReportsAppearance(dark);
-    ApplyRibbonAppearance(dark);
+    ApplyRibbonAppearance();
     ApplyCommandSuggestionAppearance(m_CommandSuggestions, dark);
     const QIcon searchIcon(QtAsset(dark ? "icons/search_dark.svg" : "icons/search_light.svg"));
     if (auto* search = findChild<QLineEdit*>("recentDrawingSearch"))
       if (auto* icon = search->findChild<QAction*>("recentDrawingSearchIcon")) icon->setIcon(searchIcon);
-    if (auto* search = findChild<QLineEdit*>("recentProjectSearch"))
-      if (auto* icon = search->findChild<QAction*>("recentProjectSearchIcon")) icon->setIcon(searchIcon);
-    for (auto* heading : findChildren<QLabel*>("propertiesSectionHeading"))
-      heading->setStyleSheet(QtPropertiesSectionHeadingStyle(dark));
-    for (auto* value : findChildren<QLabel*>())
-      if (value->property("propertiesReadOnly").toBool())
-        value->setStyleSheet(QString("color:%1; font-weight:500;").arg(QtNeutral(dark, 15)));
-    for (auto* badge : findChildren<QLabel*>()) {
-      const QString axis = badge->property("propertiesAxisBadge").toString();
-      if (axis.isEmpty()) continue;
-      const QString background = axis == "X" ? (dark ? "#663f3c" : QtNeutral(dark, 2))
-          : axis == "Y" ? (dark ? "#3d5e4b" : QtNeutral(dark, 2)) : (dark ? "#394e69" : QtNeutral(dark, 2));
-      const QString color = axis == "X" ? (dark ? "#ff9c91" : "#8f3b35")
-          : axis == "Y" ? (dark ? "#92d9a6" : "#356648") : (dark ? "#9bc2ff" : "#3b5c83");
-      const QString edge = axis == "X" ? (dark ? "#7b4d49" : "#e1c6c3")
-          : axis == "Y" ? (dark ? "#497055" : "#c5d8ca") : (dark ? "#465f7d" : QtNeutral(dark, 5));
-      badge->setStyleSheet(QString("background:%1; color:%2; border:1px solid %3; border-radius:3px; font-weight:600;")
-                               .arg(background, color, edge));
-    }
+    m_PropertiesFingerprint = ~0ull; // its colours and icons are set as it is built
+    if (m_PropertiesScroll) RefreshProperties();
   }
   if (event->type() == QEvent::WindowStateChange) {
     if (auto* grip = findChild<QSizeGrip*>("editorResizeGrip"))
@@ -774,17 +803,6 @@ void EditorWindow::resizeEvent(QResizeEvent* event) {
   QMainWindow::resizeEvent(event);
   if (m_Viewport) m_Viewport->UpdateWindowResizePreviewGeometry();
   UpdateAdaptiveDocks();
-  const bool compact = width() < 1120;
-  if (auto* columns = findChild<QBoxLayout*>("startContentColumns")) {
-    const auto direction = compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
-    if (columns->direction() != direction) columns->setDirection(direction);
-  }
-  if (auto* sidePanel = findChild<QWidget*>("startRightColumn")) {
-    const int maximum = compact ? QWIDGETSIZE_MAX : 370;
-    const int minimum = compact ? 0 : 340;
-    if (sidePanel->maximumWidth() != maximum) sidePanel->setMaximumWidth(maximum);
-    if (sidePanel->minimumWidth() != minimum) sidePanel->setMinimumWidth(minimum);
-  }
 }
 
 void EditorWindow::BeginInteractiveResize() {

@@ -62,9 +62,16 @@ bool Load(const std::filesystem::path& file, const std::string& projectId, Db* o
 /// Creates the folder when it is missing. A failure leaves the previous file untouched.
 bool Save(const std::filesystem::path& file, const Db& db, std::string* err);
 
-/// Same data apart from the label link (which is the drawing's own). Coordinates are compared to
+/// Same data apart from the styles and label, which are each drawing's own (projpts::PointLook). Coordinates are compared to
 /// 1e-7, so converting local->world->local after a document-origin rebase is not read as an edit.
 bool SamePoint(const SurveyPoint& a, const SurveyPoint& b);
+
+/// SamePoint, apart from the shot order. Every row of a point file gets its own shot order, so this is
+/// the test for a point that is given twice: by a repeated row, or by a file or drawing added again.
+bool SamePointIgnoringShotOrder(const SurveyPoint& a, const SurveyPoint& b);
+
+/// Gives \p have the shot order of \p in, the same point given again, when it has none. True when it did.
+bool TakeMissingShotOrder(SurveyPoint* have, const SurveyPoint& in);
 
 /// True when \p local, shifted by (\p ox, \p oy) into world coordinates, is exactly \p baseWorld point
 /// for point and in order. The common "nothing changed this frame" case — no allocation.

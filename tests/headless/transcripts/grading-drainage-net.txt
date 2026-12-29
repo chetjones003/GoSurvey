@@ -1,0 +1,43 @@
+# A fixed rim holds the flat pad's planar move. Point grading can still balance the earthwork.
+NEW
+CMD SURFACECREATE Existing Ground
+CMD SURFACEADDPOINT Existing Ground, 0, 0, 100
+CMD SURFACEADDPOINT Existing Ground, 100, 0, 100
+CMD SURFACEADDPOINT Existing Ground, 100, 100, 100
+CMD SURFACEADDPOINT Existing Ground, 0, 100, 100
+CMD SURFACEREBUILD Existing Ground
+
+CMD FEATURELINE Pad
+CMD 20,20,100
+CMD 60,20,100
+CMD 60,60,100
+CMD 20,60,100
+CMD CLOSE
+ESC
+CMD SELECT
+ESC
+BOX 10 10 70 70 WINDOW
+CMD GRADINGINFILL Lot
+CMD SELECT
+ESC
+CMD DRAIN Inlet, 40, 40, Rim 99
+
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 3, Drainage, Spacing 10
+EXPECT LOG "19 of 19 points drain to an outlet"
+CMD SURFELEV
+CMD 40,40
+EXPECT LOG "Lot: elevation 99.0000"
+ESC
+
+# An infeasible net target must leave the previous grading intact.
+CMD GRADINGRULE Lot, Depth, Pad, 1
+SAVEAS %OUT%/grading-net-before.dwg
+CMD GRADINGOPTIMIZE Existing Ground, Lot, -1000000, Time 3, Drainage, Spacing 10
+EXPECT LOG "nothing changed; the drainage answer misses the net target"
+SAVEAS %OUT%/grading-net-after.dwg
+EXPECT SAMEFILE %OUT%/grading-net-before.dwg %OUT%/grading-net-after.dwg
+CMD GRADINGGROUP Lot, Area Inlet, Pad
+CMD DRAIN Inlet, Remove
+CMD GRADINGGROUP Lot, Unarea Inlet
+EXPECT LOG "removed drainage areas for "Inlet""
+CHECK ALL

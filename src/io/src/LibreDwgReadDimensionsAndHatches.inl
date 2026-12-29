@@ -1,3 +1,64 @@
+// A 2-line angular DIMENSION as the vertex, extension points and arc point of a 3-point one: the angle its arc
+// point lies in. An extension point sits on the arc where the arc meets its line. False when the lines are parallel.
+bool TwoLineAngularAsThreePoint(const Dwg_Entity_DIMENSION_ANG2LN& dim, BITCODE_3BD* vertex, BITCODE_3BD* ext1,
+                                BITCODE_3BD* ext2) {
+  // Group 13-14 is the first line, 15-10 the second (LibreDWG's xline2end), 16 the arc point (its def_pt).
+  const BITCODE_3BD &a0 = dim.xline1start_pt, &a1 = dim.xline1end_pt, &b0 = dim.xline2start_pt, &b1 = dim.xline2end_pt;
+  const double ux = a1.x - a0.x, uy = a1.y - a0.y, vx = b1.x - b0.x, vy = b1.y - b0.y;
+  const double lu = std::hypot(ux, uy), lv = std::hypot(vx, vy), cross = ux * vy - uy * vx;
+  if (!(lu > 1e-9) || !(lv > 1e-9) || !(std::fabs(cross) > 1e-9 * lu * lv)) return false;
+  const double t = ((b0.x - a0.x) * vy - (b0.y - a0.y) * vx) / cross;
+  *vertex = {a0.x + t * ux, a0.y + t * uy, a0.z};
+  const double px = dim.def_pt.x - vertex->x, py = dim.def_pt.y - vertex->y, radius = std::hypot(px, py);
+  if (!(radius > 1e-9)) return false;
+  const auto extension = [&](const BITCODE_3BD& p0, const BITCODE_3BD& p1, double dx, double dy) {
+    const double s0 = (p0.x - vertex->x) * dx + (p0.y - vertex->y) * dy, s1 = (p1.x - vertex->x) * dx + (p1.y - vertex->y) * dy;
+    double along = std::clamp(radius, std::min(s0, s1), std::max(s0, s1));
+    if (!(along > 1e-9)) along = radius;  // the line lies wholly on the vertex's other side
+    return BITCODE_3BD{vertex->x + along * dx, vertex->y + along * dy, a0.z};
+  };
+  const double su = (px * vy - py * vx) * cross < 0.0 ? -1.0 : 1.0, sv = (ux * py - uy * px) * cross < 0.0 ? -1.0 : 1.0;
+  *ext1 = extension(a0, a1, su * ux / lu, su * uy / lu);
+  *ext2 = extension(b0, b1, sv * vx / lv, sv * vy / lv);
+  return true;
+}
+
+// The dimension variables GoSurvey keeps per dimension, by the number AutoCAD's "DSTYLE" list gives them.
+constexpr int kDimClrD = 176, kDimClrE = 177, kDimClrT = 178, kDimADec = 179, kDimAUnit = 275;
+
+// A DIMENSION's own settings over its style: the "DSTYLE" list of (variable, value) pairs in its ACAD XDATA.
+CadDimOverrides ReadDimensionOverrides(Dwg_Data* dwg, const Dwg_Object_Entity* ent) {
+  CadDimOverrides own;
+  const BITCODE_H acad = ent != nullptr && ent->eed != nullptr ? dwg_find_tablehandle(dwg, "ACAD", "APPID") : nullptr;
+  if (acad == nullptr)
+    return own;
+  bool inAcad = false;
+  BITCODE_BL i = 0;
+  for (; i < ent->num_eed; ++i) {
+    if (ent->eed[i].size != 0)  // the first value of each application's data
+      inAcad = ent->eed[i].handle.value == acad->absolute_ref;
+    std::string s;
+    if (inAcad && GosurveyEedCode0String(ent->eed[i].data, &s) && s == "DSTYLE")
+      break;
+  }
+  const auto isShort = [&](BITCODE_BL at) { return ent->eed[at].data != nullptr && ent->eed[at].data->code == 70; };
+  const auto color = [](int aci) { return libredwgcad_detail::ColorToStorage(aci, 0, 0); };
+  for (i += 2; i + 1 < ent->num_eed && isShort(i) && ent->eed[i].size == 0; i += 2) {  // past "DSTYLE" and "{"
+    if (!isShort(i + 1))
+      continue;  // a size, name or handle: not one GoSurvey keeps per dimension
+    const int value = static_cast<std::int16_t>(ent->eed[i + 1].data->u.eed_70.rs);
+    switch (ent->eed[i].data->u.eed_70.rs) {
+      case kDimClrD: own.dimLineColor = color(value); break;
+      case kDimClrE: own.extLineColor = color(value); break;
+      case kDimClrT: own.textColor = color(value); break;
+      case kDimADec: own.angularPrecision = std::clamp(value, -1, 8); break;
+      case kDimAUnit: own.angularUnit = value >= 0 && value <= 4 ? value : -1; break;
+      default: break;
+    }
+  }
+  return own;
+}
+
 // REQ-366 statement 3: Aligned / Linear (rotated or orthogonal) / 3-point Angular read back into
 // the matching CadAnnotation::Kind, points and measured value from the DIMENSION's OWN fields (not
 // the *D block). Returns false if the geometry is degenerate (e.g. coincident extension points),
@@ -12,7 +73,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
     return false;
   CadAnnotation a{};
   a.insZ = common->elevation;
-  a.rotationRad = static_cast<float>(common->text_rotation);
+  a.rotationRad = common->text_rotation;
   // A linear or aligned DIMENSION in a tilted plane (issue #1700), read at the top level of model
   // space: its points (groups 13, 14, 10) are world points and its text point (11) is in the OCS of
   // group 210. They are read in that plane's coordinates, written back here as if in plan (plus the
@@ -27,7 +88,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       (ty == DWG_TYPE_DIMENSION_ALIGNED || ty == DWG_TYPE_DIMENSION_LINEAR || ty == DWG_TYPE_DIMENSION_ANG3PT) &&
       xline1 != nullptr && xline2 != nullptr && centerOrDefPt != nullptr && std::isfinite(dn.x) &&
       std::isfinite(dn.y) && std::isfinite(dn.z) &&
-      !IsFlatNormal(static_cast<float>(dn.x), static_cast<float>(dn.y), static_cast<float>(dn.z)) &&
+      !IsFlatNormal(dn.x, dn.y, dn.z) &&
       ucs::FromNormal({0.0, 0.0, 0.0}, dn, &docs)) {
     const double ox = st.drawing.worldDocumentOriginX, oy = st.drawing.worldDocumentOriginY;
     const auto toPlane = [&](const BITCODE_3BD& w, BITCODE_3BD* out) {
@@ -47,10 +108,10 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
     xline1 = &tiltX1;
     xline2 = &tiltX2;
     centerOrDefPt = &tiltDef;
-    a.nx = static_cast<float>(docs.zAxis.x);
-    a.ny = static_cast<float>(docs.zAxis.y);
-    a.nz = static_cast<float>(docs.zAxis.z);
-    a.insZ = static_cast<float>(tiltDef.z);
+    a.nx = docs.zAxis.x;
+    a.ny = docs.zAxis.y;
+    a.nz = docs.zAxis.z;
+    a.insZ = tiltDef.z;
   }
   if (common->dimstyle != nullptr) {
     Dwg_Object* styleObject = dwg_resolve_handle_silent(dwg, common->dimstyle->absolute_ref);
@@ -58,11 +119,24 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
         styleObject->tio.object->tio.DIMSTYLE)
       a.dimensionStyleName = FromT(dwg, styleObject->tio.object->tio.DIMSTYLE->name);
   }
+  // Text along its line reads upright in the UCS the dimension was drawn in, whose X axis group 51 gives (negated).
+  const double ucsX = std::isfinite(common->horiz_dir) && a.nz == 1.0 && xf.isIdentity() ? -common->horiz_dir : 0.0;
+  const auto alongLine = [&](double angle) { return ucsX + CadDimReadableTextRotation(angle - ucsX); };
   double tmx = 0.0, tmy = 0.0;
   xf.apply(textMidIn->x, textMidIn->y, &tmx, &tmy);
-  a.insX = static_cast<float>(tmx - st.drawing.worldDocumentOriginX);
-  a.insY = static_cast<float>(tmy - st.drawing.worldDocumentOriginY);
+  a.insX = tmx - st.drawing.worldDocumentOriginX;
+  a.insY = tmy - st.drawing.worldDocumentOriginY;
   a.dimTextUserPlaced = true;  // issue #1676: keep the file's text position as drawn
+  // Text somebody moved with "add leader" stands on its landing: only the drawn block says where.
+  if ((common->flag1 & 1) == 0 && xf.isIdentity() && common->block != nullptr && a.nz == 1.0) {
+    Dwg_Object* block = dwg_resolve_handle_silent(dwg, common->block->absolute_ref);
+    for (Dwg_Object* e = block ? get_first_owned_entity(block) : nullptr; e != nullptr; e = get_next_owned_entity(block, e))
+      if (e->fixedtype == DWG_TYPE_MTEXT && e->tio.entity->tio.MTEXT->attachment == 5) {
+        a.insX = e->tio.entity->tio.MTEXT->ins_pt.x - st.drawing.worldDocumentOriginX;
+        a.insY = e->tio.entity->tio.MTEXT->ins_pt.y - st.drawing.worldDocumentOriginY;
+        break;
+      }
+  }
   if (ty == DWG_TYPE_DIMENSION_ALIGNED || ty == DWG_TYPE_DIMENSION_LINEAR) {
     if (xline1 == nullptr || xline2 == nullptr)
       return false;
@@ -88,9 +162,9 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       const double cmx = 0.5 * (a.dimExt1X + a.dimExt2X), cmy = 0.5 * (a.dimExt1Y + a.dimExt2Y);
       a.dimSignedOffset = (dpx - cmx) * n0x + (dpy - cmy) * n0y;
       // The label follows the dimension line, as the DIM commands set it (DIMTIH may still turn it level).
-      float gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0, gmeas = 0;
+      double gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0, gmeas = 0;
       if (CadDimAlignedGeometry(a, &gx1, &gy1, &gx2, &gy2, &gtx, &gty, &gnx, &gny, &gmeas))
-        a.rotationRad = CadDimReadableTextRotation(std::atan2(gty, gtx));
+        a.rotationRad = alongLine(std::atan2(gty, gtx));
     } else {
       a.kind = CadAnnotation::Kind::DimLinear;
       // AutoCAD's rotated linear dimension: the dimension line's angle (group 50), turned through
@@ -110,11 +184,11 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       double lux = 1.0, luy = 0.0;
       CadDimLinearAxis(a.dimLinearRotationRad, &lux, &luy);
       a.dimSignedOffset = (dpx - cmx) * -luy + (dpy - cmy) * lux;
-      float gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0;
+      double gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0;
       double gmeas = 0.0;
       if (!CadDimLinearGeometry(a, &gx1, &gy1, &gx2, &gy2, &gtx, &gty, &gnx, &gny, &gmeas))
         return false;  // no measurable span along the stored angle
-      a.rotationRad = CadDimReadableTextRotation(std::atan2(gty, gtx));
+      a.rotationRad = alongLine(std::atan2(gty, gtx));
     }
   } else if (ty == DWG_TYPE_DIMENSION_ANG3PT) {
     if (centerOrDefPt == nullptr || xline1 == nullptr || xline2 == nullptr)
@@ -136,13 +210,15 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
     dpx -= st.drawing.worldDocumentOriginX;
     dpy -= st.drawing.worldDocumentOriginY;
     a.dimSignedOffset = std::hypot(dpx - a.dimAngVertexX, dpy - a.dimAngVertexY);
-    if (a.dimSignedOffset < 1e-6f)
+    if (a.dimSignedOffset < 1e-6)
       return false;
+    CadDimAngularMeasureSideOf(&a, dpx, dpy);
   } else {
     return false;
   }
+  a.dimOverrides = ReadDimensionOverrides(dwg, ownerEnt);
   const AngleDisplaySettings angle = CadAngleDisplaySettings(st);
-  CadDimRefreshMeasurementText(&a, st.drawing.activeDimensionStyle, angle);
+  CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), angle);
   // A user-overridden DIMENSION text (DXF 1) takes priority over the geometry-derived label
   // above, matching what AutoCAD itself shows for the entity.
   if (common->user_text != nullptr) {
@@ -155,6 +231,8 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
   if (ownerEnt != nullptr) {
     a.annotative = ImportEedMarksAnnotative(dwg, ownerEnt);
     ImportAnnotativeVisibilityFromEntityEed(ownerEnt, &a.annotativeVisibleScaleNames);
+    DwgImportAnnotativeScaleNames(dwg, ownerEnt, &a.annotativeVisibleScaleNames);
+    a.annotative = a.annotative || !a.annotativeVisibleScaleNames.empty();
   }
   st.drawing.cadAnnotations.push_back(a);
   st.drawing.cadAnnotationAttrs.push_back(at);
@@ -177,12 +255,12 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
   ucs::Ucs ocs;
   const ray3d::Vec3 extr{h->extrusion.x, h->extrusion.y, h->extrusion.z};
   const bool tilted = std::isfinite(extr.x) && std::isfinite(extr.y) && std::isfinite(extr.z) &&
-                      !IsFlatNormal(static_cast<float>(extr.x), static_cast<float>(extr.y), static_cast<float>(extr.z)) &&
+                      !IsFlatNormal(extr.x, extr.y, extr.z) &&
                       ucs::FromNormal({0.0, 0.0, 0.0}, extr, &ocs);
   if (tilted) {
-    region.nx = static_cast<float>(ocs.zAxis.x);
-    region.ny = static_cast<float>(ocs.zAxis.y);
-    region.nz = static_cast<float>(ocs.zAxis.z);
+    region.nx = ocs.zAxis.x;
+    region.ny = ocs.zAxis.y;
+    region.nz = ocs.zAxis.z;
   }
   auto pushWorld = [&](double wx, double wy) {
     double wz = elev;
@@ -218,8 +296,15 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
         endLoop();
         continue;
       }
-      for (BITCODE_BL vi = 0; vi < path.num_segs_or_paths; ++vi)
-        pushWorld(path.polyline_paths[vi].point.x, path.polyline_paths[vi].point.y);
+      for (BITCODE_BL vi = 0; vi < path.num_segs_or_paths; ++vi) {
+        const Dwg_HATCH_PolylinePath& a = path.polyline_paths[vi];
+        const Dwg_HATCH_PolylinePath& b = path.polyline_paths[(vi + 1) % path.num_segs_or_paths];
+        if (path.bulges_present && std::isfinite(a.bulge) && std::fabs(a.bulge) > 1e-9)  // an arc edge: its chords' starts
+          ForEachBulgeChord(a.point.x, a.point.y, b.point.x, b.point.y, a.bulge, 24,
+                            [&](double x, double y, double, double) { pushWorld(x, y); });
+        else
+          pushWorld(a.point.x, a.point.y);
+      }
     } else if (path.segs != nullptr) {
       for (BITCODE_BL si = 0; si < path.num_segs_or_paths; ++si) {
         const Dwg_HATCH_PathSeg& seg = path.segs[si];
@@ -257,8 +342,8 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
     region.patternName = FromT(dwg, h->name);
     if (region.patternName.empty())
       region.patternName = "ANSI31";
-    region.patternAngleDeg = static_cast<float>(h->angle * (180.0 / kPi));
-    region.patternScale = h->scale_spacing > 0.0 ? static_cast<float>(h->scale_spacing) : 1.f;
+    region.patternAngleDeg = h->angle * (180.0 / kPi);
+    region.patternScale = h->scale_spacing > 0.0 ? static_cast<double>(h->scale_spacing) : 1.0;
   }
   if (!xf.isIdentity()) {
     // Inside a turned or scaled block insert (issue #1700) the hatch's plane and its pattern turn with
@@ -283,13 +368,13 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
       const ray3d::Vec3 n{c0 * ux - s0 * uy, s0 * ux + c0 * uy, ocs.zAxis.z};
       const double len = ray3d::Length(n);
       if (len > 1e-12 && std::isfinite(len)) {
-        region.nx = static_cast<float>(n.x / len);
-        region.ny = static_cast<float>(n.y / len);
-        region.nz = static_cast<float>(n.z / len);
+        region.nx = n.x / len;
+        region.ny = n.y / len;
+        region.nz = n.z / len;
       }
     }
     if (!region.patternName.empty())  // the spacing scales with the insert, as SCALE scales it
-      region.patternScale = static_cast<float>(static_cast<double>(region.patternScale) * std::sqrt(std::fabs(xf.sx * xf.sy)));
+      region.patternScale = static_cast<double>(region.patternScale) * std::sqrt(std::fabs(xf.sx * xf.sy));
     ucs::Ucs after;
     if (!region.patternName.empty() && ray3d::Length(dir1) > 1e-12 &&
         ucs::FromNormal({0.0, 0.0, 0.0}, {region.nx, region.ny, region.nz}, &after))
@@ -328,10 +413,10 @@ void AnchorMtextBox(CadAnnotation& annotation, double textHeight, double rotatio
   const double c = std::cos(rotationRad), s = std::sin(rotationRad);
   const double cornerX = annotation.insX + left * c - top * s;
   const double cornerY = annotation.insY + left * s + top * c;
-  annotation.boxMinX = static_cast<float>(cornerX);
-  annotation.boxMaxY = static_cast<float>(cornerY);
-  annotation.boxMaxX = static_cast<float>(cornerX + width);
-  annotation.boxMinY = static_cast<float>(cornerY - height);
+  annotation.boxMinX = cornerX;
+  annotation.boxMaxY = cornerY;
+  annotation.boxMaxX = cornerX + width;
+  annotation.boxMinY = cornerY - height;
   annotation.mtextAttach = attach;
 }
 
@@ -343,9 +428,9 @@ const SurveyPointLabelStyleDefinition* FindSurveyLabelStyle(
   return nullptr;
 }
 
-float CivilLabelTextHeightWorld(const AppCommandState& st, const SurveyPointLabelStyleDefinition* style,
-                                float fallbackPaperInches) {
-  const float paperInches = style != nullptr && style->textHeightPlottedInches > 0.f ?
+double CivilLabelTextHeightWorld(const AppCommandState& st, const SurveyPointLabelStyleDefinition* style,
+                                double fallbackPaperInches) {
+  const double paperInches = style != nullptr && style->textHeightPlottedInches > 0.f ?
       style->textHeightPlottedInches : fallbackPaperInches;
   return paperInches * std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
 }

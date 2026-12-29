@@ -2,7 +2,7 @@
 # Usage: cmake -DRES_SRC=<dir> -DCSMAP_SRC=<dir> -DOUT=<dir> -P cmake/StageResourcesFast.cmake
 file(MAKE_DIRECTORY "${OUT}/layouts")
 
-foreach(_f default-template.gst whats-new.md whats-new-bg.png splash-bg.png qt-splash-bg.png)
+foreach(_f default-template.gst whats-new.md whats-new-bg.png splash-bg.png qt-splash-bg.png qt-splash-glow.png qt-splash-station.png)
   if(EXISTS "${RES_SRC}/${_f}")
     configure_file("${RES_SRC}/${_f}" "${OUT}/${_f}" COPYONLY)
   endif()
@@ -29,7 +29,7 @@ function(_mirror_dir src_dir dst_dir)
   endif()
 endfunction()
 
-foreach(_d icons hatches linetypes blocks fonts drawing-templates wiki whats-new)
+foreach(_d icons hatches linetypes blocks fonts drawing-templates field-code-templates wiki whats-new)
   if(EXISTS "${RES_SRC}/${_d}")
     _mirror_dir("${RES_SRC}/${_d}" "${OUT}/${_d}")
   endif()

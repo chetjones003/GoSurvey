@@ -12,12 +12,16 @@
 #include <E57SimpleWriter.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <thread>
 #include <vector>
 
+#include "CadCommandsInternal.hpp"
+#include "CadCoordinateFrame.hpp"
+#include "GoSurvey/PointCloud/Cache.hpp"
 #include "io/src/CadPointCloudE57.hpp"
 
 using Catch::Approx;
@@ -41,11 +45,10 @@ void RemoveWithRetry(const std::filesystem::path &path) {
   }
 }
 
-/// Writes a small E57 with `count` points on a line, plus RGB colour, using the vendored writer.
-void WriteFixtureE57(const std::filesystem::path &path, int count) {
-  e57::Writer writer(path.string(), e57::WriterOptions{});
-
+/// Adds a scan with `count` points on a line, plus RGB colour, using the vendored writer.
+void AddScan(e57::Writer &writer, int count, const e57::RigidBodyTransform &pose) {
   e57::Data3D header;
+  header.pose = pose;
   header.pointFields.cartesianXField = true;
   header.pointFields.cartesianYField = true;
   header.pointFields.cartesianZField = true;
@@ -76,7 +79,34 @@ void WriteFixtureE57(const std::filesystem::path &path, int count) {
       writer.SetUpData3DPointsData(scanIndex, static_cast<std::size_t>(count), buffers);
   vectorWriter.write(static_cast<std::size_t>(count));
   vectorWriter.close();
+}
+
+/// Writes a small E57 with a scan for each of \p poses.
+void WriteFixtureE57(const std::filesystem::path &path, int count,
+                     const std::vector<e57::RigidBodyTransform> &poses = {e57::RigidBodyTransform::identity()}) {
+  e57::Writer writer(path.string(), e57::WriterOptions{});
+  for (const e57::RigidBodyTransform &pose : poses) AddScan(writer, count, pose);
   writer.Close();
+}
+
+void Attach(AppCommandState &st, const std::filesystem::path &path) {
+  std::vector<std::string> log;
+  REQUIRE(StartPointCloudImportAsync(st, path.string(), log));
+  for (int i = 0; i < 1000 && st.pointCloudImportAsync; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    TickPointCloudImport(st, log);
+  }
+  REQUIRE_FALSE(st.pointCloudImportAsync);
+  REQUIRE_FALSE(st.drawing.cadPointClouds.empty());
+}
+
+/// Whether \p cloud has a point at \p x, \p y, \p z of the world.
+bool HasPointAt(const AppCommandState &st, const CadPointCloud &cloud, double x, double y, double z) {
+  for (std::size_t i = 0; i + 2 < cloud.pointsXyz.size(); i += 3)
+    if (std::fabs(cloud.pointsXyz[i] + st.drawing.worldDocumentOriginX - x) < 1e-4 &&
+        std::fabs(cloud.pointsXyz[i + 1] + st.drawing.worldDocumentOriginY - y) < 1e-4 && std::fabs(cloud.pointsXyz[i + 2] - z) < 1e-4)
+      return true;
+  return false;
 }
 
 }  // namespace
@@ -134,4 +164,82 @@ TEST_CASE("ReadE57File: an empty path is refused without crashing", "[pointcloud
   const auto result = pointcloud_e57::ReadE57File("");
   CHECK_FALSE(result.ok);
   CHECK_FALSE(result.errorMessage.empty());
+}
+
+TEST_CASE("An attached E57 is where its scans stood, in the units of the drawing", "[pointcloud][e57]") {
+  const auto path = TempE57Path("gosurvey_test_fixture_poses.e57");
+  const auto cache = std::filesystem::path(path.string() + pointcloud_e57::kPlacedCacheSuffix);
+  const auto older = std::filesystem::path(path.string() + ".gscloud");
+  RemoveWithRetry(cache);
+  RemoveWithRetry(older);
+  // The second one is turned a quarter to the left. Point i of a scan is at i, 2i, 3i of its own.
+  e57::RigidBodyTransform first, second;
+  first.translation = {88000.0, 434000.0, 7.0};
+  second.translation = {88100.0, 434050.0, 9.0};
+  second.rotation = {std::sqrt(0.5), 0.0, 0.0, std::sqrt(0.5)};
+  WriteFixtureE57(path, 20, {first, second});
+  const double unit = GENERATE(1.0, 1.0 / 0.3048);  // meters, feet
+
+  AppCommandState st;
+  st.drawing.drawingInsUnits = unit == 1.0 ? 6 : 2;
+  const double unitUsed = unit == 1.0 ? 1.0 : 1.0 / GoSurvey::Core::MetersPerInsUnit(2, CadUsSurveyFoot(st));
+  const auto inPlace = [&](const AppCommandState &in, const CadPointCloud &cloud) {
+    CHECK(cloud.pointCount() == 40);
+    CHECK(HasPointAt(in, cloud, 88010.0 * unitUsed, 434020.0 * unitUsed, 37.0 * unitUsed));
+    CHECK(HasPointAt(in, cloud, 88080.0 * unitUsed, 434060.0 * unitUsed, 39.0 * unitUsed));
+  };
+  Attach(st, path);
+  inPlace(st, *st.drawing.cadPointClouds.front());
+  CHECK(std::fabs(st.drawing.cadPointClouds.front()->placement.origin[1]) < 1000.0);  // near the drawing's own origin
+  CHECK(st.pendingZoomExtents);
+
+  // Into a drawing that already keeps its numbers about some other place, and has the scan from before its setups were put in
+  // place. Work can be drawn on that one, so it stays as it is, and so does its cache.
+  std::filesystem::rename(cache, older);
+  auto before = std::make_shared<CadPointCloud>(*st.drawing.cadPointClouds.front());
+  before->cloudCachePath = older.string();
+  st.drawing.cadPointClouds.front() = before;
+  st.pointCloudOpenCaches.clear();
+  const auto written = std::filesystem::last_write_time(older);
+  st.pendingZoomExtents = false;
+  CadCoord::ApplyDocumentOriginRebase(st, 5000.0, 6000.0, nullptr);
+  Attach(st, path);
+  REQUIRE(st.drawing.cadPointClouds.size() == 2);
+  inPlace(st, *st.drawing.cadPointClouds.back());
+  CHECK(st.drawing.cadPointClouds.back()->cloudCachePath == cache.string());
+  CHECK(st.drawing.cadPointClouds.front()->cloudCachePath == older.string());
+  CHECK_FALSE(st.drawing.cadPointClouds.front()->sampleStale);
+  CHECK(std::filesystem::last_write_time(older) == written);
+  CHECK_FALSE(st.pendingZoomExtents);
+
+  // Undone, the drawing is as empty as it was.
+  AppCommandState fresh;
+  Attach(fresh, path);
+  REQUIRE(fresh.drawing.worldDocumentOriginX != 0.0);
+  std::vector<std::string> log;
+  DoUndo(fresh, log);
+  CHECK(fresh.drawing.cadPointClouds.empty());
+  CHECK(fresh.drawing.worldDocumentOriginX == 0.0);
+
+  // While a command holds a point the drawing stays under it.
+  AppCommandState busy;
+  busy.drawing.drawingInsUnits = st.drawing.drawingInsUnits;
+  const auto type = [&](const char *line) {
+    char buf[64]{};
+    std::snprintf(buf, sizeof(buf), "%s", line);
+    ProcessCommandLineSubmit(buf, static_cast<int>(sizeof(buf)), busy, log);
+  };
+  type("LINE");
+  type("1,2");
+  Attach(busy, path);
+  CHECK(busy.drawing.worldDocumentOriginX == 0.0);
+  CHECK_FALSE(busy.pendingZoomExtents);
+  CancelActiveCommand(busy, log);
+  TickPointCloudImport(busy, log);
+  CHECK(busy.drawing.worldDocumentOriginX != 0.0);
+  CHECK(busy.pendingZoomExtents);
+  inPlace(busy, *busy.drawing.cadPointClouds.back());
+  RemoveWithRetry(path);
+  RemoveWithRetry(cache);
+  RemoveWithRetry(older);
 }

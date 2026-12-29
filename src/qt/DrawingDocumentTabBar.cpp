@@ -11,7 +11,7 @@
 #include <algorithm>
 
 namespace {
-constexpr double kTabRadius = 4.0;
+constexpr double kTabRadius = 6.0;
 constexpr int kTabPadLeft = 12;
 constexpr int kTabPadRight = 8;
 constexpr int kCloseSize = 16;
@@ -82,9 +82,9 @@ DrawingDocumentTabBar::DrawingDocumentTabBar(QWidget* parent, Kind kind) : QTabB
   setDrawBase(false);
   setExpanding(false);
   setTabsClosable(kind == Kind::Document);
-  setElideMode(Qt::ElideRight);
+  setElideMode(kind == Kind::Space ? Qt::ElideNone : Qt::ElideRight);
   setUsesScrollButtons(true);
-  setFixedHeight(kind == Kind::Document ? 30 : 23);
+  setFixedHeight(kind == Kind::Document ? 30 : 24);
   if (kind == Kind::Space) setShape(QTabBar::RoundedSouth);
 }
 
@@ -100,7 +100,7 @@ QSize DrawingDocumentTabBar::tabSizeHint(int index) const {
 // Exactly the tabs' width, so what follows the bar sits right beside the last tab.
 QSize DrawingDocumentTabBar::sizeHint() const {
   QSize size = QTabBar::sizeHint();
-  if (m_Kind == Kind::Space && count() > 0) {
+  if (count() > 0) {
     int width = 2;
     for (int i = 0; i < count(); ++i) width += tabSizeHint(i).width();
     size.setWidth(width);

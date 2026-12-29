@@ -29,7 +29,7 @@ for a compact list inside the program.
 | `PDMODE` | — | CAD point display mode | [[Commands/pdmode]] |
 | `PDSIZE` | — | CAD point display size | [[Commands/pdsize]] |
 | `POINT` | — | Place CAD point markers (`PDMODE` / `PDSIZE`) | [[Commands/point]] |
-| `POLYLINE` | `PL` | Draw a connected polyline | [[Commands/polyline]] |
+| `POLYLINE` | `PL`, `PLINE` | Draw a connected polyline | [[Commands/polyline]] |
 | `RECT` | `RECTANG`, `RECTANGLE` | Draw a rectangle (two opposite corners, or a corner with a length and width) | [[Commands/rect]] |
 | `REVCLOUD` | — | Revision cloud: click corners round an area, or convert a closed shape | [[Commands/revcloud]] |
 | `SPLINE` | `SPL` | Draw a NURBS spline (Fit or CV) | [[Commands/spline]] |
@@ -46,8 +46,8 @@ for a compact list inside the program.
 | `ISOLINES` | — | Curves drawn around a curved solid face: ISOLINES [0-256], or bare to report | [[Commands/isolines]] |
 | `LOFT` | `LFT` | Loft a solid through two or more selected closed polylines or circles, in pick order | [[Commands/loft]] |
 | `MASSPROP` | `MASSPROPERTIES`, `SOLIDMASSPROP`, `MASSP` | Mass properties of every solid: volume, area, centroid, inertia, principal axes | [[Commands/massprop]] |
-| `PIPECATALOG` | `PCAT` | Look up a fitting in the library: PIPECATALOG <part type> <size> [class] | [[Commands/pipecatalog]] |
-| `PIPEFIT` | `PFIT` | Place a catalog fitting on the selected pipe run: PIPEFIT <part type> | [[Commands/pipefit]] |
+| `PIPECATALOG` | `PCAT` | Look up a fitting in the library: PIPECATALOG <part type> <size> [second size] [class] | [[Commands/pipecatalog]] |
+| `PIPEFIT` | `PFIT` | Place a catalog fitting on the selected pipe run: PIPEFIT <part type> [second size] | [[Commands/pipefit]] |
 | `PIPEJOIN` | `PJOIN` | Join two selected pipe runs of the same size and class | [[Commands/pipejoin]] |
 | `PIPEPALETTE` | `PIPEPAL` | Toggle the Pipe Fittings palette | [[Commands/pipepalette]] |
 | `PIPEPROP` | `PPROP` | Change nominal size and pressure class on selected pipe runs: PIPEPROP <size> [class] | [[Commands/pipeprop]] |
@@ -143,6 +143,7 @@ for a compact list inside the program.
 | Command | Aliases | Description | Details |
 |---|---|---|---|
 | `CROSSHAIR3D` | `CURSOR3D`, `XHAIR3D` | 3D crosshair cursor showing the UCS axes: ON / OFF | [[Commands/crosshair3d]] |
+| `FINDOUTLIERS` | — | Drawing Outliers panel: find stray objects far from the main drawing | [[Commands/findoutliers]] |
 | `FOV` | `LENS` | Perspective field of view, in degrees | [[Commands/fov]] |
 | `GIZMO` | — | What the 3D gizmo does: GIZMO MOVE \| ROTATE \| SCALE | [[Commands/gizmo]] |
 | `ORBIT` | `3DORBIT`, `3DO` | Free orbit the model view (drag with the left mouse button) | [[Commands/orbit]] |
@@ -154,6 +155,7 @@ for a compact list inside the program.
 | `UCSFOLLOW` | — | 0 = changing the UCS leaves the view alone; 1 = it switches to a plan view | [[Commands/ucsfollow]] |
 | `VIEW` | `V`, `DDVIEW` | Named views: VIEW [Save/Restore/Delete/?] <name>, or VIEW alone for the View Manager | [[Commands/view]] |
 | `VISUALSTYLE` | `VS`, `VSCURRENT` | Viewport visual style: 2D / HIDDEN / SHADED | [[Commands/visualstyle]] |
+| `ZOOM` | `Z` | Zoom the view: All, Center, Extents, Object, Previous, Scale (nX/nXP), or Window | [[Commands/zoom]] |
 | `ZOOMEXTENTS` | `ZE` | Zoom to drawing extents | [[Commands/zoomextents]] |
 | `ZOOMWINDOW` | `ZW` | Zoom to a window | [[Commands/zoomwindow]] |
 
@@ -176,12 +178,19 @@ for a compact list inside the program.
 | `CREATEPOINTS` | `CRTPTS` | Create survey points | [[Commands/createpoints]] |
 | `DIST` | `DI` | 3D distance between two points: dX, dY, dZ, slope distance | [[Commands/dist]] |
 | `EXPORTPOINTS` | `EXPPTS` | Export survey points | [[Commands/exportpoints]] |
+| `F2FDETACH` | — | Detach selected Field-to-Finish linework into ordinary editable geometry | [[Commands/f2fdetach]] |
+| `F2FLIBRARY` | `CODELIBRARY` | Edit the Field-to-Finish code library | [[Commands/f2flibrary]] |
+| `F2FREBUILD` | `FIELDTOFINISH` | Rebuild live Field-to-Finish linework and symbols from point codes | [[Commands/f2frebuild]] |
+| `F2FRELINK` | — | Clear detached Field-to-Finish overrides and rebuild all strings | [[Commands/f2frelink]] |
+| `F2FSURFACE` | `F2FGROUND` | Create or link a live TIN surface driven by Field-to-Finish ground points and breaklines | [[Commands/f2fsurface]] |
+| `F2FTEMPLATE` | `F2FTEMPLATES`, `CODETEMPLATE` | Open the Field-to-Finish Template Creator window (Excel, Google Sheets, JSON code sets) | [[Commands/f2ftemplate]] |
+| `FIELDREVIEW` | `F2FREVIEW` | Open the Field Review panel to inspect and fix suspicious field shots | [[Commands/fieldreview]] |
 | `ID` | — | Identify point coordinates | [[Commands/id]] |
 | `IMPORTPOINTS` | `IMPPTS` | Import survey points | [[Commands/importpoints]] |
 | `INVERSE` | `INV` | Inverse between two points | [[Commands/inverse]] |
 | `LIST` | `LI` | List type, layer, space and geometry of selected objects | [[Commands/list]] |
 | `SURFELEV` | `SE` | Surface elevation at a point; grade between two | [[Commands/surfelev]] |
-| `TRAVERSE` | `TRAV`, `TRAVERSEEDITOR` | Open the Traverse Editor | [[Commands/traverse]] |
+| `LSAEDITOR` | `LSA`, `TRAVERSE`, `TRAV`, `TRAVERSEEDITOR` | Open the LSA Editor | [[Commands/traverse]] |
 | `VIEWPOINTS` | `VWPTS` | View / edit survey points | [[Commands/viewpoints]] |
 
 ### Alignments
@@ -251,14 +260,17 @@ for a compact list inside the program.
 | `DESIGNATEBOUNDARY` | `DBD` | Add a picked closed polyline as a surface boundary (outer/hide/show/clip) | [[Commands/designateboundary]] |
 | `DESIGNATEBREAKLINE` | `DBL` | Add a picked line/polyline as a surface breakline | [[Commands/designatebreakline]] |
 | `DESIGNATECONTOUR` | `DCON` | Add a picked line/polyline as a surface contour source | [[Commands/designatecontour]] |
+| `DRAIN` | — | Place a drain for Grading Optimization: DRAIN <name>, <x>, <y>[, Rim <elev> / Range <low> <high>][, Sump <depth> <radius>] | [[Commands/drain]] |
 | `DRAPE` | — | Drape selected geometry onto a surface: DRAPE <surface>[, LINK] | [[Commands/drape]] |
 | `DRAPELINKS` | — | List entities linked to follow surface rebuilds | [[Commands/drapelinks]] |
 | `EXTRACT` | — | Bake a surface's displayed contours into polylines: EXTRACT <surface>[, <layer>] | [[Commands/extract]] |
 | `FLELEV` | — | Feature line elevations: FLELEV <n> [SET\|GRADEAHEAD\|GRADEBACK\|RAISE\|INSERT\|DELETE …] | [[Commands/flelev]] |
 | `FLELEVEDIT` | — | Open the feature line elevation editor: FLELEVEDIT [<n>] | [[Commands/flelevedit]] |
 | `GRADING` | `GRD` | Side slopes from a feature line out to a surface, giving the daylight line | [[Commands/grading]] |
-| `GRADINGGROUP` | — | Grading group: GRADINGGROUP <name>[, Add/Remove/List] with selected gradings | [[Commands/gradinggroup]] |
+| `GRADINGGROUP` | — | Grading group: GRADINGGROUP <name>[, Add/Remove/List/Mode <m>/Edge <e>/Lock <x> <y>/Unlock <x> <y>] with selected gradings | [[Commands/gradinggroup]] |
 | `GRADINGINFILL` | — | Create a grading infill from selected closed feature lines: GRADINGINFILL <group> | [[Commands/gradinginfill]] |
+| `GRADINGRULE` | — | Rules Grading Optimization judges a group by: GRADINGRULE <group>[, List \| <rule>[, Should] \| Remove/Must/Should, <n>] | [[Commands/gradingrule]] |
+| `GRADINGOPTIMIZE` | — | Move a grading group's members to balance cut and fill with the least earthwork: GRADINGOPTIMIZE <ground>, <group>[, <net yd3>][, Preview][, Rigid/Redaylight][, Tolerance <yd3>][, Ponding <ft>][, Time <s>][, Answer <n>] | [[Commands/gradingoptimize]] |
 | `MOVETOSURFACE` | — | Move selected block references to a surface: MOVETOSURFACE <surface> | [[Commands/movetosurface]] |
 | `PADSOLID` | `PAD` | Build cut and fill solids for a building pad: PADSOLID [<surface>, <pad elevation>] | [[Commands/padsolid]] |
 | `QUICKPROFILE` | `QPROF` | Quick profile along two points: QUICKPROFILE <surface>[, <x1>, <y1>, <x2>, <y2>] | [[Commands/quickprofile]] |
@@ -375,13 +387,13 @@ for a compact list inside the program.
 | `GEOREORIENTMARKER` | — | Set the geographic marker: a design point, then north | [[Commands/georeorientmarker]] |
 | `HELP` | — | Show command help | — |
 | `INSUNITS` | — | Show or set the drawing unit | [[Commands/insunits]] |
-| `OPENPACK` | — | Open Packed Project: unpack a .gspack into a folder and open it | [[Commands/openpack]] |
+| `OPENPACK` | — | Open a project you were sent: unpack a .gspack into a folder of its own and open it | [[Commands/openpack]] |
 | `OPTIONS` | `OP`, `SETTINGS` | Open the Options dialog | [[Commands/options]] |
-| `PACKPROJECT` | — | Pack Project: write the whole project as one .gspack file | [[Commands/packproject]] |
+| `PACKPROJECT` | — | Share Project: put the whole project in one .gspack file to send | [[Commands/packproject]] |
 | `PROJECTHEALTH` | — | Project Health: linked, missing and unsaved files | [[Commands/projecthealth]] |
 | `PROJECTSETTINGS` | — | Project Settings: the project's coordinate system, units and defaults | [[Commands/projectsettings]] |
 | `TOOLSPACE` | `TS` | Open the Toolspace: TOOLSPACE [PROJECT\|PROSPECTOR\|SETTINGS\|LIST\|CLOSE] | [[Commands/toolspace]] |
-| `TURNOVER` | — | Create Turnover: record which files were handed to whom, and when | [[Commands/turnover]] |
+| `TURNOVER` | — | Create Turnover: put sheets, drawings and points in one ZIP to send, and record who got what, and when | [[Commands/turnover]] |
 | `UNITS` | `UN`, `DDUNITS` | Drawing units: display precision & angle format | [[Commands/units]] |
 
 ### Import and reference geometry
@@ -401,6 +413,27 @@ for a compact list inside the program.
 | `PDFSPLIT` | — | Save chosen pages of the open PDF as a new PDF | [[Commands/pdfsplit]] |
 | `PDFVIEW` | `PV` | Open a PDF in the built-in viewer (REQ-387) | [[Commands/pdfview]] |
 | `POINTCLOUDATTACH` | `IMPORTPOINTCLOUD` | Import a point cloud (E57, PTS, PTX, LAS or LAZ) as reference geometry | [[Commands/pointcloudattach]] |
+| `POINTCLOUDCLASS` | `PCCLASS` | Give scan points a class, by rectangle, polygon or box | [[Commands/pointcloudclass]] |
+| `POINTCLOUDCLASSES` | `PCCLASSES` | Show, hide and color scan points by class | [[Commands/pointcloudclasses]] |
+| `POINTCLOUDCLIP` | `PCCLIP` | Show only part of a point cloud: rectangle, polygon or 3D box | [[Commands/pointcloudclip]] |
+| `POINTCLOUDCLASH` | `PCCLASH` | List what of the design runs into a scan or comes too close to it | [[Commands/pointcloudclash]] |
+| `POINTCLOUDCOMPARE` | `PCCOMPARE` | Color a scan by how far it is from a surface, solids or pipes, with a report | [[Commands/pointcloudcompare]] |
+| `POINTCLOUDEDGE` | `PCEDGE` | Follow a curb, a pavement edge or a break in the ground in a scan | [[Commands/pointcloudedge]] |
+| `POINTCLOUDFACE` | `PCFACE` | Outline a flat face in a scan, and draw where faces meet | [[Commands/pointcloudface]] |
+| `POINTCLOUDFIT` | `PCFIT` | Move a scan onto control points or onto another scan, with a report | [[Commands/pointcloudfit]] |
+| `POINTCLOUDFLANGE` | `PCFLANGE` | Place a standard flange or nozzle on a scanned one | [[Commands/pointcloudflange]] |
+| `POINTCLOUDGRID` | `PCGRID` | Make survey points from a scan at the crossings of a grid | [[Commands/pointcloudgrid]] |
+| `POINTCLOUDGROUND` | `PCGROUND` | Find the ground in a scan | [[Commands/pointcloudground]] |
+| `POINTCLOUDPIPE` | `PCPIPE` | Follow a scanned pipe and draw it as a pipe run with its flanges | [[Commands/pointcloudpipe]] |
+| `POINTCLOUDPOINT` | `PCPOINT` | Make a survey point at each scan point clicked | [[Commands/pointcloudpoint]] |
+| `POINTCLOUDPOLE` | `PCPOLE` | Measure a scanned pole, tree or sign, draw it and put a survey point at its foot | [[Commands/pointcloudpole]] |
+| `POINTCLOUDSLICE` | `PCSLICE` | Show only a thin slice of the scans, to draw on | [[Commands/pointcloudslice]] |
+| `POINTCLOUDSTEEL` | `PCSTEEL` | Find the AISC or European shape of a scanned member and draw it | [[Commands/pointcloudsteel]] |
+| `POINTCLOUDSTRAY` | `PCSTRAY` | Find stray scan points, mark them as Noise and hide them | [[Commands/pointcloudstray]] |
+| `POINTCLOUDSURFACE` | `PCSURFACE` | Make a surface from a scan and keep the two linked | [[Commands/pointcloudsurface]] |
+| `POINTCLOUDTANK` | `PCTANK` | Measure a scanned tank or vessel, with its volume by height, and draw it | [[Commands/pointcloudtank]] |
+| `POINTCLOUDTHIN` | `PCTHIN` | Thin a point cloud to one point in each cube of a size | [[Commands/pointcloudthin]] |
+| `POINTCLOUDUNCLIP` | `PCUNCLIP` | Take off the last clip, or all of them | [[Commands/pointcloudunclip]] |
 
 ### Diagnostics
 
@@ -455,6 +488,7 @@ for a compact list inside the program.
 | `CREATESAMPLELINES` | — | [[Commands/createsamplelines]] |
 | `CREATESECTIONSHEETS` | — | [[Commands/createsectionsheets]] |
 | `CREATEDESIGNPROFILE` | — | [[Commands/createdesignprofile]] |
+| `DRAIN` | — | [[Commands/drain]] |
 | `DRAPE` | — | [[Commands/drape]] |
 | `DRAPELINKS` | — | [[Commands/drapelinks]] |
 | `DRAWINGSETTINGS` | `EDITDRAWINGSETTINGS` | [[Commands/drawingsettings]] |
@@ -471,6 +505,8 @@ for a compact list inside the program.
 | `GRADING` | `GRD` | [[Commands/grading]] |
 | `GRADINGGROUP` | — | [[Commands/gradinggroup]] |
 | `GRADINGINFILL` | — | [[Commands/gradinginfill]] |
+| `GRADINGOPTIMIZE` | — | [[Commands/gradingoptimize]] |
+| `GRADINGRULE` | — | [[Commands/gradingrule]] |
 | `IMAGEATTACH` | — | [[Commands/imageattach]] |
 | `IMPORTLANDXML` | — | [[Commands/importlandxml]] |
 | `INSUNITS` | — | [[Commands/insunits]] |
@@ -497,6 +533,27 @@ for a compact list inside the program.
 | `PIPESPLIT` | `PSPLIT` | [[Commands/pipesplit]] |
 | `PIPESYS` | `PIPENET`, `PIPINGSYSTEM` | [[Commands/pipesys]] |
 | `POINTCLOUDATTACH` | `IMPORTPOINTCLOUD` | [[Commands/pointcloudattach]] |
+| `POINTCLOUDCLASS` | `PCCLASS` | [[Commands/pointcloudclass]] |
+| `POINTCLOUDCLASSES` | `PCCLASSES` | [[Commands/pointcloudclasses]] |
+| `POINTCLOUDCLIP` | `PCCLIP` | [[Commands/pointcloudclip]] |
+| `POINTCLOUDCLASH` | `PCCLASH` | [[Commands/pointcloudclash]] |
+| `POINTCLOUDCOMPARE` | `PCCOMPARE` | [[Commands/pointcloudcompare]] |
+| `POINTCLOUDEDGE` | `PCEDGE` | [[Commands/pointcloudedge]] |
+| `POINTCLOUDFACE` | `PCFACE` | [[Commands/pointcloudface]] |
+| `POINTCLOUDFIT` | `PCFIT` | [[Commands/pointcloudfit]] |
+| `POINTCLOUDFLANGE` | `PCFLANGE` | [[Commands/pointcloudflange]] |
+| `POINTCLOUDGRID` | `PCGRID` | [[Commands/pointcloudgrid]] |
+| `POINTCLOUDGROUND` | `PCGROUND` | [[Commands/pointcloudground]] |
+| `POINTCLOUDPIPE` | `PCPIPE` | [[Commands/pointcloudpipe]] |
+| `POINTCLOUDPOINT` | `PCPOINT` | [[Commands/pointcloudpoint]] |
+| `POINTCLOUDPOLE` | `PCPOLE` | [[Commands/pointcloudpole]] |
+| `POINTCLOUDSLICE` | `PCSLICE` | [[Commands/pointcloudslice]] |
+| `POINTCLOUDSTEEL` | `PCSTEEL` | [[Commands/pointcloudsteel]] |
+| `POINTCLOUDSTRAY` | `PCSTRAY` | [[Commands/pointcloudstray]] |
+| `POINTCLOUDSURFACE` | `PCSURFACE` | [[Commands/pointcloudsurface]] |
+| `POINTCLOUDTANK` | `PCTANK` | [[Commands/pointcloudtank]] |
+| `POINTCLOUDTHIN` | `PCTHIN` | [[Commands/pointcloudthin]] |
+| `POINTCLOUDUNCLIP` | `PCUNCLIP` | [[Commands/pointcloudunclip]] |
 | `PROFILEPVI` | — | [[Commands/profilepvi]] |
 | `PROFILEDELPVI` | — | [[Commands/profiledelpvi]] |
 | `PROFILEQUERY` | — | [[Commands/profilequery]] |
@@ -582,6 +639,7 @@ for a compact list inside the program.
 | `FEATURELINEFROMALIGNMENT` | — | [[Commands/featurelinefromalignment]] |
 | `FEATURELINELIST` | `FLLIST` | [[Commands/featurelinelist]] |
 | `FILLET` | `F` | [[Commands/fillet]] |
+| `FINDOUTLIERS` | — | [[Commands/findoutliers]] |
 | `FLELEV` | — | [[Commands/flelev]] |
 | `FLELEVEDIT` | — | [[Commands/flelevedit]] |
 | `FOV` | `LENS` | [[Commands/fov]] |
@@ -635,7 +693,7 @@ for a compact list inside the program.
 | `PLAN` | — | [[Commands/plan]] |
 | `PLOTSCALE` | `PSCALE` | [[Commands/plotscale]] |
 | `POINT` | — | [[Commands/point]] |
-| `POLYLINE` | `PL` | [[Commands/polyline]] |
+| `POLYLINE` | `PL`, `PLINE` | [[Commands/polyline]] |
 | `POLYSOLID` | `PSOLID` | [[Commands/polysolid]] |
 | `PRESSPULL` | `PP` | [[Commands/presspull]] |
 | `PROFILEVIEW` | — | [[Commands/profileview]] |
@@ -702,7 +760,7 @@ for a compact list inside the program.
 | `TEXT` | — | [[Commands/text]] |
 | `TOOLSPACE` | `TS` | [[Commands/toolspace]] |
 | `TORUS` | `TOR` | [[Commands/torus]] |
-| `TRAVERSE` | `TRAV`, `TRAVERSEEDITOR` | [[Commands/traverse]] |
+| `LSAEDITOR` | `LSA`, `TRAVERSE`, `TRAV`, `TRAVERSEEDITOR` | [[Commands/traverse]] |
 | `TRIM` | `TR` | [[Commands/trim]] |
 | `TRIMSTATE` | — | [[Commands/trimstate]] |
 | `TURNOVER` | — | [[Commands/turnover]] |
@@ -731,6 +789,7 @@ for a compact list inside the program.
 | `WATERSHED` | `WSHED` | [[Commands/watershed]] |
 | `WBLOCK` | — | [[Commands/wblock]] |
 | `WEDGE` | `WE` | [[Commands/wedge]] |
+| `ZOOM` | `Z` | [[Commands/zoom]] |
 | `ZOOMEXTENTS` | `ZE` | [[Commands/zoomextents]] |
 | `ZOOMWINDOW` | `ZW` | [[Commands/zoomwindow]] |
 
@@ -767,7 +826,7 @@ Some things are only reachable from the interface:
 | Options | **View → Settings…** |
 | Plot and Batch Plot | **Layout ribbon** in paper space |
 | Page Setup Manager, Viewports, Move or Copy layout | Right-click a layout tab |
-| Traverse Editor | Ribbon **Survey → Traverse** |
+| LSA Editor | Ribbon **Survey → LSA Editor** (`LSAEDITOR`) |
 | Point Groups, Surfaces | Ribbon **Survey → Groups / Surfaces** |
 | Selection panel | Status bar **SEL** |
 | Select similar, Clear selection | Right-click in the viewport with a selection |

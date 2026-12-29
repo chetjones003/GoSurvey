@@ -10,6 +10,7 @@
 #include "CadCommands.hpp"
 #include "CadCommandsInternal.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
 #include <algorithm>
@@ -65,7 +66,7 @@ const NamedView* FindNamedView(const AppCommandState& st, const std::string& nam
 /// frame does not is not the view you saved, because the coordinates you type in it differ.
 const NamedView* CurrentNamedView(const AppCommandState& st) {
   constexpr double kPanTol = 1e-6;
-  constexpr float kAngTol = 1e-3f;
+  constexpr double kAngTol = 1e-3;
   for (const NamedView& v : st.drawing.namedViews) {
     if (std::fabs(v.panX - st.viewportPanX) > kPanTol || std::fabs(v.panY - st.viewportPanY) > kPanTol ||
         std::fabs(v.panZ - st.viewportPanZ) > kPanTol)
@@ -117,6 +118,7 @@ NamedView CaptureCurrentView(const AppCommandState& st, const std::string& name)
 /// set directly — there is no animation for those anywhere else in the app, and inventing one here
 /// would be a second convention.
 void RestoreNamedView(AppCommandState& st, const NamedView& v, std::vector<std::string>& log) {
+  PushViewHistory(st);
   st.viewportPanX = v.panX;
   st.viewportPanY = v.panY;
   st.viewportPanZ = v.panZ;
@@ -274,7 +276,7 @@ ray3d::Vec3 ConstrainToUcsOrthoOnScreen(const ucs::Ucs& frame, const ray3d::Vec3
   const ray3d::Vec3 xDirWorld = ucs::UcsVectorToWorld(frame, ray3d::Vec3{1.0, 0.0, 0.0});
   const ray3d::Vec3 freeAlongY = ray3d::ClosestPointOnLineToRay(cursorRay, anchor, yDirWorld);
   const ray3d::Vec3 freeAlongX = ray3d::ClosestPointOnLineToRay(cursorRay, anchor, xDirWorld);
-  float cx = 0.f, cy = 0.f, ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
+  double cx = 0.0, cy = 0.0, ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
   cam.WorldToScreen(target.x, target.y, target.z, viewportWidthPx, viewportHeightPx, &cx, &cy);
   cam.WorldToScreen(freeAlongY.x, freeAlongY.y, freeAlongY.z, viewportWidthPx, viewportHeightPx, &ax, &ay);
   cam.WorldToScreen(freeAlongX.x, freeAlongX.y, freeAlongX.z, viewportWidthPx, viewportHeightPx, &bx, &by);
@@ -289,9 +291,11 @@ ray3d::Vec3 ConstrainToUcsOrthoOnScreen(const ucs::Ucs& frame, const ray3d::Vec3
 std::string DescribeUcs(const ucs::Ucs& u) {
   if (ucs::IsWorld(u))
     return "World";
+  // Rounding noise below what is printed would show as "-0.0000".
+  const auto shown = [](double v) { return std::fabs(v) < 0.00005 ? 0.0 : v; };
   char buf[224];
-  std::snprintf(buf, sizeof(buf), "origin (%.4f, %.4f, %.4f), X axis (%.4f, %.4f, %.4f)", u.origin.x, u.origin.y,
-                u.origin.z, u.xAxis.x, u.xAxis.y, u.xAxis.z);
+  PrintRounded(buf, sizeof(buf), "origin (%.4f, %.4f, %.4f), X axis (%.4f, %.4f, %.4f)", shown(u.origin.x),
+                shown(u.origin.y), shown(u.origin.z), shown(u.xAxis.x), shown(u.xAxis.y), shown(u.xAxis.z));
   return buf;
 }
 
@@ -311,6 +315,8 @@ void ApplyPlanViewOf(AppCommandState& st, const ucs::Ucs& frame, std::vector<std
         log.push_back("UCSFOLLOW - the viewport is locked; its view is unchanged.");
         return;
       }
+      if (!st.viewportZoomLocked)
+        PushViewHistory(st);
       vp->camAzimuthDeg = az;
       vp->camElevationDeg = el;
       vp->camRollDeg = roll;
@@ -320,6 +326,7 @@ void ApplyPlanViewOf(AppCommandState& st, const ucs::Ucs& frame, std::vector<std
     (void)log;
     return;
   }
+  PushViewHistory(st);
   CadStartViewAnimation(st, az, el, roll);  // ease, never jump (REQ-059)
   (void)log;
 }
@@ -427,19 +434,19 @@ static bool UcsFromObjectPick(const AppCommandState& st, const ray3d::Vec3& pick
   }
 
   // The pick runs in storage space, like every other pick in the application.
-  float px = 0.f;
-  float py = 0.f;
+  double px = 0.0;
+  double py = 0.0;
   CadCoord::LocalFromWorld(st, pickWorld.x, pickWorld.y, &px, &py);
-  const float tol = CadOffsetEntityPickTolWorld(st);
+  const double tol = CadOffsetEntityPickTolWorld(st);
   SelectedEntity hit{};
-  float pickDistSq = 0.f;
+  double pickDistSq = 0.0;
   if (!PickClosestCadEntity(st, static_cast<double>(px), static_cast<double>(py), tol, &hit, &pickDistSq)) {
     log.push_back("UCS Object - no object found at that point. Click a line, polyline, arc, circle, "
                   "ellipse or text.");
     return false;
   }
 
-  auto storageToWorld = [&](float lx, float ly, float lz) {
+  auto storageToWorld = [&](double lx, double ly, double lz) {
     double wx = 0.;
     double wy = 0.;
     CadCoord::WorldFromLocal(st, lx, ly, &wx, &wy);
@@ -496,7 +503,7 @@ static bool UcsFromObjectPick(const AppCommandState& st, const ray3d::Vec3& pick
       const ray3d::Vec3 c = storageToWorld(e.cx, e.cy, e.z);
       // The ellipse's own major axis beats the pick direction here: it is an intrinsic property of
       // the entity, so the resulting frame does not depend on where the user happened to click.
-      if (!UcsAlignedToDirection(c, ray3d::Vec3{static_cast<double>(e.majVx), static_cast<double>(e.majVy), 0.0},
+      if (!UcsAlignedToDirection(c, ucs::UcsVectorToWorld(CurvePlane(e), {e.majVx, e.majVy, 0.0}),
                                  out)) {
         log.push_back("UCS Object - that ellipse has no major axis to align to.");
         return false;
@@ -509,7 +516,7 @@ static bool UcsFromObjectPick(const AppCommandState& st, const ray3d::Vec3& pick
       const CadAnnotation& an = st.drawing.cadAnnotations[static_cast<size_t>(hit.index)];
       // Where the text stands and the way its baseline runs: in its own plane when tilted (issue #1700).
       const ray3d::Vec3 at = CadAnnotationPlaneToLocal(an, an.insX, an.insY);
-      const ray3d::Vec3 o = storageToWorld(static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z));
+      const ray3d::Vec3 o = storageToWorld(at.x, at.y, at.z);
       const double rad = static_cast<double>(an.rotationRad);
       const ucs::Ucs plane = CadAnnotationPlaneAxes(an);
       const ray3d::Vec3 baseline = ray3d::Add(ray3d::Scale(plane.xAxis, std::cos(rad)), ray3d::Scale(plane.yAxis, std::sin(rad)));
@@ -676,7 +683,7 @@ static void CommitUcsRotationFromTwoPoints(AppCommandState& st, const ray3d::Vec
     return;
   }
   char buf[96];
-  std::snprintf(buf, sizeof(buf), "UCS - angle from the two points: %.4f degrees.", deg);
+  PrintRounded(buf, sizeof(buf), "UCS - angle from the two points: %.4f degrees.", deg);
   log.push_back(buf);
   ApplyUcsRotation(st, deg, log);
 }

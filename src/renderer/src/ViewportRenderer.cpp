@@ -35,12 +35,26 @@ namespace {
 /// `hasSourceRgb`/`srcR,G,B` is the point's own scanned colour (may be absent); `hasIntensity`/
 /// `intensityVal` is its 0..1 intensity sample (may be absent); `fallbackR,G,B` is the resolved
 /// layer/entity colour used whenever a scheme can't produce something better; `z`/`cloudMinZ`/
-/// `cloudMaxZ` drive the Elevation ramp. Writes into `outRgb[3]`.
+/// `cloudMaxZ` drive the Elevation ramp; `cls` is its ASPRS class (null when it has none); `compared` is its color for
+/// Comparison (null when the cloud was not compared). Writes into `outRgb[3]`.
 void ResolvePointCloudVertexColor(PointCloudColorScheme scheme, bool hasSourceRgb, float srcR,
                                    float srcG, float srcB, bool hasIntensity, float intensityVal,
                                    float fallbackR, float fallbackG, float fallbackB, float z,
-                                   float cloudMinZ, float cloudMaxZ, float outRgb[3]) {
+                                   float cloudMinZ, float cloudMaxZ, const std::uint8_t* cls,
+                                   const std::array<float, 3>* compared, float outRgb[3]) {
   switch (scheme) {
+    case PointCloudColorScheme::Comparison:
+      if (compared) {
+        std::copy(compared->begin(), compared->end(), outRgb);
+        return;
+      }
+      break;
+    case PointCloudColorScheme::Classification: {
+      // A scan without classes reads as never classified.
+      const std::array<float, 3> c = pointcloud::ClassColor(cls ? *cls : std::uint8_t{0});
+      std::copy(c.begin(), c.end(), outRgb);
+      return;
+    }
     case PointCloudColorScheme::Solid:
       outRgb[0] = fallbackR;
       outRgb[1] = fallbackG;
@@ -73,16 +87,16 @@ void ResolvePointCloudVertexColor(PointCloudColorScheme scheme, bool hasSourceRg
       [[fallthrough]];  // no intensity channel on this cloud — behave like Rgb below.
     case PointCloudColorScheme::Rgb:
     default:
-      if (hasSourceRgb) {
-        outRgb[0] = srcR;
-        outRgb[1] = srcG;
-        outRgb[2] = srcB;
-      } else {
-        outRgb[0] = fallbackR;
-        outRgb[1] = fallbackG;
-        outRgb[2] = fallbackB;
-      }
-      return;
+      break;
+  }
+  if (hasSourceRgb) {
+    outRgb[0] = srcR;
+    outRgb[1] = srcG;
+    outRgb[2] = srcB;
+  } else {
+    outRgb[0] = fallbackR;
+    outRgb[1] = fallbackG;
+    outRgb[2] = fallbackB;
   }
 }
 }  // namespace
@@ -115,6 +129,18 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
                                    const std::vector<std::shared_ptr<const CadPointCloud>>* pointClouds,
                                    const std::vector<EntityAttributes>* pointCloudAttrs,
                                    const PointCloudDisplaySettings* pointCloudDisplay) {
+  const std::vector<std::string> noFrozenLayers;
+  const auto& frozenLayers = extended && extended->viewportFrozenLayers
+      ? *extended->viewportFrozenLayers : noFrozenLayers;
+  std::vector<CadLayerRow> viewportLayers;
+  if (!frozenLayers.empty() && drawingLayers) {
+    viewportLayers = *drawingLayers;
+    for (const auto& name : frozenLayers) {
+      const auto* layer = LookupLayerRowCi(&viewportLayers, name);
+      if (layer) viewportLayers[static_cast<std::size_t>(layer - viewportLayers.data())].frozen = true;
+    }
+    drawingLayers = &viewportLayers;
+  }
   // REQ-518 paper ink (kPaperInkGlsl), for linework only (a lit face is not ink): on for this scene only, so model space keeps its colours. The caller's
   // program is restored each time, so the flag and the bound program never leak past this call.
   const auto setPaperInk = [this](bool on) {
@@ -254,6 +280,22 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   const float depthPad = cam.OrthoDepthPad();
   glEnable(GL_DEPTH_CLAMP);
   Ortho(-halfW, halfW, -halfH, halfH, -depthPad, depthPad, proj);
+  if (cam.projection == Camera::Projection::Perspective) {
+    // The same eye Camera::WorldToScreen and the pick ray use: `dist` behind the target, so a point in the
+    // target plane is drawn where the orthographic view draws it. The near plane is a fraction of `dist`
+    // because the depth step at the target grows with dist^2 / nearPlane.
+    const float dist = halfH / std::tan(0.5f * cam.fovDeg * 3.14159265f / 180.f);
+    const float nearPlane = dist * 0.01f, farPlane = dist + depthPad;
+    const float a = (farPlane + nearPlane) / (farPlane - nearPlane);
+    const float b = 2.f * farPlane * nearPlane / (farPlane - nearPlane);
+    for (float& v : proj) v = 0.f;
+    proj[0] = dist / halfW;
+    proj[5] = dist / halfH;
+    proj[10] = -a;
+    proj[11] = -1.f;
+    proj[14] = a * dist - b;
+    proj[15] = dist;
+  }
 
   // The camera rotation (REQ-058). Identity in plan view, so the composed matrices below are
   // bit-identical to the pre-3D pipeline until the user actually orbits.
@@ -333,7 +375,6 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   // restore SetLineWidth(kLwMain)). Thinned to match AutoCAD's default look.
   constexpr GLfloat kLwMain = 1.f;
   constexpr GLfloat kLwHiLine = 2.65f;
-  constexpr GLfloat kLwHiCirc = 2.45f;
   constexpr GLfloat kLwSurvey = 1.65f;
   constexpr GLfloat kLwSnap = 1.35f;
   constexpr GLfloat kLwGizmo = 1.1f;
@@ -665,6 +706,31 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     glBindVertexArray(0);
     clipForGeometry();  // REQ-341: back on for the model geometry below
   }
+  if (tuning.guideLines && tuning.guideLines->size() >= 6) {
+    const std::vector<double>& guides = *tuning.guideLines;
+    std::vector<float> verts;
+    verts.reserve(guides.size());
+    for (std::size_t i = 0; i + 2 < guides.size(); i += 3) {
+      float x = 0.f, y = 0.f;
+      WorldToViewRelativeFloat(guides[i], guides[i + 1], viewAnchorX, viewAnchorY, &x, &y);
+      verts.insert(verts.end(), {x, y, static_cast<float>(guides[i + 2])});
+    }
+    glDisable(GL_CLIP_DISTANCE0);  // an aid, like the grid
+    glBindVertexArray(vaoGuide_);
+    glBindBuffer(GL_ARRAY_BUFFER, vboGuide_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(verts.size() * sizeof(float)), verts.data(), GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(float) * 3, nullptr);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);  // leaves no depth, so geometry on the same line draws over it
+    glUniform4f(locCol, tuning.guideR, tuning.guideG, tuning.guideB, tuning.guideA);
+    DrawLines(0, static_cast<int>(verts.size() / 3));
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glBindVertexArray(0);
+    clipForGeometry();
+  }
 
   // --- Imported meshes (REQ-063) -----------------------------------------------------------------
   // Drawn only in Shaded: a two-million-triangle model rendered as edges is a black rectangle, and
@@ -845,6 +911,11 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     glUseProgram(vcLineProgram_);
     const GLint locPcMvp = glGetUniformLocation(vcLineProgram_, "uMVP");
     const double pcAnchorDriftBudget = std::max(halfHd * 0.5, 1.e-12);
+    static const pointcloud::Slice kNoSlice;
+    const pointcloud::Slice& slice = pointCloudDisplay ? pointCloudDisplay->slice : kNoSlice;
+    const GLint locSlice = glGetUniformLocation(vcLineProgram_, "uSlice");
+    const GLint locSliceHalf = glGetUniformLocation(vcLineProgram_, "uSliceHalf");
+    glUniform1f(locSliceHalf, slice.on ? static_cast<float>(0.5 * slice.thickness) : 0.f);
 
     for (size_t pci = 0; pci < pointClouds->size(); ++pci) {
       const std::shared_ptr<const CadPointCloud>& pc = (*pointClouds)[pci];
@@ -915,11 +986,31 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       // A colour-scheme change is not a camera event, so it must force a rebuild on its own —
       // otherwise flipping the ribbon's combo would sit invisible until the anchor happened to
       // drift (TASK-270 part 14 bugfix).
-      const bool colorSchemeStale = !entry->lastColorSchemeValid || entry->lastColorScheme != colorScheme;
+      const ScanDeviations* const deviations =
+          pointCloudDisplay && colorScheme == PointCloudColorScheme::Comparison ? pointCloudDisplay->deviations.get() : nullptr;
+      const ScanDeviations::Cloud* const compared = deviations ? deviations->of(pc) : nullptr;
+      const double tolerance = pointCloudDisplay ? pointCloudDisplay->deviationTolerance : 0.0;
+      const bool comparisonStale = deviations != entry->lastDeviations.get() || (compared && tolerance != entry->lastDeviationTolerance);
+      if (const auto file = compared ? compared->file : nullptr; entry->diskCacheTried && file != entry->diskCacheTriedWith) {
+        // The worker reads the leaves with their deviations, or without: it starts again below.
+        entry->prefetch.reset();
+        entry->diskCache = {};
+        entry->diskCacheTried = false;
+      }
+      if (comparisonStale) {
+        entry->lastDeviations = deviations ? pointCloudDisplay->deviations : nullptr;
+        entry->lastDeviationTolerance = tolerance;
+      }
+      const auto comparedColor = [&](const std::vector<pointcloud::Deviation>& of, std::size_t point) {
+        return pointcloud::DeviationColor(point < of.size() ? of[point] : pointcloud::kNotCompared, deviations->farthest, tolerance);
+      };
+      const bool colorSchemeStale =
+          !entry->lastColorSchemeValid || entry->lastColorScheme != colorScheme || comparisonStale;
       if (anchorStale || colorSchemeStale) {
         const bool haveColor = pc->hasColor() && pc->colorsRgb.size() == pc->pointsXyz.size();
         const bool haveIntensity = pc->hasIntensity() && pc->intensity.size() == pc->pointsXyz.size() / 3;
         const size_t pcount = pc->pointsXyz.size() / 3;
+        const bool haveClasses = pc->classes.size() == pcount;
         cpuPointCloudVerts_.clear();
         cpuPointCloudVerts_.resize(pcount * 7);
         for (size_t v = 0; v < pcount; ++v) {
@@ -930,15 +1021,17 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           float* o = &cpuPointCloudVerts_[v * 7];
           o[0] = rx;
           o[1] = ry;
-          const float z = pc->pointsXyz[v * 3 + 2];
+          const float z = static_cast<float>(pc->pointsXyz[v * 3 + 2]);
           o[2] = z;  // Z is absolute (ADR-025 D2)
           float rgb[3];
+          const std::array<float, 3> off = compared ? comparedColor(*compared->preview, v) : std::array<float, 3>{};
           ResolvePointCloudVertexColor(colorScheme, haveColor,
                                         haveColor ? pc->colorsRgb[v * 3] : 0.f,
                                         haveColor ? pc->colorsRgb[v * 3 + 1] : 0.f,
                                         haveColor ? pc->colorsRgb[v * 3 + 2] : 0.f, haveIntensity,
                                         haveIntensity ? pc->intensity[v] : 0.f, fallbackRgba[0],
-                                        fallbackRgba[1], fallbackRgba[2], z, cloudMinZ, cloudMaxZ, rgb);
+                                        fallbackRgba[1], fallbackRgba[2], z, cloudMinZ, cloudMaxZ,
+                                        haveClasses ? &pc->classes[v] : nullptr, compared ? &off : nullptr, rgb);
           o[3] = rgb[0];
           o[4] = rgb[1];
           o[5] = rgb[2];
@@ -961,6 +1054,11 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       MulMat4(projRot, pcModel, pcMvp);
       glUniformMatrix4fv(locPcMvp, 1, GL_FALSE, pcMvp);
       setClipAnchor(clipLocVcLine_, entry->anchorX, entry->anchorY);
+      const ray3d::Vec3& sliceN = slice.frame.zAxis;
+      const double sliceAtAnchor =
+          ucs::SignedDistanceToPlane(slice.frame, {entry->anchorX, entry->anchorY, 0.0}) - slice.offset;
+      glUniform4f(locSlice, static_cast<float>(sliceN.x), static_cast<float>(sliceN.y), static_cast<float>(sliceN.z),
+                  static_cast<float>(sliceAtAnchor));
 
       glBindVertexArray(entry->vao);
       glPointSize(pointCloudDisplay ? pointCloudDisplay->pointSizePx : 2.0f);  // REQ-171 ribbon control
@@ -989,9 +1087,11 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       if (pc->hasOutOfCoreCache()) {
         if (!entry->diskCacheTried) {
           entry->diskCacheTried = true;
-          pointcloudcache::OpenResult openResult = pointcloudcache::Open(pc->cloudCachePath);
+          entry->diskCacheTriedWith = compared ? compared->file : nullptr;
+          pointcloudcache::OpenResult openResult = pointcloudcache::Open(pc->cloudCachePath, pc->view);
           if (openResult.ok) {
             entry->diskCache = std::move(openResult.cache);
+            entry->diskCache.deviations = entry->diskCacheTriedWith;
             // TASK-270 §14 part 17: every leaf read for THIS cloud goes through one background
             // worker from here on — the render thread only ever requests and drains, never blocks.
             entry->prefetch = std::make_unique<PointCloudGpuEntry::LeafPrefetch>();
@@ -1037,8 +1137,11 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           // pass until the camera happened to move enough to reselect anyway (TASK-270 part 14
           // bugfix; the preview buffer above has the matching `colorSchemeStale` fix).
           const bool lodTargetStale = entry->lastLodTargetPoints != kTargetLodPoints;
+          const bool sliceStale = slice.on != entry->lodSlice.on || slice.offset != entry->lodSlice.offset ||
+                                  slice.thickness != entry->lodSlice.thickness ||
+                                  !ucs::FramesMatch(slice.frame, entry->lodSlice.frame);
           const bool movedEnough =
-              !entry->lodSelectionValid ||
+              !entry->lodSelectionValid || sliceStale ||
               focusMoved > 0.15 * std::max(lateralRadius, 1e-9) ||
               radiusRatio < 0.85 || radiusRatio > 1.15 ||
               dirDot < 0.9986 ||  // cos(~3 deg)
@@ -1050,7 +1153,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           // selection (`!lodSelectionValid`) always runs regardless of the clock.
           const auto now = std::chrono::steady_clock::now();
           const bool longEnoughSinceLast =
-              !entry->lodSelectionValid || colorSchemeStale || lodTargetStale ||
+              !entry->lodSelectionValid || colorSchemeStale || lodTargetStale || sliceStale ||
               now - entry->lodLastReselectTime >= std::chrono::milliseconds(200);
           const bool needsReselect = movedEnough && longEnoughSinceLast;
 
@@ -1080,8 +1183,9 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
               }
             }
             const std::vector<pointcloud::CylinderLodLeaf> candidates =
-                pointcloud::SelectLodLeavesInCylinder(entry->diskCache.octree, qFocus[0], qFocus[1], qFocus[2],
-                                                       qDir[0], qDir[1], qDir[2], qRadius, kMaxLodLeafCandidates);
+                pointcloud::SelectLeavesInSlice(entry->diskCache.octree, pc->placement, slice, qFocus, qDir, qRadius,
+                                                kMaxLodLeafCandidates);
+            entry->lodSlice = slice;
             entry->lodFocusX = cam.targetX;
             entry->lodFocusY = cam.targetY;
             entry->lodFocusZ = cam.targetZ;
@@ -1155,14 +1259,15 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           // changed does not need to be re-issued; the raw points it already fetched are still good.
           for (PointCloudGpuEntry::LeafReadResult& r : entry->prefetch->Drain()) {
             if (!r.ok) continue;
-            pc->placement.mapToDrawing(r.xyz);  // cache coordinates to the drawing (issue #1700)
-            const size_t rawCount = r.xyz.size() / 3;
+            pc->placement.mapToDrawing(r.points.xyz);  // cache coordinates to the drawing (issue #1700)
+            const size_t rawCount = r.points.xyz.size() / 3;
             if (rawCount == 0) continue;
             if (!entry->wantedLeaves.count(r.leafNodeIndex))
               continue;  // evicted while the read was in flight — drop, cheap and harmless.
             const int stride = std::max(entry->lodStride, 1);
-            const bool leafHasColor = r.colors.size() == r.xyz.size();
-            const bool leafHasIntensity = r.intensity.size() == rawCount;
+            const bool leafHasColor = r.points.colorsRgb.size() == r.points.xyz.size();
+            const bool leafHasClasses = r.points.classes.size() == rawCount;
+            const bool leafHasIntensity = r.points.intensity.size() == rawCount;
             const size_t lcount = (rawCount + static_cast<size_t>(stride) - 1) / static_cast<size_t>(stride);
             cpuPointCloudVerts_.clear();
             cpuPointCloudVerts_.resize(lcount * 7);
@@ -1175,19 +1280,21 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
               // baking leaf vertices against the moving current anchor instead of the one the
               // shared pcModel transform actually compensates against drifts the two apart over
               // time, rendering as an offset "double image" of the same structure.
-              WorldToViewRelativeFloat(r.xyz[v * 3], r.xyz[v * 3 + 1], entry->anchorX, entry->anchorY,
+              WorldToViewRelativeFloat(r.points.xyz[v * 3], r.points.xyz[v * 3 + 1], entry->anchorX, entry->anchorY,
                                        &rx, &ry);
               float* o = &cpuPointCloudVerts_[outv * 7];
               o[0] = rx;
               o[1] = ry;
-              const float z = static_cast<float>(r.xyz[v * 3 + 2]);
+              const float z = static_cast<float>(r.points.xyz[v * 3 + 2]);
               o[2] = z;
               float rgb[3];
+              const std::array<float, 3> off = compared ? comparedColor(r.points.deviations, v) : std::array<float, 3>{};
               ResolvePointCloudVertexColor(
-                  colorScheme, leafHasColor, leafHasColor ? r.colors[v * 3] : 0.f,
-                  leafHasColor ? r.colors[v * 3 + 1] : 0.f, leafHasColor ? r.colors[v * 3 + 2] : 0.f,
-                  leafHasIntensity, leafHasIntensity ? r.intensity[v] : 0.f, fallbackRgba[0],
-                  fallbackRgba[1], fallbackRgba[2], z, cloudMinZ, cloudMaxZ, rgb);
+                  colorScheme, leafHasColor, leafHasColor ? r.points.colorsRgb[v * 3] : 0.f,
+                  leafHasColor ? r.points.colorsRgb[v * 3 + 1] : 0.f, leafHasColor ? r.points.colorsRgb[v * 3 + 2] : 0.f,
+                  leafHasIntensity, leafHasIntensity ? r.points.intensity[v] : 0.f, fallbackRgba[0],
+                  fallbackRgba[1], fallbackRgba[2], z, cloudMinZ, cloudMaxZ,
+                  leafHasClasses ? &r.points.classes[v] : nullptr, compared ? &off : nullptr, rgb);
               o[3] = rgb[0];
               o[4] = rgb[1];
               o[5] = rgb[2];
@@ -1236,6 +1343,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       }
     }
     glBindVertexArray(0);
+    glUniform1f(locSliceHalf, 0.f);  // the program draws lines as well
     setClipAnchor(clipLocVcLine_, viewAnchorX, viewAnchorY);  // back to the shared anchor
   }
 
@@ -1419,9 +1527,16 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   // --- Solid-filled regions (ADR-011): ViewportHatchPass.cpp.
   {
     const ray3d::Vec3 fwd = cam.ForwardWorld();
-    DrawSolidFilledRegions(SolidFillPassInput{extended, filledRegions, filledRegionAttrs, drawingLayers, mvp, locMvp,
-                                              locCol, viewAnchorX, viewAnchorY, fwd.x, fwd.y, fwd.z, depthOn,
-                                              shadeSurfaces, kShadedAmbient});
+    SolidFillPassInput fills{extended, filledRegions, filledRegionAttrs, drawingLayers, mvp, locMvp,
+                             locCol, viewAnchorX, viewAnchorY, fwd.x, fwd.y, fwd.z, depthOn,
+                             shadeSurfaces, kShadedAmbient};
+    DrawSolidFilledRegions(fills);
+    if (extended && extended->blockRefs && extended->blockDefs) {
+      RefreshBlockFills(*extended, drawingLayers, frozenLayers, cadGpuRevision);
+      fills.filledRegions = &blockFillSets_[blockFillSet_].regions;
+      fills.filledRegionAttrs = &blockFillSets_[blockFillSet_].attrs;
+      DrawSolidFilledRegions(fills);
+    }
   }
 
   // --- Patterned hatches (REQ-043): ViewportHatchPass.cpp.
@@ -1467,7 +1582,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
         cachedHalfHd_ < 0. ||
         fbHeight != cachedFbHeight_ ||
         std::fabs(halfHd - cachedHalfHd_) > std::max(cachedHalfHd_ * 0.001, 1.e-12);
-    if (cadGpuRevision != cachedCadGpuRevision_ || viewAnchorChanged || viewScaleChanged) {
+    if (cadGpuRevision != cachedCadGpuRevision_ || viewAnchorChanged || viewScaleChanged ||
+        cachedViewportFrozenLayers_ != frozenLayers) {
       cpuVcLines_.clear(); cpuVcCircles_.clear();
       vcLineBatches_.clear(); vcCircleBatches_.clear();
       const float dashPatScale = CadLinetypeViewPatternScale(std::max(halfW, halfH));
@@ -1496,8 +1612,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       // Clip square about the view anchor, in double. The drift budget keeps the view inside it for the
       // life of the cache, and a scale change rebuilds the cache, so nothing visible is lost.
       const double lineClipR = 2.0 * std::max(halfWd, halfHd);
-      auto appendUserLineSeg = [&](const EntityAttributes& attr, double x0, double y0, float z0, double x1, double y1,
-                                   float z1, float dr, float dg, float db) {
+      auto appendUserLineSeg = [&](const EntityAttributes& attr, double x0, double y0, double z0, double x1, double y1,
+                                   double z1, float dr, float dg, float db) {
         if (CadEntityIdHidden(hiddenIds, attr.id))  // REQ-084 (d)
           return;
         // Clip in double BEFORE narrowing. A segment with one far-off endpoint otherwise reaches the GPU as
@@ -1520,7 +1636,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
                                  &ry0);
         WorldToViewRelativeFloat(static_cast<double>(x1), static_cast<double>(y1), viewAnchorX, viewAnchorY, &rx1,
                                  &ry1);
-        CadTessellateLinetypeSegmentVc(rx0, ry0, z0, rx1, ry1, z1, lt, dashPatScale, rgba, &cpuVcLines_);
+        CadTessellateLinetypeSegmentVc(rx0, ry0, static_cast<float>(z0), rx1, ry1, static_cast<float>(z1), lt, dashPatScale, rgba, &cpuVcLines_);
         lineVertTotal = static_cast<int>(cpuVcLines_.size() / 7);
       };
 
@@ -1570,7 +1686,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
                                                   arcCap));
             // The arc's own elevation, not 0 — a curve drawn on an ELEV work plane must render on
             // that plane, exactly as line segments already do (REQ-058).
-            AppendArcVcDashed(cpuVcLines_, (*extended->arcs)[i], arcSegs, a.z, dashPatScale, attr, lr, kLineDefaultR,
+            AppendArcVcDashed(cpuVcLines_, (*extended->arcs)[i], arcSegs, static_cast<float>(a.z), dashPatScale, attr, lr, kLineDefaultR,
                               kLineDefaultG, kLineDefaultB, viewAnchorX, viewAnchorY, static_cast<float>(lineClipR));
             lineVertTotal = static_cast<int>(cpuVcLines_.size() / 7);
           }
@@ -1594,7 +1710,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
             const int ellSegs = std::max(
                 16, CircleTessellationSegmentCount(majLen, static_cast<double>(halfH), fbHeight,
                                                    tuning.arcCircleSmoothnessCap));
-            AppendEllipseVcDashed(cpuVcLines_, (*extended->ellipses)[i], ellSegs, e.z, dashPatScale, attr, lr,
+            AppendEllipseVcDashed(cpuVcLines_, (*extended->ellipses)[i], ellSegs, static_cast<float>(e.z), dashPatScale, attr, lr,
                                    kLineDefaultR, kLineDefaultG, kLineDefaultB, viewAnchorX, viewAnchorY, static_cast<float>(lineClipR));
             lineVertTotal = static_cast<int>(cpuVcLines_.size() / 7);
           }
@@ -1775,7 +1891,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           const CadLayerRow* lr0 =
               LookupLayerRowCi(drawingLayers, attr0.layer.empty() ? std::string("0") : attr0.layer);
           maybeSplitLineBatch(vb, LineweightMmToDevicePx(EffectiveEntityLineweightMm(attr0, lr0)));
-          AppendChainEdgesVc(cpuVcLines_, *extended, V, O, Cl, At, kLineDefaultR, kLineDefaultG,
+          AppendChainEdgesVc(cpuVcLines_, *extended, drawingLayers, V, O, Cl, At, kLineDefaultR, kLineDefaultG,
                              kLineDefaultB, dashPatScale, viewAnchorX, viewAnchorY, static_cast<float>(lineClipR));
           lineVertTotal = static_cast<int>(cpuVcLines_.size() / 7);
         };
@@ -1845,14 +1961,14 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           const int vb = static_cast<int>(cpuVcCircles_.size() / 7);
           const float lwMm = EffectiveEntityLineweightMm(attr, lr);
           maybeSplitCirc(vb, LineweightMmToDevicePx(lwMm));
-          const float cr = circlesCxCyZR[ci * 4 + 3];
-          const int circSegs = CircleTessellationSegmentCount(static_cast<double>(cr), static_cast<double>(halfH),
+          const double cr = circlesCxCyZR[ci * 4 + 3];
+          const int circSegs = CircleTessellationSegmentCount(cr, static_cast<double>(halfH),
                                                               fbHeight, tuning.arcCircleSmoothnessCap);
           // The circle's plane (REQ-312). Absent side-car means flat, which is every circle drawn
           // before the normal existed.
-          float cnx = kFlatNormalX;
-          float cny = kFlatNormalY;
-          float cnz = kFlatNormalZ;
+          double cnx = kFlatNormalX;
+          double cny = kFlatNormalY;
+          double cnz = kFlatNormalZ;
           if (extended && extended->circleNormals)
             CircleNormalAt(*extended->circleNormals, ci, &cnx, &cny, &cnz);
           AppendCircleVcDashed(cpuVcCircles_, circlesCxCyZR[ci * 4], circlesCxCyZR[ci * 4 + 1], cr,
@@ -1874,6 +1990,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       if (cpuVcLines_.capacity() > 262144 && cpuVcLines_.capacity() > cpuVcLines_.size() * 4) cpuVcLines_.shrink_to_fit();
       if (cpuVcCircles_.capacity() > 262144 && cpuVcCircles_.capacity() > cpuVcCircles_.size() * 4) cpuVcCircles_.shrink_to_fit();
       cachedCadGpuRevision_ = cadGpuRevision;
+      cachedViewportFrozenLayers_ = frozenLayers;
       cachedViewAnchorX_ = panX;
       cachedViewAnchorY_ = panY;
       cachedHalfHd_ = halfHd;
@@ -1947,16 +2064,28 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   depthForOverlay();
   clipForOverlay();  // REQ-341: UI is never clipped away — the TIN surface passes below turn it back on
 
-  // --- Hover highlight (subtle blue stroke drawn before selection so selection always wins) ---
+  // --- Hover highlight (3-layer soft warm amber glow + crisp light-amber core, drawn before selection) ---
   if (hoverLines && !hoverLines->empty() && hoverLines->size() % 6 == 0) {
     std::vector<float> hvLineRel;
     ConvertLineVertsWorldToView(*hoverLines, viewAnchorX, viewAnchorY, &hvLineRel);
     glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-    glUniform4f(locCol, 0.82f, 0.92f, 1.f, 1.f);  // REQ-370 hover + box preview: bluish white
-    SetLineWidth(kLwHiLine * 0.72f);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hvLineRel.size() * sizeof(float)), hvLineRel.data(),
                  GL_STREAM_DRAW);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_LINE_SMOOTH);
+    glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+    glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.06f);  // #f29b44 outer whisper halo
+    SetLineWidth(7.5f);
     DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
+    glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.15f);  // #f29b44 inner soft glow
+    SetLineWidth(4.0f);
+    DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
+    glUniform4f(locCol, 1.0f, 0.831f, 0.620f, 1.0f);     // #ffd49e crisp hover core
+    SetLineWidth(1.6f);
+    DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
+    glDisable(GL_LINE_SMOOTH);
+    glDisable(GL_BLEND);
     SetLineWidth(kLwMain);
   }
   if (hoverCircles && !hoverCircles->empty() && hoverCircles->size() % 4 == 0) {
@@ -1965,19 +2094,28 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       const float hr = (*hoverCircles)[i + 3];
       const int hvSegs = CircleTessellationSegmentCount(static_cast<double>(hr), static_cast<double>(halfH), fbHeight,
                                                         tuning.arcCircleSmoothnessCap);
-      // [i+2] is the circle's elevation. The old literal was a depth-order bias from the flat
-      // renderer; depth testing is off (draw order decides), so it only ever misplaced the ring
-      // once the view could tilt.
       AppendCircleLineApprox(hvCircGeom, (*hoverCircles)[i], (*hoverCircles)[i + 1], hr, hvSegs,
                              (*hoverCircles)[i + 2], viewAnchorX, viewAnchorY);
     }
     if (!hvCircGeom.empty()) {
       glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-      glUniform4f(locCol, 0.82f, 0.92f, 1.f, 1.f);  // REQ-370 hover + box preview: bluish white
-      SetLineWidth(kLwHiCirc * 0.72f);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hvCircGeom.size() * sizeof(float)), hvCircGeom.data(),
                    GL_STREAM_DRAW);
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      glEnable(GL_LINE_SMOOTH);
+      glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.06f);
+      SetLineWidth(7.5f);
       DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.15f);
+      SetLineWidth(4.0f);
+      DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
+      glUniform4f(locCol, 1.0f, 0.831f, 0.620f, 1.0f);
+      SetLineWidth(1.6f);
+      DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
+      glDisable(GL_LINE_SMOOTH);
+      glDisable(GL_BLEND);
       SetLineWidth(kLwMain);
     }
   }
@@ -2081,11 +2219,23 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     ConvertLineVertsWorldToView(clipped, viewAnchorX, viewAnchorY, &hlLineRel);
     if (!hlLineRel.empty()) {
       glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-      glUniform4f(locCol, 0.30f, 0.58f, 1.f, 1.f);  // REQ-370 selected: blue tint
-      SetLineWidth(kLwHiLine);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hlLineRel.size() * sizeof(float)), hlLineRel.data(),
                    GL_STREAM_DRAW);
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      glEnable(GL_LINE_SMOOTH);
+      glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.07f);  // #f29b44 outer whisper halo
+      SetLineWidth(9.0f);
       DrawLines(0, static_cast<GLsizei>(hlLineRel.size() / 3));
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.18f);  // #f29b44 inner soft glow
+      SetLineWidth(5.0f);
+      DrawLines(0, static_cast<GLsizei>(hlLineRel.size() / 3));
+      glUniform4f(locCol, 1.0f, 0.745f, 0.420f, 1.0f);     // #ffbe6b crisp luminous amber core
+      SetLineWidth(2.0f);
+      DrawLines(0, static_cast<GLsizei>(hlLineRel.size() / 3));
+      glDisable(GL_LINE_SMOOTH);
+      glDisable(GL_BLEND);
       SetLineWidth(kLwMain);
     }
   }
@@ -2100,11 +2250,23 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     }
     if (!hlCircGeom.empty()) {
       glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-      glUniform4f(locCol, 0.30f, 0.58f, 1.f, 1.f);  // REQ-370 selected: blue tint
-      SetLineWidth(kLwHiCirc);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hlCircGeom.size() * sizeof(float)), hlCircGeom.data(),
                    GL_STREAM_DRAW);
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      glEnable(GL_LINE_SMOOTH);
+      glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.07f);
+      SetLineWidth(9.0f);
       DrawLines(0, static_cast<GLsizei>(hlCircGeom.size() / 3));
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.18f);
+      SetLineWidth(5.0f);
+      DrawLines(0, static_cast<GLsizei>(hlCircGeom.size() / 3));
+      glUniform4f(locCol, 1.0f, 0.745f, 0.420f, 1.0f);
+      SetLineWidth(2.0f);
+      DrawLines(0, static_cast<GLsizei>(hlCircGeom.size() / 3));
+      glDisable(GL_LINE_SMOOTH);
+      glDisable(GL_BLEND);
       SetLineWidth(kLwMain);
     }
   }

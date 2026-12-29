@@ -48,15 +48,15 @@ static void CommitArrayPolar(AppCommandState& st, std::vector<std::string>& log)
   const auto* arr = st.sessionAs<stepengine::ArraySession>();
   if (!arr)
     return;
-  constexpr float kTwoPi = 6.28318530717958647692f;
+  constexpr double kTwoPi = 6.28318530717958647692;
   const int n = std::max(arr->itemCount, 1);
-  const float fillAngleDeg = arr->fillAngleDeg;
-  const bool fullTurn = std::fabs(std::fmod(fillAngleDeg, 360.f)) < 1e-3f && n > 0;
-  const float fillRad = fillAngleDeg * (kTwoPi / 360.f);
-  const float step = (n <= 1) ? 0.f : (fullTurn ? fillRad / static_cast<float>(n)
-                                                : fillRad / static_cast<float>(n - 1));
-  const float anchorX = arr->anchorX, anchorY = arr->anchorY, anchorZ = arr->anchorZ;
-  const float centerX = arr->centerX, centerY = arr->centerY, centerZ = arr->centerZ;
+  const double fillAngleDeg = arr->fillAngleDeg;
+  const bool fullTurn = std::fabs(std::fmod(fillAngleDeg, 360.0)) < 1e-3 && n > 0;
+  const double fillRad = fillAngleDeg * (kTwoPi / 360.0);
+  const double step = (n <= 1) ? 0.0 : (fullTurn ? fillRad / static_cast<double>(n)
+                                                : fillRad / static_cast<double>(n - 1));
+  const double anchorX = arr->anchorX, anchorY = arr->anchorY, anchorZ = arr->anchorZ;
+  const double centerX = arr->centerX, centerY = arr->centerY, centerZ = arr->centerZ;
   const bool rotateItems = arr->rotateItems;
   const bool onPaper = arr->onPaper;
   if (onPaper) {
@@ -64,14 +64,14 @@ static void CommitArrayPolar(AppCommandState& st, std::vector<std::string>& log)
     std::vector<std::string> transformLog;
     PushUndoSnapshot(st, "Array-Polar");
     for (int i = 1; i < n; ++i) {
-      const float angle = step * static_cast<float>(i);
-      const float dx = anchorX - centerX;
-      const float dy = anchorY - centerY;
-      const float targetX = centerX + dx * std::cos(angle) - dy * std::sin(angle);
-      const float targetY = centerY + dx * std::sin(angle) + dy * std::cos(angle);
+      const double angle = step * static_cast<double>(i);
+      const double dx = anchorX - centerX;
+      const double dy = anchorY - centerY;
+      const double targetX = centerX + dx * std::cos(angle) - dy * std::sin(angle);
+      const double targetY = centerY + dx * std::sin(angle) + dy * std::cos(angle);
       st.selectedPaperEntities = source;
       if (rotateItems) {
-        TranslateSelectedPaperEntities(st, 0.f, 0.f, true, transformLog, false);
+        TranslateSelectedPaperEntities(st, 0.0, 0.0, true, transformLog, false);
         RotateSelectedPaperEntities(st, centerX, centerY, angle, transformLog, false);
       } else {
         TranslateSelectedPaperEntities(st, targetX - anchorX, targetY - anchorY, true, transformLog, false);
@@ -87,7 +87,7 @@ static void CommitArrayPolar(AppCommandState& st, std::vector<std::string>& log)
   const ray3d::Vec3 axisUnit = ray3d::Normalize(ray3d::Vec3{frame.zAxis.x, frame.zAxis.y, frame.zAxis.z});
   PushUndoSnapshot(st, "Array-Polar");
   for (int i = 1; i < n; ++i) {
-    const float ang = step * static_cast<float>(i);
+    const double ang = step * static_cast<double>(i);
     using GoSurvey::Document::SimilarityTransform;
     if (rotateItems) {
       TransformSelection(st, SimilarityTransform::RotationAboutAxis(axisPoint, axisUnit, ang),
@@ -129,12 +129,12 @@ bool HandleArrayText(AppCommandState& st, const std::string& lineIn, std::vector
   constexpr long long kMaxArrayInstances = 10000;
 
   if (arr->phase == AP::Rect_WaitColumns) {
-    float v = 0.f;
-    if (!ParseOneFloat(line, &v) || !(v >= 1.f) || !std::isfinite(v)) {
+    double v = 0.0;
+    if (!ParseOneFloat(line, &v) || !(v >= 1.0) || !std::isfinite(v)) {
       log.push_back("ARRAY Rectangular — number of columns must be a positive whole number.");
       return false;
     }
-    if (v > static_cast<float>(kMaxArrayInstances)) {
+    if (v > static_cast<double>(kMaxArrayInstances)) {
       log.push_back("ARRAY Rectangular — maximum " + std::to_string(kMaxArrayInstances) + " items per array.");
       return false;
     }
@@ -144,7 +144,7 @@ bool HandleArrayText(AppCommandState& st, const std::string& lineIn, std::vector
     return true;
   }
   if (arr->phase == AP::Rect_WaitColumnSpacing) {
-    float v = 0.f;
+    double v = 0.0;
     if (!ParseOneFloat(line, &v) || !std::isfinite(v)) {
       log.push_back("ARRAY Rectangular — column spacing must be a finite number (may be negative).");
       return false;
@@ -155,12 +155,12 @@ bool HandleArrayText(AppCommandState& st, const std::string& lineIn, std::vector
     return true;
   }
   if (arr->phase == AP::Rect_WaitRows) {
-    float v = 0.f;
-    if (!ParseOneFloat(line, &v) || !(v >= 1.f) || !std::isfinite(v)) {
+    double v = 0.0;
+    if (!ParseOneFloat(line, &v) || !(v >= 1.0) || !std::isfinite(v)) {
       log.push_back("ARRAY Rectangular — number of rows must be a positive whole number.");
       return false;
     }
-    if (v > static_cast<float>(kMaxArrayInstances) ||
+    if (v > static_cast<double>(kMaxArrayInstances) ||
         static_cast<long long>(std::llround(v)) * static_cast<long long>(std::max(arr->cols, 1)) > kMaxArrayInstances) {
       log.push_back("ARRAY Rectangular — columns x rows cannot exceed " + std::to_string(kMaxArrayInstances) + " items.");
       return false;
@@ -171,7 +171,7 @@ bool HandleArrayText(AppCommandState& st, const std::string& lineIn, std::vector
     return true;
   }
   if (arr->phase == AP::Rect_WaitRowSpacing) {
-    float v = 0.f;
+    double v = 0.0;
     if (!ParseOneFloat(line, &v) || !std::isfinite(v)) {
       log.push_back("ARRAY Rectangular — row spacing must be a finite number (may be negative).");
       return false;
@@ -187,14 +187,14 @@ bool HandleArrayText(AppCommandState& st, const std::string& lineIn, std::vector
     return true;
   }
   if (arr->phase == AP::Rect_WaitLevels) {
-    float v = 0.f;
-    if (!ParseOneFloat(line, &v) || !(v >= 1.f) || !std::isfinite(v)) {
+    double v = 0.0;
+    if (!ParseOneFloat(line, &v) || !(v >= 1.0) || !std::isfinite(v)) {
       log.push_back("ARRAY Rectangular — number of levels must be a positive whole number (Enter for 1 = 2D).");
       return false;
     }
     const long long base = static_cast<long long>(std::max(arr->cols, 1)) *
                            static_cast<long long>(std::max(arr->rows, 1));
-    if (v > static_cast<float>(kMaxArrayInstances) ||
+    if (v > static_cast<double>(kMaxArrayInstances) ||
         static_cast<long long>(std::llround(v)) * base > kMaxArrayInstances) {
       log.push_back("ARRAY Rectangular — total items cannot exceed " + std::to_string(kMaxArrayInstances) + ".");
       return false;
@@ -209,7 +209,7 @@ bool HandleArrayText(AppCommandState& st, const std::string& lineIn, std::vector
     return true;
   }
   if (arr->phase == AP::Rect_WaitLevelSpacing) {
-    float v = 0.f;
+    double v = 0.0;
     if (!ParseOneFloat(line, &v) || !std::isfinite(v)) {
       log.push_back("ARRAY Rectangular — level spacing must be a finite number (may be negative).");
       return false;
@@ -220,8 +220,8 @@ bool HandleArrayText(AppCommandState& st, const std::string& lineIn, std::vector
   }
 
   if (arr->phase == AP::Polar_WaitCenter) {
-    float px = 0.f, py = 0.f;
-    if (!ParseStoragePoint(st, line, &px, &py, false, 0.f, 0.f))
+    double px = 0.0, py = 0.0;
+    if (!ParseStoragePoint(st, line, &px, &py, false, 0.0, 0.0))
       return false;
     arr->centerX = px;
     arr->centerY = py;
@@ -231,12 +231,12 @@ bool HandleArrayText(AppCommandState& st, const std::string& lineIn, std::vector
     return true;
   }
   if (arr->phase == AP::Polar_WaitItemCount) {
-    float v = 0.f;
-    if (!ParseOneFloat(line, &v) || !(v >= 1.f) || !std::isfinite(v)) {
+    double v = 0.0;
+    if (!ParseOneFloat(line, &v) || !(v >= 1.0) || !std::isfinite(v)) {
       log.push_back("ARRAY Polar — number of items must be a positive whole number.");
       return false;
     }
-    if (v > static_cast<float>(kMaxArrayInstances)) {
+    if (v > static_cast<double>(kMaxArrayInstances)) {
       log.push_back("ARRAY Polar — maximum " + std::to_string(kMaxArrayInstances) + " items per array.");
       return false;
     }
@@ -246,7 +246,7 @@ bool HandleArrayText(AppCommandState& st, const std::string& lineIn, std::vector
     return true;
   }
   if (arr->phase == AP::Polar_WaitAngle) {
-    float deg = 0.f;
+    double deg = 0.0;
     if (!ParseAngleDegreesInternal(line, &deg) || !std::isfinite(deg)) {
       log.push_back("ARRAY Polar — angle to fill must be a finite number of degrees.");
       return false;
@@ -334,7 +334,7 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
   }
 
   struct OutLine {
-    float x0, y0, z0, x1, y1, z1;
+    double x0, y0, z0, x1, y1, z1;
     EntityAttributes at;
   };
   struct OutArc {
@@ -343,6 +343,7 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
   };
   std::vector<OutLine> outLines;
   std::vector<OutArc> outArcs;
+  int leveledArcs = 0;
 
   const int np = static_cast<int>(st.drawing.userPolylineOffsets.size()) - 1;
 
@@ -352,25 +353,25 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
                        static_cast<double>(st.drawing.vertex(k).y),
                        static_cast<double>(st.drawing.vertex(k).z)};
   };
-  auto bulgeAt = [&](int vi) -> float {
+  auto bulgeAt = [&](int vi) -> double {
     return static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size()
                ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)]
-               : 0.f;
+               : 0.0;
   };
-  auto normalAt = [&](int vi, float* nx, float* ny, float* nz) {
+  auto normalAt = [&](int vi, double* nx, double* ny, double* nz) {
     const size_t k = static_cast<size_t>(vi) * 3;
     if (k + 2 < st.drawing.userPolylineVertsNormal.size()) {
       *nx = st.drawing.userPolylineVertsNormal[k];
       *ny = st.drawing.userPolylineVertsNormal[k + 1];
       *nz = st.drawing.userPolylineVertsNormal[k + 2];
     } else {
-      *nx = 0.f; *ny = 0.f; *nz = 1.f;
+      *nx = 0.0; *ny = 0.0; *nz = 1.0;
     }
   };
 
   auto pushLine = [&](const ray3d::Vec3& A, const ray3d::Vec3& B, const EntityAttributes& at) {
-    outLines.push_back({static_cast<float>(A.x), static_cast<float>(A.y), static_cast<float>(A.z),
-                        static_cast<float>(B.x), static_cast<float>(B.y), static_cast<float>(B.z),
+    outLines.push_back({A.x, A.y, A.z,
+                        static_cast<double>(B.x), B.y, B.z,
                         DuplicatedEntityAttrs(at)});
   };
 
@@ -379,32 +380,29 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
   // 3D FILLET solve, REQ-325's render/pick increments and DxfIo's split-on-export all use: an ad-hoc
   // frame at A gives the true world centre, then the arc's own CANONICAL frame re-derives the angles,
   // because that is the frame every reader of CadArc::startRad/sweepRad works in.
-  auto emitSegment = [&](const ray3d::Vec3& A, const ray3d::Vec3& B, float bulge, float nx, float ny,
-                         float nz, const EntityAttributes& at) {
-    if (std::fabs(bulge) <= 1e-9f) {
+  auto emitSegment = [&](const ray3d::Vec3& A, const ray3d::Vec3& B, double bulge, double nx, double ny,
+                         double nz, const EntityAttributes& at) {
+    if (std::fabs(bulge) <= 1e-9) {
       pushLine(A, B, at);
       return;
     }
     CadArc arc{};
     if (IsFlatNormal(nx, ny, nz)) {
-      // A flat-normal bulge whose ends sit at different elevations is inconsistent data (a flat arc
-      // lies in one Z plane) — keep the true 3D endpoints as a straight segment rather than pick one.
-      if (std::fabs(A.z - B.z) > 1e-6) {
-        pushLine(A, B, at);
-        return;
-      }
+      // An ARC is level, so one on a slope keeps its true shape in plan at its start's elevation, and says so.
+      if (std::fabs(A.z - B.z) > 1e-6)
+        ++leveledArcs;
       const BulgeArcSpan s = BulgeArc(A.x, A.y, B.x, B.y, static_cast<double>(bulge));
       if (!s.valid) {
         pushLine(A, B, at);
         return;
       }
-      arc.cx = static_cast<float>(s.cx);
-      arc.cy = static_cast<float>(s.cy);
-      arc.r = static_cast<float>(s.radius);
-      arc.z = static_cast<float>(A.z);  // flat arc: z is the plane elevation, shared by both ends
-      arc.startRad = static_cast<float>(s.startAngle);
-      arc.sweepRad = static_cast<float>(s.sweep);
-      arc.nx = 0.f; arc.ny = 0.f; arc.nz = 1.f;
+      arc.cx = s.cx;
+      arc.cy = s.cy;
+      arc.r = s.radius;
+      arc.z = A.z;  // flat arc: z is the plane elevation, shared by both ends
+      arc.startRad = s.startAngle;
+      arc.sweepRad = s.sweep;
+      arc.nx = 0.0; arc.ny = 0.0; arc.nz = 1.0;
     } else {
       const ray3d::Vec3 nrm{static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(nz)};
       ucs::Ucs plane{};
@@ -430,17 +428,17 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
       const double thetaB = std::atan2(eLocal.y, eLocal.x);
       constexpr double kTwoPi = 6.28318530717958647692;
       double sweep = thetaB - thetaA;
-      if (bulge >= 0.f) {
+      if (bulge >= 0.0) {
         while (sweep < 0.0) sweep += kTwoPi;
       } else {
         while (sweep > 0.0) sweep -= kTwoPi;
       }
-      arc.cx = static_cast<float>(centreWorld.x);
-      arc.cy = static_cast<float>(centreWorld.y);
-      arc.z = static_cast<float>(centreWorld.z);
-      arc.r = static_cast<float>(s.radius);
-      arc.startRad = static_cast<float>(thetaA);
-      arc.sweepRad = static_cast<float>(sweep);
+      arc.cx = centreWorld.x;
+      arc.cy = centreWorld.y;
+      arc.z = centreWorld.z;
+      arc.r = s.radius;
+      arc.startRad = thetaA;
+      arc.sweepRad = sweep;
       arc.nx = nx; arc.ny = ny; arc.nz = nz;
     }
     outArcs.push_back({arc, DuplicatedEntityAttrs(at)});
@@ -458,24 +456,28 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
                                     ? st.drawing.userPolylineAttrs[static_cast<size_t>(pi)]
                                     : MakeNewEntityAttrs(st);
     for (int vi = v0; vi + 1 < v1; ++vi) {
-      float nx, ny, nz;
+      double nx, ny, nz;
       normalAt(vi, &nx, &ny, &nz);
       emitSegment(vertAt(vi), vertAt(vi + 1), bulgeAt(vi), nx, ny, nz, at);
     }
     const bool closed = static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() &&
                         st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    if (closed && v1 - v0 >= 3) {
+    if (closed) {
       // A closed polyline may or may not already repeat its first vertex at the end; only add the
       // implied closing segment when the last vertex is genuinely distinct from the first.
       const ray3d::Vec3 last = vertAt(v1 - 1);
       const ray3d::Vec3 first = vertAt(v0);
       if (ray3d::Length(ray3d::Sub(last, first)) > 1e-6) {
-        float nx, ny, nz;
+        double nx, ny, nz;
         normalAt(v1 - 1, &nx, &ny, &nz);
         emitSegment(last, first, bulgeAt(v1 - 1), nx, ny, nz, at);
       }
     }
   }
+
+  if (leveledArcs > 0)
+    log.push_back("EXPLODE — " + std::to_string(leveledArcs) + (leveledArcs == 1 ? " arc" : " arcs") +
+                  " on a slope made level at the start's elevation: an arc has one elevation.");
 
   // Erase the source polylines high index first, so each removal leaves the lower ones addressable.
   for (int i = static_cast<int>(polyIdx.size()) - 1; i >= 0; --i)
@@ -496,7 +498,7 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
 /// are cut over the same [3a, 3b) span the vertices are — in flags, that is [a, b), not the triplet
 /// range. Getting that wrong would leave the flag array the right length overall while shifting every
 /// flag after the erased line by a vertex or three, which is silent (ADR-035 (a)).
-static void EraseFeatureLineByIndex(AppCommandState& st, int fi) {
+void EraseFeatureLineByIndex(AppCommandState& st, int fi) {
   if (fi < 0 || (static_cast<size_t>(fi)+ 1) >= st.drawing.featureLineOffsets.size())
     return;
   const int nfl = static_cast<int>(st.drawing.featureLineOffsets.size()) - 1;
@@ -546,6 +548,13 @@ void EraseCadAnnotationAtIndex(AppCommandState& st, size_t annIndex) {
   const std::uint64_t doomedId = annIndex < st.drawing.cadAnnotationAttrs.size()
                                      ? st.drawing.cadAnnotationAttrs[annIndex].id
                                      : 0;
+  if (st.mtextRichEditorOpen && !st.mtextRichEditorPaper && st.mtextRichEditorMarkerIndex < 0 &&
+      st.mtextRichEditorMultileaderIndex < 0) {
+    if (st.mtextRichEditorAnnIndex == static_cast<int>(annIndex))
+      CloseMtextRichEditorUi(st);
+    else if (st.mtextRichEditorAnnIndex > static_cast<int>(annIndex))
+      --st.mtextRichEditorAnnIndex;
+  }
   if (doomedId != 0)
     for (SurveyPoint& q : st.drawing.surveyPoints)
       if (q.labelMtextAnnId == doomedId)
@@ -599,6 +608,7 @@ void DeleteSelectedSurveyPoints(AppCommandState& st, std::vector<std::string>& l
   }
   st.selectedSurveyPointIndices.clear();
   if (n > 0) {
+    RebuildFieldToFinish(st, nullptr);
     BumpCadGpuCache(st);
     log.push_back("Deleted " + std::to_string(n) + " survey point(s).");
   }
@@ -761,6 +771,20 @@ static size_t EraseSelectedEntitiesNoUndo(AppCommandState& st) {
 void ExecuteDeleteSelection(AppCommandState& st, std::vector<std::string>& log) {
   if (st.selection.empty())
     return;
+  size_t f2fLocked = 0;
+  st.selection.erase(std::remove_if(st.selection.begin(), st.selection.end(),
+                                    [&](const SelectedEntity& e) {
+                                      if (!CadEntityFieldToFinishLocked(st, e)) return false;
+                                      ++f2fLocked;
+                                      return true;
+                                    }),
+                     st.selection.end());
+  if (f2fLocked > 0) {
+    log.push_back("ERASE — " + std::to_string(f2fLocked) +
+                  " Field-to-Finish object(s) locked: edit the survey point codes or run F2FDETACH first.");
+  }
+  if (st.selection.empty())
+    return;
   EnsureEntityIds(st);
   std::vector<std::uint64_t> erasedFeatureIds;
   for (const auto& e : st.selection)
@@ -805,7 +829,12 @@ void ExecuteDeleteSelection(AppCommandState& st, std::vector<std::string>& log) 
 /// whole mirror(+erase) operation, satisfying REQ-103's "one undo step" condition. By the time this
 /// runs, \c st.selection holds only what MIRROR copied: \c RefuseSelectionForTransform removed
 /// every kind that cannot be mirrored, with a logged reason.
-static void EraseMirroredSourceNoUndo(AppCommandState& st) { EraseSelectedEntitiesNoUndo(st); }
+static void EraseMirroredSourceNoUndo(AppCommandState& st) {
+  st.selection.erase(std::remove_if(st.selection.begin(), st.selection.end(),
+                                    [&](const SelectedEntity& e) { return CadEntityFieldToFinishLocked(st, e); }),
+                     st.selection.end());
+  EraseSelectedEntitiesNoUndo(st);
+}
 
 /// REQ-103 MIRROR erase-source step, survey-point half. Same loop \c DeleteSelectedSurveyPoints
 /// performs, minus its own \c PushUndoSnapshot (see \ref EraseMirroredSourceNoUndo).
@@ -819,7 +848,7 @@ static void EraseSelectedSurveyPointsNoUndo(AppCommandState& st) {
   st.selectedSurveyPointIndices.clear();
 }
 
-void FinishMirrorTransform(AppCommandState& st, float x0, float y0, float z0, float x1, float y1, float z1,
+void FinishMirrorTransform(AppCommandState& st, double x0, double y0, double z0, double x1, double y1, double z1,
                            bool eraseSource, std::vector<std::string>& log) {
   PushUndoSnapshot(st, eraseSource ? "Mirror-erase" : "Mirror");
   const bool hadSurveySelection =

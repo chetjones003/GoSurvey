@@ -34,10 +34,18 @@ struct TrackedItem {
   std::string              placementsJson = "[]";
 };
 
+/// Who and where the job is (#1931). All optional; written to the project file only when filled in.
+struct ProjectDetails {
+  std::string jobNumber;
+  std::string client;
+  std::string location;
+};
+
 struct Project {
   int                                formatVersion = kFormatVersion;
   std::string                        id;    ///< GUID, created once, never changed
   std::string                        name;
+  ProjectDetails                     details;
   std::map<std::string, std::string> layout;  ///< role ("drawings") -> project-relative folder
   std::string                        settingsJson = "{}";  ///< REQ-375 fills this; kept verbatim until then
   std::string                        extraJson = "{}";     ///< unknown top-level fields, kept verbatim
@@ -54,9 +62,15 @@ bool IsSafeRelativePath(const std::string& rel);
 /// The six standard subfolders (REQ-373 clause 2) as role -> folder.
 std::map<std::string, std::string> StandardLayout();
 
+/// Why `<parentDir>/<name>` cannot become a new project, in words for the user; empty when it can. Reads the
+/// disk; changes nothing. A folder that already holds other files is fine: the project is set up inside it.
+std::string CreateProblem(const std::filesystem::path& parentDir, const std::string& name);
+
 /// Creates `<parentDir>/<name>/` with the marker and the six subfolders. Fails (with \p err) on an
-/// empty or filename-illegal name, or when the folder already holds a .gsproj.
-bool Create(const std::filesystem::path& parentDir, const std::string& name, Project* out, std::string* err);
+/// empty or filename-illegal name, or when the folder already holds a .gsproj. \p details and
+/// \p settingsJson are written with it, so the file is never on disk half filled in.
+bool Create(const std::filesystem::path& parentDir, const std::string& name, Project* out, std::string* err,
+            const ProjectDetails& details = {}, const std::string& settingsJson = "{}");
 
 /// Reads and validates a .gsproj. Any problem (unreadable, not JSON, wrong shape, unsafe in-project
 /// path, newer formatVersion) returns false with \p err; \p out is then unspecified.

@@ -1051,7 +1051,7 @@ namespace {
 
 std::string FormatWorldNumber(double v) {
   std::array<char, 40> b{};
-  std::snprintf(b.data(), b.size(), "%.10f", v);
+  PrintRounded(b.data(), b.size(), "%.10f", v);
   assert(std::isfinite(v));
   assert(b[0] != '\0');
   return b.data();
@@ -1318,7 +1318,7 @@ bool SubmitFromObjectsPick(AppCommandState& st, double lx, double ly, std::vecto
     return false;
   }
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, lx, ly, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
     log.push_back("CREATEALIGNMENTFROMOBJECTS - nothing under the cursor; pick a line, arc, polyline or feature line.");
     return false;

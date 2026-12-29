@@ -6,6 +6,7 @@
 #include "CadCommands.hpp"
 #include "CadCommandsInternal.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
 #include <algorithm>
@@ -67,7 +68,7 @@ void UcsSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                 std::vector<std::string>& log) {
   double ucsWx = 0.0;
   double ucsWy = 0.0;
-  CadCoord::WorldFromLocal(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY),
+  CadCoord::WorldFromLocal(st, pick.localX, pick.localY,
                            &ucsWx, &ucsWy);
   ProcessUcsViewportPick(st, {ucsWx, ucsWy, static_cast<double>(CadCommitElevation(st))}, log,
                          pick.pickRay);
@@ -106,14 +107,14 @@ void PlanSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
 
 StepDescriptor ElevSession::currentStep(const AppCommandState& st) const {
   char buf[128];
-  std::snprintf(buf, sizeof(buf), "ELEV: New default elevation <%.4f> — [W]orld = Z 0 | ESC cancel",
+  PrintRounded(buf, sizeof(buf), "ELEV: New default elevation <%.4f> — [W]orld = Z 0 | ESC cancel",
                 static_cast<double>(CadWorkPlaneElevation(st)));
   return StepDescriptor::Custom(buf, StepClickRoute::Ignore, BlankEnterPolicy::Custom);
 }
 
 StepSubmitResult ElevSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
   char buf[96];
-  std::snprintf(buf, sizeof(buf), "Elevation unchanged (%.4f).",
+  PrintRounded(buf, sizeof(buf), "Elevation unchanged (%.4f).",
                 static_cast<double>(CadWorkPlaneElevation(st)));
   log.push_back(buf);
   return StepSubmitResult::Finished;
@@ -166,26 +167,82 @@ void SectionClipSession::onCancel(AppCommandState& st, std::vector<std::string>&
 // ZoomSession
 // ---------------------------------------------------------------------------
 
-StepDescriptor ZoomSession::currentStep(const AppCommandState&) const {
-  return StepDescriptor::SelectionBox(
-      "ZOOM WINDOW: Two corners (unsnapped) — rubber previews fit area | ESC cancel",
-      BlankEnterPolicy::Custom, /*includeSurvey=*/false, /*zoomRegion=*/true);
+StepDescriptor ZoomSession::currentStep(const AppCommandState& st) const {
+  switch (phase) {
+  case ZoomPhase::WaitOptionOrWindowCorner: {
+    if (st.selBoxWaitingSecond) {
+      return StepDescriptor::SelectionBox(
+          "ZOOM WINDOW: Specify opposite corner (unsnapped) | ESC cancel",
+          BlankEnterPolicy::Custom, /*includeSurvey=*/false, /*zoomRegion=*/true);
+    }
+    StepDescriptor d = StepDescriptor::KeywordOptions(
+        "ZOOM: Specify corner of window or scale factor (nX) "
+        "[All/Center/Extents/Object/Previous/Scale/Window] <Extents> | ESC cancel",
+        BlankEnterPolicy::Custom, StepClickRoute::SelectionBox);
+    d.rawWorldForSelectionRect = true;
+    d.isZoomRegionBox = true;
+    return d;
+  }
+  case ZoomPhase::WaitWindowCorners:
+    return StepDescriptor::SelectionBox(
+        st.selBoxWaitingSecond
+            ? "ZOOM WINDOW: Specify opposite corner (unsnapped) | ESC cancel"
+            : "ZOOM WINDOW: Two corners (unsnapped) — rubber previews fit area | ESC cancel",
+        BlankEnterPolicy::Custom, /*includeSurvey=*/false, /*zoomRegion=*/true);
+  case ZoomPhase::WaitCenterPoint:
+    return StepDescriptor::Point("ZOOM CENTER: Specify center point | ESC cancel",
+                                 StepDynInputSpec{}, BlankEnterPolicy::Custom);
+  case ZoomPhase::WaitCenterScaleOrHeight: {
+    double currentHeight = (2.0 * static_cast<double>(zoomframing::kOrthoHalfHRef)) /
+                           static_cast<double>(std::max(st.viewportZoom, 1.e-9f));
+    if (InFloatingModelSpace(st) && !st.viewportZoomLocked) {
+      if (const Viewport* vp = CadFloatingViewport(st))
+        currentHeight = static_cast<double>(vp->paperHIn) * static_cast<double>(vp->safeScale());
+    }
+    char buf[160];
+    std::snprintf(buf, sizeof(buf),
+                  "ZOOM CENTER: Enter magnification (nX) or height <%.4g> | ESC cancel",
+                  currentHeight);
+    return StepDescriptor::Text(buf, BlankEnterPolicy::Custom);
+  }
+  case ZoomPhase::WaitScaleFactor:
+    return StepDescriptor::Text("ZOOM SCALE: Enter a scale factor (nX or nXP) | ESC cancel",
+                                BlankEnterPolicy::Custom);
+  case ZoomPhase::WaitObjectSelect:
+    return StepDescriptor::SelectObjects("ZOOM OBJECT: Select objects | Enter when done | ESC cancel",
+                                         BlankEnterPolicy::Custom, /*includeSurvey=*/true);
+  }
+  return StepDescriptor::Custom("", StepClickRoute::Ignore, BlankEnterPolicy::Custom);
 }
 
-StepSubmitResult ZoomSession::onText(AppCommandState&, const std::string&,
+StepSubmitResult ZoomSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                      std::vector<std::string>& log) {
-  log.push_back("ZOOM WINDOW — finish two clicks in the viewport, or ESC to cancel.");
+  ProcessZoomCommandLine(st, trimmedLine, log);
+  return StepSubmitResult::Handled;
+}
+
+StepSubmitResult ZoomSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
+  ProcessZoomCommandLine(st, std::string(), log);
   return StepSubmitResult::Handled;
 }
 
 void ZoomSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
-                                 std::vector<std::string>&) {
+                                 std::vector<std::string>& log) {
+  if (phase == ZoomPhase::WaitObjectSelect) {
+    CommandSession::onViewportPick(st, pick, log);
+    return;
+  }
+  if (phase == ZoomPhase::WaitCenterPoint) {
+    pendingCenterLocal = {pick.localX, pick.localY,
+                          CadViewIsSheet(st) ? 0.0 : static_cast<double>(CadCommitElevation(st))};
+    phase = ZoomPhase::WaitCenterScaleOrHeight;
+    log.push_back("ZOOM CENTER — enter magnification (nX) or height (blank Enter keeps current zoom):");
+    return;
+  }
   if (!st.selBoxWaitingSecond)
     return;
-  st.pendingZoomMnX = static_cast<float>(std::min<double>(st.selBoxAnchorX, pick.localX));
-  st.pendingZoomMxX = static_cast<float>(std::max<double>(st.selBoxAnchorX, pick.localX));
-  st.pendingZoomMnY = static_cast<float>(std::min<double>(st.selBoxAnchorY, pick.localY));
-  st.pendingZoomMxY = static_cast<float>(std::max<double>(st.selBoxAnchorY, pick.localY));
+  st.pendingZoomCorner = {st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ};
+  st.pendingZoomOpposite = {pick.localX, pick.localY, st.uiCursorWorldZ};
   st.selBoxWaitingSecond = false;
   st.pendingZoomWindow = true;
   EndSession(st);
@@ -193,7 +250,7 @@ void ZoomSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
 
 void ZoomSession::onCancel(AppCommandState& st, std::vector<std::string>& log) {
   ClearPendingViewportZoom(st);
-  log.push_back("ZOOM WINDOW canceled.");
+  log.push_back(phase == ZoomPhase::WaitWindowCorners ? "ZOOM WINDOW canceled." : "ZOOM canceled.");
 }
 
 // ---------------------------------------------------------------------------
@@ -267,22 +324,17 @@ void RegisterUcsViewCommands(CommandRegistry& reg) {
            "Elevation new geometry is drawn at (W = world Z 0)",
            CadCommandKind::Elev, /*repeatable=*/false, /*listed=*/true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
-             std::istringstream iss(args);
-             std::string evArg;
-             if (iss >> evArg) {
-               const std::string evLow = StringUtil::toLowerAsciiCopy(evArg);
+             const std::string trimmed = StringUtil::trimCopy(args);
+             if (!trimmed.empty()) {
+               const std::string evLow = StringUtil::toLowerAsciiCopy(trimmed);
                if (evLow == "w" || evLow == "world") {
                  ApplyUcsWorld(st, log);
                  return;
                }
-               try {
-                 size_t used = 0;
-                 const double ez = std::stod(evArg, &used);
-                 if (used == evArg.size()) {
-                   ApplyElevValue(st, ez, log);
-                   return;
-                 }
-               } catch (...) {
+               double ez = 0.0;
+               if (CadParseLinear(st, trimmed, &ez)) {
+                 ApplyElevValue(st, ez, log);
+                 return;
                }
                log.push_back("ELEV — usage: ELEV <elevation>, or ELEV W for world.");
                return;
@@ -370,7 +422,7 @@ void RegisterUcsViewCommands(CommandRegistry& reg) {
                ApplyFovValue(st, fovArg, log);
              } else {
                char buf[160];
-               std::snprintf(buf, sizeof(buf), "FOV = %.4g degrees. Usage: FOV <%.0f-%.0f>.",
+               PrintRounded(buf, sizeof(buf), "FOV = %.4g degrees. Usage: FOV <%.0f-%.0f>.",
                              static_cast<double>(st.viewportFovDeg),
                              static_cast<double>(kMinFovDeg), static_cast<double>(kMaxFovDeg));
                log.push_back(buf);
@@ -392,10 +444,23 @@ void RegisterUcsViewCommands(CommandRegistry& reg) {
              }
            }});
 
+  reg.Add({"zoom", "z",
+           "Zoom the view: All, Center, Extents, Object, Previous, Scale (nX/nXP), or Window",
+           CadCommandKind::Zoom, /*repeatable=*/false, /*listed=*/true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             StartZoomCommand(st, args, log);
+           }});
+
   reg.Add({"zoomextents", "ze", "Zoom to drawing extents",
            CadCommandKind::None, /*repeatable=*/false, /*listed=*/true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartZoomExtentsCommand(st, log);
+           }});
+
+  reg.Add({"findoutliers", "", "Inspect distant model-space objects",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
+             st.pendingOutlierInspector = FindOutliers(st, log);
            }});
 
   reg.Add({"zoomwindow", "zw", "Zoom to a window",

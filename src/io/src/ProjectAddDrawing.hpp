@@ -29,7 +29,7 @@ struct Conflict {
 struct Summary {
   size_t total = 0;      ///< distinct point numbers in the drawing
   size_t fresh = 0;      ///< not in the database
-  size_t identical = 0;  ///< in the database with the same data
+  size_t identical = 0;  ///< in the database with the same data (the shot order may differ)
   size_t differing = 0;  ///< in the database with different data (= conflicts.size())
   std::vector<Conflict> conflicts;  ///< in the drawing's order
   size_t duplicates = 0;  ///< a number the drawing holds twice; only the first is considered
@@ -43,7 +43,7 @@ Summary Analyze(const projpts::Db& db, const std::vector<SurveyPoint>& incomingW
 /// What Apply did.
 struct Outcome {
   size_t added = 0;        ///< new numbers written
-  size_t shared = 0;       ///< identical to a database point: kept as is, shown by the drawing
+  size_t shared = 0;       ///< identical to a database point: kept (it takes a shot order if it has none), shown by the drawing
   size_t skipped = 0;      ///< conflicts left out (Skip, or no choice given)
   size_t overwritten = 0;  ///< conflicts that replaced the database's point
   size_t renumbered = 0;   ///< conflicts added under a new number

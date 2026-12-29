@@ -9,6 +9,7 @@
 #include <GoSurvey/Renderer/CadSolidDisplay.hpp>
 #include "GoSurvey/Document/cadpiperun.hpp"  // CadPipeRunEndPorts (issue #486, "pipe end" connection port)
 #include "GoSurvey/Document/CadPipePorts.hpp"
+#include <GoSurvey/Document/StandardPipeParts.hpp>
 #include "util/solidpick.hpp"
 #include "GsIo.hpp"
 #include "DxfIo.hpp"
@@ -28,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <unordered_set>
 
 namespace {
 
@@ -35,29 +37,29 @@ namespace {
 /// (CadCommands.hpp; same as ROTATE, which negates for the same reason). The block frame is the
 /// internal CCW-from-east math frame, so a clockwise bearing negates. `xf.rotZ = 0` therefore
 /// the cursor (issue #475 increment 3).
-float InsertLiveScaleDist(const AppCommandState& st, float wx, float wy, float wz) {
-  float lx = wx;
-  float ly = wy;
-  float lz = wz;
+double InsertLiveScaleDist(const AppCommandState& st, double wx, double wy, double wz) {
+  double lx = wx;
+  double ly = wy;
+  double lz = wz;
   ApplyOrthoConstrainFromAnchor(st, st.insertBlockX, st.insertBlockY, &lx, &ly, st.orthoMode, st.insertBlockZ,
                                 st.uiCursorWorldZ, &lz);
-  const float dx = lx - st.insertBlockX;
-  const float dy = ly - st.insertBlockY;
-  const float dz = lz - st.insertBlockZ;
+  const double dx = lx - st.insertBlockX;
+  const double dy = ly - st.insertBlockY;
+  const double dz = lz - st.insertBlockZ;
   return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 /// Bearing from the committed insertion point to \p wx,\p wy in the clockwise-from-north
 /// convention (after ORTHO), used for the live on-screen rotation pick. Returns the current stored
 /// angle when the cursor sits on the insertion point. Shared by commit and preview.
-float InsertLiveRotDeg(const AppCommandState& st, float wx, float wy) {
-  float lx = wx;
-  float ly = wy;
+double InsertLiveRotDeg(const AppCommandState& st, double wx, double wy) {
+  double lx = wx;
+  double ly = wy;
   ApplyOrthoConstrainFromAnchor(st, st.insertBlockX, st.insertBlockY, &lx, &ly, st.orthoMode, st.insertBlockZ,
                                 st.uiCursorWorldZ);
-  const float dx = lx - st.insertBlockX;
-  const float dy = ly - st.insertBlockY;
-  if (dx * dx + dy * dy <= 1.e-10f)
+  const double dx = lx - st.insertBlockX;
+  const double dy = ly - st.insertBlockY;
+  if (dx * dx + dy * dy <= 1.0e-10)
     return st.insertBlockRotDeg;
   return BearingCwNorthDegFromMathAngleRad(std::atan2(dy, dx));
 }
@@ -69,6 +71,8 @@ void CadBlockCaptureDrawing(const AppCommandState& st, CadBlockContent* c) {
   c->lineVis.assign(st.drawing.userLineAttrs.size(), "");
   c->circleVis.assign(st.drawing.userCircleAttrs.size(), "");
   EnsureCircleNormals(c->userCircleNormals, st.drawing.circleCount());
+  c->cadFilledRegions = st.drawing.cadFilledRegions;
+  c->cadFilledRegionAttrs = st.drawing.cadFilledRegionAttrs;
   for (const CadBlockRef& r : st.drawing.cadBlockRefs) {
     CadBlockNested n;
     n.defName = r.defName;
@@ -95,9 +99,10 @@ void LoadBlockPrimitivesIntoDrawing(AppCommandState& st, const CadBlockContent& 
   st.drawing.cadAnnotationAttrs.resize(st.drawing.cadAnnotations.size());
   st.drawing.cadMeshAttrs.resize(st.drawing.cadMeshes.size());
   st.drawing.cadSolidAttrs.resize(st.drawing.cadSolids.size());
+  st.drawing.cadFilledRegions = c.cadFilledRegions;
+  st.drawing.cadFilledRegionAttrs = c.cadFilledRegionAttrs;
+  st.drawing.cadFilledRegionAttrs.resize(st.drawing.cadFilledRegions.size());
   // Hide everything that is not the block being edited.
-  st.drawing.cadFilledRegions.clear();
-  st.drawing.cadFilledRegionAttrs.clear();
   st.drawing.cadSurfaces.clear();
   st.drawing.cadSurfaceAttrs.clear();
   st.drawing.cadTables.clear();
@@ -137,7 +142,8 @@ void LoadBlockPrimitivesIntoDrawing(AppCommandState& st, const CadBlockContent& 
 bool DrawingHasCaptureableGeometry(const AppCommandState& st) {
   return !st.drawing.userLinesFlat.empty() || !st.drawing.userCirclesCxCyZR.empty() || !st.drawing.userArcs.empty() ||
          !st.drawing.userEllipses.empty() || st.drawing.userPolylineOffsets.size() >= 2 || !st.drawing.cadAnnotations.empty() ||
-         !st.drawing.cadMeshes.empty() || !st.drawing.cadSolids.empty() || !st.importedDxfAttrDefs.empty();
+         !st.drawing.cadMeshes.empty() || !st.drawing.cadSolids.empty() || !st.drawing.cadFilledRegions.empty() ||
+         !st.importedDxfAttrDefs.empty();
 }
 
 std::string FileStemUtf8(const char* pathUtf8) {
@@ -210,11 +216,21 @@ bool ImportSatFileToScratch(AppCommandState& scratch, const char* pathUtf8, std:
   return true;
 }
 
+/// The size among a part's port sizes \p ports that is not its nominal one: a reducer's small end or a branch.
+/// Empty when they are all the same, or not marked.
+std::string OtherPortSize(const std::string& nominalSize, const std::vector<std::string>& ports) {
+  for (const std::string& size : ports)
+    if (!size.empty() && !nominalSize.empty() && !CadPipeSizeSuits(size, nominalSize))
+      return size;
+  return {};
+}
+
 /// The piping metadata in \p libraryFile's same-stem `.json` sidecar (`LIBEXPORT` writes one; a part
 /// dropped in by hand needs one — resources/blocks/fittings/README.md). False when there is no
 /// readable sidecar; the outputs are then untouched.
 bool ReadFittingSidecar(const std::filesystem::path& libraryFile, CadPipePartType* partType,
-                        std::string* nominalSize, CadPipePressureClass* pressureClass) {
+                        std::string* nominalSize, CadPipePressureClass* pressureClass,
+                        std::string* secondSize = nullptr) {
   std::filesystem::path sidecar = libraryFile;
   sidecar.replace_extension(".json");
   std::error_code ec;
@@ -229,6 +245,12 @@ bool ReadFittingSidecar(const std::filesystem::path& libraryFile, CadPipePartTyp
     *partType = ParseCadPipePartType(j.value("partType", std::string()));
     *nominalSize = j.value("nominalSize", std::string());
     *pressureClass = ParseCadPipePressureClass(j.value("pressureClass", std::string()));
+    if (secondSize) {
+      std::vector<std::string> ports;
+      for (const nlohmann::json& port : j.value("connections", nlohmann::json::array()))
+        ports.push_back(port.value("nominalSize", std::string()));
+      *secondSize = OtherPortSize(*nominalSize, ports);
+    }
     return true;
   } catch (...) {
     return false;  // malformed sidecar — the part still imports, just without filter metadata
@@ -271,8 +293,8 @@ int ImportCadBlocksFromPathImpl(AppCommandState& dest, const char* pathUtf8, std
   // spawning a redundant second, unrelated block definition with the same content every time.
   // Text heights are plotted inches: those of the file's drawing scale become this drawing's, so a block's
   // text keeps its size in the block's own units (issue #1732).
-  const float toDestScale = scratch.drawing.modelUnitsPerPlottedInch / std::max(dest.drawing.modelUnitsPerPlottedInch, 1.e-6f);
-  if (std::isfinite(toDestScale) && toDestScale > 0.f && toDestScale != 1.f) {
+  const double toDestScale = scratch.drawing.modelUnitsPerPlottedInch / std::max(dest.drawing.modelUnitsPerPlottedInch, 1.e-6f);
+  if (std::isfinite(toDestScale) && toDestScale > 0.0 && toDestScale != 1.0) {
     for (CadAnnotation& a : scratch.drawing.cadAnnotations)
       a.plottedHeightInches *= toDestScale;
     for (CadBlockAttrDef& a : scratch.importedDxfAttrDefs)
@@ -282,6 +304,16 @@ int ImportCadBlocksFromPathImpl(AppCommandState& dest, const char* pathUtf8, std
         a.plottedHeightInches *= toDestScale;
       for (CadBlockAttrDef& a : d.attrDefs)
         a.height *= toDestScale;
+    }
+  }
+  // The file's objects take their layers' colors, so layers this drawing lacks come along. A layer it
+  // already has keeps its own settings.
+  if (ext == ".dxf") {
+    for (const CadLayerRow& row : scratch.drawing.drawingLayerTable) {
+      const bool present = std::any_of(dest.drawing.drawingLayerTable.begin(), dest.drawing.drawingLayerTable.end(),
+                                       [&](const CadLayerRow& r) { return CadBlockEqCi(r.name, row.name); });
+      if (!present)
+        dest.drawing.drawingLayerTable.push_back(row);
     }
   }
   const bool skipWrapDuringBedit = ext == ".sat" && dest.blockEditActive && dropLooseSatGeometry;
@@ -397,7 +429,7 @@ bool PlaceInsertImpl(AppCommandState& st, std::string_view name, CadBlockXform x
   r.xf = xf;
   if (pushUndo)
     PushUndoSnapshot(st, "Insert");
-  const float us = CadBlockInsertUnitsScale(st, st.drawing.blockDefs[static_cast<size_t>(di)]);
+  const double us = CadBlockInsertUnitsScale(st, st.drawing.blockDefs[static_cast<size_t>(di)]);
   r.xf.sx *= us;
   r.xf.sy *= us;
   r.xf.sz *= us;
@@ -430,9 +462,9 @@ bool PlaceInsertImpl(AppCommandState& st, std::string_view name, CadBlockXform x
       st.drawing.cadBlockRefAttrs.pop_back();
     }
   }
-  if (!def.content.cadSolids.empty() && !CadBlockXformScaleIsUniform(r.xf))
-    log.push_back("INSERT — \"" + def.name +
-                  "\" carries a 3D solid; non-uniform scale is not supported for solid blocks.");
+  if (const int hidden = CadBlockHiddenSolids(st.drawing.blockDefs, r); hidden > 0)
+    log.push_back("INSERT — " + std::to_string(hidden) + (hidden == 1 ? " 3D solid" : " 3D solids") + " in \"" + def.name +
+                  "\" cannot be shown: non-uniform scale is not supported for solid blocks. Use one positive scale.");
   NoteRecent(st, r.defName);
   EnsureEntityIds(st);
   BumpCadGpuCache(st);
@@ -467,10 +499,10 @@ std::filesystem::path CadFittingLibraryExportDir() {
   return base / "blocks" / "fittings";
 }
 
-float CadBlockInsertUnitsScale(const AppCommandState& st, const CadBlockDefinition& def) {
+double CadBlockInsertUnitsScale(const AppCommandState& st, const CadBlockDefinition& def) {
   // REQ-357: "Scale objects inserted from other drawings" off → inserted as drawn.
   if (!st.drawing.drawingSettings.scaleInsertedObjects)
-    return 1.f;
+    return 1.0;
   const double inchesPerMeter = DrawingInchesPerMeter(st.drawing.drawingSettings.footDefinition);
   const std::string drawUnits = CadDrawingInsUnitsName(st.drawing.drawingInsUnits);
   if (st.insertBlockUnitsBuf[0] != '\0')
@@ -478,21 +510,17 @@ float CadBlockInsertUnitsScale(const AppCommandState& st, const CadBlockDefiniti
   return CadBlockUnitsScale(def.units, drawUnits, inchesPerMeter);
 }
 
-void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBlockLibraryEntry>* out) {
-  assert(out != nullptr);
-  out->clear();
-  for (const CadBlockDefinition& d : st.drawing.blockDefs) {
-    if (d.name.empty() || d.dynamicAnonymous)
-      continue;
-    CadBlockLibraryEntry e;
-    e.name = d.name;
-    e.imported = true;
-    e.isFitting = d.partType != CadPipePartType::None;
-    e.partType = d.partType;
-    e.nominalSize = d.nominalSize;
-    e.pressureClass = d.pressureClass;
-    out->push_back(std::move(e));
-  }
+namespace {
+
+void DescribeStandardPart(const StandardPipePart& part, CadBlockLibraryEntry* e) {
+  e->standard = true;
+  e->automatic = part.automatic;
+  e->secondSize = part.secondSize;
+  e->description = part.description;
+}
+
+/// Appends the block files in the bundled library and the user's own.
+void CadBlocksCollectLibraryFiles(const AppCommandState& st, std::vector<CadBlockLibraryEntry>* out) {
   namespace fs = std::filesystem;
   fs::path dir = ResolveBundledAssetPath(fs::path("resources") / "blocks");
   if (dir.empty())
@@ -521,7 +549,7 @@ void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBl
     // fitting metadata — read it here so the library pane can filter/label without importing.
     // A malformed or missing sidecar leaves the entry listed, just without filter metadata.
     if (fitting)
-      (void)ReadFittingSidecar(p, &e.partType, &e.nominalSize, &e.pressureClass);
+      (void)ReadFittingSidecar(p, &e.partType, &e.nominalSize, &e.pressureClass, &e.secondSize);
     out->push_back(std::move(e));
   };
   for (const fs::directory_entry& ent : fs::directory_iterator(dir, ec)) {
@@ -550,6 +578,49 @@ void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBl
         addFile(ent.path(), true);
     }
   }
+}
+
+}  // namespace
+
+void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBlockLibraryEntry>* out) {
+  assert(out != nullptr);
+  out->clear();
+  for (const CadBlockDefinition& d : st.drawing.blockDefs) {
+    if (d.name.empty() || d.dynamicAnonymous)
+      continue;
+    CadBlockLibraryEntry e;
+    e.name = d.name;
+    e.imported = true;
+    e.isFitting = d.partType != CadPipePartType::None;
+    e.partType = d.partType;
+    e.nominalSize = d.nominalSize;
+    e.pressureClass = d.pressureClass;
+    if (const StandardPipePart* part = FindStandardPipePart(d.name); part && part->partType == d.partType) {
+      DescribeStandardPart(*part, &e);
+    } else {
+      std::vector<std::string> ports;
+      for (const CadBlockConnection& c : d.connections)
+        ports.push_back(c.nominalSize);
+      e.secondSize = OtherPortSize(d.nominalSize, ports);
+    }
+    out->push_back(std::move(e));
+  }
+  CadBlocksCollectLibraryFiles(st, out);
+  std::unordered_set<std::string> taken;
+  for (const CadBlockLibraryEntry& e : *out)
+    taken.insert(StringUtil::toLowerAsciiCopy(e.name));
+  for (const StandardPipePart& part : StandardPipeParts()) {
+    if (taken.count(StringUtil::toLowerAsciiCopy(part.name)) != 0)
+      continue;
+    CadBlockLibraryEntry e;
+    e.name = part.name;
+    e.isFitting = true;
+    e.partType = part.partType;
+    e.nominalSize = part.nominalSize;
+    e.pressureClass = part.pressureClass;
+    DescribeStandardPart(part, &e);
+    out->push_back(std::move(e));
+  }
   std::sort(out->begin(), out->end(), [](const CadBlockLibraryEntry& a, const CadBlockLibraryEntry& b) {
     if (a.imported != b.imported)
       return a.imported > b.imported;
@@ -559,12 +630,27 @@ void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBl
 
 bool CadBlocksImportLibraryEntry(AppCommandState& st, const CadBlockLibraryEntry& entry,
                                  std::vector<std::string>& log) {
+  if (entry.standard && CadBlockFindDef(st.drawing.blockDefs, entry.name) < 0) {
+    const StandardPipePart* part = FindStandardPipePart(entry.name);
+    CadBlockDefinition def;
+    std::string why;
+    if (!part || !BuildStandardPipePart(*part, &def, &why)) {
+      log.push_back("Pipe Fittings — could not build \"" + entry.name + "\": " + why);
+      return false;
+    }
+    st.drawing.blockDefs.push_back(std::move(def));
+    return true;
+  }
   if (entry.imported || entry.path.empty())
     return CadBlockFindDef(st.drawing.blockDefs, entry.name) >= 0;
   const int nBefore = static_cast<int>(st.drawing.blockDefs.size());
   const bool dropLoose = !entry.isFitting;
-  if (ImportCadBlocksFromPathImpl(st, entry.path.c_str(), log, dropLoose) < 0)
+  // Placing a library part is not a file import to the user: where it was read from matters only if that failed.
+  std::vector<std::string> importLog;
+  if (ImportCadBlocksFromPathImpl(st, entry.path.c_str(), importLog, dropLoose) < 0) {
+    log.insert(log.end(), importLog.begin(), importLog.end());
     return false;
+  }
   return CadBlockFindDef(st.drawing.blockDefs, entry.name) >= 0 || static_cast<int>(st.drawing.blockDefs.size()) > nBefore;
 }
 
@@ -609,15 +695,15 @@ void StartInsertBlockCommand(AppCommandState& st, std::vector<std::string>& log)
   st.insertBlockSpecifyRot = true;
   st.insertBlockUniformScale = true;
   st.insertBlockExplode = false;
-  st.insertBlockX = 0.f;
-  st.insertBlockY = 0.f;
-  st.insertBlockZ = 0.f;
-  st.insertBlockSx = 1.f;
-  st.insertBlockSy = 1.f;
-  st.insertBlockSz = 1.f;
-  st.insertBlockRotDeg = 0.f;
-  st.insertBlockRotXDeg = 0.f;
-  st.insertBlockRotYDeg = 0.f;
+  st.insertBlockX = 0.0;
+  st.insertBlockY = 0.0;
+  st.insertBlockZ = 0.0;
+  st.insertBlockSx = 1.0;
+  st.insertBlockSy = 1.0;
+  st.insertBlockSz = 1.0;
+  st.insertBlockRotDeg = 0.0;
+  st.insertBlockRotXDeg = 0.0;
+  st.insertBlockRotYDeg = 0.0;
   st.insertBlockRotXBuf[0] = '\0';
   st.insertBlockRotYBuf[0] = '\0';
   st.insertBlockSpecifyAlignFace = false;
@@ -677,14 +763,14 @@ void ApplyInsertXformToDialog(const CadBlockXform& xf, AppCommandState& st) {
   st.insertBlockSx = xf.sx;
   st.insertBlockSy = xf.sy;
   st.insertBlockSz = xf.sz;
-  st.insertBlockRotXDeg = xf.rotX * 57.2957795f;
-  st.insertBlockRotYDeg = xf.rotY * 57.2957795f;
-  st.insertBlockRotDeg = -xf.rotZ * 57.2957795f;
-  std::snprintf(st.insertBlockRotXBuf, sizeof(st.insertBlockRotXBuf), "%.4f",
+  st.insertBlockRotXDeg = xf.rotX * 57.295779513082321;
+  st.insertBlockRotYDeg = xf.rotY * 57.295779513082321;
+  st.insertBlockRotDeg = -xf.rotZ * 57.295779513082321;
+  std::snprintf(st.insertBlockRotXBuf, sizeof(st.insertBlockRotXBuf), "%.12g",
                 static_cast<double>(st.insertBlockRotXDeg));
-  std::snprintf(st.insertBlockRotYBuf, sizeof(st.insertBlockRotYBuf), "%.4f",
+  std::snprintf(st.insertBlockRotYBuf, sizeof(st.insertBlockRotYBuf), "%.12g",
                 static_cast<double>(st.insertBlockRotYDeg));
-  std::snprintf(st.insertBlockAngleBuf, sizeof(st.insertBlockAngleBuf), "%.4f",
+  std::snprintf(st.insertBlockAngleBuf, sizeof(st.insertBlockAngleBuf), "%.12g",
                 static_cast<double>(st.insertBlockRotDeg));
 }
 
@@ -826,22 +912,22 @@ bool RayHitAnySolidFace(const AppCommandState& st, const ray3d::Ray& ray, CadSol
 
 } // namespace
 
-bool FindNearestDrawingConnector(const AppCommandState& st, float px, float py, float pz, float maxDist,
+bool FindNearestDrawingConnector(const AppCommandState& st, double px, double py, double pz, double maxDist,
                                  CadBlockWorldConnection* out) {
   if (!out)
     return false;
   bool any = false;
-  float bestD = maxDist * maxDist;
+  double bestD = maxDist * maxDist;
   CadBlockWorldConnection best{};
   std::vector<CadBlockWorldConnection> world;
   for (int i = 0; i < static_cast<int>(st.drawing.cadBlockRefs.size()); ++i) {
     world.clear();
     CadBlockCollectWorldConnections(st.drawing.blockDefs, st.drawing.cadBlockRefs[static_cast<size_t>(i)], i, &world);
     for (const CadBlockWorldConnection& wc : world) {
-      const float dx = wc.x - px;
-      const float dy = wc.y - py;
-      const float dz = wc.z - pz;
-      const float d2 = dx * dx + dy * dy + dz * dz;
+      const double dx = wc.x - px;
+      const double dy = wc.y - py;
+      const double dz = wc.z - pz;
+      const double d2 = dx * dx + dy * dy + dz * dz;
       if (d2 <= bestD) {
         bestD = d2;
         best = wc;
@@ -866,21 +952,21 @@ bool FindNearestDrawingConnector(const AppCommandState& st, float px, float py, 
 /// end at.
 ///
 /// `*outRunIndex` receives the index of the `CadPipeRun` whose end won, or -1 for a bare line's.
-static bool FindNearestPipeEndpoint(const AppCommandState& st, float px, float py, float pz, float maxDist,
-                                    float* outX, float* outY, float* outZ, float* outNx, float* outNy,
-                                    float* outNz, int* outRunIndex) {
+static bool FindNearestPipeEndpoint(const AppCommandState& st, double px, double py, double pz, double maxDist,
+                                    double* outX, double* outY, double* outZ, double* outNx, double* outNy,
+                                    double* outNz, int* outRunIndex) {
   bool any = false;
-  float bestD = maxDist * maxDist;
+  double bestD = maxDist * maxDist;
   int candidateRun = -1;
-  auto consider = [&](float ex, float ey, float ez, float dirx, float diry, float dirz) {
-    const float dx = ex - px;
-    const float dy = ey - py;
-    const float dz = ez - pz;
-    const float d2 = dx * dx + dy * dy + dz * dz;
+  auto consider = [&](double ex, double ey, double ez, double dirx, double diry, double dirz) {
+    const double dx = ex - px;
+    const double dy = ey - py;
+    const double dz = ez - pz;
+    const double d2 = dx * dx + dy * dy + dz * dz;
     if (d2 > bestD)
       return;
-    const float l = std::sqrt(dirx * dirx + diry * diry + dirz * dirz);
-    if (l <= 1.e-8f)
+    const double l = std::sqrt(dirx * dirx + diry * diry + dirz * dirz);
+    if (l <= 1.0e-8)
       return;
     bestD = d2;
     any = true;
@@ -894,12 +980,12 @@ static bool FindNearestPipeEndpoint(const AppCommandState& st, float px, float p
   };
   for (size_t i = 0; i < st.drawing.lineCount(); ++i) {
     const CadLineRecord ln = st.drawing.line(i);
-    const float x0 = static_cast<float>(ln.x0);
-    const float y0 = static_cast<float>(ln.y0);
-    const float z0 = static_cast<float>(ln.z0);
-    const float x1 = static_cast<float>(ln.x1);
-    const float y1 = static_cast<float>(ln.y1);
-    const float z1 = static_cast<float>(ln.z1);
+    const double x0 = ln.x0;
+    const double y0 = ln.y0;
+    const double z0 = ln.z0;
+    const double x1 = ln.x1;
+    const double y1 = ln.y1;
+    const double z1 = ln.z1;
     consider(x0, y0, z0, x0 - x1, y0 - y1, z0 - z1);
     consider(x1, y1, z1, x1 - x0, y1 - y0, z1 - z0);
   }
@@ -909,28 +995,41 @@ static bool FindNearestPipeEndpoint(const AppCommandState& st, float px, float p
     if (!CadPipeRunEndPorts(run, &start, &end))
       continue;  // an unfillable/unresolvable run offers no connection point (REQ-201)
     candidateRun = static_cast<int>(ri);
-    consider(static_cast<float>(start.point.x), static_cast<float>(start.point.y),
-             static_cast<float>(start.point.z), static_cast<float>(start.outwardNormal.x),
-             static_cast<float>(start.outwardNormal.y), static_cast<float>(start.outwardNormal.z));
-    consider(static_cast<float>(end.point.x), static_cast<float>(end.point.y),
-             static_cast<float>(end.point.z), static_cast<float>(end.outwardNormal.x),
-             static_cast<float>(end.outwardNormal.y), static_cast<float>(end.outwardNormal.z));
+    consider(start.point.x, start.point.y,
+             static_cast<double>(start.point.z), start.outwardNormal.x,
+             static_cast<double>(start.outwardNormal.y), start.outwardNormal.z);
+    consider(end.point.x, end.point.y,
+             static_cast<double>(end.point.z), end.outwardNormal.x,
+             static_cast<double>(end.outwardNormal.y), end.outwardNormal.z);
   }
   return any;
 }
 
 namespace {
 
+/// True, with the run, when a click at \p pick puts the part from the Pipe Fittings window on a pipe run. At a
+/// run's end a part joins the pipe there instead: splicing would leave a sliver beyond it. An olet sits on the
+/// side wherever it is.
+bool PickLandsOnPipeRun(const AppCommandState& st, const ray3d::Vec3& pick, int* run) {
+  if (!st.insertBlockPipeSpliceArmed || !CadPipeRunUnderPick(st, pick, run))
+    return false;
+  const int di = CadBlockFindDef(st.drawing.blockDefs, st.insertBlockName);
+  const bool olet =
+      di >= 0 && st.drawing.blockDefs[static_cast<size_t>(di)].partType == CadPipePartType::Olet;
+  return olet || !CadPipeRunEndUnderPick(st, *run, pick);
+}
+
 /// Where the block being inserted goes when it joins the connection point nearest (wx, wy, wz).
 struct InsertConnectorSnap {
   CadBlockXform xf;   ///< at the block's drawn size, unit scale included
   int pipeRun = -1;   ///< the run whose end it joins, or -1
   std::string message;
+  bool wrongSize = false;  ///< nothing joined because the ends in reach are another size
 };
 
 /// Shared by the click and the ghost, so the preview is the placement. False, with the reason in \p why
 /// (empty when there is simply nothing in reach), when nothing within reach can be joined.
-bool ResolveInsertConnector(const AppCommandState& st, float wx, float wy, float wz, float reach,
+bool ResolveInsertConnector(const AppCommandState& st, double wx, double wy, double wz, double reach,
                             InsertConnectorSnap* out, std::string* why) {
   const int di = CadBlockFindDef(st.drawing.blockDefs, st.insertBlockName);
   if (di < 0 || st.drawing.blockDefs[static_cast<size_t>(di)].connections.empty()) {
@@ -941,15 +1040,15 @@ bool ResolveInsertConnector(const AppCommandState& st, float wx, float wy, float
 
   CadBlockWorldConnection tgt;
   const bool foundPortRaw = FindNearestDrawingConnector(st, wx, wy, wz, reach, &tgt);
-  float pipeX = 0.f, pipeY = 0.f, pipeZ = 0.f, pipeNx = 0.f, pipeNy = 0.f, pipeNz = 0.f;
+  double pipeX = 0.0, pipeY = 0.0, pipeZ = 0.0, pipeNx = 0.0, pipeNy = 0.0, pipeNz = 0.0;
   int pipeRun = -1;
   const bool foundPipeEndRaw = FindNearestPipeEndpoint(st, wx, wy, wz, reach, &pipeX, &pipeY, &pipeZ, &pipeNx,
                                                        &pipeNy, &pipeNz, &pipeRun);
   if (!foundPortRaw && !foundPipeEndRaw)
     return false;
-  const CadConnectionModeTarget portTarget = CadBlockClassifyPortTarget(tgt.ownerPartType);
-  const float portD2 = (tgt.x - wx) * (tgt.x - wx) + (tgt.y - wy) * (tgt.y - wy) + (tgt.z - wz) * (tgt.z - wz);
-  const float pipeD2 =
+  const CadConnectionModeTarget portTarget = tgt.target;
+  const double portD2 = (tgt.x - wx) * (tgt.x - wx) + (tgt.y - wy) * (tgt.y - wy) + (tgt.z - wz) * (tgt.z - wz);
+  const double pipeD2 =
       (pipeX - wx) * (pipeX - wx) + (pipeY - wy) * (pipeY - wy) + (pipeZ - wz) * (pipeZ - wz);
 
   // Which of the BLOCK'S OWN connection points to try: the one explicitly chosen in the INSERT
@@ -977,7 +1076,11 @@ bool ResolveInsertConnector(const AppCommandState& st, float wx, float wy, float
   // point logic," not always the first port defined.
   const CadBlockConnection* src = nullptr;
   bool usePipeEnd = false;
-  float bestD2 = 0.f;
+  int bestRank = -1;
+  double bestD2 = 0.0;
+  std::string otherSizes;  // a part's end and the end it was tried on, when they differ
+  const std::string pipeSize =
+      pipeRun >= 0 ? st.drawing.cadPipeRuns[static_cast<size_t>(pipeRun)].nominalSize : std::string();
   // Two passes, EXACT matches before default-fallback ones: a port whose mode is tagged for the
   // exact target under the cursor always outranks one that merely falls back to an `isDefault`
   // mode for the same target — otherwise two single-mode ports that both happen to be flagged
@@ -995,13 +1098,30 @@ bool ResolveInsertConnector(const AppCommandState& st, float wx, float wy, float
       if (!portOk && !pipeOk)
         continue;
       const bool tryPipe = pipeOk && (!portOk || pipeD2 < portD2);
-      const float d2 = tryPipe ? pipeD2 : portD2;
-      if (!src || d2 < bestD2) {
+      const double d2 = tryPipe ? pipeD2 : portD2;
+      // A reducer has a port for each size: the one that fits what is under the cursor joins it. A flange has
+      // an end to weld and a face to bolt: the end joins a fitting, which has no face to bolt to.
+      const std::string& targetSize = tryPipe ? pipeSize : tgt.nominalSize;
+      if (!targetSize.empty() && c->nominalSize != targetSize && !CadPipeSizeSuits(c->nominalSize, targetSize)) {
+        otherSizes = c->nominalSize + " does not join " + targetSize;
+        continue;
+      }
+      const bool welds = !tryPipe && portTarget == CadConnectionModeTarget::GenericPort &&
+                         tgt.ownerPartType != CadPipePartType::None &&
+                         CadBlockConnectionHasExactMode(*c, CadConnectionModeTarget::PipeEnd);
+      const int rank = welds ? 1 : 0;
+      if (rank > bestRank || (rank == bestRank && d2 < bestD2)) {
         src = c;
+        bestRank = rank;
         usePipeEnd = tryPipe;
         bestD2 = d2;
       }
     }
+  }
+  if (!src && !otherSizes.empty()) {
+    out->wrongSize = true;
+    *why = "INSERT — not joined: " + otherSizes + ".";
+    return false;
   }
   if (!src) {
     *why = insertedDef.connections.size() > 1
@@ -1014,18 +1134,18 @@ bool ResolveInsertConnector(const AppCommandState& st, float wx, float wy, float
   const CadBlockConnectionMode* mode = CadBlockResolveMode(*src, target);
 
   // Joined at the size it is drawn at: CadBlockPlaceInsert applies this unit scale too.
-  const float us = CadBlockInsertUnitsScale(st, insertedDef);
+  const double us = CadBlockInsertUnitsScale(st, insertedDef);
   CadBlockXform xf;
   xf.sx = st.insertBlockSx * us;
   xf.sy = st.insertBlockSy * us;
   xf.sz = st.insertBlockSz * us;
   ApplyInsertDialogRotations(st, &xf);
-  const float tX = usePipeEnd ? pipeX : tgt.x;
-  const float tY = usePipeEnd ? pipeY : tgt.y;
-  const float tZ = usePipeEnd ? pipeZ : tgt.z;
-  const float tNx = usePipeEnd ? pipeNx : tgt.nx;
-  const float tNy = usePipeEnd ? pipeNy : tgt.ny;
-  const float tNz = usePipeEnd ? pipeNz : tgt.nz;
+  const double tX = usePipeEnd ? pipeX : tgt.x;
+  const double tY = usePipeEnd ? pipeY : tgt.y;
+  const double tZ = usePipeEnd ? pipeZ : tgt.z;
+  const double tNx = usePipeEnd ? pipeNx : tgt.nx;
+  const double tNy = usePipeEnd ? pipeNy : tgt.ny;
+  const double tNz = usePipeEnd ? pipeNz : tgt.nz;
   CadBlockSnapInsertToConnection(*src, tX, tY, tZ, tNx, tNy, tNz, &xf);
   CadBlockApplyConnectionModeOffset(*src, mode, &xf);
   out->xf = xf;
@@ -1040,18 +1160,18 @@ bool ResolveInsertConnector(const AppCommandState& st, float wx, float wy, float
 
 /// How far from a connection point a click at the insertion-point step still joins it: the cursor has to be
 /// on it. (The INSERT dialog's connection-point step, which asks for nothing else, reaches 2 ft.)
-float InsertConnectorReach(const AppCommandState& st) { return std::min(2.f, CadHoverEntityPickTolWorld(st)); }
+double InsertConnectorReach(const AppCommandState& st) { return std::min(2.0, CadHoverEntityPickTolWorld(st)); }
 
 /// True when a click at the insertion-point step should join a connection point rather than just drop the
 /// block: a part from the Pipe Fittings palette, or an object snap that landed on a connection point.
-bool InsertJoinsConnector(const AppCommandState& st, float wx, float wy, float wz) {
+bool InsertJoinsConnector(const AppCommandState& st, double wx, double wy, double wz) {
   if (st.insertBlockPipeSpliceArmed)
     return true;
   if (!st.viewportSnapPickValid)
     return false;
-  constexpr float kOnPoint = 1.e-3f;
+  constexpr double kOnPoint = 1.0e-3;
   CadBlockWorldConnection port;
-  float x = 0.f, y = 0.f, z = 0.f, nx = 0.f, ny = 0.f, nz = 0.f;
+  double x = 0.0, y = 0.0, z = 0.0, nx = 0.0, ny = 0.0, nz = 0.0;
   int run = -1;
   return FindNearestDrawingConnector(st, wx, wy, wz, kOnPoint, &port) ||
          (FindNearestPipeEndpoint(st, wx, wy, wz, kOnPoint, &x, &y, &z, &nx, &ny, &nz, &run) && run >= 0);
@@ -1059,7 +1179,7 @@ bool InsertJoinsConnector(const AppCommandState& st, float wx, float wy, float w
 
 }  // namespace
 
-bool SubmitInsertBlockConnectorPick(AppCommandState& st, float wx, float wy, float wz, std::vector<std::string>& log,
+bool SubmitInsertBlockConnectorPick(AppCommandState& st, double wx, double wy, double wz, std::vector<std::string>& log,
                                     bool optional) {
   using Ph = stepengine::InsertBlockPhase;
   const auto* sess = st.sessionAs<stepengine::InsertBlockSession>();
@@ -1070,18 +1190,18 @@ bool SubmitInsertBlockConnectorPick(AppCommandState& st, float wx, float wy, flo
     (void)CadBlockDerivePipePorts(&st.drawing.blockDefs[static_cast<size_t>(di)]);
   InsertConnectorSnap snap;
   std::string why;
-  if (!ResolveInsertConnector(st, wx, wy, wz, optional ? InsertConnectorReach(st) : 2.f, &snap, &why)) {
+  if (!ResolveInsertConnector(st, wx, wy, wz, optional ? InsertConnectorReach(st) : 2.0, &snap, &why)) {
     // `optional` is the Pipe Fittings palette asking "snap if there is anything to snap to"
     // (REQ-350 (f)): a part staged beside the line is a placement, not a failure, so the
     // caller places it plainly and says so. Every other caller asked for a snap and gets the
-    // refusal by name (REQ-201).
-    if (!optional)
+    // refusal by name (REQ-201). An end of another size is told in both cases.
+    if (!optional || snap.wrongSize)
       log.push_back(why.empty() ? "INSERT — no connection port near that point (within 2 ft)." : why);
     return false;
   }
   CadBlockXform dialogXf = snap.xf;
-  const float us = CadBlockInsertUnitsScale(st, st.drawing.blockDefs[static_cast<size_t>(di)]);
-  if (us > 0.f) {
+  const double us = CadBlockInsertUnitsScale(st, st.drawing.blockDefs[static_cast<size_t>(di)]);
+  if (us > 0.0) {
     dialogXf.sx /= us;
     dialogXf.sy /= us;
     dialogXf.sz /= us;
@@ -1112,7 +1232,7 @@ void BlockFittingStart(AppCommandState& st, std::vector<std::string>& log) {
   log.push_back(
       "BLOCKFITTING — part type [" +
       (def.partType == CadPipePartType::None ? std::string("none") : std::string(CadPipePartTypeTag(def.partType))) +
-      "] (elbow-90|elbow-45|tee|cross|reducer|flange|valve|coupling|cap|nozzle|other|none, "
+      "] (elbow-90|elbow-45|tee|olet|cross|reducer|flange|valve|coupling|cap|nozzle|other|none, "
       "Enter to keep current):");
 }
 
@@ -1246,12 +1366,12 @@ bool SubmitBconnectFacePick(AppCommandState& st, const ray3d::Ray& ray, const so
   CadBlockConnection conn;
   conn.name = sess->name;
   conn.nominalSize = sess->nominalSize;
-  conn.x = static_cast<float>(centre.x);
-  conn.y = static_cast<float>(centre.y);
-  conn.z = static_cast<float>(centre.z);
-  conn.nx = static_cast<float>(n.x);
-  conn.ny = static_cast<float>(n.y);
-  conn.nz = static_cast<float>(n.z);
+  conn.x = centre.x;
+  conn.y = centre.y;
+  conn.z = centre.z;
+  conn.nx = n.x;
+  conn.ny = n.y;
+  conn.nz = n.z;
   conn.role = sess->rolePending;
   conn.engagementLength = sess->engagementPending;
   conn.compatibilityTag = sess->compatTagPending;
@@ -1273,6 +1393,7 @@ void AppendInsertBlockGhostRubber(const AppCommandState& st, const CadBlockXform
   ghost.xf = xf;
   std::vector<CadBlockWorldSeg> segs;
   CadBlockCollectWorldLines(st.drawing.blockDefs, ghost, EntityAttributes{}, &segs);
+  CadBlockAppendFillEdges(st.drawing.blockDefs, ghost, EntityAttributes{}, &segs);
   for (const CadBlockWorldSeg& s : segs)
     PushRubberSegViewRel(rubberLines, s.x0, s.y0, s.x1, s.y1, 0., 0., s.z0, s.z1);
 
@@ -1287,7 +1408,7 @@ void AppendInsertBlockGhostRubber(const AppCommandState& st, const CadBlockXform
       continue;
     for (std::size_t i = 0; i + 5 < edges.size(); i += 6)
       PushRubberSegViewRel(rubberLines, edges[i], edges[i + 1], edges[i + 3], edges[i + 4], 0., 0.,
-                           static_cast<float>(edges[i + 2]), static_cast<float>(edges[i + 5]));
+                           static_cast<double>(edges[i + 2]), edges[i + 5]);
   }
 }
 
@@ -1327,12 +1448,12 @@ bool SubmitInsertBlockAlignFacePick(AppCommandState& st, const ray3d::Ray& ray, 
   orient.sx = st.insertBlockSx;
   orient.sy = st.insertBlockSy;
   orient.sz = st.insertBlockSz;
-  orient.rotZ = -st.insertBlockRotDeg * 0.01745329252f;
-  CadBlockSetLocalZAxis(&orient, static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z));
-  st.insertBlockRotXDeg = orient.rotX * 57.2957795f;
-  st.insertBlockRotYDeg = orient.rotY * 57.2957795f;
-  std::snprintf(st.insertBlockRotXBuf, sizeof(st.insertBlockRotXBuf), "%.4f", static_cast<double>(st.insertBlockRotXDeg));
-  std::snprintf(st.insertBlockRotYBuf, sizeof(st.insertBlockRotYBuf), "%.4f", static_cast<double>(st.insertBlockRotYDeg));
+  orient.rotZ = -st.insertBlockRotDeg * 0.017453292519943296;
+  CadBlockSetLocalZAxis(&orient, n.x, n.y, n.z);
+  st.insertBlockRotXDeg = orient.rotX * 57.295779513082321;
+  st.insertBlockRotYDeg = orient.rotY * 57.295779513082321;
+  std::snprintf(st.insertBlockRotXBuf, sizeof(st.insertBlockRotXBuf), "%.12g", static_cast<double>(st.insertBlockRotXDeg));
+  std::snprintf(st.insertBlockRotYBuf, sizeof(st.insertBlockRotYBuf), "%.12g", static_cast<double>(st.insertBlockRotYDeg));
 
   log.push_back("INSERT — face aligned.");
   InsertAdvanceAfterAlignFace(st, log);
@@ -1348,7 +1469,7 @@ void CadBlocksCommitInsertDialog(AppCommandState& st, std::vector<std::string>& 
     log.push_back("INSERT — no block named \"" + std::string(st.insertBlockName) + "\".");
     return;
   }
-  float ang = 0.f;
+  double ang = 0.0;
   if (st.insertBlockAngleBuf[0] != '\0' && !ParseAngleDegrees(st.insertBlockAngleBuf, &ang)) {
     log.push_back("INSERT — could not parse rotation angle.");
     return;
@@ -1356,7 +1477,7 @@ void CadBlocksCommitInsertDialog(AppCommandState& st, std::vector<std::string>& 
   if (st.insertBlockAngleBuf[0] != '\0')
     st.insertBlockRotDeg = ang;
   if (st.insertBlockRotXBuf[0] != '\0') {
-    float rx = 0.f;
+    double rx = 0.0;
     if (!TryParseF(st.insertBlockRotXBuf, rx)) {
       log.push_back("INSERT — could not parse X rotation angle.");
       return;
@@ -1364,7 +1485,7 @@ void CadBlocksCommitInsertDialog(AppCommandState& st, std::vector<std::string>& 
     st.insertBlockRotXDeg = rx;
   }
   if (st.insertBlockRotYBuf[0] != '\0') {
-    float ry = 0.f;
+    double ry = 0.0;
     if (!TryParseF(st.insertBlockRotYBuf, ry)) {
       log.push_back("INSERT — could not parse Y rotation angle.");
       return;
@@ -1488,11 +1609,11 @@ void CadBlockRestoreDynGripOrig(AppCommandState& st, CadBlockRef* r) {
   r->xf.y = st.entityGripOrigCy;
 }
 
-bool CadBlockInsertPreviewXform(const AppCommandState& st, float curX, float curY, CadBlockXform* out) {
-  return CadBlockInsertPreviewXform(st, curX, curY, 0.f, out);
+bool CadBlockInsertPreviewXform(const AppCommandState& st, double curX, double curY, CadBlockXform* out) {
+  return CadBlockInsertPreviewXform(st, curX, curY, 0.0, out);
 }
 
-bool CadBlockInsertPreviewXform(const AppCommandState& st, float curX, float curY, float curZ, CadBlockXform* out) {
+bool CadBlockInsertPreviewXform(const AppCommandState& st, double curX, double curY, double curZ, CadBlockXform* out) {
   assert(out != nullptr);
   using Ph = stepengine::InsertBlockPhase;
   const auto* sess = st.sessionAs<stepengine::InsertBlockSession>();
@@ -1512,10 +1633,11 @@ bool CadBlockInsertPreviewXform(const AppCommandState& st, float curX, float cur
     std::string why;
     int run = -1;
     const ray3d::Vec3 cur{curX, curY, curZ};
-    const bool splices = phase == Ph::WaitInsertPoint && st.insertBlockPipeSpliceArmed &&
-                         CadPipeRunUnderPick(st, cur, &run) && !CadPipeRunEndUnderPick(st, run, cur);
+    const bool splices = phase == Ph::WaitInsertPoint && PickLandsOnPipeRun(st, cur, &run);
+    if (splices && CadPipeFitPreviewXform(st, run, st.insertBlockName, cur, out))
+      return true;
     if (!splices && ResolveInsertConnector(st, curX, curY, curZ,
-                                            phase == Ph::WaitConnectorTarget ? 2.f : InsertConnectorReach(st), &snap, &why)) {
+                                            phase == Ph::WaitConnectorTarget ? 2.0 : InsertConnectorReach(st), &snap, &why)) {
       *out = snap.xf;
       return true;
     }
@@ -1532,12 +1654,12 @@ bool CadBlockInsertPreviewXform(const AppCommandState& st, float curX, float cur
     xf.z = st.insertBlockZ;
   }
 
-  float sx = st.insertBlockSx;
-  float sy = st.insertBlockSy;
-  float sz = st.insertBlockSz;
+  double sx = st.insertBlockSx;
+  double sy = st.insertBlockSy;
+  double sz = st.insertBlockSz;
   if (phase == Ph::WaitScale && st.insertBlockSpecifyScale) {
-    const float d = InsertLiveScaleDist(st, curX, curY, curZ);
-    if (d > 1.e-8f) {
+    const double d = InsertLiveScaleDist(st, curX, curY, curZ);
+    if (d > 1.0e-8) {
       sx = d;
       if (st.insertBlockUniformScale) {
         sy = d;
@@ -1546,13 +1668,13 @@ bool CadBlockInsertPreviewXform(const AppCommandState& st, float curX, float cur
     }
   }
 
-  float rotDeg = st.insertBlockRotDeg;
+  double rotDeg = st.insertBlockRotDeg;
   if (phase == Ph::WaitRotation && st.insertBlockSpecifyRot)
     rotDeg = InsertLiveRotDeg(st, curX, curY);
 
   // CadBlockPlaceInsert multiplies the transform by the block-unit scale after building it from
   // the dialog; fold the same factor in here so the ghost matches the commit within REQ-101.
-  const float us = CadBlockInsertUnitsScale(st, st.drawing.blockDefs[static_cast<size_t>(di)]);
+  const double us = CadBlockInsertUnitsScale(st, st.drawing.blockDefs[static_cast<size_t>(di)]);
   xf.sx = sx * us;
   xf.sy = sy * us;
   xf.sz = sz * us;
@@ -1563,11 +1685,11 @@ bool CadBlockInsertPreviewXform(const AppCommandState& st, float curX, float cur
   return true;
 }
 
-void SubmitInsertBlockPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
-  SubmitInsertBlockPick(st, wx, wy, 0.f, log);
+void SubmitInsertBlockPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
+  SubmitInsertBlockPick(st, wx, wy, 0.0, log);
 }
 
-void SubmitInsertBlockPick(AppCommandState& st, float wx, float wy, float wz, std::vector<std::string>& log) {
+void SubmitInsertBlockPick(AppCommandState& st, double wx, double wy, double wz, std::vector<std::string>& log) {
   using Ph = stepengine::InsertBlockPhase;
   auto* sess = st.sessionAs<stepengine::InsertBlockSession>();
   if (!sess)
@@ -1605,9 +1727,7 @@ void SubmitInsertBlockPick(AppCommandState& st, float wx, float wy, float wz, st
       const ray3d::Vec3 pick{static_cast<double>(wx), static_cast<double>(wy), static_cast<double>(wz)};
       const std::string armed = st.insertBlockName;
       int runIdx = -1;
-      // At a run's END the part joins the pipe there (step 2): splicing would cut the pipe and leave a
-      // sliver beyond the part.
-      if (CadPipeRunUnderPick(st, pick, &runIdx) && !CadPipeRunEndUnderPick(st, runIdx, pick)) {
+      if (PickLandsOnPipeRun(st, pick, &runIdx)) {
         st.insertBlockPipeSpliceArmed = false;
         stepengine::EndSession(st);
         if (CadPipeFitNamedAtPick(st, runIdx, armed, pick, log))
@@ -1640,8 +1760,8 @@ void SubmitInsertBlockPick(AppCommandState& st, float wx, float wy, float wz, st
     return;
   }
   if (sess->phase == Ph::WaitScale) {
-    const float dist = InsertLiveScaleDist(st, wx, wy, wz);
-    if (dist < 1.e-8f) {
+    const double dist = InsertLiveScaleDist(st, wx, wy, wz);
+    if (dist < 1.0e-8) {
       log.push_back("INSERT — scale point must be away from the insertion point.");
       return;
     }

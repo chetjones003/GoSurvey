@@ -22,7 +22,7 @@ if(GOSURVEY_USE_LLD AND CMAKE_GENERATOR STREQUAL "Ninja")
 endif()
 
 # Stable releases use this version; CI passes GOSURVEY_BETA_VERSION for beta builds (ADR-074).
-set(GOSURVEY_STABLE_VERSION "0.8.84")
+set(GOSURVEY_STABLE_VERSION "0.9.0")
 set(_gosurvey_version "${GOSURVEY_STABLE_VERSION}")
 if(NOT "${GOSURVEY_BETA_VERSION}" STREQUAL "")
   set(_gosurvey_version "${GOSURVEY_BETA_VERSION}")
@@ -57,9 +57,10 @@ if(NOT CMAKE_CXX_FLAGS MATCHES "/GR")
   string(APPEND CMAKE_CXX_FLAGS " /GR")
 endif()
 
-# Fast cold builds: omit /Z7 embedded debug info and /DEBUG /OPT:REF /OPT:ICF link work.
-# Use /Od for fast C++ compilation (third-party libs are prebuilt with /O2).
-if(CMAKE_BUILD_TYPE STREQUAL "Release")
+# Opt-in unoptimised Release builds (/Od /Ob0) for faster local cold compiles.
+# Release defaults to /O2 /Ob2 so shipped installers and benchmarks run optimised code (issue #1859).
+option(GOSURVEY_FAST_DEV_BUILD "Compile Release builds with /Od /Ob0 for faster local cold builds (never use for shipped releases)" OFF)
+if(GOSURVEY_FAST_DEV_BUILD)
   string(REPLACE "/O2" "/Od" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
   string(REPLACE "/Ob2" "/Ob0" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
 endif()

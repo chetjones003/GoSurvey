@@ -17,7 +17,7 @@ constexpr double kDegToRad = kPi / 180.0;
 
 std::string FormatFixed4(double v) {
   std::array<char, 32> text{};
-  std::snprintf(text.data(), text.size(), "%.4f", v);
+  PrintRounded(text.data(), text.size(), "%.4f", v);
   return text.data();
 }
 
@@ -108,9 +108,9 @@ void AppendEntityTextBlock(const Alignment& a, int entityIndex, const AlignmentR
     CurveData cd;
     (void)a.CurveDataFor(entityIndex, &cd);
     lines->push_back("Radius: " + Lin(fmt.linearPrecision, cd.radius));
-    lines->push_back("Delta: " + FormatSweptAngle(cd.delta / kDegToRad, fmt.angles));
+    lines->push_back("Delta: " + FormatCurveAngle(cd.delta / kDegToRad, fmt.angles));
     lines->push_back("Length: " + Lin(fmt.linearPrecision, cd.arcLength));
-    lines->push_back("Tangent length: " + Lin(fmt.linearPrecision, cd.tangentLength));
+    lines->push_back("Tangent length: " + CurveTangentText(cd, fmt.linearPrecision, "'"));
     lines->push_back("Chord: " + Lin(fmt.linearPrecision, cd.chord));
     lines->push_back("Direction: " + std::string(e.right ? "Right" : "Left"));
     return;
@@ -120,7 +120,7 @@ void AppendEntityTextBlock(const Alignment& a, int entityIndex, const AlignmentR
   lines->push_back("Spiral length: " + Lin(fmt.linearPrecision, sd.length));
   if (sd.startRadius > 0.0) lines->push_back("Start radius: " + Lin(fmt.linearPrecision, sd.startRadius));
   if (sd.endRadius > 0.0) lines->push_back("End radius: " + Lin(fmt.linearPrecision, sd.endRadius));
-  lines->push_back("Deflection: " + FormatSweptAngle(sd.deflection / kDegToRad, fmt.angles));
+  lines->push_back("Deflection: " + FormatCurveAngle(sd.deflection / kDegToRad, fmt.angles));
   if (sd.parameterA > 0.0) lines->push_back("A: " + Lin(fmt.linearPrecision, sd.parameterA));
   lines->push_back("Direction: " + std::string(e.right ? "Right" : "Left"));
 }
@@ -250,7 +250,8 @@ SheetGrid::Grid BuildAlignmentReportCsv(const Alignment& a, const AlignmentRepor
       PushCsvNumber(&row, cd.radius);
       PushCsvNumber(&row, cd.delta / kDegToRad);
       PushCsvNumber(&row, cd.arcLength);
-      PushCsvNumber(&row, cd.tangentLength);
+      if (cd.hasPI) PushCsvNumber(&row, cd.tangentLength);
+      else PushCsvEmpty(&row);
       PushCsvNumber(&row, cd.chord);
       for (int n = 0; n < 4; ++n) PushCsvEmpty(&row);  // spiral_a .. end_radius (4 columns)
       PushCsvText(&row, e.right ? "Right" : "Left");

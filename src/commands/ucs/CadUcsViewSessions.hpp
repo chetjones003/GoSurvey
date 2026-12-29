@@ -22,6 +22,15 @@ enum class UcsPhase : std::uint8_t {
 
 enum class PlanPhase : std::uint8_t { Idle, WaitOption, WaitNamedName };
 
+enum class ZoomPhase : std::uint8_t {
+  WaitOptionOrWindowCorner, ///< Top-level ZOOM: pick window corner, or type option / scale / point.
+  WaitWindowCorners,        ///< Explicit ZOOM WINDOW (or ZW): pick or type two corners.
+  WaitCenterPoint,          ///< ZOOM Center: pick or type center point.
+  WaitCenterScaleOrHeight,  ///< ZOOM Center: magnification (nX) or height, or blank Enter to keep zoom.
+  WaitScaleFactor,          ///< ZOOM Scale: scale factor (nX or nXP).
+  WaitObjectSelect,         ///< ZOOM Object: select objects then Enter.
+};
+
 class UcsSession final : public CommandSession {
  public:
   UcsPhase phase = UcsPhase::WaitOriginOrOption;
@@ -74,10 +83,16 @@ class SectionClipSession final : public CommandSession {
 
 class ZoomSession final : public CommandSession {
  public:
+  explicit ZoomSession(ZoomPhase initialPhase = ZoomPhase::WaitOptionOrWindowCorner) : phase(initialPhase) {}
+
+  ZoomPhase phase = ZoomPhase::WaitOptionOrWindowCorner;
+  ray3d::Vec3 pendingCenterLocal{0.0, 0.0, 0.0};
+
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Zoom; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
   StepSubmitResult onText(AppCommandState& st, const std::string& trimmedLine,
                           std::vector<std::string>& log) override;
+  StepSubmitResult onBlankEnter(AppCommandState& st, std::vector<std::string>& log) override;
   void onViewportPick(AppCommandState& st, const StepPickInput& pick,
                       std::vector<std::string>& log) override;
   void onCancel(AppCommandState& st, std::vector<std::string>& log) override;

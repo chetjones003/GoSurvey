@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -140,9 +141,9 @@ struct SurveyPointLabelStyleDefinition {
   std::vector<SurveyPointLabelComponent> components;
   /// Dragged state leader & component settings.
   bool leaderVisible = true;
-  float leaderArrowSizeInches = 0.10f;
+  double leaderArrowSizeInches = 0.10;
   std::string leaderColor = "ByBlock";
-  float draggedTextHeightInches = 0.10f;
+  double draggedTextHeightInches = 0.10;
   bool draggedBorderVisible = false;
 };
 
@@ -182,6 +183,12 @@ struct SurveyPoint {
   std::string color = "ByLayer";
   /// Civil 3D can hide an individual label while keeping its style assigned.
   bool labelSuppressed = false;
+  /// Field capture timestamp normalized to "YYYY-MM-DD HH:MM:SS" when available from raw/CSV import (#1869).
+  std::string capturedAtIso;
+  /// 1-based capture sequence order from raw/CSV import (0 when unassigned) (#1869).
+  int shotOrder = 0;
+  /// 1-based instrument setup number from raw import (0 for GNSS / control / unassigned) (#1869).
+  int setupNumber = 0;
 };
 
 inline bool SurveyPointMarkerVisible(const SurveyPoint& point,
@@ -314,16 +321,16 @@ struct CreatePointsOptions {
   /// (REQ-361); ignored while that row is Locked.
   std::string layer;
   std::string defaultDescription;
-  float defaultElevation = 0.f;
+  double defaultElevation = 0.0;
   SurveyDuplicatePolicy duplicatePolicy = SurveyDuplicatePolicy::Notify;
 };
 
 /// Half of horizontal span of the X in world units from paper span (inches) and plot scale (MUP).
 
 // Measure at a stable cap height and convert the result to paper or model units.
-inline constexpr float kSurveyLabelLayoutCapPixels = 100.f;
+inline constexpr double kSurveyLabelLayoutCapPixels = 100.0;
 
-float SurveyPointCrossHalfWorldFromPaper(float crossSpanPlottedInches, float modelUnitsPerPlottedInch);
+double SurveyPointCrossHalfWorldFromPaper(float crossSpanPlottedInches, float modelUnitsPerPlottedInch);
 double SurveyPointMarkerHalfWorld(const SurveyPointStyleDefinition* style, float defaultSpanPlottedInches,
                                   float modelUnitsPerPlottedInch, float orthoHalfHeight);
 
@@ -334,8 +341,8 @@ double SurveyPointMarkerHalfWorld(const SurveyPointStyleDefinition* style, float
 /// The default is world +X / +Y, which is exactly plan view — so an un-plumbed caller keeps the
 /// pre-3D geometry.
 struct MarkerBillboardBasis {
-  float rightX = 1.f, rightY = 0.f, rightZ = 0.f;
-  float upX = 0.f, upY = 1.f, upZ = 0.f;
+  double rightX = 1.0, rightY = 0.0, rightZ = 0.0;
+  double upX = 0.0, upY = 1.0, upZ = 0.0;
 };
 
 /// Appends two GL_LINES segments (x,y,z triplets) forming an X centered at the point.
@@ -343,10 +350,10 @@ struct MarkerBillboardBasis {
 /// The X is built in the \p basis plane, not in world XY: it is a marker, not geometry, so it must
 /// stay readable at any orientation instead of foreshortening to an edge near a horizontal view
 /// (REQ-058 / GAP-2).
-void AppendSurveyPointCrossVertices(double easting, double northing, double elevationZ, float halfExtentWorld,
+void AppendSurveyPointCrossVertices(double easting, double northing, double elevationZ, double halfExtentWorld,
                                     std::vector<float>* outLines, const MarkerBillboardBasis& basis = {});
 
-void AppendAllSurveyPointMarkers(float crossHalfWorld, const std::vector<SurveyPoint>& pts,
+void AppendAllSurveyPointMarkers(double crossHalfWorld, const std::vector<SurveyPoint>& pts,
                                  std::vector<float>* outLines, const MarkerBillboardBasis& basis = {});
 
 /// \p worldOriginX/Y are added to the point's local easting/northing so {north}/{east} render world
@@ -368,6 +375,7 @@ struct SurveyPointLabelFormat {
   double metersPerDrawingUnit = 0.0;
   const SurveyLabelStyleTemplates* legacyTemplates = nullptr;
   double orientationDegrees = 0.0;
+  double metersPerFoot = 0.3048;  ///< the foot labels in feet or inches are in: the drawing's foot definition
 };
 
 /// Evaluates one Civil 3D / GoSurvey label expression against a survey point.
@@ -400,16 +408,18 @@ struct SurveyPointLabelPlacedPart {
   double top = 0.0;
   double attachX = 0.0;
   double attachY = 0.0;
-  float textHeightIn = 0.10f;
-  float rotationDeg = 0.f;
+  double width = 0.0;   ///< of the text itself, before it is turned
+  double height = 0.0;
+  double textHeightIn = 0.10;
+  double rotationDeg = 0.0;
   std::string color;
   bool borderVisible = false;
   bool backgroundMask = false;
-  float borderGapIn = 0.025f;
+  double borderGapIn = 0.025;
 };
 
 using SurveyPointLabelMeasureFn =
-    std::function<void(const std::string& text, float heightIn, double* outWidthIn, double* outHeightIn)>;
+    std::function<void(const std::string& text, double heightIn, double* outWidthIn, double* outHeightIn)>;
 
 /// Resolves every visible component's anchor, attachment, and per-part X/Y offset in paper inches
 /// relative to the survey point marker center.
@@ -418,3 +428,15 @@ using SurveyPointLabelMeasureFn =
     int defaultPrecision, double worldOriginX = 0.0, double worldOriginY = 0.0,
     const SurveyPointLabelMeasureFn& measureText = {}, bool draggedMode = false,
     const SurveyPointLabelFormat& format = {});
+
+/// The leader of a label dragged off its point: a landing from the label's side to an elbow, then a line to
+/// an arrowhead at the point.
+struct SurveyPointLabelLeader {
+  std::array<double, 2> label{}, elbow{}, tip{}, arrowLeft{}, arrowRight{};
+};
+
+/// Shapes the leader from the label box with corners \p a and \p b to \p tip, for the screen and the plot alike.
+/// All lengths are in the caller's units, \p unit being the shortest worth drawing (a pixel, on screen).
+/// None when the point is inside the box or closer to it than \p unit.
+[[nodiscard]] std::optional<SurveyPointLabelLeader> ShapeSurveyPointLabelLeader(
+    std::array<double, 2> a, std::array<double, 2> b, std::array<double, 2> tip, double arrowHalfWidth, double unit);

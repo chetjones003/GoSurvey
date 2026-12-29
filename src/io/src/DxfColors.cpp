@@ -1,5 +1,6 @@
 #include "DxfColors.hpp"
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 
@@ -333,4 +334,94 @@ bool DxfColorStringToRgbPacked(const std::string& color, uint32_t* rgbPacked) {
     }
   }
   return false;
+}
+
+namespace {
+
+bool StartsWith(std::string_view s, std::string_view prefix) {
+  return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
+}
+
+int NamedColorToAci(std::string_view name) {
+  if (name == "Red")
+    return 1;
+  if (name == "Yellow")
+    return 2;
+  if (name == "Green")
+    return 3;
+  if (name == "Cyan")
+    return 4;
+  if (name == "Blue")
+    return 5;
+  if (name == "Magenta")
+    return 6;
+  if (name == "White")
+    return 7;
+  if (name == "Gray")
+    return 8;
+  if (name == "Black")
+    return 250;
+  if (name == "Orange")
+    return 30;
+  return -1;
+}
+
+bool ParseAciPrefix(const std::string& storage, int* outAci) {
+  if (!StartsWith(storage, "ACI:"))
+    return false;
+  const char* p = storage.c_str() + 4;
+  if (!std::isdigit(static_cast<unsigned char>(*p)))
+    return false;
+  char* end = nullptr;
+  const long v = std::strtol(p, &end, 10);
+  if (end == p || (end && *end != '\0'))
+    return false;
+  if (v < 1 || v > 255)
+    return false;
+  *outAci = static_cast<int>(v);
+  return true;
+}
+
+}  // namespace
+
+bool CadColorIsByLayer(std::string_view storage) {
+  return storage == "ByLayer";
+}
+
+bool CadColorIsByBlock(std::string_view storage) {
+  return storage == "ByBlock";
+}
+
+bool CadColorTryGetAci(const std::string& storage, int* outAci) {
+  if (outAci == nullptr || storage.empty() || CadColorIsByLayer(storage) || CadColorIsByBlock(storage))
+    return false;
+  if (ParseAciPrefix(storage, outAci))
+    return true;
+  const int named = NamedColorToAci(storage);
+  if (named >= 0) {
+    *outAci = named;
+    return true;
+  }
+  uint32_t rgb = 0;
+  if (DxfColorStringToRgbPacked(storage, &rgb)) {
+    *outAci = DxfNearestAciFromRgbPacked(rgb);
+    return true;
+  }
+  return false;
+}
+
+std::string CadColorStorageFromAci(int aci) {
+  if (aci < 1)
+    aci = 1;
+  if (aci > 255)
+    aci = 255;
+  char buf[16]{};
+  std::snprintf(buf, sizeof(buf), "ACI:%d", aci);
+  return std::string(buf);
+}
+
+std::string CadColorStorageFromRgbPacked(uint32_t rgbPacked) {
+  char buf[16]{};
+  DxfRgbPackedToHex(rgbPacked & 0xFFFFFFu, buf, sizeof(buf));
+  return std::string(buf);
 }

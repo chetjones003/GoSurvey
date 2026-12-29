@@ -482,10 +482,10 @@ void InstallPointCloudBenchScene(AppCommandState& st, std::vector<std::string>& 
   const std::shared_ptr<const CadPointCloud>& cloud = st.drawing.cadPointClouds.back();
   const pointcloud::Bounds& bb =
       cloud->octree.nodes.empty() ? pointcloud::Bounds{} : cloud->octree.nodes[0].bounds;
-  const double cx = 0.5 * (bb.minX + bb.maxX);
-  const double cy = 0.5 * (bb.minY + bb.maxY);
-  const double cz = 0.5 * (bb.minZ + bb.maxZ);
-  const double radius = 0.5 * std::sqrt((bb.maxX - bb.minX) * (bb.maxX - bb.minX) +
+  double middle[3];
+  cloud->placement.toDrawing(0.5 * (bb.minX + bb.maxX), 0.5 * (bb.minY + bb.maxY), 0.5 * (bb.minZ + bb.maxZ), middle);
+  const auto [cx, cy, cz] = middle;
+  const double radius = 0.5 * cloud->placement.scale() * std::sqrt((bb.maxX - bb.minX) * (bb.maxX - bb.minX) +
                                         (bb.maxY - bb.minY) * (bb.maxY - bb.minY) +
                                         (bb.maxZ - bb.minZ) * (bb.maxZ - bb.minZ));
   st.viewportPanX = cx;

@@ -16,7 +16,7 @@ struct EntityAttributes;
 bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, std::istream& args,
                              std::vector<std::string>& log);
 
-int PickCadBlockRefAt(float wx, float wy, const AppCommandState& st, float orthoHalfHeightWorld);
+int PickCadBlockRefAt(double wx, double wy, const AppCommandState& st, float orthoHalfHeightWorld);
 
 /// Import block definitions from a .dxf / .dwg path without replacing the current drawing.
 /// WBLOCK-style files (geometry in model space, empty BLOCKS table) become one definition named
@@ -52,20 +52,20 @@ void StartWblockDialog(AppCommandState& st, std::vector<std::string>& log);
 /// Write the dialog's chosen block to its chosen path. The dialog stays open if the write fails.
 void CommitWblockDialog(AppCommandState& st, std::vector<std::string>& log);
 void CancelWblockDialog(AppCommandState& st, std::vector<std::string>& log);
-void SubmitBlockCreateBasePointPick(AppCommandState& st, float wx, float wy, float wz, std::vector<std::string>& log);
-void SubmitBlockCreateBasePointPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitBlockCreateBasePointPick(AppCommandState& st, double wx, double wy, double wz, std::vector<std::string>& log);
+void SubmitBlockCreateBasePointPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 void CommitBlockCreateDialog(AppCommandState& st, std::vector<std::string>& log);
 void CancelBlockCreateDialog(AppCommandState& st, std::vector<std::string>& log);
 /// Seed INSERT defaults for the current \p insertBlockName (matchlines default to 90°).
 void CadBlocksApplyInsertNameDefaults(AppCommandState& st);
-void SubmitInsertBlockPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
-void SubmitInsertBlockPick(AppCommandState& st, float wx, float wy, float wz, std::vector<std::string>& log);
+void SubmitInsertBlockPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
+void SubmitInsertBlockPick(AppCommandState& st, double wx, double wy, double wz, std::vector<std::string>& log);
 /// The transform an INSERT preview ghost should be drawn at for the current on-screen pick phase.
 /// \p curX / \p curY is the (snapped) cursor. Result includes the block-unit scale, so it matches
 /// what CadBlockPlaceInsert will commit within REQ-101 (REQ-107, D-2026-08-29-i). Returns false
 /// when no definition is selected or no on-screen pick is in progress.
-bool CadBlockInsertPreviewXform(const AppCommandState& st, float curX, float curY, CadBlockXform* out);
-bool CadBlockInsertPreviewXform(const AppCommandState& st, float curX, float curY, float curZ, CadBlockXform* out);
+bool CadBlockInsertPreviewXform(const AppCommandState& st, double curX, double curY, CadBlockXform* out);
+bool CadBlockInsertPreviewXform(const AppCommandState& st, double curX, double curY, double curZ, CadBlockXform* out);
 /// Wireframe ghost for INSERT on-screen picks: 2D linework + transformed B-rep edges (issue #475).
 void AppendInsertBlockGhostRubber(const AppCommandState& st, const CadBlockXform& xf,
                                   std::vector<float>& rubberLines);
@@ -79,7 +79,7 @@ bool SubmitInsertBlockAlignFacePick(AppCommandState& st, const ray3d::Ray& ray, 
 /// WITHOUT logging a refusal, so a caller that has a legitimate fallback (the Pipe Fittings
 /// palette placing a part staged beside the line, REQ-350 (f)) can take it and report its own
 /// outcome. Every other caller leaves it false and gets the refusal by name (REQ-201).
-bool SubmitInsertBlockConnectorPick(AppCommandState& st, float wx, float wy, float wz,
+bool SubmitInsertBlockConnectorPick(AppCommandState& st, double wx, double wy, double wz,
                                     std::vector<std::string>& log, bool optional = false);
 /// Face pick during BCONNECT authoring in BEDIT.
 bool SubmitBconnectFacePick(AppCommandState& st, const ray3d::Ray& ray, const solidpick::Tolerance& tol,
@@ -96,6 +96,15 @@ void CadBlockRestoreDynGripOrig(AppCommandState& st, CadBlockRef* r);
 void LoadBundledBlockLibrary(AppCommandState& dest, std::vector<std::string>& log);
 
 void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBlockLibraryEntry>* out);
+/// What \ref CadPipeCatalogFind looks for.
+struct CadPipeCatalogQuery {
+  CadPipePartType partType = CadPipePartType::None;
+  std::string nominalSize;
+  CadPipePressureClass pressureClass = CadPipePressureClass::None;
+  std::string secondSize;     ///< a reducer's other end, or the branch; empty takes a user's part of any
+  bool standardParts = true;  ///< whether a standard part will do when the user has none
+  bool reportMissing = true;  ///< whether finding no part is worth a log line
+};
 /// Catalog lookup (issue #486 increment B4 / REQ-345): maps (size, class, part type) to a block
 /// definition name in the bundled/user fittings library, importing it into \p st.drawing.blockDefs if it
 /// was found but not yet imported. Refuses (returns false, reason pushed to \p log) when nothing
@@ -103,8 +112,10 @@ void CadBlocksCollectLibraryEntries(const AppCommandState& st, std::vector<CadBl
 /// \p pressureClass may be `None` to mean "no restriction"; a specific class prefers an exact-tagged
 /// part and falls back to a class-agnostic one only if no exact match exists, mirroring
 /// `CadBlockResolveMode`'s own exact-then-default precedent.
-bool CadPipeCatalogFind(AppCommandState& st, CadPipePartType partType, const std::string& nominalSize,
-                        CadPipePressureClass pressureClass, std::string* outBlockName,
+///
+/// The user's own parts come first. When none fits, the standard part of that kind is used (ADR 0025): the one
+/// marked automatic, so a type with several makes, such as an elbow, still has one answer.
+bool CadPipeCatalogFind(AppCommandState& st, const CadPipeCatalogQuery& query, std::string* outBlockName,
                         std::vector<std::string>& log);
 /// `<UserDataDirectory>/blocks/fittings` — where LIBEXPORT writes user-authored fitting parts
 /// (issue #486 increment A3). Empty if the user data directory cannot be determined.
@@ -115,8 +126,8 @@ bool CadBlocksImportLibraryEntry(AppCommandState& st, const CadBlockLibraryEntry
 /// One right-hand tab of the Pipe Fittings palette (REQ-350 (b), D-2026-09-24-a (1)). A tab is a
 /// CATEGORY, grouping several `CadPipePartType` values, because one tab per part type is ten vertical
 /// tabs in a tall window of which most are empty in any real library.
-enum class CadPipePaletteCategory : std::uint8_t { Fittings = 0, Flanges, Valves, Nozzles, Other };
-inline constexpr int kCadPipePaletteCategoryCount = 5;
+enum class CadPipePaletteCategory : std::uint8_t { Fittings = 0, Flanges, Valves, Nozzles, Olets, Other };
+inline constexpr int kCadPipePaletteCategoryCount = 6;
 
 /// The tab's label ("Flanges"), and the lower-case plural it reads as in prose ("flanges") for the
 /// empty-tab sentence. Two functions rather than one label plus `toLower` at the call site, because
@@ -168,7 +179,7 @@ void CadPipePaletteSetOpen(AppCommandState& st, bool open, std::vector<std::stri
 bool CadPipePaletteArmPart(AppCommandState& st, const CadBlockLibraryEntry& entry,
                            std::vector<std::string>& log);
 /// Block-unit scale for INSERT: honours \c insertBlockUnitsBuf when set (issue #475 inc6).
-[[nodiscard]] float CadBlockInsertUnitsScale(const AppCommandState& st, const CadBlockDefinition& def);
+[[nodiscard]] double CadBlockInsertUnitsScale(const AppCommandState& st, const CadBlockDefinition& def);
 
 /// Civil 3D-style “Edit Block Definition” picker (BEDIT with no name, ribbon BEDIT).
 void CadBlocksCollectEditPickerNames(const AppCommandState& st, std::vector<std::string>* names);

@@ -36,11 +36,11 @@ inline std::optional<PdfAttachment> PdfPlacementFromJson(const nlohmann::json& j
     }
     const double x = j.value("x", originX) - originX;
     const double y = j.value("y", originY) - originY;
-    constexpr double maxCoordinate = std::numeric_limits<float>::max();
+    constexpr double maxCoordinate = std::numeric_limits<float>::max();  // the viewport draws in float
     if (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) > maxCoordinate || std::abs(y) > maxCoordinate)
       return std::nullopt;
-    a.insertX = static_cast<float>(x);
-    a.insertY = static_cast<float>(y);
+    a.insertX = x;
+    a.insertY = y;
     a.scale = j.value("scale", a.scale);
     a.rotationDeg = j.value("rotationDeg", a.rotationDeg);
     a.mirrored = j.value("mirrored", a.mirrored);
@@ -54,10 +54,10 @@ inline std::optional<PdfAttachment> PdfPlacementFromJson(const nlohmann::json& j
     a.layer = j.value("layer", a.layer);
     a.fade = j.value("fade", a.fade);
     a.showBackground = j.value("showBackground", a.showBackground);
-    if (!std::isfinite(a.scale) || a.scale <= 0.f || !std::isfinite(a.rotationDeg) ||
-        !std::isfinite(a.rasterDpi) || a.rasterDpi <= 0.f ||
-        !std::isfinite(a.pageWidthPts) || a.pageWidthPts < 0.f ||
-        !std::isfinite(a.pageHeightPts) || a.pageHeightPts < 0.f || !std::isfinite(a.fade))
+    if (!std::isfinite(a.scale) || a.scale <= 0.0 || !std::isfinite(a.rotationDeg) ||
+        !std::isfinite(a.rasterDpi) || a.rasterDpi <= 0.0 ||
+        !std::isfinite(a.pageWidthPts) || a.pageWidthPts < 0.0 ||
+        !std::isfinite(a.pageHeightPts) || a.pageHeightPts < 0.0 || !std::isfinite(a.fade))
       return std::nullopt;
     a.fade = std::clamp(a.fade, 0.f, 1.f);
     a.needsReload = true;

@@ -1,5 +1,6 @@
-#include "EditorWindow.hpp"
+#include <GoSurvey/Qt/FullPrecisionSpinBox.hpp>
 #include <GoSurvey/Qt/QtTheme.hpp>
+#include "EditorWindow.hpp"
 
 #include "ProjectSettings.hpp"
 #include <GoSurvey/Survey/CoordinateSystems.hpp>
@@ -144,6 +145,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   navigation->setFixedWidth(170);
   navigation->addItem("Units and Zone");
   navigation->addItem("Object Layers");
+  navigation->addItem("Details");
   navigation->setCurrentRow(0);
   body->addWidget(navigation);
 
@@ -170,7 +172,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
       : "Changes stay staged until you choose Apply or OK.", impact);
   saveNote->setObjectName("projectSettingsSaveNote");
   saveNote->setWordWrap(true);
-  saveNote->setStyleSheet(session->readOnly ? "color:#d98b82;" : QString("color:%1;").arg(secondaryText));
+  QtSetTone(saveNote, session->readOnly ? "warning" : "secondary");
   impactLayout->addSpacing(8);
   impactLayout->addWidget(saveNote);
   impactLayout->addStretch();
@@ -217,7 +219,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   zoneDatum->setObjectName("projectZoneDatum");
   auto* zoneError = new QLabel(unitsPage);
   zoneError->setObjectName("projectZoneError");
-  zoneError->setStyleSheet("color:#b23b35;");
+  QtSetTone(zoneError, "error");
   zoneError->setWordWrap(true);
   AddLabeledControl(coordinateGrid, unitsPage, 1, "Category", category);
   AddLabeledControl(coordinateGrid, unitsPage, 2, "Available coordinate systems", system);
@@ -255,7 +257,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   customScale->setObjectName("projectCustomScale");
   customScale->setRange(0.000001, 1.e9);
   customScale->setDecimals(6);
-  customScale->setValue(staged.plotScale);
+  FillBox(*customScale, staged.plotScale);
   const int scaleControlHeight = std::max(plotScale->sizeHint().height(), customScale->sizeHint().height());
   plotScale->setFixedHeight(scaleControlHeight);
   customScale->setFixedHeight(scaleControlHeight);
@@ -339,6 +341,33 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   layerInfo->setStyleSheet(QString("color:%1;font-size:11px;").arg(secondaryText));
   layersLayout->addWidget(layerInfo);
   pages->addWidget(layersPage);
+
+  // Details page: who and where the job is, as typed on the New Project form.
+  auto* detailsPage = new QWidget(pages);
+  auto* detailsLayout = new QVBoxLayout(detailsPage);
+  detailsLayout->setContentsMargins(8, 6, 8, 6);
+  detailsLayout->setSpacing(6);
+  detailsLayout->addWidget(SectionTitle("Details", detailsPage));
+  auto* detailsHelp = new QLabel("Shown on the project's Home page and on Start. All optional.", detailsPage);
+  detailsHelp->setStyleSheet(QString("color:%1;").arg(secondaryText));
+  detailsLayout->addWidget(detailsHelp);
+  auto* detailsGrid = new QGridLayout();
+  detailsGrid->setContentsMargins(8, 0, 8, 0);
+  detailsGrid->setColumnMinimumWidth(0, 90);
+  detailsGrid->setColumnStretch(1, 1);
+  const auto addDetail = [&](int row, const char* objectName, const QString& label, const std::string& value) {
+    auto* field = new QLineEdit(Utf8(value), detailsPage);
+    field->setObjectName(objectName);
+    field->setAccessibleName(label);
+    AddLabeledControl(detailsGrid, detailsPage, row, label, field);
+    return field;
+  };
+  auto* jobNumber = addDetail(0, "projectJobNumber", "Job number", session->project.details.jobNumber);
+  auto* client = addDetail(1, "projectClient", "Client", session->project.details.client);
+  auto* location = addDetail(2, "projectLocation", "Location", session->project.details.location);
+  detailsLayout->addLayout(detailsGrid);
+  detailsLayout->addStretch();
+  pages->addWidget(detailsPage);
 
   // NOLINTBEGIN(bugprone-exception-escape): Qt callbacks catch exceptions; clang-tidy still flags possible STL allocation failures.
   QObject::connect(navigation, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
@@ -487,7 +516,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
 
   auto* validation = new QLabel(&dialog);
   validation->setObjectName("projectSettingsValidation");
-  validation->setStyleSheet("color:#ad3e36;");
+  QtSetTone(validation, "error");
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
   auto* applyButton = buttons->addButton("Apply", QDialogButtonBox::ApplyRole);
   applyButton->setObjectName("projectSettingsApply");
@@ -512,7 +541,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
     value.defaults.scaleInsertedObjects = scaleInserted->isChecked();
     value.defaults.setDrawingVariables = setVariables->isChecked();
     const double selectedScale = plotScale->currentData().toDouble();
-    value.plotScale = static_cast<float>(selectedScale > 0.0 ? selectedScale : customScale->value());
+    value.plotScale = static_cast<float>(selectedScale > 0.0 ? selectedScale : UneditedOr(staged.plotScale, *customScale));
     for (int i = 0; i < kObjectLayerKindCount; ++i) {
       auto& row = value.defaults.objectLayers[static_cast<size_t>(i)];
       row.layer = Utf8String(layerNames[static_cast<size_t>(i)]->currentText().trimmed());
@@ -572,6 +601,8 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
     ProjectSettings nextSettings = readStaged();
     gsproj::Project nextProject = current->project;
     nextProject.settingsJson = WriteProjectSettings(nextProject.settingsJson, nextSettings);
+    nextProject.details = {Utf8String(jobNumber->text().trimmed()), Utf8String(client->text().trimmed()),
+                           Utf8String(location->text().trimmed())};
     std::string error;
     if (!gsproj::Save(nextProject, &error)) {
       QMessageBox::warning(&dialog, "Project Settings",

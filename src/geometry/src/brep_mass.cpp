@@ -571,7 +571,14 @@ namespace {
       // otherwise-full band (a bored branch mouth), so the term is the full band minus that bite.
       const bool inOuter = LoopHasIntersectionEdge(s, f.loops.front());
       if (inOuter) {
-        out = IntegrateCylinderFaceNumeric(s, f, q);
+        // Its holes, if any, are curved cuts too (a branch outlet's base): the patch less each of them.
+        for (std::size_t li = 0; li < f.loops.size(); ++li) {
+          Face patch = f;
+          patch.loops = {f.loops[li]};
+          const FaceIntegrals part = IntegrateCylinderFaceNumeric(s, patch, q);
+          out.area += li == 0 ? part.area : -part.area;
+          out.volTerm += li == 0 ? part.volTerm : -part.volTerm;
+        }
       } else {
         double zLo = 1e300;
         double zHi = -1e300;
@@ -986,13 +993,14 @@ struct PatchPoint {
 /// Everything is referenced to `q` only through `c`, so no term is squared at survey magnitude.
 [[nodiscard]] FaceMoment PlanarFaceMoment(const Solid& s, const Face& f, const Vec3& q) {
   FaceMoment out;
-  if (f.loops.size() != 1)
-    return out;  // a hole needs the loops summed with sign; increment 2 (ADR-055 (d))
+  if (f.loops.empty())
+    return out;
   const Surface& sf = f.surface;
   const GaussRule& g = Gauss16();
 
   double A = 0.0, Sa = 0.0, Sb = 0.0, Saa = 0.0, Sab = 0.0, Sbb = 0.0;
-  for (const EdgeUse& u : f.loops.front().uses) {
+  // A hole's loop runs the other way round, so summing the loops takes the hole out.
+  for (const Loop& lp : f.loops) for (const EdgeUse& u : lp.uses) {
     const Edge& e = s.edges[static_cast<std::size_t>(u.edge)];
     for (int i = 0; i < 16; ++i) {
       const double tRaw = 0.5 * (g.x[i] + 1.0);
@@ -1090,11 +1098,42 @@ struct PatchPoint {
   return out;
 }
 
+/// Calls \p add with `r = p - q` and `n dA` at every quadrature point of a freeform face, knot cell by knot
+/// cell: a patch is smooth only between its knots. `Su x Sv` points outward unless the face is inward.
+template <typename Fn>
+void OverPatch(const Face& f, const Vec3& q, Fn add) {
+  const nurbs::Patch& patch = f.surface.patch;
+  const std::vector<double> us = KnotPanels(patch.knotsU, std::min(f.uStart, f.uEnd), std::max(f.uStart, f.uEnd));
+  const std::vector<double> vs = KnotPanels(patch.knotsV, std::min(f.vStart, f.vEnd), std::max(f.vStart, f.vEnd));
+  const GaussRule& g = Gauss16();
+  for (std::size_t a = 0; a + 1 < us.size(); ++a)
+    for (std::size_t b = 0; b + 1 < vs.size(); ++b) {
+      const double hu = 0.5 * (us[a + 1] - us[a]), hv = 0.5 * (vs[b + 1] - vs[b]);
+      for (int i = 0; i < 16; ++i)
+        for (int j = 0; j < 16; ++j) {
+          const nurbs::SurfacePoint sp = nurbs::EvaluateWithDerivs(patch, us[a] + hu * (1.0 + g.x[i]), vs[b] + hv * (1.0 + g.x[j]));
+          const double w = g.w[i] * g.w[j] * hu * hv * (f.surface.inward ? -1.0 : 1.0);
+          add(ray3d::Sub(sp.p, q), ray3d::Scale(ray3d::Cross(sp.du, sp.dv), w));
+        }
+    }
+}
+
+[[nodiscard]] FaceMoment PatchFaceMoment(const Face& f, const Vec3& q) {
+  FaceMoment out;
+  OverPatch(f, q, [&out](const Vec3& r, const Vec3& n) {
+    out.area += ray3d::Length(n);
+    out.volTerm += ray3d::Dot(r, n);
+    out.m = ray3d::Add(out.m, ray3d::Scale(Vec3{r.x * r.x * n.x, r.y * r.y * n.y, r.z * r.z * n.z}, 0.5));
+  });
+  out.ok = true;
+  return out;
+}
+
 /// One face's moment, or `ok == false` when its shape is outside the covered set.
 ///
 /// **What is deliberately NOT covered in this increment** (ADR-055 (d)), each refused rather than
-/// approximated: a face carrying a general trim loop (`paramLoops`, ADR-052), a `Nurbs` surface
-/// (REQ-315 lofts), a face with holes, and any boundary edge that is an `Ellipse` or an
+/// approximated: a face carrying a general trim loop (`paramLoops`, ADR-052), a curved face
+/// with holes, and any boundary edge that is an `Ellipse` or an
 /// `Intersection` curve — the procedural cases a Phase 4 boolean produces. Those are exactly the
 /// faces whose *domain* is not a rectangle or a simple loop, and each needs the same treatment
 /// `IntegrateFace` already gives them for the volume. Reporting a centroid computed as though they
@@ -1104,8 +1143,6 @@ struct PatchPoint {
     return FaceMoment{};
   if (f.surface.kind == SurfaceKind::Plane)
     return PlanarFaceMoment(s, f, q);
-  if (f.surface.kind == SurfaceKind::Nurbs)
-    return FaceMoment{};
   if (f.loops.size() != 1)
     return FaceMoment{};  // a hole needs the loops summed with sign; increment 2 (ADR-055 (d))
   for (const Loop& lp : f.loops)
@@ -1114,7 +1151,7 @@ struct PatchPoint {
       if (k == CurveKind::Intersection || k == CurveKind::Ellipse)
         return FaceMoment{};
     }
-  return CurvedFaceMoment(f, q);
+  return f.surface.kind == SurfaceKind::Nurbs ? PatchFaceMoment(f, q) : CurvedFaceMoment(f, q);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1143,13 +1180,14 @@ struct FaceSecondMoment {
 /// same six scalars `PlanarFaceMoment` already computes: `A, Sa, Sb, Saa, Sab, Sbb`.
 [[nodiscard]] FaceSecondMoment PlanarFaceSecondMoment(const Solid& s, const Face& f, const Vec3& q) {
   FaceSecondMoment out;
-  if (f.loops.size() != 1)
+  if (f.loops.empty())
     return out;
   const Surface& sf = f.surface;
   const GaussRule& g = Gauss16();
 
   double A = 0.0, Sa = 0.0, Sb = 0.0, Saa = 0.0, Sab = 0.0, Sbb = 0.0;
-  for (const EdgeUse& u : f.loops.front().uses) {
+  // A hole's loop runs the other way round, so summing the loops takes the hole out.
+  for (const Loop& lp : f.loops) for (const EdgeUse& u : lp.uses) {
     const Edge& e = s.edges[static_cast<std::size_t>(u.edge)];
     for (int i = 0; i < 16; ++i) {
       const double tRaw = 0.5 * (g.x[i] + 1.0);
@@ -1293,14 +1331,29 @@ struct FaceSecondMoment {
   return out;
 }
 
+[[nodiscard]] FaceSecondMoment PatchFaceSecondMoment(const Face& f, const Vec3& q) {
+  FaceSecondMoment out;
+  OverPatch(f, q, [&out](const Vec3& r, const Vec3& n) {
+    const double term = ray3d::Dot(r, n), fifth = term / 5.0;
+    out.area += ray3d::Length(n);
+    out.volTerm += term;
+    out.Sxx += r.x * r.x * fifth;
+    out.Syy += r.y * r.y * fifth;
+    out.Szz += r.z * r.z * fifth;
+    out.Sxy += r.x * r.y * fifth;
+    out.Sxz += r.x * r.z * fifth;
+    out.Syz += r.y * r.z * fifth;
+  });
+  out.ok = true;
+  return out;
+}
+
 [[nodiscard]] FaceSecondMoment IntegrateFaceSecondMoment(const Solid& s, const Face& f,
                                                         const Vec3& q) {
   if (!f.paramLoops.empty())
     return FaceSecondMoment{};
   if (f.surface.kind == SurfaceKind::Plane)
     return PlanarFaceSecondMoment(s, f, q);
-  if (f.surface.kind == SurfaceKind::Nurbs)
-    return FaceSecondMoment{};
   if (f.loops.size() != 1)
     return FaceSecondMoment{};
   for (const Loop& lp : f.loops)
@@ -1309,7 +1362,7 @@ struct FaceSecondMoment {
       if (k == CurveKind::Intersection || k == CurveKind::Ellipse)
         return FaceSecondMoment{};
     }
-  return CurvedFaceSecondMoment(f, q);
+  return f.surface.kind == SurfaceKind::Nurbs ? PatchFaceSecondMoment(f, q) : CurvedFaceSecondMoment(f, q);
 }
 
 } // namespace
@@ -1665,8 +1718,13 @@ Bounds ComputeBounds(const Solid& s) {
       break;
     }
     case SurfaceKind::Torus: {
-      const double reach = sf.radius + sf.radius2;
-      const Vec3 ext{reach, reach, reach};
+      // Exact for the full torus: the spine circle's own extent plus the tube radius on every axis.
+      // A cube of R + r on each side overstated the reach along the axis by R (#1793 review).
+      const Vec3 n = ray3d::Normalize(sf.frame.zAxis);
+      const double r = std::fabs(sf.radius2);
+      const Vec3 ext{std::fabs(sf.radius) * std::sqrt(std::max(0.0, 1.0 - n.x * n.x)) + r,
+                     std::fabs(sf.radius) * std::sqrt(std::max(0.0, 1.0 - n.y * n.y)) + r,
+                     std::fabs(sf.radius) * std::sqrt(std::max(0.0, 1.0 - n.z * n.z)) + r};
       Expand(&b, ray3d::Sub(sf.frame.origin, ext));
       Expand(&b, ray3d::Add(sf.frame.origin, ext));
       break;

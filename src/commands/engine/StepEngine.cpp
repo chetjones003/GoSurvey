@@ -7,6 +7,7 @@
 #include "OrthoConstrain.hpp"
 #include "paperspace/CadPaperSpaceInternal.hpp"
 #include <GoSurvey/Core/StringUtil.hpp>
+#include <GoSurvey/Survey/TransparentMath.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -64,15 +65,17 @@ void BeginSession(AppCommandState& st, std::unique_ptr<CommandSession> session,
 }
 
 void EndSession(AppCommandState& st) {
+  st.transparentSession.reset();
   st.activeSession.reset();
   st.active = CadCommandKind::None;
   st.selBoxWaitingSecond = false;
   st.resolvedPointZValid = false;
-  st.resolvedPointZ = 0.f;
+  st.resolvedPointZ = 0.0;
   st.resolvedPointZTyped = false;
 }
 
 void ResetActiveSession(AppCommandState& st) {
+  st.transparentSession.reset();
   if (st.activeSession) {
     auto session = std::move(st.activeSession);
     session->onReset(st);
@@ -80,11 +83,18 @@ void ResetActiveSession(AppCommandState& st) {
   st.active = CadCommandKind::None;
   st.selBoxWaitingSecond = false;
   st.resolvedPointZValid = false;
-  st.resolvedPointZ = 0.f;
+  st.resolvedPointZ = 0.0;
   st.resolvedPointZTyped = false;
 }
 
 bool CancelActiveSession(AppCommandState& st, std::vector<std::string>& log) {
+  if (st.transparentSession) {
+    const std::string code = st.transparentSession->info().code;
+    st.transparentSession.reset();
+    const char* parent = AppCommandState::KindName(st.active);
+    log.push_back("Exited " + code + (parent && parent[0] ? (std::string(" — back to ") + parent + ".") : "."));
+    return true;
+  }
   if (!st.activeSession)
     return false;
   ClearPendingOneShotObjectSnap(st);
@@ -94,7 +104,7 @@ bool CancelActiveSession(AppCommandState& st, std::vector<std::string>& log) {
   ResetSegmentAngleLock(st);
   st.selBoxWaitingSecond = false;
   st.resolvedPointZValid = false;
-  st.resolvedPointZ = 0.f;
+  st.resolvedPointZ = 0.0;
   st.resolvedPointZTyped = false;
   st.copySurveyDupModalOpen = false;
   st.copySurveyDupModalOpenRequested = false;
@@ -111,13 +121,19 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
                         bool fenceLeftToRightWindowMode, bool includeSurvey,
                         std::vector<std::string>& log) {
   if (PaperLayout* paper = ActivePaperGeometryTarget(st)) {
-    const float mnX = std::min(st.selBoxAnchorX, static_cast<float>(wx));
-    const float mxX = std::max(st.selBoxAnchorX, static_cast<float>(wx));
-    const float mnY = std::min(st.selBoxAnchorY, static_cast<float>(wy));
-    const float mxY = std::max(st.selBoxAnchorY, static_cast<float>(wy));
+    SelectRegion region = SelectRegion::Rect(st.selBoxAnchorX, st.selBoxAnchorY, wx, wy);
+    if (st.selBoxLasso.size() >= 3) {
+      std::vector<SelectRegion::Pt> outline;
+      for (const ray3d::Vec3& p : st.selBoxLasso)
+        outline.push_back({p.x, p.y});
+      region = SelectRegion::Lasso(std::move(outline));
+    }
     std::vector<PaperEntityRef> hits;
-    SelectPaperEntitiesInBox(*paper, mnX, mnY, mxX, mxY, fenceLeftToRightWindowMode, hits,
+    SelectPaperEntitiesInBox(*paper, region, fenceLeftToRightWindowMode, hits,
                              &st.drawing.blockDefs);
+    hits.erase(std::remove_if(hits.begin(), hits.end(),
+                              [&](const PaperEntityRef& hit) { return !PaperEntityLayerShown(st, *paper, hit); }),
+               hits.end());
     if (windowSelectionSubtract) {
       st.selectedPaperEntities.erase(
           std::remove_if(st.selectedPaperEntities.begin(), st.selectedPaperEntities.end(),
@@ -139,10 +155,7 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
       }
     }
     st.paperSelBoxLastValid = true;
-    st.paperSelBoxLastMnXIn = mnX;
-    st.paperSelBoxLastMxXIn = mxX;
-    st.paperSelBoxLastMnYIn = mnY;
-    st.paperSelBoxLastMxYIn = mxY;
+    st.paperSelBoxLast = std::move(region);
     st.selBoxWaitingSecond = false;
     log.push_back(std::string(fenceLeftToRightWindowMode ? "Window" : "Fence") + " — CAD " +
                   std::to_string(hits.size()) + ", survey 0 (" +
@@ -153,9 +166,9 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
   const Camera boxSelCamValue = CadViewCamera(st);
   const Camera* const boxSelCam = CadViewIsPlan(st) ? nullptr : &boxSelCamValue;
   ComputeSelectionFromRect(st, st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ,
-                           static_cast<float>(wx), static_cast<float>(wy), st.uiCursorWorldZ,
+                           static_cast<double>(wx), wy, st.uiCursorWorldZ,
                            windowSelectionSubtract, fenceLeftToRightWindowMode, includeSurvey,
-                           boxSelCam, st.uiViewportWidthPx, st.uiViewportHeightPx);
+                           boxSelCam, st.uiViewportWidthPx, st.uiViewportHeightPx, &st.selBoxLasso);
   st.selBoxWaitingSecond = false;
   st.subObjectSelection.clear();
   log.push_back("Fence — CAD " + std::to_string(st.selection.size()) + ", survey " +
@@ -168,6 +181,8 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
 // ---------------------------------------------------------------------------
 
 StepClickRoute ActiveClickRoute(const AppCommandState& st) {
+  if (st.transparentSession)
+    return st.transparentSession->clickRoute(st);
   if (!st.activeSession)
     return StepClickRoute::IdleSelection;
   return st.activeSession->currentStep(st).clickRoute;
@@ -186,6 +201,8 @@ bool ActiveIsZoomRegionBox(const AppCommandState& st) {
 }
 
 bool ActiveExpectsPointEntry(const AppCommandState& st) {
+  if (st.transparentSession)
+    return false;
   if (!st.activeSession)
     return false;
   return st.activeSession->currentStep(st).dynInput.pointEntry;
@@ -203,7 +220,7 @@ bool ActiveUcsPolarPromptBase(const AppCommandState& st, ray3d::Vec3* baseWorld)
 
 CadDynInputPrompt ActiveDynInputPromptFor(const AppCommandState& st) {
   CadDynInputPrompt p;
-  if (!st.activeSession)
+  if (st.transparentSession || !st.activeSession)
     return p;
   const StepDynInputSpec dyn = st.activeSession->currentStep(st).dynInput;
   p.pointEntry = dyn.pointEntry;
@@ -222,8 +239,8 @@ CadDynInputPrompt ActiveDynInputPromptFor(const AppCommandState& st) {
       p.baseWorld = dyn.basePoint;
     } else {
       double wx = 0.0, wy = 0.0;
-      CadCoord::WorldFromLocal(st, static_cast<float>(dyn.basePoint.x),
-                               static_cast<float>(dyn.basePoint.y), &wx, &wy);
+      CadCoord::WorldFromLocal(st, dyn.basePoint.x,
+                               static_cast<double>(dyn.basePoint.y), &wx, &wy);
       p.baseWorld = ray3d::Vec3{wx, wy, dyn.basePoint.z};
     }
   }
@@ -236,6 +253,8 @@ CadDynInputPrompt ActiveDynInputPromptFor(const AppCommandState& st) {
 }
 
 std::string ActivePromptHint(const AppCommandState& st) {
+  if (st.transparentSession)
+    return st.transparentSession->prompt(st);
   if (!st.activeSession)
     return {};
   return st.activeSession->currentStep(st).prompt;
@@ -272,15 +291,11 @@ void ReportUnparsedInput(const AppCommandState& st, const std::string& line,
 // ---------------------------------------------------------------------------
 
 bool ParseDistanceToken(const std::string& raw, bool allowZero, bool allowNegative,
-                        double* outDistance) {
+                        double* outDistance, int insUnits, bool usSurveyFoot) {
   if (!outDistance)
     return false;
-  const std::string s = StringUtil::trimCopy(raw);
-  if (s.empty())
-    return false;
-  char* end = nullptr;
-  const double v = std::strtod(s.c_str(), &end);
-  if (!end || *end != '\0' || !std::isfinite(v))
+  double v = 0.0;
+  if (!GoSurvey::Core::ParseLinearMeasurement(raw, &v, insUnits, usSurveyFoot))
     return false;
   if (!allowNegative && v < 0.0)
     return false;
@@ -294,7 +309,7 @@ bool ParseAngleToken(const std::string& raw, double* outDegrees, double* outRadi
   const std::string s = StringUtil::trimCopy(raw);
   if (s.empty())
     return false;
-  float deg = 0.f;
+  double deg = 0.0;
   if (!ParseAngleDegreesInternal(s, &deg) || !std::isfinite(deg))
     return false;
   if (outDegrees)
@@ -324,13 +339,98 @@ const KeywordOption* MatchKeywordOption(const std::string& raw,
 // Active-session submit & pick dispatch
 // ---------------------------------------------------------------------------
 
+namespace {
+
+void DeliverTransparentOutput(AppCommandState& st, const TransparentStepOutput& out,
+                              std::vector<std::string>& log) {
+  if (out.closeToStart) {
+    st.transparentSession.reset();
+    if (st.activeSession) {
+      CommandSession* parent = st.activeSession.get();
+      if (parent->onText(st, "C", log) == StepSubmitResult::Finished && st.activeSession.get() == parent)
+        EndSession(st);
+    }
+    return;
+  }
+  if (out.hasDistance && st.activeSession) {
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.12g", out.distance);
+    CommandSession* parent = st.activeSession.get();
+    if (out.exitTransparent) st.transparentSession.reset();
+    if (parent->onText(st, buf, log) == StepSubmitResult::Finished && st.activeSession.get() == parent)
+      EndSession(st);
+    return;
+  }
+  for (const ray3d::Vec3& pt : out.pointsLocal) {
+    if (!st.activeSession) break;
+    CommandSession* parent = st.activeSession.get();
+    parent->hasInput = true;
+    const bool prevZValid = st.resolvedPointZValid;
+    const double prevZ = st.resolvedPointZ;
+    const bool prevZTyped = st.resolvedPointZTyped;
+    const bool prevSnapValid = st.viewportSnapPickValid;
+    if (out.hasPointZ) {
+      // The snap was picked to answer the transparent command. Its elevation must not replace the result's.
+      st.viewportSnapPickValid = false;
+      st.resolvedPointZ = pt.z;
+      st.resolvedPointZValid = true;
+      st.resolvedPointZTyped = true;
+    }
+    StepPickInput pick;
+    pick.localX = pt.x;
+    pick.localY = pt.y;
+    parent->onViewportPick(st, pick, log);
+    if (out.hasPointZ) {
+      st.resolvedPointZValid = prevZValid;
+      st.resolvedPointZ = prevZ;
+      st.resolvedPointZTyped = prevZTyped;
+      st.viewportSnapPickValid = prevSnapValid;
+    }
+    if (!st.activeSession) {
+      st.transparentSession.reset();
+      return;
+    }
+    if (st.transparentSession) {
+      st.transparentSession->onPointDelivered(st, pt);
+    }
+  }
+  if (out.exitTransparent ||
+      (st.transparentSession && !ParentAcceptsTransparentTarget(st, st.transparentSession->info().target))) {
+    st.transparentSession.reset();
+  }
+}
+
+}  // namespace
+
 void SubmitCommandLine(AppCommandState& st, const std::string& rawLine,
                        std::vector<std::string>& log) {
   const std::string line = StringUtil::trimCopy(rawLine);
   if (!st.activeSession)
     return;
+
+  // Transparent command invocation ('BD, 'AD, 'SO, 'PN, etc.) — works even when switching from another transparent.
+  if (!line.empty() && line[0] == '\'') {
+    TransparentStepOutput out;
+    if (TryStartTransparentCommand(st, line, log, &out)) {
+      DeliverTransparentOutput(st, out, log);
+      return;
+    }
+  }
+
+  // Route into active transparent session when one is running.
+  if (st.transparentSession) {
+    TransparentStepOutput out = line.empty()
+                                    ? st.transparentSession->onBlankEnter(st, log)
+                                    : st.transparentSession->onText(st, line, log);
+    if (out.handled) {
+      DeliverTransparentOutput(st, out, log);
+      return;
+    }
+  }
+
   // Hold a raw pointer only until after the call; the session may replace or end itself.
   CommandSession* session = st.activeSession.get();
+  session->hasInput = true;
   const std::size_t markBefore = log.size();
   const char* fallback = session->unparsedFallback();
   StepSubmitResult res = StepSubmitResult::Handled;
@@ -358,7 +458,15 @@ void SubmitViewportPick(AppCommandState& st, const StepPickInput& pick,
                         std::vector<std::string>& log) {
   if (!st.activeSession)
     return;
+  if (st.transparentSession) {
+    TransparentStepOutput out = st.transparentSession->onViewportPick(st, pick, log);
+    if (out.handled) {
+      DeliverTransparentOutput(st, out, log);
+      return;
+    }
+  }
   CommandSession* session = st.activeSession.get();
+  session->hasInput = true;
   session->onViewportPick(st, pick, log);
 }
 
@@ -548,12 +656,12 @@ StepSubmitResult ScriptedStepSession::onText(AppCommandState& st, const std::str
     return StepSubmitResult::Handled;
 
   case StepKind::Point: {
-    float lx = 0.f, ly = 0.f, lz = 0.f;
+    double lx = 0.0, ly = 0.0, lz = 0.0;
     bool consumed = false;
     if (!ResolveTypedModifyPoint(st, trimmedLine, s.allowRelativePoint && s.hasPointBase,
-                                 static_cast<float>(s.pointBaseLocal.x),
-                                 static_cast<float>(s.pointBaseLocal.y),
-                                 static_cast<float>(s.pointBaseLocal.z), s.verbUpper.c_str(), &lx,
+                                 static_cast<double>(s.pointBaseLocal.x),
+                                 static_cast<double>(s.pointBaseLocal.y),
+                                 static_cast<double>(s.pointBaseLocal.z), s.verbUpper.c_str(), &lx,
                                  &ly, &lz, &consumed, log)) {
       return consumed ? StepSubmitResult::Handled : StepSubmitResult::Unparsed;
     }
@@ -563,7 +671,8 @@ StepSubmitResult ScriptedStepSession::onText(AppCommandState& st, const std::str
 
   case StepKind::Distance: {
     double dist = 0.0;
-    if (!ParseDistanceToken(trimmedLine, s.allowZeroDistance, s.allowNegativeDistance, &dist)) {
+    if (!ParseDistanceToken(trimmedLine, s.allowZeroDistance, s.allowNegativeDistance, &dist,
+                            st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
       log.push_back(s.verbUpper + " — enter a valid distance.");
       return StepSubmitResult::Unparsed;
     }
@@ -573,7 +682,11 @@ StepSubmitResult ScriptedStepSession::onText(AppCommandState& st, const std::str
 
   case StepKind::Angle: {
     double deg = 0.0, rad = 0.0;
-    if (!ParseAngleToken(trimmedLine, &deg, &rad)) {
+    const bool parsedAngle = st.angleInputDdmmss
+                                 ? (survey::transparent::ParseAngleDeg(trimmedLine, true, &deg) &&
+                                    ((rad = deg * kDegToRad), true))
+                                 : ParseAngleToken(trimmedLine, &deg, &rad);
+    if (!parsedAngle) {
       log.push_back(s.verbUpper + " — enter a valid angle (decimal degrees or DMS).");
       return StepSubmitResult::Unparsed;
     }
@@ -737,7 +850,7 @@ void SubmitViewportPick(AppCommandState& st, double localX, double localY, std::
   }
   if (st.active == AppCommandState::Kind::None && st.activeSpaceIndex != kModelSpaceIndex &&
       !InFloatingModelSpace(st) &&
-      HandlePaperModifyPick(st, static_cast<float>(localX), static_cast<float>(localY), log)) {
+      HandlePaperModifyPick(st, localX, localY, log)) {
     return;
   }
   if (st.active == AppCommandState::Kind::None && st.selBoxWaitingSecond) {
@@ -746,11 +859,22 @@ void SubmitViewportPick(AppCommandState& st, double localX, double localY, std::
   }
 }
 
+bool stepengine::HoldsPoints(const AppCommandState& st) {
+  return st.entityGripMoveActive || (st.activeSession && st.activeSession->hasInput);
+}
+
 namespace {
 void MaybeEstablishDocumentOriginFromTypedPoint(AppCommandState& st, const std::string& line,
                                                 std::vector<std::string>& log) {
   if (st.drawing.worldDocumentOriginX != 0.0 || st.drawing.worldDocumentOriginY != 0.0)
     return;
+  // Storage is double, so the shift can wait for the command to end.
+  const bool holdsPoints = stepengine::HoldsPoints(st);
+  if (!holdsPoints && st.originShiftWaiting && !st.activeSession) {
+    st.originShiftWaiting = false;
+    if (CadCoord::MaybeRebaseLargeCoordinates(st, &log))
+      return;
+  }
   double wx = 0.;
   double wy = 0.;
   if (!ParseWorldPointD(line, &wx, &wy, /*allowRelative=*/false, 0., 0.))
@@ -760,6 +884,10 @@ void MaybeEstablishDocumentOriginFromTypedPoint(AppCommandState& st, const std::
     return;
   if (mag > CadCoord::kMaxEstablishableOriginMagnitude)
     return;
+  if (holdsPoints) {
+    st.originShiftWaiting = true;
+    return;
+  }
   CadCoord::ApplyDocumentOriginRebase(st, wx, wy, &log);
 }
 } // namespace
@@ -791,20 +919,20 @@ void ProcessCommandLineSubmit(char* cmdBuf, int cmdBufSize, AppCommandState& st,
 
     // Grip stretch, direct-distance entry (REQ-047).
     if (st.entityGripMoveActive) {
-      float gripDist = 0.f;
-      if (ParseSingleFloatToken(line, &gripDist)) {
-        if (std::fabs(gripDist) < 1e-20f) {
+      double gripDist = 0.0;
+      if (ParseSingleFloatToken(line, &gripDist, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
+        if (std::fabs(gripDist) < 1e-20) {
           log.push_back("Grip — distance must be non-zero.");
           return;
         }
-        float ux = 0.f;
-        float uy = 0.f;
+        double ux = 0.0;
+        double uy = 0.0;
         if (st.entityGripLengthenMode) {
           ux = st.entityGripLengthenDirX;
           uy = st.entityGripLengthenDirY;
         } else {
-          float cursorLocalX = 0.f;
-          float cursorLocalY = 0.f;
+          double cursorLocalX = 0.0;
+          double cursorLocalY = 0.0;
           CadCoord::LocalFromWorld(st, static_cast<double>(st.uiCursorWorldX),
                                    static_cast<double>(st.uiCursorWorldY), &cursorLocalX, &cursorLocalY);
           if (!OrthoUnitTowardPoint(st.entityGripAnchorX, st.entityGripAnchorY, cursorLocalX,
@@ -817,7 +945,8 @@ void ProcessCommandLineSubmit(char* cmdBuf, int cmdBufSize, AppCommandState& st,
         st.entityGripTypedX = st.entityGripAnchorX + ux * gripDist;
         st.entityGripTypedY = st.entityGripAnchorY + uy * gripDist;
         st.entityGripTypedDistanceValid = true;
-        ApplyEntityGripPoint(st, st.entityGripTypedX, st.entityGripTypedY, CadCommitElevation(st));
+        ApplyEntityGripPoint(st, st.entityGripTypedX, st.entityGripTypedY,
+                             CadGripDragElevation(st, CadCommitElevation(st)));
         char gripMsg[128];
         if (st.entityGripLengthenMode)
           std::snprintf(gripMsg, sizeof(gripMsg), "Grip lengthened %.6g along the line's angle.",
@@ -825,7 +954,7 @@ void ProcessCommandLineSubmit(char* cmdBuf, int cmdBufSize, AppCommandState& st,
         else
           std::snprintf(gripMsg, sizeof(gripMsg), "Grip stretched %.6g %s.",
                         static_cast<double>(std::fabs(gripDist)),
-                        ux > 0.f ? "right" : (ux < 0.f ? "left" : (uy > 0.f ? "up" : "down")));
+                        ux > 0.0 ? "right" : (ux < 0.0 ? "left" : (uy > 0.0 ? "up" : "down")));
         log.push_back(gripMsg);
         ClearEntityGripInteraction(st);
         BumpCadGpuCache(st);

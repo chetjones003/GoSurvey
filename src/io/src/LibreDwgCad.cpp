@@ -24,6 +24,7 @@
 #include <GoSurvey/Document/CadDimGeom.hpp>
 #include "CadDimStroke.hpp"
 #include "PolylineTiltedArc.hpp"
+#include "CurveExchange.hpp"
 #include "DxfColors.hpp"
 #include "GoSurvey/Document/MtextRichFormat.hpp"
 #include "DwgIo.hpp"
@@ -35,6 +36,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -46,6 +48,7 @@
 #include <map>
 #include <iterator>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -126,6 +129,8 @@ std::string ColorToStorage(int index, unsigned method, unsigned rgb) {
       std::snprintf(buf, sizeof(buf), "#%06X", c);
       return std::string(buf);
     }
+    if (c == 7)
+      return "White";  // index 7 shows black on paper, which true color white does not
     if ((c & 0xFFFF00u) == 0 && c >= 1 && c <= 255) {
       char buf[16];
       std::snprintf(buf, sizeof(buf), "#%06X",
@@ -141,6 +146,8 @@ std::string ColorToStorage(int index, unsigned method, unsigned rgb) {
     return "ByLayer";
   if (index == 0)
     return "ByBlock";
+  if (index == 7)
+    return "White";
   char buf[16];
   std::snprintf(buf, sizeof(buf), "#%06X", static_cast<unsigned>(DxfRgbPackedFromAci(index) & 0xFFFFFFu));
   return std::string(buf);
@@ -219,6 +226,7 @@ struct LegacyLeaderScaleContext {
   double drawingUnits = 0.0;
   std::uint64_t scaleHandle = 0;  ///< The CANNOSCALE SCALE object.
   bool modelSpace = true;  ///< False while reading a layout sheet, where annotative objects are always 1:1.
+  bool goSurveyWritten = false;  ///< The file carries a GoSurvey trailer: older releases' quirks apply.
 };
 
 /// Issue #1685: the annotation scale a top-level model-space annotative TEXT/MTEXT's stored height and frame
@@ -299,6 +307,22 @@ struct Xf2 {
            std::fabs(sx - 1.0) < 1e-9 && std::fabs(sy - 1.0) < 1e-9;
   }
 };
+
+/// Gives \p e the shape, plane and span of \p el, which \ref EllipseForExchange has been through (issue #1908).
+void SetDwgEllipse(Dwg_Entity_ELLIPSE* e, const CadEllipse& el) {
+  const ucs::Ucs plane = CurvePlane(el);
+  const ray3d::Vec3 major = ray3d::Add(ray3d::Scale(plane.xAxis, el.majVx), ray3d::Scale(plane.yAxis, el.majVy));
+  e->sm_axis.x = major.x;
+  e->sm_axis.y = major.y;
+  e->sm_axis.z = major.z;
+  e->extrusion.x = plane.zAxis.x;
+  e->extrusion.y = plane.zAxis.y;
+  e->extrusion.z = plane.zAxis.z;
+  e->axis_ratio = el.ratio;
+  const bool whole = EllipseIsFullTurn(el);
+  e->start_angle = whole ? 0.0 : el.startRad;
+  e->end_angle = whole ? 2.0 * kPi : el.startRad + el.sweepRad;
+}
 
 // REQ-312 / GitHub issue #435: DWG equivalent of DxfOcsToWorld / DxfExtrusionIsFlat.
 [[nodiscard]] inline bool DwgExtrusionIsFlat(double nx, double ny, double nz) {
@@ -417,24 +441,24 @@ float LineweightMmFromDwgIndex(BITCODE_RC idx) {
 }
 
 BITCODE_RC LineweightDwgIndexFromMm(float mm, bool layerRow) {
-  if (mm < 0.f)
-    return layerRow ? static_cast<BITCODE_RC>(31) : static_cast<BITCODE_RC>(29);  // -3 default / -1 ByLayer
+  if (mm < 0.f)  // -3 default / -2 ByBlock / -1 ByLayer
+    return static_cast<BITCODE_RC>(layerRow ? 31 : mm == kLineweightByBlockMm ? 30 : 29);
   return static_cast<BITCODE_RC>(dxf_revcvt_lweight(CadDxfLineweightEnum370FromMm(mm)));
 }
 
 float Transparency01FromEntityColor(const Dwg_Color& c) {
   if ((c.flag & 0x20) == 0)
-    return -1.f;
+    return -1.0;
   const BITCODE_RC alpha = c.alpha_type == 3 ? c.alpha : static_cast<BITCODE_RC>(c.alpha_raw & 0xFFu);
   if (alpha <= 0)
-    return -1.f;
+    return -1.0;
   return static_cast<float>(alpha) / 255.f;
 }
 
 void ApplyEntityEncTransparency(Dwg_Color* color, float transparency01) {
   if (color == nullptr || transparency01 <= 1.e-5f)
     return;
-  const float t = std::clamp(transparency01, 0.f, 1.f);
+  const double t = std::clamp(transparency01, 0.f, 1.f);
   const BITCODE_RC alpha = static_cast<BITCODE_RC>(static_cast<int>(t * 255.f + 0.5f));
   if (alpha == 0)
     return;
@@ -452,10 +476,11 @@ EntityAttributes AttrFromEnt(Dwg_Data* dwg, const Dwg_Object_Entity* ent) {
     a.plotStyleName = ent->plotstyle_flags == 3 ? PlotStyleNameFromRef(dwg, ent->plotstyle)
                        : ent->plotstyle_flags == 1 ? "ByBlock" : "ByLayer";
     a.linetype = EntityLinetypeName(dwg, ent);
-    a.lineweightMm = LineweightMmFromDwgIndex(ent->linewt);
-    const float tr = Transparency01FromEntityColor(ent->color);
-    if (tr >= 0.f)
-      a.transparency = tr;
+    a.lineweightMm = dxf_cvt_lweight(static_cast<BITCODE_BSd>(ent->linewt)) == -2 ? kLineweightByBlockMm
+                                                                                  : LineweightMmFromDwgIndex(ent->linewt);
+    const double tr = Transparency01FromEntityColor(ent->color);
+    if (tr >= 0.0)
+      a.transparency = static_cast<float>(tr);
   }
   return a;
 }
@@ -485,8 +510,8 @@ void LocalCircle(AppCommandState& st, double cx, double cy, double r, double z, 
                  double nx = 0.0, double ny = 0.0, double nz = 1.0) {
   st.drawing.pushCircle(CadCircleRecord{cx - st.drawing.worldDocumentOriginX, cy - st.drawing.worldDocumentOriginY, z, r});
   st.drawing.userCircleAttrs.push_back(at);
-  PushCircleNormal(st.drawing.userCircleNormals, static_cast<float>(nx), static_cast<float>(ny),
-                   static_cast<float>(nz));
+  PushCircleNormal(st.drawing.userCircleNormals, nx, ny,
+                   static_cast<double>(nz));
 }
 
 template <class T>
@@ -514,9 +539,9 @@ void LocalArc(AppCommandState& st, double cx, double cy, double r, double a0, do
   arc.r = r;
   ArcFromAngles(a0, a1, &arc.startRad, &arc.sweepRad);
   arc.z = z;
-  arc.nx = static_cast<float>(nx);
-  arc.ny = static_cast<float>(ny);
-  arc.nz = static_cast<float>(nz);
+  arc.nx = nx;
+  arc.ny = ny;
+  arc.nz = nz;
   st.drawing.userArcs.push_back(arc);
   st.drawing.userArcAttrs.push_back(at);
 }
@@ -550,7 +575,7 @@ void LocalPolyline(AppCommandState& st, const std::vector<double>& xyz, bool clo
     const size_t tail = st.drawing.userPolylineVertsBulge.size() >= nv ? st.drawing.userPolylineVertsBulge.size() - nv : 0;
     if (bulge)
       for (size_t i = 0; i < nv && i < bulge->size(); ++i)
-        st.drawing.userPolylineVertsBulge[tail + i] = static_cast<float>((*bulge)[i]);
+        st.drawing.userPolylineVertsBulge[tail + i] = (*bulge)[i];
   }
   auto& normals = st.drawing.userPolylineVertsNormal;
   const bool tilted = !DwgExtrusionIsFlat(normal.x, normal.y, normal.z);
@@ -558,9 +583,9 @@ void LocalPolyline(AppCommandState& st, const std::vector<double>& xyz, bool clo
     SyncPolylineNormal(normals, st.drawing.userPolylineVerts.size());
   if (tilted) {
     for (size_t k = normals.size() - nv * 3; k < normals.size(); k += 3) {
-      normals[k] = static_cast<float>(normal.x);
-      normals[k + 1] = static_cast<float>(normal.y);
-      normals[k + 2] = static_cast<float>(normal.z);
+      normals[k] = normal.x;
+      normals[k + 1] = normal.y;
+      normals[k + 2] = normal.z;
     }
   }
 }
@@ -585,12 +610,12 @@ static void MergeDefaultMtextContextIntoAnnotation(const Dwg_Data* dwg, const Dw
   xf.apply(ctx->ins_pt.x, ctx->ins_pt.y, &wx, &wy);
   // Issue #1667: the context gives insertion, direction and attachment. Its DXF 40 is the BOX height, not
   // the text height, so the entity's text height and frame size are kept and re-placed around it.
-  const float w = CadMtextFrameWidth(*a), h = CadMtextFrameHeight(*a);
-  a->insX = static_cast<float>(wx - st.drawing.worldDocumentOriginX);
-  a->insY = static_cast<float>(wy - st.drawing.worldDocumentOriginY);
-  a->insZ = static_cast<float>(ctx->ins_pt.z);
+  const double w = CadMtextFrameWidth(*a), h = CadMtextFrameHeight(*a);
+  a->insX = wx - st.drawing.worldDocumentOriginX;
+  a->insY = wy - st.drawing.worldDocumentOriginY;
+  a->insZ = ctx->ins_pt.z;
   if (std::hypot(ctx->x_axis_dir.x, ctx->x_axis_dir.y) > 1e-12)
-    a->rotationRad = static_cast<float>(std::atan2(ctx->x_axis_dir.y, ctx->x_axis_dir.x) + xf.ang);
+    a->rotationRad = std::atan2(ctx->x_axis_dir.y, ctx->x_axis_dir.x) + xf.ang;
   if (ctx->attachment >= 1 && ctx->attachment <= 9)
     a->mtextAttach = static_cast<int>(ctx->attachment);
   CadMtextPlaceFrame(*a, w, h);
@@ -612,9 +637,9 @@ static void MergeDefaultTextContextIntoAnnotation(const Dwg_Data* dwg, const Dwg
   double wx = 0.0;
   double wy = 0.0;
   xf.apply(ctx->ins_pt.x, ctx->ins_pt.y, &wx, &wy);
-  a->insX = static_cast<float>(wx - st.drawing.worldDocumentOriginX);
-  a->insY = static_cast<float>(wy - st.drawing.worldDocumentOriginY);
-  a->rotationRad = static_cast<float>(ctx->rotation + xf.ang);
+  a->insX = wx - st.drawing.worldDocumentOriginX;
+  a->insY = wy - st.drawing.worldDocumentOriginY;
+  a->rotationRad = ctx->rotation + xf.ang;
   DwgImportNoteDefaultContextMerged();
 }
 
@@ -639,8 +664,8 @@ void LocalText(AppCommandState& st, double x, double y, double z, double height,
   const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1e-6);
   // Issue #1685: an annotative object's size is stored at the file's annotation scale.
   const double sourceMup = annotative && annotativeSourceMup > 0.0 ? annotativeSourceMup : mup;
-  a.plottedHeightInches = static_cast<float>(height / sourceMup);
-  a.rotationRad = static_cast<float>(rotRad);
+  a.plottedHeightInches = height / sourceMup;
+  a.rotationRad = rotRad;
   a.text = text;
   a.annotative = annotative;
   if (kind == CadAnnotation::Kind::Mtext) {
@@ -650,8 +675,8 @@ void LocalText(AppCommandState& st, double x, double y, double z, double height,
     if (sourceMup != mup || frame.definedHeight > 0.0) {
       const double toDrawingScale = mup / sourceMup;
       const double frameHeight = frame.definedHeight > 0.0 ? frame.definedHeight : CadMtextFrameHeight(a);
-      CadMtextPlaceFrame(a, static_cast<float>(CadMtextFrameWidth(a) * toDrawingScale),
-                         static_cast<float>(frameHeight * toDrawingScale));
+      CadMtextPlaceFrame(a, CadMtextFrameWidth(a) * toDrawingScale,
+                         static_cast<double>(frameHeight * toDrawingScale));
     }
   }
   if (ownerEnt != nullptr)
@@ -674,25 +699,25 @@ static bool PlaceTiltedImportedText(const AppCommandState& st, CadAnnotation* a,
                                     const ray3d::Vec3& worldIns, const ray3d::Vec3& worldDir) {
   const ray3d::Vec3 n{extrusion.x, extrusion.y, extrusion.z};
   if (!std::isfinite(n.x) || !std::isfinite(n.y) || !std::isfinite(n.z) ||
-      IsFlatNormal(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)))
+      IsFlatNormal(n.x, n.y, n.z))
     return false;
   ucs::Ucs ocs;
   if (!ucs::FromNormal({0.0, 0.0, 0.0}, n, &ocs))
     return false;
   const bool mtext = a->kind == CadAnnotation::Kind::Mtext;
-  const float w = mtext ? CadMtextFrameWidth(*a) : 0.f;
-  const float h = mtext ? CadMtextFrameHeight(*a) : 0.f;
+  const double w = mtext ? CadMtextFrameWidth(*a) : 0.0;
+  const double h = mtext ? CadMtextFrameHeight(*a) : 0.0;
   const ray3d::Vec3 local{worldIns.x - st.drawing.worldDocumentOriginX, worldIns.y - st.drawing.worldDocumentOriginY,
                           worldIns.z};
-  a->nx = static_cast<float>(ocs.zAxis.x);
-  a->ny = static_cast<float>(ocs.zAxis.y);
-  a->nz = static_cast<float>(ocs.zAxis.z);
-  a->insZ = static_cast<float>(ray3d::Dot(local, ocs.zAxis));
+  a->nx = ocs.zAxis.x;
+  a->ny = ocs.zAxis.y;
+  a->nz = ocs.zAxis.z;
+  a->insZ = ray3d::Dot(local, ocs.zAxis);
   const ucs::Point2D q = CadAnnotationLocalToPlane(*a, local);
-  a->insX = static_cast<float>(q.x);
-  a->insY = static_cast<float>(q.y);
+  a->insX = q.x;
+  a->insY = q.y;
   if (ray3d::Length(worldDir) > 1e-12)
-    a->rotationRad = static_cast<float>(std::atan2(ray3d::Dot(worldDir, ocs.yAxis), ray3d::Dot(worldDir, ocs.xAxis)));
+    a->rotationRad = std::atan2(ray3d::Dot(worldDir, ocs.yAxis), ray3d::Dot(worldDir, ocs.xAxis));
   if (mtext)
     CadMtextPlaceFrame(*a, w, h);
   return true;
@@ -1003,9 +1028,9 @@ void ImportAnnotationScales(AppCommandState& st, Dwg_Data* dwg) {
     entry.name = LayoutNameFromT(dwg, sc->name);
     if (entry.name.rfind(kViewportZoomScaleDwgPrefix, 0) == 0)
       continue;
-    entry.paperUnits = static_cast<float>(sc->paper_units);
-    entry.drawingUnits = static_cast<float>(sc->drawing_units);
-    if (entry.name.empty() || entry.paperUnits <= 0.f || entry.drawingUnits <= 0.f)
+    entry.paperUnits = sc->paper_units;
+    entry.drawingUnits = sc->drawing_units;
+    if (entry.name.empty() || entry.paperUnits <= 0.0 || entry.drawingUnits <= 0.0)
       continue;
     st.drawing.annotationScales.push_back(std::move(entry));
   }
@@ -1029,16 +1054,17 @@ void ImportViewportZoomScales(AppCommandState& st, Dwg_Data* dwg) {
     if (entry.name.rfind(kViewportZoomScaleDwgPrefix, 0) != 0)
       continue;
     entry.name = entry.name.substr(prefixLen);
-    entry.paperUnits = static_cast<float>(sc->paper_units);
-    entry.drawingUnits = static_cast<float>(sc->drawing_units);
-    if (entry.name.empty() || entry.paperUnits <= 0.f || entry.drawingUnits <= 0.f)
+    entry.paperUnits = sc->paper_units;
+    entry.drawingUnits = sc->drawing_units;
+    if (entry.name.empty() || entry.paperUnits <= 0.0 || entry.drawingUnits <= 0.0)
       continue;
     st.drawing.viewportZoomScales.push_back(std::move(entry));
   }
 }
 
 bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log, bool asDxf,
-                        std::unordered_map<uint64_t, size_t>* dimensionIndicesByHandle) {
+                        ImportedDimensions* dimensionsByHandle) {
+  const std::lock_guard<std::mutex> lock(LibreDwgFileMutex());
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     log.push_back(asDxf ? "DXF import — no path." : "DWG import — no path.");
     return false;
@@ -1058,7 +1084,8 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   if (!LoadDwgData(pathUtf8, asDxf, &dwg, log))
     return false;
   dwg_resolve_objectrefs_silent(&dwg);
-  const LegacyLeaderScaleContext legacyLeaderScale = ReadLegacyLeaderScaleContext(&dwg);
+  LegacyLeaderScaleContext legacyLeaderScale = ReadLegacyLeaderScaleContext(&dwg);
+  legacyLeaderScale.goSurveyWritten = !asDxf && DwgFileHasGoSurveyPayload(pathUtf8);
   SavedModelViewport savedModelViewport;
   const bool hasSavedModelViewport = !asDxf && ReadSavedModelViewport(&dwg, &savedModelViewport);
   DwgMaterialImportBegin();
@@ -1256,11 +1283,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
     if (!importedModelHandles.insert(entity->handle.value).second) return;
     const size_t index = st.drawing.cadAnnotations.size();
     ImportObject(st, &dwg, entity, id, 0, &skipHist, &degenerateExtrusions, nullptr, legacyLeaderScale);
-    if (dimensionIndicesByHandle && st.drawing.cadAnnotations.size() == index + 1 &&
-        CadAnnotationIsDimension(st.drawing.cadAnnotations.back()) &&
-        (entity->fixedtype == DWG_TYPE_DIMENSION_LINEAR || entity->fixedtype == DWG_TYPE_DIMENSION_ALIGNED ||
-         entity->fixedtype == DWG_TYPE_DIMENSION_ANG3PT))
-      dimensionIndicesByHandle->emplace(entity->handle.value, index);
+    NoteImportedDimension(*entity, -1, st.drawing.cadAnnotations, index, dimensionsByHandle);
   };
   std::vector<TaggedAlignment> taggedAlignments;  // REQ-496.2: GoSurvey alignment entities, rebuilt below
   const std::unordered_set<BITCODE_RLL> civilAlignments = ImportCivilAlignments(st, &dwg, log);  // REQ-496.3
@@ -1313,7 +1336,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   }
   ImportTaggedAlignments(st, &dwg, taggedAlignments, &skipHist, log, legacyLeaderScale);
 
-  ImportPaperLayoutsFromDwg(st, &dwg, &skipHist, &degenerateExtrusions, legacyLeaderScale);
+  ImportPaperLayoutsFromDwg(st, &dwg, &skipHist, &degenerateExtrusions, legacyLeaderScale, dimensionsByHandle);
   if (const auto tables = skippedClasses.find("ACAD_TABLE"); tables != skippedClasses.end()) {
     auto countNative = [](const std::vector<CadTable>& tableList) {
       return static_cast<int>(std::count_if(tableList.begin(), tableList.end(),
@@ -1450,6 +1473,7 @@ std::vector<DwgExportLoss> ComputeDwgExportLosses(const AppCommandState& st, Dwg
 
 bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
                         bool asDxf) {
+  const std::lock_guard<std::mutex> lock(LibreDwgFileMutex());
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     log.push_back(asDxf ? "DXF export — no path." : "DWG export — no path.");
     return false;
@@ -1527,7 +1551,10 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
       log.push_back(buf);
     }
   }
-  LibreDwgLinkBlockEntities(dwg);  // issue #590: AutoCAD refuses LibreDWG's implicit last link
+  // DWG R2004 and later store the block's owned-entity array. Only older DWGs encode
+  // prev/next entity links, which need rebuilding for AutoCAD (issue #590).
+  if (asDxf || libVer <= R_2000)
+    LibreDwgLinkBlockEntities(dwg);
   if (!asDxf && !WriteNativeCannoscale(st, dwg) && !st.drawing.annotationScales.empty())
     log.push_back("DWG export — AutoCAD's CANNOSCALE could not be written; GoSurvey scale metadata was retained.");
   WriteGosurveyCannoscaleOnModelSpace(st, dwg);

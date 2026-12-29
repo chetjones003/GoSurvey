@@ -1,10 +1,15 @@
+#pragma once
+
 #include "CadCommandsInternal.hpp"
+#include "surface/CadSurfaceSessions.hpp"
+#include "GoSurvey/Survey/AlignmentGroundModel.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Terrain/contourgen.hpp>
-#include <GoSurvey/Terrain/gridsurface.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
 #include <GoSurvey/Terrain/tinvolume.hpp>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -40,6 +45,7 @@ struct SurfaceBuildInputs {
   std::vector<TinConstraint> constraints;
   std::vector<std::uint64_t> constraintSourceIds;  ///< Stable source entity ID parallel to each constraint.
   std::vector<TinBoundaryLoop> cullLoops;
+  std::vector<std::vector<std::pair<double, double>>> flatRings;  ///< Boundaries drawn with no elevation.
   double originX = 0.0, originY = 0.0;
   /// A linked point file could not be read (REQ-086). The build is ABANDONED rather than run on what
   /// is left: a surface whose file went missing must keep its last good triangulation, not quietly
@@ -57,7 +63,7 @@ struct SurfaceBuildInputs {
 };
 
 
-static void ApplyDefinitionPointEdits(const CadSurface& surface, SurfaceBuildInputs& in) {
+static inline void ApplyDefinitionPointEdits(const CadSurface& surface, SurfaceBuildInputs& in) {
   assert(std::isfinite(in.originX));
   assert(std::isfinite(in.originY));
   const size_t nAdd = surface.addedPointXyz.size();
@@ -117,65 +123,17 @@ static void ApplyDefinitionPointEdits(const CadSurface& surface, SurfaceBuildInp
 bool RefreshSurfaceProfilesForSurface(AppCommandState& st, const CadSurface& surface, bool invalidateCache = true,
                                       std::uint64_t alignmentId = 0);
 
-static std::unique_ptr<ISurfaceQuery> MakeSurfaceQuery(const AppCommandState& st, const CadSurface& surf) {
-  if ((surf.kind == SurfaceKind::Grid || surf.kind == SurfaceKind::GridVolume) &&
-      GridIndexValid(surf.gridCols, surf.gridRows, surf.gridZ)) {
-    return std::make_unique<GridSurfaceQuery>(
-        surf.gridOriginX - st.drawing.worldDocumentOriginX, surf.gridOriginY - st.drawing.worldDocumentOriginY, surf.gridSpacingX,
-        surf.gridSpacingY, surf.gridCols, surf.gridRows, surf.gridZ);
-  }
-  if (surf.tin)
-    return std::make_unique<TinSurfaceQuery>(surf.tin->vertsXyz, surf.tin->indices);
-  return nullptr;
+/// A grid surface is read from the triangles it is drawn with, like its contours and volumes, so one spot has one
+/// elevation in every command (issue #1908).
+static std::unique_ptr<ISurfaceQuery> MakeSurfaceQuery(const CadSurface& surf) {
+  return surf.tin ? std::make_unique<TinSurfaceQuery>(surf.tin->vertsXyz, surf.tin->indices) : nullptr;
 }
 
-
-static void CommitQuickProfileLocal(AppCommandState& st, const CadSurface& s, double x0, double y0, double x1,
-                                    double y1, std::vector<std::string>& log) {
-  auto q = MakeSurfaceQuery(st, s);
-  if (!q) {
-    log.push_back("QUICKPROFILE — \"" + s.name + "\" is not a built surface.");
-    return;
-  }
-  std::vector<SurfaceProfileSample> samples;
-  if (!SampleSurfaceProfileLine(*q, x0, y0, x1, y1, kQuickProfileStepFt, kQuickProfileMaxSamples, &samples)) {
-    log.push_back("QUICKPROFILE — the two points must be a finite non-zero length.");
-    return;
-  }
-  int hits = 0;
-  double minZ = 0.0;
-  double maxZ = 0.0;
-  bool anyZ = false;
-  for (const SurfaceProfileSample& p : samples) {
-    if (!p.onSurface)
-      continue;
-    ++hits;
-    if (!anyZ) {
-      minZ = maxZ = p.z;
-      anyZ = true;
-    } else {
-      minZ = std::min(minZ, p.z);
-      maxZ = std::max(maxZ, p.z);
-    }
-  }
-  if (hits == 0) {
-    log.push_back("QUICKPROFILE — no samples on the surface (outside).");
-    return;
-  }
-  st.quickProfile.open = true;
-  st.quickProfile.hasResult = true;
-  st.quickProfile.surfaceName = s.name;
-  st.quickProfile.length = samples.back().station;
-  st.quickProfile.onSurfaceCount = hits;
-  st.quickProfile.minZ = minZ;
-  st.quickProfile.maxZ = maxZ;
-  st.quickProfile.samples = std::move(samples);
-  const int p = st.displayLinearPrecision;
-  log.push_back("QUICKPROFILE — \"" + s.name + "\": length " + FormatLinear(st.quickProfile.length, p) + ", " +
-                std::to_string(st.quickProfile.samples.size()) + " sample(s), " + std::to_string(hits) +
-                " on surface, elev " + FormatLinear(minZ, p) + " to " + FormatLinear(maxZ, p) + ".");
-}
-
+/// The ground along \p a every \p interval and at every edge of \p surf it crosses.
+bool SampleSurfaceAlong(const CadSurface& surf, const alignment::Alignment& a, double interval, int maxSamples,
+                        std::vector<alignment::GroundPoint>* out, std::string* err);
+void CommitQuickProfileLocal(AppCommandState& st, const CadSurface& s, double x0, double y0, double x1, double y1,
+                             std::vector<std::string>& log);
 
 // --- REQ-074 spot elevation and grade, REQ-089 rollover readout ---------------------------------
 
@@ -253,7 +211,7 @@ static std::vector<std::pair<std::string, double>> SurfaceElevationsAt(const App
 // `CommitClipboardPasteAt` after the namespace closes.
 
 /// First pick: report the elevation on each covering surface, and remember them for the grade.
-static void ReportSurfaceElevationAt(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
+static inline void ReportSurfaceElevationAt(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
   auto* sess = st.sessionAs<stepengine::SurfaceElevGradeSession>();
   if (!sess)
     return;
@@ -274,15 +232,7 @@ static void ReportSurfaceElevationAt(AppCommandState& st, double x, double y, st
   for (const SurfaceCoverage& c : SurfacesCovering(st, x, y)) {
     const CadSurface& surf = st.drawing.cadSurfaces[c.surfaceIndex];
     std::string line = "SURFELEV — " + surf.name + ": elevation " + FormatLinear(c.z, p);
-    std::unique_ptr<ISurfaceQuery> q;
-    if ((surf.kind == SurfaceKind::Grid || surf.kind == SurfaceKind::GridVolume) &&
-        GridIndexValid(surf.gridCols, surf.gridRows, surf.gridZ)) {
-      q = std::make_unique<GridSurfaceQuery>(
-          surf.gridOriginX - st.drawing.worldDocumentOriginX, surf.gridOriginY - st.drawing.worldDocumentOriginY,
-          surf.gridSpacingX, surf.gridSpacingY, surf.gridCols, surf.gridRows, surf.gridZ);
-    } else if (surf.tin) {
-      q = std::make_unique<TinSurfaceQuery>(surf.tin->vertsXyz, surf.tin->indices);
-    }
+    const std::unique_ptr<ISurfaceQuery> q = MakeSurfaceQuery(surf);
     if (q) {
       double pct = 0.0, ang = 0.0, asp = 0.0;
       if (q->slopePercentAt(x, y, &pct) && q->slopeAngleDegAt(x, y, &ang))
@@ -295,7 +245,7 @@ static void ReportSurfaceElevationAt(AppCommandState& st, double x, double y, st
 }
 
 /// Second pick: grade from the first, computed **within each surface**, never across two.
-static void ReportSurfaceGradeTo(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
+static inline void ReportSurfaceGradeTo(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
   auto* sess = st.sessionAs<stepengine::SurfaceElevGradeSession>();
   if (!sess)
     return;
@@ -336,7 +286,7 @@ static void ReportSurfaceGradeTo(AppCommandState& st, double x, double y, std::v
                     FormatLinear(run, p).c_str(), FormatLinear(rise, p).c_str());
     } else {
       // Both conventions, because both are used: percent for the grade, run:rise for the slope.
-      std::snprintf(buf, sizeof(buf), "SURFELEV — %s: grade %.2f%%  slope %.2f:1  horiz %s  vert %s",
+      PrintRounded(buf, sizeof(buf), "SURFELEV — %s: grade %.2f%%  slope %.2f:1  horiz %s  vert %s",
                     name.c_str(), slopePct, run / std::abs(rise), FormatLinear(run, p).c_str(),
                     FormatLinear(rise, p).c_str());
     }
@@ -358,7 +308,27 @@ bool IsSimpleInfillPolygon(const std::vector<double>& xyz, std::string* why = nu
 SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface, std::vector<std::string>& log);
 void MarkVolumeSurfacesDirtyForParent(AppCommandState& st, const std::string& parentName);
 std::shared_ptr<CadTin> ToLocalTin(const TinBuildResult& r, double originX, double originY);
-bool VolumeDashboardReady(const AppCommandState& st, std::uint64_t baseId, std::uint64_t compId, std::string* whyNot);
+/// Pure: appends a grading group's member strips to \p in as clip loops and constraints. Fails, with the reason in
+/// \p why, on a missing or malformed strip, or on strips that cross at different elevations.
+bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members, SurfaceBuildInputs& in,
+                              std::string* why);
+/// Pure (issue #1783): sinks each of \p drains' sumps into the grading group \p in builds. The grade at the drain drops
+/// by the sump's depth and rises back to the grade at its radius, as a cone. Breaklines through a sump are split at
+/// its rim and nearest the drain and sink with it, as do spots inside it. The grade comes from building \p in first, so a group with a sump
+/// on it builds twice; a drain off the group, or with no sump, changes nothing.
+void SinkGradingSumps(const std::vector<CadDrain>& drains, SurfaceBuildInputs& in);
+/// The points SinkGradingSumps places evenly on each sump's rim circle.
+inline constexpr int kGradingSumpRimPoints = 16;
+/// Spots must be in an infill's interior, clear of its feature-line boundary by the TIN tolerance.
+bool GradingMemberContainsSpot(const CadGradingGroupMember& member, double x, double y);
+/// A marked segment must fit on a boundary edge. A shed point can also lie in the interior.
+bool GradingMemberContainsOutlet(const CadGradingGroupMember& member, const std::array<double, 4>& outlet);
+
+/// Pure: the TIN a grading group with \p members builds, with \p drains' sumps sunk into it, drawing-local, or null
+/// with the reason in \p why. It touches no drawing state, so a worker thread may call it (ADR-0019 trials).
+std::shared_ptr<CadTin> BuildGradingGroupTin(const std::vector<CadGradingGroupMember>& members,
+                                             const std::vector<CadDrain>& drains, double originX, double originY,
+                                             std::string* why);
 SurfaceContourLevels ResolveSurfaceContourLevels(const CadTin& tin, const SurfaceStyle& style);
 void ReportSurfaces(const AppCommandState& st, std::vector<std::string>& log);
 void RunSurfaceCreate(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
@@ -371,7 +341,6 @@ void RunSurfaceProfileView(AppCommandState& st, const std::string& args, std::ve
 void RunQuickProfile(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceRename(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceDelete(AppCommandState& st, const std::string& name, std::vector<std::string>& log);
-void RunSurfaceRebuild(AppCommandState& st, const std::string& name, std::vector<std::string>& log);
 void RunSurfaceLodCommand(AppCommandState& st, const std::string& args, bool reduced, std::vector<std::string>& log);
 void RunMoveToSurfaceCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void ExecuteSurfStyleCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
@@ -381,6 +350,22 @@ void ExecuteToolspaceCommand(AppCommandState& st, const std::string& args, std::
 void RunUndesignate(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceStats(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceVisibility(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
+/// Says that \p verb changes nothing in a project open read-only, and returns true, when it is one.
+bool RefuseReadOnlyProject(const AppCommandState& st, const char* verb, std::vector<std::string>& log);
+/// One contour's straight run across a triangle, drawing-local.
+using ContourPiece = std::pair<std::pair<double, double>, std::pair<double, double>>;
+/// Contour \p level across the triangle whose first corner is \p tin.indices[\p first]. Empty where it only touches.
+std::optional<ContourPiece> ContourPieceInTriangle(const CadTin& tin, size_t first, double level);
+/// Asks in the drawing for what the typed SURFLABEL, SURFACELEGEND, SURFACEVISIBILITY or VOLTABLE form left out.
+void StartSurfacePickCommand(AppCommandState& st, const std::string& surfaceName, stepengine::SurfacePickMode mode,
+                             const std::string& legendKind, std::vector<std::string>& log);
+/// The contour elevations \p surface's style draws, lowest first: all of them, or only the major ones.
+std::vector<double> SurfaceDisplayedContourLevels(const AppCommandState& st, const CadSurface& surface, bool majorOnly);
+inline constexpr std::uint8_t kAutoSpotLabelKind = 5;
+bool IsFieldBreakline(const EntityAttributes& attr, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib);
+bool RefreshAutomaticSurfaceSpots(AppCommandState& st, const CadSurface& surface, std::uint64_t id);
+void RunAutomaticSurfaceSpots(AppCommandState& st, CadSurface& surface,
+                              const std::vector<std::string>& fields, std::vector<std::string>& log);
 void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceLegend(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceCrossings(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
@@ -392,6 +377,6 @@ void HandlePadSolidText(AppCommandState& st, const std::string& line, std::vecto
 void HandlePadSolidPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 void ExecutePadSolidCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void ExecuteExtractCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
-void CommitDesignateAt(AppCommandState& st, float wx, float wy, bool isBoundary, std::vector<std::string>& log);
+void CommitDesignateAt(AppCommandState& st, double wx, double wy, bool isBoundary, std::vector<std::string>& log);
 void RunSurfaceAddFile(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceImportFile(AppCommandState& st, const std::string& args, std::vector<std::string>& log);

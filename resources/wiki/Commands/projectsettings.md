@@ -3,9 +3,10 @@
 **Command:** `PROJECTSETTINGS`
 **Category overview:** [[Files and Drawings]]
 
-Opens Project Settings: the project's coordinate system, units and defaults.
+Opens Project Settings: the project's coordinate system, units and defaults, and its
+details: job number, client and location.
 
-The current drawing must belong to a project.
+Run it from the project's Home page, or with one of the project's drawings active.
 
 ---
 

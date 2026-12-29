@@ -9,13 +9,25 @@
 #include <type_traits>
 #include <cstdio>
 
+std::shared_ptr<const std::vector<double>> ShiftedInPlan(const std::shared_ptr<const std::vector<double>>& xyz, double dx,
+                                                         double dy) {
+  if (!xyz)
+    return nullptr;
+  auto moved = std::make_shared<std::vector<double>>(*xyz);
+  for (size_t i = 0; i + 2 < moved->size(); i += 3) {
+    (*moved)[i] += dx;
+    (*moved)[i + 1] += dy;
+  }
+  return moved;
+}
+
 namespace CadCoord {
 
-void LocalFromWorld(const AppCommandState& st, double wx, double wy, float* lx, float* ly) {
+void LocalFromWorld(const AppCommandState& st, double wx, double wy, double* lx, double* ly) {
   if (!lx || !ly)
     return;
-  *lx = static_cast<float>(wx - st.drawing.worldDocumentOriginX);
-  *ly = static_cast<float>(wy - st.drawing.worldDocumentOriginY);
+  *lx = wx - st.drawing.worldDocumentOriginX;
+  *ly = wy - st.drawing.worldDocumentOriginY;
 }
 
 void WorldFromLocal(const AppCommandState& st, double lx, double ly, double* wx, double* wy) {
@@ -26,6 +38,18 @@ void WorldFromLocal(const AppCommandState& st, double lx, double ly, double* wx,
 }
 
 void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
+  // A surface made from a scan knows the scan by where it is, among other things. Both move, so one that was up to date
+  // still is: it is told so at the end.
+  std::vector<CadSurfaceScan*> upToDate;
+  const auto note = [&](CadSurfaceScan& scan) {
+    if (scan.linked() && SurfaceScanFingerprint(st, scan) == scan.readFrom)
+      upToDate.push_back(&scan);
+  };
+  for (CadSurface& surface : st.drawing.cadSurfaces)
+    note(surface.scan);
+  if (st.pointCloudSurfaceAsync)  // the worker does not look at what is changed here
+    for (auto& target : st.pointCloudSurfaceAsync->targets)
+      note(target.scan);
   auto add2 = [&](auto* x, auto* y) {
     *x = static_cast<decltype(+*x)>(static_cast<double>(*x) + dx);
     *y = static_cast<decltype(+*y)>(static_cast<double>(*y) + dy);
@@ -55,7 +79,7 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
   }
   // Plane coordinates (issue #1700): the plan shift read in a tilted plane's axes, in double precision
   // and added to each stored value before it is rounded once, as add2 does in plan.
-  const auto addPlaneShift = [&](const ucs::Ucs& u, auto* x, auto* y, float* z) {
+  const auto addPlaneShift = [&](const ucs::Ucs& u, auto* x, auto* y, double* z) {
     const auto add = [](auto* v, double d) { *v = static_cast<std::remove_reference_t<decltype(*v)>>(static_cast<double>(*v) + d); };
     add(x, dx * u.xAxis.x + dy * u.xAxis.y);
     add(y, dx * u.yAxis.x + dy * u.yAxis.y);
@@ -135,7 +159,11 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     add2(&st.drawing.featureLineVerts[i], &st.drawing.featureLineVerts[i + 1]);
   // Point and edge edits are stored in the same local frame; a later rebuild would otherwise apply them
   // at their old positions. Z values are absolute and stay as they are.
+  const auto shiftXyz = [&](std::vector<double>& xyz) {
+    for (size_t i = 0; i + 2 < xyz.size(); i += 3) add2(&xyz[i], &xyz[i + 1]);
+  };
   for (CadSurface& surface : st.drawing.cadSurfaces) {
+    surface.scan.points = ShiftedInPlan(surface.scan.points, dx, dy);
     for (size_t i = 0; i + 2 < surface.addedPointXyz.size(); i += 3)
       add2(&surface.addedPointXyz[i], &surface.addedPointXyz[i + 1]);
     for (auto& pick : surface.deletedPointPicks) add2(&pick.first, &pick.second);
@@ -144,6 +172,35 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     for (auto& moved : surface.movedPoints) {
       add2(&moved.fromX, &moved.fromY);
       add2(&moved.toX, &moved.toY);
+    }
+    for (auto& member : surface.gradingMembers) {
+      if (member.strips) {
+        auto shifted = std::make_shared<std::vector<std::vector<double>>>(*member.strips);
+        for (auto& strip : *shifted) shiftXyz(strip);
+        member.strips = std::move(shifted);
+      }
+      if (member.breaklines) {
+        auto shifted = std::make_shared<std::vector<std::vector<double>>>(*member.breaklines);
+        for (auto& line : *shifted) shiftXyz(line);
+        member.breaklines = std::move(shifted);
+      }
+      if (member.spots) {
+        auto shifted = std::make_shared<std::vector<double>>(*member.spots);
+        shiftXyz(*shifted);
+        member.spots = std::move(shifted);
+      }
+      for (auto& outlet : member.outlets) {
+        add2(&outlet[0], &outlet[1]);
+        add2(&outlet[2], &outlet[3]);
+      }
+    }
+    for (auto& lock : surface.gradingLocks) add2(&lock.x, &lock.y);
+    for (auto& rule : surface.gradingRules) {
+      using Kind = CadGradingRule::Kind;
+      const bool two = rule.kind == Kind::Same || (rule.kind == Kind::Below && rule.points);
+      if (two) add2(&rule.x2, &rule.y2);
+      if (two || rule.kind == Kind::Elevation || rule.kind == Kind::Range ||
+          (rule.kind == Kind::Fall && rule.drain.empty())) add2(&rule.x1, &rule.y1);
     }
   }
   // The kinds whose plan move is their own operation: every point they store goes with it.
@@ -164,8 +221,9 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
       continue;
     auto moved = std::make_shared<CadPointCloud>(*cloud);
     add2(&moved->placement.origin[0], &moved->placement.origin[1]);
-    for (size_t i = 0; i + 2 < moved->pointsXyz.size(); i += 3)
-      add2(&moved->pointsXyz[i], &moved->pointsXyz[i + 1]);
+    for (std::vector<double>* pts : {&moved->pointsXyz, &moved->hiddenPreview.xyz})
+      for (size_t i = 0; i + 2 < pts->size(); i += 3)
+        add2(&(*pts)[i], &(*pts)[i + 1]);
     cloud = std::move(moved);
   }
   for (alignment::ViewFrameGroup& group : st.drawing.viewFrameGroups)
@@ -176,6 +234,10 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     }
   for (alignment::SampleLine& line : st.drawing.sampleLines)
     add2(&line.origin.x, &line.origin.y);
+  for (CadDrain& drain : st.drawing.drains)
+    add2(&drain.x, &drain.y);
+  for (CadSurfaceScan* scan : upToDate)
+    scan->readFrom = SurfaceScanFingerprint(st, *scan);
 }
 
 void ApplyDocumentOriginRebase(AppCommandState& st, double newOriginX, double newOriginY,
@@ -187,6 +249,8 @@ void ApplyDocumentOriginRebase(AppCommandState& st, double newOriginX, double ne
   ShiftAllStorageBy(st, dx, dy);
   st.viewportPanX += dx;
   st.viewportPanY += dy;
+  st.pointCloudDisplay.slice.frame.origin.x += dx;
+  st.pointCloudDisplay.slice.frame.origin.y += dy;
   st.drawing.worldDocumentOriginX = newOriginX;
   st.drawing.worldDocumentOriginY = newOriginY;
   // The origin moved, so {north}/{east} label text is now stale — rebuild it against the new origin.

@@ -92,16 +92,18 @@ SurfaceStats ComputeSurfaceStats(const std::vector<double>& vertsXyz, const std:
   double slopeAccum = 0.0;
   double degAccum = 0.0;
 
-  for (int vi = 0; vi < s.points; ++vi) {
-    const double x = vertsXyz[static_cast<size_t>(vi) * 3 + 0];
-    const double y = vertsXyz[static_cast<size_t>(vi) * 3 + 1];
-    const double z = vertsXyz[static_cast<size_t>(vi) * 3 + 2];
-    s.minX = std::min(s.minX, x);
-    s.maxX = std::max(s.maxX, x);
-    s.minY = std::min(s.minY, y);
-    s.maxY = std::max(s.maxY, y);
-    s.minZ = std::min(s.minZ, z);
-    s.maxZ = std::max(s.maxZ, z);
+  // Only corners a triangle uses: a boundary leaves the shots it cut away in the list, and they are not the surface's
+  // low or high point (issue #1908).
+  for (const std::uint32_t index : indices) {
+    const size_t v = static_cast<size_t>(index) * 3;
+    if (v + 2 >= vertsXyz.size())
+      continue;
+    s.minX = std::min(s.minX, vertsXyz[v]);
+    s.maxX = std::max(s.maxX, vertsXyz[v]);
+    s.minY = std::min(s.minY, vertsXyz[v + 1]);
+    s.maxY = std::max(s.maxY, vertsXyz[v + 1]);
+    s.minZ = std::min(s.minZ, vertsXyz[v + 2]);
+    s.maxZ = std::max(s.maxZ, vertsXyz[v + 2]);
   }
 
   std::set<std::pair<std::uint32_t, std::uint32_t>> edges;

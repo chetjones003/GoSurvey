@@ -17,13 +17,14 @@ void ImportLayers(AppCommandState& st, Dwg_Data* dwg, std::vector<std::string>& 
     row.on = ly->off == 0;
     row.frozen = ly->frozen != 0;
     row.locked = ly->locked != 0;
+    row.plottable = dwg->header.version < R_2000 || ly->plotflag != 0;  // older files have no such flag
     row.color = ColorStorage(ly->color);
     row.plotStyleName = PlotStyleNameFromRef(dwg, ly->plotstyle);
     row.linetype = LayerLinetypeName(dwg, ly);
     row.lineweightMm = LineweightMmFromDwgIndex(ly->linewt);
-    const float layerTr = Transparency01FromEntityColor(ly->color);
-    if (layerTr >= 0.f)
-      row.transparency = layerTr;
+    const double layerTr = Transparency01FromEntityColor(ly->color);
+    if (layerTr >= 0.0)
+      row.transparency = static_cast<float>(layerTr);
     auto existing = std::find_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
                                 [&name](const CadLayerRow& layer) { return layer.name == name; });
     if (existing != st.drawing.drawingLayerTable.end())
@@ -57,21 +58,10 @@ int StyleOptionIndex(std::initializer_list<const char*> options, const std::stri
   return 0;
 }
 std::string StyleDecimalPrecision(int precision) { return precision <= 0 ? "0" : "0." + std::string(std::clamp(precision, 0, 8), '0'); }
-int StylePrecision(const std::string& text) {
-  const auto point = text.find('.');
-  if (point == std::string::npos) return 0;
-  int count = 0;
-  for (std::size_t i = point + 1; i < text.size() && text[i] >= '0' && text[i] <= '9'; ++i) ++count;
-  return std::clamp(count, 0, 8);
-}
 std::string StyleAngularPrecision(int format, int precision) {
   if (format != 1 && format != 4) return StyleDecimalPrecision(precision);
   return precision <= 0 ? "0d" : precision <= 2 ? "0d00'" :
       precision <= 4 ? "0d00'00\"" : "0d00'00." + std::string(std::min(precision - 4, 4), '0') + "\"";
-}
-int StyleAngularPrecisionValue(const std::string& text) {
-  return text.find('"') != std::string::npos ? 4 + StylePrecision(text) :
-      text.find('\'') != std::string::npos ? 2 : StylePrecision(text);
 }
 int StyleWeight(const std::string& text) {
   if (text == "ByLayer") return -1;
@@ -83,7 +73,10 @@ std::string StyleWeightName(int weight) {
   if (weight == -1) return "ByLayer";
   if (weight == -2) return "ByBlock";
   if (weight == -3) return "Default";
-  char text[32]; std::snprintf(text, sizeof(text), "%.2f mm", weight / 100.0); return text;
+  char text[32];
+  std::snprintf(text, sizeof(text), "%s%d.%02d mm", weight < 0 ? "-" : "",
+                std::abs(weight / 100), std::abs(weight % 100));
+  return text;
 }
 
 void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
@@ -114,9 +107,9 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
     const double sizeScale = annotative ? 1.0 : std::max<double>(st.drawing.modelUnitsPerPlottedInch, 1.e-6);
     ts.name = name;
     ts.fontFamily = FromT(dwg, s->font_file);
-    ts.heightInches = static_cast<float>(std::max(0.0, s->text_size / sizeScale));
-    ts.widthFactor = static_cast<float>(std::clamp(s->width_factor, 0.01, 100.0));
-    ts.obliqueDeg = static_cast<float>(s->oblique_angle * 180.0 / kPi);
+    ts.heightInches = std::max(0.0, s->text_size / sizeScale);
+    ts.widthFactor = std::clamp(s->width_factor, 0.01, 100.0);
+    ts.obliqueDeg = s->oblique_angle * 180.0 / kPi;
     ts.props["backwards"] = (s->generation & 2) ? "1" : "0";
     ts.props["upsideDown"] = (s->generation & 4) ? "1" : "0";
     ts.props["vertical"] = s->is_vertical ? "1" : "0";
@@ -156,8 +149,8 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
     style.props["annotative"] = annotative ? "1" : "0";
     style.name = FromT(dwg, ds->name);
     if (style.name.empty()) continue;
-    style.textSizeInches = static_cast<float>(std::max(0.001, ds->DIMTXT / sizeScale));
-    style.arrowSizeInches = static_cast<float>(std::max(0.001, ds->DIMASZ / sizeScale));
+    style.textSizeInches = std::max(0.001, ds->DIMTXT / sizeScale);
+    style.arrowSizeInches = std::max(0.001, ds->DIMASZ / sizeScale);
     style.unitPrecision = std::clamp<int>(ds->DIMDEC, 0, 8);
     style.unitScale = ds->DIMLFAC == 0.0 ? 1.0 : ds->DIMLFAC;
     style.unitSuffix = FromT(dwg, ds->DIMPOST);
@@ -295,9 +288,9 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
     if (style.name.empty()) continue;
     mleaderStyleNamesByHandle[o->handle.value] = style.name;
     if (MultileaderStyles::Find(st.drawing.multileaderStyles, style.name) != nullptr) continue;
-    style.textSizeInches = static_cast<float>(std::max(0.001, record->text_height / sizeScale));
-    style.arrowSizeInches = static_cast<float>(std::max(0.001, record->arrow_head_size / sizeScale));
-    style.landingGapInches = static_cast<float>(std::max(0.0, record->landing_gap / sizeScale));
+    style.textSizeInches = std::max(0.001, record->text_height / sizeScale);
+    style.arrowSizeInches = std::max(0.001, record->arrow_head_size / sizeScale);
+    style.landingGapInches = std::max(0.0, record->landing_gap / sizeScale);
     style.annotativeDefault = annotative;
     style.props["landingLength"] = std::to_string(record->landing_dist / sizeScale);
     style.props["breakSize"] = std::to_string(record->break_size / sizeScale);
@@ -373,7 +366,7 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
         const std::string kind = record.id == 1 ? "Title" : record.id == 2 ? "Header" : record.id == 3 ? "Data" : FromT(dwg, record.name);
         const auto& cell = record.cellstyle;
         const auto& format = cell.content_format;
-        const float height = static_cast<float>(format.text_height / mup);
+        const double height = format.text_height / mup;
         if (kind == "Title") style.titleTextHeightInches = height;
         else if (kind == "Header") style.headerTextHeightInches = height;
         else if (kind == "Data") style.textHeightInches = height;
@@ -413,10 +406,65 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
         }
       }
     } else if (source->rowstyles && source->num_rowstyles) {
-      const auto& data = source->rowstyles[0];
-      style.textHeightInches = static_cast<float>(data.text_height / mup);
-      style.rowHeightInches = std::max(style.textHeightInches * 1.6f,
-          static_cast<float>((source->vert_cell_margin * 2.0 + data.text_height) / mup));
+      // Classic flat AcDbTableStyle layout (DXF and R2007 DWG): 0 = Data, 1 = Title, 2 = Header.
+      const auto formatDouble = [](double value) -> std::string {
+        char buf[64];
+        const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), value);
+        return ec == std::errc{} ? std::string(buf, ptr) : std::string("0");
+      };
+      const BITCODE_BL count = std::min<BITCODE_BL>(source->num_rowstyles, 3);
+      for (BITCODE_BL n = 0; n < count; ++n) {
+        const auto& row = source->rowstyles[n];
+        const std::string kind = n == 0 ? "Data" : n == 1 ? "Title" : "Header";
+        const double heightD = row.text_height / mup;
+        const double height = heightD;
+        if (kind == "Title") {
+          style.titleTextHeightInches = height;
+        } else if (kind == "Header") {
+          style.headerTextHeightInches = height;
+        } else {
+          style.textHeightInches = height;
+          style.rowHeightInches = std::max<double>(style.textHeightInches * 1.6,
+              static_cast<double>((source->vert_cell_margin * 2.0 + row.text_height) / mup));
+        }
+        std::string textStyleName;
+        if (row.text_style) {
+          const auto* font = dwg_resolve_handle_silent(dwg, row.text_style->absolute_ref);
+          if (font && font->fixedtype == DWG_TYPE_STYLE && font->tio.object && font->tio.object->tio.STYLE) {
+            const bool utf16le = IS_FROM_TU_DWG(dwg) ||
+                                 ((dwg->opts & DWG_OPTS_INDXF) != 0 && dwg->header.version >= R_2007);
+            textStyleName = libredwgcad_detail::DecodeDwgString(font->tio.object->tio.STYLE->name, utf16le);
+          }
+        }
+        const std::string textColor = color(row.text_color);
+        if (kind == "Title") { style.titleTextStyleName = textStyleName; style.titleTextColor = textColor; }
+        else if (kind == "Header") { style.headerTextStyleName = textStyleName; style.headerTextColor = textColor; }
+        else { style.textStyleName = textStyleName; style.dataTextColor = textColor; }
+        style.props[kind + ".textStyle"] = textStyleName;
+        style.props[kind + ".textHeight"] = formatDouble(heightD);
+        style.props[kind + ".textColor"] = textColor;
+        style.props[kind + ".alignment"] = StyleOption(
+            {"Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"},
+            static_cast<int>(row.text_alignment) - 1);
+        style.props[kind + ".horizontalMargin"] = formatDouble(source->horiz_cell_margin / mup);
+        style.props[kind + ".verticalMargin"] = formatDouble(source->vert_cell_margin / mup);
+        style.props[kind + ".fillColor"] = !row.has_bgcolor || row.fill_color.method == 0xc8 || (row.fill_color.rgb >> 24) == 0xc8
+            ? "None" : color(row.fill_color);
+        style.props[kind + ".nativeDataType"] = std::to_string(row.data_type);
+        style.props[kind + ".nativeUnitType"] = std::to_string(row.unit_type);
+        style.props[kind + ".nativeFormat"] = row.format_string
+            ? libredwgcad_detail::DecodeDwgString(reinterpret_cast<BITCODE_T>(row.format_string), /*utf16le=*/true)
+            : std::string{};
+        if (row.num_borders && row.borders) {
+          const auto& border = row.borders[0];
+          const std::string borderColor = color(border.color);
+          style.props[kind + ".borderColor"] = borderColor;
+          style.props[kind + ".borderWeight"] = StyleWeightName(border.linewt);
+          style.props[kind + ".bordersVisible"] = border.visible ? "1" : "0";
+          if (kind == "Data") style.gridLineColor = borderColor;
+          if (kind == "Title") style.borderColor = borderColor;
+        }
+      }
     }
     auto existing = std::find_if(st.drawing.tableStyles.begin(), st.drawing.tableStyles.end(), [&](const auto& old) { return CadTableNameEquals(old.name, style.name); });
     if (existing == st.drawing.tableStyles.end()) st.drawing.tableStyles.push_back(std::move(style));

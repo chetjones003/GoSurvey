@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GoSurvey/Document/MtextRichSpans.hpp"  // MtextRichSpan + MtextRichBuildSpans (pure; ADR-023)
+#include "GoSurvey/Document/MtextStrokeLayout.hpp"  // the stroke-font layout shared by the screen and the plot
 
 #include <cstdint>
 #include <string>
@@ -17,3 +18,7 @@
 [[nodiscard]] std::string MtextRichColorTag(uint8_t r, uint8_t g, uint8_t b);
 
 [[nodiscard]] std::string MtextRichFlattenToPlain(const std::string& wire);
+
+/// \p wire with its stacks written on the line, for text drawn without stacks: "11[[stack]]3/4[[/stack]]" is
+/// "11 3/4", never "113/4".
+[[nodiscard]] std::string MtextRichUnstack(const std::string& wire);

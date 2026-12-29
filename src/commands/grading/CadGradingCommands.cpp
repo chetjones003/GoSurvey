@@ -1,10 +1,15 @@
 #include "CadCommandsInternal.hpp"
 #include "engine/StepEngine.hpp"
 #include "surface/CadSurfaceInternal.hpp"
+#include "grading/CadGradingDaylight.hpp"
+#include "grading/CadGradingPlanInternal.hpp"
+#include "grading/CadGradingSyntax.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Terrain/daylight.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
+#include <GoSurvey/Terrain/watershed.hpp>
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -100,7 +105,7 @@ bool ParseSlopeRun(const std::string& text, double* outRun) {
 /// Both of REQ-074's conventions from the one run, so a slope can never be described two ways.
 std::string FormatSlope(double run) {
   char buf[64];
-  std::snprintf(buf, sizeof(buf), "%.4g:1 (%.2f%%)", run, SlopePercentFromRun(run));
+  PrintRounded(buf, sizeof(buf), "%.4g:1 (%.2f%%)", run, SlopePercentFromRun(run));
   return std::string(buf);
 }
 
@@ -231,9 +236,8 @@ bool GradingTakeFeatureLine(AppCommandState& st, std::uint64_t id, std::vector<s
   return true;
 }
 
-/// Replace feature line \p li's vertices in place, keeping its slot, id and attributes. The vertex
-/// and flag arrays are cut on different strides, so both are spliced here together and every later
-/// line's offset moves by the change in count.
+}  // namespace
+
 void ReplaceFeatureLineVertices(AppCommandState& st, size_t li, const std::vector<double>& xyz,
                                 const std::vector<uint8_t>& elevPt, bool closed) {
   const int a = st.drawing.featureLineOffsets[li];
@@ -252,29 +256,24 @@ void ReplaceFeatureLineVertices(AppCommandState& st, size_t li, const std::vecto
   st.drawing.featureLineClosed[li] = static_cast<uint8_t>(closed ? 1 : 0);
 }
 
+namespace {
+
 /// Snapshot the strips between corresponding baseline and daylight stations.
 CadGradingGroupMember BakeGradingMember(const AppCommandState &st,
                                         std::uint64_t id,
                                         const ResolvedChain &baseline,
                                         const ResolvedChain &daylight) {
+  const auto local = [&](const ResolvedChain& chain) {
+    std::vector<double> xyz;
+    xyz.reserve(chain.verts.size() * 3);
+    for (const auto& v : chain.verts)
+      xyz.insert(xyz.end(), {v[0] - st.drawing.worldDocumentOriginX, v[1] - st.drawing.worldDocumentOriginY, v[2]});
+    return xyz;
+  };
   CadGradingGroupMember member;
   member.gradingId = id;
-  const size_t n = baseline.verts.size();
-  std::vector<std::vector<double>> strips;
-  strips.reserve(n);
-  for (size_t i = 0; i < (baseline.closed ? n : n - 1); ++i) {
-    const size_t j = (i + 1) % n;
-    std::vector<double> strip;
-    strip.reserve(12);
-    for (const auto &v : {baseline.verts[i], baseline.verts[j],
-                          daylight.verts[j], daylight.verts[i]}) {
-      strip.push_back(v[0] - st.drawing.worldDocumentOriginX);
-      strip.push_back(v[1] - st.drawing.worldDocumentOriginY);
-      strip.push_back(v[2]);
-    }
-    strips.push_back(std::move(strip));
-  }
-  member.strips = std::make_shared<const std::vector<std::vector<double>>>(std::move(strips));
+  member.strips = std::make_shared<const std::vector<std::vector<double>>>(
+      GradingMemberStrips(local(baseline), local(daylight), baseline.closed));
   return member;
 }
 
@@ -296,7 +295,7 @@ void BuildGradingDaylight(AppCommandState& st, std::vector<std::string>& log) {
       log.push_back("GRADING - choose a surface first: type S, or T for another target.");
       return;
     }
-    ground = MakeSurfaceQuery(st, *surf);
+    ground = MakeSurfaceQuery(*surf);
     if (!ground) {
       log.push_back("GRADING - \"" + surf->name + "\" has never been built; there is no ground to meet.");
       return;
@@ -319,114 +318,28 @@ void BuildGradingDaylight(AppCommandState& st, std::vector<std::string>& log) {
     return;
   }
 
-  std::vector<double> xy;
-  xy.reserve(static_cast<size_t>(nv) * 2);
-  for (int k = 0; k < nv; ++k) {
-    xy.push_back(st.drawing.featureLineVerts[(static_cast<size_t>(v0)+ k) * 3 + 0]);
-    xy.push_back(st.drawing.featureLineVerts[(static_cast<size_t>(v0)+ k) * 3 + 1]);
-  }
-  std::vector<double> nxy;
-  if (!BaselineOutwardNormals(xy, closed, st.gradingSideLeft, &nxy)) {
+  std::vector<double> baselineXyz(st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(v0) * 3,
+                                  st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(v1) * 3);
+  CadGradingDefinition params;
+  params.cutRun = st.gradingCutRun;
+  params.fillRun = st.gradingFillRun;
+  params.sideLeft = st.gradingSideLeft;
+  params.target = st.gradingTarget;
+  params.targetValue = st.gradingTargetValue;
+  params.distanceGradePercent = st.gradingDistanceGradePercent;
+  GradingDaylightLine line;
+  if (!ComputeGradingDaylightLine(params, ground.get(), GradingDaylightSearch(surf), baselineXyz, closed, &line)) {
     log.push_back("GRADING - the baseline has no two distinct points, so there is no outward.");
     return;
   }
-
-  // The step is scaled to the surface's own triangle spacing rather than fixed, which is what keeps
-  // REQ-398's stated known limit tracking the data instead of a constant.
-  DaylightSearch search;
-  search.stepFt = 1.0;
-  search.maxOffsetFt = 1000.0;
-  if (surf && surf->tin && surf->tin->indices.size() >= 3 && surf->tin->vertsXyz.size() >= 6) {
-    // Representative triangle span = sqrt(plan bbox area / triangle count), halved so the march
-    // cannot stride over a whole triangle. Clamped so a pathological surface cannot make the search
-    // either useless or unbearably slow.
-    double minX = surf->tin->vertsXyz[0], maxX = minX;
-    double minY = surf->tin->vertsXyz[1], maxY = minY;
-    for (size_t k = 0; k + 2 < surf->tin->vertsXyz.size(); k += 3) {
-      minX = std::min(minX, surf->tin->vertsXyz[k]);
-      maxX = std::max(maxX, surf->tin->vertsXyz[k]);
-      minY = std::min(minY, surf->tin->vertsXyz[k + 1]);
-      maxY = std::max(maxY, surf->tin->vertsXyz[k + 1]);
-    }
-    const size_t tris = std::max<size_t>(surf->tin->indices.size() / 3, 1);
-    const double area = std::max(1.0, (maxX - minX) * (maxY - minY));
-    const double triSpan = std::sqrt(area / static_cast<double>(tris));
-    search.stepFt = std::clamp(triSpan * 0.5, 0.05, 10.0);
-    search.maxOffsetFt = std::max(100.0, std::hypot(maxX - minX, maxY - minY));
-  }
-
   SideSlopes slopes;
-  slopes.cutRun = st.gradingCutRun;
-  slopes.fillRun = st.gradingFillRun;
-
-  std::vector<double> out;        // XYZ of the daylight line
-  std::vector<uint8_t> outElev;   // every daylight point carries a real elevation, so none is a PI-only
-  int cut = 0, fill = 0, onGrade = 0;
-  int offSurface = 0, neverMet = 0, degenerate = 0;
-
-  for (int k = 0; k < nv; ++k) {
-    const double bx = st.drawing.featureLineVerts[(static_cast<size_t>(v0)+ k) * 3 + 0];
-    const double by = st.drawing.featureLineVerts[(static_cast<size_t>(v0)+ k) * 3 + 1];
-    const double bz = st.drawing.featureLineVerts[(static_cast<size_t>(v0)+ k) * 3 + 2];
-    const double dx = nxy[static_cast<size_t>(k) * 2 + 0];
-    const double dy = nxy[static_cast<size_t>(k) * 2 + 1];
-    if (dx == 0.0 && dy == 0.0) {
-      ++degenerate;
-      continue;
-    }
-
-    DaylightPoint d;
-    if (st.gradingTarget == CadGradingDefinition::Target::Surface) {
-      d = SolveDaylightPoint(*ground, bx, by, bz, dx, dy, slopes, search);
-    } else {
-      double offset = 0.0, z = bz;
-      switch (st.gradingTarget) {
-        case CadGradingDefinition::Target::Distance:
-          offset = st.gradingTargetValue;
-          z += offset * st.gradingDistanceGradePercent / 100.0;
-          break;
-        case CadGradingDefinition::Target::AbsoluteElevation: {
-          z = st.gradingTargetValue;
-          const double delta = z - bz;
-          offset = std::abs(delta) * (delta > 0.0 ? slopes.cutRun : slopes.fillRun);
-          break;
-        }
-        case CadGradingDefinition::Target::RelativeElevation: {
-          const double delta = st.gradingTargetValue;
-          z += delta;
-          offset = std::abs(delta) * (delta > 0.0 ? slopes.cutRun : slopes.fillRun);
-          break;
-        }
-        case CadGradingDefinition::Target::Surface: break;
-      }
-      d.daylighted = true;
-      d.offset = offset;
-      d.x = bx + dx * offset;
-      d.y = by + dy * offset;
-      d.z = z;
-      if (!std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.z) ||
-          !std::isfinite(offset) || offset < 0.0) d.daylighted = false;
-    }
-    if (!d.daylighted) {
-      switch (d.why) {
-        case DaylightFailure::BaselineOutsideSurface:
-        case DaylightFailure::SlopeLeftSurface: ++offSurface; break;
-        case DaylightFailure::NeverMeets:       ++neverMet; break;
-        default:                                ++degenerate; break;
-      }
-      continue;
-    }
-    if (d.offset <= 1e-9)
-      ++onGrade;
-    else if (d.inCut)
-      ++cut;
-    else
-      ++fill;
-    out.push_back(d.x);
-    out.push_back(d.y);
-    out.push_back(d.z);
-    outElev.push_back(0);
-  }
+  slopes.cutRun = params.cutRun;
+  slopes.fillRun = params.fillRun;
+  const std::vector<double>& out = line.xyz;  // XYZ of the daylight line
+  // Every daylight point carries a real elevation, so none is a PI-only.
+  const std::vector<uint8_t> outElev(out.size() / 3, 0);
+  const int cut = line.cut, fill = line.fill, onGrade = line.onGrade;
+  const int offSurface = line.offSurface, neverMet = line.neverMet, degenerate = line.degenerate;
 
   const size_t got = out.size() / 3;
   const size_t need = closed ? 3u : 2u;
@@ -460,17 +373,11 @@ void BuildGradingDaylight(AppCommandState& st, std::vector<std::string>& log) {
   const auto* gs = st.sessionAs<stepengine::GradingSession>();
   const std::uint64_t baselineId = gs ? gs->baselineId : 0;
   const std::uint64_t editId = gs ? gs->editId : 0;
-  CadGradingDefinition def;
+  CadGradingDefinition def = params;
   def.baselineId = baselineId;
   def.surfaceId = static_cast<size_t>(si) < st.drawing.cadSurfaceAttrs.size()
                       ? st.drawing.cadSurfaceAttrs[static_cast<size_t>(si)].id
                       : 0;
-  def.cutRun = slopes.cutRun;
-  def.fillRun = slopes.fillRun;
-  def.sideLeft = st.gradingSideLeft;
-  def.target = st.gradingTarget;
-  def.targetValue = st.gradingTargetValue;
-  def.distanceGradePercent = st.gradingDistanceGradePercent;
   const std::string description = "REQ-398 daylight line: cut " + FormatSlope(slopes.cutRun) +
                                   ", fill " + FormatSlope(slopes.fillRun) + ", " +
                                   GradingTargetDescription(st, surf);
@@ -518,6 +425,13 @@ void BuildGradingDaylight(AppCommandState& st, std::vector<std::string>& log) {
         rebuilt.strips = std::make_shared<const std::vector<std::vector<double>>>(
             std::vector<std::vector<double>>{std::move(ring)});
       }
+      rebuilt.mode = it->mode;  // ADR-0019: how it may move is the user's, not the grading's
+      rebuilt.edge = it->edge;
+      rebuilt.spots = it->spots;
+      rebuilt.breaklines = it->breaklines;
+      rebuilt.breaklineIds = it->breaklineIds;
+      rebuilt.valleyLines = it->valleyLines;
+      rebuilt.outlets = it->outlets;
       candidate.gradingMembers[static_cast<size_t>(
           it - group.gradingMembers.begin())] = std::move(rebuilt);
       if (!BuildSurfaceFromSources(st, candidate, log)) {
@@ -622,6 +536,437 @@ bool SnapshotGradingMember(const AppCommandState &st, std::uint64_t id,
 
 } // namespace
 
+namespace {
+
+/// Whether member \p m has side slopes that can re-run: a grading, or an infill on a grading's line.
+bool HasDaylightGrading(const std::vector<CadGradingGroupMember>& members,
+                        const std::vector<const CadGradingDefinition*>& defs, size_t m) {
+  if (defs[m]) return true;
+  for (size_t g = 0; g < members.size(); ++g)
+    if (defs[g] && (members[m].gradingId == defs[g]->baselineId || members[m].gradingId == members[g].gradingId))
+      return true;
+  return false;
+}
+
+/// ADR-0019: GRADINGGROUP <name>, Mode <m>[, <member>] / Edge <e>[, <member>]: on the member named, or else on the
+/// selected members. One undo step; the group's surface does not change.
+void SetGradingMemberMoves(AppCommandState& st, size_t groupIx, bool setMode, std::string value,
+                           const std::string& memberName, std::vector<std::string>& log) {
+  using Mode = CadGradingGroupMember::Mode;
+  using Edge = CadGradingGroupMember::Edge;
+  const char* what = setMode ? "Mode" : "Edge";
+  if (value == "shift + tilt" || value == "shifttilt") value = "tilt";
+  Mode mode = Mode::Auto;
+  Edge edge = Edge::Slope;
+  if (setMode ? !ParseGradingModeWord(value, &mode) : !ParseGradingEdgeWord(value, &edge)) {
+    log.push_back(setMode ? "GRADINGGROUP - Mode is Auto, Fixed, Shift or Tilt, not \"" + value + "\"."
+                          : "GRADINGGROUP - Edge is Slope or Hard, not \"" + value + "\".");
+    return;
+  }
+  const CadSurface& group = st.drawing.cadSurfaces[groupIx];
+  const auto& members = group.gradingMembers;
+  const auto defs = GradingMemberDefinitions(st, group);
+  std::vector<size_t> picked;
+  const auto pick = [&](std::uint64_t id, GradingLineMatch match) {
+    for (const size_t m : GradingMembersOnLine(members, defs, id, match))
+      if (std::find(picked.begin(), picked.end(), m) == picked.end()) picked.push_back(m);
+  };
+  if (!memberName.empty()) {
+    std::string why;
+    const std::uint64_t id = GradingFindLineByName(st, memberName, &why);
+    if (id == 0) {
+      log.push_back("GRADINGGROUP - " + why);
+      return;
+    }
+    pick(id, GradingLineMatch::OwnFirst);  // a name is the member listed under it
+    if (picked.empty()) {
+      log.push_back("GRADINGGROUP - \"" + memberName + "\" is not a member of \"" + group.name +
+                    "\" or a member grading's baseline.");
+      return;
+    }
+  } else {
+    for (const auto& e : st.selection)
+      if (e.type == SelectedEntity::Type::FeatureLine && e.index >= 0 &&
+          static_cast<size_t>(e.index) < st.drawing.featureLineAttrs.size())
+        pick(st.drawing.featureLineAttrs[static_cast<size_t>(e.index)].id, GradingLineMatch::Every);
+    if (picked.empty()) {
+      log.push_back("GRADINGGROUP - select members of \"" + group.name + "\" (or their baselines), or name one, to " +
+                    "set their " + what + ".");
+      return;
+    }
+  }
+  if (!setMode && edge == Edge::Slope)
+    for (const size_t m : picked)
+      if (!HasDaylightGrading(members, defs, m)) {
+        log.push_back("GRADINGGROUP - \"" + GradingLineName(st, members[m].gradingId, "a member") +
+                      "\" has no side slopes to re-run, so it always keeps its footprint; Edge Slope does not apply.");
+        return;
+      }
+  PushUndoSnapshot(st, std::string("Grading group member ") + (setMode ? "mode" : "edge"));
+  CadSurface& changed = st.drawing.cadSurfaces[groupIx];
+  for (const size_t m : picked) {
+    if (setMode) changed.gradingMembers[m].mode = mode;
+    else changed.gradingMembers[m].edge = edge;
+  }
+  log.push_back("GRADINGGROUP - \"" + changed.name + "\": " + std::to_string(picked.size()) + " member(s) now " +
+                (setMode ? GradingModeName(mode).label : GradingEdgeName(edge).label) + ".");
+}
+
+/// "\"Pad Edge\" vertex at 40.0000, 40.0000, elevation 104.0000", or what is wrong with the lock.
+std::string LockedVertexText(const AppCommandState& st, const CadGradingVertexLock& lock) {
+  const int p = st.displayLinearPrecision;
+  const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, lock.lineId);
+  const std::string at = FormatLinear(lock.x + st.drawing.worldDocumentOriginX, p) + ", " +
+                         FormatLinear(lock.y + st.drawing.worldDocumentOriginY, p);
+  if (ix < 0 || static_cast<size_t>(ix) + 1 >= st.drawing.featureLineOffsets.size())
+    return "vertex at " + at + " of a feature line that is gone";
+  const size_t li = static_cast<size_t>(ix);
+  const std::string name = li < st.drawing.featureLineInfo.size() ? st.drawing.featureLineInfo[li].name : "";
+  double z = 0.0;
+  if (!GradingLockElevation(st, lock, &z)) return "\"" + name + "\" at " + at + ", which is no longer a vertex";
+  return "\"" + name + "\" vertex at " + at + ", elevation " + FormatLinear(z, p);
+}
+
+/// ADR-0019: GRADINGGROUP <name>, Lock <x> <y> holds the member vertex nearest (x, y), within half a foot, at its
+/// elevation; Unlock <x> <y> lets the nearest lock go. One undo step; the group's surface does not change.
+void SetGradingVertexLock(AppCommandState& st, size_t groupIx, bool lock, const std::string& value,
+                          std::vector<std::string>& log) {
+  constexpr double kPickFt = 0.5;
+  double xy[2] = {0.0, 0.0};
+  if (!ParseFiniteNumbers(value, 2, xy)) {
+    log.push_back(std::string("GRADINGGROUP - ") + (lock ? "Lock" : "Unlock") + " needs an x and a y, not \"" +
+                  value + "\".");
+    return;
+  }
+  const double x = xy[0] - st.drawing.worldDocumentOriginX, y = xy[1] - st.drawing.worldDocumentOriginY;
+  const CadSurface& group = st.drawing.cadSurfaces[groupIx];
+  if (!lock) {
+    auto& locks = group.gradingLocks;
+    const auto hit = std::find_if(locks.begin(), locks.end(), [&](const CadGradingVertexLock& l) {
+      return std::hypot(l.x - x, l.y - y) <= kPickFt;
+    });
+    if (hit == locks.end()) {
+      log.push_back("GRADINGGROUP - \"" + group.name + "\" has no lock within " + FormatLinear(kPickFt, 1) +
+                    " ft of that point.");
+      return;
+    }
+    const std::string text = LockedVertexText(st, *hit);
+    const auto at = hit - locks.begin();
+    PushUndoSnapshot(st, "Grading group unlock");
+    auto& changed = st.drawing.cadSurfaces[groupIx];
+    changed.gradingLocks.erase(changed.gradingLocks.begin() + at);
+    log.push_back("GRADINGGROUP - \"" + changed.name + "\": unlocked " + text + ".");
+    return;
+  }
+  CadGradingVertexLock best;
+  double bestD = kPickFt;
+  bool found = false;
+  for (const std::uint64_t id : GradingMemberLines(st, group)) {
+    const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, id);
+    if (ix < 0 || static_cast<size_t>(ix) + 1 >= st.drawing.featureLineOffsets.size()) continue;
+    for (int v = st.drawing.featureLineOffsets[static_cast<size_t>(ix)];
+         v < st.drawing.featureLineOffsets[static_cast<size_t>(ix) + 1]; ++v) {
+      const double vx = st.drawing.featureLineVerts[static_cast<size_t>(v) * 3];
+      const double vy = st.drawing.featureLineVerts[static_cast<size_t>(v) * 3 + 1];
+      const double d = std::hypot(vx - x, vy - y);
+      if (d <= bestD) {
+        bestD = d;
+        best = {id, vx, vy};
+        found = true;
+      }
+    }
+  }
+  if (!found) {
+    log.push_back("GRADINGGROUP - no vertex of a member of \"" + group.name + "\" lies within " +
+                  FormatLinear(kPickFt, 1) + " ft of that point.");
+    return;
+  }
+  for (const auto& l : group.gradingLocks)
+    if (l.lineId == best.lineId && l.x == best.x && l.y == best.y) {
+      log.push_back("GRADINGGROUP - " + LockedVertexText(st, best) + " is already locked.");
+      return;
+    }
+  PushUndoSnapshot(st, "Grading group lock");
+  auto& changed = st.drawing.cadSurfaces[groupIx];
+  changed.gradingLocks.push_back(best);
+  log.push_back("GRADINGGROUP - \"" + changed.name + "\": locked " + LockedVertexText(st, best) + ".");
+}
+
+std::optional<size_t> FindGradingInfill(const AppCommandState& st, const CadSurface& group,
+                                        const std::string& name, std::vector<std::string>& log) {
+  std::string why;
+  const std::uint64_t id = GradingFindLineByName(st, name, &why);
+  if (id == 0) {
+    log.push_back("GRADINGGROUP - " + why);
+    return std::nullopt;
+  }
+  const auto& members = group.gradingMembers;
+  const auto found = std::find_if(members.begin(), members.end(), [id](const auto& m) {
+    return m.infill && m.gradingId == id;
+  });
+  if (found != members.end()) return static_cast<size_t>(found - members.begin());
+  log.push_back("GRADINGGROUP - \"" + name + "\" is not an infill in \"" + group.name + "\".");
+  return std::nullopt;
+}
+
+void SetGradingSpot(AppCommandState& st, size_t groupIx, bool remove, const std::string& value,
+                    const std::string& memberName, std::vector<std::string>& log) {
+  double xyz[3]{};
+  if (!ParseFiniteNumbers(value, remove ? 2 : 3, xyz)) {
+    log.push_back(remove ? "GRADINGGROUP - Unspot needs an x and a y." : "GRADINGGROUP - Spot needs x, y and elevation.");
+    return;
+  }
+  const auto memberIndex = FindGradingInfill(st, st.drawing.cadSurfaces[groupIx], memberName, log);
+  if (!memberIndex) return;
+  CadSurface candidate = st.drawing.cadSurfaces[groupIx];
+  auto& member = candidate.gradingMembers[*memberIndex];
+  xyz[0] -= st.drawing.worldDocumentOriginX;
+  xyz[1] -= st.drawing.worldDocumentOriginY;
+  if (!remove && !GradingMemberContainsSpot(member, xyz[0], xyz[1])) {
+    log.push_back("GRADINGGROUP - a spot must be strictly inside the member.");
+    return;
+  }
+  auto spots = member.spots ? *member.spots : std::vector<double>();
+  size_t i = 0;
+  for (; i < spots.size(); i += 3)
+    if (std::abs(spots[i] - xyz[0]) <= kTinPlanEpsilon && std::abs(spots[i + 1] - xyz[1]) <= kTinPlanEpsilon) break;
+  if (remove) {
+    if (i == spots.size()) {
+      log.push_back("GRADINGGROUP - no spot at that position in \"" + memberName + "\".");
+      return;
+    }
+    const auto at = spots.begin() + static_cast<std::ptrdiff_t>(i);
+    spots.erase(at, at + 3);
+  } else if (i == spots.size()) {
+    spots.insert(spots.end(), std::begin(xyz), std::end(xyz));
+  } else {
+    spots[i + 2] = xyz[2];
+  }
+  member.spots = spots.empty() ? nullptr : std::make_shared<const std::vector<double>>(std::move(spots));
+  if (!BuildSurfaceFromSources(st, candidate, log)) return;
+  PushUndoSnapshot(st, "Grading group spot elevation");
+  st.drawing.cadSurfaces[groupIx] = std::move(candidate);
+  BumpCadGpuCache(st);
+  MarkVolumeSurfacesDirtyForParent(st, st.drawing.cadSurfaces[groupIx].name);
+  RefreshSurfaceDependentsAfterReplacement(st, groupIx, log);
+  st.drawing.cadSurfaces[groupIx].builtAtRevision = st.cadGpuRevision;
+  log.push_back("GRADINGGROUP - spot " + std::string(remove ? "removed from" : "set in") + " \"" + memberName + "\".");
+}
+
+/// The member an outlet typed without one lies on: the first whose edge holds it.
+std::optional<size_t> MemberAtOutlet(const AppCommandState& st, const CadSurface& group, const std::string& value,
+                                     std::vector<std::string>& log) {
+  std::array<double, 4> outlet{};
+  if (ParseFiniteNumbers(value, 4, outlet.data())) {
+    for (size_t i = 0; i < outlet.size(); i += 2) {
+      outlet[i] -= st.drawing.worldDocumentOriginX;
+      outlet[i + 1] -= st.drawing.worldDocumentOriginY;
+    }
+    for (size_t m = 0; m < group.gradingMembers.size(); ++m)
+      if (GradingMemberContainsOutlet(group.gradingMembers[m], outlet)) return m;
+  }
+  log.push_back("GRADINGGROUP - both ends of an outlet must be on one edge of an infill in \"" + group.name + "\".");
+  return std::nullopt;
+}
+
+void SetGradingOutlet(AppCommandState& st, const CadGradingGroupMember& member, bool remove, const std::string& value,
+                      size_t groupIx, size_t memberIx, std::vector<std::string>& log) {
+  std::array<double, 4> outlet{};
+  if (ParseFiniteNumbers(value, 2, outlet.data())) {
+    outlet[2] = outlet[0];
+    outlet[3] = outlet[1];
+  } else if (!ParseFiniteNumbers(value, 4, outlet.data())) {
+    log.push_back("GRADINGGROUP - an outlet needs one or two x y pairs.");
+    return;
+  }
+  for (size_t i = 0; i < outlet.size(); i += 2) {
+    outlet[i] -= st.drawing.worldDocumentOriginX;
+    outlet[i + 1] -= st.drawing.worldDocumentOriginY;
+  }
+  const auto near = [](double x, double y, double a, double b) { return std::hypot(x - a, y - b) <= kTinPlanEpsilon; };
+  const auto found = std::find_if(member.outlets.begin(), member.outlets.end(), [&](const auto& o) {
+    return (near(o[0], o[1], outlet[0], outlet[1]) && near(o[2], o[3], outlet[2], outlet[3])) ||
+           (near(o[0], o[1], outlet[2], outlet[3]) && near(o[2], o[3], outlet[0], outlet[1]));
+  });
+  const bool exists = found != member.outlets.end();
+  if (exists != remove) {
+    log.push_back(remove ? "GRADINGGROUP - no outlet at that position." : "GRADINGGROUP - this outlet is already marked.");
+    return;
+  }
+  if (!remove && !GradingMemberContainsOutlet(member, outlet)) {
+    log.push_back(outlet[0] == outlet[2] && outlet[1] == outlet[3]
+                      ? "GRADINGGROUP - a shed point must be on the member."
+                      : "GRADINGGROUP - an edge outlet must lie on one member edge.");
+    return;
+  }
+  const auto index = found - member.outlets.begin();
+  PushUndoSnapshot(st, "Grading group outlet");
+  auto& outlets = st.drawing.cadSurfaces[groupIx].gradingMembers[memberIx].outlets;
+  if (remove) outlets.erase(outlets.begin() + index);
+  else outlets.push_back(outlet);
+  BumpCadGpuCache(st);
+  log.push_back(remove ? "GRADINGGROUP - outlet removed." : "GRADINGGROUP - outlet marked.");
+}
+
+/// GRADINGGROUP Area/Unarea: points inside closed line \p lineName drain only to drain \p drainName.
+void SetGradingDrainageArea(AppCommandState& st, size_t groupIx, bool remove, const std::string& drainName,
+                            const std::string& lineName, std::vector<std::string>& log) {
+  const std::string key = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(drainName));
+  if (remove && lineName.empty()) {
+    const auto toDrain = [&key](const CadGradingDrainageArea& area) {
+      return StringUtil::toLowerAsciiCopy(area.drain) == key;
+    };
+    auto& areas = st.drawing.cadSurfaces[groupIx].gradingAreas;
+    if (std::none_of(areas.begin(), areas.end(), toDrain)) {
+      log.push_back("GRADINGGROUP - there is no drainage area for \"" + drainName + "\".");
+      return;
+    }
+    PushUndoSnapshot(st, "Grading drainage area");
+    areas.erase(std::remove_if(areas.begin(), areas.end(), toDrain), areas.end());
+    BumpCadGpuCache(st);
+    log.push_back("GRADINGGROUP - removed drainage areas for \"" + drainName + "\".");
+    return;
+  }
+  std::string why;
+  const std::uint64_t lineId = GradingFindLineByName(st, lineName, &why);
+  if (lineId == 0) {
+    log.push_back("GRADINGGROUP - " + why);
+    return;
+  }
+  const auto& drains = st.drawing.drains;
+  const auto drain = std::find_if(drains.begin(), drains.end(),
+                                  [&key](const CadDrain& d) { return StringUtil::toLowerAsciiCopy(d.name) == key; });
+  if (drain == drains.end()) {
+    log.push_back("GRADINGGROUP - no drain is named \"" + StringUtil::trimCopy(drainName) + "\".");
+    return;
+  }
+  const std::string line = GradingLineName(st, lineId, "missing line");
+  const std::string text = "\"" + line + "\" drains to \"" + drain->name + "\"";
+  const auto& areas = st.drawing.cadSurfaces[groupIx].gradingAreas;
+  const auto found = std::find_if(areas.begin(), areas.end(),
+                                  [lineId](const CadGradingDrainageArea& a) { return a.lineId == lineId; });
+  const auto index = found - areas.begin();
+  if (remove) {
+    if (found == areas.end() || found->drain != drain->name) {
+      log.push_back("GRADINGGROUP - there is no drainage area where " + text + ".");
+      return;
+    }
+    PushUndoSnapshot(st, "Grading drainage area");
+    auto& changed = st.drawing.cadSurfaces[groupIx].gradingAreas;
+    changed.erase(changed.begin() + index);
+    BumpCadGpuCache(st);
+    log.push_back("GRADINGGROUP - removed the drainage area where " + text + ".");
+    return;
+  }
+  const int li = FindEntityIndexById(st.drawing.featureLineAttrs, lineId);
+  const size_t l = static_cast<size_t>(li);
+  const bool closed = li >= 0 && l < st.drawing.featureLineClosed.size() && st.drawing.featureLineClosed[l] != 0 &&
+                      l + 1 < st.drawing.featureLineOffsets.size() &&
+                      st.drawing.featureLineOffsets[l + 1] - st.drawing.featureLineOffsets[l] >= 3;
+  if (!closed) {
+    log.push_back("GRADINGGROUP - a drainage area is a closed feature line; \"" + line + "\" is not.");
+    return;
+  }
+  std::vector<std::pair<double, double>> ring;
+  for (int v = st.drawing.featureLineOffsets[l]; v < st.drawing.featureLineOffsets[l + 1]; ++v)
+    ring.emplace_back(st.drawing.featureLineVerts[static_cast<size_t>(v) * 3],
+                      st.drawing.featureLineVerts[static_cast<size_t>(v) * 3 + 1]);
+  if (!TinPointInPolygon(drain->x, drain->y, ring)) {
+    log.push_back("GRADINGGROUP - drain \"" + drain->name + "\" must be inside \"" + line + "\" to take its water.");
+    return;
+  }
+  PushUndoSnapshot(st, "Grading drainage area");
+  auto& changed = st.drawing.cadSurfaces[groupIx].gradingAreas;
+  if (found != areas.end()) changed[static_cast<size_t>(index)].drain = drain->name;
+  else changed.push_back({lineId, drain->name});
+  BumpCadGpuCache(st);
+  log.push_back("GRADINGGROUP - \"" + st.drawing.cadSurfaces[groupIx].name + "\": " + text + ".");
+}
+
+void ReportGradingFlow(const AppCommandState& st, const CadSurface& group, const CadGradingGroupMember& member,
+                       const std::string& value, std::vector<std::string>& log) {
+  const bool estimate = value.empty();
+  double xy[2]{};
+  if (!estimate && !ParseFiniteNumbers(value, 2, xy)) {
+    log.push_back("GRADINGGROUP - Flow needs an x and a y.");
+    return;
+  }
+  const double ox = st.drawing.worldDocumentOriginX, oy = st.drawing.worldDocumentOriginY;
+  if (!group.tin || group.lastBuildIncomplete || !member.strips || member.strips->empty()) {
+    log.push_back("GRADINGGROUP - build the grading group before tracing flow.");
+    return;
+  }
+  std::vector<GradingOptimizationPlan::DrainArea> drainAreas;
+  if (const std::string stale = ResolveGradingDrainageAreas(st, group, &drainAreas); !stale.empty()) {
+    log.push_back("GRADINGGROUP - " + stale);
+    return;
+  }
+  const auto& verts = group.tin->vertsXyz;
+  const auto triangles = GradingMemberTriangles(*group.tin, member);
+  if (triangles.empty()) {
+    log.push_back("GRADINGGROUP - the member has no triangles in the built group.");
+    return;
+  }
+  std::vector<GradingRunoffOutlet> outlets;
+  std::vector<std::string> names;
+  for (const auto& o : member.outlets) {
+    if (!GradingMemberContainsOutlet(member, o)) {
+      log.push_back("GRADINGGROUP - a marked outlet no longer lies on the member.");
+      return;
+    }
+    outlets.push_back({o[0], o[1], o[2], o[3]});
+    names.push_back("outlet " + std::to_string(outlets.size()));
+  }
+  std::vector<std::optional<size_t>> drainIds(outlets.size());
+  const TinSurfaceQuery query(verts, triangles);
+  for (size_t i = 0; i < st.drawing.drains.size(); ++i) {
+    const auto& drain = st.drawing.drains[i];
+    double elevation = 0.0;
+    if (!query.elevationAt(drain.x, drain.y, &elevation)) continue;
+    if (!GradingDrainMeetsRim(drain, elevation)) {
+      log.push_back("GRADINGGROUP - drain \"" + drain.name + "\" is excluded because its rim does not meet the grade.");
+      continue;
+    }
+    outlets.push_back({drain.x, drain.y, drain.x, drain.y});
+    names.push_back("drain \"" + drain.name + "\"");
+    drainIds.push_back(i);
+  }
+  const auto accepts = [&](double x, double y, size_t outlet) {
+    return GradingOutletAllowed(drainAreas, x, y, drainIds[outlet]);
+  };
+  if (estimate) {
+    const auto areas = EstimateGradingRunoffAreas(verts, triangles, outlets, accepts);
+    const int p = st.displayLinearPrecision;
+    for (size_t i = 0; i < names.size(); ++i)
+      log.push_back("GRADINGGROUP - estimated drainage area for " + names[i] + ": " +
+                    FormatLinear(areas.outletFt2[i], p) + " ft2.");
+    log.push_back("GRADINGGROUP - estimated blocked area: " + FormatLinear(areas.blockedFt2, p) + " ft2.");
+    return;
+  }
+  const auto flow = TraceGradingRunoff(verts, triangles, xy[0] - ox, xy[1] - oy, outlets, accepts);
+  if (flow.outside) log.push_back("GRADINGGROUP - the flow start is outside the member.");
+  else if (!flow.outlet) log.push_back("GRADINGGROUP - flow is blocked without reaching a drain or marked outlet.");
+  else log.push_back("GRADINGGROUP - flow reaches " + names[*flow.outlet] + ".");
+}
+
+}  // namespace
+
+std::vector<GradingMemberRow> GradingGroupMemberRows(const AppCommandState& st, const CadSurface& group) {
+  std::vector<GradingMemberRow> rows;
+  const auto& members = group.gradingMembers;
+  const auto defs = GradingMemberDefinitions(st, group);
+  for (size_t m = 0; m < members.size(); ++m) {
+    GradingMemberRow row;
+    row.missing = FindEntityIndexById(st.drawing.featureLineAttrs, members[m].gradingId) < 0;
+    row.name = GradingLineName(st, members[m].gradingId, "missing grading");
+    row.mode = members[m].mode;
+    row.edge = members[m].edge;
+    row.hasSlopes = HasDaylightGrading(members, defs, m);
+    rows.push_back(std::move(row));
+  }
+  return rows;
+}
+
 /// REQ-404: assign selected grading results to a named ordinary design surface.
 /// Validate and build temporary surfaces before publishing one undoable
 /// membership change.
@@ -629,13 +974,25 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
                                 std::vector<std::string> &log) {
   const auto fields = SplitCommaFields(args);
   const std::string name = fields.empty() ? std::string() : fields[0];
-  const std::string verb =
+  const std::string option =
       fields.size() > 1 ? StringUtil::toLowerAsciiCopy(fields[1]) : "add";
-  if (name.empty() || fields.size() > 2 ||
-      (verb != "add" && verb != "remove" && verb != "list")) {
-    log.push_back(
-        "GRADINGGROUP - usage: GRADINGGROUP <name>[, Add/Remove/List]. Select "
-        "grading results first; Add creates the group if needed.");
+  const std::string verb = option.substr(0, option.find(' '));
+  const std::string value =
+      option.find(' ') == std::string::npos ? std::string() : StringUtil::trimCopy(option.substr(option.find(' ') + 1));
+  const bool spot = verb == "spot" || verb == "unspot";
+  const bool outlet = verb == "outlet" || verb == "unoutlet";
+  const bool flow = verb == "flow";
+  const bool area = verb == "area" || verb == "unarea";
+  const bool takesMember = verb == "mode" || verb == "edge" || spot || outlet || flow || area;
+  const bool takesValue = takesMember || verb == "lock" || verb == "unlock";
+  if (name.empty() || fields.size() > (takesMember ? 3u : 2u) ||
+      (verb != "add" && verb != "remove" && verb != "list" && !takesValue) ||
+      (!flow && takesValue == value.empty()) ||
+      (fields.size() == 3 && fields[2].empty()) || ((spot || flow || verb == "area" || verb == "unoutlet") && fields.size() != 3)) {
+    log.push_back(std::string("GRADINGGROUP - usage: ") + kGradingGroupSyntax +
+                  ". Select grading results first; Add creates the group if needed. Mode and Edge set how Grading "
+                  "Optimization may move the selected members, or the member named; Lock holds a member's vertex at "
+                  "its elevation.");
     return;
   }
   const int existing = FindSurfaceIndex(st, name);
@@ -643,6 +1000,11 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
       !st.drawing.cadSurfaces[static_cast<size_t>(existing)].gradingGroup) {
     log.push_back("GRADINGGROUP - that name belongs to an ordinary surface. "
                   "Choose another name.");
+    return;
+  }
+  if (verb != "list" && !flow && existing >= 0 && st.drawing.cadSurfaces[static_cast<size_t>(existing)].dataShortcutReadOnly) {
+    log.push_back("GRADINGGROUP - nothing changed; \"" + st.drawing.cadSurfaces[static_cast<size_t>(existing)].name +
+                  "\" is a data shortcut. Open its source drawing to change it.");
     return;
   }
   if (verb == "list") {
@@ -656,14 +1018,63 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
                   " member(s). Use VOLUMES <ground surface>, " + name +
                   " for cut/fill/net.");
     for (const auto &member : group.gradingMembers) {
-      const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, member.gradingId);
-      const std::string label =
-          ix >= 0 && static_cast<size_t>(ix) < st.drawing.featureLineInfo.size()
-              ? st.drawing.featureLineInfo[static_cast<size_t>(ix)].name
-              : "missing grading";
-      log.push_back("  " + label + " (id " + std::to_string(member.gradingId) +
-                    ")");
+      log.push_back("  " + GradingLineName(st, member.gradingId, "missing grading") + " (id " + std::to_string(member.gradingId) + ") - " +
+                    GradingModeName(member.mode).label + ", " + GradingEdgeName(member.edge).label);
+      if (member.spots) {
+        const auto& xyz = *member.spots;
+        const int p = st.displayLinearPrecision;
+        for (size_t i = 0; i < xyz.size(); i += 3)
+          log.push_back("    spot: " + FormatLinear(xyz[i] + st.drawing.worldDocumentOriginX, p) + ", " +
+                        FormatLinear(xyz[i + 1] + st.drawing.worldDocumentOriginY, p) + ", " +
+                        FormatLinear(xyz[i + 2], p));
+      }
+      for (size_t i = 0; i < member.outlets.size(); ++i) {
+        const auto [x1, y1, x2, y2] = member.outlets[i];
+        const int p = st.displayLinearPrecision;
+        const auto xy = [&](double x, double y) {
+          return FormatLinear(x + st.drawing.worldDocumentOriginX, p) + ", " +
+                 FormatLinear(y + st.drawing.worldDocumentOriginY, p);
+        };
+        log.push_back("    outlet " + std::to_string(i + 1) + ": " + xy(x1, y1) +
+                      (x1 == x2 && y1 == y2 ? "" : " to " + xy(x2, y2)));
+      }
     }
+    for (const auto &lock : group.gradingLocks)
+      log.push_back("  lock: " + LockedVertexText(st, lock));
+    for (const auto &a : group.gradingAreas)
+      log.push_back("  area: \"" + GradingLineName(st, a.lineId, "missing line") + "\" drains to \"" + a.drain + "\"");
+    return;
+  }
+  if (takesValue && existing < 0) {
+    log.push_back("GRADINGGROUP - no group named \"" + name + "\".");
+    return;
+  }
+  if (area) {
+    const std::string typed = StringUtil::trimCopy(fields[1]);  // the drain's name as typed, not lower-cased
+    SetGradingDrainageArea(st, static_cast<size_t>(existing), verb == "unarea", typed.substr(typed.find(' ') + 1),
+                           fields.size() == 3 ? fields[2] : std::string(), log);
+    return;
+  }
+  if (spot) {
+    SetGradingSpot(st, static_cast<size_t>(existing), verb == "unspot", value, fields[2], log);
+    return;
+  }
+  if (outlet || flow) {
+    const size_t g = static_cast<size_t>(existing);
+    const CadSurface& group = st.drawing.cadSurfaces[g];
+    const auto m = fields.size() == 3 ? FindGradingInfill(st, group, fields[2], log) : MemberAtOutlet(st, group, value, log);
+    if (!m) return;
+    if (flow) ReportGradingFlow(st, group, group.gradingMembers[*m], value, log);
+    else SetGradingOutlet(st, group.gradingMembers[*m], verb == "unoutlet", value, g, *m, log);
+    return;
+  }
+  if (verb == "mode" || verb == "edge") {
+    SetGradingMemberMoves(st, static_cast<size_t>(existing), verb == "mode", value,
+                          fields.size() > 2 ? StringUtil::trimCopy(fields[2]) : std::string(), log);
+    return;
+  }
+  if (verb == "lock" || verb == "unlock") {
+    SetGradingVertexLock(st, static_cast<size_t>(existing), verb == "lock", value, log);
     return;
   }
   if (verb == "remove" && existing < 0) {
@@ -815,7 +1226,34 @@ void ExecuteGradingInfillCommand(AppCommandState& st, const std::string& name,
         [&](const auto& m) { return m.gradingId == infill.gradingId; }), group.gradingMembers.end());
     if (group.gradingMembers.size() != oldSize) changed.push_back(i);
   }
-  for (auto& infill : infills) candidates[target].gradingMembers.push_back(std::move(infill));
+  for (auto& infill : infills) {
+    for (const auto& surface : st.drawing.cadSurfaces)  // ADR-0019: refreshing a boundary keeps how it may move
+      for (const auto& old : surface.gradingMembers)
+        if (old.gradingId == infill.gradingId) {
+          infill.mode = old.mode;
+          infill.edge = old.edge;
+          infill.spots = old.spots;
+          infill.outlets = old.outlets;
+          // ADR-0020: ridge and valley lines re-read from the drawing, so a hand edit to one takes; a deleted one
+          // drops out.
+          std::vector<std::vector<double>> lines;
+          for (size_t k = 0; k < old.breaklineIds.size(); ++k) {
+            const std::uint64_t id = old.breaklineIds[k];
+            const int li = FindEntityIndexById(st.drawing.featureLineAttrs, id);
+            if (li < 0 || static_cast<size_t>(li) + 1 >= st.drawing.featureLineOffsets.size()) continue;
+            const int a = st.drawing.featureLineOffsets[static_cast<size_t>(li)];
+            const int b = st.drawing.featureLineOffsets[static_cast<size_t>(li) + 1];
+            if (b - a < 2) continue;
+            lines.emplace_back(st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(a) * 3,
+                               st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(b) * 3);
+            infill.breaklineIds.push_back(id);
+            if (k < old.valleyLines) ++infill.valleyLines;  // valleys come first
+          }
+          if (!lines.empty())
+            infill.breaklines = std::make_shared<const std::vector<std::vector<double>>>(std::move(lines));
+        }
+    candidates[target].gradingMembers.push_back(std::move(infill));
+  }
   if (std::find(changed.begin(), changed.end(), target) == changed.end()) changed.push_back(target);
   for (size_t i : changed) {
     if (!BuildSurfaceFromSources(st, candidates[i], log)) {
@@ -1056,7 +1494,7 @@ void ProcessGradingCommandLine(AppCommandState& st, const std::string& line,
 
 void HandleGradingPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2) ||
       hit.type != SelectedEntity::Type::FeatureLine) {
     log.push_back("GRADING - that is not a feature line. Pick the design edge to grade from.");

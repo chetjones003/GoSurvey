@@ -9,6 +9,7 @@
 #include "engine/StepEngine.hpp"
 #include "CadCoordinateFrame.hpp"
 
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 #include <algorithm>
 #include <cmath>
@@ -88,8 +89,8 @@ void ArraySession::onViewportPick(AppCommandState& st, const StepPickInput& pick
     if (onPaper) {
       PaperLayout* layout = ActivePaperGeometryTarget(st);
       PaperRef hit{};
-      if (!layout || !PickPaperEntityAt(*layout, static_cast<float>(wx), static_cast<float>(wy),
-                                        std::max(0.12f, CadOffsetEntityPickTolWorld(st)), &hit,
+      if (!layout || !PickPaperEntityAt(*layout, wx, wy,
+                                        std::max(0.12, CadOffsetEntityPickTolWorld(st)), &hit,
                                         &st.drawing.blockDefs))
         return;
       const auto selected = std::find_if(st.selectedPaperEntities.begin(), st.selectedPaperEntities.end(),
@@ -110,23 +111,23 @@ void ArraySession::onViewportPick(AppCommandState& st, const StepPickInput& pick
     return;
   }
   if (phase == ArrayPhase::Rect_WaitColumnSpacing) {
-    float px = 0.f, py = 0.f, pz = 0.f;
-    CadResolvePickOnWorkPlaneAnchored(st, static_cast<float>(wx), static_cast<float>(wy), pick.pickRay,
+    double px = 0.0, py = 0.0, pz = 0.0;
+    CadResolvePickOnWorkPlaneAnchored(st, wx, wy, pick.pickRay,
                                       anchorX, anchorY, anchorZ, &px, &py, &pz);
     const ucs::Ucs frame = CadWorkPlaneAnchoredAt(st, anchorX, anchorY, anchorZ);
     const ucs::Point2D local = ucs::WorldToPlane(frame, {px, py, static_cast<double>(pz)});
-    colSpacing = static_cast<float>(local.x);
+    colSpacing = local.x;
     phase = ArrayPhase::Rect_WaitRows;
     log.push_back("ARRAY Rectangular — number of rows:");
     return;
   }
   if (phase == ArrayPhase::Rect_WaitRowSpacing) {
-    float px = 0.f, py = 0.f, pz = 0.f;
-    CadResolvePickOnWorkPlaneAnchored(st, static_cast<float>(wx), static_cast<float>(wy), pick.pickRay,
+    double px = 0.0, py = 0.0, pz = 0.0;
+    CadResolvePickOnWorkPlaneAnchored(st, wx, wy, pick.pickRay,
                                       anchorX, anchorY, anchorZ, &px, &py, &pz);
     const ucs::Ucs frame = CadWorkPlaneAnchoredAt(st, anchorX, anchorY, anchorZ);
     const ucs::Point2D local = ucs::WorldToPlane(frame, {px, py, static_cast<double>(pz)});
-    rowSpacing = static_cast<float>(local.y);
+    rowSpacing = local.y;
     if (onPaper) {
       levels = 1;
       CommitArrayRectangular(st, log);
@@ -137,8 +138,8 @@ void ArraySession::onViewportPick(AppCommandState& st, const StepPickInput& pick
     return;
   }
   if (phase == ArrayPhase::Polar_WaitCenter) {
-    float pz = 0.f;
-    CadResolvePickOnWorkPlaneAnchored(st, static_cast<float>(wx), static_cast<float>(wy), pick.pickRay,
+    double pz = 0.0;
+    CadResolvePickOnWorkPlaneAnchored(st, wx, wy, pick.pickRay,
                                       anchorX, anchorY, anchorZ, &centerX, &centerY, &pz);
     centerZ = pz;
     phase = ArrayPhase::Polar_WaitItemCount;
@@ -146,15 +147,15 @@ void ArraySession::onViewportPick(AppCommandState& st, const StepPickInput& pick
     return;
   }
   if (phase == ArrayPhase::Polar_WaitAngle) {
-    float px = 0.f, py = 0.f, pz = 0.f;
-    CadResolvePickOnWorkPlaneAnchored(st, static_cast<float>(wx), static_cast<float>(wy), pick.pickRay,
+    double px = 0.0, py = 0.0, pz = 0.0;
+    CadResolvePickOnWorkPlaneAnchored(st, wx, wy, pick.pickRay,
                                       centerX, centerY, centerZ, &px, &py, &pz);
     const ucs::Ucs angleFrame = CadWorkPlaneAnchoredAt(st, centerX, centerY, centerZ);
     const ucs::Point2D angleLocal = ucs::WorldToPlane(angleFrame, {px, py, static_cast<double>(pz)});
-    float deg = std::atan2(static_cast<float>(angleLocal.y), static_cast<float>(angleLocal.x)) *
-                (180.f / 3.14159265358979323846f);
-    if (deg < 0.f)
-      deg += 360.f;
+    double deg = std::atan2(angleLocal.y, angleLocal.x) *
+                (180.0 / 3.14159265358979323846);
+    if (deg < 0.0)
+      deg += 360.0;
     fillAngleDeg = deg;
     phase = ArrayPhase::Polar_WaitRotateAnswer;
     log.push_back("ARRAY Polar — rotate items? [Y]es / [N]o:");
@@ -193,7 +194,7 @@ StepSubmitResult LengthenSession::onBlankEnter(AppCommandState& st, std::vector<
 
 void LengthenSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                      std::vector<std::string>& log) {
-  HandleLengthenViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  HandleLengthenViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void LengthenSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -229,7 +230,7 @@ StepSubmitResult ExtendSession::onBlankEnter(AppCommandState& st, std::vector<st
 
 void ExtendSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                    std::vector<std::string>& log) {
-  HandleExtendViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  HandleExtendViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void ExtendSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -262,7 +263,7 @@ StepSubmitResult BreakSession::onBlankEnter(AppCommandState& st, std::vector<std
 
 void BreakSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                   std::vector<std::string>& log) {
-  HandleBreakViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  HandleBreakViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void BreakSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -276,31 +277,31 @@ void BreakSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
 StepDescriptor FilletSession::currentStep(const AppCommandState& st) const {
   char buf[160];
   if (CadSubObjectSelectionIsAllEdges(st)) {
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "FILLET: %d solid edge(s) | Ctrl+click more, radius <%.4f> | ESC cancel",
                   static_cast<int>(st.subObjectSelection.size()),
                   static_cast<double>(st.filletRadius));
     return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
   }
   if (solidAwaitingRadius) {
-    std::snprintf(buf, sizeof(buf), "FILLET: radius for %d solid edge(s) <%.4f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "FILLET: radius for %d solid edge(s) <%.4f> | ESC cancel",
                   static_cast<int>(st.subObjectSelection.size()),
                   static_cast<double>(st.filletRadius));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingRadius) {
-    std::snprintf(buf, sizeof(buf), "FILLET: New radius <%.3f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "FILLET: New radius <%.3f> | ESC cancel",
                   static_cast<double>(st.filletRadius));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingTrim) {
     std::snprintf(buf, sizeof(buf), "FILLET: Trim mode [Trim/No trim] <%s> | ESC cancel",
                   st.cornerTrimMode ? "Trim" : "No trim");
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::KeywordOptions(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (phase == FilletPhase::WaitSecondEntity)
     return StepDescriptor::EntityPick("FILLET: Select second object | ESC cancel", BlankEnterPolicy::Custom);
-  std::snprintf(buf, sizeof(buf), "FILLET: Select first object or [Radius/Trim] <R=%.3f, %s> | ESC cancel",
+  PrintRounded(buf, sizeof(buf), "FILLET: Select first object or [Radius/Trim] <R=%.3f, %s> | ESC cancel",
                 static_cast<double>(st.filletRadius), st.cornerTrimMode ? "Trim" : "No trim");
   return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
 }
@@ -328,7 +329,7 @@ StepSubmitResult FilletSession::onBlankEnter(AppCommandState& st, std::vector<st
 
 void FilletSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                    std::vector<std::string>& log) {
-  HandleFilletViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log, pick.pickRay);
+  HandleFilletViewportPick(st, pick.localX, pick.localY, log, pick.pickRay);
 }
 
 void FilletSession::onCancel(AppCommandState&, std::vector<std::string>&) {
@@ -342,51 +343,51 @@ void FilletSession::onCancel(AppCommandState&, std::vector<std::string>&) {
 StepDescriptor ChamferSession::currentStep(const AppCommandState& st) const {
   char buf[160];
   if (CadSubObjectSelectionIsAllEdges(st)) {
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "CHAMFER: %d solid edge(s) | Ctrl+click more, distance <%.4f> | ESC cancel",
                   static_cast<int>(st.subObjectSelection.size()),
                   static_cast<double>(st.chamferDist1));
     return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
   }
   if (solidAwaitingDistance) {
-    std::snprintf(buf, sizeof(buf), "CHAMFER: distance for %d solid edge(s) <%.4f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "CHAMFER: distance for %d solid edge(s) <%.4f> | ESC cancel",
                   static_cast<int>(st.subObjectSelection.size()),
                   static_cast<double>(st.chamferDist1));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingFirstValue) {
     if (st.chamferMode == 0)
-      std::snprintf(buf, sizeof(buf), "CHAMFER Distance: First distance <%.3f> | ESC cancel",
+      PrintRounded(buf, sizeof(buf), "CHAMFER Distance: First distance <%.3f> | ESC cancel",
                     static_cast<double>(st.chamferDist1));
     else
-      std::snprintf(buf, sizeof(buf), "CHAMFER Angle: Distance <%.3f> | ESC cancel",
+      PrintRounded(buf, sizeof(buf), "CHAMFER Angle: Distance <%.3f> | ESC cancel",
                     static_cast<double>(st.chamferDist1));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingSecondDist) {
-    std::snprintf(buf, sizeof(buf), "CHAMFER: Second distance <%.3f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "CHAMFER: Second distance <%.3f> | ESC cancel",
                   static_cast<double>(st.chamferDist2));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingAngle) {
-    std::snprintf(buf, sizeof(buf), "CHAMFER: Angle in degrees <%.1f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "CHAMFER: Angle in degrees <%.1f> | ESC cancel",
                   static_cast<double>(st.chamferAngle));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Angle(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingTrim) {
     std::snprintf(buf, sizeof(buf), "CHAMFER: Trim mode [Trim/No trim] <%s> | ESC cancel",
                   st.cornerTrimMode ? "Trim" : "No trim");
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::KeywordOptions(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (phase == ChamferPhase::WaitSecondEntity)
     return StepDescriptor::EntityPick("CHAMFER: Select second object | ESC cancel", BlankEnterPolicy::Custom);
   if (st.chamferMode == 0)
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "CHAMFER: Select first object or [Distance/Angle/Trim] <D1=%.3f, D2=%.3f, %s> | ESC cancel",
                   static_cast<double>(st.chamferDist1), static_cast<double>(st.chamferDist2),
                   st.cornerTrimMode ? "Trim" : "No trim");
   else
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "CHAMFER: Select first object or [Distance/Angle/Trim] <D=%.3f, A=%.1f, %s> | ESC cancel",
                   static_cast<double>(st.chamferDist1), static_cast<double>(st.chamferAngle),
                   st.cornerTrimMode ? "Trim" : "No trim");
@@ -417,7 +418,7 @@ StepSubmitResult ChamferSession::onBlankEnter(AppCommandState& st, std::vector<s
 
 void ChamferSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                     std::vector<std::string>& log) {
-  HandleChamferViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  HandleChamferViewportPick(st, pick.localX, pick.localY, log, pick.pickRay);
 }
 
 void ChamferSession::onCancel(AppCommandState&, std::vector<std::string>&) {
@@ -510,7 +511,7 @@ StepSubmitResult TrimSession::onBlankEnter(AppCommandState& st, std::vector<std:
 
 void TrimSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                  std::vector<std::string>& log) {
-  (void)SubmitTrimViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY),
+  (void)SubmitTrimViewportPick(st, pick.localX, pick.localY,
                                CadOffsetEntityPickTolWorld(st), log, pick.pickRay, pick.windowSelectionSubtract);
 }
 
@@ -559,8 +560,9 @@ StepDescriptor OffsetSession::currentStep(const AppCommandState&) const {
   const char* prompt = "";
   switch (phase) {
   case OffsetPhase::WaitDistanceOrThrough:
-    prompt = "OFFSET: Type offset distance, or T for through-point mode | ESC cancel";
-    break;
+    // A typed step; a click still reaches the session, which says what it is waiting for.
+    return StepDescriptor::Distance("OFFSET: Specify offset distance or [Through] | ESC cancel",
+                                    BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   case OffsetPhase::WaitSelectEntity:
     prompt = "OFFSET: Pick line, circle, arc, ellipse, or polyline | Enter to finish | ESC cancel";
     break;
@@ -574,7 +576,7 @@ StepDescriptor OffsetSession::currentStep(const AppCommandState&) const {
   return StepDescriptor::EntityPick(prompt, BlankEnterPolicy::Custom);
 }
 
-StepSubmitResult OffsetSession::onText(AppCommandState&, const std::string& trimmedLine,
+StepSubmitResult OffsetSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                        std::vector<std::string>& log) {
   if (phase != OffsetPhase::WaitDistanceOrThrough) {
     log.push_back("OFFSET — use viewport picks to select the object and its side.");
@@ -583,17 +585,17 @@ StepSubmitResult OffsetSession::onText(AppCommandState&, const std::string& trim
   const std::string low = StringUtil::toLowerAsciiCopy(trimmedLine);
   if (low == "t" || low == "through") {
     throughMode = true;
-    typedDistance = 0.f;
+    typedDistance = 0.0;
     phase = OffsetPhase::WaitSelectEntity;
     log.push_back("OFFSET — through-point mode. Select line, circle, arc, ellipse, or polyline.");
     return StepSubmitResult::Handled;
   }
-  float d = 0.f;
-  if (!ParseOneFloat(trimmedLine, &d)) {
+  double d = 0.0;
+  if (!ParseOneFloat(trimmedLine, &d, st.drawing.drawingInsUnits, CadUsSurveyFoot(st))) {
     log.push_back("OFFSET — type a positive offset distance (model units), or T for through-point mode.");
     return StepSubmitResult::Handled;
   }
-  if (d <= 0.f) {
+  if (d <= 0.0) {
     log.push_back("OFFSET — distance must be positive.");
     return StepSubmitResult::Handled;
   }
@@ -723,8 +725,8 @@ StepSubmitResult AlignSession::onText(AppCommandState& st, const std::string& tr
     log.push_back("ALIGN — click objects or drag a selection window in the drawing, then press Enter.");
     return StepSubmitResult::Handled;
   }
-  float px = 0.f, py = 0.f;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     log.push_back("ALIGN — type X,Y for the point, or press Enter to apply with current pairs.");
     return StepSubmitResult::Handled;
   }
@@ -764,6 +766,10 @@ StepSubmitResult AlignSession::onBlankEnter(AppCommandState& st, std::vector<std
     }
     return StepSubmitResult::Handled;
   }
+  if (phase == AlignPhase::PickDst) {
+    log.push_back("ALIGN — pick or type the destination for pair " + std::to_string(st.alignControlPts.size()) + " first.");
+    return StepSubmitResult::Handled;
+  }
   ExecuteAlignCommand(st, log);
   return st.active == CadCommandKind::None ? StepSubmitResult::Finished : StepSubmitResult::Handled;
 }
@@ -777,15 +783,15 @@ void AlignSession::onViewportPick(AppCommandState& st, const StepPickInput& pick
   }
   if (phase == AlignPhase::PickSrc) {
     AppCommandState::AlignControlPt cp{};
-    cp.srcX = static_cast<float>(pick.localX);
-    cp.srcY = static_cast<float>(pick.localY);
+    cp.srcX = pick.localX;
+    cp.srcY = pick.localY;
     st.alignControlPts.push_back(cp);
     phase = AlignPhase::PickDst;
     log.push_back("ALIGN — destination for pair " + std::to_string(st.alignControlPts.size()) +
                   " (pick or type real-world X,Y):");
   } else {
-    st.alignControlPts.back().dstX = static_cast<float>(pick.localX);
-    st.alignControlPts.back().dstY = static_cast<float>(pick.localY);
+    st.alignControlPts.back().dstX = pick.localX;
+    st.alignControlPts.back().dstY = pick.localY;
     phase = AlignPhase::PickSrc;
     const size_t n = st.alignControlPts.size();
     log.push_back("ALIGN — pair " + std::to_string(n) + " added.  Pick next source, or Enter to apply (" +

@@ -75,7 +75,7 @@ bool InternalStationOnAlignment(const AppCommandState& st, const alignment::Alig
 // The grade as a percent, two decimals (rise over run x 100).
 std::string GradePercent(double grade) {
   char buf[32];
-  std::snprintf(buf, sizeof(buf), "%.2f%%", grade * 100.0);
+  PrintRounded(buf, sizeof(buf), "%.2f%%", grade * 100.0);
   return buf;
 }
 
@@ -378,7 +378,7 @@ void RunGetStationOffset(AppCommandState& st, const std::string& args, std::vect
   } else {
     const int si = FindSurfaceIndex(st, surfaceName);
     std::unique_ptr<ISurfaceQuery> ground =
-        si < 0 ? nullptr : MakeSurfaceQueryForCommands(st, st.drawing.cadSurfaces[static_cast<size_t>(si)]);
+        si < 0 ? nullptr : MakeSurfaceQueryForCommands(st.drawing.cadSurfaces[static_cast<size_t>(si)]);
     double z = 0.0;
     if (si < 0) line += " There is no surface named \"" + surfaceName + "\".";
     else if (!ground) line += " \"" + surfaceName + "\" is not a built surface.";
@@ -393,7 +393,7 @@ void CommitStationOffsetPick(AppCommandState& st, double lx, double ly, std::vec
   if (!sess) return;
   assert(std::isfinite(lx) && std::isfinite(ly));
   double wx = 0.0, wy = 0.0;
-  CadCoord::WorldFromLocal(st, static_cast<float>(lx), static_cast<float>(ly), &wx, &wy);
+  CadCoord::WorldFromLocal(st, lx, ly, &wx, &wy);
   std::array<char, 64> sx{}, sy{};
   std::snprintf(sx.data(), sx.size(), "%.17g", wx);
   std::snprintf(sy.data(), sy.size(), "%.17g", wy);
@@ -469,8 +469,8 @@ std::string AlignmentCursorReadout(const AppCommandState& st, double lx, double 
   return ReadoutText(st, *best, bestSo);
 }
 
-bool ResolveAlignmentStationSnapPoint(const AppCommandState& st, double displayed, float preferLocalX,
-                                      float preferLocalY, float* outLx, float* outLy) {
+bool ResolveAlignmentStationSnapPoint(const AppCommandState& st, double displayed, double preferLocalX,
+                                      double preferLocalY, double* outLx, double* outLy) {
   if (outLx == nullptr || outLy == nullptr)
     return false;
   const alignment::Alignment* bestAl = nullptr;
@@ -482,8 +482,8 @@ bool ResolveAlignmentStationSnapPoint(const AppCommandState& st, double displaye
     const std::vector<double> raws = a.RawStationsForDisplayed(displayed);
     for (const double raw : raws) {
       const alignment::Point2 p = a.GetPointAtStation(raw);
-      float lx = 0.f;
-      float ly = 0.f;
+      double lx = 0.0;
+      double ly = 0.0;
       double wx = 0.0;
       double wy = 0.0;
       CadCoord::WorldFromLocal(st, p.x, p.y, &wx, &wy);
@@ -515,20 +515,20 @@ bool LooksLikeAlignmentStationSnapInput(const std::string& raw) {
   return low.rfind("station", 0) == 0;
 }
 
-bool TryParseAlignmentStationSnapStoragePoint(AppCommandState& st, const std::string& raw, float* lx, float* ly,
-                                              double* outWorldZ, bool /*allowRelative*/, float baseLocalX,
-                                              float baseLocalY) {
+bool TryParseAlignmentStationSnapStoragePoint(AppCommandState& st, const std::string& raw, double* lx, double* ly,
+                                              double* outWorldZ, bool /*allowRelative*/, double baseLocalX,
+                                              double baseLocalY) {
   st.alignmentStationSnapRejectReason.clear();
   if (!LooksLikeAlignmentStationSnapInput(raw))
     return false;
   if (lx == nullptr || ly == nullptr) {
-    st.alignmentStationSnapRejectReason = "STATION snap â€” internal error (null output).";
+    st.alignmentStationSnapRejectReason = "STATION snap — internal error (null output).";
     return false;
   }
   std::string trimmed = StringUtil::trimCopy(raw);
   const std::string low = Lower(trimmed);
   if (low.size() < 7) {
-    st.alignmentStationSnapRejectReason = "STATION snap â€” usage: STATION 12+45.32 (displayed station on an alignment).";
+    st.alignmentStationSnapRejectReason = "STATION snap — usage: STATION 12+45.32 (displayed station on an alignment).";
     return false;
   }
   size_t i = 7;
@@ -540,17 +540,17 @@ bool TryParseAlignmentStationSnapStoragePoint(AppCommandState& st, const std::st
     ++i;
   const std::string staText = StringUtil::trimCopy(trimmed.substr(i));
   if (staText.empty()) {
-    st.alignmentStationSnapRejectReason = "STATION snap â€” missing station value (try 12+45.32).";
+    st.alignmentStationSnapRejectReason = "STATION snap — missing station value (try 12+45.32).";
     return false;
   }
   double displayed = 0.0;
   if (!ParseSta(st, staText, &displayed)) {
-    st.alignmentStationSnapRejectReason = "STATION snap â€” \"" + staText + "\" is not a station.";
+    st.alignmentStationSnapRejectReason = "STATION snap — \"" + staText + "\" is not a station.";
     return false;
   }
   if (!ResolveAlignmentStationSnapPoint(st, displayed, baseLocalX, baseLocalY, lx, ly)) {
     st.alignmentStationSnapRejectReason =
-        "STATION snap â€” station " + StaFmt(st, displayed) + " is not on any alignment.";
+        "STATION snap — station " + StaFmt(st, displayed) + " is not on any alignment.";
     return false;
   }
   st.objectSnapStationDisplayedValid = true;
@@ -558,7 +558,7 @@ bool TryParseAlignmentStationSnapStoragePoint(AppCommandState& st, const std::st
   if (outWorldZ != nullptr)
     *outWorldZ = static_cast<double>(CadWorkPlaneElevation(st));
   st.resolvedPointZValid = true;
-  st.resolvedPointZ = static_cast<float>(CadWorkPlaneElevation(st));
+  st.resolvedPointZ = CadWorkPlaneElevation(st);
   st.resolvedPointZTyped = false;
   st.viewportSnapPickValid = false;
   return true;

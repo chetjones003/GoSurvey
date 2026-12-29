@@ -21,9 +21,9 @@
 
 namespace CadSnap {
 
-float WorldToleranceFromPixels(float viewportHeightPx, float orthoHalfHeightWorld, float pixels) {
-  const float vph = std::max(viewportHeightPx, 1.f);
-  const float worldPerPixel = (2.f * orthoHalfHeightWorld) / vph;
+double WorldToleranceFromPixels(double viewportHeightPx, float orthoHalfHeightWorld, double pixels) {
+  const double vph = std::max(viewportHeightPx, 1.0);
+  const double worldPerPixel = (2.0 * orthoHalfHeightWorld) / vph;
   return pixels * worldPerPixel;
 }
 
@@ -241,8 +241,10 @@ void Consider(SnapPickAccum* acc, double wx, double wy, double px, double py, Ki
 ///        is the same interpolation (REQ-058). Without it the candidate defaulted to Z 0 and was
 ///        measured against the cursor ray at the wrong depth — the snap was either missed entirely
 ///        or accepted and then committed on the datum instead of on the segment.
+/// \param anywhere the user asked for Perpendicular by name, so pointing at any part of the segment is enough.
 void AppendPerpendicularFromRef(double refX, double refY, double wx, double wy, double ax, double ay, double bx,
-                                double by, double tolWorld, SnapPickAccum* acc, double az = 0.0, double bz = 0.0) {
+                                double by, double tolWorld, SnapPickAccum* acc, double az = 0.0, double bz = 0.0,
+                                bool anywhere = false) {
   const double vx = bx - ax;
   const double vy = by - ay;
   const double len2 = vx * vx + vy * vy;
@@ -252,6 +254,13 @@ void AppendPerpendicularFromRef(double refX, double refY, double wx, double wy, 
   t = std::clamp(t, 0.0, 1.0);
   const double qx = ax + t * vx;
   const double qy = ay + t * vy;
+  if (anywhere) {
+    const double u = std::clamp(((wx - ax) * vx + (wy - ay) * vy) / len2, 0.0, 1.0);
+    const double d = acc->ray ? ray3d::RaySegmentDistance(*acc->ray, {ax, ay, az}, {bx, by, bz})
+                              : std::hypot(ax + u * vx - wx, ay + u * vy - wy);
+    ConsiderSnap(acc, wx, wy, qx, qy, Kind::Perpendicular, d * d, tolWorld, az + t * (bz - az), true);
+    return;
+  }
   Consider(acc, wx, wy, qx, qy, Kind::Perpendicular, tolWorld, az + t * (bz - az));
 }
 
@@ -313,9 +322,11 @@ struct IsectConic {
 }
 
 /// Collect the segments and conics close enough to the cursor to take part in an intersection.
-/// \p skip says which Document entities take no part (isolated out).
+/// \p skip says which Document entities take no part (isolated out, or following the cursor), \p skipAlignment
+/// which alignments.
 void GatherNearCursor(const AppCommandState& cmd, double wx, double wy, double tol, const ray3d::Ray* ray,
-                      const std::function<bool(EntityKind, size_t)>& skip, std::vector<IsectSeg>* segs,
+                      const std::function<bool(EntityKind, size_t)>& skip,
+                      const std::function<bool(size_t)>& skipAlignment, std::vector<IsectSeg>* segs,
                       std::vector<IsectConic>* conics) {
   // Each Document kind's straight segments and exact flat curves (ADR-0011, issue #1700 phase 5b),
   // culled to the ones whose bounding sphere reaches the cursor.
@@ -350,7 +361,7 @@ void GatherNearCursor(const AppCommandState& cmd, double wx, double wy, double t
   constexpr double kSnapChord = 1e-4;
   for (size_t ai = 0; ai < cmd.drawing.alignments.size(); ++ai) {
     const alignment::Alignment& al = cmd.drawing.alignments[ai];
-    if (al.Empty())
+    if (al.Empty() || skipAlignment(ai))
       continue;
     const int nEnt = static_cast<int>(al.Entities().size());
     int seq = 0;
@@ -719,9 +730,25 @@ void AppendAlignmentQuadrantCandidates(SnapPickAccum* acc, double wx, double wy,
     }
   }
 }
+/// Whether the object moves with the cursor: \p exclude, or an object a grip drag is reshaping, joined ones
+/// included. Its own points, and its crossings with whatever it is dragged over, would always be in reach.
+bool FollowsCursor(const AppCommandState& cmd, const SnapExclude& exclude, SelectedEntity::Type type, int index) {
+  if (exclude.valid && exclude.type == type && exclude.index == index)
+    return true;
+  if (type == SelectedEntity::Type::Annotation)
+    return (cmd.dimGripMoveActive && cmd.dimGripAnnotationIndex == index) ||
+           (cmd.mtextGripMoveActive && cmd.mtextGripAnnotationIndex == index);
+  if (!cmd.entityGripMoveActive)
+    return false;
+  if (cmd.entityGripType == type && cmd.entityGripEntityIndex == index)
+    return true;
+  return std::any_of(cmd.entityGripCompanions.begin(), cmd.entityGripCompanions.end(),
+                     [&](const auto& c) { return c.type == type && c.index == index; });
+}
+
 } // namespace
 
-Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, float tolWorld,
+Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, double tolWorld,
              SnapExclude exclude, const ray3d::Ray* pickRay, const Kind* onlyKind, Hit* trackHint) {
   SnapPickAccum acc{};
   if (trackHint)
@@ -816,19 +843,20 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
                        (wantNode ? bit(F::Node) : 0u) | (wantGeometricCenter ? bit(F::GeometricCenter) : 0u) |
                        (wantSurveyPoint || wantCenter ? bit(F::MarkerCenter) : 0u);
     snapCtx.chords = havePerpRef || wantNearest;
-    const std::optional<EntityKind> excludedKind =
-        exclude.valid ? EntityKindForSelection(exclude.type) : std::nullopt;
     std::vector<doc::EntitySnapPoint> pts;
     std::vector<doc::EntitySnapChord> chords;
     std::vector<doc::EntitySnapChord> outline;
     doc::EntitySnapContext outlineCtx = snapCtx;
     outlineCtx.features = 0u;
     outlineCtx.chords = true;
-    // Object snap tracking's hint: a centre whose OUTLINE is under the cursor. Shown and acquired as a
-    // tracking point, never snapped to — the snap itself needs the cursor at the centre.
-    const auto considerTrackHint = [&](const EntityRef& ref, const doc::EntitySnapPoint& sp, Kind k) {
+    // Outline-acquired centre: hovering the circumference/outline of a circle, arc, ellipse or closed
+    // polyline snaps to its centre (Center / GeometricCenter) and also reports it via trackHint for
+    // object snap tracking. Accepted via heuristicAccept so any direct feature on the rim (Quadrant,
+    // Endpoint, Intersection, etc., class 1) still outranks it.
+    const double tolSq = static_cast<double>(tolWorld) * static_cast<double>(tolWorld);
+    const auto considerOutlineCenter = [&](const EntityRef& ref, const doc::EntitySnapPoint& sp, Kind k) {
       if (acc.clip.active && !acc.clip.KeepsWorldPoint(sp.p.x, sp.p.y, sp.p.z))
-        return;  // a sectioned-away centre is not offered as a snap, so not as a tracking point either
+        return;  // a sectioned-away centre is not offered as a snap or a tracking point
       double hx = 0.0;
       double hy = 0.0;
       if (!CenterHeuristicPoint(acc, wx, wy, sp.p.z, &hx, &hy))
@@ -855,10 +883,13 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         for (const doc::EntitySnapChord& c : outline)
           d2 = std::min(d2, DistSqPointToSegment(hx, hy, c.a.x, c.a.y, c.b.x, c.b.y));
       }
-      if (!(d2 <= trackHintDistSq))
+      if (!(d2 <= tolSq))
         return;
-      trackHintDistSq = d2;
-      *trackHint = Hit{true, k, sp.p.x, sp.p.y, sp.p.z, false};
+      ConsiderSnap(&acc, wx, wy, sp.p.x, sp.p.y, k, d2, tolWorld, sp.p.z, /*heuristicAccept=*/true);
+      if (trackHint && d2 <= trackHintDistSq) {
+        trackHintDistSq = d2;
+        *trackHint = Hit{true, k, sp.p.x, sp.p.y, sp.p.z, false};
+      }
     };
     if (snapCtx.features != 0u || snapCtx.chords) {
       doc::ForEachDocumentKind([&](EntityKind kind) {
@@ -867,7 +898,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         for (size_t i = 0; i < n; ++i) {
           if (attrs && isolatedOut(*attrs, i))
             continue;
-          if (excludedKind && *excludedKind == kind && exclude.index == static_cast<int>(i))
+          if (FollowsCursor(cmd, exclude, SelectionTypeForEntityKind(kind), static_cast<int>(i)))
             continue;
           const EntityRef ref{kind, static_cast<int>(i)};
           pts.clear();
@@ -885,15 +916,15 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
             case F::MarkerCenter:    k = wantSurveyPoint ? Kind::SurveyCenter : Kind::Center; break;
             }
             Consider(&acc, wx, wy, sp.p.x, sp.p.y, k, tolWorld, sp.p.z);
-            if (trackHint && (sp.feature == F::Center || sp.feature == F::GeometricCenter))
-              considerTrackHint(ref, sp, k);
+            if (sp.feature == F::Center || sp.feature == F::GeometricCenter)
+              considerOutlineCenter(ref, sp, k);
           }
           if (chords.empty())
             continue;
           if (havePerpRef)
             for (const doc::EntitySnapChord& c : chords)
               AppendPerpendicularFromRef(refPx, refPy, wx, wy, c.a.x, c.a.y, c.b.x, c.b.y, tolWorld, &acc, c.a.z,
-                                         c.b.z);
+                                         c.b.z, onlyKind != nullptr);
           if (wantNearest) {  // REQ-443: the one point of the drawn path nearest the cursor
             bool found = false;
             double best = std::numeric_limits<double>::infinity();
@@ -922,7 +953,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
     std::vector<CadBlockWorldConnection> ports;
     for (size_t i = 0; i < cmd.drawing.cadBlockRefs.size(); ++i) {
       if (isolatedOut(cmd.drawing.cadBlockRefAttrs, i) ||
-          (exclude.valid && exclude.type == SelectedEntity::Type::BlockRef && exclude.index == static_cast<int>(i)))
+          FollowsCursor(cmd, exclude, SelectedEntity::Type::BlockRef, static_cast<int>(i)))
         continue;
       ports.clear();
       CadBlockCollectWorldConnections(cmd.drawing.blockDefs, cmd.drawing.cadBlockRefs[i], static_cast<int>(i), &ports);
@@ -943,8 +974,12 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
   // REQ-490 alignments (issue #121 Phase 1): the geometry points a designer snaps to - beginning, end, PC, PT,
   // PI (a point no geometry passes through), curve centre and midpoints - plus Nearest on the true curve.
   // Computed from the exact geometry, never from a tessellation.
+  const auto alignmentFollows = [&](const alignment::Alignment& al) {
+    return FollowsCursor(cmd, exclude, SelectedEntity::Type::Alignment,
+                         static_cast<int>(&al - cmd.drawing.alignments.data()));
+  };
   for (const alignment::Alignment& al : cmd.drawing.alignments) {
-    if (al.Empty())
+    if (al.Empty() || alignmentFollows(al))
       continue;
     if (wantEndpoint || wantMidpoint || wantCenter || wantNode) {
       for (const alignment::GeometryPoint& gp : al.GeometryPoints()) {
@@ -975,7 +1010,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
 
   if (wantStation) {
     for (const alignment::Alignment& al : cmd.drawing.alignments) {
-      if (al.Empty())
+      if (al.Empty() || alignmentFollows(al))
         continue;
       const std::vector<double> raws = al.RawStationsForDisplayed(cmd.objectSnapStationDisplayed);
       for (const double raw : raws) {
@@ -994,8 +1029,10 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         cmd, wx, wy, static_cast<double>(tolWorld), acc.ray,
         [&](EntityKind kind, size_t i) {
           const std::vector<EntityAttributes>* attrs = GoSurvey::Document::EntityAttrsForKind(cmd.drawing, kind);
-          return attrs && isolatedOut(*attrs, i);  // the dragged object still crosses others
+          return (attrs && isolatedOut(*attrs, i)) ||
+                 FollowsCursor(cmd, exclude, SelectionTypeForEntityKind(kind), static_cast<int>(i));
         },
+        [&](size_t i) { return FollowsCursor(cmd, exclude, SelectedEntity::Type::Alignment, static_cast<int>(i)); },
         &isectSegs, &isectConics);
     if (isectSegs.size() + isectConics.size() >= 2) {
       std::vector<IsectCandidate> cand;
@@ -1023,9 +1060,9 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       // Same size as the drawn marker: annotative markers follow the current annotation scale (D-2026-11-06-a).
       const SurveyPointStyleDefinition* markerStyle = FindSurveyPointStyle(cmd.drawing.surveyPointStyles, sp.styleName);
       const double arm = SurveyPointCrossHalfWorldFromPaper(cmd.drawing.display.surveyPointCrossSpanPlottedInches,
-          ModelObjectUnitsPerPlottedInch(markerStyle == nullptr || markerStyle->annotative,
+          static_cast<float>(ModelObjectUnitsPerPlottedInch(markerStyle == nullptr || markerStyle->annotative,
               cmd.activeSpaceIndex == kModelSpaceIndex, cmd.drawing.modelUnitsPerPlottedInch, cmd.drawing.annotationScales,
-              cmd.currentAnnotationScaleIndex));
+              cmd.currentAnnotationScaleIndex)));
       // Exact centre: needed when the cursor sits on the point node (ALIGN / IMPORT workflows)
       // even if it is not over the plotted X arms.
       Consider(&acc, wx, wy, ex, ey, Kind::SurveyCenter, tolWorld, ez);
@@ -1172,8 +1209,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
     for (size_t si = 0; si < cmd.drawing.cadSolids.size(); ++si) {
       if (!SolidVisible(cmd, si))
         continue;  // layer off/frozen or isolated out — invisible and unclickable must not disagree
-      if (exclude.valid && exclude.type == SelectedEntity::Type::Solid &&
-          exclude.index == static_cast<int>(si))
+      if (FollowsCursor(cmd, exclude, SelectedEntity::Type::Solid, static_cast<int>(si)))
         continue;
       const CadSolidPtr& sp = cmd.drawing.cadSolids[si];
       if (!sp)
@@ -1286,7 +1322,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
   }
 
   if (wantSurface) {
-    float z = 0.f;
+    double z = 0.0;
     if (SurfaceSnapElevation(cmd, wx, wy, &z))
       Consider(&acc, wx, wy, wx, wy, Kind::Surface, tolWorld, z);
   }
@@ -1301,6 +1337,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
     // in memory (`CadPointCloud::octree`) — no disk IO happens at all unless a candidate leaf is
     // actually found near the cursor.
     constexpr int kMaxSnapProbeLeaves = 8;
+    const pointcloud::Slice& slice = cmd.pointCloudDisplay.slice;
     for (size_t pci = 0; pci < cmd.drawing.cadPointClouds.size(); ++pci) {
       if (!PointCloudVisible(cmd, pci))
         continue;
@@ -1339,8 +1376,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
             }
           }
           if (ok) {
-            const std::vector<pointcloud::CylinderLodLeaf> cl = pointcloud::SelectLodLeavesInCylinder(
-                pc->octree, o[0], o[1], o[2], d[0], d[1], d[2], radius, kMaxSnapProbeLeaves);
+            const std::vector<pointcloud::CylinderLodLeaf> cl = pointcloud::SelectLeavesInSlice(
+                pc->octree, place, slice, o, d, radius, kMaxSnapProbeLeaves);
             for (const pointcloud::CylinderLodLeaf& l : cl)
               leaves.push_back(l.leafNodeIndex);
           } else {
@@ -1351,10 +1388,12 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
           // the only tolerance a plan cursor can express.
           for (int ni = 0; ni < static_cast<int>(pc->octree.nodes.size()); ++ni) {
             const pointcloud::Node& n = pc->octree.nodes[static_cast<size_t>(ni)];
-            if (!n.isLeaf())
+            if (!n.isLeaf() || n.pointCount == 0)  // empty: clipped away
               continue;
             if (n.bounds.maxX < wx - tolWorld || n.bounds.minX > wx + tolWorld ||
                 n.bounds.maxY < wy - tolWorld || n.bounds.minY > wy + tolWorld)
+              continue;
+            if (!slice.meets(n.bounds, place))
               continue;
             leaves.push_back(ni);
             if (static_cast<int>(leaves.size()) >= kMaxSnapProbeLeaves)
@@ -1390,7 +1429,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
                   const double dx = leafXyz[i] - wx, dy = leafXyz[i + 1] - wy;
                   d2 = dx * dx + dy * dy;
                 }
-                if (d2 < bestD2) {
+                if (d2 < bestD2 && slice.shows({leafXyz[i], leafXyz[i + 1], leafXyz[i + 2]})) {
                   bestD2 = d2;
                   found = true;
                   bestPx = leafXyz[i];
@@ -1418,7 +1457,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
             const double dx = P[i] - wx, dy = P[i + 1] - wy;
             d2 = dx * dx + dy * dy;
           }
-          if (d2 < bestD2) {
+          if (d2 < bestD2 && slice.shows({P[i], P[i + 1], P[i + 2]})) {
             bestD2 = d2;
             found = true;
             bestPx = P[i];
@@ -1445,23 +1484,24 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       auto pdfToLocal = [&](double px, double py, double* lx, double* ly) { PdfPageToWorld(att, px, py, lx, ly); };
       double pdfCurXd = 0.0, pdfCurYd = 0.0;
       PdfWorldToPage(att, wx, wy, &pdfCurXd, &pdfCurYd);
-      const float pdfCurX   = static_cast<float>(pdfCurXd);
-      const float pdfCurY   = static_cast<float>(pdfCurYd);
-      const float pdfTol    = (sc > 1e-9) ? static_cast<float>(static_cast<double>(tolWorld) / sc) : 0.f;
+      const double pdfCurX   = pdfCurXd;
+      const double pdfCurY   = pdfCurYd;
+      const double pdfTol    = (sc > 1e-9) ? static_cast<double>(static_cast<double>(tolWorld) / sc) : 0.0;
 
       // ---- Calm snap (REQ-391): same SnapPoints + SnapIndex path as the PDF viewer ----
-      const bool useCalmSnap = sd.snapCalmIndex.Size() > 0 && pdfTol > 0.f;
-      const float calmMerge  = 0.6f * pdfTol;
+      const bool useCalmSnap = sd.snapCalmIndex.Size() > 0 && pdfTol > 0.0;
+      const double calmMerge  = 0.6 * pdfTol;
       if (useCalmSnap && (wantEndpoint || wantCenter)) {
         const bool linesOk   = att.snapLines && wantEndpoint;
         const bool circlesOk = att.snapCircles && wantCenter;
         if (linesOk || circlesOk) {
           pdfview::SnapIndex::Pt hit{};
           float weight = 0.f;
-          if (sd.snapCalmIndex.Nearest(pdfCurX, pdfCurY, pdfTol, hit, calmMerge, &weight, linesOk, circlesOk)) {
+          if (sd.snapCalmIndex.Nearest(static_cast<float>(pdfCurX), static_cast<float>(pdfCurY),
+                                         static_cast<float>(pdfTol), hit, static_cast<float>(calmMerge), &weight, linesOk, circlesOk)) {
             double lx = 0.0, ly = 0.0;
             pdfToLocal(hit.first, hit.second, &lx, &ly);
-            if (weight >= 3.5f && circlesOk)
+            if (weight >= 3.5 && circlesOk)
               Consider(&acc, wx, wy, lx, ly, Kind::Center, tolWorld);
             else if (linesOk)
               Consider(&acc, wx, wy, lx, ly, Kind::Endpoint, tolWorld);
@@ -1477,12 +1517,12 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         const bool hasMask = !sd.snapVisMask.empty();
         constexpr int MW = PdfAttachment::kVisMaskW;
         constexpr int MH = PdfAttachment::kVisMaskH;
-        auto visOk = [&](float pdfX, float pdfY) -> bool {
-          if (!hasMask || att.pageWidthPts <= 0.f || att.pageHeightPts <= 0.f)
+        auto visOk = [&](double pdfX, double pdfY) -> bool {
+          if (!hasMask || att.pageWidthPts <= 0.0 || att.pageHeightPts <= 0.0)
             return true;
           // Map PDF coords (y-up, origin BL) to mask coords (row 0 = top of page).
           const int cx = std::clamp(static_cast<int>(pdfX / att.pageWidthPts  * MW), 0, MW - 1);
-          const int cy = std::clamp(static_cast<int>((1.f - pdfY / att.pageHeightPts) * MH), 0, MH - 1);
+          const int cy = std::clamp(static_cast<int>((1.0 - pdfY / att.pageHeightPts) * MH), 0, MH - 1);
           auto cellForeground = [&](int mx, int my) -> bool {
             if (mx < 0 || mx >= MW || my < 0 || my >= MH)
               return false;
@@ -1521,8 +1561,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
               const uint32_t start = grid.offsets[cellIdx];
               const uint32_t end   = grid.offsets[cellIdx + 1];
               for (uint32_t k = start; k < end; ++k) {
-                const float epdfX = grid.pts[static_cast<size_t>(k) * 2];
-                const float epdfY = grid.pts[static_cast<size_t>(k) * 2 + 1];
+                const double epdfX = grid.pts[static_cast<size_t>(k) * 2];
+                const double epdfY = grid.pts[static_cast<size_t>(k) * 2 + 1];
                 if (!visOk(epdfX, epdfY)) continue; // blank area → skip
                 double lx = 0.0, ly = 0.0;
                 pdfToLocal(epdfX, epdfY, &lx, &ly);
@@ -1549,10 +1589,10 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         const auto& SL = sd.snapLinesFlat;
         for (size_t i = 0; i + 3 < SL.size(); i += 4) {
           // Cheap PDF-space bbox reject — avoids pdfToLocal for distant lines.
-          const float bxMin = std::min(SL[i], SL[i + 2]);
-          const float bxMax = std::max(SL[i], SL[i + 2]);
-          const float byMin = std::min(SL[i + 1], SL[i + 3]);
-          const float byMax = std::max(SL[i + 1], SL[i + 3]);
+          const double bxMin = std::min(SL[i], SL[i + 2]);
+          const double bxMax = std::max(SL[i], SL[i + 2]);
+          const double byMin = std::min(SL[i + 1], SL[i + 3]);
+          const double byMax = std::max(SL[i + 1], SL[i + 3]);
           if (pdfCurX < bxMin - pdfTol || pdfCurX > bxMax + pdfTol ||
               pdfCurY < byMin - pdfTol || pdfCurY > byMax + pdfTol)
             continue;
@@ -1568,17 +1608,18 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       if (att.snapLines && havePerpRef) {
         const auto& SL = sd.snapLinesFlat;
         for (size_t i = 0; i + 3 < SL.size(); i += 4) {
-          const float bxMin = std::min(SL[i], SL[i + 2]);
-          const float bxMax = std::max(SL[i], SL[i + 2]);
-          const float byMin = std::min(SL[i + 1], SL[i + 3]);
-          const float byMax = std::max(SL[i + 1], SL[i + 3]);
+          const double bxMin = std::min(SL[i], SL[i + 2]);
+          const double bxMax = std::max(SL[i], SL[i + 2]);
+          const double byMin = std::min(SL[i + 1], SL[i + 3]);
+          const double byMax = std::max(SL[i + 1], SL[i + 3]);
           if (pdfCurX < bxMin - pdfTol || pdfCurX > bxMax + pdfTol ||
               pdfCurY < byMin - pdfTol || pdfCurY > byMax + pdfTol)
             continue;
           double lx0 = 0.0, ly0 = 0.0, lx1 = 0.0, ly1 = 0.0;
           pdfToLocal(SL[i],     SL[i + 1], &lx0, &ly0);
           pdfToLocal(SL[i + 2], SL[i + 3], &lx1, &ly1);
-          AppendPerpendicularFromRef(refPx, refPy, wx, wy, lx0, ly0, lx1, ly1, tolWorld, &acc);
+          AppendPerpendicularFromRef(refPx, refPy, wx, wy, lx0, ly0, lx1, ly1, tolWorld, &acc, 0.0, 0.0,
+                                     onlyKind != nullptr);
         }
       }
 
@@ -1638,7 +1679,7 @@ std::optional<ray3d::Vec3> SurveyLabelGripPosition(const AppCommandState& cmd, i
   const auto& label = drawing.cadAnnotations[static_cast<size_t>(index)];
   if (label.surveyLabelHasUserOffset) {
     const ray3d::Vec3 anchor{label.boxMinX, .5 * (label.boxMinY + label.boxMaxY), label.insZ};
-    float anchorX = 0, anchorY = 0;
+    double anchorX = 0, anchorY = 0;
     view.camera.WorldToScreen(anchor.x, anchor.y, anchor.z, view.width, view.height, &anchorX, &anchorY);
     if (std::hypot(anchorX - markerX, anchorY - markerY) >= 14) return anchor;
   }
@@ -1651,7 +1692,7 @@ std::optional<ray3d::Vec3> SurveyLabelGripPosition(const AppCommandState& cmd, i
   return grip;
 }
 
-Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorld, SnapExclude exclude,
+Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, double tolWorld, SnapExclude exclude,
                  const GripSnapView* view) {
   SnapPickAccum acc{};
   const double tol2 = static_cast<double>(tolWorld) * static_cast<double>(tolWorld);
@@ -1668,15 +1709,9 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
 
   // CAD entity grips
   for (const SelectedEntity& sel : cmd.selection) {
-    if (exclude.valid && sel.type == exclude.type && sel.index == exclude.index) continue;
     // The moving entity must not snap its own live grip back to the preceding mouse frame; that
     // turns a drag into a sticky cursor. Other selected entities' grips remain valid targets.
-    if ((cmd.entityGripMoveActive && sel.type == cmd.entityGripType &&
-         sel.index == cmd.entityGripEntityIndex) ||
-        ((cmd.dimGripMoveActive || cmd.mtextGripMoveActive) &&
-         sel.type == SelectedEntity::Type::Annotation &&
-         sel.index == (cmd.dimGripMoveActive ? cmd.dimGripAnnotationIndex : cmd.mtextGripAnnotationIndex)))
-      continue;
+    if (FollowsCursor(cmd, exclude, sel.type, sel.index)) continue;
     if (sel.type == SelectedEntity::Type::LineSeg) {
       const size_t li = static_cast<size_t>(sel.index);
       if (li < cmd.drawing.lineCount()) {
@@ -1708,16 +1743,14 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
           const CadPolyVertex v = cmd.drawing.vertex(xIdx);
           gripCandidate(v.x, v.y, v.z);
         }
-        CadForEachPolylineEdgeMidGrip(cmd, sel.index, [&](int, float x, float y, float z) { gripCandidate(x, y, z); });
+        CadForEachPolylineEdgeMidGrip(cmd, sel.index, [&](int, double x, double y, double z) { gripCandidate(x, y, z); });
       }
     } else if (sel.type == SelectedEntity::Type::Arc) {
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.userArcs.size()) {
-        const CadArc& a = cmd.drawing.userArcs[static_cast<size_t>(sel.index)];
-        const double startRad = static_cast<double>(a.startRad);
-        const double endRad = startRad + static_cast<double>(a.sweepRad);
-        gripCandidate(a.cx, a.cy, a.z);
-        gripCandidate(a.cx + a.r * std::cos(startRad), a.cy + a.r * std::sin(startRad), a.z);
-        gripCandidate(a.cx + a.r * std::cos(endRad),   a.cy + a.r * std::sin(endRad),   a.z);
+        ray3d::Vec3 points[3];
+        ArcGripPoints(cmd.drawing.userArcs[static_cast<size_t>(sel.index)], points);
+        for (const ray3d::Vec3& p : points)
+          gripCandidate(p.x, p.y, p.z);
       }
     } else if (sel.type == SelectedEntity::Type::Ellipse) {
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.userEllipses.size()) {
@@ -1733,7 +1766,7 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
         const CadAnnotation& a = cmd.drawing.cadAnnotations[static_cast<size_t>(sel.index)];
         if (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext) {
           if (a.kind == CadAnnotation::Kind::Mtext && a.surveyPointLabelForId >= 0) continue;
-          float x = a.insX, y = a.insY;
+          double x = a.insX, y = a.insY;
           if (a.kind == CadAnnotation::Kind::Mtext) CadMtextInsertionFromBox(a, &x, &y);
           const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, x, y);
           gripCandidate(q.x, q.y, q.z);
@@ -1753,7 +1786,7 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
 
   if (view && view->width > 0 && view->height > 0 && view->camera.orthoHalfH > 0) {
     const auto screenDistance = [&](double x, double y, double z) {
-      float sx = 0, sy = 0;
+      double sx = 0, sy = 0;
       view->camera.WorldToScreen(x, y, z, view->width, view->height, &sx, &sy);
       return std::hypot(sx - view->cursorX, sy - view->cursorY);
     };
@@ -1831,9 +1864,11 @@ TrackingHit FindTrackingAlignment(double wx, double wy, const std::vector<ray3d:
         *cmd, px, py, tolWorld, nullptr,
         [&](EntityKind kind, size_t i) {
           const std::vector<EntityAttributes>* attrs = GoSurvey::Document::EntityAttrsForKind(cmd->drawing, kind);
-          return !cmd->hiddenEntityIds.empty() && attrs && i < attrs->size() &&
-                 CadEntityIdHidden(&cmd->hiddenEntityIds, (*attrs)[i].id);
+          return (!cmd->hiddenEntityIds.empty() && attrs && i < attrs->size() &&
+                  CadEntityIdHidden(&cmd->hiddenEntityIds, (*attrs)[i].id)) ||
+                 FollowsCursor(*cmd, {}, SelectionTypeForEntityKind(kind), static_cast<int>(i));
         },
+        [&](size_t i) { return FollowsCursor(*cmd, {}, SelectedEntity::Type::Alignment, static_cast<int>(i)); },
         &segs, &conics);
     // The stretch of the path the cursor can reach; its crossings are the candidates.
     const curveisect::Seg path = h ? curveisect::Seg{{px - tolWorld, py}, {px + tolWorld, py}}

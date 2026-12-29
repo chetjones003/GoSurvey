@@ -1,8 +1,10 @@
 #include "SurveyCsv.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 
 #include "CadCommands.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "SurveyCsvValidate.hpp"
+#include "GoSurvey/Survey/FieldReplay.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 
 #include <algorithm>
@@ -138,7 +140,56 @@ bool OpenInput(const char* path, std::ifstream* out) {
   return static_cast<bool>(*out);
 }
 
+bool IsUtf8(const std::string& s) {
+  for (size_t i = 0; i < s.size();) {
+    const auto c = static_cast<unsigned char>(s[i]);
+    const size_t n = c < 0x80 ? 1 : c >= 0xc2 && c < 0xe0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : c >= 0xf0 && c < 0xf5 ? 4 : 0;
+    if (n == 0 || i + n > s.size())
+      return false;
+    unsigned code = n == 1 ? c : c & (0xffu >> (n + 1));
+    for (size_t k = 1; k < n; ++k) {
+      const auto next = static_cast<unsigned char>(s[i + k]);
+      if ((next & 0xc0) != 0x80)
+        return false;
+      code = (code << 6) | (next & 0x3fu);
+    }
+    if ((n == 3 && (code < 0x800 || (code >= 0xd800 && code < 0xe000))) || (n == 4 && (code < 0x10000 || code > 0x10ffff)))
+      return false;
+    i += n;
+  }
+  return true;
+}
 
+/// Reads one line as UTF-8. Data collectors often write descriptions in Windows-1252 instead, and text that is
+/// not UTF-8 cannot be saved in a project.
+bool NextLine(std::istream& in, std::string* line) {
+  if (!std::getline(in, *line))
+    return false;
+  if (IsUtf8(*line))
+    return true;
+  // What 0x80-0x9f stand for in Windows-1252; the five it leaves undefined become a question mark.
+  static constexpr unsigned kHigh[32] = {0x20ac, '?',    0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160,
+                                         0x2039, 0x0152, '?',    0x017d, '?',    '?',    0x2018, 0x2019, 0x201c, 0x201d, 0x2022,
+                                         0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, '?',    0x017e, 0x0178};
+  std::string out;
+  out.reserve(line->size() + 8);
+  for (const char ch : *line) {
+    const auto c = static_cast<unsigned char>(ch);
+    const unsigned code = c >= 0x80 && c < 0xa0 ? kHigh[c - 0x80] : c;
+    if (code < 0x80) {
+      out += static_cast<char>(code);
+    } else if (code < 0x800) {
+      out += static_cast<char>(0xc0 | (code >> 6));
+      out += static_cast<char>(0x80 | (code & 0x3f));
+    } else {
+      out += static_cast<char>(0xe0 | (code >> 12));
+      out += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+      out += static_cast<char>(0x80 | (code & 0x3f));
+    }
+  }
+  *line = std::move(out);
+  return true;
+}
 
 void SplitLines(const std::string& blob, std::vector<std::string>* lines) {
   lines->clear();
@@ -180,8 +231,75 @@ struct ParseOutcome {
   double worldN = 0.0;
 };
 
+struct CsvTimeColumns {
+  int timestampCol = -1;
+  int dateCol = -1;
+  int timeCol = -1;
+};
+
+CsvTimeColumns DetectCsvTimeColumns(const std::vector<std::string>& headerCells, SurveyCsvLayout layout) {
+  CsvTimeColumns cols;
+  // Scan immediately after mandatory coordinate fields (P,N,E -> 3; N,E -> 2) so files without
+  // an optional description column (e.g. P,N,E,Z,Timestamp) are detected cleanly.
+  const std::size_t startCol = LayoutHasPointId(layout) ? 3u : 2u;
+  for (std::size_t i = startCol; i < headerCells.size(); ++i) {
+    std::string h = Trim(headerCells[i]);
+    std::transform(h.begin(), h.end(), h.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (h == "timestamp" || h == "datetime" || h == "date_time" || h == "date/time" ||
+        h == "captured" || h == "captured_at" || h == "collected" || h == "collected_at" ||
+        h == "utc" || h == "local_time") {
+      if (cols.timestampCol < 0) cols.timestampCol = static_cast<int>(i);
+    } else if (h == "date" || h == "shot_date") {
+      if (cols.dateCol < 0) cols.dateCol = static_cast<int>(i);
+    } else if (h == "time" || h == "shot_time") {
+      if (cols.timeCol < 0) cols.timeCol = static_cast<int>(i);
+    }
+  }
+  return cols;
+}
+
+std::string ExtractCsvRowTimestampIso(const std::vector<std::string>& cells, SurveyCsvLayout layout,
+                                      const CsvTimeColumns& cols, bool* usedDescSlotOut = nullptr) {
+  if (usedDescSlotOut) *usedDescSlotOut = false;
+  const int descCol = LayoutHasPointId(layout) ? 4 : -1;
+  std::string iso;
+  if (cols.timestampCol >= 0 && static_cast<std::size_t>(cols.timestampCol) < cells.size()) {
+    if (GoSurvey::Survey::ParseFieldTimestampIso(cells[static_cast<std::size_t>(cols.timestampCol)], {}, &iso)) {
+      if (usedDescSlotOut && cols.timestampCol == descCol) *usedDescSlotOut = true;
+      return iso;
+    }
+  }
+  if (cols.dateCol >= 0 && cols.timeCol >= 0 &&
+      static_cast<std::size_t>(cols.dateCol) < cells.size() &&
+      static_cast<std::size_t>(cols.timeCol) < cells.size()) {
+    std::string ymd;
+    if (GoSurvey::Survey::ExtractFieldDateYmd(cells[static_cast<std::size_t>(cols.dateCol)], &ymd) &&
+        GoSurvey::Survey::ParseFieldTimestampIso(cells[static_cast<std::size_t>(cols.timeCol)], ymd, &iso)) {
+      if (usedDescSlotOut && (cols.dateCol == descCol || cols.timeCol == descCol)) *usedDescSlotOut = true;
+      return iso;
+    }
+  }
+  if (cols.timeCol >= 0 && static_cast<std::size_t>(cols.timeCol) < cells.size()) {
+    if (GoSurvey::Survey::ParseFieldTimestampIso(cells[static_cast<std::size_t>(cols.timeCol)], {}, &iso)) {
+      if (usedDescSlotOut && cols.timeCol == descCol) *usedDescSlotOut = true;
+      return iso;
+    }
+  }
+  // Auto-detect an unlabelled trailing full date+time column (starting at col 4 for PENZD if desc is omitted,
+  // or col 3 for NEZ/ENZ).
+  const std::size_t startCol = LayoutHasPointId(layout) ? 4u : 3u;
+  for (std::size_t i = startCol; i < cells.size(); ++i) {
+    if (GoSurvey::Survey::ParseFieldTimestampIso(cells[i], {}, &iso)) {
+      if (usedDescSlotOut && static_cast<int>(i) == descCol) *usedDescSlotOut = true;
+      return iso;
+    }
+  }
+  return {};
+}
+
 ParseOutcome ParseDataRow(const std::vector<std::string>& cells, SurveyCsvLayout layout, bool hasIdColumn,
-                          int* autoIdCounter) {
+                          int* autoIdCounter, const CsvTimeColumns* timeCols = nullptr) {
   ParseOutcome o;
   // REQ-041: elevation (Z) and the trailing description are optional. The required
   // minimum is the ID (if present) plus the two horizontal coordinates: P,N,E for the
@@ -290,12 +408,21 @@ ParseOutcome ParseDataRow(const std::vector<std::string>& cells, SurveyCsvLayout
   // is the whole point of keeping the raw one.
   o.pt.rawDescription = desc;
   o.pt.layer = "0";
+  {
+    const CsvTimeColumns defaultCols;
+    bool usedDescSlot = false;
+    o.pt.capturedAtIso = ExtractCsvRowTimestampIso(cells, layout, timeCols ? *timeCols : defaultCols, &usedDescSlot);
+    if (usedDescSlot) {
+      o.pt.description.clear();
+      o.pt.rawDescription.clear();
+    }
+  }
   o.ok = true;
   return o;
 }
 
 void AppendSurveyExportCoord(std::ostringstream& oss, double v) {
-  oss << std::fixed << std::setprecision(4) << v;
+  oss << std::fixed << std::setprecision(4) << DisplayRounded(v, 4);
 }
 
 std::string HeaderLine(SurveyCsvLayout layout) {
@@ -312,14 +439,14 @@ std::string HeaderLine(SurveyCsvLayout layout) {
   return {};
 }
 
-std::string BuildExportCsvBody(const AppCommandState& st, SurveyCsvLayout layout, bool writeHeader) {
+std::string BuildExportCsvBody(const std::vector<SurveyPoint>& points, double originX, double originY, SurveyCsvLayout layout, bool writeHeader) {
   std::ostringstream oss;
   if (writeHeader)
     oss << HeaderLine(layout) << '\n';
-  for (const auto& p : st.drawing.surveyPoints) {
+  for (const auto& p : points) {
     const std::string d = CsvEscapeField(p.description);
-    const double e = static_cast<double>(p.easting) + st.drawing.worldDocumentOriginX;
-    const double n = static_cast<double>(p.northing) + st.drawing.worldDocumentOriginY;
+    const double e = static_cast<double>(p.easting) + originX;
+    const double n = static_cast<double>(p.northing) + originY;
     const double z = static_cast<double>(p.elevation);
     switch (layout) {
     case SurveyCsvLayout::PENZD_PN:
@@ -516,8 +643,8 @@ void SurveyCsvRefreshImportPreview(AppCommandState& st) {
   st.surveyImportPreviewDirty = false;
 }
 
-bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
-                             std::vector<SurveyFilePoint>* out, int* skippedOut, std::string* errorOut) {
+bool SurveyCsvReadPoints(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
+                         std::vector<SurveyPoint>* out, int* skippedOut, std::string* errorOut) {
   if (out)
     out->clear();
   if (skippedOut)
@@ -538,19 +665,23 @@ bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool 
   }
 
   const bool hasId = LayoutHasPointId(layout);
-  int autoId = 1;  // only feeds ParseDataRow's id column; nothing here is stored in the drawing
+  int autoId = 1;
+  int shotOrder = 0;
+  CsvTimeColumns timeCols;
   std::string line;
   size_t lineNo = 0;
 
-  while (std::getline(f, line)) {
+  while (NextLine(f, &line)) {
     ++lineNo;
-    if (skipFirstRow && lineNo == 1)
+    if (skipFirstRow && lineNo == 1) {
+      timeCols = DetectCsvTimeColumns(SplitCsvLine(line), layout);
       continue;
+    }
     if (Trim(line).empty())
       continue;
     std::vector<std::string> cells = SplitCsvLine(line);
     int counter = autoId;
-    ParseOutcome pr = ParseDataRow(cells, layout, hasId, hasId ? nullptr : &counter);
+    ParseOutcome pr = ParseDataRow(cells, layout, hasId, hasId ? nullptr : &counter, &timeCols);
     if (!pr.ok) {
       if (skippedOut)
         ++*skippedOut;
@@ -558,16 +689,84 @@ bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool 
     }
     if (!hasId)
       autoId = counter;
-    SurveyFilePoint p;
-    p.easting = pr.worldE;   // world, in double — the surface builder triangulates in world (ADR-028 (d))
-    p.northing = pr.worldN;
-    p.elevation = pr.pt.elevation;
-    out->push_back(p);
+    if (shotOrder < std::numeric_limits<int>::max()) ++shotOrder;
+    pr.pt.shotOrder = shotOrder;
+    out->push_back(std::move(pr.pt));  // seeded with the world coordinates, in double
+  }
+  if (f.bad()) {
+    out->clear();
+    if (errorOut)
+      *errorOut = "the file could not be read to its end";
+    return false;
   }
   return true;
 }
 
-bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log) {
+void SurveyCsvGuessLayout(const char* pathUtf8, SurveyCsvLayout* layout, bool* hasHeader) {
+  *layout = SurveyCsvLayout::PENZD_PN;
+  *hasHeader = false;
+  std::ifstream f;
+  if (!pathUtf8 || !pathUtf8[0] || !OpenInput(pathUtf8, &f))
+    return;
+  std::string line;
+  for (size_t lineNo = 1; NextLine(f, &line); ++lineNo) {
+    if (Trim(line).empty())
+      continue;
+    const std::vector<std::string> cells = SplitCsvLine(line);
+    double number = 0.0;
+    // A heading or title has no numbers; a description in a data row is only ever one of several columns.
+    if (std::none_of(cells.begin(), cells.end(), [&](const std::string& c) { return ParseDoubleStrict(c, &number); })) {
+      *hasHeader = *hasHeader || lineNo == 1;
+      const auto columnOf = [&cells](char letter, char axis) {
+        for (size_t i = 0; i < cells.size(); ++i) {
+          std::string c = Trim(cells[i]);
+          std::transform(c.begin(), c.end(), c.begin(), [](unsigned char x) { return static_cast<char>(std::tolower(x)); });
+          const std::string word = letter == 'n' ? "north" : "east";
+          if (c == std::string(1, letter) || c == std::string(1, axis) || c.rfind(word, 0) == 0)
+            return static_cast<int>(i);
+        }
+        return -1;
+      };
+      const int north = columnOf('n', 'y'), east = columnOf('e', 'x');
+      if (north < 0 || east < 0)
+        continue;  // a title, or headings that do not say; the first row of numbers decides
+      if (std::min(north, east) > 0)
+        *layout = east < north ? SurveyCsvLayout::PENZD_PE : SurveyCsvLayout::PENZD_PN;
+      else
+        *layout = east < north ? SurveyCsvLayout::ENZ : SurveyCsvLayout::NEZ;
+      return;
+    }
+    size_t numbers = 0;
+    double value[3] = {};
+    while (numbers < cells.size() && ParseDoubleStrict(cells[numbers], &number)) {
+      if (numbers < 3)
+        value[numbers] = number;
+      ++numbers;
+    }
+    int id = 0;
+    const bool whole = ParseIntStrict(cells[0], &id);
+    // Three numbers can be P,N,E or N,E,Z: a point number is smaller than an easting, a northing larger than an elevation.
+    const bool numbered = whole && (numbers > 3 || (numbers == 3 && std::abs(value[2]) > std::abs(value[0])));
+    *layout = numbered ? SurveyCsvLayout::PENZD_PN : SurveyCsvLayout::NEZ;
+    return;
+  }
+}
+
+bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,
+                             std::vector<SurveyFilePoint>* out, int* skippedOut, std::string* errorOut) {
+  std::vector<SurveyPoint> points;
+  if (out)
+    out->clear();
+  if (!SurveyCsvReadPoints(pathUtf8, layout, skipFirstRow, out ? &points : nullptr, skippedOut, errorOut))
+    return false;
+  out->reserve(points.size());
+  for (const SurveyPoint& p : points)
+    out->push_back({p.easting, p.northing, p.elevation});
+  return true;
+}
+
+bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log,
+                         std::optional<bool> autoF2fOverride) {
   if (st.blockEditActive) {  // ADR-043: survey tools are unavailable in a block-edit session
     log.push_back("IMPORTPOINTS — close the block editor first (BCLOSE).");
     return false;
@@ -598,20 +797,31 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log) {
   size_t lineNo = 0;
   int imported = 0;
   int skipped = 0;
+  int shotOrder = 0;
+  for (const auto& pt : st.drawing.surveyPoints) shotOrder = std::max(shotOrder, pt.shotOrder);
+  if (shotOrder > std::numeric_limits<int>::max() - 1000000) {
+    shotOrder = 0;
+    for (auto& pt : st.drawing.surveyPoints) {
+      if (pt.shotOrder > 0) pt.shotOrder = ++shotOrder;
+    }
+  }
+  CsvTimeColumns timeCols;
   std::vector<SurveyPoint> pending;
   std::unordered_set<int> used;
   for (const auto& point : st.drawing.surveyPoints) used.insert(point.id);
 
-  while (std::getline(f, line)) {
+  while (NextLine(f, &line)) {
     ++lineNo;
-    if (st.surveyImportCsvSkipFirstRow && lineNo == 1)
+    if (st.surveyImportCsvSkipFirstRow && lineNo == 1) {
+      timeCols = DetectCsvTimeColumns(SplitCsvLine(line), layout);
       continue;
+    }
     if (Trim(line).empty())
       continue;
 
     std::vector<std::string> cells = SplitCsvLine(line);
     int counter = autoId;
-    ParseOutcome pr = ParseDataRow(cells, layout, hasId, hasId ? nullptr : &counter);
+    ParseOutcome pr = ParseDataRow(cells, layout, hasId, hasId ? nullptr : &counter, &timeCols);
     if (!pr.ok) {
       log.push_back("IMPORTPOINTS line " + std::to_string(lineNo) + ": " + pr.err + " — skipped.");
       ++skipped;
@@ -630,6 +840,8 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log) {
     pr.pt.easting = pr.worldE - st.drawing.worldDocumentOriginX;
     pr.pt.northing = pr.worldN - st.drawing.worldDocumentOriginY;
     if (!std::isfinite(pr.pt.easting) || !std::isfinite(pr.pt.northing)) { ++skipped; continue; }
+    if (shotOrder < std::numeric_limits<int>::max()) ++shotOrder;
+    pr.pt.shotOrder = shotOrder;
     pending.push_back(std::move(pr.pt));
     ++imported;
     if (!hasId)
@@ -639,6 +851,9 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log) {
   if (f.bad()) { log.push_back("IMPORTPOINTS: read failed; drawing unchanged."); return false; }
   if (!pending.empty()) {
     PushUndoSnapshot(st, "Import survey points");
+    if (autoF2fOverride.has_value()) {
+      st.drawing.fieldToFinish.autoRebuild = *autoF2fOverride;
+    }
     for (auto& point : pending) {
       point.layer = EnsureObjectLayer(st, ObjectLayerKind::SurveyPoint, {});
       st.drawing.surveyPoints.push_back(std::move(point));
@@ -647,8 +862,10 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log) {
   }
   st.drawing.createPointsNextId = std::max(st.drawing.createPointsNextId, autoId);
   st.selectedSurveyPointIndices.clear();
-  if (imported > 0)
+  if (imported > 0) {
     CadCoord::MaybeRebaseLargeCoordinates(st, &log);
+    RebuildFieldToFinish(st, &log);
+  }
   log.push_back("IMPORTPOINTS — imported " + std::to_string(imported) + " point(s); skipped " +
                 std::to_string(skipped) + " row(s).");
 
@@ -666,26 +883,19 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log) {
   return imported > 0 || skipped > 0;
 }
 
-bool SurveyCsvExportFile(AppCommandState& st, std::vector<std::string>& log) {
-  if (!st.surveyExportCsvPath[0]) {
-    log.push_back("EXPORTPOINTS — no file path.");
-    return false;
+namespace {
+
+/// Writes \p body through a temporary file beside \p destination, so a failure leaves what was there. Throws.
+void WritePointFile(const fs::path& destination, const std::string& body, const std::vector<SurveyPoint>& points,
+                    double originX, double originY) {
+  for (const auto& point : points) {
+    if (!std::isfinite(point.easting + originX) || !std::isfinite(point.northing + originY) || !std::isfinite(point.elevation))
+      throw std::runtime_error("Non-finite point coordinate.");
   }
-
-  const SurveyCsvLayout layout = SurveyCsvLayoutFromUiIndex(st.surveyExportCsvLayoutIdx);
-  const std::string body = BuildExportCsvBody(st, layout, st.surveyExportCsvWriteHeader);
-
-  fs::path temporary;
+  static std::atomic<unsigned long long> sequence{0};
+  fs::path temporary = destination;
+  temporary += ".tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(sequence++);
   try {
-    for (const auto& point : st.drawing.surveyPoints) {
-      if (!std::isfinite(point.easting + st.drawing.worldDocumentOriginX) ||
-          !std::isfinite(point.northing + st.drawing.worldDocumentOriginY) || !std::isfinite(point.elevation))
-        throw std::runtime_error("Non-finite point coordinate.");
-    }
-    const auto destination = fs::u8path(st.surveyExportCsvPath);
-    static std::atomic<unsigned long long> sequence{0};
-    temporary = destination;
-    temporary += ".tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(sequence++);
     std::ofstream f(temporary, std::ios::binary | std::ios::trunc);
     f.write(body.data(), static_cast<std::streamsize>(body.size()));
     f.flush();
@@ -693,9 +903,40 @@ bool SurveyCsvExportFile(AppCommandState& st, std::vector<std::string>& log) {
     f.close();
     if (!f) throw std::runtime_error("Point file close failed.");
     fs::rename(temporary, destination);
-  } catch (const std::exception& error) {
+  } catch (const std::exception&) {
     std::error_code ignored;
-    if (!temporary.empty()) fs::remove(temporary, ignored);
+    fs::remove(temporary, ignored);
+    throw;
+  }
+}
+
+}  // namespace
+
+bool SurveyCsvWritePoints(const char* pathUtf8, SurveyCsvLayout layout, bool writeHeader,
+                          const std::vector<SurveyPoint>& worldPoints, std::string* errorOut) {
+  try {
+    WritePointFile(fs::u8path(pathUtf8), BuildExportCsvBody(worldPoints, 0.0, 0.0, layout, writeHeader), worldPoints, 0.0, 0.0);
+  } catch (const std::exception& error) {
+    if (errorOut) *errorOut = error.what();
+    return false;
+  }
+  return true;
+}
+
+bool SurveyCsvExportFile(AppCommandState& st, std::vector<std::string>& log) {
+  if (!st.surveyExportCsvPath[0]) {
+    log.push_back("EXPORTPOINTS — no file path.");
+    return false;
+  }
+
+  const SurveyCsvLayout layout = SurveyCsvLayoutFromUiIndex(st.surveyExportCsvLayoutIdx);
+  const std::string body = BuildExportCsvBody(st.drawing.surveyPoints, st.drawing.worldDocumentOriginX,
+                                              st.drawing.worldDocumentOriginY, layout, st.surveyExportCsvWriteHeader);
+
+  try {
+    WritePointFile(fs::u8path(st.surveyExportCsvPath), body, st.drawing.surveyPoints, st.drawing.worldDocumentOriginX,
+                   st.drawing.worldDocumentOriginY);
+  } catch (const std::exception& error) {
     log.push_back(std::string("EXPORTPOINTS: ") + error.what());
     return false;
   }

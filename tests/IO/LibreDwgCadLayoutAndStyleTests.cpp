@@ -263,7 +263,7 @@ TEST_CASE("R2018 DWG round-trips paper viewport visual style (REQ-371, issue #62
         }
       }
       if (object.fixedtype == DWG_TYPE_VIEWPORT && object.tio.entity &&
-          object.tio.entity->tio.VIEWPORT) {
+          object.tio.entity->tio.VIEWPORT && object.tio.entity->tio.VIEWPORT->id > 1) {  // 1 is the sheet itself
         const Dwg_Entity_VIEWPORT* viewport = object.tio.entity->tio.VIEWPORT;
         CHECK(object.tio.entity->has_full_visualstyle == 1);
         const Dwg_Object* baseStyleObject =
@@ -473,8 +473,9 @@ TEST_CASE("R2018 DWG round-trips model-space visual style on VPORT *Active (REQ-
   CHECK(in.drawing.display.viewportVisualStyle == VisualStyle::Hidden);
 }
 
-// REQ-170, issue #613: SPLINE and trimmed ELLIPSE import as polylines instead of being skipped.
-TEST_CASE("DWG import maps SPLINE and trimmed ELLIPSE to polylines (REQ-170, issue #613)",
+// REQ-170, issue #613: a trimmed ELLIPSE is not skipped, and stays what it is: chords in place of it
+// read short (issue #1908). A SPLINE holding only its fit points, as here, is still counted as skipped.
+TEST_CASE("DWG import keeps a trimmed ELLIPSE (REQ-170, issue #613)",
           "[dwg][libredwg][req170][issue613]") {
   ScratchDir dir("open-spline-ellipse");
   const auto p = (dir.path / "spline-ellipse.dwg").string();
@@ -504,8 +505,12 @@ TEST_CASE("DWG import maps SPLINE and trimmed ELLIPSE to polylines (REQ-170, iss
   AppCommandState st;
   std::vector<std::string> log;
   REQUIRE(ImportDwgFile(st, p.c_str(), log));
-  REQUIRE(st.drawing.userPolylineOffsets.size() >= 2);
-  CHECK(st.drawing.userPolylineVerts.size() >= 12);
+  REQUIRE(st.drawing.userEllipses.size() == 1);
+  const CadEllipse& e = st.drawing.userEllipses[0];
+  CHECK(e.majVx == Catch::Approx(5.0).margin(1e-12));
+  CHECK(e.ratio == Catch::Approx(0.5).margin(1e-12));
+  CHECK(e.startRad == Catch::Approx(0.0).margin(1e-12));
+  CHECK(e.sweepRad == Catch::Approx(1.5707963267948966).margin(1e-12));
 }
 
 TEST_CASE("DWG import maps POINT LEADER SOLID 3DFACE and mesh (REQ-170, issue #613)",
@@ -576,7 +581,7 @@ TEST_CASE("DWG import maps POINT LEADER SOLID 3DFACE and mesh (REQ-170, issue #6
   CHECK(st.drawing.cadMultileaders[0].labelHeightWorld == Catch::Approx(0.25f));
   // The label reads along +Y from its middle-right insertion: in plan it covers x 7.875..8.125,
   // y 5..8. It is kept as its MTEXT frame (3 x 0.25), which every transform reads.
-  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  double mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
   CadMultileaderLabelPlanBox(st.drawing.cadMultileaders[0], &mnX, &mnY, &mxX, &mxY);
   CHECK(mnX == Catch::Approx(7.875f));
   CHECK(mnY == Catch::Approx(5.0f));

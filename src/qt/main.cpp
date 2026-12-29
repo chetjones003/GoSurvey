@@ -145,6 +145,9 @@ int main(int argc, char** argv) {
   format.setProfile(QSurfaceFormat::CoreProfile);
   format.setDepthBufferSize(24);
   format.setStencilBufferSize(8);
+  // Do not wait for the display on every swap: one mouse move swaps the window about three times, so the
+  // crosshair ran three refreshes behind. Windows composes the desktop, so nothing tears without it.
+  format.setSwapInterval(0);
   QSurfaceFormat::setDefaultFormat(format);
   QApplication app(argc, argv);
 #ifdef _WIN32
@@ -162,7 +165,7 @@ int main(int argc, char** argv) {
   }
   const bool smoke = app.arguments().contains("--smoke-test");
 #ifdef _WIN32
-  // REQ-456: a DWG handed over by Windows file association opens in the running GoSurvey from this
+  // REQ-456: a file handed over by Windows file association opens in the running GoSurvey from this
   // executable path. With no such window, or for any other launch, this process continues normally.
   HANDLE instanceMutex = nullptr;
   if (!smoke && !app.arguments().contains("--test-crash")) {
@@ -172,8 +175,8 @@ int main(int argc, char** argv) {
       for (const QString& argument : app.arguments().mid(1)) {
         if (argument.startsWith('-'))
           continue;
-        if (argument.endsWith(".dwg", Qt::CaseInsensitive) ||
-            argument.endsWith(".dxf", Qt::CaseInsensitive)) {
+        static const QStringList opened{"dwg", "dxf", "gsproj", "gspack"};
+        if (opened.contains(QFileInfo(argument).suffix(), Qt::CaseInsensitive)) {
           // Resolve relative file-association/command-line arguments in the launching process;
           // the existing editor can have a different current working directory.
           const QString absolutePath = QFileInfo(argument).absoluteFilePath();
@@ -199,14 +202,22 @@ int main(int argc, char** argv) {
   }
   const qreal splashDpr =
       QGuiApplication::primaryScreen() != nullptr ? QGuiApplication::primaryScreen()->devicePixelRatio() : 1.0;
-  const QPixmap splashBackdrop = qtsplash::MakeBackdrop(QPixmap(QtAsset("qt-splash-bg.png")), splashDpr);
-  QSplashScreen splash(qtsplash::MakeFrame(splashBackdrop, 0.0, qtsplash::PhaseLabelAt(0), splashDpr));
-  // REQ-093: the bar and phase label follow wall-clock time on splashClock (restarted once the window is built).
+  bool animateSplash = true;
+#ifdef _WIN32
+  BOOL systemAnimations = TRUE;  // Settings > Accessibility > Visual effects > Animation effects
+  if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &systemAnimations, 0)) animateSplash = systemAnimations != FALSE;
+#endif
+  const qtsplash::Scene splashScene(QPixmap(QtAsset("qt-splash-bg.png")), QImage(QtAsset("qt-splash-glow.png")),
+                                    QImage(QtAsset("qt-splash-station.png")), GOSURVEY_VERSION_FULL, splashDpr,
+                                    animateSplash);
+  QSplashScreen splash(splashScene.Frame(0, 0.0, qtsplash::PhaseLabelAt(0)));
+  splash.setAttribute(Qt::WA_TranslucentBackground);  // The card's corners are transparent.
+  // REQ-093: the animation, bar and phase label follow wall-clock time on splashClock (restarted once the window is built).
   QElapsedTimer splashClock;
   const auto advanceSplash = [&](bool updateCheckPending) {
     const qint64 elapsed = splashClock.elapsed();
-    splash.setPixmap(qtsplash::MakeFrame(splashBackdrop, qtsplash::ProgressAt(elapsed, updateCheckPending),
-                                         qtsplash::PhaseLabelAt(elapsed), splashDpr));
+    splash.setPixmap(splashScene.Frame(elapsed, qtsplash::ProgressAt(elapsed, updateCheckPending),
+                                       qtsplash::PhaseLabelAt(elapsed)));
     app.processEvents(QEventLoop::AllEvents, 50);
   };
   if (!smoke) { splash.show(); splashClock.start(); app.processEvents(); }
@@ -220,9 +231,11 @@ int main(int argc, char** argv) {
     LoadUserStartupPrefs(window.State());
     // REQ-093: the minimum display time counts from here, so the bar animates for its whole span
     // instead of sitting still while the window above is being built.
-    if (!smoke) { splashClock.restart(); advanceSplash(false); }
+    const QString transparentTourDir = qEnvironmentVariable("GOSURVEY_CAPTURE_TRANSPARENT_DIR");
+    const bool runTour = !transparentTourDir.isEmpty();
+    if (!smoke && !runTour) { splashClock.restart(); advanceSplash(false); }
     crashReporter::SetReportChannel(GOSURVEY_BUILD_CHANNEL);
-    if (!smoke) {
+    if (!smoke && !runTour) {
       // REQ-080: launch the anonymous ping on its own worker immediately; no network result
       // participates in splash timing, update handling, or opening the editor.
       window.EnableTelemetry();
@@ -237,13 +250,18 @@ int main(int argc, char** argv) {
         const bool updateCheckPending = window.UpdateCheckRunning();
         if (!updateCheckPending && splashClock.elapsed() >= qtsplash::kMinimumDisplayMs) break;
         advanceSplash(updateCheckPending);
-        QThread::msleep(15);
+        QThread::msleep(5);  // The frames themselves take most of the time.
       }
       advanceSplash(false);
     }
     window.showMaximized();
     splash.finish(&window);
-    if (smoke) {
+    if (runTour) {
+      QTimer::singleShot(600, &window, [&] {
+        const bool ok = window.RunTransparentTourCapture(transparentTourDir);
+        app.exit(ok ? 0 : 2);
+      });
+    } else if (smoke) {
       QTimer::singleShot(800, &window, [&] {
         QString error;
         const bool ok = window.RunSmokeChecks(error);
@@ -260,7 +278,7 @@ int main(int argc, char** argv) {
       // loads, so a slow open does not push the offer back.
       window.ScheduleInitialUpdateOffer();
       for (const auto& argument : app.arguments().mid(1))
-        if (argument != "--default-style" && argument != "--light-style") { window.OpenDrawing(argument); break; }
+        if (argument != "--default-style" && argument != "--light-style") { window.OpenFile(argument); break; }
       // Load a command-line drawing before deciding whether the Start screen should auto-open
       // What's New. The window is visible now, so startup dialogs have a valid owner.
       window.InitializeStartup();

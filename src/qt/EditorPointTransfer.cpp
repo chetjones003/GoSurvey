@@ -51,28 +51,6 @@ QString SurveyReportsStyleSheet(bool dark) {
     QTabWidget#surveyReportTabs QTabBar {
       background: transparent;
     }
-    QTabWidget#surveyReportTabs QTabBar::tab {
-      background: @n3@;
-      color: @n13@;
-      border: 1px solid @n5@;
-      border-radius: 5px;
-      padding: 4px 12px;
-      margin-right: 4px;
-      font-size: 11px;
-      font-weight: 500;
-    }
-    QTabWidget#surveyReportTabs QTabBar::tab:hover:!selected {
-      background: @n4@;
-      color: @n18@;
-      border-color: @n6@;
-    }
-    QTabWidget#surveyReportTabs QTabBar::tab:selected {
-      background: @n5@;
-      color: @n19@;
-      border: 1px solid @n7@;
-      border-bottom: 2px solid @strong@;
-      font-weight: 600;
-    }
     QPlainTextEdit[surveyReportView="true"] {
       background: transparent;
       color: @n18@;
@@ -88,13 +66,13 @@ QString SurveyReportsStyleSheet(bool dark) {
       margin: 4px 2px 4px 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:vertical {
-      background: rgba(130, 148, 162, 85);
+      background: @scroll@;
       min-height: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:vertical:hover {
-      background: rgba(164, 182, 196, 150);
+      background: @scrollHover@;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::add-line:vertical,
     QPlainTextEdit[surveyReportView="true"] QScrollBar::sub-line:vertical,
@@ -109,13 +87,13 @@ QString SurveyReportsStyleSheet(bool dark) {
       margin: 0 4px 2px 4px;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:horizontal {
-      background: rgba(130, 148, 162, 85);
+      background: @scroll@;
       min-width: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:horizontal:hover {
-      background: rgba(164, 182, 196, 150);
+      background: @scrollHover@;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::add-line:horizontal,
     QPlainTextEdit[surveyReportView="true"] QScrollBar::sub-line:horizontal,
@@ -226,28 +204,6 @@ QString SurveyReportsStyleSheet(bool dark) {
     QTabWidget#surveyReportTabs QTabBar {
       background: transparent;
     }
-    QTabWidget#surveyReportTabs QTabBar::tab {
-      background: @n2@;
-      color: @n14@;
-      border: 1px solid @n4@;
-      border-radius: 5px;
-      padding: 4px 12px;
-      margin-right: 4px;
-      font-size: 11px;
-      font-weight: 500;
-    }
-    QTabWidget#surveyReportTabs QTabBar::tab:hover:!selected {
-      background: @n3@;
-      color: @n18@;
-      border-color: @n5@;
-    }
-    QTabWidget#surveyReportTabs QTabBar::tab:selected {
-      background: @n1@;
-      color: @n20@;
-      border: 1px solid @n5@;
-      border-bottom: 2px solid @strong@;
-      font-weight: 600;
-    }
     QPlainTextEdit[surveyReportView="true"] {
       background: transparent;
       color: @n19@;
@@ -263,13 +219,13 @@ QString SurveyReportsStyleSheet(bool dark) {
       margin: 4px 2px 4px 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:vertical {
-      background: rgba(100, 114, 128, 85);
+      background: @scroll@;
       min-height: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:vertical:hover {
-      background: rgba(80, 94, 108, 145);
+      background: @scrollHover@;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::add-line:vertical,
     QPlainTextEdit[surveyReportView="true"] QScrollBar::sub-line:vertical,
@@ -284,13 +240,13 @@ QString SurveyReportsStyleSheet(bool dark) {
       margin: 0 4px 2px 4px;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:horizontal {
-      background: rgba(100, 114, 128, 85);
+      background: @scroll@;
       min-width: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:horizontal:hover {
-      background: rgba(80, 94, 108, 145);
+      background: @scrollHover@;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::add-line:horizontal,
     QPlainTextEdit[surveyReportView="true"] QScrollBar::sub-line:horizontal,
@@ -609,7 +565,15 @@ void EditorWindow::ShowPointTransfer(bool importing) {
   order->setCurrentIndex(importing ? m_State.surveyImportCsvLayoutIdx : m_State.surveyExportCsvLayoutIdx);
   auto* header = new QCheckBox(importing ? "Skip first row (header)" : "Write header row", &dialog); header->setObjectName("pointFileHeader");
   header->setChecked(importing ? m_State.surveyImportCsvSkipFirstRow : m_State.surveyExportCsvWriteHeader);
-  fields->addRow("Column order", order); fields->addRow(header); layout->addLayout(fields);
+  fields->addRow("Column order", order); fields->addRow(header);
+  auto* autoF2f = new QCheckBox("Auto-run Field-to-Finish after import", &dialog);
+  autoF2f->setObjectName("pointFileAutoF2f");
+  autoF2f->setChecked(m_State.drawing.fieldToFinish.autoRebuild);
+  autoF2f->setVisible(importing);
+  if (importing) {
+    fields->addRow(autoF2f);
+  }
+  layout->addLayout(fields);
   const QFont mono = SurveyReportMonoFont();
   auto* summary = new QPlainTextEdit(&dialog); summary->setObjectName("pointFileValidation"); summary->setReadOnly(true); summary->setMaximumHeight(130);
   summary->setFont(mono); summary->document()->setDocumentMargin(8);
@@ -670,9 +634,11 @@ void EditorWindow::ShowPointTransfer(bool importing) {
       if (!apply->isEnabled()) return;
       if (m_State.surveyImportBadRowCount && QMessageBox::question(&dialog, "Import valid rows", QString("Import %1 valid row(s) and skip %2 invalid or duplicate row(s)?")
           .arg(m_State.surveyImportValidRowCount).arg(m_State.surveyImportBadRowCount), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
-      const bool imported = SurveyCsvImportFile(m_State, m_Log);
+      const bool imported = SurveyCsvImportFile(m_State, m_Log, autoF2f->isChecked());
       summary->setPlainText(QString::fromUtf8(m_State.surveyImportPreviewValidation.c_str())); apply->setEnabled(false);
       if (!imported) summary->appendPlainText("Import did not complete. Check the command history for details.");
+      else if (m_State.drawing.fieldToFinish.autoRebuild && !RunFullFieldReview(m_State).empty())
+        m_State.showFieldReviewDock = true;
     } else {
       if (!sync()) return;
       if (QFileInfo::exists(path->text()) && QMessageBox::question(&dialog, "Replace point file", "Replace the existing point file?", QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;

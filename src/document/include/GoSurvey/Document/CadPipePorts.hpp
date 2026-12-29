@@ -67,12 +67,12 @@ inline bool CadBlockDerivePipePorts(CadBlockDefinition* def) {
   const auto add = [&](const RoundFace& f, std::string name, CadConnectionModeTarget target) {
     CadBlockConnection c;
     c.name = std::move(name);
-    c.x = static_cast<float>(f.centre.x);
-    c.y = static_cast<float>(f.centre.y);
-    c.z = static_cast<float>(f.centre.z);
-    c.nx = static_cast<float>(f.normal.x);
-    c.ny = static_cast<float>(f.normal.y);
-    c.nz = static_cast<float>(f.normal.z);
+    c.x = f.centre.x;
+    c.y = f.centre.y;
+    c.z = f.centre.z;
+    c.nx = f.normal.x;
+    c.ny = f.normal.y;
+    c.nz = f.normal.z;
     c.nominalSize = def->nominalSize;
     CadBlockConnectionMode mode;
     mode.name = "Mode 1";

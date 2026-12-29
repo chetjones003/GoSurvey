@@ -66,6 +66,10 @@ struct RenderTuning {
   int sectionPlaneGripDrag = -1;
   /// REQ-363 / ADR-064 (d) — the online map tiles, drawn first, under everything. Null = no map.
   const std::vector<MapTileDraw>* mapTiles = nullptr;
+  /// The ORTHO / POLAR / tracking guides: world xyz end pairs, drawn right after the grid so all geometry covers
+  /// them. Null or empty = none.
+  const std::vector<double>* guideLines = nullptr;
+  float guideR = 0.47f, guideG = 0.92f, guideB = 0.55f, guideA = 0.4f;
 };
 
 class ViewportRenderer {
@@ -216,10 +220,9 @@ public:
   static unsigned int CreateMapTileTexture(const std::vector<unsigned char>& rgba, int width, int height);
   static void DeleteMapTileTexture(unsigned int texture);
 
-  /// REQ-308 — write the last-rendered viewport image as a 24-bit BMP, downscaled so its longer
-  /// side is at most \p maxDim. Best-effort: returns false and writes nothing on any failure.
-  /// Call right after RenderScene with the same tuning to preserve fine linework against its clear color.
-  [[nodiscard]] bool CaptureThumbnailBmp(const char* pathUtf8, int maxDim, const RenderTuning& tuning) const;
+  /// REQ-308 — write a resolved viewport framebuffer as a 24-bit BMP with a bounded long edge.
+  [[nodiscard]] static bool CaptureThumbnailBmp(const char* pathUtf8, int maxDim, unsigned int framebuffer,
+                                                int width, int height, const RenderTuning& tuning);
 
   /// One library part's geometry, ready to be drawn as a palette thumbnail (ADR-062 / REQ-350).
   ///
@@ -392,6 +395,11 @@ private:
     /// failed" so a missing/corrupt cache is not retried every frame.
     bool diskCacheTried = false;
     pointcloudcache::OpenCache diskCache;
+    /// The deviations \ref diskCacheTried was with, whether that went well or not.
+    std::shared_ptr<const pointcloudcache::DeviationFile> diskCacheTriedWith;
+    /// What the vertices are colored with for PointCloudColorScheme::Comparison (issue #1953).
+    std::shared_ptr<const ScanDeviations> lastDeviations;
+    double lastDeviationTolerance = 0.0;
 
     struct LeafGpuEntry {
       std::int32_t leafNodeIndex = -1;
@@ -413,9 +421,7 @@ private:
     struct LeafReadResult {
       std::int32_t leafNodeIndex = -1;
       bool ok = false;
-      std::vector<double> xyz;
-      std::vector<float> colors;
-      std::vector<float> intensity;
+      pointcloud::PointSet points;
     };
     /// A leaf's `pointcloudcache::ReadLeafPoints` call, moved off the render thread (TASK-270 §14
     /// part 17). Before this existed, a leaf not yet resident was read synchronously inside
@@ -454,7 +460,7 @@ private:
           }
           LeafReadResult r;
           r.leafNodeIndex = idx;
-          r.ok = pointcloudcache::ReadLeafPoints(cache, idx, r.xyz, r.colors, r.intensity);
+          r.ok = pointcloudcache::ReadLeaf(cache, idx, &r.points);
           {
             std::lock_guard<std::mutex> lock(mutex);
             inFlight.erase(idx);
@@ -491,6 +497,7 @@ private:
     /// area, never a "these leaves are full density, those are empty" cliff at the coverage edge —
     /// see TASK-270 part 10. 0 = nothing uploaded yet.
     int lodStride = 0;
+    pointcloud::Slice lodSlice;  ///< the leaves were chosen for
 
     /// The colour scheme the CURRENTLY UPLOADED vertex data (both the preview buffer and every
     /// resident LOD leaf) was baked with. Neither the preview's `anchorStale` gate nor the LOD
@@ -603,6 +610,23 @@ private:
     float shadedAmbient;
   };
   void DrawSolidFilledRegions(const SolidFillPassInput& in);
+  /// The hatches the block inserts place, as a view with these frozen layers at this annotation scale shows them.
+  struct BlockFills {
+    std::vector<std::string> frozenLayers;
+    double annotationScale = 1.0;
+    std::string scaleName;
+    std::vector<CadFilledRegion> regions;
+    std::vector<EntityAttributes> attrs;
+    CadHatchDisplayGeometry patterns;  ///< Parallel to \ref regions; empty for a solid one.
+  };
+  /// Finds or builds the \ref BlockFills of the view being drawn, for this pass and the pattern pass. Every set is
+  /// kept until \p revision changes, so a sheet's viewports do not rebuild each other's.
+  void RefreshBlockFills(const CadExtendedGeometryInput& extended, const std::vector<CadLayerRow>* drawingLayers,
+                         const std::vector<std::string>& frozenLayers, std::uint32_t revision);
+  std::vector<BlockFills> blockFillSets_;
+  std::size_t blockFillSet_ = 0;  ///< The one for the view being drawn.
+  std::uint64_t blockFillSerial_ = 0;
+  std::uint32_t blockFillRevision_ = ~0u;
   /// What the hatch pass (ViewportHatchPass.cpp) reads from the frame being rendered.
   struct HatchPassInput {
     const CadExtendedGeometryInput* extended;
@@ -640,12 +664,15 @@ private:
   std::vector<VcLineBatch> vcLineBatches_;
   std::vector<VcLineBatch> vcCircleBatches_;
   std::uint32_t cachedCadGpuRevision_ = 0xffffffffu;
+  std::vector<std::string> cachedViewportFrozenLayers_;
   double cachedViewAnchorX_ = 0.;
   double cachedViewAnchorY_ = 0.;
   double cachedHalfHd_ = -1.;
   int cachedFbHeight_ = -1;
 
   unsigned int gridProgram_ = 0;
+  unsigned int vaoGuide_ = 0;  ///< the guides' own: the grid's buffer is kept from frame to frame
+  unsigned int vboGuide_ = 0;
   unsigned int vaoGrid_ = 0;
   unsigned int vboGrid_ = 0;
   int gridVertexCount_ = 0;

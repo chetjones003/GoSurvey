@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace {
 
@@ -98,4 +100,124 @@ int AssignBand(double value, const std::vector<double>& upperBounds) {
   if (value == upperBounds.back())
     return static_cast<int>(upperBounds.size()) - 1;
   return -1;
+}
+
+std::vector<TinSurfaceSpike> DetectTinSurfaceSpikes(const std::vector<double>& vertsXyz,
+                                                    const std::vector<std::uint32_t>& indices,
+                                                    double minGradePct, double minNeighborRatio) {
+  std::vector<TinSurfaceSpike> spikes;
+  const std::size_t vCount = vertsXyz.size() / 3;
+  const std::size_t tCount = indices.size() / 3;
+  if (vCount < 4 || tCount < 2 || !(minGradePct > 0.0) || !(minNeighborRatio > 0.0)) return spikes;
+
+  std::vector<double> triGrade(tCount, 0.0);
+  std::vector<std::vector<std::size_t>> vertTris(vCount);
+  std::vector<std::vector<std::uint32_t>> vertNeighbors(vCount);
+
+  auto addNeighbor = [&](std::uint32_t u, std::uint32_t v) {
+    auto& nbrs = vertNeighbors[u];
+    if (std::find(nbrs.begin(), nbrs.end(), v) == nbrs.end()) nbrs.push_back(v);
+  };
+
+  for (std::size_t t = 0; t < tCount; ++t) {
+    const std::uint32_t i0 = indices[t * 3 + 0];
+    const std::uint32_t i1 = indices[t * 3 + 1];
+    const std::uint32_t i2 = indices[t * 3 + 2];
+    if (i0 >= vCount || i1 >= vCount || i2 >= vCount) continue;
+    AnalysisTriangle tri{vertsXyz[i0 * 3 + 0], vertsXyz[i0 * 3 + 1], vertsXyz[i0 * 3 + 2],
+                         vertsXyz[i1 * 3 + 0], vertsXyz[i1 * 3 + 1], vertsXyz[i1 * 3 + 2],
+                         vertsXyz[i2 * 3 + 0], vertsXyz[i2 * 3 + 1], vertsXyz[i2 * 3 + 2]};
+    const double g = TrianglePlaneSlopePct(tri);
+    triGrade[t] = std::isfinite(g) ? g : 1e6;
+    vertTris[i0].push_back(t);
+    vertTris[i1].push_back(t);
+    vertTris[i2].push_back(t);
+    addNeighbor(i0, i1);
+    addNeighbor(i0, i2);
+    addNeighbor(i1, i0);
+    addNeighbor(i1, i2);
+    addNeighbor(i2, i0);
+    addNeighbor(i2, i1);
+  }
+
+  std::unordered_map<std::uint64_t, std::vector<std::size_t>> edgeTris;
+  edgeTris.reserve(tCount * 3);
+  auto edgeKey = [](std::uint32_t a, std::uint32_t b) -> std::uint64_t {
+    const std::uint64_t lo = std::min(a, b);
+    const std::uint64_t hi = std::max(a, b);
+    return (lo << 32) | hi;
+  };
+  for (std::size_t t = 0; t < tCount; ++t) {
+    const std::uint32_t i0 = indices[t * 3 + 0];
+    const std::uint32_t i1 = indices[t * 3 + 1];
+    const std::uint32_t i2 = indices[t * 3 + 2];
+    if (i0 >= vCount || i1 >= vCount || i2 >= vCount) continue;
+    edgeTris[edgeKey(i0, i1)].push_back(t);
+    edgeTris[edgeKey(i1, i2)].push_back(t);
+    edgeTris[edgeKey(i2, i0)].push_back(t);
+  }
+
+  for (std::uint32_t v = 0; v < static_cast<std::uint32_t>(vCount); ++v) {
+    const auto& inc = vertTris[v];
+    const auto& nbrs = vertNeighbors[v];
+    if (inc.empty() || nbrs.size() < 2) continue;
+
+    double maxIncGrade = 0.0;
+    for (std::size_t t : inc) maxIncGrade = std::max(maxIncGrade, triGrade[t]);
+    if (maxIncGrade < minGradePct) continue;
+
+    std::unordered_set<std::size_t> incSet(inc.begin(), inc.end());
+    std::unordered_set<std::size_t> outerSet;
+    for (std::size_t t : inc) {
+      const std::uint32_t i0 = indices[t * 3 + 0];
+      const std::uint32_t i1 = indices[t * 3 + 1];
+      const std::uint32_t i2 = indices[t * 3 + 2];
+      for (const auto& k : {edgeKey(i0, i1), edgeKey(i1, i2), edgeKey(i2, i0)}) {
+        const auto it = edgeTris.find(k);
+        if (it == edgeTris.end()) continue;
+        for (std::size_t nt : it->second) {
+          if (incSet.find(nt) == incSet.end()) outerSet.insert(nt);
+        }
+      }
+    }
+    if (outerSet.empty()) continue;
+
+    std::vector<double> outerGrades;
+    outerGrades.reserve(outerSet.size());
+    for (std::size_t nt : outerSet) outerGrades.push_back(triGrade[nt]);
+    std::sort(outerGrades.begin(), outerGrades.end());
+    const double medianOuter = outerGrades[outerGrades.size() / 2];
+    const double baseline = std::max(medianOuter, 1.0);
+    if (maxIncGrade < minNeighborRatio * baseline) continue;
+
+    std::vector<double> nbrZs;
+    nbrZs.reserve(nbrs.size());
+    for (std::uint32_t nb : nbrs) nbrZs.push_back(vertsXyz[nb * 3 + 2]);
+    std::sort(nbrZs.begin(), nbrZs.end());
+    const double medianNbrZ = nbrZs[nbrZs.size() / 2];
+    const double vz = vertsXyz[v * 3 + 2];
+    const double vDelta = vz - medianNbrZ;
+    bool strictlyOutsideNeighbors = true;
+    double minGap = std::numeric_limits<double>::infinity();
+    for (double nz : nbrZs) {
+      if ((vDelta > 0.0 && vz <= nz) || (vDelta < 0.0 && vz >= nz)) {
+        strictlyOutsideNeighbors = false;
+        break;
+      }
+      minGap = std::min(minGap, std::fabs(vz - nz));
+    }
+    if (!strictlyOutsideNeighbors || !(minGap > 1e-3)) continue;
+
+    TinSurfaceSpike sp;
+    sp.vertexIndex = v;
+    sp.x = vertsXyz[v * 3 + 0];
+    sp.y = vertsXyz[v * 3 + 1];
+    sp.z = vz;
+    sp.maxGradePct = maxIncGrade;
+    sp.neighborMedianGradePct = medianOuter;
+    sp.elevDeltaFromNeighbors = vDelta;
+    spikes.push_back(sp);
+  }
+
+  return spikes;
 }

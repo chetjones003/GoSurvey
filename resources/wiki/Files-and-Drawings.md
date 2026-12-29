@@ -34,6 +34,59 @@ Tabs can be hidden with **Settings → Display → Display File Tabs**.
 
 ---
 
+## Projects
+
+A project keeps a job's drawings, survey points, PDFs and scans in one folder, with one coordinate system.
+
+Choose **New project** on the Start page to create one. Only the name is required:
+
+| On the New Project form | What it does |
+|---|---|
+| **Name**, **Job number**, **Client**, **Location** | Say what the job is. Clients and locations from your other projects are offered as you type |
+| **Save in** | The folder the project's own folder is created in. It starts at the folder of your last project |
+| **Settings from** | Copies the settings of an earlier project, or starts from the standard ones |
+| **Coordinates** | Type part of a coordinate system's name or code and pick it from the list. Clear the field to choose later |
+| **Units** | Follow the coordinate system you pick. A note appears if you change them to something else |
+| **Bring in what you already have** | Drop or browse for DWG drawings, CSV or TXT point files, PDFs and scans. Each one says what will happen to it |
+
+Files are copied, and the points in a point file are added to the project's shared points; the originals are only read.
+A point file shows its first point, so you can check that the northing and easting are the right way round and change
+the column order if not. A point number already used for a different point gets a new number, so both are kept; an exact repeat of a
+point is left out. A drawing in
+another coordinate system or unit is converted as it is copied. If a file cannot come in, untick it or fix it.
+
+If anything fails while the project is being created, nothing is left behind and the form keeps what you typed.
+Change the job number, client or location later under **Details** in [[Commands/projectsettings]].
+
+Every drawing of a project shows the same points, but **each drawing keeps its own point styles, label styles and
+label positions**. Restyling a point in one drawing leaves the others as they are. A drawing knows a
+shared point by its number, so if the point is renumbered while a drawing is closed, that drawing shows it in the
+default style.
+
+Opening a project shows its **Home** page. No drawing is created, and the project stays open until you close
+its Home tab.
+
+| On the Home page | What it does |
+|---|---|
+| **Drawings** | Click a card to open the drawing. **New drawing** and **Add existing…** add one to the project. Right-click a card for **Show in folder** |
+| **Needs attention** | Lists what could cause trouble later, with its fix: **Save** unsaved changes, **Find…** or **Remove** a missing file, **Copy in** files outside the project folder, **Add…** files found in the folder |
+| **Turnovers** | Every past turnover, compared with the files as they are now: **Still current**, or which files changed since. **Show** opens the folder with its ZIP file; see [[Commands/turnover]] |
+| **Survey points** | Opens the points every drawing shares, or imports more from a point file |
+| **Files** | The project's PDFs, point clouds and other files. Click a count to list them |
+| **Open folder**, **Settings…**, **Share…**, **Create turnover** | Open the project folder, [[Commands/projectsettings]], [[Commands/packproject]] and [[Commands/turnover]] |
+
+To send the whole project to a coworker, choose **Share…**. It makes one `.gspack` file that they double-click
+to open the project; see [[Commands/packproject]] and [[Commands/openpack]]. Double-clicking a project's
+`.gsproj` file opens it too.
+
+**Remove** only takes a missing file off the project's list; nothing on disk is deleted. **Find…** copies the
+file you choose to the place the project expects it.
+
+Closing the Home tab closes the project's drawings first and asks about unsaved changes. **Cancel** keeps the
+project open. While someone else has the project open, it opens read-only and its Home page says so.
+
+---
+
 ## New, Open, Save
 
 | Action | How | Behaviour |
@@ -78,7 +131,7 @@ disk for the next offer.
 
 The standalone **New Drawing** chooser offers **Blank Drawing** and `.gst` templates discovered in
 the bundled and personal template folders. Selecting a template loads its content into a fresh
-drawing tab; it does not modify the source template. If a drawing in an open project is active,
+drawing tab; it does not modify the source template. If a project's Home page or one of its drawings is active,
 creating a new drawing starts empty with that project's defaults and skips the standalone chooser.
 
 Use **File → Save as Template…** to save reusable setup from the current drawing. Templates keep

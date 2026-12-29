@@ -2,6 +2,7 @@
 #include "CadCommandsInternal.hpp"  // ComputeSelectionFromRect
 #include "CadDynInput.hpp"
 #include "CadSnap.hpp"
+#include "ViewportPickPolicy.hpp"
 #include "CadPropertyEdit.hpp"
 #include "CadRubberPreview.hpp"
 #include "pipe/CadPipeCommands.hpp"
@@ -214,6 +215,35 @@ TEST_CASE("PIPERUN typed length follows a live object snap, not the compass", "[
   CHECK(pipe->draftVerts[4] == Catch::Approx(3.0).margin(1e-4));
 }
 
+TEST_CASE("PIPERUN's compass stops at 45 degrees and turns level with the last point", "[editor][piperun]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  CHECK_FALSE(CadPipeRunCompassPlane(st));
+  auto session = std::make_unique<stepengine::PipeRunSession>();
+  session->phase = stepengine::PipeRunPhase::WaitNextPoint;
+  session->draftVerts = {1.0, 2.0, 0.0, 1.0, 2.0, 4.0};
+  stepengine::BeginSession(st, std::move(session), false);
+  st.pipeRunCompassOn = true;
+  st.polarIncrementDeg = 90.0;
+  const auto plane = CadPipeRunCompassPlane(st);
+  REQUIRE(plane);
+  CHECK(plane->point.z == Catch::Approx(4.0));
+  CHECK(plane->normal.z == Catch::Approx(1.0));
+
+  st.uiCursorWorldX = 6.0;
+  st.uiCursorWorldY = 6.6;  // 42.6 degrees off the anchor
+  REQUIRE(HandlePipeRunTextInput("10", st, log));
+  const auto* pipe = st.sessionAs<stepengine::PipeRunSession>();
+  REQUIRE(pipe);
+  REQUIRE(pipe->draftVerts.size() == 9);
+  CHECK(pipe->draftVerts[6] == Catch::Approx(1.0 + 10.0 / std::sqrt(2.0)));
+  CHECK(pipe->draftVerts[7] == Catch::Approx(2.0 + 10.0 / std::sqrt(2.0)));
+  CHECK(pipe->draftVerts[8] == Catch::Approx(4.0));
+
+  st.pipeRunCompassOn = false;
+  CHECK_FALSE(CadPipeRunCompassPlane(st));
+}
+
 TEST_CASE("Dimension size overrides edit, clear, undo, and track drawn label placement (issue #1676)",
           "[editor][dimension]") {
   AppCommandState st;
@@ -341,6 +371,41 @@ TEST_CASE("RECT previews the typed length and width from the first corner", "[ed
   CHECK(corner.y == 15);
   dyninput::EditText(g, 1, "abc");
   CHECK_FALSE(CadDynInputTypedCorner(st, prompt, g, live, &corner));
+}
+
+TEST_CASE("A click ignores a line or a text on a layer that is off or frozen", "[editor]") {
+  AppCommandState st;
+  CadLayerRow layer;
+  layer.name = "Notes";
+  st.drawing.drawingLayerTable.push_back(layer);
+  EntityAttributes attrs;
+  attrs.layer = "Notes";
+  st.drawing.userLinesFlat = {0.f, 0.f, 0.f, 10.f, 0.f, 0.f};
+  st.drawing.userLineAttrs.push_back(attrs);
+  CadAnnotation text;
+  text.kind = CadAnnotation::Kind::Text;
+  text.text = "NOTE";
+  text.insX = 0.0;
+  text.insY = 50.0;
+  text.plottedHeightInches = 1.0;
+  st.drawing.cadAnnotations.push_back(text);
+  st.drawing.cadAnnotationAttrs.push_back(attrs);
+
+  const auto pickLine = [&] {
+    SelectedEntity hit{};
+    double d2 = 0.0;
+    return PickClosestCadEntity(st, 5.0, 0.1, 0.5, &hit, &d2);
+  };
+  const auto pickText = [&] { return PickCadAnnotationAt(0.1, 50.1, st, 50.f, 800.0, nullptr); };
+  CHECK(pickLine());
+  CHECK(pickText() == 0);
+  st.drawing.drawingLayerTable.back().on = false;
+  CHECK_FALSE(pickLine());
+  CHECK(pickText() == -1);
+  st.drawing.drawingLayerTable.back().on = true;
+  st.drawing.drawingLayerTable.back().frozen = true;
+  CHECK_FALSE(pickLine());
+  CHECK(pickText() == -1);
 }
 
 TEST_CASE("Quick TRIM and box selection ignore hidden-layer linework inside visible blocks (issue #1624)",
@@ -881,4 +946,59 @@ TEST_CASE("A grip shared by a locked and an unlocked object moves only the unloc
   CHECK(st.entityGripWhich == 0);
   CHECK(st.entityGripCompanions.empty());  // the locked line's end does not follow
   CHECK(log.empty());
+}
+
+TEST_CASE("A click made while the pointer moves is not a drag", "[editor][selection]") {
+  CHECK_FALSE(ViewportPressWasDrag(0.0, 5000.0));   // held still
+  CHECK_FALSE(ViewportPressWasDrag(7.9, 5000.0));   // hand tremor
+  CHECK(ViewportPressWasDrag(8.0, kViewportDragHoldMs));
+  CHECK_FALSE(ViewportPressWasDrag(300.0, kViewportDragHoldMs - 1.0));  // clicked in passing
+}
+
+TEST_CASE("In Shaded, a solid's face is picked over another solid's hidden edge behind it", "[pick]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  for (const char* line : {"VS SHADED", "BOX 0,0,0 12 8 2", "BOX 4.5,3,2 3 2 1.5"}) {  // centred on their points
+    char buf[256];
+    std::snprintf(buf, sizeof buf, "%s", line);
+    ProcessCommandLineSubmit(buf, sizeof buf, st, log);
+  }
+  REQUIRE(st.drawing.cadSolids.size() == 2);
+  RefreshSolidDisplayGeometry(st);
+
+  // Through the small box's east face at (6, 3.2, 2), then the big box's far top edge at (5.5, 4, 1).
+  const ray3d::Vec3 dir = ray3d::Normalize({-0.5, 0.8, -1.0});
+  const ray3d::Ray ray{ray3d::Sub({6.0, 3.2, 2.0}, ray3d::Scale(dir, 50.0)), dir};
+  ViewportPickRequest rq;
+  rq.orbitRay = &ray;
+  rq.eyeRay = ray;
+  rq.eyeRayValid = true;
+  rq.lineTol = 0.1;
+  rq.orthoHalfH = 7.f;
+  rq.viewportHeightPx = 640.f;
+  rq.modelSpace = true;
+  const ViewportPickResult hit = ResolveViewportPick(st, rq);
+  CHECK(hit.entity.type == SelectedEntity::Type::Solid);
+  CHECK(hit.entity.index == 1);
+}
+
+TEST_CASE("Where a polyline crosses the cursor twice, its nearer piece decides what is in front", "[pick]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  // The far piece comes first in the polyline; the line lies between the two.
+  for (const char* line : {"3DPOLY", "-5,0,0", "5,0,0", "0,-5,10", "0,5,10", "", "LINE", "-5,-5,5", "5,5,5", ""}) {
+    char buf[256];
+    std::snprintf(buf, sizeof buf, "%s", line);
+    ProcessCommandLineSubmit(buf, sizeof buf, st, log);
+  }
+  REQUIRE(st.drawing.userPolylineOffsets.size() == 2);
+  REQUIRE(st.drawing.lineCount() == 1);
+  const ray3d::Ray ray{{0.0, 0.0, 50.0}, {0.0, 0.0, -1.0}};
+  std::vector<CadPickCandidate> candidates;
+  SelectedEntity hit;
+  double d2 = 0.0;
+  REQUIRE(PickClosestCadEntity(st, 0.0, 0.0, 0.1, &hit, &d2, &ray, &candidates));
+  REQUIRE(candidates.size() == 2);
+  REQUIRE(PickCadEntityByDepth(candidates, &hit, &ray));
+  CHECK(hit.type == SelectedEntity::Type::Polyline);
 }

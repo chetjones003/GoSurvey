@@ -153,8 +153,8 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
   if (hdr == nullptr || table.cols <= 0)
     return false;
   const int rows = CadTableRowCount(table);
-  const float w = std::max(table.width, 1.e-3f);
-  const float h = std::max(table.height, 1.e-3f);
+  const double w = std::max<double>(table.width, 1.0e-3);
+  const double h = std::max<double>(table.height, 1.0e-3);
   const auto* tableStyle = CadTableFindStyle(st.drawing.tableStyles, table.styleName);
   const std::map<std::string, std::string> emptyProperties;
   const auto& properties = tableStyle ? tableStyle->props : emptyProperties;
@@ -164,13 +164,13 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
   // Where a table-local point stands: in the table's own plane when it is tilted (issue #1700).
   const bool tiltedTable = CadTableTilted(table);
   const ucs::Ucs tablePlane = CadTablePlaneAxes(table);
-  auto worldLocal = [&](float lx, float ly, dwg_point_3d* p) {
+  auto worldLocal = [&](double lx, double ly, dwg_point_3d* p) {
     const ray3d::Vec3 q = CadTableLocalToPoint3(table, lx, ly);
     p->x = q.x + ox;
     p->y = q.y + oy;
     p->z = q.z;
   };
-  auto seg = [&](float lx0, float ly0, float lx1, float ly1) {
+  auto seg = [&](double lx0, double ly0, double lx1, double ly1) {
     dwg_point_3d a{}, b{};
     worldLocal(lx0, ly0, &a);
     worldLocal(lx1, ly1, &b);
@@ -179,13 +179,13 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
         tw.Apply(e->parent, *attr);
   };
   for (int r = 0; r <= rows; ++r) {
-    const float ly = CadTableBandBoundary(table.rowWeights, rows, r, h);
-    seg(0.f, ly, w, ly);
+    const double ly = CadTableBandBoundary(table.rowWeights, rows, r, h);
+    seg(0.0, ly, w, ly);
   }
   for (int c = 0; c <= table.cols; ++c) {
-    const float lx = CadTableBandBoundary(table.columnWeights, table.cols, c, w);
-    const float top = table.mergeTitleRow && c > 0 && c < table.cols ?
-        CadTableBandBoundary(table.rowWeights, rows, 1, h) : 0.f;
+    const double lx = CadTableBandBoundary(table.columnWeights, table.cols, c, w);
+    const double top = table.mergeTitleRow && c > 0 && c < table.cols ?
+        CadTableBandBoundary(table.rowWeights, rows, 1, h) : 0.0;
     seg(lx, top, lx, h);
   }
   std::vector<CadTableCellRect> cells;
@@ -196,18 +196,19 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
     if (local.x1 <= local.x0 || local.y1 <= local.y0) continue;
     const auto row = ci / static_cast<std::size_t>(table.cols);
     const auto kind = rowKind(row);
-    const double height = row < table.rowTextHeightsInches.size() ? table.rowTextHeightsInches[row] : table.plottedHeightInches;
-    const double textH = std::max(1.e-3, StyleNumber(properties, kind + ".textHeight", height) * modelUnitsPerPlottedInch);
-    const std::string alignment = StyleProperty(properties, kind + ".alignment", table.mergeTitleRow && row == 0 ? "Middle Center" : "Top Left");
+    const double styleHeight = StyleNumber(properties, kind + ".textHeight", table.plottedHeightInches);
+    const double textH = std::max(1.e-3, CadTableCellTextHeight(table, ci, styleHeight) * modelUnitsPerPlottedInch);
+    const std::string alignment = CadTableCellAlignment(
+        table, ci, StyleProperty(properties, kind + ".alignment", table.mergeTitleRow && row == 0 ? "Middle Center" : "Top Left"));
     const int horizontal = alignment.find("Center") != std::string::npos ? 1 : alignment.find("Right") != std::string::npos ? 2 : 0;
     const int vertical = alignment.find("Middle") != std::string::npos ? 1 : alignment.find("Bottom") != std::string::npos ? 2 : 0;
-    const float marginX = static_cast<float>(StyleNumber(properties, kind + ".horizontalMargin", 0) * modelUnitsPerPlottedInch);
-    const float marginY = static_cast<float>(StyleNumber(properties, kind + ".verticalMargin", 0) * modelUnitsPerPlottedInch);
+    const double marginX = static_cast<double>(StyleNumber(properties, kind + ".horizontalMargin", 0) * table.styleMarginScale * modelUnitsPerPlottedInch);
+    const double marginY = static_cast<double>(StyleNumber(properties, kind + ".verticalMargin", 0) * table.styleMarginScale * modelUnitsPerPlottedInch);
     // Down the page, whichever way the rows run (issue #1700).
-    const float marginDown = table.localYFlipped ? -marginY : marginY;
+    const double marginDown = table.localYFlipped ? -marginY : marginY;
     dwg_point_3d p{};
-    worldLocal(horizontal == 1 ? (local.x0 + local.x1) * .5f : horizontal == 2 ? local.x1 - marginX : local.x0 + marginX,
-               vertical == 1 ? (local.y0 + local.y1) * .5f
+    worldLocal(horizontal == 1 ? (local.x0 + local.x1) * .5 : horizontal == 2 ? local.x1 - marginX : local.x0 + marginX,
+               vertical == 1 ? (local.y0 + local.y1) * .5
                : vertical == 2 ? CadTableCellTextBottom(table, local) - marginDown
                                : CadTableCellTextTop(table, local) + marginDown, &p);
     const CadFieldContext fctx = CadFieldContextFromState(st);
@@ -221,7 +222,7 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
       else if (ch != '\r')
         flat += ch;
     }
-    if (Dwg_Entity_MTEXT* mt = dwg_add_MTEXT(hdr, &p, std::max<double>(local.x1 - local.x0, 1.e-3), flat.c_str())) {
+    if (Dwg_Entity_MTEXT* mt = dwg_add_MTEXT(hdr, &p, std::max<double>(local.x1 - local.x0 - 2.0 * marginX, 1.e-3), flat.c_str())) {
       mt->text_height = textH;
       mt->attachment = static_cast<BITCODE_BS>(vertical * 3 + horizontal + 1);
       if (const auto* style = CadTableFindStyle(st.drawing.tableStyles, table.styleName)) {
@@ -343,8 +344,8 @@ static bool WriteNativeTable(const AppCommandState& st, const CadTable& table, D
   native->break_rows[0].parent = native.get();
   native->fdata.cellstyle.type = 4;
 
-  const float w = std::max(1.e-3f, table.width);
-  const float h = std::max(1.e-3f, table.height);
+  const double w = std::max<double>(1.0e-3, table.width);
+  const double h = std::max<double>(1.0e-3, table.height);
   for (int c = 0; c < cols; ++c) {
     auto& col = data.cols[c];
     col.parent = &data;
@@ -377,6 +378,12 @@ static bool WriteNativeTable(const AppCommandState& st, const CadTable& table, D
       cell.row_parent = &row;
       cell.cellstyle.type = 1;
       const std::size_t index = static_cast<std::size_t>(r) * cols + c;
+      if (index < table.cellAlignments.size() && table.cellAlignments[index] > 0) {
+        auto& style = cell.cellstyle;
+        style.data_flags = 1;
+        style.property_override_flags = style.content_format.property_override_flags = kDwgCellAlignmentOverride;
+        style.content_format.cell_alignment = static_cast<BITCODE_BL>(table.cellAlignments[index]);
+      }
       if (index >= table.cells.size() || table.cells[index].empty())
         continue;
       cell.cell_contents = static_cast<Dwg_TableCellContent*>(std::calloc(1, sizeof(Dwg_TableCellContent)));
@@ -386,6 +393,11 @@ static bool WriteNativeTable(const AppCommandState& st, const CadTable& table, D
       auto& content = cell.cell_contents[0];
       content.parent = &cell;
       content.type = 1;  // literal cell value
+      if (index < table.cellTextHeightsInches.size() && table.cellTextHeightsInches[index] > 0.0) {
+        content.has_content_format_overrides = 1;
+        content.content_format.property_override_flags = kDwgCellTextHeightOverride;
+        content.content_format.text_height = table.cellTextHeightsInches[index] * modelUnitsPerPlottedInch;
+      }
       auto& value = content.value;
       value.format_flags = 6;  // AutoCAD's text value flags
       value.data_type = 4;     // UTF-16 string
@@ -413,7 +425,7 @@ static bool WriteNativeTable(const AppCommandState& st, const CadTable& table, D
   if (cache == nullptr || dwg_add_BLOCK(cache, cacheName.c_str()) == nullptr)
     return false;
   CadTable cacheTable = table;
-  cacheTable.insX = cacheTable.insY = cacheTable.insZ = cacheTable.rotationRad = 0.f;
+  cacheTable.insX = cacheTable.insY = cacheTable.insZ = cacheTable.rotationRad = 0.0;
   const BITCODE_HV cacheHandle = BlockHeaderObjectHandle(cache);
   if (!WriteCadTable(st, cacheTable, cache, tw, nullptr, nullptr, cacheHandle, 0.0, 0.0, modelUnitsPerPlottedInch) ||
       dwg_add_ENDBLK(cache) == nullptr)
@@ -656,7 +668,7 @@ bool WriteStraightPipeRunAsCylinder(const AppCommandState& st, const CadPipeRun&
   if (run.vertsXyz.size() != 6)
     return false;
   double odFeet = 0.0;
-  if (!CadPipeNominalOdFeet(run.nominalSize, &odFeet))
+  if (!CadPipeRunOdFeet(run, &odFeet))
     return false;
   const double r = odFeet * 0.5;
   if (!(r > 0.0))
@@ -711,7 +723,7 @@ size_t CountSkippedPipeRuns(const AppCommandState& st) {
     }
     if (!canExport && run.vertsXyz.size() == 6) {
       double odFeet = 0.0;
-      if (CadPipeNominalOdFeet(run.nominalSize, &odFeet) && odFeet > 0.0)
+      if (CadPipeRunOdFeet(run, &odFeet) && odFeet > 0.0)
         canExport = true;
     }
     if (!canExport)

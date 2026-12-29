@@ -177,8 +177,8 @@ DIMLINEAR — distance between extension points along the dimension line; third 
 1. **First extension point**
 2. **Second extension point**
 3. **Dimension line position** — a live dimension preview follows the cursor. Moving the cursor chooses
-   the orientation. Typing **`H`** locks it horizontal and **`V`** locks it vertical; moving the cursor
-   again unlocks.
+   the orientation. Typing **`H`** locks it horizontal and **`V`** locks it vertical, wherever the
+   cursor goes, until you place the dimension, type the other letter, or type `R`.
    Typing **`R`** (Rotated) asks for the **angle of the dimension line**; the dimension then measures
    the distance along that angle, wherever you place the line.
 
@@ -200,6 +200,10 @@ and **New…** open a seven-tab editor with a preview on every tab: **Lines**, *
 Named dimension styles are saved in drawing data and mapped to DWG `DIMSTYLE` records; see
 [[Commands/dimsty]] for the current AutoCAD compatibility limits. Each dimension is measured and
 redrawn with its own style, not the current one.
+
+A dimension from an AutoCAD drawing can carry its own **text**, **dimension line** and **extension line**
+colors and its own **angle format and precision** over its style. GoSurvey shows them, plots them, and
+writes them back to DWG. Giving the dimension another style in [[Properties]] clears them.
 
 ### Multileader styles
 
@@ -234,17 +238,19 @@ DIMANGULAR: Arc radius (bisector) | click | X,Y | @ from vertex | ESC
 1. **Vertex**
 2. **First ray point**
 3. **Second ray point**
-4. **Arc position** — sets the radius of the dimension arc along the bisector
+4. **Arc position** — sets the radius of the dimension arc, and which side of the rays is measured
 
 ### Text and angle size
 
 Linear and aligned dimension text reads upright whichever way the extension points are picked. Angular
-dimension text is always horizontal, and an angular dimension measures up to 180 degrees. See
-[[Known Limitations]].
+dimension text is always horizontal. An angular dimension measures the side of its rays the arc is put on, so an arc
+outside them reads over 180 degrees.
 
 ### Editing dimensions
 
-Select a dimension and drag its grips to move the dimension line or the text. Properties shows its
+Select a dimension and drag its grips to move the dimension line or the text. Dragging a measured point leaves the
+dimension line running through the end it had at the second point, as in AutoCAD, and leaves text you placed yourself
+where you put it. Properties shows its
 layer, colour, label position, and optional one-off **Text height** and **Arrow size** overrides in
 **model units** (leave blank to follow the dimension style). Overrides stay fixed in model units at
 every annotation scale, and undo restores any override change. See [[Properties]].

@@ -51,7 +51,7 @@ TEST_CASE("Rw5Import: closed-loop traverse from the sample fixture", "[rw5][REQ-
     CHECK(td.legs[0].vertAngleDeg == Approx(90.0));
 
     CHECK(td.legs[1].horizAngleDeg == Approx(240.0));
-    CHECK(td.legs[2].horizAngleDeg == Approx(78.8333).margin(1e-3));
+    CHECK(td.legs[2].horizAngleDeg == Approx(78.0 + 50.0 / 60.0).margin(1e-9));
     CHECK(td.legs[2].stationId == td.startStationId);
 
     ComputeTraverse(td);
@@ -124,7 +124,7 @@ TEST_CASE("Rw5Import: comments and a Job/Mode header are accepted", "[rw5][REQ-4
     REQUIRE(td.legs.size() == 1);
 }
 
-TEST_CASE("Rw5Import: MO declaring meters (UN1) is a defined gap", "[rw5][REQ-407]") {
+TEST_CASE("Rw5Import: MO declaring meters (UN1) converts every length to feet", "[rw5][REQ-407]") {
     const std::string text =
         "MO,AD0,UN1,SF1.00000000,EC1,EO0.0,AU0\n"
         "OC,OP1,N 1000.00000,E 1000.00000\n"
@@ -134,8 +134,16 @@ TEST_CASE("Rw5Import: MO declaring meters (UN1) is a defined gap", "[rw5][REQ-40
 
     TraverseData td;
     std::string err;
-    CHECK_FALSE(Rw5Import(path.c_str(), td, err));
-    CHECK(err.find("meters") != std::string::npos);
+    REQUIRE(Rw5Import(path.c_str(), td, err));
+    CHECK(td.startEasting == Approx(1000.0 / 0.3048).margin(1e-9));
+    CHECK(td.legs[0].slopeDist == Approx(100.0 / 0.3048).margin(1e-9));
+
+    // A later MO that does not mention units leaves them alone.
+    std::string twice = text;
+    twice.insert(twice.find("TR,"), "MO,AD0,SF1.00000000\n");
+    TraverseData again;
+    REQUIRE(Rw5Import(WriteRw5Fixture("meters-twice.rw5", twice).c_str(), again, err));
+    CHECK(again.legs[0].slopeDist == Approx(100.0 / 0.3048).margin(1e-9));
 }
 
 TEST_CASE("Rw5Import: GPS/GNSS records are a defined gap", "[rw5][REQ-407]") {

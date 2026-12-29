@@ -35,8 +35,13 @@ function(gosurvey_enable_unity target)
   endif()
 endfunction()
 
+# Losing precision is a build error in our own code (issue #1906): 4244 and 4305 fire on every implicit
+# double -> float conversion. Coordinates, distances and angles are double from input to file; only the
+# GPU, PDFium, pixel and colour boundaries are float, and each says so with a static_cast. Do not turn
+# these off to get a build through: every past bearing/distance bug was one of these conversions.
+# Tests are exempt, they compare against float literals.
+#
 # /W4 /permissive- with the warnings this codebase triggers by design disabled (coding standards §11):
-#   4244 4305  double -> float: geometry is stored in float after a double world -> local subtraction
 #   4267 4245  size_t and signed/unsigned at Win32 and third-party API boundaries
 #   4456-4459  shadowing (style, not a bug)
 #   4200       zero-sized arrays in LibreDWG's public dwg.h
@@ -45,7 +50,14 @@ endfunction()
 function(gosurvey_target_warnings target)
   cmake_parse_arguments(W "TEST" "" "" ${ARGN})
   target_compile_options(${target} PRIVATE
-    /W4 /permissive- /wd4244 /wd4305 /wd4267 /wd4245 /wd4456 /wd4457 /wd4458 /wd4459 /wd4200)
+    /W4 /permissive- /wd4267 /wd4245 /wd4456 /wd4457 /wd4458 /wd4459 /wd4200)
+  if(W_TEST)
+    target_compile_options(${target} PRIVATE /wd4244 /wd4305)
+  else()
+    target_compile_options(${target} PRIVATE /we4244 /we4305)
+    # Qt's headers turn 4244 off for every file that includes them unless this is defined.
+    target_compile_definitions(${target} PRIVATE QT_CC_WARNINGS)
+  endif()
   target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
   if(GOSURVEY_ENABLE_ANALYZE)
     target_compile_options(${target} PRIVATE

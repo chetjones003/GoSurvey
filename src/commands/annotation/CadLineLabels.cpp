@@ -86,22 +86,17 @@ double DirectionDeg(const AppCommandState& st, const double a[3], const double b
   if (!ga.ok || !gb.ok) return plain;
   const double gridAz = AzimuthDeg(gb.x - ga.x, gb.y - ga.y);
   if (north == North::Grid) return gridAz;
-  // True north at the midpoint, seen in the grid: step a little north in latitude and back to grid.
+  // True north at the midpoint, seen in the grid: from as far south of it to as far north. The step is long
+  // enough (0.7 mile) to bury the last figures of the zone conversion, and even, so the meridian's bend cancels.
+  constexpr double kStepDeg = 0.01;
   const std::string& zone = st.drawing.drawingSettings.zoneCode;
   const double me = 0.5 * (ga.x + gb.x), mn = 0.5 * (ga.y + gb.y);
   const geo::GeoResult ll = geo::GridToLatLong(zone, me, mn);
   if (!ll.ok) return gridAz;
-  const geo::GeoResult up = geo::LatLongToGrid(zone, ll.x, ll.y + 1.e-4);
-  if (!up.ok) return gridAz;
-  return Normalize360(gridAz - AzimuthDeg(up.x - me, up.y - mn));
-}
-
-std::string DistanceText(const AppCommandState& st, double length) {
-  const std::string text = FormatLinear(length, st.displayLinearPrecision);
-  const int units = st.drawing.drawingInsUnits;
-  if (units == 2 || units == 21) return text + "'";  // feet and US survey feet: the surveyor's foot mark
-  const std::string abbrev = CadDrawingInsUnitsAbbrev(units);
-  return abbrev.empty() ? text : text + " " + abbrev;
+  const geo::GeoResult up = geo::LatLongToGrid(zone, ll.x, ll.y + kStepDeg);
+  const geo::GeoResult down = geo::LatLongToGrid(zone, ll.x, ll.y - kStepDeg);
+  if (!up.ok || !down.ok) return gridAz;
+  return Normalize360(gridAz - AzimuthDeg(up.x - down.x, up.y - down.y));
 }
 
 std::string MeasureText(const AppCommandState& st, Measure m, North north, const double a[3], const double b[3]) {
@@ -118,7 +113,7 @@ std::string MeasureText(const AppCommandState& st, Measure m, North north, const
       angle.clockwise = true;
       angle.baseDeg = 0.0;
       return FormatBearing(DirectionDeg(st, a, b, north), angle);
-    case Measure::Distance: return DistanceText(st, run);
+    case Measure::Distance: return LineLabelDistanceText(st, run, st.displayLinearPrecision);
     case Measure::Grade:
       return run > 1.e-9 ? FormatLinear(rise / run * 100.0, st.displayLinearPrecision) + "%" : "Vertical";
     case Measure::Slope:
@@ -162,12 +157,12 @@ bool ViewPolyline(const AppCommandState& st, int pl, PolylineView* out) {
 }
 
 /// Segment \p segment of \p view. False when there is no such segment; \p bulge is non-zero when it is an arc.
-bool PolylineSegment(const AppCommandState& st, const PolylineView& view, int segment, Segment* out, float* bulge) {
+bool PolylineSegment(const AppCommandState& st, const PolylineView& view, int segment, Segment* out, double* bulge) {
   if (segment < 0 || segment >= view.segments) return false;
   const auto& d = st.drawing;
   const std::size_t v0 = static_cast<std::size_t>(view.begin + segment);
   const std::size_t v1 = static_cast<std::size_t>(view.begin + (segment + 1) % view.count);
-  *bulge = v0 < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[v0] : 0.f;
+  *bulge = v0 < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[v0] : 0.0;
   std::copy(&d.userPolylineVerts[v0 * 3], &d.userPolylineVerts[v0 * 3] + 3, out->a);
   std::copy(&d.userPolylineVerts[v1 * 3], &d.userPolylineVerts[v1 * 3] + 3, out->b);
   return true;
@@ -179,11 +174,11 @@ int NearestSegment(const AppCommandState& st, const PolylineView& view, double x
   double bestD2 = 0.0;
   for (int i = 0; i < view.segments; ++i) {
     Segment s;
-    float bulge = 0.f;
+    double bulge = 0.0;
     if (!PolylineSegment(st, view, i, &s, &bulge)) continue;
     double d2 = 0.0;
     const BulgeArcSpan span =
-        bulge != 0.f ? BulgeArc(s.a[0], s.a[1], s.b[0], s.b[1], static_cast<double>(bulge)) : BulgeArcSpan{};
+        bulge != 0.0 ? BulgeArc(s.a[0], s.a[1], s.b[0], s.b[1], static_cast<double>(bulge)) : BulgeArcSpan{};
     if (span.valid) {
       d2 = PointArcDistanceSq(x, y, span);
     } else {
@@ -231,8 +226,8 @@ bool ResolveSegment(const AppCommandState& st, const LineRef& ref, CadLineLabelL
   if (!ViewPolyline(st, ref.index, &view)) return false;
   if (link.vertexCount != 0 && link.vertexCount != view.count) link.segment = NearestSegment(st, view, x, y);
   link.vertexCount = view.count;
-  float bulge = 0.f;
-  return PolylineSegment(st, view, link.segment, out, &bulge) && bulge == 0.f;
+  double bulge = 0.0;
+  return PolylineSegment(st, view, link.segment, out, &bulge) && bulge == 0.0;
 }
 
 /// The text of part \p part of a label: a one-line style has only part 0; an "over" style has its top
@@ -264,23 +259,23 @@ Placed PlaceLabel(const AppCommandState& st, CadAnnotation& label, const Segment
   CadAnnotation placed = label;
   placed.kind = CadAnnotation::Kind::Mtext;
   placed.text = text;
-  placed.rotationRad = static_cast<float>(angle);
-  const float h = std::max(CadAnnotationHeightWorld(placed, st.drawing.modelUnitsPerPlottedInch), 1.e-6f);
+  placed.rotationRad = angle;
+  const double h = std::max<double>(CadAnnotationHeightWorld(placed, st.drawing.modelUnitsPerPlottedInch), 1.e-6f);
   // Part 0 stands on the line (bottom centre), part 1 hangs under it (top centre), a little clear of it.
   const bool under = link.part == 1;
   placed.mtextAttach = under ? 2 : 8;
   const double lift = (under ? -0.5 : 0.5) * h;
-  placed.insX = static_cast<float>(s.a[0] + t * dx - lift * std::sin(angle));
-  placed.insY = static_cast<float>(s.a[1] + t * dy + lift * std::cos(angle));
-  placed.insZ = static_cast<float>(s.a[2] + t * (s.b[2] - s.a[2]));
+  placed.insX = s.a[0] + t * dx - lift * std::sin(angle);
+  placed.insY = s.a[1] + t * dy + lift * std::cos(angle);
+  placed.insZ = s.a[2] + t * (s.b[2] - s.a[2]);
   // A frame wide enough never to wrap: the text is centred in it.
-  float width = (static_cast<float>(text.size()) + 2.f) * h;
+  double width = (static_cast<double>(text.size()) + 2.0) * h;
   if (st.measureAnnotationText) {
     float pw = 0.f, ph = 0.f;
     st.measureAnnotationText(100.f, text, placed.fontFamily, &pw, &ph);
-    if (pw > 0.f) width = std::max(width, pw * h / 100.f + 2.f * h);
+    if (pw > 0.0) width = std::max(width, pw * h / 100.0 + 2.0 * h);
   }
-  CadMtextPlaceFrame(placed, width, 1.667f * h);
+  CadMtextPlaceFrame(placed, width, 1.667 * h);
   link.placed = true;
   link.placedX = placed.insX;
   link.placedY = placed.insY;
@@ -306,6 +301,14 @@ std::string Prompt(int style) {
 const char* LineLabelStyleName(int style) {
   const StyleDef* def = FindStyleDef(style);
   return def ? def->name : "";
+}
+
+std::string LineLabelDistanceText(const AppCommandState& st, double length, int decimals) {
+  const std::string text = FormatLinear(length, decimals);
+  const int units = st.drawing.drawingInsUnits;
+  if (units == 2 || units == 21) return text + "'";  // feet and US survey feet: the surveyor's foot mark
+  const std::string abbrev = CadDrawingInsUnitsAbbrev(units);
+  return abbrev.empty() ? text : text + " " + abbrev;
 }
 
 int FindLineLabelStyle(const std::string& name) {
@@ -338,7 +341,7 @@ bool AddLineLabelAt(AppCommandState& st, double localX, double localY, int style
     return false;
   }
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, localX, localY, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
     log.push_back("ADDLINELABELS - nothing under the cursor; pick a line or a polyline segment.");
     return false;
@@ -376,8 +379,8 @@ bool AddLineLabelAt(AppCommandState& st, double localX, double localY, int style
   Segment s;
   if (it != byId.end() && it->second.polyline) {
     PolylineView view;
-    float bulge = 0.f;
-    if (ViewPolyline(st, it->second.index, &view) && PolylineSegment(st, view, link.segment, &s, &bulge) && bulge != 0.f) {
+    double bulge = 0.0;
+    if (ViewPolyline(st, it->second.index, &view) && PolylineSegment(st, view, link.segment, &s, &bulge) && bulge != 0.0) {
       log.push_back("ADDLINELABELS - that segment is an arc; curve labels are not available yet. Pick a straight segment.");
       return false;
     }

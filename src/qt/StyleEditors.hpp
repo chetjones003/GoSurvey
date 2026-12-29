@@ -15,6 +15,7 @@ class QWidget;
 // the application theme; their layout mirrors the Civil 3D / AutoCAD dialogs the product is compared against.
 
 bool EditTextStyleDialog(QWidget* parent, TextStyle* style, bool create);
-bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool create, const QStringList& textStyleNames);
+/// \p insUnits is the drawing's unit ($INSUNITS): it gives the scale that turns a length into inches.
+bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool create, const QStringList& textStyleNames, int insUnits);
 bool EditMultileaderStyleDialog(QWidget* parent, MultileaderStyle* style, bool create, const QStringList& textStyleNames);
 bool EditTableStyleDialog(QWidget* parent, CadTableStyle* style, bool create, const QStringList& textStyleNames);

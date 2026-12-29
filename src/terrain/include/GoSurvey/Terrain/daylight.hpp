@@ -15,6 +15,8 @@
 
 #include <GoSurvey/Terrain/surfacequery.hpp>
 
+#include <cstdint>
+#include <memory>
 #include <vector>
 
 /// Why a baseline point produced no daylight point. Each is reported rather than papered over —
@@ -45,14 +47,20 @@ struct SideSlopes {
   double fillRun = 3.0;  ///< used where the design sits ABOVE it
 };
 
-/// How far out to look, and how finely to step before bisecting the bracketed crossing.
-///
-/// The step is REQ-371's stated known limit: ground detail finer than one step can hide a second
-/// crossing, and the nearest one is reported. Callers pass a step scaled to the surface's own
-/// triangle size rather than a constant, so the limit tracks the data.
+/// The triangles a slope is run out over.
+struct DaylightTriangles {
+  std::shared_ptr<const std::vector<double>> vertsXyz;
+  std::shared_ptr<const std::vector<std::uint32_t>> indices;
+  TinSpatialIndex index;
+};
+
+/// How far out to look. With \c triangles the slope is followed from one triangle to the next, so the nearest
+/// crossing is found however small the ground's detail, right up to the surface's edge (issue #1908). Without them the
+/// ground is only known by asking, so the search steps out \c stepFt at a time and detail finer than that can be missed.
 struct DaylightSearch {
   double maxOffsetFt = 500.0;
   double stepFt = 1.0;
+  std::shared_ptr<const DaylightTriangles> triangles;
 };
 
 /// Solve one baseline point. \p dirX / \p dirY must be a unit horizontal vector pointing outward.
@@ -74,6 +82,10 @@ struct DaylightSearch {
 /// ring drawn either way grades outward. For an **open** one there is no intrinsic outward, so
 /// \p leftSide picks the side, which is why REQ-371 requires the caller to have asked.
 ///
+/// \p outReach, when given, is how far along each normal it is to gain one foot of distance from the edges beside it:
+/// 1 on a straight run, 1 / cos(half the turn) at a corner. A slope run out that much further leaves a corner with both
+/// its side faces at the slope asked for (issue #1908).
+///
 /// Returns false and leaves the outputs empty when the baseline has fewer than two distinct points.
 [[nodiscard]] bool BaselineOutwardNormals(const std::vector<double>& xy, bool closed, bool leftSide,
-                                          std::vector<double>* outNxy);
+                                          std::vector<double>* outNxy, std::vector<double>* outReach = nullptr);

@@ -27,6 +27,10 @@ void ResetActiveSession(AppCommandState& st);
 /// Cancels the active session (calling session->onCancel(st, log)) and drops its state struct.
 bool CancelActiveSession(AppCommandState& st, std::vector<std::string>& log);
 
+/// A command or grip in progress holds its earlier points in the current frame. Moving the drawing origin under it would leave
+/// them behind (issue #1906): set \ref AppCommandState::originShiftWaiting instead.
+[[nodiscard]] bool HoldsPoints(const AppCommandState& st);
+
 /// Shared selection-box close-out used by SelectObjects steps and idle selection.
 void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSelectionSubtract,
                         bool fenceLeftToRightWindowMode, bool includeSurvey,
@@ -61,7 +65,7 @@ void ReportUnparsedInput(const AppCommandState& st, const std::string& line,
 
 /// Shared step-kind parsers used by ScriptedStepSession and command modules.
 [[nodiscard]] bool ParseDistanceToken(const std::string& raw, bool allowZero, bool allowNegative,
-                                      double* outDistance);
+                                      double* outDistance, int insUnits = 2, bool usSurveyFoot = false);
 [[nodiscard]] bool ParseAngleToken(const std::string& raw, double* outDegrees, double* outRadians);
 [[nodiscard]] const KeywordOption* MatchKeywordOption(const std::string& raw,
                                                       const std::vector<KeywordOption>& options);

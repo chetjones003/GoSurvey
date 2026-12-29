@@ -14,6 +14,8 @@
 #include "GoSurvey/Survey/PointGroupRule.hpp"
 #include "ProjectPointDb.hpp"
 
+#include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -42,6 +44,34 @@ struct Rules {
   }
   bool operator!=(const Rules& o) const { return !(*this == o); }
 };
+
+/// How one drawing shows one point of the project database: its styles and its label. The point is shared;
+/// these belong to the drawing, so they are saved in it and two drawings can show the same point differently.
+struct PointLook {
+  std::string styleName;
+  std::string labelStyleName;
+  SurveyPointLabelStyle labelStyle = SurveyPointLabelStyle::NumberDesc;
+  bool labelSuppressed = false;
+  std::uint64_t labelMtextAnnId = 0;  ///< the drawing's label for the point, or 0 for none
+  bool labelOnly = false;             ///< from a drawing saved before looks were: only the label is known
+};
+
+/// Looks by point number, for points the drawing does not hold right now: hidden here, or not pulled yet.
+using PointLooks = std::map<int, PointLook>;
+
+inline PointLook LookOf(const SurveyPoint& p) {
+  return {p.styleName, p.labelStyleName, p.labelStyle, p.labelSuppressed, p.labelMtextAnnId};
+}
+
+/// Gives \p p the styles in \p look. The label itself is the caller's to link.
+inline void ApplyLook(const PointLook& look, SurveyPoint* p) {
+  if (look.labelOnly)
+    return;
+  p->styleName = look.styleName;
+  p->labelStyleName = look.labelStyleName;
+  p->labelStyle = look.labelStyle;
+  p->labelSuppressed = look.labelSuppressed;
+}
 
 /// Sorted-unique insert / erase / lookup on \ref Rules::shown and \ref Rules::hidden.
 void AddId(std::vector<int>* ids, int id);

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "CadEntities.hpp"
@@ -23,6 +24,11 @@
 #include "GoSurvey/Survey/AlignmentSampleLines.hpp"
 #include "GoSurvey/Survey/AlignmentStyleData.hpp"
 #include "GoSurvey/Survey/AlignmentViewFrames.hpp"
+#include "GoSurvey/Survey/FieldLegend.hpp"
+#include "GoSurvey/Survey/FieldPhotos.hpp"
+#include "GoSurvey/Survey/FieldReview.hpp"
+#include "GoSurvey/Survey/FieldToFinish.hpp"
+#include "GoSurvey/Survey/RawObservations.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include "ProjectPointRules.hpp"  // projpts::Rules (REQ-377)
 #include <GoSurvey/Math/ucs.hpp>
@@ -151,6 +157,7 @@ struct DrawingContent : CadDrawingEntityStore {
   std::vector<alignment::SampleLine> sampleLines;  ///< REQ-519: sample lines and their sections (persist with the drawing)
   std::vector<alignment::VerticalProfile> profiles;  ///< REQ-521: design vertical profiles (persist with the drawing)
   std::vector<CadSurfaceProfile> surfaceProfiles; ///< REQ-513 saved existing-ground profiles
+  std::vector<CadDrain> drains;  ///< issue #1783: drains Grading Optimization must meet (persist with the drawing)
   // --- Survey / COGO points ----------------------------------------------------------------------
 
   std::vector<SurveyPoint> surveyPoints;
@@ -162,10 +169,46 @@ struct DrawingContent : CadDrawingEntityStore {
   /// REQ-377 (#696 P4): which points of the project database this drawing shows. Undoable with the
   /// drawing (ProjectAddFlow and HIDE set it); empty in a standalone drawing.
   projpts::Rules pointVisibility;
+  /// The styles and labels this drawing gives project points it does not hold right now. A point the
+  /// drawing holds carries its own.
+  projpts::PointLooks pointLooks;
   /// Point numbering (REQ-067 / issue #1557 phase 1b): the Create Points options and the next free
   /// number. Undoable, so undoing a point creation also rewinds the number it used.
   CreatePointsOptions createPointsOpts;
   int createPointsNextId = 1;
+  /// What the label on an automatic arc shows (issue #1864).
+  enum class CurveLabelContent : std::uint8_t { Off = 0, Radius = 1, RadiusLengthDelta = 2 };
+  /// Field-to-Finish (issue #1860): drawing-owned code library, auto-rebuild flag, detached provenance
+  /// keys, and auto-expanded descriptions. Undoable with DrawingContent and serialized per drawing.
+  struct FieldToFinishDrawingState {
+    bool autoRebuild = true;
+    GoSurvey::Survey::f2f::FieldCodeLibrary library = GoSurvey::Survey::f2f::DefaultFieldCodeLibrary();
+    std::vector<std::string> detachedKeys;
+    /// Stable entity IDs of detached F2F polylines/block refs so RelinkAll can replace them without duplicates (#1863).
+    std::vector<std::uint64_t> detachedEntityIds;
+    std::map<int, std::string> autoExpandedDescriptions;
+    /// SurveyPoint::id values whose main point label was hidden automatically by F2F (e.g. tree codes, #1867).
+    std::set<int> autoSuppressedPointLabels;
+    /// Non-destructive per-point code overrides (SurveyPoint::id -> effective raw code); preserves rawDescription (#1862).
+    std::map<int, std::string> pointCodeOverrides;
+    bool customReviewThresholds = false;
+    GoSurvey::Survey::f2f::FieldReviewThresholds reviewThresholds;
+    std::vector<std::string> dismissedReviewKeys;
+    /// Automatic arcs (issue #1864): what the label on each one shows, and the shots the user keeps straight.
+    CurveLabelContent curveLabels = CurveLabelContent::Radius;
+    std::vector<GoSurvey::Survey::f2f::StraightSpan> straightSpans;
+    /// Buildings the user keeps at raw surveyed corners instead of squaring (issue #1865).
+    std::vector<GoSurvey::Survey::f2f::UnsquaredBuilding> unsquaredBuildings;
+    /// User-picked utility pipe connections created via F2FCONNECTPIPE (issue #1866).
+    std::vector<GoSurvey::Survey::f2f::ManualUtilityPipeLink> utilityPipeLinks;
+    /// Preserved raw field observations from RW5 import + HI/HR audit trail (issue #1861).
+    GoSurvey::Survey::rawobs::RawObservationBook rawObservations;
+    /// Automatic code-driven drawing legend configuration (issue #1871).
+    GoSurvey::Survey::f2f::DrawingLegendOptions legendOptions;
+  };
+  FieldToFinishDrawingState fieldToFinish;
+  /// Field photos linked to survey points (issue #1868); relative to project/drawing folder.
+  std::vector<GoSurvey::Survey::FieldPhotoLink> fieldPhotos;
 
   // --- Layers and styles -------------------------------------------------------------------------
 
@@ -181,7 +224,7 @@ struct DrawingContent : CadDrawingEntityStore {
   /// Active text style for new TEXT/MTEXT (the STYLE dropdown). Empty resolves to "Standard".
   std::string activeTextStyleName = "Standard";
   /// Text height for new TEXT, synced to the active text style (REQ-044), in plotted inches.
-  float defaultPlottedTextHeightInches = 0.125f;
+  double defaultPlottedTextHeightInches = 0.125;
   /// Named surface styles (REQ-070 / ADR-036 (d)) — undoable for the same reason textStyles is.
   ///
   /// The generated contours and borders these describe are **not** here and never will be: they live
@@ -310,5 +353,6 @@ struct DrawingContent : CadDrawingEntityStore {
     cadBlockRefAttrs.clear();
     ucsNamed.clear();
     namedViews.clear();
+    fieldPhotos.clear();
   }
 };

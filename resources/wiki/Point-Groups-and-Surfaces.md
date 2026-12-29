@@ -30,7 +30,7 @@ criterion.
 |---|---|
 | **Point numbers** | Ranges and singles, e.g. `1-500, 1200, 1400-1450`. Reversed ranges are normalised |
 | **Description matches** | Wildcard against the point's **description** |
-| **Raw description matches** | Wildcard against the point's **raw field code** |
+| **Raw description matches** | Wildcard against the point's **raw field code**. Separate several with commas, e.g. `EG*, TOP, TOE` |
 | **Group picks** | Points picked by hand in the drawing. Always members, whatever the other criteria say |
 
 **Wildcards** are case-insensitive: `*` matches any run of characters including none, `?` matches
@@ -103,7 +103,8 @@ other surface display components.*
 
 Open **Surfaces** from the Survey ribbon or Toolspace to see every surface, its point/triangle
 counts, elevation range, and the groups it was built from. **Surface Properties → Statistics**
-reports the same numbers in full.
+reports the same numbers in full. For a volume surface it also reports cut and fill, in cubic yards for a
+drawing in feet or inches and in cubic metres for a metric drawing.
 
 ![Surface Properties — Statistics](wiki-img:09c-surfaces-list.png)
 
@@ -125,6 +126,9 @@ plan area and slope statistics.*
 
 Because groups are rules, importing more points that match a group and then pressing **Rebuild** is
 all it takes to bring a surface up to date. Nothing needs re-selecting.
+
+A surface made from a scan is marked **out of date** when the scan changes, and **Rebuild** reads the scan
+again. See [[Commands/pointcloudsurface]].
 
 ### Renaming and deleting
 
@@ -207,19 +211,33 @@ The command-line forms are `SURFLODLOW <surface name>` and `SURFLODHIGH <surface
 must fall inside the selected surface; if any block is outside, none are moved.
 To use the command line, select the block references and run `MOVETOSURFACE <surface name>`.
 
-**Add Labels** supports linked spot elevations, slopes between two picked points, contour labels,
-and watershed basin labels. **Add Legend** inserts an updateable drawing table for the selected
-surface's elevation, slope, slope-arrow, contour, or watershed analysis. Typed forms are
+**Edit Surface → Add Point** and **Move Point** ask for the elevation after you click.
+
+**Add Labels** places linked spot elevations, slopes between two points, contour labels and watershed basin
+labels. Choose one and click in the drawing; keep clicking for more, and press Enter to finish. **Contours
+Along a Line** labels every contour a line you draw crosses. **Add Legend** inserts a table with a color swatch per
+range for the elevation, slope, slope-arrow, contour or watershed analysis: choose one and click where it
+goes. Run the analysis in **Surface Properties** first. Typed forms are
 `SURFLABEL <surface>, SPOT, x, y`, `SURFLABEL <surface>, SLOPE, x1, y1, x2, y2`,
 `SURFLABEL <surface>, CONTOUR, elevation, x, y`, `SURFLABEL <surface>, WATERSHED`, and
 `SURFACELEGEND <surface>, <ELEVATION|SLOPE|SLOPEARROW|CONTOUR|WATERSHED>, x, y`.
 Surface-linked labels and legends refresh when the source surface is rebuilt.
 
-**Crossing BL** lists crossings between a surface's breaklines and resolves one crossing locally
-with `SURFCROSSBL <surface>, RESOLVE, x, y, HIGHER|LOWER|AVERAGE|TRIM-A|TRIM-B|elevation`.
-The shared linework is unchanged. **Visibility** supports line of sight and a zone of visual
-influence, for example `SURFACEVISIBILITY <surface>, LOS, eyeX, eyeY, eyeHeight, targetX, targetY,
+**Crossing BL** opens a list of the places where two breaklines cross at different elevations. Pick one, then
+**Higher**, **Lower** or **Average**. The typed form is `SURFCROSSBL <surface>, RESOLVE, x, y, HIGHER|LOWER|AVERAGE|TRIM-A|TRIM-B|elevation`.
+Your lines are not changed. **Visibility** answers what can be seen: click the eye and the target for a line of
+sight, or one spot and a radius for the area seen from it. It asks for the heights above the ground. Typed, `SURFACEVISIBILITY <surface>, LOS, eyeX, eyeY, eyeHeight, targetX, targetY,
 targetHeight`.
+
+**Volumes** opens a window with **Before** and **After** surfaces. It shows cut, fill and net, says whether that is
+dirt to bring in or haul away, and stays current while it is open. **Use selected line** counts only the dirt
+inside a closed polyline. Keep a result to compare designs, make a surface of the depths, place the numbers in
+the drawing as a table, or export a CSV.
+
+**Drape Lines** lays selected lines and polylines on the surface. They follow it when it changes.
+
+**Water Drop**, **Catchment** and **Quick Profile** use the selected surface. Click in the drawing. Quick Profile
+opens a window with the profile graph.
 
 **Drape Image** attaches a readable PNG, JPEG, or BMP at a model-space location and clips it to the
 selected TIN. Rebuilding the TIN updates the drape. The ribbon prompts for the image, lower-left
@@ -228,7 +246,8 @@ rotation-degrees` and `SURFDRAPE <surface>, <image-id>`.
 
 **Create Profile** samples a saved existing-ground profile along a horizontal alignment and places
 its profile view. Supply the alignment, profile name, sample interval, view origin, and positive
-horizontal and vertical scales. Profiles keep uncovered stations as gaps and refresh when the
+horizontal and vertical scales. Every triangle edge the alignment crosses is added to the
+samples, so ridges and ditches are never stepped over. Profiles keep uncovered stations as gaps and refresh when the
 surface is rebuilt. `SURFACELIST` reports the stable surface ID used by project references.
 
 **Data Shortcut** is available only in a writable project. Save the source drawing in the project,
@@ -250,8 +269,19 @@ You can also open any ribbon **Grading** tool and type `Group Earthwork` at its 
 
 - `GRADINGGROUP Earthwork, Add` adds selected grading results, moving them out of any previous group.
 - `GRADINGGROUP Earthwork, Remove` removes selected members and rebuilds the surface.
-- `GRADINGGROUP Earthwork, List` lists the group's members.
+- `GRADINGGROUP Earthwork, List` lists the group's members, with each one's mode and edge.
+- `GRADINGGROUP Earthwork, Mode Fixed` keeps the selected members still during Grading
+  Optimization; `Edge Hard` keeps their footprint when they move.
+- `DRAIN Inlet 1, 100, 50, Rim 101.5` places a drain the grade must meet; see [[Commands/drain]].
+- **New rule…** in the Grading Optimization window adds a rule the answer is judged by. Choose the rule and fill in
+  its numbers; a rule about a place asks you to click it. Typed: `GRADINGRULE Earthwork, Slope, Pad Edge, 1, 2`.
+  See [[Commands/gradingrule]].
 - `VOLUMES Ground, Earthwork` reports cut, fill and net against the existing-ground surface.
+- **Home > Optimize > Grading Optimization** (`GRADINGOPTIMIZE Ground, Earthwork`) moves each member
+  of the group, up or down and tilted where allowed, to balance cut and fill (or reach a net volume
+  you enter) with the least earthwork.
+  Side slopes re-run to the ground as it moves, and Apply moves the source feature lines too. Its window shows the best three answers in a 3D view, a plan and a section, with the group's rules, before you Apply;
+  Apply is one undo step. See [[Commands/gradingoptimize]].
 
 The design surface covers the slopes between each baseline and its daylight line. It does not
 fill the interior of a closed pad or bridge the land between separate gradings. A group without

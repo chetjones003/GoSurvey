@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "engine/StepEngine.hpp"
 
 #include <algorithm>
@@ -67,6 +68,26 @@ ucs::Ucs SolidPlacementFrame(const AppCommandState& st, const ray3d::Vec3& stora
   return f;
 }
 
+/// A height below zero builds down from the base, as in AutoCAD. The builders only go up, so the frame
+/// is turned over about its X axis instead; every primitive with a height is symmetric across that axis.
+void BuildDownForNegativeHeight(ucs::Ucs& frame, double& height) {
+  if (!(height < 0.0))
+    return;
+  frame.yAxis = ray3d::Scale(frame.yAxis, -1.0);
+  frame.zAxis = ray3d::Scale(frame.zAxis, -1.0);
+  height = -height;
+}
+
+/// Position of the height among a primitive's dimensions, or -1 for the two that have none.
+int HeightParamIndex(brep::PrimitiveKind kind) {
+  int count = 0;
+  const SolidParamSpec* specs = CadSolidParamSpecs(kind, &count);
+  for (int i = 0; i < count; ++i)
+    if (specs[i].pick == SolidPickKind::Height)
+      return i;
+  return -1;
+}
+
 } // namespace
 
 bool CadIsSolidPrimitiveVerb(const std::string& verb) { return FindSolidVerb(verb) != nullptr; }
@@ -80,7 +101,7 @@ bool CadIsSolidPrimitiveVerb(const std::string& verb) { return FindSolidVerb(ver
 std::string SolidCreatedMessage(brep::PrimitiveKind kind, const brep::MassProperties& mp) {
   char msg[240];
   if (mp.valid) {
-    std::snprintf(msg, sizeof(msg), "%s created — volume %.4f, surface area %.4f.",
+    PrintRounded(msg, sizeof(msg), "%s created — volume %.4f, surface area %.4f.",
                   brep::PrimitiveKindName(kind), mp.volume, mp.surfaceArea);
   } else {
     std::snprintf(msg, sizeof(msg),
@@ -133,9 +154,7 @@ void CadCreateSolidPrimitive(AppCommandState& st, const std::string& verb, const
       log.push_back(std::string("Usage: ") + spec->usage + ".");
       return;
     }
-    char* end = nullptr;
-    dims[i] = std::strtod(tok.c_str(), &end);
-    if (tok.empty() || !end || *end != '\0' || !std::isfinite(dims[i])) {
+    if (!CadParseLinear(st, tok, &dims[i])) {
       std::string msg = verbUpper;
       msg += " — \"";
       msg += tok;
@@ -150,7 +169,9 @@ void CadCreateSolidPrimitive(AppCommandState& st, const std::string& verb, const
     return;
   }
 
-  const ucs::Ucs frame = SolidPlacementFrame(st, origin);
+  ucs::Ucs frame = SolidPlacementFrame(st, origin);
+  if (const int h = HeightParamIndex(spec->kind); h >= 0)
+    BuildDownForNegativeHeight(frame, dims[h]);
   brep::Solid solid;
   brep::Problem why = brep::Problem::Ok;
   bool built = false;
@@ -223,11 +244,12 @@ void CadCreateSolidPrimitive(AppCommandState& st, const std::string& verb, const
 
 namespace {
 
-/// The named dimensions of each primitive, in the order a bare typed number fills them.
+/// The named dimensions of each primitive, in the order the one-line form reads its arguments.
 ///
-/// The ORDER is load-bearing twice over: it is the order the one-line form reads its arguments, and
-/// it is the order the prompted form assigns bare numbers to. Those two being one list is what makes
-/// `CYLINDER 0,0 4 25` and typing `4` then `25` at the prompt produce the same solid.
+/// The prompted form does NOT assign bare numbers in this order: a bare number answers the dimension
+/// the prompt names (the pick order below), and the optional keyword dimensions — a pyramid's sides,
+/// a cone's or pyramid's top radius — are set only by letter (#1792). So `CYLINDER 0,0 4 25` and
+/// typing `4` then `25` agree, while for CONE and PYRAMID the typed sequence skips the optional ones.
 using PK = SolidPickKind;
 
 // Table order is the ONE-LINE form's argument order and must not change — `PYRAMID x,y 4 6 0 15`
@@ -382,6 +404,37 @@ int CadSolidCurrentPickParam(const AppCommandState& st) {
   return -1;
 }
 
+bool CadSolidAxisPick(const AppCommandState& st, const ray3d::Vec3& anchor, const ray3d::Vec3& axis,
+                      const ray3d::Vec3& cursor, const ray3d::Ray* ray, double* out) {
+  constexpr double kMinDistance = 1e-9;
+  double along = 0.0;
+  if (st.viewportSnapPickValid && !st.viewportSnapPickNearest)
+    along = ray3d::Dot(axis, ray3d::Sub(cursor, anchor));
+  if (std::fabs(along) <= kMinDistance && !(ray && ray->valid() && CadAxisDragParam(anchor, axis, *ray, &along)))
+    return false;
+  if (!std::isfinite(along) || std::fabs(along) <= kMinDistance)
+    return false;
+  *out = along;
+  return true;
+}
+
+ray3d::Vec3 CadSolidDragFrom(std::optional<ray3d::Vec3>& from, const ray3d::Vec3& anchor, const ray3d::Vec3& axis,
+                             const ray3d::Ray* ray) {
+  if (!from) {
+    ray3d::Vec3 at = anchor;
+    if (ray && ray->valid())
+      (void)ray3d::RayPlaneIntersect(*ray, {anchor, axis}, &at);
+    from = at;
+  }
+  return *from;
+}
+
+void CadResolveSolidCursor(AppCommandState& st, const ray3d::Vec3& cursor, const ray3d::Ray* ray) {
+  CadResolveSolidPick(st, cursor, ray);
+  CadResolveExtrudePick(st, cursor, ray);
+  CadResolvePressPullPick(st, cursor, ray);
+}
+
 void CadResolveSolidPick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane, const ray3d::Ray* ray) {
   auto* ss = st.sessionAs<stepengine::SolidPrimitiveSession>();
   if (!ss)
@@ -397,7 +450,11 @@ void CadResolveSolidPick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane, 
   const SolidParamSpec* specs = CadSolidParamSpecs(ss->solidKind, &specCount);
 
   const ucs::Ucs f = CadSolidPlacementFrameFor(st);
-  const ray3d::Vec3 d = ray3d::Sub(cursorOnPlane, ss->solidBase);
+  // A base above the work plane is measured on its own plane: the ray meets the two at different places.
+  ray3d::Vec3 onBase = cursorOnPlane;
+  if (ray && !st.viewportSnapPickValid)
+    (void)ray3d::RayPlaneIntersect(*ray, {ss->solidBase, f.zAxis}, &onBase);
+  const ray3d::Vec3 d = ray3d::Sub(onBase, ss->solidBase);
   const double inPlaneX = ray3d::Dot(d, f.xAxis);
   const double inPlaneY = ray3d::Dot(d, f.yAxis);
 
@@ -412,21 +469,9 @@ void CadResolveSolidPick(AppCommandState& st, const ray3d::Vec3& cursorOnPlane, 
     ss->solidPickB = inPlaneY;
     ss->solidPickValid = std::fabs(inPlaneX) > 1e-9 && std::fabs(inPlaneY) > 1e-9;
     break;
-  case SolidPickKind::Height: {
-    if (!ray || !ray->valid())
-      break;
-    const ray3d::Vec3 axisDir = f.zAxis;
-    const ray3d::Vec3 w0 = ray3d::Sub(ss->solidBase, ray->origin);
-    const double b = ray3d::Dot(axisDir, ray->dir);
-    const double den = 1.0 - b * b;
-    if (!(den > 1e-9))
-      break;
-    const double dv = ray3d::Dot(axisDir, w0);
-    const double ev = ray3d::Dot(ray->dir, w0);
-    ss->solidPickA = (b * ev - dv) / den;
-    ss->solidPickValid = std::fabs(ss->solidPickA) > 1e-9;
+  case SolidPickKind::Height:
+    ss->solidPickValid = CadSolidAxisPick(st, ss->solidBase, f.zAxis, cursorOnPlane, ray, &ss->solidPickA);
     break;
-  }
   case SolidPickKind::Typed:
     break;
   }
@@ -490,6 +535,12 @@ bool CadBuildSolidFromCommand(const AppCommandState& st, bool applyPick, brep::S
                                            ray3d::Scale(frame.yAxis, cornerDy * 0.5)));
     frame.origin = origin;
   }
+  double baseAngleRad = ss->solidBaseAngleRad;
+  if (const int h = HeightParamIndex(ss->solidKind); h >= 0) {
+    if (v[h] < 0.0)
+      baseAngleRad = -baseAngleRad;  // measured the other way round in the turned-over frame
+    BuildDownForNegativeHeight(frame, v[h]);
+  }
 
   brep::Problem why = brep::Problem::Ok;
   bool built = false;
@@ -505,7 +556,7 @@ bool CadBuildSolidFromCommand(const AppCommandState& st, bool applyPick, brep::S
     if (sidesD != std::floor(sidesD))
     { if (outWhy) *outWhy = brep::Problem::SideCountOutOfRange; return false; }
     const int sides = static_cast<int>(sidesD);
-    ucs::Ucs baseFrame = ucs::RotatedAboutZ(frame, ss->solidBaseAngleRad * 180.0 / 3.14159265358979323846);
+    ucs::Ucs baseFrame = ucs::RotatedAboutZ(frame, baseAngleRad * 180.0 / 3.14159265358979323846);
     baseFrame.origin = frame.origin;
     const double baseR = PyramidCircumradius(v[1], sides, ss->solidInscribed);
     const double topR = PyramidCircumradius(v[2], sides, ss->solidInscribed);
@@ -633,13 +684,8 @@ bool HandleSolidTextInput(const std::string& lineIn, AppCommandState& st, std::v
     return true;
   }
 
-  auto parseNumber = [](const std::string& text, double* out) {
-    char* end = nullptr;
-    const double v = std::strtod(text.c_str(), &end);
-    if (text.empty() || !end || *end != '\0' || !std::isfinite(v))
-      return false;
-    *out = v;
-    return true;
+  auto parseNumber = [&st](const std::string& text, double* out) {
+    return CadParseLinear(st, text, out);
   };
 
   if (ss->solidPendingParam >= 0) {
@@ -715,14 +761,18 @@ bool HandleSolidTextInput(const std::string& lineIn, AppCommandState& st, std::v
 
   double v = 0.0;
   if (parseNumber(line, &v)) {
-    for (int i = 0; i < n; ++i) {
-      if (!ss->solidParamSet[i]) {
-        SetSolidParam(st, i, v, log);
-        return true;
-      }
+    // A bare number answers the dimension the prompt is asking for — "specify height" means H even
+    // though CONE's table lists its optional top radius first (#1792). Optional dimensions are never
+    // filled by a bare number: with several of them (PYRAMID's sides and top radius) a guess would put
+    // a radius into a side count, so the user names the one they mean by letter.
+    const int prompted = CadSolidCurrentPickParam(st);
+    if (prompted >= 0) {
+      SetSolidParam(st, prompted, v, log);
+      return true;
     }
-    log.push_back(verb + " — every dimension is already set. Press Enter to create, or type a letter"
-                         " + value to change one.");
+    log.push_back(verb + " — every required dimension is set. Press Enter to create, or type a letter"
+                         " + value to set or change one.");
+    log.push_back(CadSolidPromptText(st));
     return true;
   }
 
@@ -1124,7 +1174,7 @@ bool HandlePolysolidTextInput(const std::string& lineIn, AppCommandState& st,
   return true;
 }
 
-void SubmitPolysolidViewportPick(AppCommandState& st, float wx, float wy,
+void SubmitPolysolidViewportPick(AppCommandState& st, double wx, double wy,
                                  std::vector<std::string>& log) {
   auto* ps = st.sessionAs<stepengine::PolysolidSession>();
   if (!ps)
@@ -1162,10 +1212,10 @@ namespace {
 
 } // namespace
 
-void CadPolysolidConvertObjectAt(AppCommandState& st, float wx, float wy,
+void CadPolysolidConvertObjectAt(AppCommandState& st, double wx, double wy,
                                  std::vector<std::string>& log) {
   SelectedEntity hit;
-  const float tol = CadOffsetEntityPickTolWorld(st);
+  const double tol = CadOffsetEntityPickTolWorld(st);
   if (!PickClosestCadEntity(st, wx, wy, tol, &hit, nullptr)) {
     log.push_back("POLYSOLID - nothing there. Pick a line, arc, circle or polyline (Esc cancels).");
     return;
@@ -1248,7 +1298,7 @@ void CadPolysolidConvertObjectAt(AppCommandState& st, float wx, float wy,
     break;
   }
   case T::Circle: {
-    float cnx = 0.f, cny = 0.f, cnz = 1.f;
+    double cnx = 0.0, cny = 0.0, cnz = 1.0;
     CircleNormalAt(st.drawing.userCircleNormals, i, &cnx, &cny, &cnz);
     const ray3d::Vec3 n = ray3d::Normalize(ray3d::Vec3{cnx, cny, cnz});
     if (std::fabs(std::fabs(ray3d::Dot(n, frame.zAxis)) - 1.0) > 1e-6) {
@@ -1268,36 +1318,33 @@ void CadPolysolidConvertObjectAt(AppCommandState& st, float wx, float wy,
   default: {
     const std::size_t b = static_cast<std::size_t>(st.drawing.userPolylineOffsets[i]);
     const std::size_t e = static_cast<std::size_t>(st.drawing.userPolylineOffsets[i + 1]);
-    // A polyline's ARC segments come across too (REQ-316 / ADR-047 gave the store per-vertex
-    // bulges). The bulge on vertex `v` describes the segment LEAVING it, and `tan(theta/4)` is the
-    // DXF convention both stores share — so the included angle is `4*atan(bulge)`, which is exactly
-    // what `PathSeg::sweep` wants, sign and all. Converted here rather than in the kernel, because
-    // `brep` does not know what a `CadPolyline` is (ADR-050 (a)).
-    auto bulgeAt = [&](std::size_t v) {
-      return v < st.drawing.userPolylineVertsBulge.size()
-                 ? static_cast<double>(st.drawing.userPolylineVertsBulge[v])
-                 : 0.0;
-    };
-    for (std::size_t v = b; v < e && flat; ++v) {
+    // A polyline's arcs come across too. Each turns about its own vertex's normal, and the path's sweep is
+    // about the frame's, so an outline facing down turns the other way (issue #1908).
+    std::vector<ray3d::Vec3> pts;
+    for (std::size_t v = b; v < e; ++v)
+      pts.push_back({st.drawing.vertex(v).x, st.drawing.vertex(v).y, st.drawing.vertex(v).z});
+    bool curved = false;
+    for (std::size_t v = b; v < std::min(e, st.drawing.userPolylineVertsBulge.size()); ++v)
+      curved = curved || st.drawing.userPolylineVertsBulge[v] != 0.0;
+    path.closed = i < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[i] != 0 &&
+                  pts.size() >= (curved ? 2u : 3u);  // two half circles close a ring; two straights enclose nothing
+    if (path.closed && pts.size() > 2 && ray3d::Length(ray3d::Sub(pts.front(), pts.back())) < 1e-7)
+      pts.pop_back();  // a closed polyline may repeat its first corner
+    path.start = ucs::WorldToPlane(frame, pts.front());
+    for (std::size_t v = 0; v + (path.closed ? 0 : 1) < pts.size() && flat; ++v) {
+      const ray3d::Vec3& to = pts[(v + 1) % pts.size()];
       double off = 0.0;
-      const ucs::Point2D q = ucs::WorldToPlane(
-          frame,
-          ray3d::Vec3{st.drawing.vertex(static_cast<size_t>(v)).x, st.drawing.vertex(static_cast<size_t>(v)).y,
-                      st.drawing.vertex(static_cast<size_t>(v)).z},
-          &off);
-      if (std::fabs(off) > planeTol) {
-        flat = false;
-        break;
-      }
-      if (v == b)
-        path.start = q;
-      else
-        path.segs.push_back(brep::PathSeg{q, 4.0 * std::atan(bulgeAt(v - 1))});
-    }
-    if (flat && i < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[i] != 0 &&
-        path.segs.size() >= 2) {
-      path.segs.push_back(brep::PathSeg{path.start, 4.0 * std::atan(bulgeAt(e - 1))});
-      path.closed = true;
+      brep::PathSeg seg;
+      seg.end = ucs::WorldToPlane(frame, to, &off);
+      bool arc = false;
+      ray3d::Vec3 centre{}, normal{};
+      flat = std::fabs(off) <= planeTol &&
+             PolylineArcEdge(st.drawing, b + v, pts[v], to, &arc, &centre, &normal, &seg.sweep);
+      const double facing = arc ? ray3d::Dot(normal, frame.zAxis) : 1.0;
+      flat = flat && std::fabs(facing) > 1.0 - 1e-6;
+      if (facing < 0.0)
+        seg.sweep = -seg.sweep;
+      path.segs.push_back(seg);
     }
     break;
   }

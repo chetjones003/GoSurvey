@@ -69,7 +69,7 @@ void ExtrudeSession::onViewportPick(AppCommandState& st, const StepPickInput& pi
       FinishSelectionBox(st, pick, false, log);
     return;
   }
-  SubmitExtrudeViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitExtrudeViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void ExtrudeSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -104,7 +104,7 @@ void PressPullSession::onViewportPick(AppCommandState& st, const StepPickInput& 
       FinishSelectionBox(st, pick, false, log);
     return;
   }
-  SubmitPressPullViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitPressPullViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void PressPullSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -148,7 +148,7 @@ void RevolveSession::onViewportPick(AppCommandState& st, const StepPickInput& pi
       FinishSelectionBox(st, pick, false, log);
     return;
   }
-  SubmitRevolveViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitRevolveViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void RevolveSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -183,7 +183,7 @@ void SliceSession::onViewportPick(AppCommandState& st, const StepPickInput& pick
       FinishSelectionBox(st, pick, false, log);
     return;
   }
-  SubmitSliceViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitSliceViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void SliceSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -218,7 +218,7 @@ void SectionSession::onViewportPick(AppCommandState& st, const StepPickInput& pi
       FinishSelectionBox(st, pick, false, log);
     return;
   }
-  SubmitSectionViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitSectionViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void SectionSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -356,7 +356,7 @@ StepSubmitResult PolysolidSession::onBlankEnter(AppCommandState& st, std::vector
 
 void PolysolidSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                       std::vector<std::string>& log) {
-  SubmitPolysolidViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitPolysolidViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void PolysolidSession::onCancel(AppCommandState&, std::vector<std::string>& log) {

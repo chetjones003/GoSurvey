@@ -161,7 +161,7 @@ void BConnectModeSubmitLine(AppCommandState& st, const std::string& lineIn, std:
 
   if (sess->phase == Ph::WaitEngagement) {
     if (!line.empty()) {
-      float v = 0.f;
+      double v = 0.0;
       if (!TryParseF(line, v)) {
         log.push_back("BCONNECTMODE — engagement length must be a number.");
         return;
@@ -255,7 +255,7 @@ void BConnectSubmitLine(AppCommandState& st, const std::string& lineIn, std::vec
   }
   if (sess->phase == Ph::WaitEngagement) {
     if (!line.empty()) {
-      float v = 0.f;
+      double v = 0.0;
       if (!TryParseF(line, v)) {
         log.push_back("BCONNECT — engagement length must be a number.");
         return;
@@ -284,7 +284,7 @@ void BConnectSubmitLine(AppCommandState& st, const std::string& lineIn, std::vec
     }
     std::istringstream ss(line);
     const std::vector<std::string> f = SplitCommaRest(ss);
-    float x = 0.f, y = 0.f, z = 0.f, nx = 0.f, ny = 0.f, nz = 0.f;
+    double x = 0.0, y = 0.0, z = 0.0, nx = 0.0, ny = 0.0, nz = 0.0;
     if (f.size() != 6 || !TryParseF(f[0], x) || !TryParseF(f[1], y) || !TryParseF(f[2], z) ||
         !TryParseF(f[3], nx) || !TryParseF(f[4], ny) || !TryParseF(f[5], nz)) {
       log.push_back("BCONNECT — type 6 comma-separated numbers x,y,z,nx,ny,nz, or click a flat face.");
@@ -427,7 +427,7 @@ void BConnectEditSubmitLine(AppCommandState& st, const std::string& lineIn, std:
 
   if (sess->phase == Ph::WaitEngagement) {
     if (!line.empty()) {
-      float v = 0.f;
+      double v = 0.0;
       if (!TryParseF(line, v)) {
         log.push_back("BCONNECTEDIT — engagement length must be a number.");
         return;

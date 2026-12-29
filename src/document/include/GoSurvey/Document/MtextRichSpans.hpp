@@ -41,10 +41,10 @@ struct MtextRichSpan {
   bool superscript = false;
   bool subscript = false;
   bool stack = false;          ///< the text is "top/bottom", "top#bottom" or "top^bottom", drawn stacked
-  float heightFactor = 1.f;    ///< of the object's text height
-  float obliqueDeg = 0.f;
-  float tracking = 1.f;        ///< letter spacing factor
-  float widthFactor = 1.f;
+  double heightFactor = 1.0;    ///< of the object's text height
+  double obliqueDeg = 0.0;
+  double tracking = 1.0;        ///< letter spacing factor
+  double widthFactor = 1.0;
   char paraAlign = 0;          ///< paragraph alignment: 0 = the object's, or one of l c r j d
   std::string paraList;        ///< paragraph list: empty, bullet, number, lower or upper
   int paraListDepth = 0;       ///< zero-based nesting level
@@ -84,14 +84,14 @@ struct StyleDepth {
   int b = 0, i = 0, u = 0, c = 0, o = 0, s = 0, sup = 0, sub = 0, stack = 0;
   std::vector<uint32_t> colorStack;
   std::vector<std::string> fontStack;
-  std::vector<float> hStack, qStack, tStack, wStack;
+  std::vector<double> hStack, qStack, tStack, wStack;
   char paraAlign = 0;
   std::string paraList;
   int paraListDepth = 0;
 };
 
 /// `[[<name>:<number>]]` at \p i: the number, and \p outEnd past the tag.
-inline bool TryParseNumberTag(const std::string& s, size_t i, const char* name, size_t* outEnd, float* out) {
+inline bool TryParseNumberTag(const std::string& s, size_t i, const char* name, size_t* outEnd, double* out) {
   const std::string open = std::string("[[") + name + ":";
   if (!Starts(s, i, open.c_str()))
     return false;
@@ -103,7 +103,7 @@ inline bool TryParseNumberTag(const std::string& s, size_t i, const char* name, 
   const double v = std::strtod(number.c_str(), &end);
   if (end != number.c_str() + number.size() || !(v == v) || v > 1e6 || v < -1e6)
     return false;
-  *out = static_cast<float>(v);
+  *out = v;
   *outEnd = close + 2;
   return true;
 }
@@ -231,20 +231,20 @@ inline void MtextRichBuildSpans(const std::string& wire, std::vector<MtextRichSp
       } else {
         size_t afterTag = 0;
         uint32_t rgb = 0;
-        float number = 0.f;
+        double number = 0.0;
         std::string word;
         if (TryParseColorOpen(wire, i, &afterTag, &rgb)) {
           flush();
           st.colorStack.push_back(rgb);
           i = afterTag;
           hit = true;
-        } else if (TryParseNumberTag(wire, i, "h", &afterTag, &number) && number > 0.f) {
+        } else if (TryParseNumberTag(wire, i, "h", &afterTag, &number) && number > 0.0) {
           flush(); st.hStack.push_back(number); i = afterTag; hit = true;
-        } else if (TryParseNumberTag(wire, i, "q", &afterTag, &number) && number > -85.f && number < 85.f) {
+        } else if (TryParseNumberTag(wire, i, "q", &afterTag, &number) && number > -85.0 && number < 85.0) {
           flush(); st.qStack.push_back(number); i = afterTag; hit = true;
-        } else if (TryParseNumberTag(wire, i, "t", &afterTag, &number) && number > 0.f) {
+        } else if (TryParseNumberTag(wire, i, "t", &afterTag, &number) && number > 0.0) {
           flush(); st.tStack.push_back(number); i = afterTag; hit = true;
-        } else if (TryParseNumberTag(wire, i, "w", &afterTag, &number) && number > 0.f) {
+        } else if (TryParseNumberTag(wire, i, "w", &afterTag, &number) && number > 0.0) {
           flush(); st.wStack.push_back(number); i = afterTag; hit = true;
         } else if (TryParseWordTag(wire, i, "pa", {"l", "c", "r", "j", "d"}, &afterTag, &word)) {
           flush(); st.paraAlign = word[0]; i = afterTag; hit = true;

@@ -36,9 +36,9 @@ void BuildRuns(const std::string& wire, std::vector<RichRun>* outRuns) {
 }
 
 
-std::string Number(float v) {
+std::string Number(double v) {
   char buf[32];
-  std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
+  std::snprintf(buf, sizeof(buf), "%g", v);
   return buf;
 }
 
@@ -105,9 +105,32 @@ std::string MtextRichNormalize(const std::string& wire) {
   return o;
 }
 
+std::string MtextRichUnstack(const std::string& wire) {
+  const std::string open = "[[stack]]", close = "[[/stack]]";
+  if (wire.find(open) == std::string::npos) return wire;
+  std::string out;
+  char last = 0;  // the last character shown, looking past tags
+  for (std::size_t i = 0; i < wire.size();) {
+    if (wire.compare(i, open.size(), open) == 0) {
+      if (last >= '0' && last <= '9') out += ' ';
+      i += open.size();
+    } else if (wire.compare(i, close.size(), close) == 0) {
+      i += close.size();
+    } else if (const std::size_t end = wire.compare(i, 2, "[[") == 0 ? wire.find("]]", i) : std::string::npos;
+               end != std::string::npos) {
+      out.append(wire, i, end + 2 - i);
+      i = end + 2;
+    } else {
+      last = wire[i];
+      out += wire[i++];
+    }
+  }
+  return out;
+}
+
 std::string MtextRichFlattenToPlain(const std::string& wire) {
   std::vector<RichRun> runs;
-  BuildRuns(wire, &runs);
+  BuildRuns(MtextRichUnstack(wire), &runs);
   std::string o;
   for (const RichRun& r : runs) {
     std::string t = r.text;

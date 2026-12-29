@@ -6,13 +6,16 @@
 #include "CadCommands.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "PolylineTiltedArc.hpp"
+#include "CurveExchange.hpp"
 #include "CadDimStroke.hpp"  // one source for dimension geometry, shared with the viewport and the plot
 #include "CadLinetype.hpp"
 #include "DxfColors.hpp"
 #include "DxfDimensionXdata.hpp"
 #include "DxfEntityEmit.hpp"
+#include "GoSurvey/Document/HatchGeom.hpp"
 #include "GoSurvey/Document/MtextRichFormat.hpp"
 #include "TextStyle.hpp"
+#include <GoSurvey/Core/StringUtil.hpp>
 #include "GoSurvey/Document/cadtable.hpp"
 #include <GoSurvey/Math/ucs.hpp>
 
@@ -27,6 +30,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -45,7 +50,7 @@ constexpr double kDegToRad = kPi / 180.0;
 /// The ONE definition of that conversion. The reader uses it to build an arc; the writer uses it to
 /// know what the reader will build (issue #111). Two copies of this would be two answers to "what
 /// arc does this file describe", which is the whole defect.
-void DxfArcAnglesFromDegrees(double a0deg, double a1deg, float* startRad, float* sweepRad) {
+void DxfArcAnglesFromDegrees(double a0deg, double a1deg, double* startRad, double* sweepRad) {
   double sweep = a1deg - a0deg;
   // DXF has no way to state a zero-length arc: a full circle written as an ARC has group 51 equal to
   // group 50, so an end that does not differ from the start means one full turn, by convention.
@@ -57,8 +62,8 @@ void DxfArcAnglesFromDegrees(double a0deg, double a1deg, float* startRad, float*
     sweep -= 360.0;
   if (sweep < 1e-9)
     sweep = 360.0;
-  *startRad = static_cast<float>(a0deg * kDegToRad);
-  *sweepRad = static_cast<float>(sweep * kDegToRad);
+  *startRad = a0deg * kDegToRad;
+  *sweepRad = sweep * kDegToRad;
 }
 
 /// The arc a DXF file can actually state, for an arc GoSurvey holds in memory.
@@ -76,8 +81,8 @@ void DxfArcAnglesFromDegrees(double a0deg, double a1deg, float* startRad, float*
 struct DxfArcAsWritten {
   std::string startDeg;
   std::string endDeg;
-  float startRad = 0.f;
-  float sweepRad = 0.f;
+  double startRad = 0.0;
+  double sweepRad = 0.0;
 };
 
 /// The WORLD point a curve's group 10/20/30 names, given its group 210 (REQ-312).
@@ -91,6 +96,9 @@ struct DxfArcAsWritten {
 /// `ucs::FromNormal` IS that algorithm (REQ-311), and for a +Z normal it returns the world axes
 /// exactly, so a flat entity's OCS point is its world point unchanged.
 ///
+/// The projection through the frame leaves noise of a few 1e-10 ft at state-plane magnitude, which
+/// would make each export differ from the last; rounding to 1e-8 ft removes it (issue #188).
+///
 /// False for a degenerate 210, which is a malformed file. The caller reports it rather than
 /// adopting a garbage frame.
 [[nodiscard]] bool DxfOcsToWorld(double x, double y, double z, double nx, double ny, double nz,
@@ -98,80 +106,14 @@ struct DxfArcAsWritten {
   ucs::Ucs frame;
   if (!ucs::FromNormal({0.0, 0.0, 0.0}, {nx, ny, nz}, &frame))
     return false;
-  if (out)
-    *out = ucs::UcsToWorld(frame, {x, y, z});
-  return true;
-}
-
-/// The OCS group 10/20/30 a curve's WORLD centre is written as, given its group 210 (REQ-312) — the
-/// inverse of `DxfOcsToWorld`, through the same `ucs::FromNormal` frame. False for a degenerate 210.
-///
-/// Used on export to reconstruct the centre a READER will hold: our OCS point, rounded to the six
-/// decimals `std::to_string` writes, projected back. Sweeping `$EXTMIN/$EXTMAX` from that rather
-/// than from the in-memory centre is what lets a tilted arc's DXF byte-settle at state-plane
-/// magnitude (issue #188) — the same writer/reader agreement the flat and angle paths already keep.
-[[nodiscard]] bool DxfWorldToOcs(double wx, double wy, double wz, double nx, double ny, double nz,
-                                 ray3d::Vec3* out) {
-  ucs::Ucs frame;
-  if (!ucs::FromNormal({0.0, 0.0, 0.0}, {nx, ny, nz}, &frame))
-    return false;
-  if (out)
-    *out = ucs::WorldToUcs(frame, {wx, wy, wz});
-  return true;
-}
-
-/// Converts DXF INSERT's OCS normal/rotation into the block Euler convention used by CadBlockXform.
-[[nodiscard]] bool DxfInsertRotationFromOcs(double nx, double ny, double nz, double rotationRad,
-                                             CadBlockXform* out) {
-  if (out == nullptr || !std::isfinite(rotationRad))
-    return false;
-  ucs::Ucs frame;
-  if (!ucs::FromNormal({0.0, 0.0, 0.0}, {nx, ny, nz}, &frame))
-    return false;
-  const double c = std::cos(rotationRad), s = std::sin(rotationRad);
-  const ray3d::Vec3 xAxis = ray3d::Add(ray3d::Scale(frame.xAxis, c), ray3d::Scale(frame.yAxis, s));
-  const ray3d::Vec3 yAxis = ray3d::Cross(frame.zAxis, xAxis);
-  const double m[3][3] = {{xAxis.x, yAxis.x, frame.zAxis.x},
-                          {xAxis.y, yAxis.y, frame.zAxis.y},
-                          {xAxis.z, yAxis.z, frame.zAxis.z}};
-  // CadBlockXformDirection applies Z, then Y, then X to a vector, so its matrix is Rx * Ry * Rz.
-  // The general CAD-block matrix helper decomposes Rz * Ry * Rx and is not the inverse here.
-  const double cy = std::hypot(m[0][0], m[0][1]);
-  if (cy > 1e-6) {
-    out->rotX = static_cast<float>(std::atan2(-m[1][2], m[2][2]));
-    out->rotY = static_cast<float>(std::atan2(m[0][2], cy));
-    out->rotZ = std::atan2(-m[0][1], m[0][0]);
-  } else {
-    out->rotX = 0.f;
-    out->rotY = static_cast<float>(std::copysign(kPi / 2.0, m[0][2]));
-    out->rotZ = std::atan2(m[1][0], m[1][1]);
+  if (out) {
+    const bool flat = nx == 0.0 && ny == 0.0 && nz > 0.0;
+    const auto snap = [flat](double v) {
+      return !flat && std::fabs(v) < 1.0e7 ? std::round(v * 1.0e8) / 1.0e8 : v;
+    };
+    const ray3d::Vec3 w = ucs::UcsToWorld(frame, {x, y, z});
+    *out = {snap(w.x), snap(w.y), snap(w.z)};
   }
-  return true;
-}
-
-/// Converts a CadBlockXform orientation and WCS insertion point to DXF INSERT OCS fields.
-[[nodiscard]] bool DxfInsertToOcs(const CadBlockXform& xf, double wx, double wy, double wz,
-                                  ray3d::Vec3* insertOcs, double* nx, double* ny, double* nz,
-                                  double* rotationRad) {
-  if (insertOcs == nullptr || nx == nullptr || ny == nullptr || nz == nullptr || rotationRad == nullptr)
-    return false;
-  CadBlockXform rotation = xf;
-  rotation.sx = rotation.sy = rotation.sz = 1.f;
-  float xx = 0.f, xy = 0.f, xz = 0.f, zx = 0.f, zy = 0.f, zz = 0.f;
-  CadBlockXformDirection(rotation, 1.f, 0.f, 0.f, &xx, &xy, &xz);
-  CadBlockXformDirection(rotation, 0.f, 0.f, 1.f, &zx, &zy, &zz);
-  const ray3d::Vec3 normal = ray3d::Normalize({static_cast<double>(zx), static_cast<double>(zy),
-                                               static_cast<double>(zz)});
-  if (ray3d::Length(normal) < 0.5 || !DxfWorldToOcs(wx, wy, wz, normal.x, normal.y, normal.z, insertOcs))
-    return false;
-  ucs::Ucs frame;
-  if (!ucs::FromNormal({0.0, 0.0, 0.0}, normal, &frame))
-    return false;
-  const ray3d::Vec3 xAxis{static_cast<double>(xx), static_cast<double>(xy), static_cast<double>(xz)};
-  *rotationRad = std::atan2(ray3d::Dot(xAxis, frame.yAxis), ray3d::Dot(xAxis, frame.xAxis));
-  *nx = normal.x;
-  *ny = normal.y;
-  *nz = normal.z;
   return true;
 }
 
@@ -199,51 +141,48 @@ DxfArcAsWritten DxfArcToWrite(const CadArc& arc) {
 
   DxfArcAsWritten w;
 
-  // (1) `ccwStart` is a DOUBLE sum of two floats whenever the sweep is negative — a value no
-  //     `CadArc` can hold. Emitting it means the reader stores a neighbouring float and the very
-  //     next export states a different angle. Narrow it first, so the file states an angle that
-  //     survives the trip.
-  const float startHeld = static_cast<float>(normDeg(ccwStart) * kDegToRad);
-  w.startDeg = std::to_string(normDeg(static_cast<double>(startHeld)));
+  // (1) Take the start through radians once, as the reader will, so the file states an angle that
+  //     survives the trip and the next export states the same one.
+  const double startHeld = normDeg(ccwStart) * kDegToRad;
+  const double startDegVal = normDeg(startHeld);
+  w.startDeg = DxfFormatDouble(startDegVal);
 
-  // (2) The reader derives the sweep as `group 51 - group 50`, a difference of two INDEPENDENTLY
-  //     rounded angles, so it lands up to 1e-6 deg from the sweep we hold — and above ~8.4 deg that
-  //     is wider than the `float` spacing, so it lands on a different float. State the end as the
-  //     WRITTEN start plus the sweep, and that subtraction gives our sweep back exactly.
-  double endDeg = std::stod(w.startDeg) + std::fabs(sweep) * (180.0 / kPi);
+  // (2) The reader derives the sweep as `group 51 - group 50`. State the end as the
+  //     WRITTEN start plus the sweep so that subtraction reproduces our sweep.
+  double endDeg = startDegVal + std::fabs(sweep) * (180.0 / kPi);
   endDeg = std::fmod(endDeg, 360.0);
   if (endDeg < 0.0)
     endDeg += 360.0;
-  w.endDeg = std::to_string(endDeg);
+  w.endDeg = DxfFormatDouble(endDeg);
 
-  DxfArcAnglesFromDegrees(std::stod(w.startDeg), std::stod(w.endDeg), &w.startRad, &w.sweepRad);
+  DxfArcAnglesFromDegrees(startDegVal, endDeg, &w.startRad, &w.sweepRad);
   return w;
 }
 
 /// The ellipse a DXF file can actually state, for an ellipse GoSurvey holds in memory.
 ///
-/// `CadEllipse` holds `majVx`, `majVy`, and `ratio` as `float`. A DXF ELLIPSE states the
-/// major-axis vector (groups 11/21) and the ratio (group 40) at six decimals. Both lose
-/// information, so the ellipse that comes back from a round trip is not always the one that went
-/// out. Sweeping the header extents from the in-memory ellipse while the entity record describes
-/// the post-round-trip one describes two drawings in one file (issue #113, same shape #111 fixed
-/// for arcs and TASK-083 fixed for polylines). This is the one answer: the quantized values the
-/// file actually states and the reader reconstructs.
-inline float DxfQuantizeFloat(float v) {
-  return static_cast<float>(std::stod(std::to_string(static_cast<double>(v))));
+/// `DxfFormatDouble` round-trips every finite value, so normalizing non-finite values and
+/// -0.0 to 0.0 matches what the writer emits without a redundant string round trip (issue #113, #1811).
+inline double DxfStatedValue(double v) {
+  return !std::isfinite(v) || v == 0.0 ? 0.0 : v;
 }
 
 struct DxfEllipseAsWritten {
-  float majVx = 0.f;
-  float majVy = 0.f;
-  float ratio = 0.f;
+  double majVx = 0.0;
+  double majVy = 0.0;
+  double ratio = 0.0;
+  double from = 0.0, to = 0.0;  ///< Groups 41 and 42: the span drawn, a full turn for a closed ellipse.
 };
 
-DxfEllipseAsWritten DxfEllipseToWrite(const CadEllipse& el) {
+DxfEllipseAsWritten DxfEllipseToWrite(const CadEllipse& drawn) {
+  const CadEllipse el = EllipseForExchange(drawn);
   DxfEllipseAsWritten w{};
-  w.majVx = DxfQuantizeFloat(el.majVx);
-  w.majVy = DxfQuantizeFloat(el.majVy);
-  w.ratio = DxfQuantizeFloat(el.ratio);
+  w.majVx = DxfStatedValue(el.majVx);
+  w.majVy = DxfStatedValue(el.majVy);
+  w.ratio = DxfStatedValue(el.ratio);
+  const bool whole = EllipseIsFullTurn(el);
+  w.from = whole ? 0.0 : DxfStatedValue(el.startRad);
+  w.to = whole ? 2.0 * kPi : DxfStatedValue(el.startRad + el.sweepRad);
   return w;
 }
 
@@ -333,37 +272,6 @@ std::unordered_map<std::string, std::string> BuildPlotStyleNamesByHandle(const s
   return result;
 }
 
-void ApplyDxfLayerPlotStyles(const std::vector<DxfPair>& pairs,
-                            const std::unordered_map<std::string, std::string>& namesByHandle,
-                            AppCommandState& st) {
-  size_t begin = 0, end = 0;
-  if (!FindSectionBounds(pairs, "TABLES", &begin, &end)) return;
-  for (size_t i = begin; i < end; ++i) {
-    if (pairs[i].code != 0 || !EqCiStr(pairs[i].value, "LAYER")) continue;
-    size_t j = i + 1;
-    while (j < end && pairs[j].code != 0) ++j;
-    std::string name, styleHandle;
-    for (size_t k = i + 1; k < j; ++k) {
-      if (pairs[k].code == 2) name = Trim(pairs[k].value);
-      else if (pairs[k].code == 390) styleHandle = Trim(pairs[k].value);
-    }
-    const auto style = namesByHandle.find(NormalizeDxfHandle(std::move(styleHandle)));
-    if (!name.empty() && style != namesByHandle.end()) {
-      auto row = std::find_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
-                              [&](const CadLayerRow& r) { return EqCiStr(r.name, name); });
-      if (row == st.drawing.drawingLayerTable.end()) {
-        CadLayerRow added{};
-        added.name = name;
-        added.plotStyleName = style->second;
-        st.drawing.drawingLayerTable.push_back(std::move(added));
-      } else {
-        row->plotStyleName = style->second;
-      }
-    }
-    i = j - 1;
-  }
-}
-
 bool LoadDxfPairs(const std::filesystem::path& path, std::vector<DxfPair>* out, std::string* err) {
   out->clear();
   std::ifstream in(path, std::ios::binary);
@@ -406,13 +314,7 @@ bool LoadDxfPairs(const std::filesystem::path& path, std::vector<DxfPair>* out, 
 }
 
 bool ParseDouble(const std::string& s, double* o) {
-  try {
-    size_t idx = 0;
-    *o = std::stod(s, &idx);
-    return idx > 0;
-  } catch (...) {
-    return false;
-  }
+  return DxfParseDouble(s, o);
 }
 
 bool ParseIntFlexible(const std::string& s, int* o) {
@@ -434,76 +336,14 @@ int NormalizeAci(int raw) {
   return std::clamp(v, 1, 255);
 }
 
-static int HexNibble(char c) {
-  if (c >= '0' && c <= '9')
-    return c - '0';
-  if (c >= 'a' && c <= 'f')
-    return 10 + (c - 'a');
-  if (c >= 'A' && c <= 'F')
-    return 10 + (c - 'A');
-  return -1;
-}
-
-bool Hex7ToRgbPacked(const std::string& h, uint32_t* rgb) {
-  if (h.size() != 7 || h[0] != '#')
-    return false;
-  const int h10 = HexNibble(h[1]);
-  const int h11 = HexNibble(h[2]);
-  const int h20 = HexNibble(h[3]);
-  const int h21 = HexNibble(h[4]);
-  const int h30 = HexNibble(h[5]);
-  const int h31 = HexNibble(h[6]);
-  if (h10 < 0 || h11 < 0 || h20 < 0 || h21 < 0 || h30 < 0 || h31 < 0)
-    return false;
-  const int rh = (h10 << 4) | h11;
-  const int gh = (h20 << 4) | h21;
-  const int bh = (h30 << 4) | h31;
-  *rgb = (static_cast<uint32_t>(rh) << 16) | (static_cast<uint32_t>(gh) << 8) | static_cast<uint32_t>(bh);
-  return true;
-}
-
-bool NamedColorToRgbPacked(const std::string& c, uint32_t* rgb) {
-  static const struct {
-    const char* name;
-    uint32_t rgb;
-  } k[] = {{"Red", 0xFF0000},       {"Yellow", 0xFFFF00}, {"Green", 0x00FF00}, {"Cyan", 0x00FFFF},
-           {"Blue", 0x0000FF},      {"Magenta", 0xFF00FF}, {"White", 0xFFFFFF}, {"Gray", 0x808080},
-           {"Black", 0x000000},     {"Orange", 0xFF8000}};
-  for (const auto& e : k) {
-    if (c == e.name) {
-      *rgb = e.rgb;
-      return true;
-    }
-  }
-  return false;
-}
-
-uint32_t ResolveLayerRgbPacked(const std::unordered_map<std::string, uint32_t>& layerRgb,
-                               const std::string& layer) {
-  auto it = layerRgb.find(layer);
-  if (it != layerRgb.end())
-    return it->second & 0xFFFFFFu;
-  return DxfRgbPackedFromAci(7);
-}
-
-std::string HexFromRgbPacked(uint32_t rgb) {
-  char buf[16];
-  std::snprintf(buf, sizeof(buf), "#%06X", static_cast<unsigned>(rgb & 0xFFFFFFu));
-  return std::string(buf);
-}
-
-std::string EntityColorStorage(int color62, bool has420, int rgb420, const std::string& layer,
-                               const std::unordered_map<std::string, uint32_t>& layerRgb) {
-  uint32_t rgb = 0;
-  if (has420) {
-    rgb = static_cast<uint32_t>(rgb420) & 0xFFFFFFu;
-    return HexFromRgbPacked(rgb);
-  }
+/// The color groups 62 and 420 state. Group 420 wins; 256 is by layer and 0 by block.
+std::string DxfColorStorage(int color62, bool has420, int rgb420) {
+  if (has420)
+    return CadColorStorageFromRgbPacked(static_cast<uint32_t>(rgb420) & 0xFFFFFFu);
+  if (color62 == 0)
+    return "ByBlock";
   const int aci = NormalizeAci(color62);
-  if (aci == 256)
-    return HexFromRgbPacked(ResolveLayerRgbPacked(layerRgb, layer));
-  rgb = DxfRgbPackedFromAci(aci);
-  return HexFromRgbPacked(rgb);
+  return aci == 256 ? std::string("ByLayer") : CadColorStorageFromAci(aci);
 }
 
 /// Finds DXF section body `[contentBegin, contentEnd)` — indices of pairs inside section before ENDSEC.
@@ -664,43 +504,6 @@ inline void UpdateCoordMag(double* mag, double x, double y) {
     *mag = m;
 }
 
-// Convert AutoCAD TEXT/MTEXT "%%" control codes to plain text: %%d→°, %%p→±, %%c→Ø,
-// %%%→%, and underline/overline/strike toggles (%%u %%o %%k) are dropped. %%nnn → ASCII char.
-std::string DxfPercentCodesToPlain(const std::string& in) {
-  std::string out;
-  out.reserve(in.size());
-  for (size_t i = 0; i < in.size();) {
-    if (in[i] == '%' && i + 2 < in.size() && in[i + 1] == '%') {
-      const char code = static_cast<char>(std::tolower(static_cast<unsigned char>(in[i + 2])));
-      switch (code) {
-        case 'd': out += "\xC2\xB0"; i += 3; continue;  // degree °
-        case 'p': out += "\xC2\xB1"; i += 3; continue;  // plus/minus ±
-        case 'c': out += "\xC3\x98"; i += 3; continue;  // diameter Ø
-        case '%': out += "%";        i += 3; continue;
-        case 'u': case 'o': case 'k': i += 3; continue; // underline/overline/strike toggles
-        default: break;
-      }
-      // %%nnn numeric ASCII code (up to 3 digits)
-      if (std::isdigit(static_cast<unsigned char>(in[i + 2]))) {
-        int val = 0, n = 0;
-        size_t k = i + 2;
-        while (k < in.size() && n < 3 && std::isdigit(static_cast<unsigned char>(in[k]))) {
-          val = val * 10 + (in[k] - '0');
-          ++k;
-          ++n;
-        }
-        if (val > 0 && val < 256)
-          out.push_back(static_cast<char>(val));
-        i = k;
-        continue;
-      }
-    }
-    out.push_back(in[i]);
-    ++i;
-  }
-  return out;
-}
-
 void CollectBlockDefinitions(const std::vector<DxfPair>& t,
                              std::unordered_map<std::string, std::pair<size_t, size_t>>* defsOut) {
   defsOut->clear();
@@ -734,7 +537,7 @@ void CollectBlockDefinitions(const std::vector<DxfPair>& t,
 
 struct NativeDxfDimensions {
   const AppCommandState& source;
-  std::unordered_map<uint64_t, size_t> indexByHandle;
+  ImportedDimensions byHandle;
 };
 
 #include "DxfReadEntities.inl"
@@ -742,6 +545,10 @@ struct NativeDxfDimensions {
 #include "DxfReadLayersStylesAndBlocks.inl"
 
 #include "DxfWriteAttributes.inl"
+
+#include "DxfWriteHatch.inl"
+
+#include "DxfWriteDimension.inl"
 
 #include "DxfReadLayouts.inl"
 
@@ -869,7 +676,7 @@ bool ImportDxfFile(AppCommandState& st, const char* pathUtf8, std::vector<std::s
   AppCommandState nativeState;
   NativeDxfDimensions nativeDimensions{nativeState, {}};
   std::vector<std::string> nativeLog;
-  if (!ImportLibreCadFile(nativeState, pathUtf8, nativeLog, true, &nativeDimensions.indexByHandle))
+  if (!ImportLibreCadFile(nativeState, pathUtf8, nativeLog, true, &nativeDimensions.byHandle))
     return !hasNativeViewportState && ImportDxfFile_Impl(st, pathUtf8, log);
   if (!ImportDxfFile_Impl(st, pathUtf8, log, &nativeDimensions))
     return false;

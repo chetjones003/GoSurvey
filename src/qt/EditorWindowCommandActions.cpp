@@ -1,4 +1,5 @@
 #include "EditorWindow.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "EditorViewFrameDialog.hpp"
 #include "EditorSheetsDialog.hpp"
 #include "EditorSampleLinesDialog.hpp"
@@ -148,6 +149,24 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     if (!commandText.isEmpty()) Submit(commandText);
     return;
   }
+  if (verb == "GRADINGOPTIMIZE") {  // issues #813, #1783: no arguments opens the window, which stays beside the drawing
+    if (m_State.activeDrawingIdx == 0) { m_Log.push_back("GRADINGOPTIMIZE - open a drawing first."); Refresh(); return; }
+    // A read-only drawing still opens the window to watch the search; the window keeps Apply off.
+    ShowGradingOptimizationWindow();
+    return;
+  }
+  if (verb.startsWith("GRADINGOPTIMIZE ") && ActiveDrawingReadOnly()) {  // a Preview changes nothing, so it may run
+    bool previewOnly = false;
+    for (const QString& field : verb.mid(16).split(',').mid(2)) previewOnly = previewOnly || field.trimmed() == "PREVIEW";
+    if (!previewOnly) { QMessageBox::information(this, "Read-only drawing", "Grading groups cannot be changed in a read-only drawing."); return; }
+  }
+  if (verb.startsWith("GRADINGGROUP ") && ActiveDrawingReadOnly()) {
+    const QString option = verb.section(',', 1, 1).simplified();
+    if (option != "LIST" && option != "FLOW" && !option.startsWith("FLOW ")) {
+      QMessageBox::information(this, "Read-only drawing", "Grading groups cannot be changed in a read-only drawing.");
+      return;
+    }
+  }
   if (verb == "CREATESECTIONSHEETS") {  // REQ-519.3: no arguments opens the dialog; the dialog then submits the command
     if (m_State.activeDrawingIdx == 0) { m_Log.push_back("CREATESECTIONSHEETS - open a drawing first."); Refresh(); return; }
     if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "Sheets cannot be created in a read-only drawing."); return; }
@@ -162,28 +181,40 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     else { HandleVpscaleCommand(value.toUtf8().toStdString(), m_State, m_Log); Refresh(); }
     return;
   }
+  if (m_State.activeDrawingIdx == 0) {
+    // With no drawing there is nothing to undo or paste into, and the fallback below would create one.
+    static const QStringList needDrawing{"UNDO", "U", "REDO", "PASTE", "PASTECLIP", "COPYCLIP", "CUT"};
+    if (needDrawing.contains(verb)) return;
+  }
   if (verb == "NEW") NewDrawing();
   else if (verb == "COPYCLIP") CopySelectionToClipboard(m_State, m_Log);
   else if (verb == "CUT") CutSelection();
   else if (verb == "PASTECLIP") StartPasteCommand(m_State, m_Log);
   else if (verb == "NEWPROJECT") NewProject();
   else if (verb == "OPENPROJECT") {
-    const auto path = QFileDialog::getOpenFileName(this, "Open project", {}, "GoSurvey project (*.gsproj)");
-    if (!path.isEmpty()) OpenProject(path, true);
+    const auto path = QFileDialog::getOpenFileName(this, "Open project", {}, "GoSurvey projects (*.gsproj *.gspack)");
+    if (!path.isEmpty()) OpenFile(path);
   }
   else if (verb == "PROJECTSETTINGS") {
-    if (m_State.activeDrawingIdx > 0 &&
-        m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size()) &&
-        m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid != 0) {
-      ShowProjectSettings(m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid);
-    } else {
-      QMessageBox::information(this, "Project Settings", "Open a drawing that belongs to a project first.");
-    }
+    if (const auto uid = ActiveOrHomeProjectUid(m_State)) ShowProjectSettings(uid);
+    else QMessageBox::information(this, "Project Settings", "Open a project first.");
   }
   else if (verb == "ADDPDFTOPROJECT") AddPdfToProjectFromDisk();
+  else if (verb == "ADDDRAWING" && m_State.activeDrawingIdx == 0) {
+    if (const auto uid = ActiveOrHomeProjectUid(m_State)) ShowAddDrawing(uid);
+    else QMessageBox::information(this, "Add Drawing to Project", "Open a project first.");
+  }
   else if (verb == "POINTCLOUDATTACH" || verb == "IMPORTPOINTCLOUD") ShowPointCloudAttach();
   else if ((verb.startsWith("POINTCLOUDATTACH ") || verb.startsWith("IMPORTPOINTCLOUD ")) && ActiveDrawingReadOnly())
     QMessageBox::information(this, "Attach Point Cloud", "This drawing is read-only. No point cloud was attached.");
+  else if (verb == "POINTCLOUDCLASSES" || verb == "PCCLASSES") ShowPointCloudClasses();
+  else if (verb == "POINTCLOUDGROUND" || verb == "PCGROUND") ShowPointCloudGround();
+  else if (verb == "POINTCLOUDSURFACE" || verb == "PCSURFACE") ShowPointCloudSurface();
+  else if (verb == "POINTCLOUDPOINT" || verb == "PCPOINT") ShowPointCloudPoint();
+  else if (verb == "POINTCLOUDSLICE" || verb == "PCSLICE") ShowPointCloudSlice();
+  else if (verb == "POINTCLOUDCOMPARE" || verb == "PCCOMPARE") ShowPointCloudCompare();
+  else if (verb == "POINTCLOUDCLASH" || verb == "PCCLASH") ShowPointCloudClash();
+  else if (verb == "POINTCLOUDGRID" || verb == "PCGRID") ShowPointCloudGrid();
   else if (verb == "EXPORTPTS") ShowPointCloudExport(0);
   else if (verb == "EXPORTPTX") ShowPointCloudExport(1);
   else if (verb == "EXPORTLAS") ShowPointCloudExport(2);
@@ -207,12 +238,10 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     }
   }
   else if (verb == "PROJECTHEALTH" || verb == "PACKPROJECT" || verb == "TURNOVER" || verb == "REFRESH") {
-    const auto idx = m_State.activeDrawingIdx;
-    const std::uint32_t uid = idx > 0 && idx < static_cast<int>(m_State.drawingTabs.size())
-        ? m_State.drawingTabs[static_cast<size_t>(idx)].projectUid : 0;
-    if (!uid) QMessageBox::information(this, "Project", "Open a drawing that belongs to a project first.");
+    const std::uint32_t uid = ActiveOrHomeProjectUid(m_State);
+    if (!uid) QMessageBox::information(this, "Project", "Open a project first.");
     else if (verb == "PROJECTHEALTH") ShowProjectHealth(uid);
-    else if (verb == "PACKPROJECT") ShowProjectPack(uid);
+    else if (verb == "PACKPROJECT") ShowProjectShare(uid);
     else if (verb == "TURNOVER") ShowProjectTurnover(uid);
     else RefreshProjectFiles();
   }
@@ -227,7 +256,9 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   else if (verb == "DRAWINGRECOVERY" || verb == "RECOVER") ShowAutosaveRecoveryDialog(true);
   else if (verb == "PDFVIEW") ShowPdf();
   else if (verb == "PDFSPLIT") ShowPdfSplit();
-  else if (verb == "LSA" || verb == "TRAVERSE") ShowAdjustment();
+  else if (verb == "LSAEDITOR" || verb == "LSA EDITOR" || verb == "LSA" ||
+           verb == "TRAVERSE" || verb == "TRAV" || verb == "TRAVERSEEDITOR")
+    ShowAdjustment();
   else if (verb == "POINTDATABASE") ShowPoints(true);
   else {
     if (m_State.activeDrawingIdx == 0) NewDrawing();
@@ -281,6 +312,13 @@ bool EditorWindow::ActiveDrawingReadOnly() const {
   const auto uid = m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid;
   for (const auto& session : m_State.openProjects) if (session.uid == uid) return session.readOnly;
   return false;
+}
+
+bool EditorWindow::RefuseReadOnlyEdit() {
+  if (!ActiveDrawingReadOnly()) return false;
+  m_Log.push_back("The drawing is read-only; nothing was changed.");
+  Refresh();  // puts the control that was clicked back to the drawing's value
+  return true;
 }
 
 void EditorWindow::CutSelection() {
@@ -360,18 +398,19 @@ void EditorWindow::ShowPageSetupEditor(int targetIndex) {
   if (!saved && (layoutIndex < 0 || layoutIndex >= static_cast<int>(m_State.drawing.paperLayouts.size()))) return;
   PageSetup draft = saved ? m_State.drawing.savedPageSetups[static_cast<size_t>(targetIndex)]
       : PageSetupFromLayout(m_State.drawing.paperLayouts[static_cast<size_t>(layoutIndex)], "*" + m_State.drawing.paperLayouts[static_cast<size_t>(layoutIndex)].name + "*");
+  const PageSetup was = draft;
   QDialog dialog(this); dialog.setObjectName("pageSetupEditor"); dialog.setWindowTitle("Page Setup — " + QString::fromUtf8(draft.name.c_str()));
   auto* form = new QFormLayout(&dialog);
   auto* paper = new QComboBox(&dialog); paper->setObjectName("pageSetupPaper");
   for (int i = 0; i < kPaperSizePresetCount; ++i) paper->addItem(QString::fromUtf8(kPaperSizePresets[i].name), i);
   paper->addItem("Custom", -1); paper->setCurrentIndex(std::max(0, draft.presetIdx < 0 ? paper->count() - 1 : draft.presetIdx)); form->addRow("Paper size", paper);
   auto* orientation = new QComboBox(&dialog); orientation->addItems({"Portrait", "Landscape"}); orientation->setCurrentIndex(draft.landscape ? 1 : 0); form->addRow("Orientation", orientation);
-  auto* customWidth = new QDoubleSpinBox(&dialog); customWidth->setRange(0.1, 1e5); customWidth->setDecimals(3); customWidth->setSuffix(" in"); customWidth->setValue(draft.portraitWidthIn); form->addRow("Custom width", customWidth);
-  auto* customHeight = new QDoubleSpinBox(&dialog); customHeight->setRange(0.1, 1e5); customHeight->setDecimals(3); customHeight->setSuffix(" in"); customHeight->setValue(draft.portraitHeightIn); form->addRow("Custom height", customHeight);
+  auto* customWidth = new FullPrecisionSpinBox(&dialog); customWidth->setRange(0.1, 1e5); customWidth->setSuffix(" in"); FillBox(*customWidth, draft.portraitWidthIn); form->addRow("Custom width", customWidth);
+  auto* customHeight = new FullPrecisionSpinBox(&dialog); customHeight->setRange(0.1, 1e5); customHeight->setSuffix(" in"); FillBox(*customHeight, draft.portraitHeightIn); form->addRow("Custom height", customHeight);
   auto* fit = new QCheckBox("Fit to paper", &dialog); fit->setChecked(draft.fitToPaper); form->addRow("Plot scale", fit);
-  auto* scale = new QDoubleSpinBox(&dialog); scale->setRange(0.0001, 1e9); scale->setDecimals(4); scale->setValue(std::max(0.0001f, draft.scaleModelPerPaperIn)); form->addRow("Plot ratio (1 : N)", scale);
-  auto* offsetX = new QDoubleSpinBox(&dialog); offsetX->setRange(-1e6, 1e6); offsetX->setDecimals(3); offsetX->setValue(draft.offsetXIn); form->addRow("Offset X (in)", offsetX);
-  auto* offsetY = new QDoubleSpinBox(&dialog); offsetY->setRange(-1e6, 1e6); offsetY->setDecimals(3); offsetY->setValue(draft.offsetYIn); form->addRow("Offset Y (in)", offsetY);
+  auto* scale = new FullPrecisionSpinBox(&dialog); scale->setRange(0.0001, 1e9); FillBox(*scale, draft.scaleModelPerPaperIn); form->addRow("Plot ratio (1 : N)", scale);
+  auto* offsetX = new FullPrecisionSpinBox(&dialog); offsetX->setRange(-1e6, 1e6); FillBox(*offsetX, draft.offsetXIn); form->addRow("Offset X (in)", offsetX);
+  auto* offsetY = new FullPrecisionSpinBox(&dialog); offsetY->setRange(-1e6, 1e6); FillBox(*offsetY, draft.offsetYIn); form->addRow("Offset Y (in)", offsetY);
   auto* center = new QCheckBox("Center the plot", &dialog); center->setChecked(draft.centerPlot); form->addRow("Placement", center);
   auto* plotStylePath = new QLineEdit(QString::fromUtf8(draft.plotStyleTablePath.c_str()), &dialog);
   plotStylePath->setObjectName("pageSetupPlotStyleTablePath");
@@ -406,9 +445,9 @@ void EditorWindow::ShowPageSetupEditor(int targetIndex) {
   if (dialog.exec() != QDialog::Accepted || !writable) { ShowPageSetupManager(layoutIndex); return; }
   const int preset = paper->currentData().toInt(); draft.presetIdx = preset;
   if (preset >= 0 && preset < kPaperSizePresetCount) { draft.portraitWidthIn = kPaperSizePresets[preset].widthIn; draft.portraitHeightIn = kPaperSizePresets[preset].heightIn; }
-  else { draft.portraitWidthIn = static_cast<float>(customWidth->value()); draft.portraitHeightIn = static_cast<float>(customHeight->value()); }
-  draft.landscape = orientation->currentIndex() == 1; draft.fitToPaper = fit->isChecked(); draft.scaleModelPerPaperIn = static_cast<float>(scale->value());
-  draft.offsetXIn = static_cast<float>(offsetX->value()); draft.offsetYIn = static_cast<float>(offsetY->value()); draft.centerPlot = center->isChecked();
+  else { draft.portraitWidthIn = UneditedOr(was.portraitWidthIn, *customWidth); draft.portraitHeightIn = UneditedOr(was.portraitHeightIn, *customHeight); }
+  draft.landscape = orientation->currentIndex() == 1; draft.fitToPaper = fit->isChecked(); draft.scaleModelPerPaperIn = UneditedOr(was.scaleModelPerPaperIn, *scale);
+  draft.offsetXIn = UneditedOr(was.offsetXIn, *offsetX); draft.offsetYIn = UneditedOr(was.offsetYIn, *offsetY); draft.centerPlot = center->isChecked();
   draft.plotStyleTablePath = plotStylePath->text().trimmed().toUtf8().toStdString();
   if (saved) m_State.drawing.savedPageSetups[static_cast<size_t>(targetIndex)] = draft;
   else {
@@ -426,11 +465,17 @@ bool EditorWindow::RefuseDrawingChangeDuringBlockEdit(const QString& title) {
 
 bool EditorWindow::SwitchDrawing(int index) {
   if (index < 0 || index >= static_cast<int>(m_State.drawingTabs.size())) return false;
-  if (index == m_State.activeDrawingIdx) return true;
+  if (index == m_State.activeDrawingIdx) {
+    if (index == 0 && m_State.projectHomeUid != 0) {  // from a project's Home page to Start
+      m_State.projectHomeUid = 0;
+      Refresh();
+    }
+    return true;
+  }
   if (m_State.blockEditActive) {
     {
       const QSignalBlocker blocker(m_Tabs);
-      m_Tabs->setCurrentIndex(m_State.activeDrawingIdx);
+      m_Tabs->setCurrentIndex(DocumentTabOf(m_State.activeDrawingIdx));
     }
     RefuseDrawingChangeDuringBlockEdit("Switch drawing");
     return false;
@@ -442,6 +487,7 @@ bool EditorWindow::SwitchDrawing(int index) {
   RestoreDocumentFromSnapshot(m_State, index);
   m_State.activeDrawingIdx = index;
   m_State.prevDrawingIdx = index;
+  if (index == 0) m_State.projectHomeUid = 0;
   RefreshProjects();
   m_Viewport->InvalidateGeometry();
   Refresh();
@@ -656,11 +702,11 @@ bool EditorWindow::CreatePdfCoordinate(const pdfview::CoordCandidate& c) {
     }
     m_Log.push_back("Extract Coordinates — survey point " + std::to_string(id) + " created.");
   } else {
-    const float radius = SurveyPointCrossHalfWorldFromPaper(m_State.drawing.display.surveyPointCrossSpanPlottedInches,
+    const double radius = SurveyPointCrossHalfWorldFromPaper(m_State.drawing.display.surveyPointCrossSpanPlottedInches,
                                                               m_State.drawing.modelUnitsPerPlottedInch);
-    CommitCircleExternal(m_State, static_cast<float>(c.easting - m_State.drawing.worldDocumentOriginX),
-                         static_cast<float>(c.northing - m_State.drawing.worldDocumentOriginY),
-                         static_cast<float>(c.elevation.value_or(0.0)), radius, 0.f, 0.f, 1.f, m_Log);
+    CommitCircleExternal(m_State, c.easting - m_State.drawing.worldDocumentOriginX,
+                         c.northing - m_State.drawing.worldDocumentOriginY,
+                         c.elevation.value_or(0.0), radius, 0.0, 0.0, 1.0, m_Log);
   }
   return true;
 }

@@ -104,7 +104,7 @@ protected:
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const QColor bg = dark ? QColor(58, 66, 75, 240) : QColor(238, 240, 242, 240);
+    const QColor bg = QColor(QtNeutral(dark, 5, 2));
     const QColor border = QColor(QtNeutral(dark, 7, 6));
     painter.fillRect(rect(), bg);
     painter.setPen(border);
@@ -222,7 +222,14 @@ void EditorWindow::RunTextEditorTool(const QString& id, bool on) {
       SyncTextEditorRibbon();
       return;
     }
-    format([&](QTextCharFormat& f) { QtSetRunStack(f, on); });
+    const int basePx = edit->document()->defaultFont().pixelSize();
+    format([&](QTextCharFormat& f) {
+      if (QtRunStacked(f) == on) return;
+      QtSetRunStack(f, on);
+      constexpr double kStackHeight = 0.7;  // of the text beside it, as AutoCAD's Stack button gives
+      const double height = QtRunFactor(f, 'h') * (on ? kStackHeight : 1.0 / kStackHeight);
+      QtSetRunFactor(f, 'h', std::fabs(height - 1.0) < 1.0e-9 ? 1.0 : height, basePx);
+    });
   } else if (id == "upper") ChangeText(edit, [](const QString& s) { return s.toUpper(); });
   else if (id == "lower") ChangeText(edit, [](const QString& s) { return s.toLower(); });
   else if (id.startsWith("align")) {

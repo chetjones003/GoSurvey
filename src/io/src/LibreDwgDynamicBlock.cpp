@@ -140,7 +140,7 @@ Dwg_Object* AppendFlipParameter(Dwg_Data* dwg, std::uint64_t blockHandle, const 
     return nullptr;
   obj->tio.object->tio.BLOCKFLIPPARAMETER = pp;
   pp->parent = obj->tio.object;
-  InitEvalExpr(&pp->evalexpr, nodeId, static_cast<double>(param.value >= 0.5f ? 1.0 : 0.0));
+  InitEvalExpr(&pp->evalexpr, nodeId, static_cast<double>(param.value >= 0.5 ? 1.0 : 0.0));
   pp->name = dwg_add_u8_input(dwg, param.name.c_str());
   pp->be_major = kBeMajor;
   pp->be_minor = kBeMinor;
@@ -413,14 +413,14 @@ bool ExportFlipChain(Dwg_Data* dwg, std::uint64_t blockHandle, const CadBlockDef
   return AppendPurgePreventer(dwg, blockHandle);
 }
 
-[[nodiscard]] float LinearExportDistance(const CadBlockDefinition& def, const CadBlockParameter& param,
+[[nodiscard]] double LinearExportDistance(const CadBlockDefinition& def, const CadBlockParameter& param,
                                          const std::vector<CadBlockRef>* refs) {
   if (refs != nullptr) {
-    std::optional<float> unified;
+    std::optional<double> unified;
     for (const CadBlockRef& r : *refs) {
       if (!CadBlockEqCi(r.defName, def.name))
         continue;
-      const float v = CadBlockParamValue(r, def, param.name);
+      const double v = CadBlockParamValue(r, def, param.name);
       if (!unified.has_value())
         unified = v;
       else if (*unified != v)
@@ -432,7 +432,7 @@ bool ExportFlipChain(Dwg_Data* dwg, std::uint64_t blockHandle, const CadBlockDef
   return param.value;
 }
 
-CadBlockParameter LinearParamForExport(const CadBlockParameter& param, float distance) {
+CadBlockParameter LinearParamForExport(const CadBlockParameter& param, double distance) {
   CadBlockParameter out = param;
   out.value = distance;
   return out;
@@ -531,11 +531,11 @@ void ImportLinearParameter(const Dwg_Data* dwg, const Dwg_Object_BLOCKLINEARPARA
     p.name = ImportTvToString(dwg, lp->distance_name);
   if (p.name.empty())
     return;
-  p.value = static_cast<float>(lp->distance);
-  p.minValue = static_cast<float>(lp->value_set.minimum);
-  p.maxValue = static_cast<float>(lp->value_set.maximum);
+  p.value = lp->distance;
+  p.minValue = lp->value_set.minimum;
+  p.maxValue = lp->value_set.maximum;
   if (p.maxValue < p.minValue)
-    p.maxValue = p.minValue + 1.e6f;
+    p.maxValue = p.minValue + 1.0e6;
   def.parameters.push_back(std::move(p));
 }
 
@@ -554,21 +554,21 @@ void ImportStretchAction(const Dwg_Data* dwg, const Dwg_Object_BLOCKSTRETCHACTIO
   CadBlockAction a;
   a.kind = CadBlockActionKind::Stretch;
   a.paramName = paramName;
-  a.originX = static_cast<float>(act->display_location.x);
-  a.originY = static_cast<float>(act->display_location.y);
+  a.originX = act->display_location.x;
+  a.originY = act->display_location.y;
   if (act->num_pts >= 2 && act->pts != nullptr) {
     const double dx = act->pts[1].x - act->pts[0].x;
     const double dy = act->pts[1].y - act->pts[0].y;
     const double len = std::hypot(dx, dy);
     if (len > 1.e-9) {
-      a.dirX = static_cast<float>(dx / len);
-      a.dirY = static_cast<float>(dy / len);
+      a.dirX = dx / len;
+      a.dirY = dy / len;
     }
   } else {
-    a.dirX = 1.f;
-    a.dirY = 0.f;
+    a.dirX = 1.0;
+    a.dirY = 0.0;
   }
-  a.threshold = 0.f;
+  a.threshold = 0.0;
   outDef.actions.push_back(std::move(a));
 }
 
@@ -582,7 +582,7 @@ void ImportFlipParameter(const Dwg_Data* dwg, const Dwg_Object_BLOCKFLIPPARAMETE
     p.name = ImportTvToString(dwg, pp->flip_label);
   if (p.name.empty())
     return;
-  p.value = pp->evalexpr.value.num40 >= 0.5 ? 1.f : 0.f;
+  p.value = pp->evalexpr.value.num40 >= 0.5 ? 1.0 : 0.0;
   def.parameters.push_back(std::move(p));
 }
 
@@ -603,10 +603,10 @@ void ImportFlipAction(const Dwg_Data* dwg, const Dwg_Object_BLOCKFLIPACTION* act
   CadBlockAction a;
   a.kind = CadBlockActionKind::Flip;
   a.paramName = paramName;
-  a.originX = static_cast<float>(act->display_location.x);
-  a.originY = static_cast<float>(act->display_location.y);
-  a.dirX = 1.f;
-  a.dirY = 0.f;
+  a.originX = act->display_location.x;
+  a.originY = act->display_location.y;
+  a.dirX = 1.0;
+  a.dirY = 0.0;
   outDef.actions.push_back(std::move(a));
 }
 
@@ -698,11 +698,11 @@ bool BlockWouldExportFlip(const CadBlockDefinition& def) {
 
 bool InsertParamValuesConflict(const CadBlockDefinition& def, std::string_view paramName,
                                const std::vector<CadBlockRef>& refs) {
-  std::optional<float> unified;
+  std::optional<double> unified;
   for (const CadBlockRef& r : refs) {
     if (!CadBlockEqCi(r.defName, def.name))
       continue;
-    const float v = CadBlockParamValue(r, def, paramName);
+    const double v = CadBlockParamValue(r, def, paramName);
     if (!unified.has_value())
       unified = v;
     else if (*unified != v)

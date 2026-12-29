@@ -1,5 +1,4 @@
 void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t entEnd, AppCommandState& st,
-                       const std::unordered_map<std::string, uint32_t>& layerRgb,
                        const std::unordered_map<std::string, std::string>& plotStyleNamesByHandle,
                        const std::unordered_map<std::string, std::pair<size_t, size_t>>* blockDefs, const Affine2D& xf,
                        int insertDepth, double* coordMagMax, int* skippedPaper, int* skippedViewport,
@@ -94,21 +93,21 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     // REQ-316 / ADR-047: keep the polyline store's bulge array in step. Bulge is preserved verbatim
     // (the import transform here is rigid + uniform, which maps circular arcs to circular arcs).
     if (anyBulge && st.drawing.userPolylineVertsBulge.size() < st.drawing.vertexCount())
-      st.drawing.userPolylineVertsBulge.resize(st.drawing.vertexCount(), 0.0f);
+      st.drawing.userPolylineVertsBulge.resize(st.drawing.vertexCount(), 0.0);
     for (const ImportPolyVert& p : pts) {
       double ox = 0, oy = 0;
       xf.apply(p.x, p.y, &ox, &oy);
       UpdateCoordMag(coordMagMax, ox, oy);
       st.drawing.pushVertex(CadPolyVertex{ox - st.drawing.worldDocumentOriginX, oy - st.drawing.worldDocumentOriginY, p.z});
       if (anyBulge || !st.drawing.userPolylineVertsBulge.empty())
-        st.drawing.userPolylineVertsBulge.push_back(static_cast<float>(p.bulge));
+        st.drawing.userPolylineVertsBulge.push_back(p.bulge);
     }
     // The plane of the curved segments, per vertex. The array is per VERTEX and must stay that way
     // (`docinvariants`): once anything in the drawing is tilted it is kept full length, with +Z for
     // every flat vertex. A drawing with nothing tilted keeps it empty, exactly as before.
-    const bool tiltedPlane = !IsFlatNormal(static_cast<float>(planeNormal.x),
-                                           static_cast<float>(planeNormal.y),
-                                           static_cast<float>(planeNormal.z));
+    const bool tiltedPlane = !IsFlatNormal(planeNormal.x,
+                                           static_cast<double>(planeNormal.y),
+                                           static_cast<double>(planeNormal.z));
     if (tiltedPlane || !st.drawing.userPolylineVertsNormal.empty())
       SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());
     if (tiltedPlane) {
@@ -125,9 +124,9 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         const size_t k = first + i * 3;
         if (k + 2 >= st.drawing.userPolylineVertsNormal.size())
           break;
-        st.drawing.userPolylineVertsNormal[k] = static_cast<float>(n.x);
-        st.drawing.userPolylineVertsNormal[k + 1] = static_cast<float>(n.y);
-        st.drawing.userPolylineVertsNormal[k + 2] = static_cast<float>(n.z);
+        st.drawing.userPolylineVertsNormal[k] = n.x;
+        st.drawing.userPolylineVertsNormal[k + 1] = n.y;
+        st.drawing.userPolylineVertsNormal[k + 2] = n.z;
       }
     }
     st.drawing.userPolylineOffsets.push_back(baseVert + static_cast<int>(pts.size()));
@@ -138,7 +137,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
   // Map a model-space (insertion, height, rotation) triple through the active INSERT transform into the
   // document's local frame, producing the annotation fields. plottedHeightInches is set so that
   // CadAnnotationHeightWorld(...) reproduces the model height (round-trips DXF group 40 exactly).
-  struct AnnXf { double insX, insY; float plottedH; float rotWorld; double scaleX, scaleY; };
+  struct AnnXf { double insX, insY; double plottedH; double rotWorld; double scaleX, scaleY; };
   // A TEXT or MTEXT in a tilted plane (issue #1700), read at the top level: \p ocsX, \p ocsY and
   // \p elev are its group 10/20/30 in its OCS (TEXT) and \p normal its group 210. Sets \p an's plane,
   // its plane coordinates (of the drawing's local storage) and its elevation. False when the
@@ -153,10 +152,10 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       return false;
     const ray3d::Vec3 world = ucs::UcsToWorld(ocs, {ocsX, ocsY, elev});
     const ray3d::Vec3 local{world.x - st.drawing.worldDocumentOriginX, world.y - st.drawing.worldDocumentOriginY, world.z};
-    an.nx = static_cast<float>(ocs.zAxis.x);
-    an.ny = static_cast<float>(ocs.zAxis.y);
-    an.nz = static_cast<float>(ocs.zAxis.z);
-    an.insZ = static_cast<float>(ray3d::Dot(local, ocs.zAxis));
+    an.nx = ocs.zAxis.x;
+    an.ny = ocs.zAxis.y;
+    an.nz = ocs.zAxis.z;
+    an.insZ = ray3d::Dot(local, ocs.zAxis);
     const ucs::Point2D q = CadAnnotationLocalToPlane(an, local);
     *planeX = q.x;
     *planeY = q.y;
@@ -175,8 +174,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     AnnXf r;
     r.insX = ox - st.drawing.worldDocumentOriginX;
     r.insY = oy - st.drawing.worldDocumentOriginY;
-    r.plottedH = static_cast<float>((hModel * scaleY) / mup);
-    r.rotWorld = static_cast<float>(std::atan2(cdy, cdx));
+    r.plottedH = (hModel * scaleY) / mup;
+    r.rotWorld = std::atan2(cdy, cdx);
     r.scaleX = scaleX;
     r.scaleY = scaleY;
     return r;
@@ -193,7 +192,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
   /// transform can shear a circle into an ellipse and an ellipse into one this entity cannot state,
   /// so a transformed one tessellates there rather than being stored wrongly here.
   auto appendTiltedEllipseXF = [&](double cx, double cy, double cz, double majx, double majy, double majz,
-                                   double nx, double ny, double nz, double ratio,
+                                   double nx, double ny, double nz, double ratio, double t0, double t1,
                                    const EntityAttributes& at) {
     const double a = std::sqrt(majx * majx + majy * majy + majz * majz);
     if (a < 1e-12 || !xf.isIdentity())
@@ -205,18 +204,24 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     el.cx = ocx - st.drawing.worldDocumentOriginX;
     el.cy = ocy - st.drawing.worldDocumentOriginY;
     el.z = cz;
-    el.nx = static_cast<float>(nx);
-    el.ny = static_cast<float>(ny);
-    el.nz = static_cast<float>(nz);
+    el.nx = nx;
+    el.ny = ny;
+    el.nz = nz;
     // The major axis, turned from world into the ellipse's own plane — the inverse of what the
     // writer does, through the same `CurvePlane` frame, so the round trip closes.
     const ucs::Ucs plane = CurvePlane(el);
     const ucs::Point2D centre2d = ucs::WorldToPlane(plane, ray3d::Vec3{ocx, ocy, cz});
     const ucs::Point2D major2d =
         ucs::WorldToPlane(plane, ray3d::Vec3{ocx + majx, ocy + majy, cz + majz});
-    el.majVx = static_cast<float>(major2d.x - centre2d.x);
-    el.majVy = static_cast<float>(major2d.y - centre2d.y);
-    el.ratio = static_cast<float>(ratio);
+    el.majVx = major2d.x - centre2d.x;
+    el.majVy = major2d.y - centre2d.y;
+    el.ratio = ratio;
+    double span = std::fmod(t1 - t0, 2.0 * kPi);  // the part drawn: a full turn unless 41 and 42 say otherwise
+    if (span < 0.0) span += 2.0 * kPi;
+    if (span > 1e-9 && 2.0 * kPi - span > 1e-6) {
+      el.startRad = t0;
+      el.sweepRad = span;
+    }
     st.drawing.userEllipses.push_back(el);
     st.drawing.userEllAttrs.push_back(at);
   };
@@ -247,12 +252,12 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       CadEllipse el{};
       el.cx = ocx - st.drawing.worldDocumentOriginX;
       el.cy = ocy - st.drawing.worldDocumentOriginY;
-      el.majVx = static_cast<float>(majx);
-      el.majVy = static_cast<float>(majy);
-      el.ratio = static_cast<float>(ratio);
-      el.z = static_cast<float>(cz);
-      el.startRad = static_cast<float>(t0);
-      el.sweepRad = static_cast<float>(spanFull);
+      el.majVx = majx;
+      el.majVy = majy;
+      el.ratio = ratio;
+      el.z = cz;
+      el.startRad = t0;
+      el.sweepRad = spanFull;
       st.drawing.userEllipses.push_back(el);
       st.drawing.userEllAttrs.push_back(at);
       return;
@@ -266,10 +271,10 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       el.cx = ocx - st.drawing.worldDocumentOriginX;
       el.cy = ocy - st.drawing.worldDocumentOriginY;
       // Groups 11/21 are a VECTOR from the centre, not a point, so they take no origin shift.
-      el.majVx = static_cast<float>(majx);
-      el.majVy = static_cast<float>(majy);
-      el.ratio = static_cast<float>(ratio);
-      el.z = static_cast<float>(cz);  // group 30 (REQ-057), unrebased
+      el.majVx = majx;
+      el.majVy = majy;
+      el.ratio = ratio;
+      el.z = cz;  // group 30 (REQ-057), unrebased
       st.drawing.userEllipses.push_back(el);
       st.drawing.userEllAttrs.push_back(at);
       return;
@@ -317,8 +322,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       // Group 30 (REQ-057) is unrebased; the centre X/Y rebase onto the drawing origin.
       st.drawing.pushCircle(CadCircleRecord{ocx - st.drawing.worldDocumentOriginX, ocy - st.drawing.worldDocumentOriginY, cz, rad});
       st.drawing.userCircleAttrs.push_back(at);
-      PushCircleNormal(st.drawing.userCircleNormals, static_cast<float>(nx), static_cast<float>(ny),
-                       static_cast<float>(nz));  // REQ-312: group 210
+      PushCircleNormal(st.drawing.userCircleNormals, nx, ny,
+                       static_cast<double>(nz));  // REQ-312: group 210
       return;
     }
     // Under a non-identity INSERT transform the circle loses its identity and becomes segments (see
@@ -371,12 +376,12 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       arc.cx = ocx - st.drawing.worldDocumentOriginX;
       arc.cy = ocy - st.drawing.worldDocumentOriginY;
       arc.r = rad;
-      arc.startRad = static_cast<float>(a0);
-      arc.sweepRad = static_cast<float>(sweep);
+      arc.startRad = a0;
+      arc.sweepRad = sweep;
       arc.z = cz;  // group 30 (REQ-057), unrebased
-      arc.nx = static_cast<float>(nx);  // REQ-312: group 210
-      arc.ny = static_cast<float>(ny);
-      arc.nz = static_cast<float>(nz);
+      arc.nx = nx;  // REQ-312: group 210
+      arc.ny = ny;
+      arc.nz = nz;
       st.drawing.userArcs.push_back(arc);
       st.drawing.userArcAttrs.push_back(at);
       return;
@@ -397,86 +402,24 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     }
   };
 
-  auto hatchEmit = [&](size_t lo, size_t hi, const EntityAttributes& at) -> bool {
-    bool any = false;
-    size_t k = lo;
-    while (k < hi) {
-      if (t[k].code != 72) {
-        ++k;
-        continue;
-      }
-      const std::string edgeKind = Trim(t[k].value);
-      if (edgeKind == "1") {
-        double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-        size_t kk = k + 1;
-        for (; kk < hi && t[kk].code != 72 && t[kk].code != 91 && !(t[kk].code == 0); ++kk) {
-          if (t[kk].code == 10)
-            ParseDouble(t[kk].value, &x0);
-          else if (t[kk].code == 20)
-            ParseDouble(t[kk].value, &y0);
-          else if (t[kk].code == 11)
-            ParseDouble(t[kk].value, &x1);
-          else if (t[kk].code == 21)
-            ParseDouble(t[kk].value, &y1);
-        }
-        appendSegXF(x0, y0, x1, y1, at);
-        any = true;
-        k = kk;
-        continue;
-      }
-      if (edgeKind == "2") {
-        double cx = 0, cy = 0, r = 0, a0deg = 0, a1deg = 0;
-        size_t kk = k + 1;
-        for (; kk < hi && t[kk].code != 72 && t[kk].code != 91 && !(t[kk].code == 0); ++kk) {
-          if (t[kk].code == 10)
-            ParseDouble(t[kk].value, &cx);
-          else if (t[kk].code == 20)
-            ParseDouble(t[kk].value, &cy);
-          else if (t[kk].code == 40)
-            ParseDouble(t[kk].value, &r);
-          else if (t[kk].code == 50)
-            ParseDouble(t[kk].value, &a0deg);
-          else if (t[kk].code == 51)
-            ParseDouble(t[kk].value, &a1deg);
-        }
-        if (r > 1e-9) {
-          double sweep = a1deg - a0deg;
-          while (sweep < 0)
-            sweep += 360.0;
-          while (sweep > 360.0)
-            sweep -= 360.0;
-          if (sweep < 1e-6)
-            sweep = 360.0;
-          const double a0 = a0deg * kDegToRad;
-          const double sw = sweep * kDegToRad;
-          constexpr int nseg = 24;
-          for (int s = 0; s < nseg; ++s) {
-            const double u0 = a0 + sw * (static_cast<double>(s) / static_cast<double>(nseg));
-            const double u1 = a0 + sw * (static_cast<double>(s + 1) / static_cast<double>(nseg));
-            appendSegXF(cx + r * std::cos(u0), cy + r * std::sin(u0), cx + r * std::cos(u1), cy + r * std::sin(u1),
-                        at);
-          }
-          any = true;
-        }
-        k = kk;
-        continue;
-      }
-      ++k;
-    }
-    return any;
-  };
-
-  // Collect SOLID-fill HATCH boundary loops as filled regions (ADR-011). Each boundary path (group 92)
-  // becomes one CadFilledRegion: line edges contribute their start vertex, arc edges are tessellated,
-  // polyline boundaries contribute their listed vertices. Coordinates pass through the active INSERT
+  // Collect a HATCH's boundary loops as one filled region (ADR-011), solid or patterned. Line edges contribute
+  // their start vertex, arc edges and polyline arcs (group 42) their chords' starts. Coordinates pass through the active INSERT
   // transform and are rebased to local storage, exactly like appendSegXF.
   // The boundary's 10/20 are in the hatch's OCS (group 210) at its elevation (group 30 of the header
   // point). A hatch in plan keeps its boundary as written, at that elevation; a tilted one (issue
   // #1700) is mapped to world through the Arbitrary Axis frame, and its normal turns with an INSERT.
-  auto appendHatchSolidFills = [&](size_t lo, size_t hi, const EntityAttributes& at, double elev,
-                                   const ray3d::Vec3& normal) {
+  auto appendHatch = [&](size_t lo, size_t hi, const EntityAttributes& at, double elev, const ray3d::Vec3& normal,
+                         const std::string& patternName, double patternAngleDeg, double patternScale) {
     // Accumulate ALL boundary paths of one hatch into a single region: loop 0 outer, the rest holes.
     CadFilledRegion region;
+    region.patternName = patternName;  // empty for a solid fill
+    if (!patternName.empty()) {
+      // Turned and scaled with the INSERT it is read through.
+      const double turn = std::atan2(xf.m10, xf.m00) * (180.0 / kPi);
+      const double size = std::sqrt(std::fabs(xf.m00 * xf.m11 - xf.m01 * xf.m10));
+      region.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(patternAngleDeg + turn);
+      region.patternScale = (patternScale > 0.0 ? patternScale : 1.0) * (size > 0.0 ? size : 1.0);
+    }
     ucs::Ucs ocs;
     const bool tilted = !DxfExtrusionIsFlat(normal.x, normal.y, normal.z) &&
                         ucs::FromNormal({0.0, 0.0, 0.0}, normal, &ocs);
@@ -490,9 +433,9 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
                                 : ocs.zAxis;
       const double len = ray3d::Length(n);
       if (len > 1e-12 && std::isfinite(len)) {
-        region.nx = static_cast<float>(n.x / len);
-        region.ny = static_cast<float>(n.y / len);
-        region.nz = static_cast<float>(n.z / len);
+        region.nx = n.x / len;
+        region.ny = n.y / len;
+        region.nz = n.z / len;
       }
     }
     auto pushVertWorld = [&](double mx, double my) {
@@ -510,7 +453,20 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       region.vertsXyz.push_back(oy - st.drawing.worldDocumentOriginY);
       region.vertsXyz.push_back(mz);
     };
+    struct BoundaryCorner {
+      double x = 0.0, y = 0.0, bulge = 0.0;
+    };
+    std::vector<BoundaryCorner> corners;  // of the polyline boundary being read
     auto endLoop = [&]() {
+      for (size_t v = 0; v < corners.size(); ++v) {
+        const BoundaryCorner& a = corners[v];
+        const BoundaryCorner& b = corners[(v + 1) % corners.size()];
+        if (std::isfinite(a.bulge) && std::fabs(a.bulge) > 1e-9)
+          ForEachBulgeChord(a.x, a.y, b.x, b.y, a.bulge, 24, [&](double x, double y, double, double) { pushVertWorld(x, y); });
+        else
+          pushVertWorld(a.x, a.y);
+      }
+      corners.clear();
       // Drop a just-finished loop that has fewer than 3 vertices (degenerate).
       if (!region.loopStart.empty()) {
         const int start = region.loopStart.back();
@@ -543,13 +499,12 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       if (!inBoundary) { ++k; continue; }
       if (polylineBoundary) {
         if (c == 10) {
-          double x = 0, y = 0;
-          ParseDouble(t[k].value, &x);
-          if (k + 1 < hi && t[k + 1].code == 20)
-            ParseDouble(t[k + 1].value, &y);
-          pushVertWorld(x, y);
-          k += 2;
-          continue;
+          corners.emplace_back();
+          ParseDouble(t[k].value, &corners.back().x);
+        } else if (c == 20 && !corners.empty()) {
+          ParseDouble(t[k].value, &corners.back().y);
+        } else if (c == 42 && !corners.empty()) {
+          ParseDouble(t[k].value, &corners.back().bulge);
         }
         ++k;
         continue;
@@ -607,26 +562,31 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
   };
 
   // Common entity base fields — layer, linetype, ACI color index, and true-color override.
-  // parse() handles group codes 8/6/62/420; makeAttr() builds EntityAttributes.
+  // parse() handles group codes 8/6/62/420/370/390/440; makeAttr() builds EntityAttributes.
   struct EntityBase {
     std::string layer{"0"};
     std::string ltype;  // DXF group 6; empty → EntityAttributes default ByLayer
     int c62{256};
     bool has420{false};
     int rgb420{0};
+    int lineweight370{-1};
+    int transparency440{0};
     std::string plotStyleHandle;
     void parse(int code, const std::string& v) {
       if      (code ==   8) layer = v;
       else if (code ==   6) ltype = Trim(v);
       else if (code ==  62) ParseIntFlexible(v, &c62);
       else if (code == 420) has420 = ParseIntFlexible(v, &rgb420);
+      else if (code == 370) ParseIntFlexible(v, &lineweight370);
       else if (code == 390) plotStyleHandle = Trim(v);
+      else if (code == 440) ParseIntFlexible(v, &transparency440);
     }
-    EntityAttributes makeAttr(const std::unordered_map<std::string, uint32_t>& lrgb,
-                              const std::unordered_map<std::string, std::string>& styles) const {
+    EntityAttributes makeAttr(const std::unordered_map<std::string, std::string>& styles) const {
       EntityAttributes at{};
       at.layer = layer;
-      at.color = EntityColorStorage(c62, has420, rgb420, layer, lrgb);
+      at.color = DxfColorStorage(c62, has420, rgb420);
+      at.lineweightMm = lineweight370 == -2 ? kLineweightByBlockMm : CadDxfLineweightMmFromEnum370(lineweight370);
+      at.transparency = DxfTransparency01From440(transparency440);
       if (!ltype.empty())
         at.linetype = CadCanonicalLinetypeNameForDxf(ltype);
       if (!plotStyleHandle.empty()) {
@@ -638,11 +598,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
   };
 
   struct PendingLw {
-    std::string layer = "0";
-    std::string ltype;
-    int c62 = 256;
-    bool has420 = false;
-    int rgb420 = 0;
+    EntityBase base;
     int flags = 0;
     std::vector<double> vx;
     std::vector<double> vy;
@@ -715,7 +671,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         continue;
       }
 
-      const auto at = base.makeAttr(layerRgb, plotStyleNamesByHandle);
+      const auto at = base.makeAttr(plotStyleNamesByHandle);
       const int nv = static_cast<int>(verts.size());
       if (nv >= 2) {
         // REQ-316 / ADR-047: bulges are stored on the polyline now (group 42 -> per-vertex bulge),
@@ -754,7 +710,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         st.drawing.cadAnnotations.push_back(dxf_dimension::InDrawingFrame(
             definition->second.annotation, definition->second.originX - st.drawing.worldDocumentOriginX,
             definition->second.originY - st.drawing.worldDocumentOriginY));
-        st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(layerRgb, plotStyleNamesByHandle));
+        st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(plotStyleNamesByHandle));
         i = j;
         continue;
       }
@@ -774,7 +730,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         else if (c == 21) ParseDouble(v, &y1);
         else if (c == 31) ParseDouble(v, &z1);
       }
-      appendSegXF(x0, y0, x1, y1, base.makeAttr(layerRgb, plotStyleNamesByHandle), z0, z1);  // groups 30/31 (REQ-057)
+      appendSegXF(x0, y0, x1, y1, base.makeAttr(plotStyleNamesByHandle), z0, z1);  // groups 30/31 (REQ-057)
       i = j;
       continue;
     }
@@ -790,15 +746,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       for (size_t k = i + 1; k < j; ++k) {
         const int c = t[k].code;
         const std::string& v = t[k].value;
-        if (c == 8)
-          lw.layer = v;
-        else if (c == 6)
-          lw.ltype = Trim(v);
-        else if (c == 62)
-          ParseIntFlexible(v, &lw.c62);
-        else if (c == 420)
-          lw.has420 = ParseIntFlexible(v, &lw.rgb420);
-        else if (c == 70)
+        lw.base.parse(c, v);
+        if (c == 70)
           ParseIntFlexible(v, &lw.flags);
         else if (c == 38)
           ParseDouble(v, &lwElev);  // LWPOLYLINE carries ONE elevation for all vertices (REQ-057)
@@ -822,19 +771,15 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
           ParseDouble(v, &lw.vb.back());  // group 42 trails the 10/20 pair of the vertex it bulges
         }
       }
-      EntityAttributes at{};
-      at.layer = lw.layer;
-      at.color = EntityColorStorage(lw.c62, lw.has420, lw.rgb420, lw.layer, layerRgb);
-      if (!lw.ltype.empty())
-        at.linetype = CadCanonicalLinetypeNameForDxf(lw.ltype);
+      const EntityAttributes at = lw.base.makeAttr(plotStyleNamesByHandle);
       const int nv = static_cast<int>(lw.vx.size());
       if (nv >= 2) {
         // REQ-316 / ADR-047: group 42 bulges are stored on the polyline (per-vertex), not
         // tessellated — the LWPOLYLINE keeps its identity and its arcs (REQ-053 / REQ-204).
         std::vector<ImportPolyVert> pts;
         pts.reserve(lw.vx.size());
-        const bool lwFlat = IsFlatNormal(static_cast<float>(lwNx), static_cast<float>(lwNy),
-                                         static_cast<float>(lwNz));
+        const bool lwFlat = IsFlatNormal(lwNx, lwNy,
+                                         static_cast<double>(lwNz));
         bool ocsOk = true;
         for (int a = 0; a < nv; ++a) {
           const double vx = lw.vx[static_cast<size_t>(a)];
@@ -884,7 +829,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         i = j;
         continue;
       }
-      appendCircleXF(w.x, w.y, rad, base.makeAttr(layerRgb, plotStyleNamesByHandle), w.z, nx, ny, nz);  // group 30 (REQ-057)
+      appendCircleXF(w.x, w.y, rad, base.makeAttr(plotStyleNamesByHandle), w.z, nx, ny, nz);  // group 30 (REQ-057)
       i = j;
       continue;
     }
@@ -907,7 +852,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         else if (c == 220) ParseDouble(v, &ny);
         else if (c == 230) ParseDouble(v, &nz);
       }
-      const auto at = base.makeAttr(layerRgb, plotStyleNamesByHandle);
+      const auto at = base.makeAttr(plotStyleNamesByHandle);
       ray3d::Vec3 w{cx, cy, cz};
       if (!DxfExtrusionIsFlat(nx, ny, nz) && !DxfOcsToWorld(cx, cy, cz, nx, ny, nz, &w)) {
         refuseDegenerateExtrusion();
@@ -915,7 +860,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         continue;
       }
       if (rad > 1e-9) {
-        float startRadF = 0.f, sweepRadF = 0.f;
+        double startRadF = 0.0, sweepRadF = 0.0;
         DxfArcAnglesFromDegrees(a0deg, a1deg, &startRadF, &sweepRadF);
         appendArcXF(w.x, w.y, rad, static_cast<double>(startRadF), static_cast<double>(sweepRadF), at,
                     w.z, nx, ny, nz);  // group 30 (REQ-057)
@@ -975,7 +920,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         }
         if (spline::Validate(s).empty()) {
           st.drawing.cadSplines.push_back(std::move(s));
-          st.drawing.cadSplineAttrs.push_back(base.makeAttr(layerRgb, plotStyleNamesByHandle));
+          st.drawing.cadSplineAttrs.push_back(base.makeAttr(plotStyleNamesByHandle));
           accepted = true;
         }
       }
@@ -1012,11 +957,11 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       if (ratio <= 1e-12) ratio = 1e-12;
       // Group 210 names the ellipse's plane and 31 gives the major axis its own Z (GitHub #531).
       // Absent or +Z is the flat case every file wrote before, byte-identical through this path.
-      if (IsFlatNormal(static_cast<float>(enx), static_cast<float>(eny), static_cast<float>(enz)) &&
+      if (IsFlatNormal(enx, eny, enz) &&
           std::fabs(mz) <= 1e-12) {
-        appendEllipseXF(cx, cy, mx, my, ratio, t0, t1, base.makeAttr(layerRgb, plotStyleNamesByHandle), cz);  // group 30 (REQ-057)
+        appendEllipseXF(cx, cy, mx, my, ratio, t0, t1, base.makeAttr(plotStyleNamesByHandle), cz);  // group 30 (REQ-057)
       } else {
-        appendTiltedEllipseXF(cx, cy, cz, mx, my, mz, enx, eny, enz, ratio, base.makeAttr(layerRgb, plotStyleNamesByHandle));
+        appendTiltedEllipseXF(cx, cy, cz, mx, my, mz, enx, eny, enz, ratio, t0, t1, base.makeAttr(plotStyleNamesByHandle));
       }
       i = j;
       continue;
@@ -1047,7 +992,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
           ++nGoSurveyStrings;
         }
       }
-      const auto at = base.makeAttr(layerRgb, plotStyleNamesByHandle);
+      const auto at = base.makeAttr(plotStyleNamesByHandle);
       if (isGoSurvey) {
         // REQ-023: reconstruct the survey point, applying the same INSERT transform + world-origin offset
         // used for geometry (so it lands 1:1, in precise local coords). Collected in a side buffer and
@@ -1120,14 +1065,14 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         CadBlockAttrDef ad;
         ad.tag = attrTag.empty() ? std::string("TAG") : attrTag;
         ad.prompt = attrPrompt;
-        ad.defaultValue = DxfPercentCodesToPlain(txt);
+        ad.defaultValue = AcadTextPercentCodesToPlain(txt);
         std::string attrStyle;
         bool attrItalic = false;
         resolveStyle(styleName, &attrStyle, &ad.fontFamily, &attrItalic);
-        ad.attrs = base.makeAttr(layerRgb, plotStyleNamesByHandle);
-        ad.localX = static_cast<float>(a.insX);
-        ad.localY = static_cast<float>(a.insY);
-        ad.height = (a.plottedH > 1.e-6f) ? a.plottedH : 0.125f;
+        ad.attrs = base.makeAttr(plotStyleNamesByHandle);
+        ad.localX = a.insX;
+        ad.localY = a.insY;
+        ad.height = (a.plottedH > 1.0e-6) ? a.plottedH : 0.125;
         ad.rotationRad = a.rotWorld;
         ad.invisible = (attrFlags & 1) != 0;
         ad.constant = (attrFlags & 2) != 0;
@@ -1143,7 +1088,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         return false;
       };
       const bool underline = hasUnderlineCode(txt);
-      txt = DxfPercentCodesToPlain(txt);
+      txt = AcadTextPercentCodesToPlain(txt);
       if (txt.empty()) { i = j; continue; }
       std::string styleRef, styleFont;
       bool styleItalic = false;
@@ -1163,8 +1108,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       else if (valign == 3) baseY = a.insY - worldH;        // top
       CadAnnotation an;
       an.kind = CadAnnotation::Kind::Text;
-      an.insX = static_cast<float>(a.insX);
-      an.insY = static_cast<float>(baseY);
+      an.insX = a.insX;
+      an.insY = baseY;
       an.plottedHeightInches = a.plottedH;
       an.rotationRad = a.rotWorld;
       an.text = txt;
@@ -1184,12 +1129,12 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         double planeBase = planeY;
         if (valign == 2)      planeBase = planeY - 0.5 * worldH;
         else if (valign == 3) planeBase = planeY - worldH;
-        an.insX = static_cast<float>(planeX);
-        an.insY = static_cast<float>(planeBase);
-        an.rotationRad = static_cast<float>(rot * kDegToRad);
+        an.insX = planeX;
+        an.insY = planeBase;
+        an.rotationRad = rot * kDegToRad;
       }
       st.drawing.cadAnnotations.push_back(an);
-      st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(layerRgb, plotStyleNamesByHandle));
+      st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(plotStyleNamesByHandle));
       i = j;
       continue;
     }
@@ -1276,8 +1221,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       an.styleName = styleRef;
       an.ovHeight = true;
       // Issue #1667: the insertion is the group-71 attachment point; the frame turns with the text.
-      an.insX = static_cast<float>(a.insX);
-      an.insY = static_cast<float>(a.insY);
+      an.insX = a.insX;
+      an.insY = a.insY;
       // A tilted MTEXT (issue #1700): group 10 and the X direction (11) are in world coordinates and
       // group 210 names its plane; the insertion and direction are read in that plane.
       if (std::isfinite(mtextNormal.x) && std::isfinite(mtextNormal.y) && std::isfinite(mtextNormal.z) &&
@@ -1285,23 +1230,23 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         ucs::Ucs ocs;
         if (ucs::FromNormal({0.0, 0.0, 0.0}, mtextNormal, &ocs)) {
           const ray3d::Vec3 local{ix - st.drawing.worldDocumentOriginX, iy - st.drawing.worldDocumentOriginY, iz};
-          an.nx = static_cast<float>(ocs.zAxis.x);
-          an.ny = static_cast<float>(ocs.zAxis.y);
-          an.nz = static_cast<float>(ocs.zAxis.z);
-          an.insZ = static_cast<float>(ray3d::Dot(local, ocs.zAxis));
+          an.nx = ocs.zAxis.x;
+          an.ny = ocs.zAxis.y;
+          an.nz = ocs.zAxis.z;
+          an.insZ = ray3d::Dot(local, ocs.zAxis);
           const ucs::Point2D q = CadAnnotationLocalToPlane(an, local);
-          an.insX = static_cast<float>(q.x);
-          an.insY = static_cast<float>(q.y);
+          an.insX = q.x;
+          an.insY = q.y;
           const ray3d::Vec3 d{dirX, dirY, dirZ};
           if (haveDir && ray3d::Length(d) > 1e-12)
-            an.rotationRad = static_cast<float>(std::atan2(ray3d::Dot(d, ocs.yAxis), ray3d::Dot(d, ocs.xAxis)));
+            an.rotationRad = std::atan2(ray3d::Dot(d, ocs.yAxis), ray3d::Dot(d, ocs.xAxis));
           else if (haveRot)
-            an.rotationRad = static_cast<float>(rot * kDegToRad);
+            an.rotationRad = rot * kDegToRad;
         }
       }
-      CadMtextPlaceFrame(an, static_cast<float>(boxW), static_cast<float>(boxH));
+      CadMtextPlaceFrame(an, boxW, boxH);
       st.drawing.cadAnnotations.push_back(an);
-      st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(layerRgb, plotStyleNamesByHandle));
+      st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(plotStyleNamesByHandle));
       i = j;
       continue;
     }
@@ -1328,14 +1273,18 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         else if (c == 16) ParseDouble(v, &px16);
         else if (c == 26) ParseDouble(v, &py16);
       }
-      const auto at = base.makeAttr(layerRgb, plotStyleNamesByHandle);
+      const auto at = base.makeAttr(plotStyleNamesByHandle);
       if (nativeDimensions) {
-        const auto index = nativeDimensions->indexByHandle.find(handle);
-        if (index != nativeDimensions->indexByHandle.end()) {
+        const auto found = nativeDimensions->byHandle.find(handle);
+        if (found != nativeDimensions->byHandle.end()) {
           const auto& drawing = nativeDimensions->source.drawing;
-          st.drawing.cadAnnotations.push_back(dxf_dimension::InDrawingFrame(
-              drawing.cadAnnotations[index->second], drawing.worldDocumentOriginX - st.drawing.worldDocumentOriginX,
-              drawing.worldDocumentOriginY - st.drawing.worldDocumentOriginY));
+          const auto& [layout, index] = found->second;
+          st.drawing.cadAnnotations.push_back(
+              layout >= 0 ? drawing.paperLayouts[static_cast<size_t>(layout)].paperTexts[index]  // in paper inches
+                          : dxf_dimension::InDrawingFrame(
+                                drawing.cadAnnotations[index],
+                                drawing.worldDocumentOriginX - st.drawing.worldDocumentOriginX,
+                                drawing.worldDocumentOriginY - st.drawing.worldDocumentOriginY));
           st.drawing.cadAnnotationAttrs.push_back(at);
           i = j;
           continue;
@@ -1378,7 +1327,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
           haveX = false;
         }
       }
-      const auto at = base.makeAttr(layerRgb, plotStyleNamesByHandle);
+      const auto at = base.makeAttr(plotStyleNamesByHandle);
       if (anyPt && maxx > minx && maxy > miny && maxx - minx < 1e200 && maxy - miny < 1e200) {
         appendSegXF(minx, miny, maxx, miny, at);
         appendSegXF(maxx, miny, maxx, maxy, at);
@@ -1393,6 +1342,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       EntityBase base;
       bool solid = false;
       std::string patName;
+      double patAngleDeg = 0.0, patScale = 1.0;  // groups 52 and 41, after the boundary
       double elev = 0.0;                        // group 30 of the header point
       ray3d::Vec3 normal{0.0, 0.0, 1.0};        // group 210, +Z when absent
       bool inHeader = true;                     // the header ends at the boundary count (91)
@@ -1407,17 +1357,19 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         else if (inHeader && c == 210) ParseDouble(v, &normal.x);
         else if (inHeader && c == 220) ParseDouble(v, &normal.y);
         else if (inHeader && c == 230) ParseDouble(v, &normal.z);
+        else if (!inHeader && c == 52) ParseDouble(v, &patAngleDeg);
+        else if (!inHeader && c == 41) ParseDouble(v, &patScale);
       }
       if (!std::isfinite(elev))
         elev = 0.0;
       if (!std::isfinite(normal.x) || !std::isfinite(normal.y) || !std::isfinite(normal.z))
         normal = {0.0, 0.0, 1.0};
-      const auto at = base.makeAttr(layerRgb, plotStyleNamesByHandle);
-      // ADR-011: a SOLID-fill hatch becomes filled region(s); a pattern hatch keeps the boundary outline.
+      const auto at = base.makeAttr(plotStyleNamesByHandle);
       if (solid || EqCiStr(patName, "SOLID"))
-        appendHatchSolidFills(i + 1, j, at, elev, normal);
-      else
-        (void)hatchEmit(i + 1, j, at);
+        patName.clear();
+      else if (patName.empty())
+        patName = "ANSI31";
+      appendHatch(i + 1, j, at, elev, normal, patName, patAngleDeg, patScale);
       i = j;
       continue;
     }
@@ -1449,7 +1401,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       if (!has41) sx = 1;
       if (!has42) sy = 1;
       if (!has43) sz = 1;
-      const auto at = base.makeAttr(layerRgb, plotStyleNamesByHandle);
+      const auto at = base.makeAttr(plotStyleNamesByHandle);
 
       if (!blockDefs || blk.empty() || insertDepth >= kMaxInsertDepth) {
         (*skippedUnknown)++;
@@ -1496,7 +1448,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         ref.defName = blk;
         ray3d::Vec3 worldInsert;
         if (!DxfOcsToWorld(ix, iy, iz, nx, ny, nz, &worldInsert) ||
-            !DxfInsertRotationFromOcs(nx, ny, nz, rot * kDegToRad, &ref.xf)) {
+            !InsertRotationFromOcs(nx, ny, nz, rot * kDegToRad, &ref.xf)) {
           (*skippedUnknown)++;
           if (skipCounts)
             (*skipCounts)["INSERT (invalid extrusion)"]++;
@@ -1506,9 +1458,9 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         ref.xf.x = worldInsert.x - st.drawing.worldDocumentOriginX;
         ref.xf.y = worldInsert.y - st.drawing.worldDocumentOriginY;
         ref.xf.z = worldInsert.z;
-        ref.xf.sx = static_cast<float>(sx);
-        ref.xf.sy = static_cast<float>(sy);
-        ref.xf.sz = static_cast<float>(sz);
+        ref.xf.sx = sx;
+        ref.xf.sy = sy;
+        ref.xf.sz = sz;
         // The ATTRIBs that follow it up to SEQEND are its attribute values (issue #1732).
         CadBlockXform fileXf = ref.xf;
         fileXf.x = worldInsert.x;
@@ -1531,7 +1483,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
             case 101: embedded = true; break;
             case 7: style = Trim(v); break;
             case 70: ParseIntFlexible(v, &flags); break;
-            case 1: value.value = DxfPercentCodesToPlain(v); break;
+            case 1: value.value = AcadTextPercentCodesToPlain(v); break;
             case 2: value.tag = Trim(v); break;
             case 10: ParseDouble(v, &at10.x); break;
             case 20: ParseDouble(v, &at10.y); break;
@@ -1550,7 +1502,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
             resolveStyle(style, &styleOut, &value.fontFamily, &italic);
             value.ownLook = true;
             value.invisible = (flags & 1) != 0;
-            value.attrs = attribBase.makeAttr(layerRgb, plotStyleNamesByHandle);
+            value.attrs = attribBase.makeAttr(plotStyleNamesByHandle);
             CadBlockAttrPlace(&value, fileXf, at10, normal, rotDeg * kDegToRad, height,
                               static_cast<double>(st.drawing.modelUnitsPerPlottedInch));
             ref.attributes.push_back(std::move(value));
@@ -1570,12 +1522,12 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
 
       const Affine2D ins = Affine2D::FromInsert(ix, iy, sx, sy, rot);
       const Affine2D nest = xf.compose(ins);
-      ParseEntityRegion(t, br.first, br.second, st, layerRgb, plotStyleNamesByHandle, blockDefs, nest, insertDepth + 1, coordMagMax, skippedPaper,
+      ParseEntityRegion(t, br.first, br.second, st, plotStyleNamesByHandle, blockDefs, nest, insertDepth + 1, coordMagMax, skippedPaper,
                         skippedViewport, skippedUnknown, skipCounts, embeddedPointsLocal, textStyles,
                         degenerateExtrusionsOut);
       // Store the INSERT insertion point as a zero-length segment so snap can hit the exact
       // world coordinate — Civil 3D COGO points use INSERT entities whose center must be snap-able.
-      appendSegXF(ix, iy, ix, iy, base.makeAttr(layerRgb, plotStyleNamesByHandle));
+      appendSegXF(ix, iy, ix, iy, base.makeAttr(plotStyleNamesByHandle));
       i = j;
       continue;
     }

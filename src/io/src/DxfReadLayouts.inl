@@ -11,10 +11,10 @@ struct DxfLayoutRec {
 };
 
 int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
-                        const std::unordered_map<std::string, uint32_t>& layerRgb,
                         const std::unordered_map<std::string, std::pair<size_t, size_t>>& blockDefs,
                         const std::unordered_map<std::string, DxfTextStyle>& textStyles, bool hasEntitiesSec,
-                        size_t eb, size_t ee, std::vector<std::string>& log) {
+                        size_t eb, size_t ee, std::vector<std::string>& log,
+                        const NativeDxfDimensions* nativeDimensions) {
   constexpr double kPiD = 3.14159265358979323846;
   const auto plotStyleNamesByHandle = BuildPlotStyleNamesByHandle(t);
   // --- layouts
@@ -68,13 +68,13 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     if (rw > 1.0 && rh > 1.0) {
       const bool rotated = (r.rotation & 1) != 0;
       const double sheetW = rotated ? rh : rw, sheetH = rotated ? rw : rh;
-      pl.portraitWidthIn = static_cast<float>(std::min(sheetW, sheetH));
-      pl.portraitHeightIn = static_cast<float>(std::max(sheetW, sheetH));
+      pl.portraitWidthIn = std::min(sheetW, sheetH);
+      pl.portraitHeightIn = std::max(sheetW, sheetH);
       pl.landscape = sheetW > sheetH;
       pl.presetIdx = -1;
       for (int pi = 0; pi < kPaperSizePresetCount; ++pi)
-        if (std::fabs(kPaperSizePresets[pi].widthIn - pl.portraitWidthIn) < 0.02f &&
-            std::fabs(kPaperSizePresets[pi].heightIn - pl.portraitHeightIn) < 0.02f)
+        if (std::fabs(kPaperSizePresets[pi].widthIn - pl.portraitWidthIn) < 0.02 &&
+            std::fabs(kPaperSizePresets[pi].heightIn - pl.portraitHeightIn) < 0.02)
           pl.presetIdx = pi;
     }
     layouts.push_back(std::move(pl));
@@ -222,13 +222,13 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
       else if (t[k].code == 10) {
         double x = 0.0;
         if (ParseDouble(t[k].value, &x))
-          points.push_back({static_cast<float>(x), 0.f, 0.f});
+          points.push_back({x, 0.0, 0.0});
       } else if (t[k].code == 20 && !points.empty()) {
         double y = 0.0;
-        if (ParseDouble(t[k].value, &y)) points.back().yIn = static_cast<float>(y);
+        if (ParseDouble(t[k].value, &y)) points.back().yIn = y;
       } else if (t[k].code == 42 && !points.empty()) {
         double bulge = 0.0;
-        if (ParseDouble(t[k].value, &bulge)) points.back().bulge = static_cast<float>(bulge);
+        if (ParseDouble(t[k].value, &bulge)) points.back().bulge = bulge;
       } else if (t[k].code == 70) {
         int flags = 0;
         if (ParseIntFlexible(t[k].value, &flags)) closed = (flags & 1) != 0;
@@ -237,6 +237,9 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     if (!handle.empty() && closed && points.size() >= 2)
       clipBoundaryByHandle.emplace(std::move(handle), std::move(points));
   }
+  std::unordered_map<std::string, dxf_dimension::Definition> dimensions;  // by label handle
+  for (const Rec& r : found)
+    dimensions.merge(dxf_dimension::ReadDefinitions(t, r.lo, r.hi, [](const auto&, size_t, size_t) { return false; }));
   for (const Rec& r : found) {
     PaperLayout& L = layouts[static_cast<size_t>(r.layout)];
     const std::string recordType = Trim(t[r.lo].value);
@@ -296,16 +299,16 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
         }
       }
       // AutoCAD's own sheet-spanning viewport is chrome, not a user viewport.
-      if (id == 1 || (L.sheetWidthIn() > 1.f && w >= L.sheetWidthIn() * 0.99 && h >= L.sheetHeightIn() * 0.99))
+      if (id == 1 || (L.sheetWidthIn() > 1.0 && w >= L.sheetWidthIn() * 0.99 && h >= L.sheetHeightIn() * 0.99))
         continue;
-      vp.paperWIn = static_cast<float>(w);
-      vp.paperHIn = static_cast<float>(h);
-      vp.paperXIn = static_cast<float>(cx - w * 0.5);
-      vp.paperYIn = static_cast<float>(cy - h * 0.5);
+      vp.paperWIn = w;
+      vp.paperHIn = h;
+      vp.paperXIn = cx - w * 0.5;
+      vp.paperYIn = cy - h * 0.5;
       if (h > 1e-6 && vh > 0.0)
-        vp.scaleModelPerPaperIn = static_cast<float>(vh / h);
-      vp.modelCenterX = vcx - st.drawing.worldDocumentOriginX;
-      vp.modelCenterY = vcy - st.drawing.worldDocumentOriginY;
+        vp.scaleModelPerPaperIn = vh / h;
+      vp.modelCenterX = vcx;  // world coordinates, as Viewport::modelCenterX holds them
+      vp.modelCenterY = vcy;
       vp.on = onOff != 0 && (!hasFlags || (flags & 32768) != 0);
       vp.locked = hasFlags && (flags & 16384) != 0;
       vp.hidePlot = hasFlags && (flags & 2048) != 0;
@@ -325,6 +328,8 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     }
     // Everything else: read it with the model-space reader, with the paper-space tags removed so the
     // reader does not skip it, into a scratch state at origin 0 and one unit per plotted inch.
+    if (EqCiNorm(recordType, "LINE") && dimensions.count(dxf_dimension::ReadData(t, r.lo + 1, r.hi)) != 0)
+      continue;  // a stroke of a dimension, which its label restores
     if (EqCiNorm(recordType, "ATTRIB") || EqCiNorm(recordType, "SEQEND"))
       continue;  // read with its INSERT
     size_t hi = r.hi;
@@ -349,15 +354,16 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     double mag = 0;
     int skPaper = 0, skVp = 0, skUnknown = 0, degenerate = 0;
     std::unordered_map<std::string, int> skipCounts;
-    ParseEntityRegion(sub, 0, sub.size(), scratch, layerRgb, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &mag, &skPaper, &skVp,
-                      &skUnknown, &skipCounts, nullptr, &textStyles, &degenerate, /*preserveInsertRefs=*/true);
+    ParseEntityRegion(sub, 0, sub.size(), scratch, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &mag, &skPaper, &skVp,
+                      &skUnknown, &skipCounts, nullptr, &textStyles, &degenerate, /*preserveInsertRefs=*/true, nativeDimensions, /*restoreExportedDimensions=*/true);
     for (const auto& skipped : skipCounts)
       unsupportedPaperCounts[skipped.first] += skipped.second;
     malformedPaperCurves += degenerate;
     for (CadAnnotation& an : scratch.drawing.cadAnnotations) {
       CadAnnotationFlattenToPlan(an);  // a sheet is flat (issue #1700)
       // A sheet TEXT keeps its top-left; the file has its baseline (paper inches: 1 unit per inch).
-      CadPaperTextBaselineShift(an, CadAnnotationHeightWorld(an, 1.f), true);
+      if (!CadAnnotationIsDimension(an))
+        CadPaperTextBaselineShift(an, CadAnnotationHeightWorld(an, 1.0), true);
     }
     AppendScratchToPaperLayout(L, scratch);
     for (size_t refIndex = 0; refIndex < scratch.drawing.cadBlockRefs.size(); ++refIndex) {

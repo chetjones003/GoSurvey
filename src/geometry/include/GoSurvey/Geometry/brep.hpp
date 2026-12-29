@@ -409,6 +409,11 @@ enum class Problem {
   /// touching an arc segment, deferred for the same reason rather than built silently wrong. Twist on
   /// an all-straight (possibly multi-segment) path is unaffected.
   SweepTwistNeedsStraightPath,
+  /// A profile carried without turning, along a path that comes back past it: the solid would cover the same
+  /// space twice and its volume would count the way back as negative (issue #1908).
+  SweepFoldsBack,
+  /// A closed path that climbs, so the profile comes back to its start turned about the path (issue #1908).
+  SweepSeamTurned,
 
   // --- Push/pull (REQ-319 / ADR-046 amendment (i), GitHub issue #148 Phase 5). ---
   /// This kind of face cannot be moved. A PLANE translates and a CYLINDER wall changes radius; a
@@ -458,29 +463,25 @@ enum class Problem {
   /// An edge is too short for the corners at BOTH of its ends: each fillet runs some distance along
   /// the edge before it begins, and together they use the edge up. Amendment (l).
   FilletEdgeTooShortForItsCorners,
-  /// A face at one end of the edge is not planar, or is not square to the edge. A planar end face
-  /// square to the edge meets the fillet along a circle; an oblique one meets it along an ellipse,
-  /// which is a second construction and its own increment.
+  /// A face at one end of the edge is not planar. A planar one cuts the fillet off along an arc, or an
+  /// ellipse where it is not square to the edge.
   FilletEndFaceUnsupported,
   /// More than three edges meet at one end of the edge, so removing this one does not leave a single
   /// gap to close with one arc.
   FilletVertexNotSimple,
-  /// Only SOME of the edges meeting at a corner are in the request. The ball rolling along a
-  /// filleted edge has to run off onto an edge that is staying sharp, which is a setback blend and
-  /// a different construction from the corner patch. Its own increment.
+  /// Two of a corner's three edges are in the request, and the fillets do not reach the sharp one at the
+  /// same place, because the faces beside it lean on the face between the two at different angles.
   FilletCornerPartial,
-  /// The three faces at a corner are not mutually perpendicular. Their patch is then a general
-  /// spherical triangle rather than an octant, which is not an iso-rectangle in (u,v) and needs
-  /// REQ-321's general trim loops - and with them a numerically integrated area instead of the
-  /// closed form. Increment 2 covers the orthogonal corner; the oblique one is its own.
+  /// None of the three faces at a corner is square to the other two. Their patch is then a spherical
+  /// triangle that is not an iso-rectangle in (u,v), and needs REQ-321's general trim loops - and with
+  /// them a numerically integrated area instead of the closed form.
   FilletCornerNotOrthogonal,
   FilletResultInvalid,       ///< The rounded solid did not validate. Should not happen; refused if it does.
 
   // --- REQ-331 CHAMFER: a flat bevel in place of a sharp edge (ADR-046 amendment (k)). The same
   //     shape of pre-check the fillet's block above uses, and for the same reason. They are separate
   //     values rather than shared ones because the MESSAGES differ - "radius" and "distance" are not
-  //     the same word to a user - and because two of the reasons genuinely differ: see
-  //     `ChamferCornerNotOrthogonal` and `ChamferEndFaceUnsupported`. ---
+  //     the same word to a user. ---
   ChamferDistanceNotPositive,  ///< A distance of zero or less: there is nothing to cut back.
   ChamferEdgeNotLine,          ///< Increment 1 bevels a straight edge; a curved one is its own case.
   ChamferFaceNotPlanar,        ///< One of the two faces meeting the edge is curved.
@@ -495,22 +496,15 @@ enum class Problem {
   ChamferDistanceOverlapsAnother,
   /// An edge is too short for the corners at BOTH of its ends. Amendment (l).
   ChamferEdgeTooShortForItsCorners,
-  /// A face at one end of the edge is not planar, or is not square to the edge. **Not the fillet's
-  /// reason.** A plane cuts a plane in a straight line at any angle, so obliquity was expected to be
-  /// free here; it is not. The cut point `p + d*u` lies ON the end face only while that face is
-  /// square to the edge, and off-square the cut lines must instead be trimmed to where the bevel
-  /// plane crosses the end face - a second construction. ADR-046 amendment (k)(5).
+  /// A face at one end of the edge is not planar.
   ChamferEndFaceUnsupported,
   /// More than three edges meet at one end of the edge.
   ChamferVertexNotSimple,
-  /// Only SOME of the edges meeting at a corner are in the request, so the bevel would run off onto
-  /// an edge staying sharp. A setback blend, and its own increment.
+  /// Two of a corner's three edges are in the request, and the bevels do not reach the sharp one at the
+  /// same place. See \ref FilletCornerPartial.
   ChamferCornerPartial,
-  /// The three faces at a corner are not mutually perpendicular. **Not the fillet's reason either.**
-  /// There is no patch here to parametrise - the three bevel planes meet at a POINT. What fails is
-  /// the cut VERTEX: the meet of two bevels' cut lines inside a face they share is `p + d*u1 + d*u2`
-  /// only while `u1` and `u2` are perpendicular. ADR-046 amendment (k)(4).
-  ChamferCornerNotOrthogonal,
+  /// The three bevel planes at a corner do not meet at one point inside it.
+  ChamferCornerTooSkewed,
   ChamferResultInvalid,        ///< The bevelled solid did not validate. Should not happen; refused if it does.
 
   // --- Placement transforms (REQ-332, ADR-046 amendment (m)). ---
@@ -666,37 +660,25 @@ inline constexpr int kMaxPyramidSides = 64;
                                  Justify justify, Solid* out, Problem* outWhy);
 
 
-/// A sampled height field, and the flat plane a pad solid is built between (GitHub #150, Phase 7).
+/// Triangulated ground, and the flat plane a pad solid is built between (GitHub #150, Phase 7).
 ///
-/// The grid is regular in plan: node (i, j) sits at `origin + (i*cellW, j*cellH)` and carries the
-/// GROUND elevation there. `cellIn` marks which cells belong to the pad — that is where the site
-/// boundary and the cut/fill split have already been applied, so the kernel never needs to know what
-/// a boundary polygon is.
+/// The site boundary and the cut/fill split are already applied: the ground's own triangles are clipped to them, so the
+/// solid holds the ground and the pad's edges exactly (issue #1908).
 ///
 /// `flatIsBottom` says which way round the two surfaces are: true for a CUT, where the ground is the
 /// top and the pad floor is underneath; false for a FILL, where the pad is the top and the ground is
 /// what it rests on. The construction is the same either way.
 struct HeightField {
-  double originX = 0.0;
-  double originY = 0.0;
-  double cellW = 1.0;
-  double cellH = 1.0;
-  int cols = 0;  ///< cells across; nodes are (cols + 1) wide
-  int rows = 0;  ///< cells up;     nodes are (rows + 1) tall
-  std::vector<double> nodeZ;      ///< (cols+1) * (rows+1), row-major
-  std::vector<std::uint8_t> cellIn;  ///< cols * rows, non-zero = part of the pad
+  std::vector<ray3d::Vec3> nodes;        ///< Plan position and ground elevation.
+  std::vector<std::uint32_t> triangles;  ///< Three nodes each, counter-clockwise from above, sharing nodes along shared edges.
   double flatZ = 0.0;
   bool flatIsBottom = true;
 };
 
-/// A solid between \p hf's sampled ground and its flat plane — the earthwork a pad represents.
+/// The solid between \p hf's ground and its flat plane — the earthwork a pad represents. Where the ground meets the
+/// plane the solid closes to an edge.
 ///
-/// Cells that taper to nothing (where the ground meets the pad elevation) are left out rather than
-/// built: a zero-thickness cell contributes zero-area faces and an edge used more than twice, and
-/// the result would not be a closed solid. The volume lost is a sliver along that line, and the
-/// caller is the one that reports it.
-///
-/// Refuses \ref Problem::SlicePlaneMissesSolid when no cell has any depth at all.
+/// Refuses \ref Problem::SlicePlaneMissesSolid when no triangle has any depth.
 [[nodiscard]] bool MakeHeightFieldSolid(const HeightField& hf, Solid* out, Problem* outWhy);
 
 [[nodiscard]] bool MakeTorus(const ucs::Ucs& frame, double majorRadius, double minorRadius, Solid* out,
@@ -803,6 +785,11 @@ struct Profile {
 /// `MakeCylinder` / `MakeCone` build, recipe included (GitHub #515, ADR-048 amendment).
 [[nodiscard]] bool Loft(const std::vector<Profile>& profiles, Solid* out, Problem* outWhy);
 
+/// \ref Loft made hollow: the material between the loft of \p outer and the loft of \p inner, which have the
+/// same number of profiles on the same planes, each inner one inside its outer one. The ends are rings.
+[[nodiscard]] bool LoftTube(const std::vector<Profile>& outer, const std::vector<Profile>& inner, Solid* out,
+                            Problem* outWhy);
+
 /// One segment of a \ref SweepPath: the span from `points[k]` to `points[k+1]`.
 struct SweepSegment {
   bool arc = false;    ///< false — a straight span. true — a circular arc.
@@ -838,10 +825,8 @@ struct SweepOptions {
   /// true — the profile's plane normal follows the path tangent (a rotation-minimizing frame; on a
   /// planar arc this is the frame that does not spin about the tangent). false — the profile keeps
   /// its original world orientation and is only translated along the path, straight or curved
-  /// (REQ-315 2026-09-04). **Not checked**: on a curved path this carries no rotation-minimizing
-  /// guarantee against the swept envelope folding over itself, and \ref Sweep does not detect it — a
-  /// profile too large, or a path too tightly curved, for this option can build a solid that occupies
-  /// the same space twice. A known, documented limitation, not a checked-and-refused case.
+  /// (REQ-315 2026-09-04). An open path must keep moving the same way through the profile's plane; one that
+  /// comes back is refused (\ref Problem::SweepFoldsBack).
   bool alignToPath = true;
 };
 
@@ -878,11 +863,8 @@ struct SweepOptions {
 /// accumulates proportionally to distance travelled; a nonzero twist is refused on a **closed** path
 /// (\ref Problem::SweepUnsupportedOption) as geometrically inconsistent, not an increment boundary.
 /// Fixed orientation (`alignToPath = false`) carries the profile's original axes unrotated through
-/// every segment; on a curved path this has no rotation-minimizing guarantee against the swept
-/// envelope folding over itself, and it is **not checked** — `SelfIntersects` is a narrow,
-/// torus-specific check (ADR-045 (f)), not a general overlap detector, and a real one is a separate
-/// undertaking. A profile too large, or a path too tightly curved, for this option can build a solid
-/// that occupies the same space twice; a known, documented limitation (REQ-315 2026-09-04).
+/// every segment, corners included: nothing turns, so nothing needs a mitre. A path that comes back
+/// through the profile's plane is refused (\ref Problem::SweepFoldsBack).
 ///
 /// Nothing is stored unless the result passes \ref Validate (REQ-201); \p out is left untouched on
 /// failure. Refuses — by name — a malformed or degenerate path (\ref Problem::SweepPathDegenerate),
@@ -1070,6 +1052,13 @@ struct SectionEllipseArc {
 [[nodiscard]] bool SubtractCircleThrough(const Solid& base, const Vec3& centre, const Vec3& normal,
                                         double radius, Solid* out, Problem* outWhy);
 
+/// Blind variant for a target that need not be convex: a flat-bottomed hole left by a cylinder running
+/// from \p endA to \p endB, one inside \p base and the other standing clear of it. False, and nothing
+/// written, when the cylinder is not such a cutter (flush with the face counts as not standing clear) or
+/// when it breaks out anywhere below the face it enters.
+[[nodiscard]] bool SubtractBlindBore(const Solid& base, const Vec3& endA, const Vec3& endB, double radius,
+                                     Solid* out, Problem* outWhy);
+
 /// Stepped/shouldered coaxial through-bore in one pass (issue #493 / REQ-337 — a composite-operand
 /// SUBTRACT, e.g. a stepped shaft/counterbore). \p radii is one entry per segment, entry-to-exit
 /// order along \p nHat, and must be **non-increasing** (the wide end faces the entry) — a widening
@@ -1145,7 +1134,7 @@ struct MassProperties {
   ///
   /// **`centroidValid` is a SECOND flag on purpose, and can be false while \ref valid is true.**
   /// The centroid's integrator covers fewer face shapes than the volume's in this increment: a face
-  /// carrying a general trim loop, a `Nurbs` surface, a hole, or a boundary edge that is an
+  /// carrying a general trim loop, a hole in a curved face, or a boundary edge that is an
   /// `Ellipse` or an `Intersection` curve makes the centroid unavailable while leaving the volume
   /// and surface area exactly as trustworthy as they were. One flag would have forced a choice
   /// between suppressing two good figures and reporting a third that was not computed.
@@ -1554,7 +1543,7 @@ inline constexpr int kDraftFullCircleSegments = 64;
 /// rather than clamped, and why the check below is on `d` and not on the radius.
 ///
 /// **The topology changes**, which no operation before this one did (amendment (j)): the edge is
-/// deleted, and two tangent lines, one arc at each end, one cylindrical face and two vertices per
+/// deleted, and two tangent lines, one arc or ellipse at each end, one cylindrical face and two vertices per
 /// endpoint take its place. `V + 2`, `E + 3`, `F + 1`, leaving `V - E + F` unchanged. A box filleted
 /// on one edge goes from 8/12/6 to 10/15/7.
 ///
@@ -1567,9 +1556,8 @@ inline constexpr int kDraftFullCircleSegments = 64;
 ///   crease rather than from the faces' extents. Opposite bookkeeping; its own increment;
 /// - \ref Problem::FilletRadiusTooLarge — the pre-check, per amendment (i). `SelfIntersects` is
 ///   documented as not general, so this cannot be an after-the-fact test;
-/// - \ref Problem::FilletEndFaceUnsupported — a face at one end that is curved, or oblique to the
-///   edge. A square end face meets the fillet along a CIRCLE; an oblique one along an ELLIPSE,
-///   which is a second construction and its own increment;
+/// - \ref Problem::FilletEndFaceUnsupported — a face at one end is curved. A flat one cuts the fillet off
+///   along a circle where it is square to the edge and along an ellipse where it is not;
 /// - \ref Problem::FilletVertexNotSimple — more than three edges at an end, so removing this one
 ///   leaves more than one gap and no single arc closes it.
 [[nodiscard]] bool FilletEdge(const Solid& s, int edgeIndex, double radius, Solid* out,
@@ -1584,16 +1572,17 @@ inline constexpr int kDraftFullCircleSegments = 64;
 /// At a vertex whose three edges are all requested, the three fillets meet on a **spherical** patch
 /// of the same radius — the ball that touches all three faces. Each cylinder axis passes through
 /// that ball's centre, so the boundary between each fillet and the patch is a great-circle arc, and
-/// with three mutually perpendicular faces the patch is an octant: the parameter rectangle
-/// `u, v in [0, pi/2]`, whose area and volume stay closed-form.
+/// where one face is square to the other two the patch is a parameter rectangle, whose area and
+/// volume stay closed-form.
+///
+/// At a vertex with two of its three edges requested, the two fillets meet on an ellipse that runs down
+/// to the third edge, which stays sharp. That edge may be an inside corner.
 ///
 /// Refused, in addition to everything \ref FilletEdge refuses:
-/// - \ref Problem::FilletCornerPartial — some but not all of the edges at a corner are in the
-///   request, so the ball would have to run off a rounded edge onto one staying sharp. That is a
-///   setback blend and a different construction;
-/// - \ref Problem::FilletCornerNotOrthogonal — the three faces at a corner are not square to each
-///   other. Their patch is then a general spherical triangle, which is not an iso-rectangle and
-///   needs REQ-321's general trim loops (and with them a numeric area rather than the closed form).
+/// - \ref Problem::FilletCornerPartial — two of a corner's edges are requested, and the faces beside the
+///   third lean on the face between them at different angles, so the fillets miss each other there;
+/// - \ref Problem::FilletCornerNotOrthogonal — all three are requested and no face there is square to the
+///   other two. The patch then needs REQ-321's general trim loops (and with them a numeric area).
 [[nodiscard]] bool FilletEdges(const Solid& s, const std::vector<int>& edgeIndices, double radius,
                                Solid* out, Problem* outWhy);
 
@@ -1635,17 +1624,19 @@ inline constexpr int kDraftFullCircleSegments = 64;
 /// **A corner is a VERTEX, not a face**, and this is where the chamfer diverges most sharply from
 /// the fillet — in the easy direction. Three planes in general position meet at exactly one point;
 /// three cylinders do not, which is precisely why \ref FilletEdges has to close its corner with a
-/// spherical patch. So an orthogonal corner whose three edges are all requested gains **one vertex
+/// spherical patch. So a corner whose three edges are all requested gains **one vertex
 /// and three edges and no new face**. The visible consequence is that each bevel face comes out a
 /// **hexagon** — a rectangle with a V-notch bitten out of each end by its two neighbours — which is
 /// a six-vertex straight-edged loop on a plane, so `PlaneFaceArea` covers it and REQ-321's general
 /// trim loops are not needed.
 ///
+/// With only two of a corner's three edges requested, the bevels meet in a mitre that ends on the
+/// third edge, which stays sharp but shorter.
+///
 /// Refused, in addition to everything \ref ChamferEdge refuses:
-/// - \ref Problem::ChamferCornerPartial — some but not all of the edges at a corner are requested;
-/// - \ref Problem::ChamferCornerNotOrthogonal — **not for the fillet's reason.** There is no patch
-///   to parametrise here. What needs orthogonality is the cut VERTEX: the meet of two bevels' cut
-///   lines inside a face they share is `p + d*u1 + d*u2` only while `u1` and `u2` are perpendicular.
+/// - \ref Problem::ChamferCornerPartial — two of a corner's edges are requested and their bevels do not
+///   reach the third at the same place;
+/// - \ref Problem::ChamferCornerTooSkewed — the three bevel planes do not meet at one point inside it.
 [[nodiscard]] bool ChamferEdges(const Solid& s, const std::vector<int>& edgeIndices, double distance,
                                 Solid* out, Problem* outWhy);
 

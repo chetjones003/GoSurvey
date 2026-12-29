@@ -55,6 +55,43 @@ void AppendUtf8(std::string* out, unsigned long cp) {
 
 }  // namespace
 
+// Convert AutoCAD TEXT/MTEXT "%%" control codes to plain text: %%d→°, %%p→±, %%c→Ø,
+// %%%→%, and underline/overline/strike toggles (%%u %%o %%k) are dropped. %%nnn → ASCII char.
+std::string AcadTextPercentCodesToPlain(const std::string& in) {
+  std::string out;
+  out.reserve(in.size());
+  for (size_t i = 0; i < in.size();) {
+    if (in[i] == '%' && i + 2 < in.size() && in[i + 1] == '%') {
+      const char code = static_cast<char>(std::tolower(static_cast<unsigned char>(in[i + 2])));
+      switch (code) {
+        case 'd': out += "\xC2\xB0"; i += 3; continue;  // degree °
+        case 'p': out += "\xC2\xB1"; i += 3; continue;  // plus/minus ±
+        case 'c': out += "\xC3\x98"; i += 3; continue;  // diameter Ø
+        case '%': out += "%";        i += 3; continue;
+        case 'u': case 'o': case 'k': i += 3; continue; // underline/overline/strike toggles
+        default: break;
+      }
+      // %%nnn numeric ASCII code (up to 3 digits)
+      if (std::isdigit(static_cast<unsigned char>(in[i + 2]))) {
+        int val = 0, n = 0;
+        size_t k = i + 2;
+        while (k < in.size() && n < 3 && std::isdigit(static_cast<unsigned char>(in[k]))) {
+          val = val * 10 + (in[k] - '0');
+          ++k;
+          ++n;
+        }
+        if (val > 0 && val < 256)
+          out.push_back(static_cast<char>(val));
+        i = k;
+        continue;
+      }
+    }
+    out.push_back(in[i]);
+    ++i;
+  }
+  return out;
+}
+
 std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
   struct State {
     std::string font;
@@ -271,13 +308,10 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
             }
           }
           listDepth = 0;
-          const std::size_t indent = v.find('i');
-          if (indent != std::string::npos && indent + 1 < v.size()) {
-            char* stop = nullptr;
-            const long amount = std::strtol(v.c_str() + indent + 1, &stop, 10);
-            if (stop != v.c_str() + indent + 1 && amount < 0)
-              listDepth = std::clamp(static_cast<int>((-amount / 3) - 1), 0, 8);
-          }
+          // The text's own indent tells the depth: 4 for AutoCAD's first level (3 in older GoSurvey files), then 3 more each.
+          const std::size_t indent = v.find('l');
+          if (v.find('i') != std::string::npos && indent != std::string::npos)
+            listDepth = std::clamp(static_cast<int>(std::strtod(v.c_str() + indent + 1, nullptr) / 3.0) - 1, 0, 8);
           i = end;
           continue;
         }
@@ -377,8 +411,8 @@ std::string AcadMtextWireFromRich(const std::string& wire, const std::string& ba
         auto& [kind, count] = numbering.back();
         if (kind != span.paraList) { kind = span.paraList; count = 0; }
         const int listNumber = ++count;
-        const int indent = (span.paraListDepth + 1) * 3;
-        out += "\\pxi-" + std::to_string(indent) + ",l" + std::to_string(indent) + ",t" +
+        const int indent = 4 + span.paraListDepth * 3;
+        out += "\\pxi-3,l" + std::to_string(indent) + ",t" +
                std::to_string(indent) + ";";
         if (span.paraList == "bullet") out += "\\U+2022";
         else if (span.paraList == "number") out += std::to_string(listNumber) + ".";

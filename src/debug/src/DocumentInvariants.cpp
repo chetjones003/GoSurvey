@@ -136,13 +136,13 @@ void CheckDocumentInvariants(const DocumentDiagnosticSnapshot& st, std::vector<I
             " vertices; the normal array is per vertex");
   }
   for (size_t i = 0; i + 2 < st.userPolylineVertsNormal.size(); i += 3) {
-    const float nx = st.userPolylineVertsNormal[i], ny = st.userPolylineVertsNormal[i + 1],
+    const double nx = st.userPolylineVertsNormal[i], ny = st.userPolylineVertsNormal[i + 1],
                nz = st.userPolylineVertsNormal[i + 2];
     if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz)) {
       Add(out, docinv::kPolylineBulge, "userPolylineVertsNormal[" + std::to_string(i / 3) + "] is not finite");
       continue;
     }
-    const float len2 = nx * nx + ny * ny + nz * nz;
+    const double len2 = nx * nx + ny * ny + nz * nz;
     if (std::fabs(len2 - 1.0f) > 1e-3f)
       Add(out, docinv::kPolylineBulge,
           "userPolylineVertsNormal[" + std::to_string(i / 3) + "] is not a unit vector");

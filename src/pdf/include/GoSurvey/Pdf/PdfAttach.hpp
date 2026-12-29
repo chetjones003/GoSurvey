@@ -14,14 +14,14 @@ struct PdfAttachment {
   int pageIndex = 0;
 
   /// Insertion point in local (drawing) coordinates.
-  float insertX = 0.f;
-  float insertY = 0.f;
+  double insertX = 0.0;
+  double insertY = 0.0;
 
   /// Uniform scale: 1 PDF point maps to this many drawing units.
-  float scale = 1.f;
+  double scale = 1.0;
 
   /// Counter-clockwise rotation in degrees from +X axis (math convention).
-  float rotationDeg = 0.f;
+  double rotationDeg = 0.0;
 
   /// True for a mirrored underlay: AutoCAD stores it as a negative X scale (PDFUNDERLAY group 41),
   /// so the page runs to the left of its insertion point before the rotation (issue #1700). MIRROR
@@ -86,11 +86,10 @@ struct PdfAttachment {
 };
 
 /// An underlay rotation in [0, 360) degrees, AutoCAD's range for group 50.
-inline float PdfNormalizedRotationDeg(double deg) {
+inline double PdfNormalizedRotationDeg(double deg) {
   if (!std::isfinite(deg))
-    return 0.f;
-  const float r = static_cast<float>(std::fmod(std::fmod(deg, 360.0) + 360.0, 360.0));
-  return r >= 360.f ? 0.f : r;  // a value an ulp under 360 rounds to 360 as a float
+    return 0.0;
+  return std::fmod(std::fmod(deg, 360.0) + 360.0, 360.0);
 }
 
 /// Page point (\p pageX, \p pageY) in PDF points, from the page's lower-left corner, to drawing

@@ -42,3 +42,6 @@ std::string FormatDecimalDeg(double deg, int decimals);
 /// angle has no compass quadrant); Surveyor type falls back to DMS. Folds to
 /// [0,180] to match the pre-feature CadFormatAngleDegMinSecFromRad.
 [[nodiscard]] std::string FormatSweptAngle(double angleDeg, const AngleDisplaySettings& s);
+
+/// The same for the turn of a curve or spiral, which can pass 180: a 250 degree curve reads 250, not 110.
+[[nodiscard]] std::string FormatCurveAngle(double angleDeg, const AngleDisplaySettings& s);

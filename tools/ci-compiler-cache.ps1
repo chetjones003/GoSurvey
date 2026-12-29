@@ -16,7 +16,15 @@ try {
     $process.Kill()
     throw "Compiler-cache $Action command exceeded 30 seconds."
   }
-  Get-Content -LiteralPath $out | Write-Host
-  Get-Content -LiteralPath $err | Write-Host
-  if ($process.ExitCode -ne 0) { throw "Compiler-cache $Action failed (exit $($process.ExitCode))." }
+  $outText = Get-Content -LiteralPath $out -Raw
+  $errText = Get-Content -LiteralPath $err -Raw
+  if ($outText) { Write-Host $outText.TrimEnd() }
+  if ($errText) { Write-Host $errText.TrimEnd() }
+  if ($process.ExitCode -ne 0) {
+    if ($Action -eq 'stop' -and $errText -match "couldn't connect to server") {
+      Write-Warning 'Compiler-cache server was already stopped (likely idle timeout); continuing.'
+      return
+    }
+    throw "Compiler-cache $Action failed (exit $($process.ExitCode))."
+  }
 } finally { $process.Dispose() }

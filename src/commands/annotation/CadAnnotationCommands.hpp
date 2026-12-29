@@ -31,8 +31,8 @@ inline void ClearMtextGripInteraction(AppCommandState& st) {
   st.mtextGripMoveActive = false;
   st.mtextGripAnnotationIndex = -1;
   st.mtextGripCorner = -1;
-  st.mtextGripDownWorldX = 0.f;
-  st.mtextGripDownWorldY = 0.f;
+  st.mtextGripDownWorldX = 0.0;
+  st.mtextGripDownWorldY = 0.0;
 }
 
 /// Cancel in-progress MTEXT grip edit and restore the box (selection change, new command, fence, etc.).
@@ -62,7 +62,7 @@ inline void CloseMtextRichEditorUi(AppCommandState& st) {
   st.mtextEditAnchor = 0;
   st.mtextEditFocused = false;
   st.mtextEditMouseSelecting = false;
-  st.mtextEditScrollY = 0.f;
+  st.mtextEditScrollY = 0.0;
   st.mtextEditUndo.clear();
   st.mtextEditRedo.clear();
 }
@@ -134,6 +134,6 @@ inline void ClearDimGripInteraction(AppCommandState& st) {
   st.dimGripAnnotationIndex = -1;
   st.dimGripWhich = -1;
   st.dimGripMoveActive = false;
-  st.dimGripTextAlongN = 0.f;
-  st.dimGripTextAlongT = 0.f;
+  st.dimGripTextAlongN = 0.0;
+  st.dimGripTextAlongT = 0.0;
 }

@@ -490,11 +490,11 @@ private:
       button->setObjectName(objectName);
       button->setText(text);
       button->setToolTip(tip);
-      if (!icon.isEmpty()) { button->setIcon(QIcon(QtAsset(icon))); button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); }
+      if (!icon.isEmpty()) { button->setIcon(CadCommandIcon(icon)); button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); }
       bar->addWidget(button);
       return button;
     };
-    m_New = tool("layerNew", "New", "icons/New_Layer.png", "New layer, with the selected layer's properties (Alt+N)");
+    m_New = tool("layerNew", "New", "layer-new.svg", "New layer, with the selected layer's properties (Alt+N)");
     m_NewFrozen = tool("layerNewFrozen", "New VP frozen", {}, "New layer, frozen in every layout viewport");
     m_Delete = tool("layerDelete", "Delete", {}, "Delete the selected layers; their objects move to layer 0 (Alt+D)");
     m_SetCurrent = tool("layerSetCurrent", "Set current", {}, "Make the selected layer current (Alt+C, or double-click)");

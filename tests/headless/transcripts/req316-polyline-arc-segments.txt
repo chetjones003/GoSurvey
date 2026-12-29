@@ -53,7 +53,7 @@ EXPECT POLYBULGE 0 0 0.414214
 
 EXPORT DXF %OUT%/arc-a.dxf
 # The bulge is written as an LWPOLYLINE group 42 (its value, not a tessellated chord fan).
-EXPECT FILECONTAINS %OUT%/arc-a.dxf "0.414214"
+EXPECT FILECONTAINS %OUT%/arc-a.dxf "0.41421"
 
 # SURVIVAL — the arc polyline comes back as ONE polyline with its bulge intact, not as loose lines.
 NEW

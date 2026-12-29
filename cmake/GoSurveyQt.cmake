@@ -1,5 +1,5 @@
 # GoSurvey.exe: the Qt frontend, its bundled resources and its Qt runtime.
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets OpenGLWidgets)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets OpenGLWidgets Svg)
 
 # Qt text layout, shared by the app and the headless tools.
 add_library(gosurvey_qt_text STATIC src/qt/QtText.cpp)
@@ -29,14 +29,26 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/WindowChrome.cpp
   src/qt/WindowPlacement.cpp
   src/qt/QtAppearance.cpp
+  src/qt/SvgIconEngine.cpp
   src/qt/QtSplash.cpp
   src/qt/QtViewCube.cpp
   src/qt/QtAnnotations.cpp
   src/qt/EditorViewport.cpp
   src/qt/EditorViewportSelection.cpp
   src/qt/EditorViewportTracking.cpp
+  src/qt/EditorViewportAnnotationLayer.cpp
   src/qt/EditorViewportControls.cpp
+  src/qt/EditorViewportCursor.cpp
+  src/qt/EditorViewportTransparent.cpp
+  src/qt/EditorCalcDialog.cpp
   src/qt/EditorProjects.cpp
+  src/qt/ProjectHomePage.cpp
+  src/qt/NewProjectDialog.cpp
+  src/qt/TurnoverDialog.cpp
+  src/qt/ProjectFormParts.cpp
+  src/qt/ShareProjectDialog.cpp
+  src/qt/OpenPackDialog.cpp
+  src/qt/CompanyLogo.cpp
   src/qt/EditorProjectSettings.cpp
   src/qt/EditorProjectAttach.cpp
   src/qt/EditorPointClouds.cpp
@@ -46,6 +58,13 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/StyleEditors.cpp
   src/qt/EditorPoints.cpp
   src/qt/EditorPointGroups.cpp
+  src/qt/EditorFieldToFinish.cpp
+  src/qt/EditorFieldToFinishTemplate.cpp
+  src/qt/EditorFieldReview.cpp
+  src/qt/EditorFieldPhotos.cpp
+  src/qt/EditorFieldReplay.cpp
+  src/qt/EditorRawObs.cpp
+  src/qt/EditorClientStandard.cpp
   src/qt/EditorPointLabelStyleComposer.cpp
   src/qt/EditorPointStyleDialog.cpp
   src/qt/EditorStyleDialogKit.cpp
@@ -54,6 +73,10 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorViewFrameDialog.cpp
   src/qt/EditorSheetsDialog.cpp
   src/qt/EditorSampleLinesDialog.cpp
+  src/qt/EditorGradingOptimizer.cpp
+  src/qt/EditorGradingOptimizer3D.cpp
+  src/qt/EditorGradingOptimizerViews.cpp
+  src/qt/EditorGradingRuleDialog.cpp
   src/qt/EditorSectionSheetsDialog.cpp
   src/qt/EditorAlignmentStyle.cpp
   src/qt/EditorPointTableDialog.cpp
@@ -64,16 +87,30 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/TextEditorIcons.cpp
   src/qt/EditorProperties.cpp
   src/qt/EditorSurfaces.cpp
+  src/qt/EditorPointCloudTools.cpp
+  src/qt/EditorPointCloudChecks.cpp
+  src/qt/EditorPointCloudFit.cpp
+  src/qt/EditorPointCloudShapes.cpp
   src/qt/EditorSurfaceManager.cpp
+  src/qt/EditorQuickProfile.cpp
+  src/qt/EditorSurfaceVolumes.cpp
+  src/qt/EditorSurfaceCrossings.cpp
+  src/qt/EditorFieldLegend.cpp
+  src/qt/EditorSurfaceCoverage.cpp
   src/qt/EditorSurfaceStyles.cpp
   src/qt/EditorContextMenu.cpp
+  src/qt/EditorOutlierInspector.cpp
   src/qt/EditorPointTransfer.cpp
   src/qt/EditorBlockAuthoring.cpp
   src/qt/EditorPipePalette.cpp
+  src/qt/EditorPipeProperties.cpp
   src/qt/EditorAddLabelsDialog.cpp
   src/qt/EditorGradingPalette.cpp
   src/qt/AdjustmentWindow.cpp
   src/qt/AdjustmentEditor.cpp
+  src/qt/AdjustmentPlan.cpp
+  src/qt/AdjustmentReview.cpp
+  src/qt/LsaWidgets.cpp
   src/qt/PdfWindow.cpp
   src/qt/PdfWindowExtract.cpp
   src/qt/PdfWindowCompare.cpp
@@ -93,32 +130,45 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/telemetry/TelemetryService.cpp
   src/platform/CrashReporter.cpp
   src/platform/StartupFailure.cpp
-  src/platform/FailureReportUi.cpp)
+  src/platform/FailureReportUi.cpp
+  src/qt/ReleaseNotes.cpp)
 gosurvey_prebuilt_current(_qt_frontend_prebuilt gosurvey_qt_frontend SOURCES ${GOSURVEY_QT_FRONTEND_SOURCES}
   BUILD_FILES cmake/GoSurveyQt.cmake EXTRA "qt=${Qt6_VERSION}")
 if(_qt_frontend_prebuilt)
   gosurvey_import_prebuilt_app_lib(gosurvey_qt_frontend
     LINK
-      gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets OpenGL::GL
-      glew_static pdfium Windowscodecs winhttp bcrypt ws2_32 advapi32
+      gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets Qt6::Svg OpenGL::GL
+      glew_static pdfium Windowscodecs dwmapi winhttp bcrypt ws2_32 advapi32
     DEFINITIONS NOMINMAX QT_NO_KEYWORDS)
 else()
 add_library(gosurvey_qt_frontend STATIC ${GOSURVEY_QT_FRONTEND_SOURCES})
 target_include_directories(gosurvey_qt_frontend PRIVATE src/qt/include src/telemetry)
 target_link_libraries(gosurvey_qt_frontend PUBLIC
-  gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets OpenGL::GL
-  glew_static pdfium Windowscodecs winhttp bcrypt ws2_32 advapi32)
+  gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets Qt6::Svg OpenGL::GL
+  glew_static pdfium Windowscodecs dwmapi winhttp bcrypt ws2_32 advapi32)
 target_compile_definitions(gosurvey_qt_frontend PUBLIC NOMINMAX QT_NO_KEYWORDS)
 target_compile_options(gosurvey_qt_frontend PRIVATE /utf-8)
 gosurvey_target_warnings(gosurvey_qt_frontend)
 set_source_files_properties(
   src/qt/EditorViewport.cpp src/qt/EditorViewportSelection.cpp
   src/qt/EditorViewportTracking.cpp src/qt/EditorViewportControls.cpp
-  src/qt/EditorStartPage.cpp
+  src/qt/EditorViewportAnnotationLayer.cpp src/qt/EditorViewportCursor.cpp
+  src/qt/EditorViewportTransparent.cpp src/qt/EditorCalcDialog.cpp
+  src/qt/EditorStartPage.cpp src/qt/ProjectHomePage.cpp src/qt/NewProjectDialog.cpp
+  src/qt/TurnoverDialog.cpp src/qt/ProjectFormParts.cpp src/qt/ShareProjectDialog.cpp src/qt/OpenPackDialog.cpp
+  src/qt/CompanyLogo.cpp
+  src/qt/EditorGradingOptimizer3D.cpp  # GLEW must be included before any Qt OpenGL headers.
   src/qt/EditorAlignmentCreate.cpp src/qt/EditorAlignmentStyle.cpp
   src/qt/EditorContextMenu.cpp src/qt/EditorLayerManager.cpp
   # Their file-local helpers (Utf8, StdUtf8, BoolLabel, FromUtf8, ...) share names with other files'.
   src/qt/EditorPointStyleDialog.cpp src/qt/EditorPointTableDialog.cpp
+  src/qt/EditorFieldToFinish.cpp src/qt/EditorFieldToFinishTemplate.cpp src/qt/EditorFieldReview.cpp
+  src/qt/EditorFieldPhotos.cpp
+  src/qt/EditorFieldReplay.cpp src/qt/EditorFieldLegend.cpp src/qt/EditorSurfaceCoverage.cpp src/qt/EditorRawObs.cpp src/qt/EditorClientStandard.cpp
+  src/qt/EditorPointCloudChecks.cpp
+  src/qt/EditorPointCloudFit.cpp
+  src/qt/SvgIconEngine.cpp
+  src/qt/ReleaseNotes.cpp  # Batched after files that include windows.h, whose macros break EditorWindow.hpp.
   src/renderer/src/ViewportRenderer.cpp src/renderer/src/ViewportDevice.cpp
   src/renderer/src/ViewportHatchPass.cpp src/renderer/src/ViewportThumbnailCapture.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)

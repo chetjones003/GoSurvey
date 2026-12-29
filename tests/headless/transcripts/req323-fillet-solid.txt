@@ -68,10 +68,11 @@ EXPECT SOLIDPROPS 0 1600 880 8 12 6
 # The selection survives every refusal: nothing happened, so there is nothing to re-pick.
 EXPECT SUBOBJECTEDGES 1
 
-# --- A PARTIAL corner is refused BY NAME ------------------------------------------------------------
-# Increment 2 rounds a corner whose three edges are ALL selected. With only two of them, the ball
-# would have to roll off a rounded edge onto one staying sharp - a setback blend, and a different
-# construction. The refusal names which case it is rather than reporting a geometric failure.
+# --- Two of a corner's three edges --------------------------------------------------------------------
+# The two fillets meet in a mitre, on the plane midway between them, and the third edge stays sharp but shorter.
+# Volume 1600 - 30*4*(1 - pi/4) + 8*(5/3 - pi/2). Area: the flat faces keep 764 less two end slivers of
+# 4*(1 - pi/4), and the quarter-cylinders are 30pi less 4*(pi/2 - 1) each for the mitre.
+# Topology: the corner becomes two vertices and each far end two, so V+3; one face per edge, so F+2.
 
 # From a clean drawing: a plain sub-object click ACCUMULATES (SHIFT is how one is removed, not how
 # one is added), so the selection from the block above would otherwise still be here.
@@ -88,8 +89,8 @@ EXPECT SUBOBJECTEDGES 1
 SUBOBJECT 0 5 8 0.5 0.5
 EXPECT SUBOBJECTEDGES 2
 CMD FILLET 2
-EXPECT LOG "select all three"
-EXPECT SOLIDPROPS 0 1600 880 8 12 6
+EXPECT LOG "rounded at radius"
+EXPECT SOLIDPROPS 0 1575.0147423267 851.9645943005 11 17 8
 
 # --- Two edges that share NOTHING are one operation --------------------------------------------------
 # The opposite top edges. Twice the prism comes off, and the topology delta applies twice.

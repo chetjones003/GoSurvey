@@ -3332,8 +3332,11 @@ DWG_ENTITY (MTEXT)
 
   SUBCLASS (AcDbMText)
   FIELD_3BD (ins_pt, 10);
-  FIELD_3BD (extrusion, 210);
-  FIELD_3BD (x_axis_dir, 11);
+  // DXF: written after the style, and only when not the default, as AutoCAD does (issue #1787)
+  DXF {} else {
+    FIELD_3BD (extrusion, 210);
+    FIELD_3BD (x_axis_dir, 11);
+  }
 
   DXF {
     FIELD_BD (text_height, 40);
@@ -3356,6 +3359,14 @@ DWG_ENTITY (MTEXT)
   FIELD_T (text, 1); // or 3 if len >250
   /* in DXF only if non-default style */
   FIELD_HANDLE0 (style, 5, 7);
+  DXF {
+    FIELD_BE (extrusion, 210);
+    if (!(_obj->x_axis_dir.x == 1.0 && _obj->x_axis_dir.y == 0.0
+          && _obj->x_axis_dir.z == 0.0))
+      {
+        FIELD_3BD (x_axis_dir, 11);
+      }
+  }
 
   SINCE (R_2000b)
     {
@@ -3376,7 +3387,13 @@ DWG_ENTITY (MTEXT)
   SINCE (R_2018)
   {
     FIELD_B (is_not_annotative, 0);
+#ifdef IS_DXF
+    // AutoCAD's DXFOUT writes the embedded object only for MTEXT with columns. Without them
+    // AUDIT reports the MTEXT and does not repair it (issue #1787).
+    if (FIELD_VALUE (is_not_annotative) && FIELD_VALUE (column_type))
+#else
     if (FIELD_VALUE (is_not_annotative))
+#endif
       {
         // AnnotScaleObject
         DXF { VALUE_TFF ( "Embedded Object", 101 ); }
