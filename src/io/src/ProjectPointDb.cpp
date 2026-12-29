@@ -149,12 +149,22 @@ bool Save(const fs::path& file, const Db& db, std::string* err) {
   return true;
 }
 
-bool SamePoint(const SurveyPoint& a, const SurveyPoint& b) {
+bool SamePointIgnoringShotOrder(const SurveyPoint& a, const SurveyPoint& b) {
   return a.id == b.id && NearlyEqual(a.easting, b.easting) && NearlyEqual(a.northing, b.northing) &&
          NearlyEqual(a.elevation, b.elevation) && a.description == b.description &&
          a.rawDescription == b.rawDescription && a.layer == b.layer && a.color == b.color &&
-         a.capturedAtIso == b.capturedAtIso && a.shotOrder == b.shotOrder &&
-         a.setupNumber == b.setupNumber;
+         a.capturedAtIso == b.capturedAtIso && a.setupNumber == b.setupNumber;
+}
+
+bool SamePoint(const SurveyPoint& a, const SurveyPoint& b) {
+  return a.shotOrder == b.shotOrder && SamePointIgnoringShotOrder(a, b);
+}
+
+bool TakeMissingShotOrder(SurveyPoint* have, const SurveyPoint& in) {
+  if (have->shotOrder > 0 || in.shotOrder <= 0)
+    return false;
+  have->shotOrder = in.shotOrder;
+  return true;
 }
 
 bool EqualsWorld(const std::vector<SurveyPoint>& local, double ox, double oy, const std::vector<SurveyPoint>& baseWorld) {
@@ -234,6 +244,11 @@ Change ApplyChanges(Db* db, const std::vector<SurveyPoint>& baseWorld, const std
     if (d != at.end() && !gone[d->second]) {
       if (SamePoint(db->points[d->second].point, np))
         continue;  // the database already agrees
+      if (b == base.end() && SamePointIgnoringShotOrder(db->points[d->second].point, np)) {
+        if (TakeMissingShotOrder(&db->points[d->second].point, np))
+          ++c.edited;
+        continue;  // the drawing was given a point the database already has
+      }
       if (b == base.end() && log)
         log->push_back("Project points - point " + std::to_string(p.id) +
                        " already existed in the project database; it was overwritten.");
