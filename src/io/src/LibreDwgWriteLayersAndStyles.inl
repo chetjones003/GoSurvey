@@ -1,13 +1,11 @@
-void ApplyLayerTableColor(Dwg_Object_LAYER* ly, const std::string& colorStr, bool on, bool useTrueColor,
-                          float layerTransparency01) {
+void ApplyLayerTableColor(Dwg_Object_LAYER* ly, const std::string& colorStr, bool on, bool useTrueColor) {
   if (ly == nullptr)
     return;
   uint32_t rgb = 0;
   const bool hasRgb = DxfColorStringToRgbPacked(colorStr, &rgb);
   const int aci = hasRgb ? DxfNearestAciFromRgbPacked(rgb) : 7;
   const bool exactPalette = hasRgb && ((DxfRgbPackedFromAci(aci) & 0xFFFFFFu) == (rgb & 0xFFFFFFu));
-  const bool needsTrueColor =
-      useTrueColor && hasRgb && (!exactPalette || layerTransparency01 > 1.e-5f);
+  const bool needsTrueColor = useTrueColor && hasRgb && !exactPalette;
   if (needsTrueColor) {
     ly->color.method = kNativeCmcByColor;
     ly->color.rgb = 0xC2000000u | (rgb & 0xFFFFFFu);
@@ -19,8 +17,39 @@ void ApplyLayerTableColor(Dwg_Object_LAYER* ly, const std::string& colorStr, boo
     // index in the low bytes, rather than the palette's expanded RGB value.
     ly->color.rgb = useTrueColor ? (0xC3000000u | static_cast<unsigned>(aci)) : 0;
   }
-  if (useTrueColor && layerTransparency01 > 1.e-5f)
-    ApplyEntityEncTransparency(&ly->color, layerTransparency01);
+}
+
+/// The APPID table entry extended data named \p name belongs to, added when the drawing has none. Null on failure.
+BITCODE_H EnsureAppid(Dwg_Data* dwg, const char* name) {
+  BITCODE_H app = dwg_find_tablehandle(dwg, name, "APPID");
+  if (app == nullptr && dwg_add_APPID(dwg, name) != nullptr)
+    app = dwg_find_tablehandle(dwg, name, "APPID");
+  return app;
+}
+
+/// Keeps a layer's transparency where AutoCAD does: extended data on the layer, not its color.
+void WriteLayerTransparencyEed(Dwg_Data* dwg, Dwg_Object_Object* layer, float transparency01) {
+  int packed = 0;
+  if (dwg == nullptr || layer == nullptr || transparency01 <= 0.f || !DxfTransparency440(transparency01, &packed))
+    return;
+  const BITCODE_H app = EnsureAppid(dwg, kDxfLayerTransparencyApp);
+  if (app == nullptr)
+    return;
+  auto* data = static_cast<Dwg_Eed_Data*>(calloc(1, sizeof(Dwg_Eed_Data)));
+  auto* eed = static_cast<Dwg_Eed*>(realloc(layer->eed, (layer->num_eed + 1) * sizeof(Dwg_Eed)));
+  if (eed != nullptr)
+    layer->eed = eed;
+  if (data == nullptr || eed == nullptr) {
+    free(data);
+    return;
+  }
+  data->code = 71;
+  data->u.eed_71.rl = static_cast<BITCODE_RL>(packed);
+  Dwg_Eed& item = eed[layer->num_eed++];
+  item = {};
+  item.size = 1 + 4;  // the code byte and the value
+  item.data = data;
+  dwg_add_handle(&item.handle, 5, app->absolute_ref, nullptr);
 }
 
 // Builds the DWG LAYER and LTYPE tables from the GoSurvey layer table and wires each exported
@@ -125,7 +154,7 @@ struct TableWriter {
       if (layer0Obj != nullptr && layer0Obj->fixedtype == DWG_TYPE_LAYER &&
           layer0Obj->tio.object != nullptr && layer0Obj->tio.object->tio.LAYER != nullptr) {
         Dwg_Object_LAYER* layer0 = layer0Obj->tio.object->tio.LAYER;
-        ApplyLayerTableColor(layer0, "#FFFFFF", true, useTrueColor, 0.0f);
+        ApplyLayerTableColor(layer0, "#FFFFFF", true, useTrueColor);
         layers["0"] = layer0Obj->index;
       }
     }
@@ -143,7 +172,8 @@ struct TableWriter {
       }
       if (ly == nullptr || ly->parent == nullptr)
         continue;
-      ApplyLayerTableColor(ly, row.color, row.on, useTrueColor, row.transparency);
+      ApplyLayerTableColor(ly, row.color, row.on, useTrueColor);
+      WriteLayerTransparencyEed(dwg, ly->parent, row.transparency);
       ly->off = row.on ? 0 : 1;
       ly->frozen = row.frozen ? 1 : 0;
       ly->locked = row.locked ? 1 : 0;
@@ -477,11 +507,8 @@ struct TableWriter {
         ent->layer = RefObjId(it->second);
     }
     SetEntityColorFromStorage(&ent->color, a.color, useTrueColor);
-    if (useTrueColor && layerState != nullptr) {
-      const std::string layerKey = a.layer.empty() ? std::string("0") : a.layer;
-      const CadLayerRow* lyr = FindDrawingLayerRowCi(*layerState, layerKey);
-      ApplyEntityEncTransparency(&ent->color, EffectiveEntityTransparency01(a, lyr));
-    }
+    if (useTrueColor)
+      ApplyEntityTransparency(&ent->color, a.transparency);
     if (Dwg_Object* lt = EnsureLtype(a.linetype)) {
       ent->ltype = Ref(lt);
       ent->ltype_flags = 3;  // has explicit handle

@@ -314,13 +314,14 @@ void EditorWindow::ShowAddDrawing(std::uint32_t projectUid, const QString& selec
   align->addWidget(alignTitle);
   auto* alignment = new QLabel(alignPage); alignment->setObjectName("addDrawingAlignment"); alignment->setWordWrap(true);
   auto refreshAlignment = [&] {
+    const QString losses = QString::fromStdString(plan.ConversionLosses());
     if (!plan.conversion.Needed()) {
       alignment->setText("This drawing already matches the project's coordinate system and units.");
       QtSetTone(alignment, "good");
     } else if (plan.converted) {
       alignment->setText(QString("Converted copy to the project's coordinate system and units. Estimated leftover error at the drawing extents: %1 m.")
-          .arg(plan.conversion.residualMeters, 0, 'f', 4));
-      QtSetTone(alignment, "good");
+          .arg(plan.conversion.residualMeters, 0, 'f', 4) + (losses.isEmpty() ? QString() : "\n\nThe copy leaves out " + losses + "."));
+      QtSetTone(alignment, losses.isEmpty() ? "good" : "warning");
     } else {
       QString text = "The drawing differs from the project:";
       if (plan.conversion.unitsDiffer) text += "\n• Linear units differ";
@@ -334,6 +335,9 @@ void EditorWindow::ShowAddDrawing(std::uint32_t projectUid, const QString& selec
         text += QString("\n\nEstimated leftover error at the drawing extents: %1 m (maximum allowed 0.02 m).")
             .arg(plan.conversion.residualMeters, 0, 'f', 4);
       }
+      if (plan.CanConvert() && !losses.isEmpty())
+        text += "\n\nGoSurvey cannot keep everything in the converted copy. It leaves out " + losses +
+                ". Your original file is not changed.";
       alignment->setText(text); QtSetTone(alignment, "warning");
     }
   };

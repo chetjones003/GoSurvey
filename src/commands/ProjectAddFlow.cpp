@@ -174,6 +174,11 @@ bool ChooseAddConvert(const AppCommandState& st, AddDrawingPlan* plan, std::vect
   return true;
 }
 
+std::string AddDrawingPlan::ConversionLosses() const {
+  if (!drawing) return {};
+  return DwgLossText(DescribeDwgExportLosses(ComputeDwgSourceExportLosses(*drawing, drawing->dwgExportVersion)), ", ");
+}
+
 bool CommitAddDrawing(AppCommandState& st, AddDrawingPlan& plan, double now, AddDrawingResult* out,
                       std::vector<std::string>& log) {
   Session* s = FindSessionMut(st, plan.projectUid);

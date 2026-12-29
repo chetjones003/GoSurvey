@@ -50,6 +50,8 @@ struct AddDrawingPlan {
   bool Blocked() const { return conversion.Needed() && !converted; }
   /// True when Convert can be offered (the transform is within tolerance and nothing stops it).
   bool CanConvert() const { return conversion.Needed() && !converted && conversion.ok && blockers.empty(); }
+  /// What a converted copy leaves out ("4 feature lines, 1 surfaces"); empty when nothing. An unconverted copy keeps all.
+  std::string ConversionLosses() const;
 };
 
 /// The two halves of step 1, for a caller that shows a drawing before its project exists (a new project,

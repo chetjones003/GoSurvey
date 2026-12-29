@@ -225,6 +225,10 @@ private:
   bool CreateDrawingFromTemplate(std::uint32_t projectUid = 0, const QString& templatePath = {});
   bool RefuseDrawingChangeDuringBlockEdit(const QString& title);
   bool WarnIfDrawingSaveRefused(const QString& title);
+  /// What the drawing was opened with that a save to \p path leaves out or changes.
+  std::vector<DwgExportLoss> SaveLosses(const QString& path, DwgSaveVersion version) const;
+  /// Shows \p losses and asks whether to save. True to save.
+  static bool ConfirmSaveLosses(QWidget* parent, const QString& path, const std::vector<DwgExportLoss>& losses);
   void ShowDrawingTemplateChooser();
   bool SwitchDrawing(int index);
   void CloseDrawing(int index);

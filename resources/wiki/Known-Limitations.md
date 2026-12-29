@@ -109,7 +109,7 @@ presets
 | **DXF paper space** | Layouts, viewports, and supported sheet entities — including paper `POINT` and `SPLINE` — import and export in paper inches. Unsupported paper-space types are reported |
 | **Unsupported DXF entities** | Reported as `N unsupported ENTITIES record(s)`, never silently dropped |
 | **DXF export coverage** | Some entity types, model-space multileaders among them, have no export branch yet and are absent from the file. The log names what was excluded |
-| **DWG export losses** | Bulges of a polyline that stands on edge, block attributes, multileader extra branches (R2000 and R2004 only), Civil 3D objects and proxies. Imported flat AutoCAD tables remain editable in an AutoCAD 2018 DWG. Cell-level formatting, formulas, linked data, and some merge patterns can change. Older formats and GoSurvey-created tables use grid lines and cell text |
+| **DWG export losses** | Bulges of a polyline that stands on edge, block attributes, multileader extra branches (R2000 and R2004 only), proxies, Civil 3D objects (GoSurvey lists the Civil 3D objects before it saves). Imported flat AutoCAD tables remain editable in an AutoCAD 2018 DWG. Cell-level formatting, formulas, linked data, and some merge patterns can change. Older formats and GoSurvey-created tables use grid lines and cell text |
 | **Civil 3D COGO points** | Custom objects — **not in a DXF at all**. Use a PNEZD/PENZD CSV |
 | **Plant 3D drawings** | Largely `AcPp*` custom objects requiring Autodesk's object enabler; unreachable by any third-party reader |
 | **Model import** | `IMPORTMODEL` brings in **geometry only**. Materials, animations, and cameras are named in the log as not imported |

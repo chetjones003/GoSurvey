@@ -1122,6 +1122,32 @@ void EditorWindow::OpenDrawing(const QString& path) {
   Refresh();
 }
 
+std::vector<DwgExportLoss> EditorWindow::SaveLosses(const QString& path, DwgSaveVersion version) const {
+  // A DXF holds tables as lines and text, as the DWG formats before 2018 do.
+  const bool dxf = path.endsWith(".dxf", Qt::CaseInsensitive);
+  return ComputeDwgSourceExportLosses(m_State, dxf ? DwgSaveVersion::R2010 : version);
+}
+
+bool EditorWindow::ConfirmSaveLosses(QWidget* parent, const QString& path, const std::vector<DwgExportLoss>& losses) {
+  const bool dxf = path.endsWith(".dxf", Qt::CaseInsensitive);
+  QMessageBox warning(QMessageBox::Warning, dxf ? "Save DXF" : "Save drawing",
+                      dxf ? "DXF can omit GoSurvey-specific drawing data. Use DWG to keep the complete drawing. Save as DXF?"
+                          : "GoSurvey cannot keep everything in this drawing. Save anyway?",
+                      QMessageBox::Save | QMessageBox::Cancel, parent);
+  if (!losses.empty()) {
+    QString text = "The saved file loses or changes:\n\n" +
+                   QString::fromStdString(DwgLossText(DescribeDwgExportLosses(losses), "\n")) +
+                   "\n\nWhat GoSurvey shows of these objects is saved as plain blocks, lines, meshes and text.";
+    const QFileInfo target(path);
+    if (target.exists())
+      text += "\n\nThis replaces " + target.fileName() + ". To keep the original, choose Cancel and save under a new name.";
+    warning.setInformativeText(text);
+    warning.setDetailedText(QString::fromStdString(DwgLossText(losses, "\n")));
+  }
+  warning.setDefaultButton(QMessageBox::Cancel);
+  return warning.exec() == QMessageBox::Save;
+}
+
 bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const DrawingSavePrompt* destination) {
   if (m_State.activeDrawingIdx == 0) return true;
   if (m_BackgroundSave) {
@@ -1200,27 +1226,11 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
       return false;
     }
   }
-  if (path.endsWith(".dxf", Qt::CaseInsensitive) &&
-      QMessageBox::warning(this, "Save DXF",
-          "DXF can omit GoSurvey-specific drawing data. Use DWG to keep the complete drawing. Save as DXF?",
-          QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
-    return false;
   const bool dwgSave = !path.endsWith(".dxf", Qt::CaseInsensitive);
-  const auto sourceLosses = dwgSave ? ComputeDwgSourceExportLosses(m_State, version) : std::vector<DwgExportLoss>{};
-  const bool hasDwgLoss = !sourceLosses.empty();
-  if (hasDwgLoss) {
-    QStringList lines;
-    for (const auto& loss : sourceLosses)
-      lines.append(QString("%1 %2").arg(loss.count).arg(QString::fromUtf8(loss.label.c_str())));
-    QMessageBox warning(QMessageBox::Warning, "Save drawing",
-                        "Saving this DWG will omit some objects or object data. Save anyway?",
-                        QMessageBox::Save | QMessageBox::Cancel, this);
-    warning.setInformativeText("Choose Show Details for the affected classes and counts.");
-    warning.setDetailedText(lines.join('\n'));
-    warning.setDefaultButton(QMessageBox::Cancel);
-    if (warning.exec() != QMessageBox::Save)
-      return false;
-  }
+  const auto sourceLosses = SaveLosses(path, version);
+  const bool hasDwgLoss = dwgSave && !sourceLosses.empty();
+  if ((!dwgSave || hasDwgLoss) && !ConfirmSaveLosses(this, path, sourceLosses))
+    return false;
   if (dwgSave && command && mode == DrawingSaveMode::QuickSave && !destination) {
     try {
       const auto prevPhotos = m_State.drawing.fieldPhotos;

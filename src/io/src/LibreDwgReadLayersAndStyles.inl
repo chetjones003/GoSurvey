@@ -1,3 +1,19 @@
+/// The transparency AutoCAD keeps in a layer's extended data; 0 when the layer has none.
+float LayerTransparency01(Dwg_Data* dwg, const Dwg_Object_Object* layer) {
+  const BITCODE_H app = dwg_find_tablehandle(dwg, kDxfLayerTransparencyApp, "APPID");
+  if (app == nullptr || layer == nullptr || layer->eed == nullptr)
+    return 0.f;
+  bool ours = false;
+  for (BITCODE_BL i = 0; i < layer->num_eed; ++i) {
+    const Dwg_Eed& item = layer->eed[i];
+    if (item.size != 0)  // the first item of an application's data; the ones after it have no size
+      ours = item.handle.value == app->absolute_ref;
+    if (ours && item.data != nullptr && item.data->code == 71)
+      return std::max(0.f, DxfTransparency01From440(static_cast<int>(item.data->u.eed_71.rl)));
+  }
+  return 0.f;
+}
+
 void ImportLayers(AppCommandState& st, Dwg_Data* dwg, std::vector<std::string>& log) {
   st.drawing.drawingLayerTable = DefaultDrawingLayerTable();
   int imported = 0;
@@ -22,9 +38,7 @@ void ImportLayers(AppCommandState& st, Dwg_Data* dwg, std::vector<std::string>& 
     row.plotStyleName = PlotStyleNameFromRef(dwg, ly->plotstyle);
     row.linetype = LayerLinetypeName(dwg, ly);
     row.lineweightMm = LineweightMmFromDwgIndex(ly->linewt);
-    const double layerTr = Transparency01FromEntityColor(ly->color);
-    if (layerTr >= 0.0)
-      row.transparency = static_cast<float>(layerTr);
+    row.transparency = LayerTransparency01(dwg, o->tio.object);
     auto existing = std::find_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
                                 [&name](const CadLayerRow& layer) { return layer.name == name; });
     if (existing != st.drawing.drawingLayerTable.end())

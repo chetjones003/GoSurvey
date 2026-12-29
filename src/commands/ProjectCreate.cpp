@@ -150,8 +150,11 @@ void CheckDrawing(AppCommandState& st, File* f) {
   f->state = plan.Blocked() ? State::Changed : State::Ready;
   std::string lead;
   const bool takesZone = !settings.zoneCode.empty() && f->zoneCode.empty();
-  if (plan.Blocked())
+  if (plan.Blocked()) {
     lead = plan.conversion.zoneDiffers ? "Copy is converted to the project's coordinates" : "Copy is converted to the project's units";
+    if (const std::string losses = plan.ConversionLosses(); !losses.empty())
+      lead += " and loses " + losses;
+  }
   if (takesZone) {
     lead += lead.empty() ? "" : ". ";
     lead += "Has no coordinate system, so it takes the project's";

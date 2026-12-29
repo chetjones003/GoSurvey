@@ -302,6 +302,8 @@ void EditorWindow::ShowClientStandardWindow() {
         &dlg, "Save Rebuilt Deliverable Copy", suggested,
         "AutoCAD Drawing (*.dwg);;AutoCAD DXF (*.dxf)");
     if (outPath.isEmpty()) return;
+    const auto losses = SaveLosses(outPath, DwgSaveVersion::R2018);
+    if (!losses.empty() && !ConfirmSaveLosses(&dlg, outPath, losses)) return;
     std::string err;
     if (ExportDrawingWithCodeLibrary(m_State, *target, currentOptions(), outPath.toUtf8().toStdString(), &m_Log, &err)) {
       QMessageBox::information(

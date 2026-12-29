@@ -12494,9 +12494,9 @@ static __nonnull ((1, 2, 3, 4)) Dxf_Pair *new_object (
                             }
                           else if (pair->code < 450)
                             {
-                              color.alpha = (pair->value.l & 0xFF000000) >> 24;
-                              if (color.alpha)
-                                color.alpha_type = 3;
+                              color.alpha_raw = pair->value.u;
+                              color.alpha_type = pair->value.u >> 24;
+                              color.alpha = pair->value.u & 0xFF;
                               LOG_TRACE ("%s.%s.alpha = %08X [%s %d]\n", name,
                                          f->name, pair->value.u, "CMC",
                                          pair->code);
@@ -12797,10 +12797,9 @@ static __nonnull ((1, 2, 3, 4)) Dxf_Pair *new_object (
                       else if (pair->code == 440)
                         {
                           color.flag |= 0x20;
-                          color.alpha = (pair->value.l & 0xFF000000) >> 24;
-                          color.alpha_type = pair->value.u >> 8;
-                          if (color.alpha && !color.alpha_type)
-                            color.alpha_type = 3;
+                          color.alpha_raw = pair->value.u;
+                          color.alpha_type = pair->value.u >> 24;
+                          color.alpha = pair->value.u & 0xFF;
                           LOG_TRACE ("COMMON.%s.alpha = %08X [%s %d]\n",
                                      f->name, pair->value.u, "CMC",
                                      pair->code);
@@ -13196,10 +13195,9 @@ static __nonnull ((1, 2, 3, 4)) Dxf_Pair *new_object (
                   else if (pair->code == 440)
                     {
                       o->color.flag |= 0x20; // ???
-                      o->color.alpha = (pair->value.l & 0xFF000000) >> 24;
-                      o->color.alpha_type = pair->value.u >> 8;
-                      if (o->color.alpha && !o->color.alpha_type)
-                        o->color.alpha_type = 3;
+                      o->color.alpha_raw = pair->value.u;
+                      o->color.alpha_type = pair->value.u >> 24;
+                      o->color.alpha = pair->value.u & 0xFF;
                       LOG_TRACE ("%s.color.alpha = %08X [%s %d]\n", name,
                                  pair->value.u, "CMC", pair->code);
                     }
