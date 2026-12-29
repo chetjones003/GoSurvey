@@ -181,6 +181,8 @@ void PointCloudTankSession::addShapeRows(const AppCommandState& st, const Scanne
       text += "; 2:1 is " + feet(0.5 * drawn.radius);
     if (!scanned.seen)
       text += ends_[end] == End::Auto ? ", as it was not seen" : ", as chosen; it was not seen";
+    else if (scanned.other)
+      text += ends_[end] == End::Auto ? ", as what is there is not the end of a tank" : ", as chosen";
     else if (scanned.shape != h.shape || std::fabs(scanned.depth - h.depth) > 0.005)
       text += ", " + feet(scanned.depth) + " scanned";
     else

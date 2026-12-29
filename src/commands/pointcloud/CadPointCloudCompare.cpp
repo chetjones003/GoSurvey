@@ -4,7 +4,7 @@
 #include "pointcloud/CadPointCloudTargets.hpp"
 #include "pointcloud/CadScanChecks.hpp"
 #include "pointcloud/CadScanShapes.hpp"
-#include "pointcloud/ParallelFor.hpp"
+#include "GoSurvey/PointCloud/ParallelFor.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 #include <GoSurvey/Geometry/TriangleTree.hpp>

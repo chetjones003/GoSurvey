@@ -91,6 +91,8 @@
     bool ok = false;
     std::string errorMessage;
     pointcloud::PointSet preview;
+    /// Where the file says the scan stands, in its own units.
+    pointcloud::Placement stands;
     /// The cache was written anew, so whatever was opened from the file before is out of date.
     bool cacheRebuilt = false;
     pointcloud::Octree octree;

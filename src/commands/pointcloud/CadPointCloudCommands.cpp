@@ -78,6 +78,12 @@ void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job) {
   bool reuse = pointcloudcache::MatchesSource(job->cachePath, job->sourcePath);
   if (reuse && (job->format == SourceFormat::Las || job->format == SourceFormat::Laz))
     reuse = pointcloudcache::Open(job->cachePath).cache.hasClasses;  // built before caches kept classes
+  if (job->format == SourceFormat::E57) {
+    const pointcloud_e57::Setups setups = pointcloud_e57::ReadSetups(job->sourcePath);
+    job->stands = setups.first;
+    if (reuse && setups.apart)
+      reuse = pointcloudcache::Open(job->cachePath).cache.scansPlaced;  // built when they were left on top of each other
+  }
   if (!reuse) {
     job->cacheRebuilt = true;
     std::vector<std::string> buildLog;  // human-readable lines; not surfaced yet (numeric progress
@@ -130,6 +136,53 @@ void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job) {
 }
 
 
+namespace {
+
+/// Puts a scan just read where its file says it stands: in the units of the drawing, about the drawing's own origin.
+/// \p first: there is nothing else in the drawing yet.
+void PlaceNewCloud(AppCommandState& st, const AppCommandState::PointCloudImportAsync& job, bool first, CadPointCloud* cloud,
+                   std::vector<std::string>& log) {
+  pointcloud::Placement& placed = cloud->placement;
+  placed = job.stands;
+  if (job.format == AppCommandState::PointCloudImportAsync::SourceFormat::E57) {
+    const double scale = 1.0 / (FeetPerUnit(st) * GoSurvey::Core::MetersPerInsUnit(2, CadUsSurveyFoot(st)));
+    for (double* part : {placed.origin, placed.xAxis, placed.yAxis, placed.zAxis})
+      for (int i = 0; i < 3; ++i)
+        part[i] *= scale;
+    if (std::fabs(scale - 1.0) > 1e-9) {
+      char msg[160];
+      std::snprintf(msg, sizeof(msg), "E57 scans are in meters; this one was scaled by %.9g to the units of the drawing.", scale);
+      log.push_back(msg);
+    }
+  }
+  placed.origin[0] -= st.drawing.worldDocumentOriginX;
+  placed.origin[1] -= st.drawing.worldDocumentOriginY;
+  placed.mapToDrawing(cloud->pointsXyz);
+
+  // The first thing in a drawing decides where its numbers are kept small, as the first typed point does.
+  if (!first || st.drawing.worldDocumentOriginX != 0.0 || st.drawing.worldDocumentOriginY != 0.0)
+    return;
+  double low[2], high[2];
+  for (std::size_t i = 0; i + 2 < cloud->pointsXyz.size(); i += 3)
+    for (std::size_t k = 0; k < 2; ++k) {
+      const double v = cloud->pointsXyz[i + k];
+      low[k] = i == 0 ? v : std::min(low[k], v);
+      high[k] = i == 0 ? v : std::max(high[k], v);
+    }
+  const double middle[2] = {std::round(0.5 * (low[0] + high[0])), std::round(0.5 * (low[1] + high[1]))};
+  const double farthest = std::max(std::fabs(middle[0]), std::fabs(middle[1]));
+  if (!(farthest >= CadCoord::kLargeCoordinateRebaseThreshold) || farthest > CadCoord::kMaxEstablishableOriginMagnitude)
+    return;
+  CadCoord::ApplyDocumentOriginRebase(st, middle[0], middle[1], &log);
+  for (std::size_t k = 0; k < 2; ++k)
+    placed.origin[k] -= middle[k];
+  for (std::size_t i = 0; i + 2 < cloud->pointsXyz.size(); i += 3)
+    for (std::size_t k = 0; k < 2; ++k)
+      cloud->pointsXyz[i + k] -= middle[k];
+}
+
+}  // namespace
+
 void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
   if (!st.pointCloudImportAsync) return;
   AppCommandState::PointCloudImportAsync& job = *st.pointCloudImportAsync;
@@ -156,6 +209,9 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
   cloud->classes = job.preview.classes;
   cloud->sourceClasses = std::move(job.preview.classes);
   cloud->prioritySample = true;
+  double extent[4] = {};
+  const bool first = !ComputeWorldExtents(st, &extent[0], &extent[1], &extent[2], &extent[3]);
+  PlaceNewCloud(st, job, first, cloud.get(), log);
 
   PushUndoSnapshot(st, "Import point cloud");
   if (job.cacheRebuilt)
@@ -180,6 +236,8 @@ void TickPointCloudImport(AppCommandState& st, std::vector<std::string>& log) {
   st.drawing.cadPointClouds.push_back(cloud);
   st.drawing.cadPointCloudAttrs.push_back(MakeNewEntityAttrs(st));
   BumpCadGpuCache(st);
+  if (first && !st.bench.pointCloudImportPending)
+    RequestZoomExtents(st);  // it can stand anywhere on the earth
 
   char msg[384];
   std::snprintf(msg, sizeof(msg),
@@ -269,7 +327,7 @@ std::set<int> ResolvePointCloudsForExport(const AppCommandState& st) {
   return resolved;
 }
 
-/// Every point of the clouds in \p resolved, merged into one set: each cloud's whole `.gscloud` cache as its view shows
+/// Every point of the clouds in \p resolved, in world coordinates and merged into one set: each cloud's whole `.gscloud` cache as its view shows
 /// it, or its in-memory preview when it has none. A channel any cloud has is carried, zero-filled for the others.
 static pointcloud::PointSet CollectPointCloudsForExport(const AppCommandState& st, const std::set<int>& resolved) {
   pointcloud::PointSet all;
@@ -286,6 +344,10 @@ static pointcloud::PointSet CollectPointCloudsForExport(const AppCommandState& s
     if (own.xyz.empty())
       own = {cloud.pointsXyz, cloud.colorsRgb, cloud.intensity, cloud.classes};
 
+    if (all.count() == 0) {  // a whole scan is too much to hold twice
+      all = std::move(own);
+      continue;
+    }
     const std::size_t before = all.count(), after = before + own.count();
     const auto merge = [&](auto& to, const auto& from, std::size_t perPoint) {
       if (to.empty() && from.empty())
@@ -298,6 +360,10 @@ static pointcloud::PointSet CollectPointCloudsForExport(const AppCommandState& s
     merge(all.intensity, own.intensity, 1);
     merge(all.classes, own.classes, 1);
     all.xyz.insert(all.xyz.end(), own.xyz.begin(), own.xyz.end());
+  }
+  for (std::size_t i = 0; i + 2 < all.xyz.size(); i += 3) {
+    all.xyz[i] += st.drawing.worldDocumentOriginX;
+    all.xyz[i + 1] += st.drawing.worldDocumentOriginY;
   }
   return all;
 }

@@ -98,7 +98,9 @@ OffSquare MeasureOffSquare(const std::vector<Vec3>& route, double toleranceDegre
   for (std::size_t i = 0; i + 1 < legs.size(); ++i) {
     const double turn = TurnDegrees(legs[i].dir, legs[i + 1].dir);
     const double right = turn < 67.5 ? 45.0 : 90.0;
-    if (std::fabs(turn - right) <= toleranceDegrees)
+    if (turn <= toleranceDegrees)
+      count(&off.slight, turn);
+    else if (std::fabs(turn - right) <= toleranceDegrees)
       count(&off.bends, std::fabs(turn - right));
     else
       count(&off.oddBends, std::fabs(turn - right));

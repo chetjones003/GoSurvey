@@ -24,6 +24,7 @@ struct TankHead {
   TankEnd shape = TankEnd::Flat;
   double depth = 0.0;  ///< beyond the shell, on the axis; 0 when it is flat
   double off = 0.0;    ///< how far what was seen of it is from that shape: root mean square
+  bool other = false;  ///< seen, but not as any of these shapes, such as a reducer or a skirt; taken as flat too
 };
 
 /// The shell at one place along it.

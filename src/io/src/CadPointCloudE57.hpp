@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GoSurvey/IO/E57Setups.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -19,10 +21,7 @@ struct ReadResult {
   /// path. Never populated on success.
   std::string errorMessage;
 
-  /// Interleaved x,y,z (architecture §11.8), Cartesian, in the file's own coordinate frame — E57
-  /// stores absolute Cartesian XYZ per scan, so unlike PTX there is no setup transform to apply
-  /// here (REQ-172); world-origin rebasing (REQ-101) is the caller's job, same as every other
-  /// importer.
+  /// Interleaved x,y,z (architecture §11.8), Cartesian, in meters, as \ref StreamE57File gives them.
   std::vector<double> pointsXyz;
   /// Per-point RGB, 0..1, parallel to `pointsXyz`. Empty when the file carries no colour.
   std::vector<float> colorsRgb;
@@ -45,7 +44,9 @@ struct PointChunk {
 };
 
 /// Streams every Data3D block in the E57 at `pathUtf8` through `onChunk`, `chunkPointBudget`
-/// points at a time, without ever holding the whole file's points in memory at once. Returns
+/// points at a time, without ever holding the whole file's points in memory at once. The points are in
+/// meters (E57 has no other unit), all in the frame of the first scan: \ref Setups::first puts them on
+/// the site. Returns
 /// `false` with `errorMessage` set on a missing/truncated/malformed file (REQ-001) — `onChunk` is
 /// never called after a failure is detected, and a caller building an out-of-core cache from the
 /// chunks (`pointcloudcache.hpp`) must discard any partial cache on a `false` return.
@@ -62,10 +63,7 @@ struct PointChunk {
 /// "empty," since the real read (`StreamE57File`) is what actually validates the file.
 [[nodiscard]] std::int64_t QuickPointCountEstimate(const std::string &pathUtf8);
 
-/// Reads every Data3D block in the E57 at `pathUtf8` into one flattened point set (ADR-042 (a):
-/// "multiple setups become multiple clouds or one cloud with recorded setup metadata — Workshop
-/// picks the smaller option" — increment 1 picks one cloud; per-setup metadata is not yet
-/// recorded, filed as a follow-up if a multi-setup E57 is found in practice).
+/// \ref StreamE57File into one point set held in memory.
 ///
 /// **Never throws.** A missing file, an empty path, or a truncated/malformed E57 (libE57Format
 /// throws `E57Exception` for all of these) comes back as `ok == false` with `errorMessage` naming

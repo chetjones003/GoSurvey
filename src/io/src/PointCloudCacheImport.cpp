@@ -39,10 +39,10 @@ bool Build(const std::string &sourcePath, const std::string &cachePath,
            std::atomic<std::int64_t> *pointsStreamedOut,
            std::atomic<std::int64_t> *pointsFinalizedOut,
            const std::atomic<bool> *cancelRequested, Reader reader,
-           const char *zeroPointsMessage) {
+           const char *zeroPointsMessage, bool scansPlaced = false) {
   return pointcloudcache::BuildFromStreamedSource(
       sourcePath, cachePath, progressLog, errorMessage, pointsStreamedOut,
-      pointsFinalizedOut, cancelRequested, Adapt(reader), zeroPointsMessage);
+      pointsFinalizedOut, cancelRequested, Adapt(reader), zeroPointsMessage, scansPlaced);
 }
 
 }  // namespace
@@ -54,7 +54,7 @@ bool BuildFromE57(const std::string& sourcePath, const std::string& cachePath,
                   const std::atomic<bool>* cancelRequested) {
   return Build(sourcePath, cachePath, progressLog, errorMessage, pointsStreamedOut,
                pointsFinalizedOut, cancelRequested, pointcloud_e57::StreamE57File,
-               "E57 import: contains zero valid points");
+               "E57 import: contains zero valid points", pointcloud_e57::ReadSetups(sourcePath).apart);
 }
 
 bool BuildFromPts(const std::string& sourcePath, const std::string& cachePath,

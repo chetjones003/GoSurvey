@@ -1,6 +1,8 @@
 #pragma once
 // Public IO seam for point-cloud format count estimates and exporters.
 
+#include "GoSurvey/IO/E57Setups.hpp"
+
 #include <cstdint>
 #include <string>
 #include <vector>

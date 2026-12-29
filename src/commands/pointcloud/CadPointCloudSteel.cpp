@@ -104,7 +104,8 @@ ScanShapeSession::Finder PointCloudSteelSession::finder(const AppCommandState&) 
 std::string PointCloudSteelSession::take(const AppCommandState&, std::any found, const Vec3&) {
   auto steel = std::any_cast<pointcloud::ScannedSteel>(std::move(found));
   if (!steel.ok)
-    return "no standard steel shape was found there. Click a face of the member, away from its connections, where at least two of its sides were scanned.";
+    return "no AISC steel shape that fits the scan was found there. Click a face of the member, away from its connections, where at least two of its sides were scanned. "
+           "Steel made to another standard, such as European HE and IPE, is not in the tables.";
   steel_ = std::move(steel);
   type_ = "Auto";
   size_.clear();

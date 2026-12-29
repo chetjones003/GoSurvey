@@ -469,6 +469,27 @@ double StraightWithin(const std::vector<Station>& stations, double r) {
   return std::clamp(4.0 * Middle(std::move(scatter)), 0.05 * r, 0.2 * r);
 }
 
+/// The direction of the pipe at its first station, or its last, going out. Two stations next to each other say little.
+Vec3 WayOut(const std::vector<Station>& s, bool last, double r) {
+  const auto at = [&](std::size_t i) { return s[last ? s.size() - 1 - i : i].at; };
+  std::size_t back = 1;
+  while (back + 1 < s.size() && Length(Sub(at(back), at(0))) < 1.2 * r)
+    ++back;
+  return Normalize(Sub(at(0), at(back)));
+}
+
+/// Leaves out a last piece of \p route that is no longer than the pipe is wide and turns off only a little.
+void DropStub(std::vector<Vec3>* route, double r) {
+  if (route->size() < 3)
+    return;
+  const Vec3 tip = route->back(), corner = (*route)[route->size() - 2], before = (*route)[route->size() - 3];
+  const Vec3 dir = Normalize(Sub(corner, before)), stub = Sub(tip, corner);
+  if (Length(stub) > 2.5 * r || AngleBetween(dir, stub) > 0.5)
+    return;
+  route->pop_back();
+  route->back() = Add(corner, Scale(dir, Dot(stub, dir)));
+}
+
 std::vector<Vec3> RouteThrough(const std::vector<Station>& s, const std::vector<Straight>& straights, const Seed& seed,
                                const PointsNear& pointsNear) {
   const double r = seed.r;
@@ -477,14 +498,14 @@ std::vector<Vec3> RouteThrough(const std::vector<Station>& s, const std::vector<
   // A pipe that ends in a bend goes on in the direction it has there.
   if (const Straight& first = straights.front(); first.first > 3) {
     route.push_back(s[0].at);
-    JoinStraights(s, {s[0].at, Normalize(Sub(s[1].at, s[0].at))}, first.line, 0, first.first, r, 0, &route);
+    JoinStraights(s, {s[0].at, Scale(WayOut(s, false, r), -1.0)}, first.line, 0, first.first, r, 0, &route);
   } else {
     route.push_back(PipeEnd(first.line, s[first.first].at, Scale(first.line.dir, -1.0), r, seed.noise, seed.step, pointsNear));
   }
   for (std::size_t i = 0; i + 1 < straights.size(); ++i)
     JoinStraights(s, straights[i].line, straights[i + 1].line, straights[i].last, straights[i + 1].first, r, 0, &route);
   if (const Straight& last = straights.back(); last.last + 4 < n) {
-    JoinStraights(s, last.line, {s[n - 1].at, Normalize(Sub(s[n - 1].at, s[n - 2].at))}, last.last, n - 1, r, 0, &route);
+    JoinStraights(s, last.line, {s[n - 1].at, WayOut(s, true, r)}, last.last, n - 1, r, 0, &route);
     route.push_back(s[n - 1].at);
   } else {
     route.push_back(PipeEnd(last.line, s[last.last].at, last.line.dir, r, seed.noise, seed.step, pointsNear));
@@ -493,6 +514,10 @@ std::vector<Vec3> RouteThrough(const std::vector<Station>& s, const std::vector<
   for (const Vec3& p : route)
     if (apart.empty() || Length(Sub(p, apart.back())) > 0.05 * r)
       apart.push_back(p);
+  for (int end = 0; end < 2; ++end) {
+    DropStub(&apart, r);
+    std::reverse(apart.begin(), apart.end());
+  }
   return apart;
 }
 

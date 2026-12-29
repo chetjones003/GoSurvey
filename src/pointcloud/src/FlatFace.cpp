@@ -281,6 +281,49 @@ std::vector<std::vector<Flat>> Borders(const std::set<Cell>& cells) {
   return loops;
 }
 
+/// \p cells without the inlets and the spurs that are at most twice \p n wide: the shadows of what stands before a face.
+std::set<Cell> Smoothed(const std::set<Cell>& cells, int n) {
+  if (n < 1 || cells.empty())
+    return cells;
+  Cell low = *cells.begin(), high = low;
+  for (const auto& [x, y] : cells)
+    low = {std::min(low.first, x), std::min(low.second, y)}, high = {std::max(high.first, x), std::max(high.second, y)};
+  const int margin = 2 * n + 1, w = high.first - low.first + 1 + 2 * margin, h = high.second - low.second + 1 + 2 * margin;
+  std::vector<unsigned char> on(static_cast<std::size_t>(w) * h, 0), next(on.size());
+  const auto place = [&](int x, int y) { return static_cast<std::size_t>(y) * w + x; };
+  for (const auto& [x, y] : cells)
+    on[place(x - low.first + margin, y - low.second + margin)] = 1;
+  // Each cell takes on \p value when one within n along the line, which goes \p stride a step, has it.
+  const auto spread = [&](unsigned char value, int lines, int length, std::size_t line, std::size_t stride) {
+    for (int i = 0; i < lines; ++i) {
+      const std::size_t first = static_cast<std::size_t>(i) * line;
+      int last = -length;  // where the value was seen last
+      const auto look = [&](int k) {
+        if (k < length && on[first + static_cast<std::size_t>(k) * stride] == value)
+          last = k;
+      };
+      for (int k = 0; k < n; ++k)
+        look(k);
+      for (int k = 0; k < length; ++k) {
+        look(k + n);
+        next[first + static_cast<std::size_t>(k) * stride] = k - last <= n ? value : static_cast<unsigned char>(1 - value);
+      }
+    }
+    on.swap(next);
+  };
+  for (const bool grow : {true, false, false, true}) {
+    const unsigned char value = grow ? 1 : 0;
+    spread(value, h, w, static_cast<std::size_t>(w), 1);
+    spread(value, w, h, 1, static_cast<std::size_t>(w));
+  }
+  std::set<Cell> out;
+  for (int x = 0; x < w; ++x)
+    for (int y = 0; y < h; ++y)
+      if (on[place(x, y)])
+        out.insert(out.end(), {x + low.first - margin, y + low.second - margin});
+  return out;
+}
+
 std::vector<Flat> Simplified(const std::vector<Flat>& loop, double within) {
   std::vector<Vec3> line;
   for (const Flat& f : loop)
@@ -351,8 +394,9 @@ bool FitStraight(const std::vector<double>& t, const std::vector<double>& o, dou
   return true;
 }
 
-/// The side from \p a to \p b, moved to the outermost scan points along it instead of the borders of cells.
-Side FitSide(const Patch& patch, const Flat& a, const Flat& b) {
+/// The side from \p a to \p b, moved to the outermost scan points along it instead of the borders of cells. It can be
+/// \p within cells off.
+Side FitSide(const Patch& patch, const Flat& a, const Flat& b, double within) {
   const double cell = patch.cell();
   Side side{a, b - a, Size(b - a)};
   side.dir = {side.dir.u / side.length, side.dir.v / side.length};
@@ -364,7 +408,7 @@ Side FitSide(const Patch& patch, const Flat& a, const Flat& b) {
   std::vector<double> outermost(bins, -std::numeric_limits<double>::infinity());
   std::set<Cell> looked;
   for (double t = 0.0; t <= side.length; t += 0.7 * cell)
-    for (double w = -2.8; w <= 2.8; w += 0.7) {
+    for (double w = -within - 0.8; w <= within + 0.8; w += 0.7) {
       const Cell c = patch.cellOf({a.u + t * side.dir.u + w * cell * out.u, a.v + t * side.dir.v + w * cell * out.v});
       const std::vector<Flat>* points = patch.in(c);
       if (!points || !looked.insert(c).second)
@@ -372,7 +416,7 @@ Side FitSide(const Patch& patch, const Flat& a, const Flat& b) {
       for (const Flat& p : *points) {
         const double along = Dot(p - a, side.dir), away = Dot(p - a, out);
         // The ends belong to the corners.
-        if (along < cell || along > side.length - cell || std::fabs(away) > 2.0 * cell)
+        if (along < cell || along > side.length - cell || std::fabs(away) > within * cell)
           continue;
         double& o = outermost[std::min(bins - 1, static_cast<std::size_t>(along / bin))];
         o = std::max(o, away);
@@ -385,7 +429,7 @@ Side FitSide(const Patch& patch, const Flat& a, const Flat& b) {
       o.push_back(outermost[i]);
     }
   double at = 0.0, slope = 0.0;
-  if (t.size() < 4 || !FitStraight(t, o, 0.1 * cell, &at, &slope) || std::fabs(slope) * side.length > 3.0 * cell)
+  if (t.size() < 4 || !FitStraight(t, o, 0.1 * cell, &at, &slope) || std::fabs(slope) * side.length > 1.5 * within * cell)
     return side;
   const Flat dir{side.dir.u + slope * out.u, side.dir.v + slope * out.v};
   const double size = Size(dir);
@@ -465,20 +509,33 @@ FlatFace FindFlatFace(const Vec3& at, const FaceSettings& settings, const Points
   const std::set<Cell> cells = patch->piece(patch->flat(at));
   if (cells.size() < 9)
     return face;
-  const std::vector<std::vector<Flat>> borders = Borders(cells);
-  const auto outside = std::max_element(borders.begin(), borders.end(), [](const auto& a, const auto& b) { return AreaOf(a) < AreaOf(b); });
-  std::vector<Flat> loop = Simplified(*outside, 1.3);
+  // A clean outline is kept as fine as the scan. One that comes out ragged, as pavement and decks do between all that
+  // stands on them, is taken more and more coarsely.
+  constexpr std::size_t kFewSides = 40;
+  const double coarsest = 0.02 * std::sqrt(static_cast<double>(cells.size()));
+  std::vector<Flat> loop;
+  double detail = 1.3;
+  for (;; detail = std::min(1.5 * detail, coarsest)) {
+    const std::vector<std::vector<Flat>> borders = Borders(Smoothed(cells, static_cast<int>(detail) - 1));
+    if (borders.empty())
+      return face;
+    const auto outside = std::max_element(borders.begin(), borders.end(), [](const auto& a, const auto& b) { return AreaOf(a) < AreaOf(b); });
+    loop = Simplified(*outside, detail);
+    face.holes = 0;
+    for (const auto& border : borders)
+      face.holes += AreaOf(border) < -4.0 * detail * detail;
+    if (loop.size() <= kFewSides || detail >= coarsest)
+      break;
+  }
   if (loop.size() < 3)
     return face;
-  for (const auto& border : borders)
-    face.holes += AreaOf(border) < -4.0;
   const double cell = patch->cell();
   for (Flat& f : loop)
     f = {f.u * cell, f.v * cell};
   std::vector<Side> sides;
   for (std::size_t i = 0; i < loop.size(); ++i)
-    sides.push_back(FitSide(*patch, loop[i], loop[(i + 1) % loop.size()]));
-  for (const Flat& f : CornersOf(sides, loop, 4.0 * cell))
+    sides.push_back(FitSide(*patch, loop[i], loop[(i + 1) % loop.size()], std::max(2.0, detail)));
+  for (const Flat& f : CornersOf(sides, loop, std::max(4.0, 2.0 * detail) * cell))
     face.outline.push_back(patch->at(f));
   std::vector<double> on;
   for (std::size_t i = 0; i < patch->xyz().size() / 3; ++i)

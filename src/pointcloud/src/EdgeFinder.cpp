@@ -191,6 +191,17 @@ std::optional<std::pair<Look, double>> Turned(const Finder& finder, const std::v
   return best;
 }
 
+/// The points of one look. More than this of them only cost time. False when stopped.
+bool PointsRound(const Vec3& at, double radius, const PointsNear& pointsNear, std::vector<double>* xyz) {
+  constexpr std::size_t kMostPoints = 40'000;
+  xyz->clear();
+  if (!pointsNear(at, radius, xyz))
+    return false;
+  if (xyz->size() / 3 > kMostPoints)
+    *xyz = Thinned(*xyz, kMostPoints);
+  return true;
+}
+
 struct Path {
   std::vector<Look> looks;
   std::vector<std::size_t> corners;  ///< the edge turns sharply after these
@@ -213,8 +224,7 @@ bool Follow(const Finder& finder, const Look& seed, const Vec3& start, const Edg
   };
   while (gone < settings.longest) {
     const Vec3 last = MiddleOf(path->looks.back()), guess = Add(last, Scale(heading, stride + gap));
-    xyz.clear();
-    if (!pointsNear(guess, finder.radius(), &xyz))
+    if (!PointsRound(guess, finder.radius(), pointsNear, &xyz))
       return false;
     std::optional<Look> l = finder.look(xyz, guess, heading, 0.5 * stride, asBreak);
     if (!same(l) && gap == 0.0 && !asBreak) {
@@ -227,8 +237,7 @@ bool Follow(const Finder& finder, const Look& seed, const Vec3& start, const Edg
           for (double turn = 30.0; turn <= 120.0; turn += 15.0) {
             const double angle = now + side * turn * kDegree;
             const Vec3 at = Add(corner, Scale(Heading(angle), 1.2 * stride));
-            xyz.clear();
-            if (!pointsNear(at, finder.radius(), &xyz))
+            if (!PointsRound(at, finder.radius(), pointsNear, &xyz))
               return false;
             if (const auto t = Turned(finder, xyz, at, angle - 7.0 * kDegree, angle + 7.5 * kDegree, 3.5 * kDegree, 0.7 * stride, asBreak);
                 t && same(t->first) && (!best || t->first.score > best->first.score))
@@ -451,7 +460,7 @@ ScannedEdge FindEdge(const Vec3& at, const EdgeSettings& settings, const PointsN
     for (const double scale : {1.0, 2.0, 4.0}) {
       const Finder finder(settings, scale);
       std::vector<double> xyz;
-      if (!pointsNear(at, finder.radius(), &xyz))
+      if (!PointsRound(at, finder.radius(), pointsNear, &xyz))
         return edge;
       const double aside = 0.5 * scale;
       auto found = Turned(finder, xyz, at, 0.0, kPi, 5.0 * kDegree, aside, asBreak);
