@@ -3,7 +3,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QDir>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QHBoxLayout>
@@ -101,7 +101,7 @@ ShareProjectDialog::ShareProjectDialog(ShareOptions options, ShareActions action
   });
   connect(m_Folder, &QLineEdit::textEdited, this, [this] { m_Check->start(); });
   connect(browse, &QPushButton::clicked, this, [this] {
-    const QString folder = QFileDialog::getExistingDirectory(this, "Choose the folder to save in", m_Folder->text());
+    const QString folder = QtFilePicker::getExistingDirectory(this, "Choose the folder to save in", m_Folder->text());
     if (folder.isEmpty()) return;
     m_Folder->setText(QDir::toNativeSeparators(folder));
     if (!m_NameTouched) m_Name->setText(m_Actions.suggestedName(Folder()));

@@ -60,7 +60,7 @@
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QTimer>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QDesktopServices>
 #include <QStatusBar>
 #include <QUrl>
@@ -490,7 +490,7 @@ void EditorWindow::ShowSettings() {
   templateNote->setWordWrap(true);
   layout->addWidget(templateNote);
   connect(browseTemplate, &QPushButton::clicked, dialog, [dialog, templatePath] {
-    const QString path = QFileDialog::getOpenFileName(dialog, "Choose default drawing template",
+    const QString path = QtFilePicker::getOpenFileName(dialog, "Choose default drawing template",
         templatePath->text(), "GoSurvey templates (*.gst)");
     if (!path.isEmpty()) templatePath->setText(path);
   });
@@ -1894,7 +1894,7 @@ void EditorWindow::ShowCreatePoints() {
   connect(sequential, &QCheckBox::toggled, dialog, [this](bool enabled) { m_State.drawing.createPointsOpts.sequentialNumbering = enabled; });
   connect(step, &QSpinBox::valueChanged, dialog, [this](int n) { m_State.drawing.createPointsOpts.pointNumberOffset = n; });
   connect(save, &QPushButton::clicked, dialog, [this, dialog] {
-    const auto path = QFileDialog::getSaveFileName(dialog, "Save survey points", {}, "Survey points (*.json)");
+    const auto path = QtFilePicker::getSaveFileName(dialog, "Save survey points", {}, "Survey points (*.json)");
     if (!path.isEmpty()) { SaveSurveyPointsToJsonFile(m_State, path.toUtf8().constData(), m_Log); Refresh(); }
   });
   connect(load, &QPushButton::clicked, dialog, [this, dialog] {
@@ -1903,7 +1903,7 @@ void EditorWindow::ShowCreatePoints() {
     if (std::any_of(m_State.openProjects.begin(), m_State.openProjects.end(), [uid](const auto& p) { return p.uid == uid && p.readOnly; })) {
       QMessageBox::warning(dialog, "Load survey points", "This project is read-only."); return;
     }
-    const auto path = QFileDialog::getOpenFileName(dialog, "Load survey points", {}, "Survey points (*.json)");
+    const auto path = QtFilePicker::getOpenFileName(dialog, "Load survey points", {}, "Survey points (*.json)");
     if (!path.isEmpty()) { LoadSurveyPointsFromJsonFile(m_State, path.toUtf8().constData(), m_Log); Refresh(); }
   });
   connect(dialog, &QDialog::finished, this, [this] { m_State.showCreatePointsWindow = false; Refresh(); });

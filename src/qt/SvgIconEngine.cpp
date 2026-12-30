@@ -51,14 +51,15 @@ const IconFamily& FamilyOf(const QString& svgPath) {
   return kFamilies[std::size(kFamilies) - 1];
 }
 
-QByteArray TintedSvgBytes(const QByteArray& source, QIcon::Mode mode, QIcon::State state, const IconFamily* family) {
+QByteArray TintedSvgBytes(const QByteArray& source, QIcon::Mode mode, QIcon::State state,
+                         const IconFamily* family, SvgIconTint tint) {
   if (!source.contains("currentColor")) return source;
   const bool dark = DarkIcons();
   const char* ink = nullptr;
   const char* accent = nullptr;
   if (mode == QIcon::Disabled) {
     ink = QtNeutral(dark, 11);
-  } else if (state == QIcon::On || mode == QIcon::Selected) {
+  } else if (tint == SvgIconTint::Accent || state == QIcon::On || mode == QIcon::Selected) {
     ink = QtAccentFor(dark).strong;
   } else {
     ink = QtNeutral(dark, mode == QIcon::Active ? 20 : 18);
@@ -89,13 +90,14 @@ void DrawPlate(QPainter* painter, const QRectF& rect, const QColor& fillTint, co
 
 class SvgIconEngine final : public QIconEngine {
  public:
-  SvgIconEngine(QString path, const IconFamily* family) : m_Path(std::move(path)), m_Family(family) {}
+  SvgIconEngine(QString path, const IconFamily* family, SvgIconTint tint = SvgIconTint::Foreground)
+      : m_Path(std::move(path)), m_Family(family), m_Tint(tint) {}
 
   void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override {
     if (!painter || !rect.isValid()) return;
     const QByteArray& raw = CachedSvgBytes(m_Path);
     if (raw.isEmpty()) return;
-    QSvgRenderer renderer(TintedSvgBytes(raw, mode, state, m_Family));
+    QSvgRenderer renderer(TintedSvgBytes(raw, mode, state, m_Family, m_Tint));
     if (!renderer.isValid()) return;
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
@@ -139,7 +141,7 @@ class SvgIconEngine final : public QIconEngine {
   }
 
   QIconEngine* clone() const override {
-    return new SvgIconEngine(m_Path, m_Family);
+    return new SvgIconEngine(m_Path, m_Family, m_Tint);
   }
 
   QString key() const override {
@@ -149,14 +151,15 @@ class SvgIconEngine final : public QIconEngine {
  private:
   QString m_Path;
   const IconFamily* m_Family;  // null: one tone
+  SvgIconTint m_Tint;
 };
 
 }  // namespace
 
-QIcon MakeSvgIcon(const QString& svgPath) {
+QIcon MakeSvgIcon(const QString& svgPath, SvgIconTint tint) {
   if (svgPath.isEmpty()) return {};
   if (CachedSvgBytes(svgPath).isEmpty()) return {};
-  return QIcon(new SvgIconEngine(svgPath, nullptr));
+  return QIcon(new SvgIconEngine(svgPath, nullptr, tint));
 }
 
 QIcon MakeRibbonSvgIcon(const QString& svgPath) {

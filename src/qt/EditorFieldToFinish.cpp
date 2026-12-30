@@ -8,7 +8,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -499,7 +499,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   });
 
   connect(importBtn, &QPushButton::clicked, &dialog, [&] {
-    const QString file = QFileDialog::getOpenFileName(
+    const QString file = QtFilePicker::getOpenFileName(
         &dialog, "Import Field-to-Finish Code Library", BundledFieldCodeTemplatesDir(),
         "All supported code libraries (*.xlsx *.fld *.fdb_x *.f2f_x *.xml *.csv *.json);;"
         "Excel / Google Sheets Workbook (*.xlsx);;"
@@ -558,7 +558,7 @@ void EditorWindow::ShowFieldToFinishLibrary() {
   });
 
   connect(exportBtn, &QPushButton::clicked, &dialog, [&] {
-    const QString file = QFileDialog::getSaveFileName(
+    const QString file = QtFilePicker::getSaveFileName(
         &dialog, "Export Field-to-Finish Code Library", "field-codes.xlsx",
         "Excel Workbook (*.xlsx);;Google Sheets / Excel CSV (*.csv);;GoSurvey Code Library (*.json);;All files (*)");
     if (file.isEmpty()) return;

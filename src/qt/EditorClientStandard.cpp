@@ -11,7 +11,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -247,7 +247,7 @@ void EditorWindow::ShowClientStandardWindow() {
   connect(keepAliasesCheck, &QCheckBox::toggled, &dlg, refreshPreview);
 
   connect(loadFileBtn, &QPushButton::clicked, &dlg, [this, &dlg, stdCombo, builtIn, loadedCustom, refreshPreview]() {
-    const QString file = QFileDialog::getOpenFileName(
+    const QString file = QtFilePicker::getOpenFileName(
         &dlg, "Load Client Standard / Code Library", {},
         "Code Libraries (*.json *.xlsx *.csv *.fld *.fdb_x *.f2f_x *.xml);;All files (*)");
     if (file.isEmpty()) return;
@@ -298,7 +298,7 @@ void EditorWindow::ShowClientStandardWindow() {
     if (!m_State.activeDocFilePath.empty()) {
       suggested = QFileInfo(Utf8(m_State.activeDocFilePath)).dir().filePath(baseName);
     }
-    const QString outPath = QFileDialog::getSaveFileName(
+    const QString outPath = QtFilePicker::getSaveFileName(
         &dlg, "Save Rebuilt Deliverable Copy", suggested,
         "AutoCAD Drawing (*.dwg);;AutoCAD DXF (*.dxf)");
     if (outPath.isEmpty()) return;

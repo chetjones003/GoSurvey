@@ -24,7 +24,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -526,7 +526,7 @@ void EditorWindow::ShowSurfaceManager() {
     layout->addRow(row);
     QObject::connect(path, &QLineEdit::textChanged, &entry, [ok](const QString& text) { ok->setEnabled(!text.isEmpty()); });
     QObject::connect(browse, &QPushButton::clicked, &entry, [&] {
-      const QString picked = QFileDialog::getOpenFileName(&entry, "Point file", {}, "Point files (*.csv *.txt *.xyz *.pts);;All files (*)");
+      const QString picked = QtFilePicker::getOpenFileName(&entry, "Point file", {}, "Point files (*.csv *.txt *.xyz *.pts);;All files (*)");
       if (!picked.isEmpty()) path->setText(picked);
     });
     QObject::connect(ok, &QPushButton::clicked, &entry, &QDialog::accept);
