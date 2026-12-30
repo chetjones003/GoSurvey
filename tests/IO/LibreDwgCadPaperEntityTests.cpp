@@ -1226,17 +1226,19 @@ static void BuildOracleState(AppCommandState& st, int level) {
   st.drawing.paperLayouts.push_back(std::move(tall));
 }
 
+/// The save formats the AutoCAD oracle fixtures are written in.
+constexpr std::pair<const char*, DwgSaveVersion> kOracleVersions[] = {
+    {"R2000", DwgSaveVersion::R2000}, {"R2004", DwgSaveVersion::R2004}, {"R2010", DwgSaveVersion::R2010},
+    {"R2018", DwgSaveVersion::R2018}};
+
 TEST_CASE("Write the paper-space oracle fixtures (issue #768)", "[.][oracle768]") {
   const char* outDir = std::getenv("GOSURVEY_ORACLE_DIR");  // required: where to write the fixtures
   REQUIRE(outDir != nullptr);
   const std::filesystem::path dir = std::filesystem::path(outDir);
   std::filesystem::create_directories(dir);
-  const std::pair<const char*, DwgSaveVersion> versions[] = {
-      {"R2000", DwgSaveVersion::R2000}, {"R2010", DwgSaveVersion::R2010},
-      {"R2018", DwgSaveVersion::R2018}};
   std::vector<std::string> log;
   for (int level = 0; level <= 4; ++level)
-    for (const auto& v : versions) {
+    for (const auto& v : kOracleVersions) {
       AppCommandState st;
       BuildOracleState(st, level);
       st.dwgExportVersion = v.second;
@@ -1249,7 +1251,7 @@ TEST_CASE("Write the paper-space oracle fixtures (issue #768)", "[.][oracle768]"
   // Per-object isolation (issue #1010): one sheet holding only a fill, a leader or a table, written at R2000
   // and R2018, so AutoCAD's open check can name the object that a version rejects.
   const auto oneObject = [&](const char* tag, auto addObject) {
-    for (const auto& v : versions) {
+    for (const auto& v : kOracleVersions) {
       AppCommandState one;
       PaperLayout sheet;
       sheet.name = "Plan";
@@ -1264,7 +1266,7 @@ TEST_CASE("Write the paper-space oracle fixtures (issue #768)", "[.][oracle768]"
     }
   };
   // Model-space leader for comparison (issue #1010): the same multileader as ONLYLEADER, drawn in model space.
-  for (const auto& v : versions) {
+  for (const auto& v : kOracleVersions) {
     AppCommandState model;
     CadMultileader ml{};
     ml.pathXyz = {16.f, 8.f, 0.f, 18.f, 8.f, 0.f};
@@ -1305,7 +1307,7 @@ TEST_CASE("Write the paper-space oracle fixtures (issue #768)", "[.][oracle768]"
     sheet.paperTableAttrs.push_back(EntityAttributes{});
   });
   // REQ-457 isolation (issue #1010): one sheet holding only the image, written at R2000 and R2018.
-  for (const auto& v : versions) {
+  for (const auto& v : kOracleVersions) {
     AppCommandState imgOnly;
     PaperLayout sheet;
     sheet.name = "Plan";
@@ -1323,7 +1325,7 @@ TEST_CASE("Write the paper-space oracle fixtures (issue #768)", "[.][oracle768]"
                                /*asDxf=*/false));
   }
   // Isolation fixtures (issue #1010): level 4 without the spline, and the spline alone on level 1's sheet.
-  for (const auto& v : versions) {
+  for (const auto& v : kOracleVersions) {
     AppCommandState noSpline;
     BuildOracleState(noSpline, 4);
     noSpline.drawing.paperLayouts[0].paperSplines.clear();
@@ -1357,10 +1359,7 @@ TEST_CASE("Write the clipped paper viewport oracle fixture (issue #1016)", "[.][
   st.drawing.paperLayouts[0].viewports[0].clipBoundary = {
       {2.f, 2.f, 0.25f}, {12.f, 2.f, 0.f}, {5.f, 10.f, 0.f}};
   std::vector<std::string> log;
-  const std::pair<const char*, DwgSaveVersion> versions[] = {
-      {"R2000", DwgSaveVersion::R2000}, {"R2010", DwgSaveVersion::R2010},
-      {"R2018", DwgSaveVersion::R2018}};
-  for (const auto& version : versions) {
+  for (const auto& version : kOracleVersions) {
     st.dwgExportVersion = version.second;
     const auto path = dir / (std::string("clipped_viewport_") + version.first + ".dwg");
     REQUIRE(ExportLibreCadFile(st, path.string().c_str(), log, /*asDxf=*/false));

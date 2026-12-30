@@ -270,10 +270,10 @@ TEST_CASE("LibreDwg writes R2010/R2013/R2018 minimal LINE files (R2018 export pa
   }
 }
 
-// REQ-170 / issue #993: LibreDWG's reader skips the CLASSES trailer, so an
-// ordinary round trip cannot catch the R2010 file AutoCAD rejects with status 53.
-TEST_CASE("DWG class sections terminate with the target version trailer",
-          "[dwg][libredwg][req170][issue993]") {
+// Issues #993, #1996: LibreDWG's reader skips the CLASSES trailer, so an ordinary round trip cannot catch
+// the file AutoCAD rejects with status 53. AutoCAD's own files end the section with eight zero bytes.
+TEST_CASE("DWG class sections end with eight zero bytes, as AutoCAD writes them",
+          "[dwg][libredwg][issue993][issue1996]") {
   for (const auto version : {R_2004, R_2010, R_2013, R_2018}) {
     CAPTURE(version);
     const std::string scratchTag = "class-trailer-" + std::to_string(version);
@@ -316,7 +316,6 @@ TEST_CASE("DWG class sections terminate with the target version trailer",
     dst.size = decoded.size();
     REQUIRE(decompress_R2004_section(&src, &dst) == 0);
     decoded.resize(static_cast<size_t>(classes->size));
-    const size_t trailerSize = version >= R_2010 ? 8 : 4;
     // Locate the fixed end sentinel independently of the size/CRC fields.
     const std::array<unsigned char, 16> endSentinel = {
         0x72, 0x5e, 0x3b, 0x47, 0x3b, 0x56, 0x07, 0x3a,
@@ -324,13 +323,8 @@ TEST_CASE("DWG class sections terminate with the target version trailer",
     const auto end = std::search(decoded.begin(), decoded.end(),
                                  endSentinel.begin(), endSentinel.end());
     REQUIRE(end != decoded.end());
+    constexpr size_t trailerSize = 8;
     REQUIRE(static_cast<size_t>(decoded.end() - end) == endSentinel.size() + trailerSize);
-    const auto trailer = end + endSentinel.size();
-    if (version >= R_2010) {
-      CHECK(std::all_of(trailer, decoded.end(), [](unsigned char b) { return b == 0; }));
-    } else {
-      CHECK(std::vector<unsigned char>(trailer, decoded.end()) ==
-            std::vector<unsigned char>{0xca, 0x0d, 0, 0});
-    }
+    CHECK(std::all_of(end + endSentinel.size(), decoded.end(), [](unsigned char b) { return b == 0; }));
   }
 }
