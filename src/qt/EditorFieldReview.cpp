@@ -385,7 +385,7 @@ void EditorWindow::ShowFieldReviewDock() {
 
   // --- Left column: search + category filter + full-height findings tree ---
   auto* leftPane = new QWidget(splitter);
-  leftPane->setMinimumWidth(215);
+  leftPane->setMinimumWidth(195);
   auto* leftLay = new QVBoxLayout(leftPane);
   leftLay->setContentsMargins(0, 0, 0, 0);
   leftLay->setSpacing(6);
@@ -435,7 +435,7 @@ void EditorWindow::ShowFieldReviewDock() {
   auto* rightPane = new QFrame(splitter);
   rightPane->setObjectName("fieldReviewFixFrame");
   rightPane->setProperty("frCard", true);
-  rightPane->setMinimumWidth(295);
+  rightPane->setMinimumWidth(275);
   auto* rightLay = new QVBoxLayout(rightPane);
   rightLay->setContentsMargins(0, 0, 0, 0);
   rightLay->setSpacing(0);
@@ -448,8 +448,16 @@ void EditorWindow::ShowFieldReviewDock() {
 
   auto* fixCard = new QWidget(fixScroll);
   auto* cardLay = new QVBoxLayout(fixCard);
-  cardLay->setContentsMargins(12, 10, 12, 8);
+  cardLay->setContentsMargins(10, 10, 10, 8);
   cardLay->setSpacing(6);
+
+  // Preserve QLabel's height-for-width flag when allowing horizontal shrinking on wrapped labels.
+  auto setHorizontalIgnored = [](QLabel* label) {
+    QSizePolicy policy = label->sizePolicy();
+    policy.setHorizontalPolicy(QSizePolicy::Ignored);
+    if (label->wordWrap()) policy.setHeightForWidth(true);
+    label->setSizePolicy(policy);
+  };
 
   auto* detailHeader = new QHBoxLayout;
   detailHeader->setSpacing(8);
@@ -459,7 +467,7 @@ void EditorWindow::ShowFieldReviewDock() {
   detailTitle->setObjectName("fieldReviewDetailTitle");
   detailTitle->setProperty("frTitle", true);
   detailTitle->setWordWrap(true);
-  detailTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  setHorizontalIgnored(detailTitle);
   detailHeader->addWidget(kindBadge, 0, Qt::AlignTop);
   detailHeader->addWidget(detailTitle, 1);
   cardLay->addLayout(detailHeader);
@@ -468,7 +476,7 @@ void EditorWindow::ShowFieldReviewDock() {
   detailReason->setObjectName("fieldReviewDetailReason");
   detailReason->setProperty("frReason", true);
   detailReason->setWordWrap(true);
-  detailReason->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  setHorizontalIgnored(detailReason);
   cardLay->addWidget(detailReason);
 
   auto* cardDiv = new QFrame(fixCard);
@@ -527,7 +535,7 @@ void EditorWindow::ShowFieldReviewDock() {
   candTitle->setProperty("frTitle", true);
   auto* candHint = new QLabel("Double-click to apply", candidatesBox);
   candHint->setProperty("frMuted", true);
-  candHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  setHorizontalIgnored(candHint);
   auto* candAllToggle = new QPushButton("All", candidatesBox);
   candAllToggle->setObjectName("fieldReviewCandidatesAll");
   candAllToggle->setCheckable(true);
@@ -577,7 +585,7 @@ void EditorWindow::ShowFieldReviewDock() {
   resTitle->setProperty("frTitle", true);
   auto* resHint = new QLabel("Double-click or click Apply", resBox);
   resHint->setProperty("frMuted", true);
-  resHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  setHorizontalIgnored(resHint);
   resHeader->addWidget(resTitle);
   resHeader->addWidget(resHint, 1);
   resLay->addLayout(resHeader);
@@ -595,7 +603,7 @@ void EditorWindow::ShowFieldReviewDock() {
   resDetailLabel->setObjectName("fieldReviewResolutionDetail");
   resDetailLabel->setProperty("frMuted", true);
   resDetailLabel->setWordWrap(true);
-  resDetailLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  setHorizontalIgnored(resDetailLabel);
   resLay->addWidget(resDetailLabel);
 
   auto* applyResBtn = new QPushButton("Apply Suggested Fix", resBox);
@@ -609,35 +617,42 @@ void EditorWindow::ShowFieldReviewDock() {
   rightLay->addWidget(fixScroll, 1);
 
   // Anchored bottom action bar inside the right card so Apply / Zoom / Dismiss never scroll away.
+  // Raw Data sits on its own row when RW5 observations are present so narrow inspector widths never clip actions.
   auto* footerDiv = new QFrame(rightPane);
   footerDiv->setProperty("frDivider", true);
   rightLay->addWidget(footerDiv);
 
-  auto* actionRow = new QHBoxLayout;
-  actionRow->setContentsMargins(12, 8, 12, 10);
-  actionRow->setSpacing(6);
-  auto* applyFixBtn = new QPushButton("Apply Fix", rightPane);
-  applyFixBtn->setObjectName("fieldReviewApplyFix");
-  applyFixBtn->setProperty("primaryAction", true);
+  auto* footerLay = new QVBoxLayout;
+  footerLay->setContentsMargins(10, 8, 10, 10);
+  footerLay->setSpacing(6);
+
   auto* rawDataBtn = new QPushButton("Raw Data\u2026", rightPane);
   rawDataBtn->setObjectName("fieldReviewRawData");
   rawDataBtn->setToolTip("Open the Raw Observations Editor focused on this shot to fix HI or rod height at the source");
   rawDataBtn->setVisible(false);
+  footerLay->addWidget(rawDataBtn);
+
+  auto* actionRow = new QHBoxLayout;
+  actionRow->setContentsMargins(0, 0, 0, 0);
+  actionRow->setSpacing(6);
+  auto* applyFixBtn = new QPushButton("Apply Fix", rightPane);
+  applyFixBtn->setObjectName("fieldReviewApplyFix");
+  applyFixBtn->setProperty("primaryAction", true);
   auto* zoomBtn = new QPushButton("Zoom Issue", rightPane);
   zoomBtn->setObjectName("fieldReviewZoom");
   zoomBtn->setToolTip("Frame the issue location in the viewport");
   auto* dismissBtn = new QPushButton("Dismiss", rightPane);
   dismissBtn->setObjectName("fieldReviewDismiss");
   actionRow->addWidget(applyFixBtn, 1);
-  actionRow->addWidget(rawDataBtn);
   actionRow->addWidget(zoomBtn);
   actionRow->addWidget(dismissBtn);
-  rightLay->addLayout(actionRow);
+  footerLay->addLayout(actionRow);
+  rightLay->addLayout(footerLay);
 
   splitter->addWidget(rightPane);
   splitter->setStretchFactor(0, 4);
   splitter->setStretchFactor(1, 6);
-  splitter->setSizes({250, 390});
+  splitter->setSizes({215, 337});
   root->addWidget(splitter, 1);
 
   // =========================================================================
@@ -827,15 +842,25 @@ void EditorWindow::ShowFieldReviewDock() {
     }
   };
 
+  auto syncInspectorMinWidth = [=] {
+    const int actionMin = applyFixBtn->minimumSizeHint().width() + zoomBtn->minimumSizeHint().width() +
+                          dismissBtn->minimumSizeHint().width() + actionRow->spacing() * 2;
+    const int rawMin = rawDataBtn->isVisibleTo(rightPane) ? rawDataBtn->minimumSizeHint().width() : 0;
+    const QMargins fm = footerLay->contentsMargins();
+    const int footerMin = std::max(actionMin, rawMin) + fm.left() + fm.right() + 4;
+    rightPane->setMinimumWidth(std::max(275, footerMin));
+  };
+
   auto setApplyFixMode = [=](bool hasSuggestedFixes) {
     const bool primary = !hasSuggestedFixes;
-    applyFixBtn->setText(hasSuggestedFixes ? QStringLiteral("Apply Shot Edit") : QStringLiteral("Apply Fix"));
+    applyFixBtn->setText(hasSuggestedFixes ? QStringLiteral("Apply Edit") : QStringLiteral("Apply Fix"));
     if (applyFixBtn->property("primaryAction").toBool() != primary) {
       applyFixBtn->setProperty("primaryAction", primary);
       applyFixBtn->style()->unpolish(applyFixBtn);
       applyFixBtn->style()->polish(applyFixBtn);
       applyFixBtn->update();
     }
+    syncInspectorMinWidth();
   };
 
   auto updateDetailPane = [=] {
@@ -1300,8 +1325,8 @@ void EditorWindow::ShowFieldReviewDock() {
     m_PropertiesDock->hide();
     UpdateAdaptiveDocks();
   }
-  dock->setMinimumWidth(520);
+  dock->setMinimumWidth(500);
   dock->show();
   dock->raise();
-  resizeDocks({dock}, {660}, Qt::Horizontal);
+  resizeDocks({dock}, {580}, Qt::Horizontal);
 }

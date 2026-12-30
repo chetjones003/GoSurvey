@@ -116,7 +116,10 @@ TEST_CASE("Field Review dock uses a wider two-column layout without stacking", "
   auto* dock = window.findChild<QDockWidget*>("fieldReviewDock");
   REQUIRE(dock != nullptr);
   REQUIRE(dock->isVisible());
-  CHECK(dock->width() >= 580);
+  CHECK(dock->width() >= 540);
+  if (QGuiApplication::platformName() != QStringLiteral("offscreen")) {
+    CHECK(dock->width() <= 620);
+  }
 
   auto* splitter = dock->findChild<QSplitter*>("fieldReviewSplitter");
   REQUIRE(splitter != nullptr);
@@ -124,7 +127,11 @@ TEST_CASE("Field Review dock uses a wider two-column layout without stacking", "
 
   auto* tree = dock->findChild<QTreeWidget*>("fieldReviewTree");
   auto* fixFrame = dock->findChild<QFrame*>("fieldReviewFixFrame");
+  auto* detailTitle = dock->findChild<QLabel*>("fieldReviewDetailTitle");
+  auto* detailReason = dock->findChild<QLabel*>("fieldReviewDetailReason");
+  auto* resDetailLabel = dock->findChild<QLabel*>("fieldReviewResolutionDetail");
   auto* applyFixBtn = dock->findChild<QPushButton*>("fieldReviewApplyFix");
+  auto* rawDataBtn = dock->findChild<QPushButton*>("fieldReviewRawData");
   auto* applyResBtn = dock->findChild<QPushButton*>("fieldReviewApplyResolution");
   auto* zoomBtn = dock->findChild<QPushButton*>("fieldReviewZoom");
   auto* dismissBtn = dock->findChild<QPushButton*>("fieldReviewDismiss");
@@ -132,8 +139,14 @@ TEST_CASE("Field Review dock uses a wider two-column layout without stacking", "
   auto* aliasesToggle = dock->findChild<QPushButton*>("fieldReviewAliasesToggle");
   auto* applyThreshBtn = dock->findChild<QPushButton*>("fieldReviewApplyThresholds");
   auto* resetThreshBtn = dock->findChild<QPushButton*>("fieldReviewResetThresholds");
-  REQUIRE((tree && fixFrame && applyFixBtn && applyResBtn && zoomBtn && dismissBtn && threshToggle &&
-           aliasesToggle && applyThreshBtn && resetThreshBtn));
+  REQUIRE((tree && fixFrame && detailTitle && detailReason && resDetailLabel && applyFixBtn && rawDataBtn &&
+           applyResBtn && zoomBtn && dismissBtn && threshToggle && aliasesToggle && applyThreshBtn &&
+           resetThreshBtn));
+
+  // Wrapped inspector labels preserve height-for-width so narrowing never clips multi-line text.
+  CHECK(detailTitle->sizePolicy().hasHeightForWidth());
+  CHECK(detailReason->sizePolicy().hasHeightForWidth());
+  CHECK(resDetailLabel->sizePolicy().hasHeightForWidth());
 
   // Findings tree (left) and inspector card (right) sit side by side without overlapping.
   const QPoint treeTopLeft = tree->mapTo(dock, QPoint(0, 0));
@@ -184,4 +197,19 @@ TEST_CASE("Field Review dock uses a wider two-column layout without stacking", "
   PumpEvents(6);
   CHECK_FALSE(threshToggle->isChecked());
   SaveShots(window, dock, shotDir, "04-fixes");
+
+  // 5. Minimum inspector width with Raw Data visible: all footer buttons fit without clipping.
+  aliasesToggle->setChecked(false);
+  st.drawing.fieldToFinish.rawObservations.shots.emplace_back();
+  REQUIRE(SelectIssueBySubstring(tree, "DITCH1"));
+  PumpEvents(4);
+  CHECK(rawDataBtn->isVisible());
+  splitter->setSizes({400, 1});
+  PumpEvents(6);
+  const QRect frameRect = fixFrame->rect();
+  for (QPushButton* btn : {applyFixBtn, rawDataBtn, zoomBtn, dismissBtn}) {
+    const QRect r(btn->mapTo(fixFrame, QPoint(0, 0)), btn->size());
+    CHECK(frameRect.contains(r));
+    CHECK(btn->width() >= btn->minimumSizeHint().width());
+  }
 }

@@ -154,7 +154,7 @@ The panel uses a resizable two-column layout: search, category filter, and the g
 ### Fixing and dismissing findings
 
 - Click any finding on the left to **zoom and highlight** the point or segment in the viewport (toggle **Auto-zoom** in the top bar anytime).
-- Pick a one-click option under **Suggested fixes** (**Apply Suggested Fix**) or **Suggested codes**, or edit the shot's **Raw code** / **Elevation** directly and click **Apply Fix** (**Apply Shot Edit** when suggested fixes are present) to rebuild linework, surfaces, and checks in one undoable step.
+- Pick a one-click option under **Suggested fixes** (**Apply Suggested Fix**) or **Suggested codes**, or edit the shot's **Raw code** / **Elevation** directly and click **Apply Fix** (**Apply Edit** when suggested fixes are present) to rebuild linework, surfaces, and checks in one undoable step.
 - Click **Dismiss** on intentional field conditions (persisted with the drawing); click **Restore dismissed** at the bottom of the findings list to bring them back.
 - Adjust tolerances anytime under **Thresholds** (a compact two-column drawer) or manage saved typo aliases under **Fixes** in the top bar.
 
