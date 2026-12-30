@@ -1957,9 +1957,9 @@ bool PdfWindow::SaveFile(const QString& path, QString& error) {
 
 void PdfWindow::SaveAs() {
   if (!m_Document) return;
-  QString path = QtFilePicker::getSaveFileName(this, "Save annotated PDF as", {}, "PDF (*.pdf)");
+  const auto path = QtFilePicker::getSaveFileName(this, "Save annotated PDF as", {}, "PDF (*.pdf)",
+                                                 nullptr, QtFilePicker::SaveSuffix::Required);
   if (path.isEmpty()) return;
-  if (!path.endsWith(".pdf", Qt::CaseInsensitive)) path += ".pdf";
   StartSaveAs(path);
 }
 

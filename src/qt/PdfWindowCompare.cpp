@@ -553,11 +553,11 @@ void PdfWindow::SaveCompareChanges() {
     if (QMessageBox::warning(m_ComparePanel, "Low-confidence alignment", "This alignment may be wrong. Save these findings anyway?",
           QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
   }
-  const QString path = QtFilePicker::getSaveFileName(m_ComparePanel, "Save findings as PDF", {}, "PDF (*.pdf)");
+  const auto path = QtFilePicker::getSaveFileName(m_ComparePanel, "Save findings as PDF", {}, "PDF (*.pdf)",
+                                                 nullptr, QtFilePicker::SaveSuffix::Required);
   if (path.isEmpty()) return;
-  const auto dest = path.endsWith(".pdf", Qt::CaseInsensitive) ? path : path + ".pdf";
   const auto marks = pdfdiff::RegionsToMarkups(m_Compare->changes, m_Compare->revisionPage, m_Compare->transform.Inverse());
-  const auto error = pdfview::SaveAnnotated(m_Compare->revision->Path(), marks, std::filesystem::path(dest.toStdWString()));
+  const auto error = pdfview::SaveAnnotated(m_Compare->revision->Path(), marks, std::filesystem::path(path.toStdWString()));
   if (!error.empty()) { QMessageBox::warning(m_ComparePanel, "Save findings", QString::fromUtf8(error.c_str())); return; }
   m_CompareStatus->setText("Change markups saved to a new revision copy. The source PDF was not changed.");
 }

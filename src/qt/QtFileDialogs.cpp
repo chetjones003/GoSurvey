@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QPersistentModelIndex>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QScreen>
 #include <QSettings>
@@ -225,10 +226,8 @@ void RememberPickerFolder(const QString& key, const QString& path, QFileDialog::
 
 constexpr auto kPointFileFilter = "Point file (*.csv *.txt);;CSV (*.csv);;Text (*.txt);;All files (*)";
 
-QStringList PickFiles(QWidget* parent, const QString& title, const QString& initial, const QString& filter,
-                      QFileDialog::FileMode mode, QFileDialog::AcceptMode accept = QFileDialog::AcceptOpen,
-                      QString* selectedFilter = nullptr) {
-  QPointer<QtFilePicker> dialog = new QtFilePicker(parent, title, initial, filter, mode, accept);
+QStringList PickFiles(QtFilePicker* picker, QString* selectedFilter = nullptr) {
+  QPointer<QtFilePicker> dialog = picker;
   const auto cleanup = qScopeGuard([&] { delete dialog.data(); });
   if (selectedFilter && !selectedFilter->isEmpty()) dialog->selectNameFilter(*selectedFilter);
   if (dialog->exec() != QDialog::Accepted || !dialog) return {};
@@ -260,8 +259,8 @@ using SavePath = std::function<QString(const QString&, const QString&)>;
 
 class SaveFileDialog final : public QtFilePicker {
 public:
-  SaveFileDialog(const QString& initial, const QString& filter, SavePath path)
-      : QtFilePicker(QApplication::activeWindow(), "Save file", initial, filter, AnyFile, AcceptSave),
+  SaveFileDialog(QWidget* parent, const QString& title, const QString& initial, const QString& filter, SavePath path)
+      : QtFilePicker(parent, title, initial, filter, AnyFile, AcceptSave),
         m_Path(std::move(path)) {}
 
 protected:
@@ -286,8 +285,18 @@ private:
 bool SaveFile(char* output, size_t capacity, const char* suggested, const QString& fallback,
               const QString& filter, SavePath path) {
   if (!output || capacity < 4) return false;
-  SaveFileDialog dialog(suggested && *suggested ? QString::fromUtf8(suggested) : fallback, filter, std::move(path));
-  return dialog.exec() == QDialog::Accepted && CopyPath(dialog.selectedFiles().value(0), output, capacity);
+  const auto initial = suggested && *suggested ? QString::fromUtf8(suggested) : fallback;
+  return CopyPath(PickFiles(new SaveFileDialog(QApplication::activeWindow(), "Save file", initial, filter,
+                                               std::move(path))).value(0), output, capacity);
+}
+
+QString SavePathForFilter(const QString& path, const QString& filter, QtFilePicker::SaveSuffix policy) {
+  if (policy == QtFilePicker::SaveSuffix::IfMissing && !QFileInfo(path).suffix().isEmpty()) return path;
+  const auto patternStart = filter.lastIndexOf(u'(');
+  if (patternStart < 0) return path;
+  static const QRegularExpression suffixPattern(QStringLiteral(R"(\(\s*\*(\.[\w-]+(?:\.[\w-]+)*)(?=\s|\)))"));
+  const auto suffix = suffixPattern.match(filter, patternStart).captured(1);
+  return suffix.isEmpty() || path.endsWith(suffix, Qt::CaseInsensitive) ? path : path + suffix;
 }
 
 bool SaveFileWithSuffix(char* output, size_t capacity, const char* suggested, const QString& fallback,
@@ -312,11 +321,11 @@ QtFilePicker::QtFilePicker(QWidget* parent, const QString& title, const QString&
 
   const auto key = FilePickerHistoryKey(title, filter, mode, accept);
   const QFileInfo suggested(initial);
-  const bool hasDirectory = suggested.isAbsolute() && suggested.isDir();
+  const bool hasDirectory = !initial.isEmpty() && suggested.isDir();
   QString folder;
   if (hasDirectory)
     folder = suggested.absoluteFilePath();
-  else if (mode != Directory && suggested.isAbsolute())
+  else if (mode != Directory && (suggested.isAbsolute() || initial.contains(u'/') || initial.contains(u'\\')))
     folder = suggested.absolutePath();
   if (!QFileInfo(folder).isDir()) folder = QSettings().value(key).toString();
   if (!QFileInfo(folder).isAbsolute() || !QFileInfo(folder).isDir()) folder = QDir::homePath();
@@ -345,21 +354,23 @@ QtFilePicker::QtFilePicker(QWidget* parent, const QString& title, const QString&
 
 QString QtFilePicker::getOpenFileName(QWidget* parent, const QString& title,
                                       const QString& initial, const QString& filter) {
-  return PickFiles(parent, title, initial, filter, ExistingFile).value(0);
+  return PickFiles(new QtFilePicker(parent, title, initial, filter)).value(0);
 }
 
 QStringList QtFilePicker::getOpenFileNames(QWidget* parent, const QString& title,
                                            const QString& initial, const QString& filter) {
-  return PickFiles(parent, title, initial, filter, ExistingFiles);
+  return PickFiles(new QtFilePicker(parent, title, initial, filter, ExistingFiles));
 }
 
 QString QtFilePicker::getSaveFileName(QWidget* parent, const QString& title, const QString& initial,
-                                      const QString& filter, QString* selectedFilter) {
-  return PickFiles(parent, title, initial, filter, AnyFile, AcceptSave, selectedFilter).value(0);
+                                      const QString& filter, QString* selectedFilter, SaveSuffix suffix) {
+  return PickFiles(new SaveFileDialog(parent, title, initial, filter, [suffix](const QString& path, const QString& format) {
+    return SavePathForFilter(path, format, suffix);
+  }), selectedFilter).value(0);
 }
 
 QString QtFilePicker::getExistingDirectory(QWidget* parent, const QString& title, const QString& initial) {
-  return PickFiles(parent, title, initial, {}, Directory).value(0);
+  return PickFiles(new QtFilePicker(parent, title, initial, {}, Directory)).value(0);
 }
 
 void QtFilePicker::RememberOpenFile(const QString& title, const QString& filter, const QString& path) {

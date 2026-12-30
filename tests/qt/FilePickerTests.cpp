@@ -7,7 +7,9 @@
 #include <QCheckBox>
 #include <QDir>
 #include <QFile>
+#include <QLineEdit>
 #include <QListView>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -73,8 +75,10 @@ TEST_CASE("Import Points remembers the file picker folder", "[qt][file-picker]")
           if (!picker) return;
           openedIn = picker->directory().absolutePath();
           if (chooseFile) {
-            const int screenWidth = picker->screen()->availableGeometry().width();
-            CHECK(picker->width() >= std::min(900, screenWidth - 40));
+            const auto workArea = picker->screen()->availableGeometry().size();
+            CHECK(picker->width() >= std::min(900, workArea.width() - 40));
+            CHECK(picker->width() <= workArea.width());
+            CHECK(picker->height() <= workArea.height());
             auto* sidebar = picker->findChild<QListView*>("sidebar");
             CHECK(sidebar != nullptr);
             if (sidebar) {
@@ -132,4 +136,57 @@ TEST_CASE("Import Points remembers the file picker folder", "[qt][file-picker]")
   auto* owner = new QWidget;
   QTimer::singleShot(0, owner, &QObject::deleteLater);
   CHECK(QtFilePicker::getOpenFileName(owner, "Open drawing").isEmpty());
+
+  {
+    const auto oldDirectory = QDir::currentPath();
+    const auto restoreDirectory = qScopeGuard([&] { QDir::setCurrent(oldDirectory); });
+    REQUIRE(QDir::setCurrent(root.absolutePath()));
+    QtFilePicker relativeFile(nullptr, "Select point cloud", "other\\site.e57", "Point cloud (*.e57)");
+    CHECK(relativeFile.directory().absolutePath() == root.filePath("other"));
+    CHECK(relativeFile.selectedFiles().value(0) == root.filePath("other/site.e57"));
+    QtFilePicker relativeDirectory(nullptr, "Choose project folder", "other", {}, QFileDialog::Directory);
+    CHECK(relativeDirectory.directory().absolutePath() == root.filePath("other"));
+    QtFilePicker bareName(nullptr, "Save report", "report", "PDF (*.pdf)", QFileDialog::AnyFile, QFileDialog::AcceptSave);
+    CHECK(bareName.directory().absolutePath() == QDir::homePath());
+  }
+
+  const QString filters = "PDF (*.pdf);;Text (*.txt);;All files (*)";
+  const auto save = [&](const QString& typed, const QString& format, bool expectOverwrite,
+                        QtFilePicker::SaveSuffix suffix = QtFilePicker::SaveSuffix::IfMissing) {
+    bool overwriteShown = false;
+    QTimer::singleShot(0, &app, [&] {
+      auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+      if (!picker) return;
+      picker->selectNameFilter(format);
+      if (auto* field = picker->findChild<QLineEdit*>("fileNameEdit")) field->setText(typed);
+      if (expectOverwrite) {
+        QTimer::singleShot(0, picker, [&] {
+          if (auto* confirm = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            overwriteShown = confirm->standardButtons().testFlag(QMessageBox::Yes);
+            confirm->done(QMessageBox::No);
+          }
+        });
+      }
+      QMetaObject::invokeMethod(picker, "accept");
+      if (picker->isVisible()) picker->reject();
+    });
+    QString selected = "PDF (*.pdf)";
+    const auto result = QtFilePicker::getSaveFileName(nullptr, "Save report", root.absolutePath(),
+                                                    filters, &selected, suffix);
+    CHECK(overwriteShown == expectOverwrite);
+    if (!result.isEmpty()) CHECK(selected == format);
+    return result;
+  };
+
+  CHECK(save("report", "Text (*.txt)", false) == root.filePath("report.txt"));
+  CHECK(save("report", "All files (*)", false) == root.filePath("report"));
+  CHECK(save("report.CSV", "Text (*.txt)", false) == root.filePath("report.CSV"));
+  QFile report(root.filePath("report.pdf"));
+  REQUIRE(report.open(QIODevice::WriteOnly));
+  report.close();
+  CHECK(save("report", "PDF (*.pdf)", true).isEmpty());
+  QFile namedReport(root.filePath("report.txt.pdf"));
+  REQUIRE(namedReport.open(QIODevice::WriteOnly));
+  namedReport.close();
+  CHECK(save("report.txt", "PDF (*.pdf)", true, QtFilePicker::SaveSuffix::Required).isEmpty());
 }
