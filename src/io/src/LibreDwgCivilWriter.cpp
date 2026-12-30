@@ -92,12 +92,14 @@ struct BitBuf {
     else if (d == 1.0) Bits(2, 1);
     else { Bits(2, 0); RawDouble(d); }
   }
-  void TU(const std::u16string& s) {
+  [[nodiscard]] bool TU(const std::u16string& s) {
+    if (s.size() > 0xffffu) return false;
     BS(static_cast<uint32_t>(s.size()));
     for (char16_t ch : s) {
       Bits(8, static_cast<uint32_t>(ch & 0xffu));
       Bits(8, static_cast<uint32_t>((ch >> 8) & 0xffu));
     }
+    return true;
   }
   void Handle(uint32_t code, uint64_t val) {
     Bits(4, code & 0xfu);
@@ -115,22 +117,26 @@ struct BitBuf {
     Bits(4, sz);
     for (unsigned i = sz; i > 0; --i) Bits(8, tmp[i - 1]);
   }
-  void FinishWithStrings(const BitBuf& strings) {
+  [[nodiscard]] bool FinishWithStrings(const BitBuf& strings) {
     if (strings.nbits == 0) {
       Bit(0);
-    } else {
-      AppendBits(strings.bytes.data(), 0, strings.nbits);
-      const uint32_t sz = static_cast<uint32_t>(strings.nbits);
-      if (sz > 0x7fffu) {
-        const uint32_t hi = (sz >> 15) & 0x7fffu;
-        const uint32_t lo = (sz & 0x7fffu) | 0x8000u;
-        Bits(8, lo & 0xffu); Bits(8, (lo >> 8) & 0xffu);
-        Bits(8, hi & 0xffu); Bits(8, (hi >> 8) & 0xffu);
-      } else {
-        Bits(8, sz & 0xffu); Bits(8, (sz >> 8) & 0xffu);
-      }
-      Bit(1);
+      return true;
     }
+    if (strings.nbits > 0x3fffffffu) return false;
+    AppendBits(strings.bytes.data(), 0, strings.nbits);
+    const uint32_t sz = static_cast<uint32_t>(strings.nbits);
+    if (sz > 0x7fffu) {
+      const uint32_t hi = (sz >> 15) & 0x7fffu;
+      const uint32_t lo = (sz & 0x7fffu) | 0x8000u;
+      // R2007+ reads backward from Bit(1): the 0x8000-flagged low word sits immediately before Bit(1),
+      // preceded by the high word, matching enc_macros.h's bit_write_RL((lo << 16) | hi).
+      Bits(8, hi & 0xffu); Bits(8, (hi >> 8) & 0xffu);
+      Bits(8, lo & 0xffu); Bits(8, (lo >> 8) & 0xffu);
+    } else {
+      Bits(8, sz & 0xffu); Bits(8, (sz >> 8) & 0xffu);
+    }
+    Bit(1);
+    return true;
   }
 };
 
@@ -285,13 +291,14 @@ uint64_t FallbackLayerZeroHandle(const Dwg_Data* d) {
   return 0x10;
 }
 
-void SetOpaquePayload(Dwg_Object* obj, const BitBuf& dataAndStrings, const BitBuf& handles, bool hasStrings) {
-  if (obj == nullptr) return;
+[[nodiscard]] bool SetOpaquePayload(Dwg_Object* obj, const BitBuf& dataAndStrings, const BitBuf& handles,
+                                    bool hasStrings) {
+  if (obj == nullptr) return false;
   BitBuf full;
   full.AppendBits(dataAndStrings.bytes.data(), 0, dataAndStrings.nbits);
   full.AppendBits(handles.bytes.data(), 0, handles.nbits);
   unsigned char* buf = static_cast<unsigned char*>(std::calloc(full.bytes.size() + 8, 1));
-  if (buf == nullptr) return;
+  if (buf == nullptr) return false;
   std::memcpy(buf, full.bytes.data(), full.bytes.size());
   if (obj->unknown_bits != nullptr) std::free(obj->unknown_bits);
   obj->unknown_bits = buf;
@@ -300,10 +307,69 @@ void SetOpaquePayload(Dwg_Object* obj, const BitBuf& dataAndStrings, const BitBu
   obj->has_strings = hasStrings ? 1 : 0;
   obj->size = 0;
   obj->bitsize = 0;
+  return true;
+}
+
+std::string LowerAsciiStr(std::string_view s) {
+  std::string out(s);
+  for (char& ch : out) {
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+  }
+  return out;
+}
+
+std::string U16ToAsciiLower(const std::u16string& s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char16_t ch : s) {
+    if (ch >= u'A' && ch <= u'Z') out.push_back(static_cast<char>(ch - u'A' + u'a'));
+    else if (ch < 0x80u) out.push_back(static_cast<char>(ch));
+    else out.push_back('?');
+  }
+  return out;
+}
+
+std::unordered_map<std::string, uint64_t> CollectSeedStyleHandles(Dwg_Data* d, const char* dxfname) {
+  std::unordered_map<std::string, uint64_t> byName;
+  if (d == nullptr || dxfname == nullptr) return byName;
+  for (unsigned i = 0; i < d->num_objects; ++i) {
+    const Dwg_Object* o = &d->object[i];
+    if (std::strcmp(ClassName(d, o), dxfname) != 0 || o->unknown_bits == nullptr) continue;
+    const std::size_t prefix = o->common_size + o->bitsize_pos;
+    if (o->bitsize < prefix || o->has_strings == 0) continue;
+    const std::size_t dataBits = o->bitsize - prefix;
+    const std::size_t trailer = o->stringstream_size >= 32768 ? 33 : 17;
+    if (dataBits < trailer + static_cast<std::size_t>(o->stringstream_size)) continue;
+    const std::size_t strStart = dataBits - trailer - static_cast<std::size_t>(o->stringstream_size);
+    if (const auto name = DecodeStyleName(o->unknown_bits, o->num_unknown_bits, strStart, o->stringstream_size)) {
+      if (!name->empty()) byName.emplace(U16ToAsciiLower(*name), o->handle.value);
+    }
+  }
+  return byName;
+}
+
+void RollbackAppendedObjects(Dwg_Data* d, Dwg_Object_BLOCK_HEADER* mspace, BITCODE_BL prevNumObjects,
+                             BITCODE_BL prevNumOwned) {
+  if (d == nullptr) return;
+  if (mspace != nullptr && mspace->num_owned > prevNumOwned) {
+    mspace->num_owned = prevNumOwned;
+    if (prevNumOwned == 0) {
+      mspace->first_entity = nullptr;
+      mspace->last_entity = nullptr;
+    } else if (mspace->entities != nullptr && mspace->entities[prevNumOwned - 1] != nullptr) {
+      const uint64_t lastH = mspace->entities[prevNumOwned - 1]->absolute_ref;
+      mspace->last_entity = dwg_add_handleref(d, 4, lastH, nullptr);
+    }
+  }
+  for (BITCODE_BL i = prevNumObjects; i < d->num_objects; ++i) {
+    d->object[i].type = DWG_TYPE_UNUSED;
+    d->object[i].fixedtype = DWG_TYPE_UNUSED;
+  }
 }
 
 uint64_t AppendCustomEntity(Dwg_Data* d, Dwg_Object_BLOCK_HEADER* mspace, const char* dxfname,
-                            uint64_t layerHandle, uint64_t xdicHandle = 0) {
+                            uint64_t layerHandle, uint64_t xdicHandle = 0,
+                            uint64_t ltypeHandle = 0, uint64_t plotStyleHandle = 0) {
   const int clsType = FindClassType(d, dxfname);
   if (clsType < 0 || mspace == nullptr) return 0;
   const unsigned idx = d->num_objects;
@@ -322,6 +388,14 @@ uint64_t AppendCustomEntity(Dwg_Data* d, Dwg_Object_BLOCK_HEADER* mspace, const 
   ent->is_xdic_missing = (xdicHandle == 0) ? 1 : 0;
   if (xdicHandle != 0) ent->xdicobjhandle = dwg_add_handleref(d, 3, xdicHandle, obj);
   ent->layer = dwg_add_handleref(d, 5, layerHandle, obj);
+  if (ltypeHandle != 0) {
+    ent->ltype = dwg_add_handleref(d, 5, ltypeHandle, obj);
+    ent->ltype_flags = 3;
+  }
+  if (plotStyleHandle != 0) {
+    ent->plotstyle = dwg_add_handleref(d, 5, plotStyleHandle, obj);
+    ent->plotstyle_flags = 3;
+  }
   dwg_insert_entity(mspace, obj);
   return obj->handle.value;
 }
@@ -413,11 +487,13 @@ bool PointInTri2D(const TinPt3& p, const TinPt3& a, const TinPt3& b, const TinPt
 }
 
 double LoopSignedArea2(const std::vector<TinPt3>& verts, const std::vector<uint32_t>& loop) {
+  if (loop.size() < 3) return 0.0;
+  const auto& origin = verts[loop.front()];
   double sum = 0.0;
   for (std::size_t i = 0; i < loop.size(); ++i) {
     const auto& a = verts[loop[i]];
     const auto& b = verts[loop[(i + 1) % loop.size()]];
-    sum += a.x * b.y - b.x * a.y;
+    sum += (a.x - origin.x) * (b.y - origin.y) - (b.x - origin.x) * (a.y - origin.y);
   }
   return sum;
 }
@@ -472,9 +548,8 @@ bool ConvexifyOuterLoop(const std::vector<TinPt3>& verts, std::vector<uint32_t>&
       const uint32_t curr = loop[i];
       const uint32_t next = loop[(i + 1) % n];
       const double cr = Cross2(verts[prev], verts[curr], verts[next]);
-      if (cr > 1e-12) continue;  // strictly convex vertex
+      if (cr >= -1e-12) continue;  // Convex or collinear boundary vertex.
       foundReflex = true;
-      if (cr >= -1e-12) continue;  // collinear: handle after reflex pockets or leave on convex hull
       // Exterior pocket triangle (next, curr, prev) has Cross2 = -cr > 0 (CCW!).
       bool containsOther = false;
       for (std::size_t j = 0; j < n; ++j) {
@@ -726,9 +801,11 @@ bool HasNativeCivil3dSeed(const Dwg_Data* dwg) {
          FindClassType(dwg, "AECC_FEATURE_LINE") >= 500;
 }
 
-std::size_t WriteNativeCivil3dCogoPoints(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
-                                         const std::vector<NativeCogoPointInput>& inputPoints,
-                                         std::vector<std::string>& log) {
+std::size_t WriteNativeCivil3dCogoPoints(
+    Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
+    const std::vector<NativeCogoPointInput>& inputPoints,
+    std::vector<std::string>& log,
+    std::vector<std::pair<std::size_t, uint64_t>>* outPointHandles) {
   if (dwg == nullptr || hdr == nullptr || inputPoints.empty()) return 0;
   Dwg_Object* pnode = FindFirstByClass(dwg, "AECC_POINT_NODE");
   Dwg_Object* pgnode = FindFirstByClass(dwg, "AECC_POINT_GROUP_NODE");
@@ -740,17 +817,24 @@ std::size_t WriteNativeCivil3dCogoPoints(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER*
   if (pnodeH.size() < 2 || pgnodeH.size() < 4) return 0;
   const uint64_t rootTree = pnodeH.front().second;
   const uint64_t classNode = pnodeH.back().second;
-  const uint64_t labelStyle = pgnodeH[2].second;
-  const uint64_t markerStyle = pgnodeH[3].second;
+  const uint64_t defaultLabelStyle = pgnodeH[2].second;
+  const uint64_t defaultMarkerStyle = pgnodeH[3].second;
   const uint64_t pnodeHVal = pnode->handle.value;
   const uint64_t allPgHVal = allPg->handle.value;
+  const auto seedMarkerStyles = CollectSeedStyleHandles(dwg, "AECC_POINT_STYLE");
+  const auto seedLabelStyles = CollectSeedStyleHandles(dwg, "AECC_LABEL_COLLECTOR_STYLE");
 
   struct PointOut {
+    std::size_t inputIndex = 0;
     int number = 0;
     double x = 0.0, y = 0.0, z = 0.0;
     std::u16string rawDesc;
     bool labelVisible = true;
     uint64_t layerHandle = 0;
+    uint64_t ltypeHandle = 0;
+    uint64_t plotStyleHandle = 0;
+    uint64_t markerStyleHandle = 0;
+    uint64_t labelStyleHandle = 0;
   };
   std::vector<PointOut> pts;
   pts.reserve(inputPoints.size());
@@ -761,72 +845,101 @@ std::size_t WriteNativeCivil3dCogoPoints(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER*
   }
   const uint64_t fallbackLayer = FallbackLayerZeroHandle(dwg);
 
-  for (const NativeCogoPointInput& sp : inputPoints) {
-    PointOut out;
+  for (std::size_t idx = 0; idx < inputPoints.size(); ++idx) {
+    const NativeCogoPointInput& sp = inputPoints[idx];
+    if (!std::isfinite(sp.worldX) || !std::isfinite(sp.worldY)) continue;
+    std::u16string rawDesc16 = Utf8ToU16(sp.rawDescription);
+    if (rawDesc16.size() > 0xffffu) return 0;
     int num = sp.number;
     if (num <= 0 || !usedNumbers.insert(num).second) {
-      do { ++maxNum; } while (!usedNumbers.insert(maxNum).second);
-      num = maxNum;
+      constexpr int kMaxInt = (std::numeric_limits<int>::max)();
+      bool assigned = false;
+      for (std::size_t tries = 0; tries <= usedNumbers.size(); ++tries) {
+        maxNum = (maxNum == kMaxInt) ? 1 : (maxNum + 1);
+        if (usedNumbers.insert(maxNum).second) {
+          num = maxNum;
+          assigned = true;
+          break;
+        }
+      }
+      if (!assigned) return 0;
     }
+    PointOut out;
+    out.inputIndex = idx;
     out.number = num;
     out.x = sp.worldX;
     out.y = sp.worldY;
     out.z = NormalizeCivilElevation(sp.worldZ);
-    if (!std::isfinite(out.x) || !std::isfinite(out.y)) continue;
-    out.rawDesc = Utf8ToU16(sp.rawDescription);
+    out.rawDesc = std::move(rawDesc16);
     out.labelVisible = sp.labelVisible;
     out.layerHandle = sp.layerHandle != 0 ? sp.layerHandle : fallbackLayer;
+    out.ltypeHandle = sp.ltypeHandle;
+    out.plotStyleHandle = sp.plotStyleHandle;
+    out.markerStyleHandle = defaultMarkerStyle;
+    if (!sp.styleName.empty()) {
+      if (const auto it = seedMarkerStyles.find(LowerAsciiStr(sp.styleName)); it != seedMarkerStyles.end())
+        out.markerStyleHandle = it->second;
+    }
+    out.labelStyleHandle = defaultLabelStyle;
+    if (!sp.labelStyleName.empty()) {
+      if (const auto it = seedLabelStyles.find(LowerAsciiStr(sp.labelStyleName)); it != seedLabelStyles.end())
+        out.labelStyleHandle = it->second;
+    }
     pts.push_back(std::move(out));
   }
   if (pts.empty()) return 0;
 
-  // 1. Rewrite AECC_POINT_NODE
+  // 1. Build AECC_POINT_NODE payload completely before mutating dwg.
+  BitBuf pnodeMain, pnodeStrs, pnodeHdls;
   {
-    BitBuf main, strs, hdls;
-    main.Bits(16, 0x2f81);
-    main.Bits(19, 0x9152);
-    main.BL(static_cast<uint32_t>(pts.size()));
+    pnodeMain.Bits(16, 0x2f81);
+    pnodeMain.Bits(19, 0x9152);
+    pnodeMain.BL(static_cast<uint32_t>(pts.size()));
     for (const auto& pt : pts) {
-      main.BL(1);
-      main.BD(pt.x);
-      main.BD(pt.y);
-      main.BD(pt.z);
-      main.BL(static_cast<uint32_t>(pt.number));
-      main.BS(pt.labelVisible ? 0x4a4u : 0x484u);
+      pnodeMain.BL(1);
+      pnodeMain.BD(pt.x);
+      pnodeMain.BD(pt.y);
+      pnodeMain.BD(pt.z);
+      pnodeMain.BL(static_cast<uint32_t>(pt.number));
+      pnodeMain.BS(pt.labelVisible ? 0x4a4u : 0x484u);
     }
     // Table 1 (marker styles) & Table 2 (label styles)
-    main.BL(static_cast<uint32_t>(pts.size()));
-    for (const auto& pt : pts) main.BL(static_cast<uint32_t>(pt.number));
-    main.BL(static_cast<uint32_t>(pts.size()));
-    for (const auto& pt : pts) main.BL(static_cast<uint32_t>(pt.number));
+    pnodeMain.BL(static_cast<uint32_t>(pts.size()));
+    for (const auto& pt : pts) pnodeMain.BL(static_cast<uint32_t>(pt.number));
+    pnodeMain.BL(static_cast<uint32_t>(pts.size()));
+    for (const auto& pt : pts) pnodeMain.BL(static_cast<uint32_t>(pt.number));
     // Tables 3, 4, 5 empty
-    main.BL(0); main.BL(0); main.BL(0);
+    pnodeMain.BL(0); pnodeMain.BL(0); pnodeMain.BL(0);
     // Table 6 (raw descriptions)
     std::vector<const PointOut*> withDesc;
     withDesc.reserve(pts.size());
     for (const auto& pt : pts) {
       if (!pt.rawDesc.empty()) withDesc.push_back(&pt);
     }
-    main.BL(static_cast<uint32_t>(withDesc.size()));
+    pnodeMain.BL(static_cast<uint32_t>(withDesc.size()));
     uint32_t tok = 1;
     for (const auto* pt : withDesc) {
-      main.BL(static_cast<uint32_t>(pt->number));
-      main.BL(0x80000000u | tok++);
+      pnodeMain.BL(static_cast<uint32_t>(pt->number));
+      pnodeMain.BL(0x80000000u | tok++);
     }
-    for (int i = 0; i < 13; ++i) main.BL(0);
+    for (int i = 0; i < 13; ++i) pnodeMain.BL(0);
 
-    strs.TU(u"");
-    for (const auto* pt : withDesc) strs.TU(pt->rawDesc);
-    main.FinishWithStrings(strs);
+    if (!pnodeStrs.TU(u"")) return 0;
+    for (const auto* pt : withDesc) {
+      if (!pnodeStrs.TU(pt->rawDesc)) return 0;
+    }
+    if (!pnodeMain.FinishWithStrings(pnodeStrs)) return 0;
 
-    hdls.Handle(4, rootTree);
-    for (std::size_t i = 0; i < pts.size(); ++i) hdls.Handle(5, markerStyle);
-    for (std::size_t i = 0; i < pts.size(); ++i) hdls.Handle(5, labelStyle);
-    hdls.Handle(4, classNode);
-    SetOpaquePayload(dwg_resolve_handle_silent(dwg, pnodeHVal), main, hdls, true);
+    pnodeHdls.Handle(4, rootTree);
+    for (const auto& pt : pts) pnodeHdls.Handle(5, pt.markerStyleHandle);
+    for (const auto& pt : pts) pnodeHdls.Handle(5, pt.labelStyleHandle);
+    pnodeHdls.Handle(4, classNode);
   }
 
-  // 2. Rewrite _All Points AECC_POINT_PG member list
+  // 2. Build _All Points AECC_POINT_PG payload before mutating dwg.
+  bool hasPgUpdate = false;
+  bool pgHasStrings = false;
+  BitBuf pgData, pgHdls;
   if (Dwg_Object* pg = dwg_resolve_handle_silent(dwg, allPgHVal); pg != nullptr && pg->unknown_bits != nullptr) {
     const std::size_t prefix = pg->common_size + pg->bitsize_pos;
     if (pg->bitsize >= prefix) {
@@ -849,26 +962,28 @@ std::size_t WriteNativeCivil3dCogoPoints(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER*
           const std::size_t oldBytesBits = static_cast<std::size_t>(oldCnt) * 32;
           if (oldBytesBits <= strStart - q) {
             const std::size_t afterOld = q + oldBytesBits;
-            BitBuf pgData, pgHdls;
             pgData.AppendBits(pg->unknown_bits, 0, countStart);
             pgData.BL(static_cast<uint32_t>(pts.size()));
             for (const auto& pt : pts) pgData.RawU32(static_cast<uint32_t>(pt.number));
             pgData.AppendBits(pg->unknown_bits, afterOld, dataBits - afterOld);
             pgHdls.AppendBits(pg->unknown_bits, dataBits, pg->num_unknown_bits - dataBits);
-            SetOpaquePayload(pg, pgData, pgHdls, pg->has_strings != 0);
+            pgHasStrings = pg->has_strings != 0;
+            hasPgUpdate = true;
           }
         }
       }
     }
   }
 
-  // 3. Emit one AECC_COGO_POINT entity per point in ModelSpace
-  std::size_t written = 0;
+  // 3. Emit AECC_COGO_POINT entities first so any allocation failure rolls back cleanly before mutating managers.
+  const BITCODE_BL prevNumObjects = dwg->num_objects;
+  const BITCODE_BL prevNumOwned = hdr->num_owned;
+  std::vector<std::pair<std::size_t, uint64_t>> createdHandles;
+  createdHandles.reserve(pts.size());
   for (const auto& pt : pts) {
-    const uint64_t entH = AppendCustomEntity(dwg, hdr, "AECC_COGO_POINT", pt.layerHandle);
-    if (entH == 0) continue;
-    Dwg_Object* ent = dwg_resolve_handle_silent(dwg, entH);
-    if (ent == nullptr) continue;
+    const uint64_t entH = AppendCustomEntity(dwg, hdr, "AECC_COGO_POINT", pt.layerHandle, 0,
+                                             pt.ltypeHandle, pt.plotStyleHandle);
+    Dwg_Object* ent = entH != 0 ? dwg_resolve_handle_silent(dwg, entH) : nullptr;
     BitBuf em, eh;
     em.Bits(16, 0x2f81);
     em.Bits(2, 0);
@@ -876,39 +991,49 @@ std::size_t WriteNativeCivil3dCogoPoints(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER*
     em.Bits(6, 0x0a);
     em.Bit(0);  // has_strings = 0
     eh.Handle(5, pt.layerHandle);
-    SetOpaquePayload(ent, em, eh, false);
-    ++written;
+    if (pt.ltypeHandle != 0) eh.Handle(5, pt.ltypeHandle);
+    if (pt.plotStyleHandle != 0) eh.Handle(5, pt.plotStyleHandle);
+    if (ent == nullptr || !SetOpaquePayload(ent, em, eh, false)) {
+      RollbackAppendedObjects(dwg, hdr, prevNumObjects, prevNumOwned);
+      return 0;
+    }
+    createdHandles.emplace_back(pt.inputIndex, entH);
   }
-  if (written > 0) {
-    log.push_back("DWG export — wrote " + std::to_string(written) +
-                  " native Civil 3D COGO point(s) (AECC_COGO_POINT).");
+
+  if (!SetOpaquePayload(dwg_resolve_handle_silent(dwg, pnodeHVal), pnodeMain, pnodeHdls, true)) {
+    RollbackAppendedObjects(dwg, hdr, prevNumObjects, prevNumOwned);
+    return 0;
   }
-  return written;
+  if (hasPgUpdate && !SetOpaquePayload(dwg_resolve_handle_silent(dwg, allPgHVal), pgData, pgHdls, pgHasStrings)) {
+    RollbackAppendedObjects(dwg, hdr, prevNumObjects, prevNumOwned);
+    return 0;
+  }
+
+  if (outPointHandles != nullptr) *outPointHandles = std::move(createdHandles);
+  log.push_back("DWG export — wrote " + std::to_string(pts.size()) +
+                " native Civil 3D COGO point(s) (AECC_COGO_POINT).");
+  return pts.size();
 }
 
 bool WriteNativeCivil3dTinSurface(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
-                                  const NativeTinSurfaceInput& surface, uint32_t uniqueIndex) {
+                                  const NativeTinSurfaceInput& surface, uint32_t uniqueIndex,
+                                  uint64_t* outEntityHandle) {
   if (dwg == nullptr || hdr == nullptr || surface.vertsXyz == nullptr || surface.indices == nullptr) return false;
   const uint64_t surfStyleH = FindLeafStyleHandle(dwg, "AECC_SURFACE_STYLE");
   if (surfStyleH == 0) return false;
   const uint64_t layerHandle = surface.layerHandle != 0 ? surface.layerHandle : FallbackLayerZeroHandle(dwg);
+
+  std::u16string name16 = Utf8ToU16(surface.name);
+  if (name16.empty()) name16 = u"Surface";
+  if (name16.size() > 0xffffu) return false;
 
   const auto mesh = BuildWatertightTinMesh(surface.vertsXyz, surface.vertCount,
                                            surface.indices, surface.indexCount,
                                            surface.originX, surface.originY);
   if (!mesh.has_value()) return false;
 
-  const uint64_t xdicH = AppendEmptyDictionary(dwg, 0);
-  if (xdicH == 0) return false;
-  const uint64_t tinH = AppendCustomEntity(dwg, hdr, "AECC_TIN_SURFACE", layerHandle, xdicH);
-  if (tinH == 0) return false;
-  if (Dwg_Object* xdic = dwg_resolve_handle_silent(dwg, xdicH)) {
-    xdic->tio.object->ownerhandle = dwg_add_handleref(dwg, 4, tinH, xdic);
-  }
-  Dwg_Object* tin = dwg_resolve_handle_silent(dwg, tinH);
-  if (tin == nullptr) return false;
-
-  BitBuf main, strs, hdls;
+  // Build payload completely before inserting objects into dwg.
+  BitBuf main, strs;
   unsigned char prefixCopy[sizeof(kTinPrefix921)];
   std::memcpy(prefixCopy, kTinPrefix921, sizeof(prefixCopy));
   // Patch 4 bytes inside the 128-bit surface GUID at bits [793..921) (bytes 105..108).
@@ -956,33 +1081,57 @@ bool WriteNativeCivil3dTinSurface(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
   main.AppendHex("a85f02");
   main.Bit(0);
 
-  std::u16string name16 = Utf8ToU16(surface.name);
-  if (name16.empty()) name16 = u"Surface";
-  strs.TU(u"");
-  strs.TU(u"");
-  strs.TU(name16);
-  strs.TU(u"");
-  strs.TU(u"");
-  main.FinishWithStrings(strs);
+  if (!strs.TU(u"") || !strs.TU(u"") || !strs.TU(name16) || !strs.TU(u"") || !strs.TU(u"") ||
+      !main.FinishWithStrings(strs))
+    return false;
 
+  const BITCODE_BL prevNumObjects = dwg->num_objects;
+  const BITCODE_BL prevNumOwned = hdr->num_owned;
+  const uint64_t xdicH = AppendEmptyDictionary(dwg, 0);
+  const uint64_t tinH = xdicH != 0
+                            ? AppendCustomEntity(dwg, hdr, "AECC_TIN_SURFACE", layerHandle, xdicH,
+                                                 surface.ltypeHandle, surface.plotStyleHandle)
+                            : 0;
+  if (tinH == 0) {
+    RollbackAppendedObjects(dwg, hdr, prevNumObjects, prevNumOwned);
+    return false;
+  }
+  if (Dwg_Object* xdic = dwg_resolve_handle_silent(dwg, xdicH)) {
+    xdic->tio.object->ownerhandle = dwg_add_handleref(dwg, 4, tinH, xdic);
+  }
+  Dwg_Object* tin = dwg_resolve_handle_silent(dwg, tinH);
+
+  BitBuf hdls;
   hdls.Handle(3, xdicH);
   hdls.Handle(5, layerHandle);
+  if (surface.ltypeHandle != 0) hdls.Handle(5, surface.ltypeHandle);
+  if (surface.plotStyleHandle != 0) hdls.Handle(5, surface.plotStyleHandle);
   hdls.Handle(4, 0);
   hdls.Handle(3, 0);
   hdls.Handle(5, 0);
   hdls.Handle(5, surfStyleH);
-  SetOpaquePayload(tin, main, hdls, true);
+  if (tin == nullptr || !SetOpaquePayload(tin, main, hdls, true)) {
+    RollbackAppendedObjects(dwg, hdr, prevNumObjects, prevNumOwned);
+    return false;
+  }
+  if (outEntityHandle != nullptr) *outEntityHandle = tinH;
   return true;
 }
 
 bool WriteNativeCivil3dAlignment(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
                                  const alignment::Alignment& al,
                                  double originX, double originY,
-                                 uint64_t layerHandle, uint32_t uniqueIndex) {
+                                 uint64_t layerHandle, uint32_t uniqueIndex,
+                                 uint64_t* outEntityHandle) {
   if (dwg == nullptr || hdr == nullptr || al.Entities().empty()) return false;
   const uint64_t alignStyleH = FindLeafStyleHandle(dwg, "AECC_ALIGNMENT_STYLE");
   if (alignStyleH == 0) return false;
   if (layerHandle == 0) layerHandle = FallbackLayerZeroHandle(dwg);
+
+  std::u16string name16 = Utf8ToU16(al.name);
+  if (name16.empty()) name16 = u"Alignment";
+  const std::u16string desc16 = Utf8ToU16(al.description);
+  if (name16.size() > 0xffffu || desc16.size() > 0xffffu) return false;
 
   enum class SegKind { Line, Curve3Pt, FreeScs };
   struct Seg {
@@ -995,27 +1144,50 @@ bool WriteNativeCivil3dAlignment(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
   const double ox = originX;
   const double oy = originY;
   const auto& ents = al.Entities();
+  const auto continuity = al.CheckContinuity();
+  auto junctionOk = [&](std::size_t afterIdx) -> bool {
+    if (afterIdx >= continuity.size()) return false;
+    const auto& c = continuity[afterIdx];
+    return c.c0 && c.c1 && c.c2;
+  };
+  constexpr double kPi = 3.14159265358979323846;
 
   for (std::size_t ei = 0; ei < ents.size(); ++ei) {
     const auto& ae = ents[ei];
     const double sta0 = al.EntityStartStation(static_cast<int>(ei));
     const double sta1 = al.EntityEndStation(static_cast<int>(ei));
 
-    // Recognize Line + SpiralIn + Arc + SpiralOut + Line -> FreeScs between the two tangents!
-    if (ae.kind == alignment::EntityKind::Spiral && !segs.empty() && segs.back().kind == SegKind::Line &&
+    // Recognize valid tangent-continuous Line + SpiralIn + Arc + SpiralOut + Line -> FreeScs.
+    if (ae.kind == alignment::EntityKind::Spiral && ei > 0 && !segs.empty() && segs.back().kind == SegKind::Line &&
         ei + 3 < ents.size() &&
         ents[ei + 1].kind == alignment::EntityKind::Arc &&
         ents[ei + 2].kind == alignment::EntityKind::Spiral &&
-        ents[ei + 3].kind == alignment::EntityKind::Line &&
-        ae.length > 1e-6 && ents[ei + 1].radius > 1e-6 && ents[ei + 2].length > 1e-6) {
-      Seg s;
-      s.kind = SegKind::FreeScs;
-      s.spiralIn = ae.length;
-      s.radius = ents[ei + 1].radius;
-      s.spiralOut = ents[ei + 2].length;
-      segs.push_back(s);
-      ei += 2;  // loop increment advances to ents[ei + 3] (the trailing Line)
-      continue;
+        ents[ei + 3].kind == alignment::EntityKind::Line) {
+      const auto& spIn = ents[ei];
+      const auto& arc = ents[ei + 1];
+      const auto& spOut = ents[ei + 2];
+      const double radTol = 1e-4 * (std::max)(1.0, arc.radius);
+      const bool validRadii = spIn.length > 1e-6 && arc.radius > 1e-6 && arc.length > 1e-6 && spOut.length > 1e-6 &&
+                              spIn.startRadius == 0.0 && std::fabs(spIn.radius - arc.radius) <= radTol &&
+                              spOut.radius == 0.0 && std::fabs(spOut.startRadius - arc.radius) <= radTol;
+      const bool sameTurn = spIn.right == arc.right && spOut.right == arc.right;
+      const double totalDeflection =
+          (spIn.length + spOut.length) / (2.0 * (std::max)(1e-9, arc.radius)) +
+          arc.length / (std::max)(1e-9, arc.radius);
+      const bool validTurnAngle = totalDeflection > 1e-4 && totalDeflection < kPi - 1e-4;
+      const bool continuous =
+          junctionOk(ei - 1) && junctionOk(ei) && junctionOk(ei + 1) && junctionOk(ei + 2);
+      if (validRadii && sameTurn && validTurnAngle && continuous) {
+        Seg s;
+        s.kind = SegKind::FreeScs;
+        s.spiralIn = spIn.length;
+        s.radius = arc.radius;
+        s.spiralOut = spOut.length;
+        segs.push_back(s);
+        ei += 2;  // loop increment advances to ents[ei + 3] (the trailing Line)
+        continue;
+      }
+      return false;  // Non-standard spiral transition -> let caller fall back cleanly without distorting geometry.
     }
 
     if (ae.kind == alignment::EntityKind::Line) {
@@ -1060,11 +1232,6 @@ bool WriteNativeCivil3dAlignment(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
     segs[i].prev = i > 0 ? static_cast<uint32_t>(i) : 0u;
     segs[i].next = i + 1 < segs.size() ? static_cast<uint32_t>(i + 2) : 0u;
   }
-
-  const uint64_t alH = AppendCustomEntity(dwg, hdr, "AECC_ALIGNMENT", layerHandle);
-  if (alH == 0) return false;
-  Dwg_Object* alObj = dwg_resolve_handle_silent(dwg, alH);
-  if (alObj == nullptr) return false;
 
   BitBuf main, strs, hdls;
   unsigned char prefixCopy[sizeof(kAlignPrefix354)];
@@ -1116,14 +1283,12 @@ bool WriteNativeCivil3dAlignment(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
   main.AppendHex("0b281480a04812052062f81");  // includes alignmentType=1 (Centerline)
   main.Bits(2, 0);
 
-  std::u16string name16 = Utf8ToU16(al.name);
-  if (name16.empty()) name16 = u"Alignment";
-  strs.TU(u"AeccImpAlignment");
-  strs.TU(u"");
-  strs.TU(u"");  // description
-  strs.TU(name16);
-  for (int k = 0; k < 8; ++k) strs.TU(u"");
-  main.FinishWithStrings(strs);
+  if (!strs.TU(u"AeccImpAlignment") || !strs.TU(u"") || !strs.TU(desc16) || !strs.TU(name16))
+    return false;
+  for (int k = 0; k < 8; ++k) {
+    if (!strs.TU(u"")) return false;
+  }
+  if (!main.FinishWithStrings(strs)) return false;
 
   hdls.Handle(5, layerHandle);
   hdls.Handle(4, 0);
@@ -1132,42 +1297,49 @@ bool WriteNativeCivil3dAlignment(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
   hdls.Handle(4, 0);
   hdls.Handle(5, alignStyleH);
   hdls.Handle(5, 0);
-  SetOpaquePayload(alObj, main, hdls, true);
+
+  const BITCODE_BL prevNumObjects = dwg->num_objects;
+  const BITCODE_BL prevNumOwned = hdr->num_owned;
+  const uint64_t alH = AppendCustomEntity(dwg, hdr, "AECC_ALIGNMENT", layerHandle);
+  Dwg_Object* alObj = alH != 0 ? dwg_resolve_handle_silent(dwg, alH) : nullptr;
+  if (alObj == nullptr || !SetOpaquePayload(alObj, main, hdls, true)) {
+    RollbackAppendedObjects(dwg, hdr, prevNumObjects, prevNumOwned);
+    return false;
+  }
+  if (outEntityHandle != nullptr) *outEntityHandle = alH;
   return true;
 }
 
 bool WriteNativeCivil3dFeatureLine(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
                                    const FeatureLineRecord& record,
                                    std::string_view name, std::string_view description,
-                                   uint64_t layerHandle, uint32_t uniqueIndex) {
-  if (dwg == nullptr || hdr == nullptr || record.vertices.size() < 2) return false;
+                                   uint64_t layerHandle, uint32_t uniqueIndex,
+                                   uint64_t* outEntityHandle,
+                                   uint64_t ltypeHandle, uint64_t plotStyleHandle) {
+  if (dwg == nullptr || hdr == nullptr || record.vertices.size() < 2 || record.vertices.size() > 0xffffu)
+    return false;
   const uint64_t containerH = FindSitelessFeatureContainerHandle(dwg);
   const uint64_t flStyleH = FindLeafStyleHandle(dwg, "AECC_FEATURELINE_STYLE");
   if (containerH == 0 || flStyleH == 0) return false;
   if (layerHandle == 0) layerHandle = FallbackLayerZeroHandle(dwg);
+
+  const std::u16string name16 = Utf8ToU16(name);
+  const std::u16string desc16 = Utf8ToU16(description);
+  if (name16.size() > 0xffffu || desc16.size() > 0xffffu) return false;
 
   const bool closed = record.closed;
   const std::size_t count = record.vertices.size();
   const auto topoBits = EncodeFeatureLineTopology(record, /*hasRelativeSurface=*/false);
   if (!topoBits.has_value()) return false;
 
-  const uint64_t fstyleH = AppendCustomObject(dwg, "AECC_FEATURE_STYLE", containerH);
-  if (fstyleH == 0) return false;
-  const uint64_t fentH = AppendCustomEntity(dwg, hdr, "AECC_FEATURE_LINE", layerHandle);
-  if (fentH == 0) return false;
-
-  Dwg_Object* fstyle = dwg_resolve_handle_silent(dwg, fstyleH);
-  Dwg_Object* fent = dwg_resolve_handle_silent(dwg, fentH);
-  if (fstyle == nullptr || fent == nullptr) return false;
-
-  // 1. Standalone AECC_FEATURE_STYLE object
+  // Build both payloads completely before mutating dwg.
   const uint32_t childToken = 0x80000000u | (0x900u + uniqueIndex);
   char guidBuf[40];
   std::snprintf(guidBuf, sizeof(guidBuf), "a1b2c3d4e5f6478990abcdef%08x",
                 static_cast<unsigned>(0x1000u + uniqueIndex));
   const std::u16string guid16(guidBuf, guidBuf + 32);
 
-  BitBuf sm, ss, sh;
+  BitBuf sm, ss;
   sm.BS(1214);
   sm.BL(childToken);
   sm.AppendHex("a481d20320");
@@ -1190,11 +1362,26 @@ bool WriteNativeCivil3dFeatureLine(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
     sm.Bits(4, 4);
   }
   sm.AppendHex("05644056440564405644056440564aaa");
+  if (!ss.TU(guid16) || !ss.TU(u"") || !sm.FinishWithStrings(ss)) return false;
 
-  ss.TU(guid16);
-  ss.TU(u"");
-  sm.FinishWithStrings(ss);
+  BitBuf em, es;
+  em.AppendHex("542541508045f02104800000000000000000000000000000002407417c0");
+  em.Bits(3, 4);
+  if (!es.TU(u"AeccImpFeatureLine") || !es.TU(u"") || !es.TU(desc16) || !es.TU(name16) ||
+      !em.FinishWithStrings(es))
+    return false;
 
+  const BITCODE_BL prevNumObjects = dwg->num_objects;
+  const BITCODE_BL prevNumOwned = hdr->num_owned;
+  const uint64_t fstyleH = AppendCustomObject(dwg, "AECC_FEATURE_STYLE", containerH);
+  const uint64_t fentH = fstyleH != 0
+                             ? AppendCustomEntity(dwg, hdr, "AECC_FEATURE_LINE", layerHandle, 0,
+                                                  ltypeHandle, plotStyleHandle)
+                             : 0;
+  Dwg_Object* fstyle = fstyleH != 0 ? dwg_resolve_handle_silent(dwg, fstyleH) : nullptr;
+  Dwg_Object* fent = fentH != 0 ? dwg_resolve_handle_silent(dwg, fentH) : nullptr;
+
+  BitBuf sh;
   sh.Handle(4, containerH);
   sh.Handle(4, fentH);
   sh.Handle(4, 0);
@@ -1204,25 +1391,24 @@ bool WriteNativeCivil3dFeatureLine(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
     sh.Handle(4, 0);
     sh.Handle(4, 0);
   }
-  SetOpaquePayload(fstyle, sm, sh, true);
 
-  // 2. AECC_FEATURE_LINE entity in ModelSpace
-  BitBuf em, es, eh;
-  em.AppendHex("542541508045f02104800000000000000000000000000000002407417c0");
-  em.Bits(3, 4);
-  es.TU(u"AeccImpFeatureLine");
-  es.TU(u"");
-  es.TU(Utf8ToU16(description));
-  es.TU(Utf8ToU16(name));
-  em.FinishWithStrings(es);
-
+  BitBuf eh;
   eh.Handle(5, layerHandle);
+  if (ltypeHandle != 0) eh.Handle(5, ltypeHandle);
+  if (plotStyleHandle != 0) eh.Handle(5, plotStyleHandle);
   eh.Handle(4, 0);
   eh.Handle(5, fstyleH);
   eh.Handle(5, fstyleH);
   eh.Handle(4, 0);
   eh.Handle(5, flStyleH);
-  SetOpaquePayload(fent, em, eh, true);
+
+  if (fstyle == nullptr || fent == nullptr ||
+      !SetOpaquePayload(fstyle, sm, sh, true) ||
+      !SetOpaquePayload(fent, em, eh, true)) {
+    RollbackAppendedObjects(dwg, hdr, prevNumObjects, prevNumOwned);
+    return false;
+  }
+  if (outEntityHandle != nullptr) *outEntityHandle = fentH;
   return true;
 }
 

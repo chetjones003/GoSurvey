@@ -2224,3 +2224,217 @@ TEST_CASE("Write GoSurvey R2018 native Civil 3D export oracle for accoreconsole"
   const auto dwgPath = (out / "gosurvey-exported-all4.dwg").string();
   REQUIRE(ExportLibreCadFile(src, dwgPath.c_str(), log, /*asDxf=*/false));
 }
+
+TEST_CASE("Native Civil 3D export handles edge cases: long point descriptions, INT_MAX numbers, collinear/large-offset TINs, mismatched spirals, entity attributes, and scale overrides",
+          "[dwg][libredwg][civil3d][civil-export]") {
+  // 1. Extended string stream (> 32,767 bits) in AECC_POINT_NODE + INT_MAX point number wraparound
+  {
+    ScratchDir dir("civil3d-cogo-edge-cases");
+    const auto path = (dir.path / "cogo-edge.dwg").string();
+    AppCommandState st;
+    st.dwgExportVersion = DwgSaveVersion::R2018;
+    constexpr int kMaxInt = (std::numeric_limits<int>::max)();
+    auto addPoint = [&](int id, double x, const std::string& desc, const std::string& color = {}) {
+      SurveyPoint sp;
+      sp.id = id;
+      sp.easting = x;
+      sp.northing = 50.0;
+      sp.elevation = 10.0;
+      sp.rawDescription = desc;
+      sp.description = desc;
+      sp.color = color;
+      st.drawing.surveyPoints.push_back(std::move(sp));
+    };
+    addPoint(kMaxInt, 0.0, "MAX_NUMBER_POINT_WITH_LONG_DESCRIPTION_PADDING_000", "Yellow");
+    addPoint(0, 10.0, "ZERO_NUMBER_REASSIGNED_LONG_DESCRIPTION_PADDING_001");
+    addPoint(kMaxInt, 20.0, "DUP_MAX_REASSIGNED_LONG_DESCRIPTION_PADDING_002");
+    // 100 more points with 40-char descriptions -> > 65,535 bits in AECC_POINT_NODE string stream.
+    for (int i = 3; i < 103; ++i) {
+      addPoint(1000 + i, 100.0 + i, "LONG_COGO_RAW_DESC_PADDING_VALUE_" + std::to_string(10000 + i));
+    }
+    // Also test annotation scale ratio override against a seed scale name ("1:10").
+    st.drawing.annotationScales = {{"1:1", 1.f, 1.f}, {"1:10", 1.f, 99.f}};
+    st.currentAnnotationScaleIndex = 1;
+
+    std::vector<std::string> log;
+    REQUIRE(ExportLibreCadFile(st, path.c_str(), log, /*asDxf=*/false));
+
+    Dwg_Data dwg{};
+    const int err = dwg_read_file(path.c_str(), &dwg);
+    REQUIRE(err < DWG_ERR_CRITICAL);
+    CHECK((err & ~DWG_ERR_UNHANDLEDCLASS) == 0);
+    bool foundYellowCogo = false;
+    bool foundOverriddenScale = false;
+    for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
+      const Dwg_Object& o = dwg.object[i];
+      if (o.type >= 500 && o.type - 500 < dwg.num_classes && dwg.dwg_class[o.type - 500].dxfname != nullptr &&
+          std::string_view(dwg.dwg_class[o.type - 500].dxfname) == "AECC_COGO_POINT" &&
+          o.tio.entity != nullptr && o.tio.entity->color.index == 2) {
+        foundYellowCogo = true;
+      }
+      if (o.fixedtype == DWG_TYPE_SCALE && o.tio.object != nullptr && o.tio.object->tio.SCALE != nullptr) {
+        const auto* sc = o.tio.object->tio.SCALE;
+        if (libredwgcad_detail::DecodeDwgString(sc->name, true) == "1:10") {
+          CHECK(sc->drawing_units == Catch::Approx(99.0));
+          foundOverriddenScale = true;
+        }
+      }
+    }
+    CHECK(foundYellowCogo);
+    CHECK(foundOverriddenScale);
+    dwg_free(&dwg);
+
+    AppCommandState reloaded;
+    std::vector<std::string> importLog;
+    REQUIRE(ImportLibreCadFile(reloaded, path.c_str(), importLog, /*asDxf=*/false));
+    REQUIRE(reloaded.drawing.surveyPoints.size() == 103);
+    bool sawMax = false, sawOne = false, sawTwo = false, sawLast = false;
+    for (const auto& sp : reloaded.drawing.surveyPoints) {
+      if (sp.id == kMaxInt) {
+        sawMax = true;
+        CHECK(sp.rawDescription == "MAX_NUMBER_POINT_WITH_LONG_DESCRIPTION_PADDING_000");
+      } else if (sp.id == 1) {
+        sawOne = true;
+        CHECK(sp.rawDescription == "ZERO_NUMBER_REASSIGNED_LONG_DESCRIPTION_PADDING_001");
+      } else if (sp.id == 2) {
+        sawTwo = true;
+        CHECK(sp.rawDescription == "DUP_MAX_REASSIGNED_LONG_DESCRIPTION_PADDING_002");
+      } else if (sp.id == 1102) {
+        sawLast = true;
+        CHECK(sp.rawDescription == "LONG_COGO_RAW_DESC_PADDING_VALUE_10102");
+      }
+    }
+    CHECK(sawMax);
+    CHECK(sawOne);
+    CHECK(sawTwo);
+    CHECK(sawLast);
+  }
+
+  // 2. TIN collinear boundary vertex + large-offset (1e9) triangle + explicit entity color/transparency
+  {
+    ScratchDir dir("civil3d-tin-fl-attrs");
+    const auto path = (dir.path / "tin-fl.dwg").string();
+    AppCommandState st;
+    st.dwgExportVersion = DwgSaveVersion::R2018;
+    // Square with a collinear midpoint (50, 0) on the bottom edge (5 verts, 3 tris)
+    {
+      auto tin = std::make_shared<CadTin>();
+      tin->vertsXyz = {0.0, 0.0, 10.0,  50.0, 0.0, 10.0,  100.0, 0.0, 10.0,  100.0, 100.0, 12.0,  0.0, 100.0, 12.0};
+      tin->indices = {0, 1, 4,  1, 3, 4,  1, 2, 3};
+      CadSurface surf;
+      surf.name = "CollinearEdge";
+      surf.tin = std::move(tin);
+      st.drawing.cadSurfaces.push_back(std::move(surf));
+      EntityAttributes attr;
+      attr.color = "Green";
+      st.drawing.cadSurfaceAttrs.push_back(attr);
+    }
+    // Small 1x1 triangle at (1e9, 1e9) to guard against shoelace area cancellation
+    {
+      auto tin = std::make_shared<CadTin>();
+      constexpr double kBig = 1.0e9;
+      tin->vertsXyz = {kBig, kBig, 5.0,  kBig + 1.0, kBig, 5.0,  kBig, kBig + 1.0, 6.0};
+      tin->indices = {0, 1, 2};
+      CadSurface surf;
+      surf.name = "LargeCoordTri";
+      surf.tin = std::move(tin);
+      st.drawing.cadSurfaces.push_back(std::move(surf));
+      st.drawing.cadSurfaceAttrs.push_back(EntityAttributes{});
+    }
+    // Red feature line with transparency, linetype, and lineweight on a blue layer
+    CadLayerRow blueLayer;
+    blueLayer.name = "BLUE_FL";
+    blueLayer.color = "Blue";
+    st.drawing.drawingLayerTable.push_back(blueLayer);
+    st.drawing.featureLineOffsets = {0, 2};
+    st.drawing.featureLineVerts = {0.0, 0.0, 1.0,  25.0, 0.0, 2.0};
+    st.drawing.featureLineClosed = {0};
+    CadFeatureLineInfo flInfo;
+    flInfo.name = "RedLine";
+    st.drawing.featureLineInfo = {flInfo};
+    EntityAttributes flAttr;
+    flAttr.layer = "BLUE_FL";
+    flAttr.color = "Red";
+    flAttr.linetype = "DASHED";
+    flAttr.lineweightMm = 0.35f;
+    flAttr.transparency = 0.5f;
+    st.drawing.featureLineAttrs = {flAttr};
+
+    std::vector<std::string> log;
+    REQUIRE(ExportLibreCadFile(st, path.c_str(), log, /*asDxf=*/false));
+
+    Dwg_Data dwg{};
+    const int err = dwg_read_file(path.c_str(), &dwg);
+    REQUIRE(err < DWG_ERR_CRITICAL);
+    CHECK((err & ~DWG_ERR_UNHANDLEDCLASS) == 0);
+    int tinCount = 0, pfaceCount = 0, greenTin = 0, redFl = 0;
+    for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
+      const Dwg_Object& o = dwg.object[i];
+      if (o.fixedtype == DWG_TYPE_POLYLINE_PFACE) ++pfaceCount;
+      if (o.type >= 500 && o.type - 500 < dwg.num_classes && dwg.dwg_class[o.type - 500].dxfname != nullptr) {
+        const std::string_view cls(dwg.dwg_class[o.type - 500].dxfname);
+        if (cls == "AECC_TIN_SURFACE") {
+          ++tinCount;
+          if (o.tio.entity != nullptr && o.tio.entity->color.index == 3) ++greenTin;
+        } else if (cls == "AECC_FEATURE_LINE" && o.tio.entity != nullptr) {
+          if (o.tio.entity->color.index == 1 && o.tio.entity->color.alpha_type == 2 &&
+              o.tio.entity->ltype_flags == 3 && o.tio.entity->ltype != nullptr &&
+              o.tio.entity->ltype->absolute_ref != 0 && o.tio.entity->linewt > 0)
+            ++redFl;
+        }
+      }
+    }
+    CHECK(tinCount == 2);
+    CHECK(pfaceCount == 0);
+    CHECK(greenTin == 1);
+    CHECK(redFl == 1);
+    dwg_free(&dwg);
+  }
+
+  // 3. Mismatched spiral end radius refuses lossy FreeScs and falls back cleanly; oversized >65535-char name safely falls back
+  {
+    ScratchDir dir("civil3d-guard-fallbacks");
+    const auto path = (dir.path / "guards.dwg").string();
+    AppCommandState st;
+    st.dwgExportVersion = DwgSaveVersion::R2018;
+    alignment::Alignment badSpiral;
+    badSpiral.name = "MismatchedSpiral";
+    constexpr double kEast = 3.14159265358979323846 * 0.5;
+    REQUIRE(badSpiral.AppendTangent({0.0, 0.0}, kEast, 100.0));
+    REQUIRE(badSpiral.AppendSpiral(40.0, 0.0, 150.0, /*right=*/false));
+    REQUIRE(badSpiral.AppendCurveByDelta(100.0, 0.5, /*right=*/false));  // R=100 != spiral end R=150
+    REQUIRE(badSpiral.AppendSpiral(40.0, 150.0, 0.0, /*right=*/false));
+    REQUIRE(badSpiral.AppendTangent(100.0));
+    st.drawing.alignments.push_back(std::move(badSpiral));
+
+    // Oversized > 65,535-char feature line name must not truncate TU length or corrupt DWG
+    st.drawing.featureLineOffsets = {0, 2};
+    st.drawing.featureLineVerts = {0.0, 0.0, 1.0,  10.0, 0.0, 2.0};
+    st.drawing.featureLineClosed = {0};
+    CadFeatureLineInfo hugeInfo;
+    hugeInfo.name.assign(65536, 'A');
+    st.drawing.featureLineInfo = {std::move(hugeInfo)};
+    st.drawing.featureLineAttrs = {EntityAttributes{}};
+
+    std::vector<std::string> log;
+    REQUIRE(ExportLibreCadFile(st, path.c_str(), log, /*asDxf=*/false));
+
+    Dwg_Data dwg{};
+    const int err = dwg_read_file(path.c_str(), &dwg);
+    REQUIRE(err < DWG_ERR_CRITICAL);
+    int alignCount = 0, flCount = 0, poly3dCount = 0;
+    for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
+      const Dwg_Object& o = dwg.object[i];
+      if (o.fixedtype == DWG_TYPE_POLYLINE_3D) ++poly3dCount;
+      if (o.type >= 500 && o.type - 500 < dwg.num_classes && dwg.dwg_class[o.type - 500].dxfname != nullptr) {
+        const std::string_view cls(dwg.dwg_class[o.type - 500].dxfname);
+        if (cls == "AECC_ALIGNMENT") ++alignCount;
+        else if (cls == "AECC_FEATURE_LINE") ++flCount;
+      }
+    }
+    CHECK(alignCount == 0);  // Fell back cleanly instead of writing lossy FreeScs
+    CHECK(flCount == 0);     // Fell back cleanly instead of truncating 65,536-char TU length
+    CHECK(poly3dCount == 1);
+    dwg_free(&dwg);
+  }
+}

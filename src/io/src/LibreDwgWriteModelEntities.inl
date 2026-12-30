@@ -116,6 +116,25 @@ static void WriteAnnotationScalesFromState(const AppCommandState& st, Dwg_Data* 
   std::vector<BITCODE_HV> listed;
   for (const CadAnnotationScale& s : st.drawing.annotationScales) {
     if (const auto it = existingScales.find(s.name); it != existingScales.end()) {
+      if (Dwg_Object* scObj = dwg_resolve_handle_silent(dwg, it->second);
+          scObj != nullptr && scObj->fixedtype == DWG_TYPE_SCALE &&
+          scObj->tio.object != nullptr && scObj->tio.object->tio.SCALE != nullptr) {
+        Dwg_Object_SCALE* sc = scObj->tio.object->tio.SCALE;
+        const double targetPaper = static_cast<double>(s.paperUnits);
+        const double targetDrawing = static_cast<double>(s.drawingUnits);
+        if (std::fabs(sc->paper_units - targetPaper) > 1e-9 ||
+            std::fabs(sc->drawing_units - targetDrawing) > 1e-9) {
+          sc->paper_units = targetPaper;
+          sc->drawing_units = targetDrawing;
+          if (sc->is_unit_scale && targetPaper != targetDrawing) {
+            sc->is_unit_scale = 0;
+            unitScaleMarked = false;
+          } else if (!unitScaleMarked && targetPaper == targetDrawing) {
+            sc->is_unit_scale = 1;
+            unitScaleMarked = true;
+          }
+        }
+      }
       if (annotCtx != nullptr && it->second != 0)
         DwgExportAnnotContextRegisterScale(annotCtx, s.name, it->second);
       continue;
@@ -827,6 +846,34 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       return h0->absolute_ref;
     return 0;
   };
+  auto resolveCivilLtypeHandle = [&](const EntityAttributes* a) -> uint64_t {
+    if (a == nullptr) return 0;
+    if (Dwg_Object* lt = tw.EnsureLtype(a->linetype)) return lt->handle.value;
+    return 0;
+  };
+  auto resolveCivilPlotStyleHandle = [&](const EntityAttributes* a) -> uint64_t {
+    if (a == nullptr || a->plotStyleName.empty() || LowerAscii(a->plotStyleName) == "bylayer" ||
+        a->plotStyleName == "ByBlock")
+      return 0;
+    if (Dwg_Object* ps = tw.EnsurePlotStyle(a->plotStyleName)) return ps->handle.value;
+    return 0;
+  };
+  // Applies non-handle common entity attributes (color, transparency, lineweight, ByBlock plotstyle)
+  // onto an opaque AECC_* entity whose layer/ltype/plotstyle handles are already in its handle stream.
+  auto applyNativeCivilCommonAttrs = [&](uint64_t entHandle, const EntityAttributes* a) {
+    if (entHandle == 0 || a == nullptr) return;
+    Dwg_Object* entObj = dwg_resolve_handle_silent(dwg, entHandle);
+    if (entObj == nullptr || entObj->tio.entity == nullptr) return;
+    Dwg_Object_Entity* ent = entObj->tio.entity;
+    SetEntityColorFromStorage(&ent->color, a->color, tw.useTrueColor);
+    if (tw.useTrueColor)
+      ApplyEntityTransparency(&ent->color, a->transparency);
+    ent->linewt = LineweightDwgIndexFromMm(a->lineweightMm, /*layerRow=*/false);
+    if (a->plotStyleName == "ByBlock") {
+      ent->plotstyle_flags = 1;
+      ent->plotstyle = nullptr;
+    }
+  };
   // R2018 DWG export writes native editable Civil 3D AECC_COGO_POINT entities registered in
   // AECC_POINT_NODE / _All Points. Older DWG versions and DXF fall back to GOSURVEY_POINT blocks.
   if (!st.drawing.surveyPoints.empty() && !ProjectOwnsActiveTabPoints(st)) {
@@ -841,13 +888,25 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         in.worldY = sp.northing + st.drawing.worldDocumentOriginY;
         in.worldZ = sp.elevation;
         in.rawDescription = !sp.rawDescription.empty() ? sp.rawDescription : sp.description;
+        in.styleName = sp.styleName;
+        in.labelStyleName = sp.labelStyleName;
         in.labelVisible = !sp.labelSuppressed && sp.labelStyle != SurveyPointLabelStyle::None &&
                           SurveyPointLabelVisible(sp, st.drawing.surveyPointStyles) &&
                           SurveyPointNamedLabelVisible(sp, st.drawing.surveyPointLabelStyles);
         in.layerHandle = resolveCivilLayerHandle(sp.layer);
         cogoInputs.push_back(std::move(in));
       }
-      nativeCogoOut = libredwgcivil::WriteNativeCivil3dCogoPoints(dwg, ModelHeader(dwg), cogoInputs, log);
+      std::vector<std::pair<std::size_t, uint64_t>> cogoHandles;
+      nativeCogoOut = libredwgcivil::WriteNativeCivil3dCogoPoints(
+          dwg, ModelHeader(dwg), cogoInputs, log, &cogoHandles);
+      for (const auto& [origIdx, entH] : cogoHandles) {
+        if (origIdx >= st.drawing.surveyPoints.size()) continue;
+        const SurveyPoint& sp = st.drawing.surveyPoints[origIdx];
+        EntityAttributes ptAttrs;
+        ptAttrs.layer = sp.layer;
+        if (!sp.color.empty() && sp.color != "ByLayer") ptAttrs.color = sp.color;
+        applyNativeCivilCommonAttrs(entH, &ptAttrs);
+      }
     }
     if (nativeCogoOut == 0) {
     std::unordered_map<std::string, uint64_t> pointBlocks;
@@ -949,11 +1008,15 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       }
       const EntityAttributes* flAttrs = AttrAt(st.drawing.featureLineAttrs, i);
       const uint64_t layerH = resolveCivilLayerHandle(flAttrs ? flAttrs->layer : std::string());
+      const uint64_t ltypeH = resolveCivilLtypeHandle(flAttrs);
+      const uint64_t psH = resolveCivilPlotStyleHandle(flAttrs);
+      uint64_t flEntH = 0;
       if (libredwgcivil::WriteNativeCivil3dFeatureLine(
               dwg, ModelHeader(dwg), rec,
               flInfo ? std::string_view(flInfo->name) : std::string_view{},
               flInfo ? std::string_view(flInfo->description) : std::string_view{},
-              layerH, nativeFeatureLineUnique)) {
+              layerH, nativeFeatureLineUnique, &flEntH, ltypeH, psH)) {
+        applyNativeCivilCommonAttrs(flEntH, flAttrs);
         ++nativeFeatureLineUnique;
         ++nativeFeatureLinesOut;
         continue;
@@ -989,10 +1052,11 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
   for (const alignment::Alignment& al : st.drawing.alignments) {
     if (nativeCivil) {
       const uint64_t layerH = resolveCivilLayerHandle(al.layer);
+      uint64_t alEntH = 0;
       if (libredwgcivil::WriteNativeCivil3dAlignment(dwg, ModelHeader(dwg), al,
                                                      st.drawing.worldDocumentOriginX,
                                                      st.drawing.worldDocumentOriginY,
-                                                     layerH, nativeAlignmentUnique)) {
+                                                     layerH, nativeAlignmentUnique, &alEntH)) {
         ++nativeAlignmentUnique;
         ++nativeAlignmentsOut;
         continue;
@@ -1096,7 +1160,11 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       tinInput.originX = st.drawing.worldDocumentOriginX;
       tinInput.originY = st.drawing.worldDocumentOriginY;
       tinInput.layerHandle = resolveCivilLayerHandle(at ? at->layer : std::string());
-      if (libredwgcivil::WriteNativeCivil3dTinSurface(dwg, ModelHeader(dwg), tinInput, nativeTinUnique)) {
+      tinInput.ltypeHandle = resolveCivilLtypeHandle(at);
+      tinInput.plotStyleHandle = resolveCivilPlotStyleHandle(at);
+      uint64_t tinEntH = 0;
+      if (libredwgcivil::WriteNativeCivil3dTinSurface(dwg, ModelHeader(dwg), tinInput, nativeTinUnique, &tinEntH)) {
+        applyNativeCivilCommonAttrs(tinEntH, at);
         ++nativeTinUnique;
         ++nativeTinOut;
         continue;
