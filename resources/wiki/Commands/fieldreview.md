@@ -3,7 +3,7 @@
 **Command:** `FIELDREVIEW` — aliases: `F2FREVIEW`
 **Category overview:** [[Field to Finish]]
 
-Toggles the dockable **Field Review** QA panel. Reviews the active drawing for:
+Toggles the dockable **Field Review** QA panel (two-column layout with findings on the left and the inspector + anchored actions on the right; auto-hides a docked **Properties** panel when opened to keep canvas room). Reviews the active drawing for:
 
 - Unknown raw field codes
 - Unclosed `BEG` line strings
@@ -15,7 +15,7 @@ Toggles the dockable **Field Review** QA panel. Reviews the active drawing for:
 - Squared buildings with largest corner move and per-corner residuals (accept or keep as surveyed), plus out-of-square corners outside tolerance left unsquared
 - Utility structure inverts above rim and gravity pipes with reverse slope, flat slope, or missing inverts
 
-Click any finding to zoom to it, edit its **Raw code** or **Elevation** inline via the **Quick Fix** bar, dismiss intentional field conditions (persisted with the drawing), or adjust unit-aware thresholds.
+Click any finding on the left to zoom to it, apply a one-click **Suggested fix** or edit its **Raw code** / **Elevation** on the right, dismiss intentional field conditions (persisted with the drawing), or adjust unit-aware tolerances in the **Thresholds** drawer.
 
 ---
 
