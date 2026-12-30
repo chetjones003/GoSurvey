@@ -13,7 +13,7 @@
 # entry now names whichever surface moved into that slot — the next command would act on a surface
 # the user never picked. Both are pinned below.
 
-OPEN samples/surface-demo.dwg
+OPEN tests/fixtures/surface-demo.dwg
 CMD SURFACECREATE Test EG, Existing Ground
 CMD SURFACEREBUILD Test EG
 EXPECT SURFACES 1
@@ -27,7 +27,7 @@ CHECK ALL
 
 # --- the silent half: a LATER surface must not be renamed by the compaction ------------------------
 NEW
-OPEN samples/surface-demo.dwg
+OPEN tests/fixtures/surface-demo.dwg
 CMD SURFACECREATE First, Existing Ground
 CMD SURFACECREATE Second, Existing Ground
 CMD SURFACEREBUILD First
@@ -50,7 +50,7 @@ CHECK ALL
 
 # --- deleting a surface nothing has selected is unchanged -------------------------------------------
 NEW
-OPEN samples/surface-demo.dwg
+OPEN tests/fixtures/surface-demo.dwg
 CMD SURFACECREATE Test EG, Existing Ground
 CMD SURFACEREBUILD Test EG
 CMD SURFACEDELETE Test EG

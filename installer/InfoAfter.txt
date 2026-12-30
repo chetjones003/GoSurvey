@@ -106,6 +106,8 @@ FILES
   Drawings           Saved as .dwg files.
   Import / Export    DXF — compatible with AutoCAD and Civil 3D.
   Survey points      CSV import and export.
+  Tutorial samples   Open the samples folder inside your GoSurvey installation
+                     for the clean topo and Field Review practice CSVs.
 
 
 SUPPORT

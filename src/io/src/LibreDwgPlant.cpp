@@ -9,7 +9,7 @@
 
 #include <dwg.h>
 
-/// Field layouts below were read against AutoCAD 2027 on `samples/example-piping-system.dwg`: each
+/// Field layouts below were read against AutoCAD 2027 on `tests/fixtures/example-piping-system.dwg`: each
 /// part's `entget` names the fields (DXF codes in brackets), exploding the part gives the INSERT or
 /// solid AutoCAD itself produces, and the decoded values match both to full precision. The DWG stream
 /// carries the same fields, in the same order, as DWG bit types; handles live in the handle stream

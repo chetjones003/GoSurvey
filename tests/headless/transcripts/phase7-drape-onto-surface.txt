@@ -13,7 +13,7 @@
 # (13.607, 0.308) — the same note req069-surface-definition-commands.txt carries. Local (30,25) and
 # (45,30) were confirmed to sit on this surface with SURFELEV before being used here.
 
-OPEN samples/surface-demo.dwg
+OPEN tests/fixtures/surface-demo.dwg
 CMD SURFACECREATE Test EG, Existing Ground
 CMD SURFACEREBUILD Test EG
 EXPECT SURFACES 1
@@ -52,7 +52,7 @@ NEW
 CMD DRAPE
 EXPECT LOG "the drawing has no surfaces"
 
-OPEN samples/surface-demo.dwg
+OPEN tests/fixtures/surface-demo.dwg
 CMD SURFACECREATE Test EG, Existing Ground
 CMD SURFACEREBUILD Test EG
 CMD DRAPE Nope
@@ -78,7 +78,7 @@ CHECK ALL
 # ADR-069 (b)/(c): LINK stores the surface's STABLE ID, so the tie survives a save, a reopen and a
 # rename. Proving it survived is done the honest way — reopen the file and rebuild the surface, and
 # see the linked object re-drape. A stored field nobody reads back would pass a weaker test.
-OPEN samples/surface-demo.dwg
+OPEN tests/fixtures/surface-demo.dwg
 CMD SURFACECREATE Test EG, Existing Ground
 CMD SURFACEREBUILD Test EG
 CMD POLYLINE
@@ -118,7 +118,7 @@ CHECK ALL
 # The Properties panel answers "does THIS one move?" and is not reachable from a transcript;
 # DRAPELINKS answers "what in here moves when I rebuild?", which is the question actually asked
 # before editing a surface, and is assertable end to end.
-OPEN samples/surface-demo.dwg
+OPEN tests/fixtures/surface-demo.dwg
 CMD SURFACECREATE Test EG, Existing Ground
 CMD SURFACEREBUILD Test EG
 CMD DRAPELINKS

@@ -2,7 +2,7 @@
 
 NEW
 
-OPEN samples/surface-demo.dwg
+OPEN tests/fixtures/surface-demo.dwg
 CMD SURFACECREATECORR EmptyCorr
 EXPECT LOG "no feature lines"
 CMD SURFSWAPEDGE EmptyCorr

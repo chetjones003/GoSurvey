@@ -36,7 +36,9 @@ Inside the app, press **F1** or type **`HELP`** to open the same manual.
 
 ## Sample drawings
 
-The [GoSurvey Feature Showcase](samples/GoSurvey-Feature-Showcase/) contains an authored project and
+The Windows installer includes two Field to Finish practice CSVs under `samples` in the GoSurvey install folder. Use `topo-site-clean.csv` to build a drawing, and `topo-site-field-review-test.csv` to practice reviewing field issues.
+
+The [GoSurvey Feature Showcase](examples/GoSurvey-Feature-Showcase/) contains an authored project and
 separate drawings for geometry and survey objects, a 500-point mountainous TIN, grading, alignments,
 native 3D primitives, a piping layout, and additional site features.
 

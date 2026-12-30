@@ -430,8 +430,8 @@ TEST_CASE("ACIS SAT import: cylindrical face with a second loop uses general par
 }
 
 // Issue #786 (REQ-320 increment 2) — real Plant 3D ASM bodies, converted from
-// samples/example-piping-system.dwg, one per surface family the importer reaches. The expected
-// figures are AutoCAD 2027's own MASSPROP of the same solid (samples/example-piping-system.acad-
+// tests/fixtures/example-piping-system.dwg, one per surface family the importer reaches. The expected
+// figures are AutoCAD 2027's own MASSPROP of the same solid (tests/fixtures/example-piping-system.acad-
 // blocks.csv): the importer must produce that shape, not merely a solid that validates.
 namespace {
 
@@ -487,7 +487,7 @@ TEST_CASE("ACIS SAT import: Plant ASM tee (true-ellipse rim) matches AutoCAD", "
 }
 
 // GitHub issue #473 — a REAL ACIS SAT file, exported by Civil 3D's ACISOUT from a 4" weld-neck
-// flange (samples/CJ_4in_WELD_NECK_FLANGE.sat). This is the first real ASM-authored SAT corpus
+// flange (tests/fixtures/CJ_4in_WELD_NECK_FLANGE.sat). This is the first real ASM-authored SAT corpus
 // this parser has: it exercises the real record schema (a `$attrib -1 $pattern` prefix on every
 // record, edge parameter ranges, `I` bound markers, `@n` strings, interleaved `color-adesk-attrib`
 // records) and a `body` `transform`. All 16 faces are plane/cone (a turned part), so it is within

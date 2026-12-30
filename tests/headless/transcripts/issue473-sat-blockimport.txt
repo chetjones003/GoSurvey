@@ -1,6 +1,6 @@
 # GitHub issue #473 — BLOCKIMPORT of a standalone ACIS .sat file (Civil 3D ACISOUT).
 #
-# samples/CJ_4in_WELD_NECK_FLANGE.sat is a real 4" weld-neck flange: 16 analytic faces, two of
+# tests/fixtures/CJ_4in_WELD_NECK_FLANGE.sat is a real 4" weld-neck flange: 16 analytic faces, two of
 # them planar faces pierced by an 8-bolt circle. The .sat carries the model's absolute position
 # from the drawing it was exported from (~4999 units); BLOCKIMPORT drops the solid straight into
 # the drawing, re-based onto the origin (centred in X/Y, lowest point at Z 0), and keeps a block

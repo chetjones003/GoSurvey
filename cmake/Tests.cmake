@@ -95,8 +95,8 @@ if(GOSURVEY_BUILD_FULL_TESTS AND GOSURVEY_BUILD_APP)
     GoSurvey::Terrain GoSurvey::OcrFontRaster GoSurvey::IOPointCloud E57Format::E57Format LibreDWG::libredwg Catch2::Catch2WithMain)
   target_compile_definitions(GoSurveyFullTests PRIVATE
     NOMINMAX
-    GOSURVEY_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/samples"
-    GOSURVEY_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/samples"
+    GOSURVEY_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures"
+    GOSURVEY_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures"
     GOSURVEY_CSMAP_DICTIONARY_DIR="$<TARGET_FILE_DIR:GoSurveyQt>/resources/csmap")
   set_source_files_properties(tests/IO/LibreDwgCadTests.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
   gosurvey_target_warnings(GoSurveyFullTests TEST)

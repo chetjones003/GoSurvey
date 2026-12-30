@@ -1168,7 +1168,7 @@ void SelectAnnotationScale(AppCommandState& st, const std::string& name) {
 }  // namespace
 
 TEST_CASE("AutoCAD annotative MTEXT opens at its CANNOSCALE size (issue #1685)", "[dwg][libredwg][issue1685]") {
-  // samples/autocad-r2018-annotative-mtext.dwg, made by AutoCAD 2025: CANNOSCALE 1:20, paper height 0.1,
+  // tests/fixtures/autocad-r2018-annotative-mtext.dwg, made by AutoCAD 2025: CANNOSCALE 1:20, paper height 0.1,
   // width 30 at 1:20 (75 in its 1:50 context). No Civil drawing scale, so the plot scale stays the default 50.
   AppCommandState st;
   std::vector<std::string> log;
@@ -1194,7 +1194,7 @@ TEST_CASE("AutoCAD annotative MTEXT opens at its CANNOSCALE size (issue #1685)",
 
 TEST_CASE("AutoCAD annotative MTEXT keeps the size of its default scale when saved at another (issue #1685)",
           "[dwg][libredwg][issue1685]") {
-  // samples/autocad-r2018-annotative-mtext-at-1-50.dwg: the same AutoCAD MTEXT, made at 1:20 (its default
+  // tests/fixtures/autocad-r2018-annotative-mtext-at-1-50.dwg: the same AutoCAD MTEXT, made at 1:20 (its default
   // context) and saved with CANNOSCALE 1:50. The entity record keeps the 1:20 size (2.0 high, 30 wide); AutoCAD
   // shows it 5.0 high and 75 wide at 1:50.
   AppCommandState st;

@@ -1,6 +1,6 @@
 // Fixture-authoring helper for issue #264 (retire standalone .gs): the GoSurvey JSON document
 // format (the same shape a .gst template holds, REQ-175) lives on ONLY as the trailer embedded
-// inside a .dwg. samples/*.dwg fixtures and their tools/Make-*.ps1 generators are JSON-authored,
+// inside a .dwg. tests/fixtures/*.dwg fixtures and their tools/Make-*.ps1 generators are JSON-authored,
 // so this converts between raw JSON and a .dwg carrying it as a trailer:
 //
 //   GsJsonDwgFixture to-dwg   <in.json> <out.dwg>   JSON -> .dwg (ExportDwgFile)

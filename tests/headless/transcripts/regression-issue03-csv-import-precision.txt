@@ -23,12 +23,12 @@
 # strided, so CHECK and every EXPECT count pass either way. The round trip is the oracle.
 
 NEW
-IMPORT POINTS samples/state-plane-points.csv
+IMPORT POINTS tests/fixtures/state-plane-points.csv
 EXPECT SURVEYPOINTS 5
 
 # Straight back out. If the import narrowed at magnitude, these differ from the input in the
 # hundredths — 0.123 ft was the measured worst case on a real 40-point topo.
 EXPORT POINTS %OUT%/state-plane-roundtrip.csv
-EXPECT SAMEFILE %OUT%/state-plane-roundtrip.csv samples/state-plane-points-expected.csv
+EXPECT SAMEFILE %OUT%/state-plane-roundtrip.csv tests/fixtures/state-plane-points-expected.csv
 
 CHECK ALL
