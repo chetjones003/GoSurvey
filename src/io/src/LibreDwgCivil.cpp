@@ -141,6 +141,65 @@ constexpr uint32_t kOpenFeatureTopology = 0x0c000040;
 constexpr uint32_t kClosedFeatureTopology = 0x0c400040;
 constexpr double kMaxFeatureCoordinate = 1.e10;
 
+class CivilBitWriter {
+ public:
+  void Bits(unsigned width, uint32_t value) {
+    while (width != 0) {
+      --width;
+      const auto offset = output.bitCount++ % 8;
+      if (offset == 0) output.bytes.push_back(0);
+      output.bytes.back() |= static_cast<unsigned char>(((value >> width) & 1u) << (7 - offset));
+    }
+  }
+
+  void Short(uint32_t value) {
+    if (value == 0) {
+      Bits(2, 2);
+    } else if (value < 256) {
+      Bits(2, 1);
+      Bits(8, value);
+    } else if (value == 256) {
+      Bits(2, 3);
+    } else {
+      Bits(2, 0);
+      Bits(8, value & 0xffu);
+      Bits(8, value >> 8);
+    }
+  }
+
+  void Double(double value) {
+    if (value == 0.0 || value == 1.0) {
+      Bits(2, value == 0.0 ? 2 : 1);
+    } else {
+      Bits(2, 0);
+      RawDouble(value);
+    }
+  }
+
+  void RawDouble(double value) {
+    uint64_t encoded = 0;
+    std::memcpy(&encoded, &value, sizeof(encoded));
+    for (unsigned i = 0; i < 64; i += 8)
+      Bits(8, static_cast<uint32_t>((encoded >> i) & 0xffu));
+  }
+
+  void RawLong(uint32_t value) {
+    for (unsigned i = 0; i < 32; i += 8)
+      Bits(8, (value >> i) & 0xffu);
+  }
+
+  void Long(uint32_t value) {
+    if (value < 256) {
+      Short(value);
+    } else {
+      Bits(2, 0);
+      RawLong(value);
+    }
+  }
+
+  CivilGeometryBits output;
+};
+
 bool FeatureBits(Cursor& cursor, unsigned width, uint32_t expected) {
   uint32_t bits = 0;
   return cursor.Read(width, &bits) && bits == expected;
@@ -279,6 +338,81 @@ std::optional<FeatureLineRecord> ReadFeatureLineGeometryAt(const unsigned char* 
 }
 
 }  // namespace
+
+std::optional<CivilGeometryBits> EncodeFeatureLineTopology(const FeatureLineRecord& record,
+                                                          bool hasRelativeSurface) {
+  const auto count = record.vertices.size();
+  if (count < 2 || count >= std::numeric_limits<uint16_t>::max() ||
+      record.vertices.front().elevationPoint ||
+      (!record.closed && (record.vertices.back().elevationPoint || record.vertices.back().bulge != 0.0)))
+    return std::nullopt;
+
+  CivilBitWriter data;
+  data.Bits(32, 0x60040002);
+  data.Bits(6, 0);
+  data.Short(static_cast<uint32_t>(count + 1));
+  data.Short(static_cast<uint32_t>(count));
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto& vertex = record.vertices[i];
+    if (!std::isfinite(vertex.point.x) || std::fabs(vertex.point.x) > kMaxFeatureCoordinate ||
+        !std::isfinite(vertex.point.y) || std::fabs(vertex.point.y) > kMaxFeatureCoordinate ||
+        !std::isfinite(vertex.point.z) || std::fabs(vertex.point.z) > kMaxFeatureCoordinate ||
+        !std::isfinite(vertex.bulge) ||
+        (vertex.relativeElevation && (!hasRelativeSurface || !std::isfinite(*vertex.relativeElevation))))
+      return std::nullopt;
+    data.Short(static_cast<uint32_t>(i + 1));
+    data.Double(vertex.point.x);
+    data.Double(vertex.point.y);
+    data.Double(vertex.point.z);
+    data.Bits(3, hasRelativeSurface ? (vertex.relativeElevation ? 4 : 0) : 2);
+    if (hasRelativeSurface) data.RawDouble(vertex.relativeElevation.value_or(0.0));
+  }
+  data.Short(0);
+  data.Bits(32, 0x40901901);
+  data.Bits(32, record.closed ? kClosedFeatureTopology : kOpenFeatureTopology);
+  data.Bits(2, 0);
+  data.Short(static_cast<uint32_t>(count));
+  data.Bits(2, 2);
+
+  const std::size_t end = record.closed ? count : count - 1;
+  std::size_t segmentCount = 0;
+  for (std::size_t i = 0; i < end;) {
+    ++segmentCount;
+    std::size_t next = i + 1;
+    while (next < end && record.vertices[next].elevationPoint) ++next;
+    const bool last = next == end;
+    const bool arc = record.vertices[i].bulge != 0.0;
+    if (arc) {
+      data.Bits(32, last ? (record.closed ? 0x40422000u : 0x40402000u) : 0x40432000u);
+      data.Bits(12, 0xf01);
+    } else {
+      data.Bits(2, 2);
+      data.Short(last ? (record.closed ? 34 : 2) : 50);
+    }
+    data.Short(static_cast<uint32_t>(i + 1));
+    data.Short(record.closed ? 2 : 1);
+    data.Short(1);
+    if (arc) {
+      data.Double(record.vertices[i].bulge);
+      data.Bits(2, 2);
+    }
+    for (++i; i < next; ++i) {
+      const double bulge = record.vertices[i].bulge;
+      if (arc != (bulge != 0.0)) return std::nullopt;
+      data.Bits(32, arc ? 0x40430044u : 0x83004400u);
+      data.Bits(arc ? 12 : 4, arc ? 0xf01 : 0);
+      data.Short(static_cast<uint32_t>(i + 1));
+      data.Short(1);
+      data.Short(1);
+      if (arc) {
+        data.Double(bulge);
+        data.Bits(2, 2);
+      }
+    }
+  }
+  if (record.closed && segmentCount < 2) return std::nullopt;
+  return std::move(data.output);
+}
 
 std::optional<FeatureLineRecord> DecodeFeatureLineGeometry(const unsigned char* bytes,
     std::size_t dataBitCount, bool hasRelativeSurface, bool siteGraph) {
@@ -447,6 +581,28 @@ static std::optional<std::vector<PointLocation>> DecodePointNodeLocationsImpl(
   return points;
 }
 
+std::optional<CivilGeometryBits> EncodePointNodeLocations(const std::vector<PointLocation>& points) {
+  if (points.size() > UINT32_MAX) return std::nullopt;
+  CivilBitWriter data;
+  data.Bits(16, 0x2f81);
+  data.Bits(19, 0x9152);
+  data.Long(static_cast<uint32_t>(points.size()));
+  std::unordered_set<int> numbers;
+  for (const auto& point : points) {
+    if (point.number <= 0 || !numbers.insert(point.number).second ||
+        !std::isfinite(point.location.x) || !std::isfinite(point.location.y) ||
+        !std::isfinite(point.location.z) || std::fabs(point.location.z) >= 1.e19)
+      return std::nullopt;
+    data.Long(1);
+    data.Double(point.location.x);
+    data.Double(point.location.y);
+    data.Double(point.location.z);
+    data.Long(static_cast<uint32_t>(point.number));
+    data.Short(point.labelVisible ? 0x20 : 0);
+  }
+  return std::move(data.output);
+}
+
 std::optional<std::vector<PointLocation>> DecodePointNodeLocations(
     const unsigned char* bytes, std::size_t bitCount) {
   return DecodePointNodeLocationsImpl(bytes, bitCount, nullptr);
@@ -589,6 +745,13 @@ std::optional<CadPoint> DecodeCogoPointProxyCenter(const unsigned char* preview,
   center.y = minimum[1] + (maximum[1] - minimum[1]) * 0.5;
   center.z = NormalizeCivilElevation(minimum[2] + (maximum[2] - minimum[2]) * 0.5);
   return center;
+}
+
+std::optional<CivilGeometryBits> EncodeCogoPointNumber(int number) {
+  if (number <= 0) return std::nullopt;
+  CivilBitWriter data;
+  data.Long(static_cast<uint32_t>(number));
+  return std::move(data.output);
 }
 
 std::optional<int> DecodeCogoPointNumber(const unsigned char* unknownBits,
@@ -1582,6 +1745,44 @@ std::optional<SurfaceStyleRecord> DecodeSurfaceStyle(const unsigned char* bytes,
   return result;
 }
 
+std::optional<CivilGeometryBits> EncodeTinTables(
+    const std::vector<TinTableVertex>& vertices, const std::vector<TinTableTriangle>& triangles) {
+  if (vertices.size() < kTinMinVertices || vertices.size() > UINT32_MAX / 2 ||
+      triangles.empty() || triangles.size() > 2 * vertices.size())
+    return std::nullopt;
+
+  CivilBitWriter data;
+  for (std::size_t i = 0; i < vertices.size(); ++i) {
+    const auto& vertex = vertices[i];
+    if (!PlausibleCoordinate(vertex.point.x) || !PlausibleCoordinate(vertex.point.y) ||
+        !std::isfinite(vertex.point.z) || std::fabs(vertex.point.z) > 1.e10)
+      return std::nullopt;
+    data.RawDouble(vertex.point.x);
+    data.RawDouble(vertex.point.y);
+    data.RawDouble(vertex.point.z);
+    // The final vertex ends immediately after its Z coordinate.
+    if (i + 1 < vertices.size()) {
+      for (const auto word : vertex.auxiliaryWords) data.RawLong(word);
+    }
+  }
+  data.Long(static_cast<uint32_t>(triangles.size()));
+  for (const auto& triangle : triangles) {
+    const auto& index = triangle.vertices;
+    if (index[0] >= vertices.size() || index[1] >= vertices.size() || index[2] >= vertices.size() ||
+        index[0] == index[1] || index[1] == index[2] || index[0] == index[2] ||
+        (triangle.flags & ~kTinKnownFlags) != 0)
+      return std::nullopt;
+    for (const auto vertex : index) data.RawLong(vertex);
+    for (const auto neighbor : triangle.neighbors) {
+      if (neighbor != kTinNone && neighbor >= triangles.size()) return std::nullopt;
+      data.RawLong(neighbor);
+    }
+    data.RawLong(triangle.flags);
+    data.RawLong(kTinNone);
+  }
+  return std::move(data.output);
+}
+
 std::optional<TinSurfaceRecord> DecodeTinSurface(const unsigned char* unknownBits,
                                                  std::size_t unknownBitCount, TinSurfaceIdentity* identity) {
   if (identity) *identity = {};
@@ -1902,6 +2103,104 @@ std::vector<AlignmentDesignSpeedRecord> ScanDesignSpeeds(const unsigned char* by
 
 }  // namespace
 
+std::optional<CivilGeometryBits> EncodeAlignmentSubEntity(const AlignmentSubEntityRecord& entity) {
+  using Kind = AlignmentSubEntityKind;
+  const Kind kind = entity.kind;
+  uint32_t subtype = 0;
+  bool line = false;
+  bool curve = false;
+  switch (kind) {
+    case Kind::FixedLineTwoPoints: subtype = kAlignmentFixedLineSub; line = true; break;
+    case Kind::FloatLinePrevThroughPoint: subtype = kAlignmentFloatLinePrevPtSub; line = true; break;
+    case Kind::FloatLinePrevByLength: subtype = kAlignmentFloatLinePrevLenSub; line = true; break;
+    case Kind::FloatLineNextByLength: subtype = kAlignmentFloatLineNextLenSub; line = true; break;
+    case Kind::FreeLineBetweenCurves: subtype = kAlignmentFreeLineSub; line = true; break;
+    case Kind::FixedCurveCenterRadius: subtype = kAlignmentFixedCurveCenterSub; curve = true; break;
+    case Kind::FixedCurveThreePoints: subtype = kAlignmentFixedCurve3PtSub; curve = true; break;
+    case Kind::FloatCurvePrevThroughPoint: subtype = kAlignmentFloatCurvePrevPtSub; curve = true; break;
+    case Kind::FloatCurvePrevRadiusLength: subtype = kAlignmentFloatCurvePrevRLSub; curve = true; break;
+    case Kind::FloatCurveNextRadiusLength: subtype = kAlignmentFloatCurveNextRLSub; curve = true; break;
+    case Kind::FreeCurveThroughPoint: subtype = kAlignmentFreeCurvePtSub; curve = true; break;
+    case Kind::FreeCurveRadius: subtype = kAlignmentFreeCurveRadiusSub; curve = true; break;
+    case Kind::FixedSpiralOutCurve: subtype = kAlignmentFixedSpiralOutSub; break;
+    case Kind::FloatSpiralPrev: subtype = kAlignmentFloatSpiralPrevSub; break;
+    case Kind::FreeScs: subtype = kAlignmentFreeScsSub; break;
+    default: return std::nullopt;
+  }
+
+  CivilBitWriter data;
+  if (line) {
+    data.Bits(22, kAlignmentLinePrefix22);
+  } else {
+    data.Double(-1.0);
+  }
+  const std::size_t firstField = data.output.bitCount;
+  data.Long(subtype);
+  if (curve) data.Bits(1, 0);
+  data.Long(entity.id);
+  data.Long(entity.previous);
+  data.Long(entity.next);
+  switch (kind) {
+    case Kind::FixedLineTwoPoints:
+    case Kind::FloatLinePrevThroughPoint:
+    case Kind::FixedCurveThreePoints:
+    case Kind::FloatCurvePrevThroughPoint:
+    case Kind::FreeCurveThroughPoint:
+      data.RawDouble(entity.ax);
+      data.RawDouble(entity.ay);
+      if (kind == Kind::FixedLineTwoPoints || kind == Kind::FixedCurveThreePoints) {
+        data.RawDouble(entity.bx);
+        data.RawDouble(entity.by);
+      }
+      if (kind == Kind::FixedCurveThreePoints) {
+        data.RawDouble(entity.cx);
+        data.RawDouble(entity.cy);
+      }
+      break;
+    case Kind::FloatLinePrevByLength:
+    case Kind::FloatLineNextByLength:
+      data.Double(entity.length);
+      break;
+    case Kind::FreeLineBetweenCurves:
+      break;
+    case Kind::FixedCurveCenterRadius:
+      data.RawDouble(entity.cx);
+      data.RawDouble(entity.cy);
+      data.Double(entity.radius);
+      data.Bits(1, entity.clockwise);
+      break;
+    case Kind::FloatCurvePrevRadiusLength:
+    case Kind::FloatCurveNextRadiusLength:
+      data.Double(entity.radius);
+      data.Double(entity.length);
+      data.Bits(1, entity.clockwise);
+      break;
+    case Kind::FreeCurveRadius:
+      data.Double(entity.radius);
+      break;
+    case Kind::FixedSpiralOutCurve:
+    case Kind::FloatSpiralPrev:
+      data.Long(entity.spiralType);
+      data.Bits(1, entity.clockwise);
+      data.Double(entity.radius);
+      data.Double(entity.length);
+      break;
+    case Kind::FreeScs:
+      data.Long(entity.spiralType);
+      data.Double(entity.spiralIn);
+      data.Double(entity.radius);
+      data.Double(entity.spiralOut);
+      break;
+  }
+
+  std::size_t end = 0;
+  const auto decoder = line ? LineSubEntityAt : NonLineSubEntityAt;
+  const auto decoded = decoder(data.output.bytes.data(), data.output.bitCount, firstField, &end);
+  if (!decoded || decoded->kind != kind || end != data.output.bitCount)
+    return std::nullopt;
+  return std::move(data.output);
+}
+
 std::optional<AlignmentRecord> DecodeAlignment(const unsigned char* bytes, std::size_t bitCount,
                                                std::size_t stringStart, std::size_t stringBitCount) {
   assert(bytes != nullptr || bitCount == 0);
@@ -1914,12 +2213,15 @@ std::optional<AlignmentRecord> DecodeAlignment(const unsigned char* bytes, std::
 
   const std::size_t dataEnd = std::min(bitCount, stringStart);
 
-  // Locate the 32-bit station anchor (0x0480e901) preceded by at least 120 zero bits.
+  // Locate the 32-bit station anchor (0x0480e901 or Civil 3D 2026's 0x02036901) preceded by at least 120 zero bits.
+  constexpr uint32_t kAlignmentStationAnchor2026 = 0x02036901u;
   std::size_t anchorBit = 0;
   const std::size_t anchorLimit = dataEnd;
   for (std::size_t p = 120; p + 34 <= anchorLimit; ++p) {
     uint32_t w = 0;
-    if (!ReadBits(bytes, dataEnd, p, 32, &w) || w != kAlignmentStationAnchor) continue;
+    if (!ReadBits(bytes, dataEnd, p, 32, &w) ||
+        (w != kAlignmentStationAnchor && w != kAlignmentStationAnchor2026))
+      continue;
     bool zeros = true;
     for (std::size_t k = 0; k < 120; k += 24) {
       uint32_t z = 1;

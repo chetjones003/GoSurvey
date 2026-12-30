@@ -760,6 +760,197 @@ TEST_CASE("Civil 3D TIN surface survives GoSurvey DWG save and reopen",
   CheckSurfaceMatchesCivilReference(reopened, reopened.drawing.cadSurfaces[0]);
 }
 
+namespace {
+
+void AppendCivilTestBits(libredwgcivil::CivilGeometryBits& output,
+                         const libredwgcivil::CivilGeometryBits& input) {
+  for (std::size_t i = 0; i < input.bitCount; ++i) {
+    const unsigned char bit = (input.bytes[i / 8] >> (7 - i % 8)) & 1;
+    const std::size_t offset = output.bitCount++ % 8;
+    if (offset == 0) output.bytes.push_back(0);
+    output.bytes.back() |= static_cast<unsigned char>(bit << (7 - offset));
+  }
+}
+
+}  // namespace
+
+TEST_CASE("Native Civil 3D compact point numbers encode at the bit-long boundary",
+          "[dwg][libredwg][civil3d][civil-payload-write]") {
+  const int number = GENERATE(1, 255, 256, 65537, (std::numeric_limits<int>::max)());
+  const auto encoded = libredwgcivil::EncodeCogoPointNumber(number);
+  REQUIRE(encoded);
+  CHECK(encoded->bitCount == (number < 256 ? 10 : 34));
+  libredwgcivil::CivilGeometryBits record{{0x2f, 0x81, 0}, 18};
+  AppendCivilTestBits(record, *encoded);
+  CHECK(libredwgcivil::DecodeCogoPointNumber(record.bytes.data(), record.bitCount) == number);
+  CHECK_FALSE(libredwgcivil::EncodeCogoPointNumber(0));
+}
+
+TEST_CASE("Native COGO point nodes encode shared world coordinates and label visibility",
+          "[dwg][libredwg][civil3d][civil-payload-write]") {
+  using namespace libredwgcivil;
+  std::vector<PointLocation> points{
+      {4097, {12.25, 31.75, 4.5}, true},
+      {42, {1000000.00025, -1, 0}, false},
+  };
+  const auto encoded = EncodePointNodeLocations(points);
+  REQUIRE(encoded);
+  const auto decoded = DecodePointNodeLocations(encoded->bytes.data(), encoded->bitCount);
+  REQUIRE(decoded);
+  REQUIRE(decoded->size() == points.size());
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    CHECK((*decoded)[i].number == points[i].number);
+    CHECK((*decoded)[i].location.x == points[i].location.x);
+    CHECK((*decoded)[i].location.y == points[i].location.y);
+    CHECK((*decoded)[i].location.z == points[i].location.z);
+    CHECK((*decoded)[i].labelVisible == points[i].labelVisible);
+  }
+  points.back().number = points.front().number;
+  CHECK_FALSE(EncodePointNodeLocations(points));
+}
+
+TEST_CASE("Native TIN tables encode visible triangles and the hidden superstructure",
+          "[dwg][libredwg][civil3d][civil-payload-write]") {
+  using namespace libredwgcivil;
+  const std::vector<TinTableVertex> vertices{
+      {{-100, -100, 0}}, {{100, -100, 0}}, {{100, 100, 0}}, {{-100, 100, 0}},
+      {{1, 2, -2.5}}, {{7, 2, 3.25}}, {{1, 6, 2}},
+  };
+  std::vector<TinTableTriangle> triangles{
+      {{0, 1, 4}, {UINT32_MAX, UINT32_MAX, UINT32_MAX}, 1},
+      {{4, 5, 6}},
+  };
+  const auto encoded = EncodeTinTables(vertices, triangles);
+  REQUIRE(encoded);
+  CivilGeometryBits record{{0x54, 0x30, 0, 0, 0}, 35};
+  AppendCivilTestBits(record, *encoded);
+  const auto decoded = DecodeTinSurface(record.bytes.data(), record.bitCount);
+  REQUIRE(decoded);
+  CHECK(decoded->hiddenTriangles == 1);
+  CHECK(decoded->vertsXyz == std::vector<double>{1, 2, -2.5, 7, 2, 3.25, 1, 6, 2});
+  CHECK(decoded->indices == std::vector<uint32_t>{0, 1, 2});
+  triangles.back().neighbors[1] = 2;
+  CHECK_FALSE(EncodeTinTables(vertices, triangles));
+}
+
+TEST_CASE("Native alignment sub-entities encode all supported geometry kinds",
+          "[dwg][libredwg][civil3d][civil-payload-write]") {
+  using namespace libredwgcivil;
+  const uint8_t kind = GENERATE(Catch::Generators::range<uint8_t>(0, 15));
+  AlignmentSubEntityRecord source;
+  source.kind = static_cast<AlignmentSubEntityKind>(kind);
+  source.id = 1000;
+  source.previous = 1;
+  source.next = 2;
+  source.ax = 1;
+  source.ay = 2;
+  source.bx = 3;
+  source.by = 4;
+  source.cx = 2;
+  source.cy = 6;
+  source.radius = 125.5;
+  source.length = 100.25;
+  source.spiralIn = 40.25;
+  source.spiralOut = 40.75;
+  source.clockwise = false;
+  const auto encoded = EncodeAlignmentSubEntity(source);
+  REQUIRE(encoded);
+  CivilGeometryBits record{std::vector<unsigned char>(45), 354};
+  // The 16-bit type signature followed by the 19-bit Civil 3D 2026 revision.
+  record.bytes[0] = 0x54;
+  record.bytes[1] = 0x25;
+  record.bytes[2] = 0x41;
+  record.bytes[3] = 0x50;
+  record.bytes[4] = 0x80;
+  AppendCivilTestBits(record, *encoded);
+  AppendCivilTestBits(record, CivilGeometryBits{std::vector<unsigned char>(9), 72});
+  const auto decoded = DecodeAlignment(record.bytes.data(), record.bitCount, record.bitCount, 0);
+  REQUIRE(decoded);
+  REQUIRE(decoded->subEntities.size() == 1);
+  const auto& sub = decoded->subEntities.front();
+  CHECK(sub.kind == source.kind);
+  CHECK(sub.id == source.id);
+  CHECK(sub.previous == source.previous);
+  CHECK(sub.next == source.next);
+  source.next = source.id;
+  CHECK_FALSE(EncodeAlignmentSubEntity(source));
+}
+
+TEST_CASE("Standalone Civil 3D feature-line topology encodes curves and elevation points",
+          "[dwg][libredwg][civil3d][feature-line-topology]") {
+  const bool closed = GENERATE(false, true);
+  const bool relative = GENERATE(false, true);
+  libredwgcivil::FeatureLineRecord record;
+  record.closed = closed;
+  record.vertices = {
+      {{0.0, 1.0, -4.5}, false, std::nullopt, 0.25},
+      {{3.25, 2.0, 0.0}, true, std::nullopt, 0.5},
+      {{7.0, 4.0, 2.5}, false, std::nullopt, 0.0},
+      {{8.0, 4.0, 3.0}, false, std::nullopt, closed ? -0.125 : 0.0},
+  };
+  if (relative) record.vertices[1].relativeElevation = -0.75;
+  const auto encoded = libredwgcivil::EncodeFeatureLineTopology(record, relative);
+  REQUIRE(encoded);
+
+  // Supply the version prefix the reader expects before scanning for the topology section.
+  std::vector<unsigned char> recordBytes{0x2f, 0x81};
+  recordBytes.insert(recordBytes.end(), encoded->bytes.begin(), encoded->bytes.end());
+  const auto decoded = libredwgcivil::DecodeFeatureLineGeometry(
+      recordBytes.data(), 16 + encoded->bitCount, relative);
+  REQUIRE(decoded);
+  CHECK(decoded->closed == record.closed);
+  REQUIRE(decoded->vertices.size() == record.vertices.size());
+  for (std::size_t i = 0; i < record.vertices.size(); ++i) {
+    const auto& expected = record.vertices[i];
+    const auto& actual = decoded->vertices[i];
+    CHECK(actual.point.x == expected.point.x);
+    CHECK(actual.point.y == expected.point.y);
+    CHECK(actual.point.z == expected.point.z);
+    CHECK(actual.bulge == expected.bulge);
+    CHECK(actual.elevationPoint == expected.elevationPoint);
+    CHECK(actual.relativeElevation == expected.relativeElevation);
+  }
+
+  record.vertices.front().elevationPoint = true;
+  CHECK_FALSE(libredwgcivil::EncodeFeatureLineTopology(record, relative));
+}
+
+TEST_CASE("Standalone DWG export retains native Civil 3D entity classes",
+          "[.native-civil-export][dwg][libredwg][civil3d]") {
+  const auto fixture = GENERATE(
+      (std::array<const char*, 2>{"rapides-substation-civil3d.dwg", "AECC_COGO_POINT"}),
+      (std::array<const char*, 2>{"rapides-substation-civil3d.dwg", "AECC_TIN_SURFACE"}),
+      (std::array<const char*, 2>{"civil3d-alignment-fixture.dwg", "AECC_ALIGNMENT"}),
+      (std::array<const char*, 2>{"civil3d-feature-lines.dwg", "AECC_FEATURE_LINE"}));
+  const auto countClass = [&](const std::string& path) {
+    Dwg_Data drawing{};
+    REQUIRE(dwg_read_file(path.c_str(), &drawing) < DWG_ERR_CRITICAL);
+    std::size_t count = 0;
+    for (BITCODE_BL i = 0; i < drawing.num_objects; ++i) {
+      const Dwg_Object& object = drawing.object[i];
+      if (object.supertype != DWG_SUPERTYPE_ENTITY || object.type < 500 ||
+          object.type - 500 >= drawing.num_classes) continue;
+      const char* name = drawing.dwg_class[object.type - 500].dxfname;
+      if (name && std::string_view(name) == fixture[1]) ++count;
+    }
+    dwg_free(&drawing);
+    return count;
+  };
+
+  CAPTURE(fixture[0], fixture[1]);
+  const std::string input = SamplePath(fixture[0]);
+  const std::size_t expected = countClass(input);
+  REQUIRE(expected > 0);
+  AppCommandState state;
+  std::vector<std::string> log;
+  REQUIRE(ImportLibreCadFile(state, input.c_str(), log, false));
+  state.dwgExportVersion = DwgSaveVersion::R2018;
+  ScratchDir dir("native-civil-export");
+  const std::string output = (dir.path / "export.dwg").string();
+  REQUIRE(ExportDwgFile(state, output.c_str(), log));
+  CHECK(countClass(output) == expected);
+}
+
 TEST_CASE("Civil TIN decoder refuses payloads it cannot verify without returning a partial surface",
           "[dwg][libredwg][civil3d][req479][surface]") {
   Dwg_Data drawing{};
@@ -1250,6 +1441,7 @@ TEST_CASE("Native DWG point markers retain custom geometry color and hidden labe
   ScratchDir dir("styled-point-export");
   const auto path = (dir.path / "points.dwg").string();
   AppCommandState state;
+  state.dwgExportVersion = DwgSaveVersion::R2010;  // Block fallback path (R2018 writes native AECC_COGO_POINT)
   state.drawing.modelUnitsPerPlottedInch = 20.f;
   SurveyPointStyleDefinition style;
   style.name = "White Plus";
@@ -1287,7 +1479,8 @@ TEST_CASE("Native DWG point markers retain custom geometry color and hidden labe
     if (object.fixedtype == DWG_TYPE_ATTRIB) {
       ++attributes;
       CHECK((object.tio.entity->tio.ATTRIB->flags & 1u) != 0);
-      CHECK(object.tio.entity->tio.ATTRIB->mtext_type == 1);
+      if (drawing.header.version >= R_2018)
+        CHECK(object.tio.entity->tio.ATTRIB->mtext_type == 1);
       CHECK(object.tio.entity->entmode == 0);
       REQUIRE(object.tio.entity->ownerhandle != nullptr);
       const auto* owner = dwg_resolve_handle_silent(&drawing, object.tio.entity->ownerhandle->absolute_ref);
@@ -1296,7 +1489,8 @@ TEST_CASE("Native DWG point markers retain custom geometry color and hidden labe
     }
     if (object.fixedtype == DWG_TYPE_ATTDEF) {
       CHECK(object.tio.entity->tio.ATTDEF->width_factor == Catch::Approx(1.0));
-      CHECK(object.tio.entity->tio.ATTDEF->mtext_type == 1);
+      if (drawing.header.version >= R_2018)
+        CHECK(object.tio.entity->tio.ATTDEF->mtext_type == 1);
     }
     if (object.fixedtype == DWG_TYPE_INSERT) {
       const auto* insert = object.tio.entity->tio.INSERT;
@@ -1590,7 +1784,7 @@ TEST_CASE("Rapides multileaders export as decodable R2018 MULTILEADER entities",
   Dwg_Data exported{};
   const int error = dwg_read_file(path.c_str(), &exported);
   REQUIRE(error < DWG_ERR_CRITICAL);
-  CHECK(error == 0);
+  CHECK((error & ~DWG_ERR_UNHANDLEDCLASS) == 0);
   unsigned leaders = 0;
   for (BITCODE_BL i = 0; i < exported.num_objects; ++i) {
     if (exported.object[i].fixedtype != DWG_TYPE_MULTILEADER) continue;
@@ -1738,4 +1932,295 @@ TEST_CASE("A ByBlock Civil point label takes its point's color, not its label la
   state.drawing.surveyPoints[0].color = "ACI:3";
   EnsureSurveyPointLabelMtext(state, 0, nullptr);
   CHECK(state.drawing.cadAnnotationAttrs[0].color == "ACI:3");
+}
+
+namespace {
+
+AppCommandState MakeAllFourCivil3dObjectsState() {
+  AppCommandState st;
+  st.dwgExportVersion = DwgSaveVersion::R2018;
+  st.drawing.worldDocumentOriginX = 1000.0;
+  st.drawing.worldDocumentOriginY = 2000.0;
+
+  CadLayerRow nodeLayer;
+  nodeLayer.name = "V-NODE";
+  nodeLayer.color = "ACI:3";
+  CadLayerRow topoLayer;
+  topoLayer.name = "C-TOPO";
+  topoLayer.color = "ACI:2";
+  CadLayerRow alignLayer;
+  alignLayer.name = "C-ROAD-CNTR";
+  alignLayer.color = "ACI:1";
+  CadLayerRow flLayer;
+  flLayer.name = "C-GRAD-FRLN";
+  flLayer.color = "ACI:5";
+  st.drawing.drawingLayerTable.push_back(nodeLayer);
+  st.drawing.drawingLayerTable.push_back(topoLayer);
+  st.drawing.drawingLayerTable.push_back(alignLayer);
+  st.drawing.drawingLayerTable.push_back(flLayer);
+
+  // 1. COGO points (3 points, one with empty raw description)
+  auto addPt = [&](int id, double worldX, double worldY, double z, const char* desc, const char* layer) {
+    SurveyPoint sp;
+    sp.id = id;
+    sp.easting = worldX - st.drawing.worldDocumentOriginX;
+    sp.northing = worldY - st.drawing.worldDocumentOriginY;
+    sp.elevation = z;
+    sp.rawDescription = desc;
+    sp.description = desc;
+    sp.layer = layer;
+    st.drawing.surveyPoints.push_back(sp);
+  };
+  addPt(1, 1100.5, 2200.25, 15.75, "IP FOUND", "V-NODE");
+  addPt(2, 1150.0, 2210.0, 16.5, "EP", "V-NODE");
+  addPt(10, 1125.0, 2250.0, 18.25, "", "V-NODE");
+
+  // 2. TIN surfaces: one convex (5 verts, 4 tris) + one concave L-shape (6 verts, 4 tris)
+  auto addSurface = [&](const char* name, std::vector<double> worldXyz, std::vector<uint32_t> tris, const char* layer) {
+    auto tin = std::make_shared<CadTin>();
+    tin->vertsXyz.reserve(worldXyz.size());
+    for (std::size_t i = 0; i + 2 < worldXyz.size(); i += 3) {
+      tin->vertsXyz.push_back(worldXyz[i] - st.drawing.worldDocumentOriginX);
+      tin->vertsXyz.push_back(worldXyz[i + 1] - st.drawing.worldDocumentOriginY);
+      tin->vertsXyz.push_back(worldXyz[i + 2]);
+    }
+    tin->indices = std::move(tris);
+    CadSurface surf;
+    surf.name = name;
+    surf.tin = std::move(tin);
+    st.drawing.cadSurfaces.push_back(std::move(surf));
+    EntityAttributes attr;
+    attr.layer = layer;
+    st.drawing.cadSurfaceAttrs.push_back(attr);
+  };
+  addSurface("EG_Ground",
+             {1000.0, 2000.0, 10.0,
+              1100.0, 2000.0, 12.0,
+              1100.0, 2100.0, 14.0,
+              1000.0, 2100.0, 11.0,
+              1050.0, 2050.0, 15.5},
+             {0, 1, 4,  1, 2, 4,  2, 3, 4,  3, 0, 4},
+             "C-TOPO");
+  addSurface("FG_LShape",
+             {1200.0, 2000.0, 20.0,
+              1300.0, 2000.0, 20.5,
+              1300.0, 2050.0, 21.0,
+              1250.0, 2050.0, 21.2,
+              1250.0, 2100.0, 21.5,
+              1200.0, 2100.0, 20.8},
+             {0, 1, 3,  1, 2, 3,  0, 3, 5,  3, 4, 5},
+             "C-TOPO");
+  addSurface("FG_RingHole",
+             {1400.0, 2000.0, 30.0,
+              1500.0, 2000.0, 30.0,
+              1500.0, 2100.0, 30.0,
+              1400.0, 2100.0, 30.0,
+              1430.0, 2030.0, 32.0,
+              1470.0, 2030.0, 32.0,
+              1470.0, 2070.0, 32.0,
+              1430.0, 2070.0, 32.0},
+             {0, 1, 5,  0, 5, 4,
+              1, 2, 6,  1, 6, 5,
+              2, 3, 7,  2, 7, 6,
+              3, 0, 4,  3, 4, 7},
+             "C-TOPO");
+
+  // 3. Alignments: Line + Arc + Line, plus Line + SpiralIn + Arc + SpiralOut + Line (FreeScs)
+  {
+    alignment::Alignment al;
+    al.name = "CL_Main";
+    al.layer = "C-ROAD-CNTR";
+    al.startingStation = 100.0;
+    const double eastAz = 3.14159265358979323846 * 0.5;
+    REQUIRE(al.AppendTangent({0.0, 0.0}, eastAz, 100.0));
+    REQUIRE(al.AppendCurveByDelta(50.0, 3.14159265358979323846 * 0.5, /*right=*/false));
+    REQUIRE(al.AppendTangent(100.0));
+    st.drawing.alignments.push_back(std::move(al));
+  }
+  {
+    alignment::Alignment al;
+    al.name = "CL_Spiral";
+    al.layer = "C-ROAD-CNTR";
+    al.startingStation = 500.0;
+    const double eastAz = 3.14159265358979323846 * 0.5;
+    REQUIRE(al.AppendTangent({0.0, 300.0}, eastAz, 120.0));
+    REQUIRE(al.AppendSpiral(40.0, 0.0, 100.0, /*right=*/false));
+    REQUIRE(al.AppendCurveByDelta(100.0, 0.6, /*right=*/false));
+    REQUIRE(al.AppendSpiral(40.0, 100.0, 0.0, /*right=*/false));
+    REQUIRE(al.AppendTangent(120.0));
+    st.drawing.alignments.push_back(std::move(al));
+  }
+
+  // 4. Feature lines: open (with elevation point + bulge) and closed (with bulge)
+  {
+    st.drawing.featureLineOffsets = {0, 4, 8};
+    st.drawing.featureLineVerts = {
+        // FL_Open (local coords relative to worldDocumentOrigin)
+        0.0,   -100.0, 10.0,
+        50.0,  -100.0, 11.25,
+        100.0, -100.0, 12.5,
+        140.0, -60.0,  14.0,
+        // FL_Closed
+        200.0, -100.0, 20.0,
+        260.0, -100.0, 20.0,
+        260.0, -40.0,  21.0,
+        200.0, -40.0,  21.0,
+    };
+    st.drawing.featureLineElevPt = {0, 1, 0, 0, 0, 0, 0, 0};
+    st.drawing.featureLineClosed = {0, 1};
+    CadFeatureLineInfo openInfo;
+    openInfo.name = "FL_Open";
+    openInfo.description = "Swale";
+    openInfo.segmentBulges = {0.0, 0.0, 0.25, 0.0};
+    CadFeatureLineInfo closedInfo;
+    closedInfo.name = "FL_Closed";
+    closedInfo.description = "Pad";
+    closedInfo.segmentBulges = {0.0, 0.2, 0.0, 0.0};
+    st.drawing.featureLineInfo = {openInfo, closedInfo};
+    EntityAttributes flAttr;
+    flAttr.layer = "C-GRAD-FRLN";
+    st.drawing.featureLineAttrs = {flAttr, flAttr};
+  }
+  return st;
+}
+
+}  // namespace
+
+TEST_CASE("GoSurvey R2018 DWG exports native Civil 3D COGO points, TIN surfaces, alignments, and feature lines",
+          "[dwg][libredwg][civil3d][civil-export]") {
+  ScratchDir dir("civil3d-native-export-all4");
+  const auto path = (dir.path / "all4-native.dwg").string();
+  const AppCommandState src = MakeAllFourCivil3dObjectsState();
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(src, path.c_str(), log, /*asDxf=*/false));
+
+  // 1. Inspect raw DWG classes/entities to confirm native AECC_* objects (not legacy fallback blocks/polylines).
+  Dwg_Data dwg{};
+  const int readErr = dwg_read_file(path.c_str(), &dwg);
+  REQUIRE(readErr < DWG_ERR_CRITICAL);
+  CHECK((readErr & ~DWG_ERR_UNHANDLEDCLASS) == 0);
+  int cogoCount = 0, tinCount = 0, alignCount = 0, flCount = 0, pfaceCount = 0, poly3dCount = 0;
+  for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
+    const Dwg_Object& o = dwg.object[i];
+    if (o.fixedtype == DWG_TYPE_POLYLINE_PFACE) ++pfaceCount;
+    if (o.fixedtype == DWG_TYPE_POLYLINE_3D) ++poly3dCount;
+    if (o.type >= 500 && o.type - 500 < dwg.num_classes && dwg.dwg_class[o.type - 500].dxfname != nullptr) {
+      const std::string_view cls(dwg.dwg_class[o.type - 500].dxfname);
+      if (cls == "AECC_COGO_POINT") ++cogoCount;
+      else if (cls == "AECC_TIN_SURFACE") ++tinCount;
+      else if (cls == "AECC_ALIGNMENT") ++alignCount;
+      else if (cls == "AECC_FEATURE_LINE") ++flCount;
+    }
+  }
+  CHECK(cogoCount == 3);
+  CHECK(tinCount == 3);
+  CHECK(alignCount == 2);
+  CHECK(flCount == 2);
+  CHECK(pfaceCount == 0);
+  CHECK(poly3dCount == 0);
+  dwg_free(&dwg);
+
+  // 2. Round-trip back through GoSurvey's pure DWG reader (no GoSurvey trailer).
+  AppCommandState reloaded;
+  std::vector<std::string> importLog;
+  REQUIRE(ImportLibreCadFile(reloaded, path.c_str(), importLog, /*asDxf=*/false));
+
+  // COGO points
+  REQUIRE(reloaded.drawing.surveyPoints.size() == 3);
+  auto findPoint = [&](int id) -> const SurveyPoint* {
+    for (const auto& sp : reloaded.drawing.surveyPoints)
+      if (sp.id == id) return &sp;
+    return nullptr;
+  };
+  const SurveyPoint* p1 = findPoint(1);
+  const SurveyPoint* p2 = findPoint(2);
+  const SurveyPoint* p10 = findPoint(10);
+  REQUIRE(p1 != nullptr);
+  REQUIRE(p2 != nullptr);
+  REQUIRE(p10 != nullptr);
+  CHECK(p1->easting + reloaded.drawing.worldDocumentOriginX == Catch::Approx(1100.5).margin(1e-6));
+  CHECK(p1->northing + reloaded.drawing.worldDocumentOriginY == Catch::Approx(2200.25).margin(1e-6));
+  CHECK(p1->elevation == Catch::Approx(15.75).margin(1e-6));
+  CHECK(p1->rawDescription == "IP FOUND");
+  CHECK(p2->rawDescription == "EP");
+  CHECK(p10->rawDescription.empty());
+
+  // TIN surfaces (convex, concave L-shape, and ring with interior hole)
+  REQUIRE(reloaded.drawing.cadSurfaces.size() == 3);
+  auto findSurf = [&](const char* name) -> const CadSurface* {
+    for (const auto& s : reloaded.drawing.cadSurfaces)
+      if (s.name == name) return &s;
+    return nullptr;
+  };
+  const CadSurface* eg = findSurf("EG_Ground");
+  const CadSurface* fg = findSurf("FG_LShape");
+  const CadSurface* hole = findSurf("FG_RingHole");
+  REQUIRE(eg != nullptr);
+  REQUIRE(fg != nullptr);
+  REQUIRE(hole != nullptr);
+  REQUIRE(eg->tin != nullptr);
+  REQUIRE(fg->tin != nullptr);
+  REQUIRE(hole->tin != nullptr);
+  CHECK(eg->tin->vertexCount() == 5);
+  CHECK(eg->triangleCount() == 4);
+  CHECK(fg->tin->vertexCount() == 6);
+  CHECK(fg->triangleCount() == 4);
+  CHECK(hole->tin->vertexCount() == 8);
+  CHECK(hole->triangleCount() == 8);
+
+  // Alignments (Line+Arc+Line and FreeScs Line+Spiral+Arc+Spiral+Line)
+  REQUIRE(reloaded.drawing.alignments.size() == 2);
+  auto findAlign = [&](const char* name) -> const alignment::Alignment* {
+    for (const auto& a : reloaded.drawing.alignments)
+      if (a.name == name) return &a;
+    return nullptr;
+  };
+  const alignment::Alignment* clMain = findAlign("CL_Main");
+  const alignment::Alignment* clSpiral = findAlign("CL_Spiral");
+  REQUIRE(clMain != nullptr);
+  REQUIRE(clSpiral != nullptr);
+  CHECK(clMain->startingStation == Catch::Approx(100.0).margin(1e-6));
+  CHECK(clMain->Entities().size() == 3);
+  CHECK(clMain->Length() == Catch::Approx(src.drawing.alignments[0].Length()).margin(1e-3));
+  CHECK(clSpiral->startingStation == Catch::Approx(500.0).margin(1e-6));
+  CHECK(clSpiral->Entities().size() == 5);
+  CHECK(clSpiral->Length() == Catch::Approx(src.drawing.alignments[1].Length()).margin(1e-2));
+
+  // Feature lines (open with elevation point + bulge, closed with bulge)
+  REQUIRE(reloaded.drawing.featureLineInfo.size() == 2);
+  auto findFl = [&](const char* name) -> int {
+    for (std::size_t i = 0; i < reloaded.drawing.featureLineInfo.size(); ++i)
+      if (reloaded.drawing.featureLineInfo[i].name == name) return static_cast<int>(i);
+    return -1;
+  };
+  const int openIdx = findFl("FL_Open");
+  const int closedIdx = findFl("FL_Closed");
+  REQUIRE(openIdx >= 0);
+  REQUIRE(closedIdx >= 0);
+  CHECK(reloaded.drawing.featureLineInfo[openIdx].description == "Swale");
+  CHECK(reloaded.drawing.featureLineClosed[openIdx] == 0);
+  CHECK(reloaded.drawing.featureLineOffsets[openIdx + 1] - reloaded.drawing.featureLineOffsets[openIdx] == 4);
+  CHECK(reloaded.drawing.featureLineElevPt[reloaded.drawing.featureLineOffsets[openIdx] + 1] == 1);
+  CHECK(reloaded.drawing.featureLineInfo[openIdx].bulgeAt(2) == Catch::Approx(0.25).margin(1e-6));
+  CHECK(reloaded.drawing.featureLineInfo[closedIdx].description == "Pad");
+  CHECK(reloaded.drawing.featureLineClosed[closedIdx] == 1);
+  CHECK(reloaded.drawing.featureLineInfo[closedIdx].bulgeAt(1) == Catch::Approx(0.2).margin(1e-6));
+
+  // 3. DXF export still works cleanly using portable fallback entities (no Civil seed needed).
+  const auto dxfPath = (dir.path / "all4-fallback.dxf").string();
+  std::vector<std::string> dxfLog;
+  REQUIRE(ExportLibreCadFile(src, dxfPath.c_str(), dxfLog, /*asDxf=*/true));
+  CHECK(std::filesystem::file_size(dxfPath) > 0);
+}
+
+TEST_CASE("Write GoSurvey R2018 native Civil 3D export oracle for accoreconsole", "[.][civil3d-export-oracle]") {
+  const char* root = std::getenv("GOSURVEY_ORACLE_DIR");
+  const std::filesystem::path out =
+      root ? std::filesystem::path(root)
+           : std::filesystem::path(GOSURVEY_SAMPLES_DIR).parent_path() / "build" / "artifacts" / "native-civil-oracle";
+  std::filesystem::create_directories(out);
+  const AppCommandState src = MakeAllFourCivil3dObjectsState();
+  std::vector<std::string> log;
+  const auto dwgPath = (out / "gosurvey-exported-all4.dwg").string();
+  REQUIRE(ExportLibreCadFile(src, dwgPath.c_str(), log, /*asDxf=*/false));
 }

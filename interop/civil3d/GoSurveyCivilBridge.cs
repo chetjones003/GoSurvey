@@ -25,6 +25,66 @@ public sealed class GoSurveyCivilBridge : IExtensionApplication
     public void Initialize() { }
     public void Terminate() { }
 
+    [CommandMethod("GOSURVEY_CIVIL_VERIFY")]
+    public void VerifyEditableCivilObjects()
+    {
+        Document document = Application.DocumentManager.MdiActiveDocument;
+        Database database = document.Database;
+        CivilDocument civil = CivilDocument.GetCivilDocument(database);
+        int points = 0, surfaces = 0, alignments = 0, featureLines = 0;
+        using (Transaction transaction = database.TransactionManager.StartTransaction())
+        {
+            foreach (ObjectId id in civil.GetAllPointIds())
+            {
+                CogoPoint point = (CogoPoint)transaction.GetObject(id, OpenMode.ForWrite);
+                const string marker = "GS_NATIVE_VERIFY_POINT";
+                string expected = point.RawDescription == marker ? marker + "_EDIT" : marker;
+                point.RawDescription = expected;
+                if (point.RawDescription != expected)
+                    throw new InvalidOperationException("Civil 3D did not accept the point description edit.");
+                ++points;
+            }
+            foreach (ObjectId id in civil.GetSurfaceIds())
+            {
+                if (transaction.GetObject(id, OpenMode.ForRead) is TinSurface surface)
+                {
+                    VerifyDescriptionEdit(surface);
+                    ++surfaces;
+                }
+            }
+            foreach (ObjectId id in civil.GetAlignmentIds())
+            {
+                Alignment alignment = (Alignment)transaction.GetObject(id, OpenMode.ForRead);
+                VerifyDescriptionEdit(alignment);
+                ++alignments;
+            }
+            BlockTable blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
+            BlockTableRecord model = (BlockTableRecord)transaction.GetObject(
+                blockTable[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+            foreach (ObjectId id in model)
+            {
+                if (transaction.GetObject(id, OpenMode.ForRead) is FeatureLine line)
+                {
+                    VerifyDescriptionEdit(line);
+                    ++featureLines;
+                }
+            }
+            transaction.Abort();
+        }
+        document.Editor.WriteMessage("\nGS_NATIVE_EDITABLE points={0} surfaces={1} alignments={2} featureLines={3}\n",
+            points, surfaces, alignments, featureLines);
+    }
+
+    private static void VerifyDescriptionEdit(Autodesk.Civil.DatabaseServices.Entity entity)
+    {
+        entity.UpgradeOpen();
+        const string marker = "GS_NATIVE_VERIFY_DESCRIPTION";
+        string expected = entity.Description == marker ? marker + "_EDIT" : marker;
+        entity.Description = expected;
+        if (entity.Description != expected)
+            throw new InvalidOperationException("Civil 3D did not accept the native object description edit.");
+    }
+
 #if !GOSURVEY_IMPORT_ONLY
     [CommandMethod("GOSURVEY_CIVIL_EXPORT", CommandFlags.Session)]
     public void ExportCivilObjects()

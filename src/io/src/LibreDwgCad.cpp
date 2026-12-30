@@ -1,6 +1,7 @@
 #include "LibreDwgCad.hpp"
 #include "AcadMtextCodes.hpp"
 #include "LibreDwgCivil.hpp"
+#include "LibreDwgCivilWriter.hpp"
 #include "ProjectPoints.hpp"
 
 #include "AcisSatParser.hpp"
@@ -929,9 +930,9 @@ static bool WriteDwgGeoData(Dwg_Data* dwg, const DwgGeoData& g) {
   obj->supertype = DWG_SUPERTYPE_OBJECT;
   obj->type = static_cast<BITCODE_BS>(classNumber);
   obj->fixedtype = DWG_TYPE_GEODATA;
-  // A new document has DWG_OPTS_IN set, so dwg_free frees both names (as for dwg_add_* objects).
-  obj->name = _strdup("GEODATA");
-  obj->dxfname = _strdup("GEODATA");
+  // Match LibreDWG's string ownership convention: DWG_OPTS_IN frees dxfname on dwg_free.
+  obj->name = (dwg->opts & DWG_OPTS_IN) ? _strdup("GEODATA") : const_cast<char*>("GEODATA");
+  obj->dxfname = (dwg->opts & DWG_OPTS_IN) ? _strdup("GEODATA") : const_cast<char*>("GEODATA");
   obj->tio.object = static_cast<Dwg_Object_Object*>(std::calloc(1, sizeof(Dwg_Object_Object)));
   if (obj->tio.object == nullptr)
     return false;
@@ -1472,6 +1473,23 @@ std::vector<DwgExportLoss> ComputeDwgExportLosses(const AppCommandState& st, Dwg
   return ComputeDwgExportLossesImpl(st, version);
 }
 
+static bool DrawingNeedsNativeCivil3dExport(const AppCommandState& st, bool includeSurveyPoints) {
+  if (includeSurveyPoints && !st.drawing.surveyPoints.empty()) return true;
+  for (const CadSurface& s : st.drawing.cadSurfaces) {
+    if (s.tin != nullptr && s.tin->vertexCount() >= 3 && s.tin->indices.size() >= 3) return true;
+  }
+  for (const alignment::Alignment& al : st.drawing.alignments) {
+    if (!al.Entities().empty()) return true;
+  }
+  for (std::size_t i = 0; i + 1 < st.drawing.featureLineOffsets.size(); ++i) {
+    const int a = st.drawing.featureLineOffsets[i];
+    const int b = st.drawing.featureLineOffsets[i + 1];
+    if (a >= 0 && b - a >= 2 && static_cast<std::size_t>(b) <= st.drawing.featureLineVerts.size() / 3)
+      return true;
+  }
+  return false;
+}
+
 bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
                         bool asDxf) {
   const std::lock_guard<std::mutex> lock(LibreDwgFileMutex());
@@ -1489,7 +1507,11 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
   const DrawingContent::SourceDrawing& source = st.drawing.sourceDrawing;
   const bool imperial = source.present ? source.measurement == 0
                                        : (st.drawing.drawingInsUnits == 1 || st.drawing.drawingInsUnits == 2);
-  Dwg_Data* dwg = dwg_new_Document(libVer, imperial ? 1 : 0, /*loglevel=*/0);
+  const bool useCivilSeed = !asDxf && outputVersion == DwgSaveVersion::R2018 &&
+                            DrawingNeedsNativeCivil3dExport(st, !ProjectOwnsActiveTabPoints(st));
+  Dwg_Data* dwg = useCivilSeed ? libredwgcivil::LoadNativeCivil3dSeedDwg() : nullptr;
+  if (dwg == nullptr)
+    dwg = dwg_new_Document(libVer, imperial ? 1 : 0, /*loglevel=*/0);
   if (dwg == nullptr) {
     log.push_back("CAD export — LibreDWG could not create a drawing.");
     return false;
@@ -1512,6 +1534,8 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
     dwg->header_vars.LUPREC = static_cast<BITCODE_BS>(source.linearPrecision);
     dwg->header_vars.LIMMIN = {source.limitsMin[0], source.limitsMin[1]};
     dwg->header_vars.LIMMAX = {source.limitsMax[0], source.limitsMax[1]};
+  } else if (useCivilSeed && !imperial && st.drawing.drawingInsUnits != 0) {
+    dwg->header_vars.MEASUREMENT = 1;
   }
   dwg->header_vars.PDMODE = static_cast<BITCODE_BS>(st.drawing.pdMode);  // REQ-456 / issue #1010
   dwg->header_vars.PDSIZE = st.drawing.pdSize;

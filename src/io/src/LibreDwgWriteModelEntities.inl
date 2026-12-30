@@ -41,14 +41,36 @@ static bool AppendDwgAnnotationScaleObject(Dwg_Data* dwg, const CadAnnotationSca
 static void WriteDwgScaleDictionary(Dwg_Data* dwg, const char* name, const std::vector<BITCODE_HV>& handles) {
   if (handles.empty())
     return;
-  Dwg_Object_DICTIONARY* list = dwg_add_DICTIONARY(dwg, name, nullptr, 0);
-  int error = 0;
-  const Dwg_Object* listObj = list != nullptr ? dwg_obj_generic_to_object(list, &error) : nullptr;
-  if (listObj == nullptr || error != 0)
-    return;
+  Dwg_Object_DICTIONARY* list = nullptr;
+  const Dwg_Object* listObj = nullptr;
+  if (BITCODE_H existing = dwg_find_dictionary(dwg, name)) {
+    Dwg_Object* existingObj = dwg_resolve_handle_silent(dwg, existing->absolute_ref);
+    if (existingObj != nullptr && existingObj->fixedtype == DWG_TYPE_DICTIONARY &&
+        existingObj->tio.object != nullptr) {
+      list = existingObj->tio.object->tio.DICTIONARY;
+      listObj = existingObj;
+    }
+  }
+  if (list == nullptr) {
+    list = dwg_add_DICTIONARY(dwg, name, nullptr, 0);
+    int error = 0;
+    listObj = list != nullptr ? dwg_obj_generic_to_object(list, &error) : nullptr;
+    if (listObj == nullptr || error != 0)
+      return;
+  }
   const BITCODE_RLL listHandle = listObj->handle.value;
+  std::unordered_set<std::string> usedKeys;
+  for (BITCODE_BL k = 0; k < list->numitems; ++k) {
+    if (list->texts != nullptr && list->texts[k] != nullptr)
+      usedKeys.insert(FromT(dwg, list->texts[k]));
+  }
+  size_t nextKey = 0;
   for (size_t i = 0; i < handles.size(); ++i) {
-    const std::string key = "A" + std::to_string(i);
+    std::string key;
+    do {
+      key = "A" + std::to_string(nextKey++);
+    } while (usedKeys.count(key) != 0);
+    usedKeys.insert(key);
     if (dwg_add_DICTIONARY_item(list, key.c_str(), handles[i]) == nullptr)
       continue;
     Dwg_Object* scaleObj = dwg_resolve_handle_silent(dwg, handles[i]);
@@ -71,10 +93,33 @@ static void WriteAnnotationScalesFromState(const AppCommandState& st, Dwg_Data* 
     return;
   if (LibreDwgVersionFromExport(outputVersion) < R_2007)
     return;
+  std::unordered_map<std::string, BITCODE_HV> existingScales;
+  bool unitScaleMarked = false;
+  if (BITCODE_H existingList = dwg_find_dictionary(dwg, "ACAD_SCALELIST")) {
+    Dwg_Object* listObj = dwg_resolve_handle_silent(dwg, existingList->absolute_ref);
+    if (listObj != nullptr && listObj->fixedtype == DWG_TYPE_DICTIONARY && listObj->tio.object != nullptr &&
+        listObj->tio.object->tio.DICTIONARY != nullptr) {
+      const Dwg_Object_DICTIONARY* dict = listObj->tio.object->tio.DICTIONARY;
+      for (BITCODE_BL k = 0; k < dict->numitems; ++k) {
+        if (dict->itemhandles == nullptr || dict->itemhandles[k] == nullptr) continue;
+        Dwg_Object* scObj = dwg_resolve_handle_silent(dwg, dict->itemhandles[k]->absolute_ref);
+        if (scObj == nullptr || scObj->fixedtype != DWG_TYPE_SCALE || scObj->tio.object == nullptr ||
+            scObj->tio.object->tio.SCALE == nullptr)
+          continue;
+        const Dwg_Object_SCALE* sc = scObj->tio.object->tio.SCALE;
+        if (sc->name != nullptr) existingScales.emplace(FromT(dwg, sc->name), scObj->handle.value);
+        if (sc->is_unit_scale) unitScaleMarked = true;
+      }
+    }
+  }
   size_t nWritten = 0;
   std::vector<BITCODE_HV> listed;
-  bool unitScaleMarked = false;
   for (const CadAnnotationScale& s : st.drawing.annotationScales) {
+    if (const auto it = existingScales.find(s.name); it != existingScales.end()) {
+      if (annotCtx != nullptr && it->second != 0)
+        DwgExportAnnotContextRegisterScale(annotCtx, s.name, it->second);
+      continue;
+    }
     BITCODE_HV scaleHandle = 0;
     if (AppendDwgAnnotationScaleObject(dwg, s, &scaleHandle)) {
       ++nWritten;
@@ -128,6 +173,8 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
   };
 
   const bool r2018Write = LibreDwgVersionFromExport(outputVersion) >= R_2018;
+  const bool nativeCivil = !asDxf && outputVersion == DwgSaveVersion::R2018 &&
+                           libredwgcivil::HasNativeCivil3dSeed(dwg);
 
   DwgExportAnnotContext annotCtx;
   DwgExportAnnotContextInit(&annotCtx, dwg, LibreDwgVersionFromExport(outputVersion) >= R_2010);
@@ -770,9 +817,39 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     WriteBlockRefInsertToHeader(hdr, tw, st, ref, AttrAt(st.drawing.cadBlockRefAttrs, i), st.drawing.worldDocumentOriginX,
                                 st.drawing.worldDocumentOriginY, &fldCtx);
   }
-  // Ordinary DWG blocks carry point identity while their marker geometry follows the drawing's
-  // style. Write them after symbol definitions, which styled markers can reference as nested INSERTs.
+  auto resolveCivilLayerHandle = [&](const std::string& layerName) -> uint64_t {
+    const std::string name = layerName.empty() ? std::string("0") : layerName;
+    if (LowerAscii(name) != "0")
+      EnsureExportLayer(tw, name);
+    if (BITCODE_H h = dwg_find_tablehandle(dwg, name.c_str(), "LAYER"); h != nullptr && h->absolute_ref != 0)
+      return h->absolute_ref;
+    if (BITCODE_H h0 = dwg_find_tablehandle(dwg, "0", "LAYER"); h0 != nullptr && h0->absolute_ref != 0)
+      return h0->absolute_ref;
+    return 0;
+  };
+  // R2018 DWG export writes native editable Civil 3D AECC_COGO_POINT entities registered in
+  // AECC_POINT_NODE / _All Points. Older DWG versions and DXF fall back to GOSURVEY_POINT blocks.
   if (!st.drawing.surveyPoints.empty() && !ProjectOwnsActiveTabPoints(st)) {
+    std::size_t nativeCogoOut = 0;
+    if (nativeCivil) {
+      std::vector<libredwgcivil::NativeCogoPointInput> cogoInputs;
+      cogoInputs.reserve(st.drawing.surveyPoints.size());
+      for (const SurveyPoint& sp : st.drawing.surveyPoints) {
+        libredwgcivil::NativeCogoPointInput in;
+        in.number = sp.id;
+        in.worldX = sp.easting + st.drawing.worldDocumentOriginX;
+        in.worldY = sp.northing + st.drawing.worldDocumentOriginY;
+        in.worldZ = sp.elevation;
+        in.rawDescription = !sp.rawDescription.empty() ? sp.rawDescription : sp.description;
+        in.labelVisible = !sp.labelSuppressed && sp.labelStyle != SurveyPointLabelStyle::None &&
+                          SurveyPointLabelVisible(sp, st.drawing.surveyPointStyles) &&
+                          SurveyPointNamedLabelVisible(sp, st.drawing.surveyPointLabelStyles);
+        in.layerHandle = resolveCivilLayerHandle(sp.layer);
+        cogoInputs.push_back(std::move(in));
+      }
+      nativeCogoOut = libredwgcivil::WriteNativeCivil3dCogoPoints(dwg, ModelHeader(dwg), cogoInputs, log);
+    }
+    if (nativeCogoOut == 0) {
     std::unordered_map<std::string, uint64_t> pointBlocks;
     for (const SurveyPoint& point : st.drawing.surveyPoints) {
       const auto* style = FindSurveyPointStyle(st.drawing.surveyPointStyles, point.styleName);
@@ -835,16 +912,53 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       apply(resolve()->parent, &attrs);
       if (styled) resolve()->parent->ltype_scale = style->displayComponents[0].linetypeScale;
     }
+    }
   }
-  // Feature lines use 3D polylines for interoperable display. The GoSurvey trailer preserves
-  // editable segments, and XDATA carries names and descriptions for other readers.
+  // R2018 DWG export writes native editable siteless Civil 3D AECC_FEATURE_LINE entities.
+  // Older DWG versions and DXF fall back to 3D polylines + XDATA.
   std::vector<ray3d::Vec3> featurePath;
+  std::size_t nativeFeatureLinesOut = 0;
+  uint32_t nativeFeatureLineUnique = 0;
   for (size_t i = 0; i + 1 < st.drawing.featureLineOffsets.size(); ++i) {
     const int a = st.drawing.featureLineOffsets[i];
     const int b = st.drawing.featureLineOffsets[i + 1];
     if (a < 0 || b <= a || b - a < 2 ||
         static_cast<size_t>(b) > st.drawing.featureLineVerts.size() / 3)
       continue;
+    if (nativeCivil) {
+      const bool closedFl = i < st.drawing.featureLineClosed.size() && st.drawing.featureLineClosed[i] != 0;
+      const auto* flInfo = i < st.drawing.featureLineInfo.size() ? &st.drawing.featureLineInfo[i] : nullptr;
+      libredwgcivil::FeatureLineRecord rec;
+      rec.closed = closedFl;
+      const std::size_t count = static_cast<std::size_t>(b - a);
+      rec.vertices.reserve(count);
+      for (std::size_t k = 0; k < count; ++k) {
+        const std::size_t vi = static_cast<std::size_t>(a) + k;
+        libredwgcivil::FeatureLineVertex v;
+        v.point.x = st.drawing.featureLineVerts[vi * 3 + 0] + st.drawing.worldDocumentOriginX;
+        v.point.y = st.drawing.featureLineVerts[vi * 3 + 1] + st.drawing.worldDocumentOriginY;
+        v.point.z = st.drawing.featureLineVerts[vi * 3 + 2];
+        v.elevationPoint = vi < st.drawing.featureLineElevPt.size() && st.drawing.featureLineElevPt[vi] != 0;
+        v.bulge = flInfo != nullptr ? flInfo->bulgeAt(k) : 0.0;
+        if (!closedFl && k + 1 == count) {
+          v.elevationPoint = false;
+          v.bulge = 0.0;
+        }
+        if (k == 0) v.elevationPoint = false;
+        rec.vertices.push_back(v);
+      }
+      const EntityAttributes* flAttrs = AttrAt(st.drawing.featureLineAttrs, i);
+      const uint64_t layerH = resolveCivilLayerHandle(flAttrs ? flAttrs->layer : std::string());
+      if (libredwgcivil::WriteNativeCivil3dFeatureLine(
+              dwg, ModelHeader(dwg), rec,
+              flInfo ? std::string_view(flInfo->name) : std::string_view{},
+              flInfo ? std::string_view(flInfo->description) : std::string_view{},
+              layerH, nativeFeatureLineUnique)) {
+        ++nativeFeatureLineUnique;
+        ++nativeFeatureLinesOut;
+        continue;
+      }
+    }
     const bool closed = i < st.drawing.featureLineClosed.size() && st.drawing.featureLineClosed[i] != 0;
     const auto* info = i < st.drawing.featureLineInfo.size() ? &st.drawing.featureLineInfo[i] : nullptr;
     SamplePlanBulgeChain(st.drawing.featureLineVerts.data() + static_cast<size_t>(a) * 3,
@@ -865,11 +979,25 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     if (info && (!info->name.empty() || !info->description.empty()))
       AppendGosurveyStringEed(dwg, pl->parent, {info->name, info->description});
   }
-  // REQ-496.2 / issue #121: an alignment is exported as ORDINARY AutoCAD LINE and ARC entities (and one LWPOLYLINE
-  // per spiral) on its layer, tagged with its name in GOSURVEY XDATA, so any DWG reader draws it without Recover.
-  // GoSurvey's own reopen prefers the lossless ADR-044 trailer; without it (a drawing AutoCAD saved) the tagged
-  // entities are re-read as a REQ-485 conversion (ImportTaggedAlignments), starting where the first one says.
+  if (nativeFeatureLinesOut > 0)
+    log.push_back("DWG export — wrote " + std::to_string(nativeFeatureLinesOut) +
+                  " native Civil 3D feature line(s).");
+  // R2018 DWG export writes native editable Civil 3D AECC_ALIGNMENT entities.
+  // Older DWG versions and DXF fall back to ordinary AutoCAD LINE/ARC/LWPOLYLINE + GOSURVEY XDATA.
+  std::size_t nativeAlignmentsOut = 0;
+  uint32_t nativeAlignmentUnique = 0;
   for (const alignment::Alignment& al : st.drawing.alignments) {
+    if (nativeCivil) {
+      const uint64_t layerH = resolveCivilLayerHandle(al.layer);
+      if (libredwgcivil::WriteNativeCivil3dAlignment(dwg, ModelHeader(dwg), al,
+                                                     st.drawing.worldDocumentOriginX,
+                                                     st.drawing.worldDocumentOriginY,
+                                                     layerH, nativeAlignmentUnique)) {
+        ++nativeAlignmentUnique;
+        ++nativeAlignmentsOut;
+        continue;
+      }
+    }
     EntityAttributes alAttrs{};
     alAttrs.layer = al.layer;
     if (!al.layer.empty() && !EnsureExportLayer(tw, al.layer)) alAttrs.layer.clear();  // then on "0"
@@ -906,6 +1034,9 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       (void)AppendGosurveyStringEed(dwg, parent, tag);  // the entity stands without its tag; only a re-read loses it
     }
   }
+  if (nativeAlignmentsOut > 0)
+    log.push_back("DWG export — wrote " + std::to_string(nativeAlignmentsOut) +
+                  " native Civil 3D alignment(s).");
   for (size_t i = 0; i < st.drawing.userEllipses.size(); ++i) {
     const CadEllipse el = EllipseForExchange(st.drawing.userEllipses[i]);
     dwg_point_3d c{};
@@ -950,8 +1081,27 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     }
   }
   size_t nTinOut = 0;
+  size_t nativeTinOut = 0;
+  uint32_t nativeTinUnique = 0;
   for (size_t si = 0; si < st.drawing.cadSurfaces.size(); ++si) {
     const EntityAttributes* at = si < st.drawing.cadSurfaceAttrs.size() ? &st.drawing.cadSurfaceAttrs[si] : nullptr;
+    if (nativeCivil && st.drawing.cadSurfaces[si].tin != nullptr) {
+      const CadSurface& surf = st.drawing.cadSurfaces[si];
+      libredwgcivil::NativeTinSurfaceInput tinInput;
+      tinInput.name = surf.name;
+      tinInput.vertsXyz = surf.tin->vertsXyz.data();
+      tinInput.vertCount = static_cast<std::size_t>(surf.tin->vertexCount());
+      tinInput.indices = surf.tin->indices.data();
+      tinInput.indexCount = surf.tin->indices.size();
+      tinInput.originX = st.drawing.worldDocumentOriginX;
+      tinInput.originY = st.drawing.worldDocumentOriginY;
+      tinInput.layerHandle = resolveCivilLayerHandle(at ? at->layer : std::string());
+      if (libredwgcivil::WriteNativeCivil3dTinSurface(dwg, ModelHeader(dwg), tinInput, nativeTinUnique)) {
+        ++nativeTinUnique;
+        ++nativeTinOut;
+        continue;
+      }
+    }
     const bool asPface = pfaceExports == 0;
     if (dwg_mesh_export::WriteCadSurfaceTin(st, st.drawing.cadSurfaces[si], hdr, &tw, at, dwg, &matCtx, asPface)) {
       ++nTinOut;
@@ -959,6 +1109,9 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         ++pfaceExports;
     }
   }
+  if (nativeTinOut > 0)
+    log.push_back("DWG export — wrote " + std::to_string(nativeTinOut) +
+                  " native Civil 3D TIN surface(s).");
   if (nMeshOut + nTinOut > 0)
     log.push_back("CAD export — wrote " + std::to_string(nMeshOut + nTinOut) +
                   " POLYLINE_PFACE mesh(es) (issue #611).");

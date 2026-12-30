@@ -92,6 +92,13 @@ struct TableWriter {
     auto it = ltypes.find(key);
     if (it != ltypes.end())
       return ObjectAt(it->second);
+    if (BITCODE_H existing = dwg_find_tablehandle(dwg, name.c_str(), "LTYPE")) {
+      Dwg_Object* obj = dwg_resolve_handle_silent(dwg, existing->absolute_ref);
+      if (obj != nullptr && obj->fixedtype == DWG_TYPE_LTYPE && obj->tio.object != nullptr) {
+        ltypes[key] = obj->index;
+        return obj;
+      }
+    }
     Dwg_Object_LTYPE* lt = dwg_add_LTYPE(dwg, name.c_str());
     if (lt == nullptr || lt->parent == nullptr)
       return nullptr;
@@ -167,7 +174,12 @@ struct TableWriter {
         Dwg_Object* object = ObjectAt(existing->second);
         if (object != nullptr && object->tio.object != nullptr)
           ly = object->tio.object->tio.LAYER;
-      } else {
+      } else if (BITCODE_H existingRef = dwg_find_tablehandle(dwg, row.name.c_str(), "LAYER")) {
+        Dwg_Object* object = dwg_resolve_handle_silent(dwg, existingRef->absolute_ref);
+        if (object != nullptr && object->fixedtype == DWG_TYPE_LAYER && object->tio.object != nullptr)
+          ly = object->tio.object->tio.LAYER;
+      }
+      if (ly == nullptr) {
         ly = dwg_add_LAYER(dwg, row.name.c_str());
       }
       if (ly == nullptr || ly->parent == nullptr)
@@ -421,7 +433,15 @@ struct TableWriter {
     const std::initializer_list<const char*> alignments = {"Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"};
     for (const auto& style : state.drawing.tableStyles) {
       if (style.name.empty()) continue;
-      auto* record = dwg_add_TABLESTYLE(dwg, style.name.c_str());
+      Dwg_Object_TABLESTYLE* record = nullptr;
+      if (BITCODE_H dictRef = dwg_find_dictionary(dwg, "ACAD_TABLESTYLE")) {
+        if (BITCODE_H existingRef = dwg_find_dicthandle(dwg, dictRef, style.name.c_str())) {
+          Dwg_Object* obj = dwg_resolve_handle_silent(dwg, existingRef->absolute_ref);
+          if (obj != nullptr && obj->fixedtype == DWG_TYPE_TABLESTYLE && obj->tio.object != nullptr)
+            record = obj->tio.object->tio.TABLESTYLE;
+        }
+      }
+      if (record == nullptr) record = dwg_add_TABLESTYLE(dwg, style.name.c_str());
       if (!record) continue;
       record->flow_direction = StyleProperty(style.props, "direction", "Down") == "Up" ? 1 : 0;
       record->horiz_cell_margin = StyleNumber(style.props, "Data.horizontalMargin", .06) * mup;
@@ -575,6 +595,13 @@ static bool EnsureExportLayer(TableWriter& tw, const std::string& layerName) {
   if (tw.dwg == nullptr || layerName.empty()) return false;
   const std::string layerKey = LowerAscii(layerName);
   if (tw.layers.find(layerKey) != tw.layers.end()) return true;
+  if (BITCODE_H existingRef = dwg_find_tablehandle(tw.dwg, layerName.c_str(), "LAYER")) {
+    Dwg_Object* object = dwg_resolve_handle_silent(tw.dwg, existingRef->absolute_ref);
+    if (object != nullptr && object->fixedtype == DWG_TYPE_LAYER && object->tio.object != nullptr) {
+      tw.layers[layerKey] = object->index;
+      return true;
+    }
+  }
   Dwg_Object_LAYER* addedLayer = dwg_add_LAYER(tw.dwg, layerName.c_str());
   if (addedLayer == nullptr || addedLayer->parent == nullptr) return false;
   // AutoCAD treats ACI 0 as an invalid layer color.

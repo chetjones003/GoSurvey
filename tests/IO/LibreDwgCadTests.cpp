@@ -425,6 +425,7 @@ TEST_CASE("ExportDwgFile writes a built TIN surface as POLYLINE_PFACE (issue #61
   ScratchDir dir("dwg-tin-export");
   const auto p = (dir.path / "tin.dwg").string();
   AppCommandState st;
+  st.dwgExportVersion = DwgSaveVersion::R2010;  // POLYLINE_PFACE fallback path (R2018 writes native AECC_TIN_SURFACE)
   st.drawing.cadSurfaces.push_back(MakeUnitSquareSurface());
   st.drawing.cadSurfaceAttrs.push_back(EntityAttributes{});
   std::vector<std::string> log;
@@ -440,6 +441,7 @@ TEST_CASE("ExportDwgFile survives repeated save with two TIN surfaces (issue #66
       std::filesystem::path(GOSURVEY_SAMPLES_DIR) / "surface-demo.dwg";
   REQUIRE(std::filesystem::exists(demo));
   AppCommandState st;
+  st.dwgExportVersion = DwgSaveVersion::R2010;  // POLYLINE_PFACE / 3DFACE stress path (R2018 writes native AECC_TIN_SURFACE)
   std::vector<std::string> log;
   REQUIRE(ImportDwgFile(st, demo.u8string().c_str(), log));
   INFO("imported, creating first surface");
