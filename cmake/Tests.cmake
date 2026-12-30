@@ -105,7 +105,9 @@ if(GOSURVEY_BUILD_FULL_TESTS AND GOSURVEY_BUILD_APP)
   gosurvey_tool_output_dir(GoSurveyFullTests)
   add_dependencies(GoSurveyFullTests GoSurveyQt)
   # The real editor window, off screen, for what only the window shows.
-  add_executable(GoSurveyQtTests tests/qt/PropertiesPanelMeasurementTests.cpp)
+  add_executable(GoSurveyQtTests
+    tests/qt/PropertiesPanelMeasurementTests.cpp
+    tests/qt/FilePickerTests.cpp)
   target_include_directories(GoSurveyQtTests PRIVATE src src/commands src/qt src/qt/include)
   target_link_libraries(GoSurveyQtTests PRIVATE gosurvey_qt_frontend GoSurvey::Engine GoSurvey::OcrFontRaster Catch2::Catch2WithMain)
   target_compile_definitions(GoSurveyQtTests PRIVATE

@@ -9,7 +9,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QFont>
 #include <QFormLayout>
@@ -510,7 +510,7 @@ void EditorWindow::ShowSurveyReports() {
     });
     connect(save, &QPushButton::clicked, this, [this, tabs] {
       auto* page = qobject_cast<QPlainTextEdit*>(tabs->currentWidget()); if (!page) return;
-      const auto path = QFileDialog::getSaveFileName(this, "Save survey report", tabs->tabText(tabs->currentIndex()), "Text and CSV (*.txt *.csv);;All files (*)");
+      const auto path = QtFilePicker::getSaveFileName(this, "Save survey report", tabs->tabText(tabs->currentIndex()), "Text and CSV (*.txt *.csv);;All files (*)");
       if (path.isEmpty()) return;
       QSaveFile file(path); const auto bytes = page->toPlainText().toUtf8();
       if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
@@ -544,6 +544,8 @@ void EditorWindow::ShowSurveyReports() {
 }
 
 void EditorWindow::ShowPointTransfer(bool importing) {
+  const QString importTitle = QStringLiteral("Import survey points");
+  const QString fileFilter = QStringLiteral("Point files (*.csv *.txt);;All files (*)");
   m_ModalOpen = true;
   QDialog dialog(this); dialog.setObjectName(importing ? "importSurveyPoints" : "exportSurveyPoints");
   dialog.setWindowTitle(importing ? "Import Survey Points" : "Export Survey Points"); dialog.resize(680, 460);
@@ -559,7 +561,9 @@ void EditorWindow::ShowPointTransfer(bool importing) {
   path->setObjectName("pointFilePath");
   path->setPlaceholderText(importing ? "Choose a CSV or TXT survey point file..." : "Choose destination CSV or TXT file...");
   fileRow->addWidget(path, 1);
-  auto* browse = new QPushButton("Browse…", &dialog); fileRow->addWidget(browse); fields->addRow("CSV / TXT file", fileRow);
+  auto* browse = new QPushButton("Browse…", &dialog);
+  browse->setObjectName("browsePointFile");
+  fileRow->addWidget(browse); fields->addRow("CSV / TXT file", fileRow);
   auto* order = new QComboBox(&dialog); order->setObjectName("pointColumnOrder");
   order->addItems({"P, N, E, Z, D", "P, E, N, Z, D", "N, E, Z (assign point numbers)", "E, N, Z (assign point numbers)"});
   order->setCurrentIndex(importing ? m_State.surveyImportCsvLayoutIdx : m_State.surveyExportCsvLayoutIdx);
@@ -623,8 +627,8 @@ void EditorWindow::ShowPointTransfer(bool importing) {
   connect(header, &QCheckBox::toggled, &dialog, refresh);
   connect(reload, &QPushButton::clicked, &dialog, refresh);
   connect(browse, &QPushButton::clicked, &dialog, [&] {
-    const auto file = importing ? QFileDialog::getOpenFileName(&dialog, "Import survey points", path->text(), "Point files (*.csv *.txt);;All files (*)") :
-        QFileDialog::getSaveFileName(&dialog, "Export survey points", path->text(), "Point files (*.csv *.txt);;All files (*)");
+    const auto file = importing ? QtFilePicker::getOpenFileName(&dialog, importTitle, {}, fileFilter) :
+        QtFilePicker::getSaveFileName(&dialog, "Export survey points", path->text(), fileFilter);
     if (!file.isEmpty()) { path->setText(file); debounce->stop(); refresh(); }
   });
   connect(apply, &QPushButton::clicked, &dialog, [&] {
@@ -637,8 +641,11 @@ void EditorWindow::ShowPointTransfer(bool importing) {
       const bool imported = SurveyCsvImportFile(m_State, m_Log, autoF2f->isChecked());
       summary->setPlainText(QString::fromUtf8(m_State.surveyImportPreviewValidation.c_str())); apply->setEnabled(false);
       if (!imported) summary->appendPlainText("Import did not complete. Check the command history for details.");
-      else if (m_State.drawing.fieldToFinish.autoRebuild && !RunFullFieldReview(m_State).empty())
-        m_State.showFieldReviewDock = true;
+      else {
+        QtFilePicker::RememberOpenFile(importTitle, fileFilter, QFileInfo(path->text()).absoluteFilePath());
+        if (m_State.drawing.fieldToFinish.autoRebuild && !RunFullFieldReview(m_State).empty())
+          m_State.showFieldReviewDock = true;
+      }
     } else {
       if (!sync()) return;
       if (QFileInfo::exists(path->text()) && QMessageBox::question(&dialog, "Replace point file", "Replace the existing point file?", QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;

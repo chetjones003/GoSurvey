@@ -6,7 +6,7 @@
 #include <QComboBox>
 #include <QDebug>
 #include <QDockWidget>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QImage>
 #include <QLabel>
@@ -50,7 +50,7 @@ void PdfWindow::ShowSidePage(int index) {
 
 void PdfWindow::BeginCompare() {
   if (!m_Document) { QMessageBox::information(this, "Compare revisions", "Open the base PDF before comparing revisions."); return; }
-  const QString path = QFileDialog::getOpenFileName(this, "Choose revision PDF", {}, "PDF (*.pdf)");
+  const QString path = QtFilePicker::getOpenFileName(this, "Choose revision PDF", {}, "PDF (*.pdf)");
   if (path.isEmpty()) return;
   if (QFileInfo(path).absoluteFilePath() == QString::fromStdWString(m_Document->Path().wstring())) {
     QMessageBox::warning(this, "Compare revisions", "Choose a different PDF file for the revision."); return;
@@ -553,7 +553,7 @@ void PdfWindow::SaveCompareChanges() {
     if (QMessageBox::warning(m_ComparePanel, "Low-confidence alignment", "This alignment may be wrong. Save these findings anyway?",
           QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
   }
-  const QString path = QFileDialog::getSaveFileName(m_ComparePanel, "Save findings as PDF", {}, "PDF (*.pdf)");
+  const QString path = QtFilePicker::getSaveFileName(m_ComparePanel, "Save findings as PDF", {}, "PDF (*.pdf)");
   if (path.isEmpty()) return;
   const auto dest = path.endsWith(".pdf", Qt::CaseInsensitive) ? path : path + ".pdf";
   const auto marks = pdfdiff::RegionsToMarkups(m_Compare->changes, m_Compare->revisionPage, m_Compare->transform.Inverse());

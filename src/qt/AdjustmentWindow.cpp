@@ -19,7 +19,7 @@
 #include <QToolButton>
 #include <QUrl>
 #include <QFile>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -1254,7 +1254,7 @@ void AdjustmentWindow::changeEvent(QEvent* event) {
 
 void AdjustmentWindow::Import() {
   if (IsBusy()) return;
-  const QStringList paths = QFileDialog::getOpenFileNames(this, "Import observations", {},
+  const QStringList paths = QtFilePicker::getOpenFileNames(this, "Import observations", {},
       "Survey observations (*.gstrav *.gsdat *.gstc *.fbk *.dat *.rw5 *.jxl *.xml);;All files (*)");
   if (!paths.isEmpty()) OpenPaths(paths);
 }
@@ -2177,7 +2177,7 @@ bool AdjustmentWindow::Save(bool saveAs) {
   QString path = m_Path;
   if (saveAs || path.isEmpty()) {
     QString filter = "Traverse session (*.gstrav)";
-    path = QFileDialog::getSaveFileName(this, "Save traverse", path,
+    path = QtFilePicker::getSaveFileName(this, "Save traverse", path,
         "Traverse session (*.gstrav);;Command text (*.gsdat)", &filter);
     if (path.isEmpty()) return false;
     if (QFileInfo(path).suffix().isEmpty()) path += filter.contains("gstrav") ? ".gstrav" : ".gsdat";
@@ -2264,7 +2264,7 @@ void AdjustmentWindow::ExportReport() {
     QMessageBox::information(this, "Export report", "Run a successful adjustment first."); return;
   }
   QString filter = "Text report (*.txt)";
-  QString path = QFileDialog::getSaveFileName(this, "Export report", {},
+  QString path = QtFilePicker::getSaveFileName(this, "Export report", {},
       "Text report (*.txt);;Rich text (*.rtf);;PDF (*.pdf)", &filter);
   if (path.isEmpty()) return;
   if (QFileInfo(path).suffix().isEmpty()) path += filter.contains("pdf") ? ".pdf" : filter.contains("rtf") ? ".rtf" : ".txt";
@@ -2298,7 +2298,7 @@ void AdjustmentWindow::ExportReportAs(const QString& extension) {
   const QString ext = extension.toLower();
   const QString filter = ext == "pdf" ? "PDF report (*.pdf)" :
       ext == "rtf" ? "Rich text report (*.rtf)" : "Text report (*.txt)";
-  QString path = QFileDialog::getSaveFileName(this, "Export " + ext.toUpper() + " report", {}, filter);
+  QString path = QtFilePicker::getSaveFileName(this, "Export " + ext.toUpper() + " report", {}, filter);
   if (path.isEmpty()) return;
   if (QFileInfo(path).suffix().isEmpty()) path += "." + ext;
   QString error;

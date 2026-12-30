@@ -9,7 +9,7 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QMenu>
@@ -139,7 +139,7 @@ TurnoverDialog::TurnoverDialog(TurnoverOptions options, TurnoverActions actions,
     Later([this, index] { m_Actions.pickPackage(index); });
   });
   connect(add, &QPushButton::clicked, this, [this] {
-    const QStringList paths = QFileDialog::getOpenFileNames(this, "Choose files to put in the package");
+    const QStringList paths = QtFilePicker::getOpenFileNames(this, "Choose files to put in the package");
     if (!paths.isEmpty()) Later([this, paths] { m_Actions.addFiles(paths); });
   });
   connect(m_Shell.action, &QPushButton::clicked, this, &TurnoverDialog::Create);
@@ -180,7 +180,7 @@ void TurnoverDialog::ReadNext() {
 }
 
 void TurnoverDialog::PickLogo() {
-  const QString path = QFileDialog::getOpenFileName(this, "Choose your logo", {}, CompanyLogoFilter());
+  const QString path = QtFilePicker::getOpenFileName(this, "Choose your logo", {}, CompanyLogoFilter());
   if (path.isEmpty()) return;
   QString problem;
   const QImage logo = ReadCompanyLogo(path, &problem);

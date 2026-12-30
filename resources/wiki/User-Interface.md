@@ -20,6 +20,12 @@ project it is in; a DWG drawing that is in none offers **Make a project from thi
 path, and drawings by name or path, or switch to the list view to scan the details. **Getting started**
 walks through a first drawing. **User guide** opens the documentation index.
 
+## File picker
+
+Use **Quick Access** on the left to reach the folders you pin in Windows File Explorer. The sidebar also shows your home folder and the drives under **This PC**.
+
+When no folder is supplied, the picker opens in the last folder used for that action. For example, **Import points** returns to the folder where you last chose a point file. If there is no saved folder or it is unavailable, the picker opens in your Windows home folder. Canceling the picker keeps the previous folder.
+
 ## Title bar
 
 Select **GoSurvey** or press `Alt+F` to open the application menu. With a drawing open, the

@@ -9,7 +9,7 @@
 #include "GoSurvey/Pdf/PdfDimAudit.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include <QAction>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QImage>
 #include <QLabel>
 #include <QMessageBox>
@@ -492,7 +492,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     return made;
   };
   auto* openAction = makeAction("pdfOpenAction", "Open...", "file-open.svg", "Open a PDF", [this] {
-    const auto path = QFileDialog::getOpenFileName(this, "Open PDF", {}, "PDF (*.pdf)");
+    const auto path = QtFilePicker::getOpenFileName(this, "Open PDF", {}, "PDF (*.pdf)");
     if (!path.isEmpty()) Open(path);
   });
   auto* saveAsAction = makeAction("pdfSaveAsAction", "Save As...", "file-save-as.svg", "Save a copy with the annotations", [this] { SaveAs(); });
@@ -1957,7 +1957,7 @@ bool PdfWindow::SaveFile(const QString& path, QString& error) {
 
 void PdfWindow::SaveAs() {
   if (!m_Document) return;
-  QString path = QFileDialog::getSaveFileName(this, "Save annotated PDF as", {}, "PDF (*.pdf)");
+  QString path = QtFilePicker::getSaveFileName(this, "Save annotated PDF as", {}, "PDF (*.pdf)");
   if (path.isEmpty()) return;
   if (!path.endsWith(".pdf", Qt::CaseInsensitive)) path += ".pdf";
   StartSaveAs(path);
@@ -2752,7 +2752,7 @@ void PdfWindow::SplitPages() {
   if (!accepted) return;
   const auto pages = pdfview::ParsePageList(text.toUtf8().toStdString(), m_Document->PageCount());
   if (!pages.error.empty()) { QMessageBox::warning(this, "Extract pages", QString::fromUtf8(pages.error.c_str())); return; }
-  const auto path = QFileDialog::getSaveFileName(this, "Save extracted pages", {}, "PDF (*.pdf)");
+  const auto path = QtFilePicker::getSaveFileName(this, "Save extracted pages", {}, "PDF (*.pdf)");
   if (path.isEmpty()) return;
   const auto error = pdfview::SplitPdf(m_Document->Path(), pages.pages, std::filesystem::path(path.toStdWString()));
   if (!error.empty()) QMessageBox::warning(this, "Extract pages", QString::fromUtf8(error.c_str()));

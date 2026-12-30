@@ -12,7 +12,7 @@
 #include "GoSurvey/Pdf/PdfDocument.hpp"
 
 #include <QDialog>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -224,7 +224,7 @@ void EditorWindow::AddPdfToProjectFromDisk() {
     QMessageBox::information(this, "Add PDF to project", "Open a project first.");
     return;
   }
-  const QString path = QFileDialog::getOpenFileName(this, "Add PDF to project", {}, "PDF (*.pdf)");
+  const QString path = QtFilePicker::getOpenFileName(this, "Add PDF to project", {}, "PDF (*.pdf)");
   if (path.isEmpty()) return;
   const std::string utf8 = path.toUtf8().toStdString();
   const std::size_t logged = m_Log.size();
@@ -651,7 +651,7 @@ void EditorWindow::ShowPdfAttachDialog() {
     startStripThumbLoad();
   };
   connect(browse, &QPushButton::clicked, &dialog, [&] {
-    const QString selected = QFileDialog::getOpenFileName(&dialog, "Select PDF", pathEdit->text(), "PDF files (*.pdf)");
+    const QString selected = QtFilePicker::getOpenFileName(&dialog, "Select PDF", pathEdit->text(), "PDF files (*.pdf)");
     if (!selected.isEmpty()) { pathEdit->setText(selected); load(); }
   });
   connect(pathEdit, &QLineEdit::editingFinished, &dialog, load);

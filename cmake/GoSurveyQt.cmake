@@ -168,6 +168,7 @@ set_source_files_properties(
   src/qt/EditorPointCloudChecks.cpp
   src/qt/EditorPointCloudFit.cpp
   src/qt/SvgIconEngine.cpp
+  src/qt/QtFileDialogs.cpp  # The Windows Shell headers must stay out of the unity batch.
   src/qt/ReleaseNotes.cpp  # Batched after files that include windows.h, whose macros break EditorWindow.hpp.
   src/renderer/src/ViewportRenderer.cpp src/renderer/src/ViewportDevice.cpp
   src/renderer/src/ViewportHatchPass.cpp src/renderer/src/ViewportThumbnailCapture.cpp

@@ -11,7 +11,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -101,7 +101,7 @@ void EditorWindow::PromptImportRw5RawObservations() {
   }
 
   m_ModalOpen = true;
-  const QString file = QFileDialog::getOpenFileName(
+  const QString file = QtFilePicker::getOpenFileName(
       this, "Import RW5 Raw Observations", {}, "Carlson / TDS RW5 Files (*.rw5 *.raw);;All files (*)");
   m_ModalOpen = false;
   if (file.isEmpty()) return;
@@ -625,7 +625,7 @@ void EditorWindow::ShowRawObservationsWindow(int focusPointId) {
   connect(auditTable, &QTableWidget::itemSelectionChanged, &dlg, populateAuditDeltas);
 
   connect(importBtn, &QPushButton::clicked, &dlg, [this, &dlg, repopulate] {
-    const QString file = QFileDialog::getOpenFileName(
+    const QString file = QtFilePicker::getOpenFileName(
         &dlg, "Import RW5 Raw Observations", {}, "Carlson / TDS RW5 Files (*.rw5 *.raw);;All files (*)");
     if (file.isEmpty()) return;
     std::string err;

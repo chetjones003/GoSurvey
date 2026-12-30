@@ -66,7 +66,7 @@
 #include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QFile>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QFormLayout>
@@ -1193,8 +1193,7 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
       return false;
     }
     const QString initial = path.isEmpty() ? QString::fromUtf8(m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.c_str()) : path;
-    QFileDialog dialog(this, "Save Drawing As", initial);
-    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    QtFilePicker dialog(this, "Save Drawing As", initial, {}, QFileDialog::AnyFile, QFileDialog::AcceptSave);
     const QString dxfFilter = "AutoCAD 2018 ASCII DXF (*.dxf)";
     const auto applySuffix = [&dialog, dxfFilter](const QString& filter) {
       dialog.setDefaultSuffix(filter == dxfFilter ? "dxf" : "dwg");
@@ -1384,12 +1383,10 @@ bool EditorWindow::SaveDrawingTemplate() {
     baseName = QFileInfo(QString::fromUtf8(m_State.activeDocFilePath.c_str())).completeBaseName();
   if (baseName.isEmpty()) baseName = "Drawing Template";
   const QString initialPath = QString::fromStdWString((templateDirectory / (baseName + ".gst").toStdWString()).wstring());
-  QFileDialog dialog(this, "Save as Template", initialPath, "GoSurvey template (*.gst)");
+  QtFilePicker dialog(this, "Save as Template", initialPath, "GoSurvey template (*.gst)",
+                      QFileDialog::AnyFile, QFileDialog::AcceptSave);
   dialog.setObjectName("saveDrawingTemplateDialog");
-  dialog.setAcceptMode(QFileDialog::AcceptSave);
-  dialog.setFileMode(QFileDialog::AnyFile);
   dialog.setDefaultSuffix("gst");
-  dialog.setOption(QFileDialog::DontUseNativeDialog, true);
 
   m_ModalOpen = true;
   const bool accepted = dialog.exec() == QDialog::Accepted;

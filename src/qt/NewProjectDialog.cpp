@@ -10,7 +10,7 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
@@ -172,7 +172,7 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
   });
   connect(m_FolderCheck, &QTimer::timeout, this, [this] { Validate(); });
   connect(browse, &QPushButton::clicked, this, [this] {
-    const QString folder = QFileDialog::getExistingDirectory(this, "Choose the folder to save the project in", m_Folder->text());
+    const QString folder = QtFilePicker::getExistingDirectory(this, "Choose the folder to save the project in", m_Folder->text());
     if (folder.isEmpty()) return;
     m_Folder->setText(QDir::toNativeSeparators(folder));
     Validate();
@@ -212,7 +212,7 @@ NewProjectDialog::NewProjectDialog(NewProjectOptions options, NewProjectActions 
     SettingsChanged();
   });
   connect(add, &QPushButton::clicked, this, [this] {
-    AddFiles(QFileDialog::getOpenFileNames(this, "Choose files to bring in", m_Folder->text(),
+    AddFiles(QtFilePicker::getOpenFileNames(this, "Choose files to bring in", m_Folder->text(),
         "Survey files (*.dwg *.csv *.txt *.pdf *.e57 *.las *.laz *.pts *.ptx);;All files (*)"));
   });
   connect(m_Shell.action, &QPushButton::clicked, this, &NewProjectDialog::Create);

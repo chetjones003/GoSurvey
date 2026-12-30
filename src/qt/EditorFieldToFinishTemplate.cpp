@@ -10,7 +10,7 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDoubleSpinBox>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -1311,7 +1311,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   });
 
   auto doExport = [&](const QString& title, const QString& defaultName, const QString& filter) {
-    const QString file = QFileDialog::getSaveFileName(&dialog, title, defaultName, filter);
+    const QString file = QtFilePicker::getSaveFileName(&dialog, title, defaultName, filter);
     if (file.isEmpty()) return;
     QString err;
     if (ExportFieldToFinishLibraryToFile(file, buildCleanLibrary(), &err)) {
@@ -1336,7 +1336,7 @@ void EditorWindow::ShowFieldToFinishTemplateCreator() {
   });
 
   connect(importAnyBtn, &QPushButton::clicked, &dialog, [&] {
-    const QString file = QFileDialog::getOpenFileName(
+    const QString file = QtFilePicker::getOpenFileName(
         &dialog, "Import Template Set or Code Library", templatesDir,
         "All supported templates (*.xlsx *.csv *.json *.fld *.fdb_x *.f2f_x *.xml);;"
         "Excel / Google Sheets Workbook (*.xlsx);;"

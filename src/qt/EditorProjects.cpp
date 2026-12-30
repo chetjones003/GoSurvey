@@ -25,7 +25,7 @@
 #include "GoSurvey/Survey/CoordinateSystems.hpp"
 #include <QApplication>
 #include <QDateTime>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QPushButton>
@@ -281,7 +281,7 @@ void EditorWindow::ShowAddDrawing(std::uint32_t projectUid, const QString& selec
   }
   QString sourcePath = selectedPath;
   if (sourcePath.isEmpty())
-    sourcePath = QFileDialog::getOpenFileName(this, "Choose drawing to add", {}, "Drawings (*.dwg)");
+    sourcePath = QtFilePicker::getOpenFileName(this, "Choose drawing to add", {}, "Drawings (*.dwg)");
   if (sourcePath.isEmpty()) return;
 
   AddDrawingPlan plan;
@@ -692,8 +692,10 @@ void ShowInFolder(const QString& path) {
 QString PickMissingFile(QWidget* parent, const QString& listed) {
   const QFileInfo old(listed);
   const QString suffix = old.suffix();
-  return QFileDialog::getOpenFileName(parent, "Find " + old.fileName(), {},
-                                      suffix.isEmpty() ? QString("All files (*)") : QString("%1 files (*.%2)").arg(suffix.toUpper(), suffix));
+  QtFilePicker dialog(parent, "Find missing file", {},
+                      suffix.isEmpty() ? QString("All files (*)") : QString("%1 files (*.%2)").arg(suffix.toUpper(), suffix));
+  dialog.setWindowTitle("Find " + old.fileName());
+  return dialog.exec() == QDialog::Accepted ? dialog.selectedFiles().value(0) : QString();
 }
 
 /// What the project functions reported after the first \p from lines of \p log, for the user.
@@ -1566,7 +1568,7 @@ void EditorWindow::ShowProjectShare(std::uint32_t uid) {
 void EditorWindow::OpenPackedProject(const QString& given) {
   if (RefuseDrawingChangeDuringBlockEdit("Open project")) return;
   const QString pack = !given.isEmpty() ? given
-                                        : QFileDialog::getOpenFileName(this, "Choose the file you were sent", {}, "GoSurvey project to share (*.gspack)");
+                                        : QtFilePicker::getOpenFileName(this, "Choose the file you were sent", {}, "GoSurvey project to share (*.gspack)");
   if (pack.isEmpty()) return;
   QString folder;  // beside the project worked in last
   for (const auto& entry : recent::Load(RecentProjectStorePath())) {
