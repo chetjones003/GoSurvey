@@ -109,8 +109,8 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
     world(fr.vertsXyz[0], fr.vertsXyz[1], fr.vertsXyz[2], &w0);
     hatchElev = ray3d::Dot({w0.x, w0.y, w0.z}, hatchOcs.zAxis);
   }
-  std::vector<Dwg_Object*> pathObjs;
-  pathObjs.reserve(fr.loopStart.size());
+  std::vector<BITCODE_BL> pathObjIds;
+  pathObjIds.reserve(fr.loopStart.size());
   bool pathsOk = true;
   for (size_t li = 0; li < fr.loopStart.size(); ++li) {
     const int begin = fr.loopStart[li];
@@ -151,10 +151,22 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       lw->flag = static_cast<BITCODE_BS>(lw->flag | 1);
     }
     lw->parent->invisible = 1;
-    pathObjs.push_back(&dwg->object[lw->parent->objid]);
+    pathObjIds.push_back(lw->parent->objid);
   }
-  if (!pathsOk || pathObjs.size() != fr.loopStart.size())
+  if (!pathsOk || pathObjIds.size() != fr.loopStart.size())
     return false;
+  // Snapshot each Dwg_Object header before dwg_add_HATCH: API_ADD_ENTITY(HATCH) can
+  // reallocate dwg->object[] before dwg_add_HATCH inspects pathobjs[i].
+  std::vector<Dwg_Object> pathSnapshots;
+  pathSnapshots.reserve(pathObjIds.size());
+  std::vector<const Dwg_Object*> pathObjs;
+  pathObjs.reserve(pathObjIds.size());
+  for (BITCODE_BL objId : pathObjIds) {
+    if (objId >= dwg->num_objects) return false;
+    pathSnapshots.push_back(dwg->object[objId]);
+  }
+  for (const Dwg_Object& snap : pathSnapshots)
+    pathObjs.push_back(&snap);
 
   const bool solid = fr.isSolid();
   const char* patName = solid ? "SOLID" : fr.patternName.c_str();
@@ -162,7 +174,7 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
     patName = "ANSI31";
   Dwg_Entity_HATCH* hatch = dwg_add_HATCH(
       hdr, 1, patName, false, static_cast<unsigned>(pathObjs.size()),
-      const_cast<const Dwg_Object**>(pathObjs.data()));
+      pathObjs.data());
   if (hatch == nullptr)
     return false;
   hatch->elevation = hatchTilted ? hatchElev : (fr.vertsXyz.size() >= 3 ? fr.vertsXyz[2] : 0.0);

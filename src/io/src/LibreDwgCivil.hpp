@@ -35,6 +35,16 @@ struct FeatureLineRecord {
   bool closed = false;
 };
 
+struct CivilGeometryBits {
+  std::vector<unsigned char> bytes;
+  std::size_t bitCount = 0;
+};
+
+/// Encodes the topology section of a standalone AECC_FEATURE_STYLE record.
+/// The caller supplies the surrounding object fields, string stream and handles.
+[[nodiscard]] std::optional<CivilGeometryBits> EncodeFeatureLineTopology(
+    const FeatureLineRecord& record, bool hasRelativeSurface);
+
 [[nodiscard]] std::optional<FeatureLineText> DecodeFeatureLineText(
     const unsigned char* bytes, std::size_t bitCount, std::size_t stringStart, std::size_t stringBitCount);
 [[nodiscard]] std::optional<FeatureLineRecord> DecodeFeatureLineGeometry(
@@ -137,6 +147,10 @@ struct PointStyleRecord {
 [[nodiscard]] std::optional<std::vector<PointLocation>> DecodePointNodeLocations(
     const unsigned char* bytes, std::size_t bitCount);
 
+/// Writes the revision prefix and coordinate table for the AECC_POINT_NODE shared by COGO points.
+[[nodiscard]] std::optional<CivilGeometryBits> EncodePointNodeLocations(
+    const std::vector<PointLocation>& points);
+
 /// Returns point-number and marker-style-handle pairs from a supported point node. handleStart is
 /// a bit offset; commonHandles is the number of leading handles preceding style handles. Returns no
 /// value if point records, references, or handle data are invalid or truncated.
@@ -170,6 +184,9 @@ struct PointStyleRecord {
 [[nodiscard]] std::optional<int> DecodeCogoPointNumber(const unsigned char* unknownBits,
                                                        std::size_t unknownBitCount);
 
+/// Encodes the compact point number at bit 18 in an AECC_COGO_POINT custom record.
+[[nodiscard]] std::optional<CivilGeometryBits> EncodeCogoPointNumber(int number);
+
 /// Reads the versioned proxy-graphics stream attached to an unmodeled Civil 3D entity and returns
 /// each 3D-polyline primitive as an independent vertex chain. These chains are a display fallback;
 /// they are not treated as the entity's editable Civil 3D definition.
@@ -191,6 +208,21 @@ struct TinSurfaceIdentity {
   std::optional<uint32_t> revision;
   std::u16string name;
 };
+
+struct TinTableVertex {
+  CadPoint point;
+  std::array<uint32_t, 2> auxiliaryWords{};
+};
+
+struct TinTableTriangle {
+  std::array<uint32_t, 3> vertices{};
+  std::array<uint32_t, 3> neighbors{UINT32_MAX, UINT32_MAX, UINT32_MAX};
+  uint32_t flags = 0;
+};
+
+/// Encodes the native TIN vertex and triangle tables, including the input superstructure.
+[[nodiscard]] std::optional<CivilGeometryBits> EncodeTinTables(
+    const std::vector<TinTableVertex>& vertices, const std::vector<TinTableTriangle>& triangles);
 
 /// Reads Civil 3D AECC_TIN_SURFACE payloads with the supported vertex and triangle table layout.
 /// The optional identity receives the revision and name when they can be recovered.
@@ -364,6 +396,11 @@ struct AlignmentSubEntityRecord {
   uint32_t spiralType = 256;  ///< 256 = Clothoid.
   bool clockwise = true;
 };
+
+/// Encodes the geometry fields of one alignment sub-entity, including its decoder-recognized
+/// prefix. The caller supplies the alignment's outer record and reference streams.
+[[nodiscard]] std::optional<CivilGeometryBits> EncodeAlignmentSubEntity(
+    const AlignmentSubEntityRecord& entity);
 
 struct AlignmentDesignSpeedRecord {
   double rawStation = 0.0;
