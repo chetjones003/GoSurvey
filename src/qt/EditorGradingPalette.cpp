@@ -1,11 +1,14 @@
 #include "EditorWindow.hpp"
+#include "QtTheme.hpp"
 #include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGridLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -15,6 +18,7 @@
 #include <QPen>
 #include <QPalette>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSize>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
@@ -193,72 +197,120 @@ void EditorWindow::ShowGradingTools() {
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setModal(false);
   dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
-  auto* layout = new QVBoxLayout(dialog);
-  layout->setAlignment(Qt::AlignTop);
-  layout->setSpacing(4);
+  auto* rootLayout = new QVBoxLayout(dialog);
+  rootLayout->setContentsMargins(12, 8, 12, 8);
+  rootLayout->setSpacing(6);
+
   auto* intro = new QHBoxLayout;
+  intro->setSpacing(10);
   auto* introIcon = new QLabel(dialog);
-  introIcon->setPixmap(GradingIcon(dialog, PaletteGlyph::Surface).pixmap(QSize(32, 32)));
+  introIcon->setPixmap(GradingIcon(dialog, PaletteGlyph::Surface).pixmap(QSize(28, 28)));
   introIcon->setAccessibleName("Grading tools");
   auto* introText = new QVBoxLayout;
+  introText->setSpacing(2);
   auto* heading = new QLabel("Create or update a grading", dialog);
   heading->setObjectName("gradingIntroHeading");
   QFont headingFont = heading->font();
   headingFont.setBold(true);
+  headingFont.setPointSizeF(headingFont.pointSizeF() + 1.0);
   heading->setFont(headingFont);
-  auto* guidance = new QLabel("Select a feature line, then choose a surface or a numeric target.\n"
-                              "Use a group to manage related grading results and infill.", dialog);
+  auto* guidance = new QLabel("Select a feature line, choose a surface or numeric target, and manage groups or named criteria.", dialog);
   guidance->setObjectName("gradingIntroGuidance");
   guidance->setWordWrap(true);
+  QtSetTone(guidance, "quiet");
   introText->addWidget(heading);
   introText->addWidget(guidance);
   intro->addWidget(introIcon, 0, Qt::AlignTop);
   intro->addLayout(introText, 1);
-  layout->addLayout(intro);
-  auto* targetHelp = new QLabel(dialog);
+  rootLayout->addLayout(intro);
+
+  // Scrollable two-column body so compact viewports or high-DPI scaling never crush inputs.
+  auto* scroll = new QScrollArea(dialog);
+  scroll->setObjectName("gradingPaletteScroll");
+  scroll->setWidgetResizable(true);
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+  scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+  auto* body = new QWidget(scroll);
+  auto* columns = new QHBoxLayout(body);
+  columns->setContentsMargins(0, 0, 0, 0);
+  columns->setSpacing(12);
+
+  auto* inputsBox = new QGroupBox("Grading inputs", body);
+  inputsBox->setObjectName("gradingInputsGroup");
+  auto* inputsLayout = new QVBoxLayout(inputsBox);
+  inputsLayout->setContentsMargins(10, 10, 10, 8);
+  inputsLayout->setSpacing(6);
+
+  auto* targetHelp = new QLabel(inputsBox);
   targetHelp->setObjectName("gradingTargetHelp");
   targetHelp->setWordWrap(true);
-  layout->addWidget(targetHelp);
+  QtSetTone(targetHelp, "quiet");
+
   auto* status = new QLabel(dialog);
   status->setObjectName("gradingStatus");
   status->setWordWrap(true);
   status->setText("Ready. Choose a baseline or grading result to begin.");
+
   auto* form = new QFormLayout;
-  auto* line = new QComboBox(dialog); line->setObjectName("gradingFeatureLine");
+  form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+  form->setHorizontalSpacing(10);
+  form->setVerticalSpacing(6);
+  auto* line = new QComboBox(inputsBox); line->setObjectName("gradingFeatureLine");
+  line->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  line->setMinimumContentsLength(10);
   RefreshFeatureLines(*this, line, m_State.selection.size() == 1 &&
       m_State.selection.front().type == SelectedEntity::Type::FeatureLine &&
       m_State.selection.front().index >= 0 && static_cast<size_t>(m_State.selection.front().index) < m_State.drawing.featureLineAttrs.size()
           ? m_State.drawing.featureLineAttrs[static_cast<size_t>(m_State.selection.front().index)].id : 0);
-  auto* target = new QComboBox(dialog); target->setObjectName("gradingTarget");
+  auto* target = new QComboBox(inputsBox); target->setObjectName("gradingTarget");
   target->addItem(GradingIcon(dialog, PaletteGlyph::Surface), "Surface");
   target->addItem(GradingIcon(dialog, PaletteGlyph::Distance), "Distance");
   target->addItem(GradingIcon(dialog, PaletteGlyph::Absolute), "Absolute elevation");
   target->addItem(GradingIcon(dialog, PaletteGlyph::Relative), "Relative elevation");
   target->setIconSize(QSize(16, 16));
-  auto* surface = new QComboBox(dialog); surface->setObjectName("gradingSurface");
+  auto* surface = new QComboBox(inputsBox); surface->setObjectName("gradingSurface");
+  surface->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  surface->setMinimumContentsLength(10);
   RefreshSurfaces(*this, surface);
-  auto* value = new FullPrecisionSpinBox(dialog); value->setObjectName("gradingTargetValue");
+  auto* value = new FullPrecisionSpinBox(inputsBox); value->setObjectName("gradingTargetValue");
   value->setRange(-1.0e9, 1.0e9); value->setValue(10.0);
-  auto* valueLabel = new QLabel("Target value", dialog); valueLabel->setObjectName("gradingValueLabel");
-  auto* grade = new FullPrecisionSpinBox(dialog); grade->setObjectName("gradingDistanceGrade");
+  value->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  value->setMinimumWidth(96);
+  auto* valueLabel = new QLabel("Target value", inputsBox); valueLabel->setObjectName("gradingValueLabel");
+  auto* grade = new FullPrecisionSpinBox(inputsBox); grade->setObjectName("gradingDistanceGrade");
   grade->setRange(-10000.0, 10000.0); grade->setValue(-2.0);
-  auto* cut = new QLineEdit(ExactText(m_State.gradingCutRun) + ":1", dialog); cut->setObjectName("gradingCutSlope");
-  auto* cutLabel = new QLabel("Cut slope (H:V)", dialog);
-  auto* fill = new QLineEdit(ExactText(m_State.gradingFillRun) + ":1", dialog); fill->setObjectName("gradingFillSlope");
-  auto* fillLabel = new QLabel("Fill slope (H:V)", dialog);
-  auto* side = new QComboBox(dialog); side->setObjectName("gradingSide"); side->addItems({"Left", "Right"});
-  auto* group = new QLineEdit(dialog); group->setObjectName("gradingGroupName"); group->setPlaceholderText("Group name");
-  form->addRow("Baseline or result", line); form->addRow("Target", target);
-  form->addRow("Target surface", surface); form->addRow(valueLabel, value);
-  form->addRow("Distance grade (%)", grade); form->addRow(cutLabel, cut);
-  form->addRow(fillLabel, fill); form->addRow("Open baseline side", side);
-  form->addRow("Grading group", group);
-  auto* inputsHeading = new QLabel("Grading inputs", dialog);
-  QFont sectionFont = inputsHeading->font();
-  sectionFont.setBold(true);
-  inputsHeading->setFont(sectionFont);
-  layout->addWidget(inputsHeading);
-  layout->addLayout(form);
+  grade->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  grade->setMinimumWidth(96);
+  auto* cut = new QLineEdit(ExactText(m_State.gradingCutRun) + ":1", inputsBox); cut->setObjectName("gradingCutSlope");
+  cut->setMinimumWidth(56);
+  cut->setToolTip("Cut slope (H:V), for example 2:1 or 3:1.");
+  auto* fill = new QLineEdit(ExactText(m_State.gradingFillRun) + ":1", inputsBox); fill->setObjectName("gradingFillSlope");
+  fill->setMinimumWidth(56);
+  fill->setToolTip("Fill slope (H:V), for example 3:1.");
+  auto* slopesRow = new QHBoxLayout;
+  slopesRow->setContentsMargins(0, 0, 0, 0);
+  slopesRow->setSpacing(6);
+  auto* cutPrefix = new QLabel("Cut", inputsBox);
+  QtSetTone(cutPrefix, "quiet");
+  auto* fillPrefix = new QLabel("Fill", inputsBox);
+  QtSetTone(fillPrefix, "quiet");
+  slopesRow->addWidget(cutPrefix);
+  slopesRow->addWidget(cut, 1);
+  slopesRow->addWidget(fillPrefix);
+  slopesRow->addWidget(fill, 1);
+  auto* side = new QComboBox(inputsBox); side->setObjectName("gradingSide"); side->addItems({"Left", "Right"});
+  form->addRow("Baseline or result", line);
+  form->addRow("Target", target);
+  form->addRow("Target surface", surface);
+  form->addRow(valueLabel, value);
+  form->addRow("Distance grade (%)", grade);
+  form->addRow("Slopes (H:V)", slopesRow);
+  form->addRow("Open baseline side", side);
+  inputsLayout->addLayout(form);
+  inputsLayout->addWidget(targetHelp);
+  inputsLayout->addStretch(1);
   auto updateFields = [surface, value, valueLabel, grade, targetHelp](int index) {
     surface->setEnabled(index == 0);
     value->setEnabled(index != 0);
@@ -294,7 +346,7 @@ void EditorWindow::ShowGradingTools() {
   };
   QObject::connect(line, qOverload<int>(&QComboBox::currentIndexChanged), dialog, populateInputs);
   populateInputs(line->currentIndex());
-  auto paletteIsCurrent = [this, dialog, line, surface, status, target, value, grade, cut, fill, side, group]() {
+  auto paletteIsCurrent = [this, dialog, line, surface, status, target, value, grade, cut, fill, side]() {
     const auto generation = dialog->property("documentGeneration").toULongLong();
     if (generation == m_DocumentGeneration) return true;
     RefreshFeatureLines(*this, line, 0);
@@ -309,19 +361,22 @@ void EditorWindow::ShowGradingTools() {
       presets->setCurrentIndex(-1);
     }
     if (auto* name = dialog->findChild<QLineEdit*>("gradingPresetName")) name->clear();
+    if (auto* group = dialog->findChild<QLineEdit*>("gradingGroupName")) group->clear();
     target->setCurrentIndex(0); value->setValue(10.0); grade->setValue(-2.0);
     cut->setText(ExactText(m_State.gradingCutRun) + ":1");
     fill->setText(ExactText(m_State.gradingFillRun) + ":1");
-    side->setCurrentIndex(0); group->clear();
+    side->setCurrentIndex(0);
     dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
     status->setText("Drawing changed. Select a feature line again.");
     return false;
   };
 
-  auto* create = new QPushButton(GradingIcon(dialog, PaletteGlyph::Apply), "Create / Rebuild", dialog); create->setObjectName("gradingApply");
+  auto* create = new QPushButton(GradingIcon(dialog, PaletteGlyph::Apply), "Create / Rebuild", inputsBox);
+  create->setObjectName("gradingApply");
+  create->setProperty("primary", true);
   create->setToolTip("Create a grading result or rebuild the selected result with these inputs.");
   create->setAccessibleName("Create or rebuild grading");
-  layout->addWidget(create);
+  inputsLayout->addWidget(create);
   QObject::connect(create, &QPushButton::clicked, dialog, [this, line, target, surface, value, grade, cut, fill, side, status, populateInputs, paletteIsCurrent] {
     if (!paletteIsCurrent()) return;
     const std::uint64_t selectedId = CurrentFeatureId(line);
@@ -359,14 +414,103 @@ void EditorWindow::ShowGradingTools() {
     status->setText(m_Log.empty() ? "No grading result." : QString::fromUtf8(m_Log.back().c_str()));
   });
 
-  auto* copyRow = new QHBoxLayout;
-  auto* copyBaseline = new QComboBox(dialog); copyBaseline->setObjectName("gradingCopyBaseline");
+  auto* rightCol = new QVBoxLayout;
+  rightCol->setSpacing(8);
+
+  auto* groupBox = new QGroupBox("Group and boundary tools", body);
+  groupBox->setObjectName("gradingGroupToolsBox");
+  auto* groupLayout = new QVBoxLayout(groupBox);
+  groupLayout->setContentsMargins(10, 10, 10, 8);
+  groupLayout->setSpacing(6);
+  auto* groupRow = new QHBoxLayout;
+  groupRow->setContentsMargins(0, 0, 0, 0);
+  groupRow->setSpacing(8);
+  auto* groupLabel = new QLabel("Grading group", groupBox);
+  auto* group = new QLineEdit(groupBox);
+  group->setObjectName("gradingGroupName");
+  group->setPlaceholderText("Group name");
+  groupRow->addWidget(groupLabel);
+  groupRow->addWidget(group, 1);
+  groupLayout->addLayout(groupRow);
+  auto* actions = new QGridLayout;
+  actions->setSpacing(6);
+  auto* add = new QPushButton(GradingIcon(dialog, PaletteGlyph::Add), "Add member", groupBox); add->setObjectName("gradingAdd");
+  auto* remove = new QPushButton(GradingIcon(dialog, PaletteGlyph::Remove), "Remove member", groupBox); remove->setObjectName("gradingRemove");
+  auto* infill = new QPushButton(GradingIcon(dialog, PaletteGlyph::Infill), "Add infill", groupBox); infill->setObjectName("gradingInfill");
+  auto* list = new QPushButton(GradingIcon(dialog, PaletteGlyph::List), "List group", groupBox); list->setObjectName("gradingList");
+  auto* erase = new QPushButton(GradingIcon(dialog, PaletteGlyph::Delete), "Delete line", groupBox); erase->setObjectName("gradingDelete");
+  add->setToolTip("Add the selected grading result to the named group.");
+  remove->setToolTip("Remove the selected member from the named group.");
+  infill->setToolTip("Add the selected closed feature line as infill in the named group.");
+  list->setToolTip("Show members of the named grading group.");
+  erase->setToolTip("Delete the selected feature line and update any groups that contain it.");
+  for (auto* button : {add, remove, infill, list, erase}) button->setIconSize(QSize(16, 16));
+  actions->addWidget(add, 0, 0);
+  actions->addWidget(remove, 0, 1);
+  actions->addWidget(infill, 1, 0);
+  actions->addWidget(list, 1, 1);
+  actions->addWidget(erase, 2, 0, 1, 2);
+  groupLayout->addLayout(actions);
+  rightCol->addWidget(groupBox);
+
+  auto* presetBox = new QGroupBox("Named criteria", body);
+  presetBox->setObjectName("gradingPresetsBox");
+  auto* presetLayout = new QVBoxLayout(presetBox);
+  presetLayout->setContentsMargins(10, 10, 10, 8);
+  presetLayout->setSpacing(6);
+  auto* presetPickRow = new QHBoxLayout;
+  presetPickRow->setSpacing(6);
+  auto* presetName = new QLineEdit(presetBox); presetName->setObjectName("gradingPresetName");
+  presetName->setPlaceholderText("Preset name");
+  auto* presets = new QComboBox(presetBox); presets->setObjectName("gradingPreset");
+  presets->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  presets->setMinimumContentsLength(8);
+  presetPickRow->addWidget(presetName, 1);
+  presetPickRow->addWidget(presets, 1);
+  presetLayout->addLayout(presetPickRow);
+  auto* presetBtnRow = new QHBoxLayout;
+  presetBtnRow->setSpacing(6);
+  auto* savePreset = new QPushButton("Save", presetBox); savePreset->setObjectName("gradingPresetSave");
+  auto* updatePreset = new QPushButton("Update", presetBox); updatePreset->setObjectName("gradingPresetUpdate");
+  auto* deletePreset = new QPushButton("Delete", presetBox); deletePreset->setObjectName("gradingPresetDelete");
+  presetBtnRow->addWidget(savePreset);
+  presetBtnRow->addWidget(updatePreset);
+  presetBtnRow->addWidget(deletePreset);
+  presetLayout->addLayout(presetBtnRow);
+  auto* createFromPreset = new QPushButton(GradingIcon(dialog, PaletteGlyph::Apply), "Create new result from preset", presetBox);
+  createFromPreset->setObjectName("gradingPresetCreate");
+  createFromPreset->setToolTip("Create a separate grading result on the selected ordinary baseline using the chosen preset.");
+  presetLayout->addWidget(createFromPreset);
+  rightCol->addWidget(presetBox);
+
+  auto* copyBox = new QGroupBox("Copy criteria", body);
+  copyBox->setObjectName("gradingCopyBox");
+  auto* copyLayout = new QHBoxLayout(copyBox);
+  copyLayout->setContentsMargins(10, 10, 10, 8);
+  copyLayout->setSpacing(6);
+  auto* copyBaseline = new QComboBox(copyBox); copyBaseline->setObjectName("gradingCopyBaseline");
+  copyBaseline->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  copyBaseline->setMinimumContentsLength(8);
   RefreshFeatureLines(*this, copyBaseline, 0);
-  auto* copyCreate = new QPushButton("Copy criteria to new baseline", dialog);
+  auto* copyCreate = new QPushButton("Copy to baseline", copyBox);
   copyCreate->setObjectName("gradingCopyCreate");
   copyCreate->setToolTip("Copy the selected grading's criteria and create a separate result on the chosen baseline.");
-  copyRow->addWidget(copyBaseline, 1); copyRow->addWidget(copyCreate);
-  layout->addLayout(copyRow);
+  copyLayout->addWidget(copyBaseline, 1);
+  copyLayout->addWidget(copyCreate);
+  rightCol->addWidget(copyBox);
+  rightCol->addStretch(1);
+
+  columns->addWidget(inputsBox, 11);
+  columns->addLayout(rightCol, 10);
+  scroll->setWidget(body);
+  rootLayout->addWidget(scroll, 1);
+
+  auto* statusRule = new QFrame(dialog);
+  statusRule->setFrameShape(QFrame::HLine);
+  statusRule->setFrameShadow(QFrame::Plain);
+  rootLayout->addWidget(statusRule);
+  rootLayout->addWidget(status);
+
   QObject::connect(copyCreate, &QPushButton::clicked, dialog,
       [this, line, copyBaseline, target, surface, value, grade, cut, fill, side, status, create, paletteIsCurrent] {
     if (!paletteIsCurrent()) return;
@@ -400,19 +544,6 @@ void EditorWindow::ShowGradingTools() {
     create->click();
   });
 
-  auto* presetHeading = new QLabel("Named criteria", dialog);
-  presetHeading->setFont(sectionFont);
-  layout->addWidget(presetHeading);
-  auto* presetHelp = new QLabel("Choose a preset to load its values. Create From Preset always makes a new result on an ordinary baseline; Create / Rebuild can update the selected result.", dialog);
-  presetHelp->setWordWrap(true);
-  layout->addWidget(presetHelp);
-  auto* presetRow = new QHBoxLayout;
-  auto* presetName = new QLineEdit(dialog); presetName->setObjectName("gradingPresetName");
-  presetName->setPlaceholderText("Preset name");
-  auto* presets = new QComboBox(dialog); presets->setObjectName("gradingPreset");
-  auto* savePreset = new QPushButton("Save", dialog); savePreset->setObjectName("gradingPresetSave");
-  auto* updatePreset = new QPushButton("Update", dialog); updatePreset->setObjectName("gradingPresetUpdate");
-  auto* deletePreset = new QPushButton("Delete", dialog); deletePreset->setObjectName("gradingPresetDelete");
   auto refreshPresets = [this, presets, presetName]() {
     const QString selected = presets->currentText();
     const QSignalBlocker blocker(presets);
@@ -424,13 +555,6 @@ void EditorWindow::ShowGradingTools() {
     if (presetName->text().isEmpty() && ix >= 0) presetName->setText(presets->currentText());
   };
   refreshPresets();
-  presetRow->addWidget(presetName, 1); presetRow->addWidget(presets, 1);
-  presetRow->addWidget(savePreset); presetRow->addWidget(updatePreset); presetRow->addWidget(deletePreset);
-  layout->addLayout(presetRow);
-  auto* createFromPreset = new QPushButton(GradingIcon(dialog, PaletteGlyph::Apply), "Create new result from preset", dialog);
-  createFromPreset->setObjectName("gradingPresetCreate");
-  createFromPreset->setToolTip("Create a separate grading result on the selected ordinary baseline using the chosen preset.");
-  layout->addWidget(createFromPreset);
   auto applyPresetToFields = [this, target, surface, value, grade, cut, fill, side, status](const CadGradingPreset& preset) {
     target->setCurrentIndex(static_cast<int>(preset.target));
     FillBox(*value, preset.targetValue); FillBox(*grade, preset.distanceGradePercent);
@@ -520,33 +644,6 @@ void EditorWindow::ShowGradingTools() {
     m_State.drawing.gradingPresets.erase(m_State.drawing.gradingPresets.begin() + ix);
     refreshPresets(); status->setText("Grading preset deleted from this drawing.");
   });
-
-  auto* groupHeading = new QLabel("Group and boundary tools", dialog);
-  groupHeading->setFont(sectionFont);
-  layout->addWidget(groupHeading);
-  auto* groupHelp = new QLabel("Enter a group name above. Infill adds the selected closed feature line as a bounded pad.", dialog);
-  groupHelp->setWordWrap(true);
-  groupHelp->setObjectName("gradingGroupHelp");
-  layout->addWidget(groupHelp);
-  auto* actions = new QGridLayout;
-  auto add = new QPushButton(GradingIcon(dialog, PaletteGlyph::Add), "Add member", dialog); add->setObjectName("gradingAdd");
-  auto remove = new QPushButton(GradingIcon(dialog, PaletteGlyph::Remove), "Remove member", dialog); remove->setObjectName("gradingRemove");
-  auto infill = new QPushButton(GradingIcon(dialog, PaletteGlyph::Infill), "Add infill", dialog); infill->setObjectName("gradingInfill");
-  auto list = new QPushButton(GradingIcon(dialog, PaletteGlyph::List), "List group", dialog); list->setObjectName("gradingList");
-  auto erase = new QPushButton(GradingIcon(dialog, PaletteGlyph::Delete), "Delete line", dialog); erase->setObjectName("gradingDelete");
-  add->setToolTip("Add the selected grading result to the named group.");
-  remove->setToolTip("Remove the selected member from the named group.");
-  infill->setToolTip("Add the selected closed feature line as infill in the named group.");
-  list->setToolTip("Show members of the named grading group.");
-  erase->setToolTip("Delete the selected feature line and update any groups that contain it.");
-  for (auto* button : {add, remove, infill, list, erase}) button->setIconSize(QSize(16, 16));
-  actions->addWidget(add, 0, 0);
-  actions->addWidget(remove, 0, 1);
-  actions->addWidget(infill, 0, 2);
-  actions->addWidget(list, 1, 0, 1, 2);
-  actions->addWidget(erase, 1, 2);
-  layout->addLayout(actions);
-  layout->addWidget(status);
   QObject::connect(add, &QPushButton::clicked, dialog, [this, line, group, status, paletteIsCurrent] {
     if (!paletteIsCurrent()) return;
     if (!SelectFeature(*this, line)) { status->setText("Select a grading result first."); return; }
@@ -571,6 +668,7 @@ void EditorWindow::ShowGradingTools() {
     if (!SelectFeature(*this, line)) { status->setText("Select a feature line to delete."); return; }
     Submit("ERASE"); RefreshFeatureLines(*this, line, 0); status->setText(m_Log.empty() ? "No delete result." : QString::fromUtf8(m_Log.back().c_str()));
   });
-  dialog->resize(420, 600);
+  dialog->setMinimumSize(620, 380);
+  dialog->resize(780, 585);
   dialog->show(); dialog->raise();
 }
