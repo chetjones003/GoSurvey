@@ -1050,10 +1050,10 @@ TEST_CASE("F2F Issue #1861: RW5 raw observations recompute points, live linework
   CHECK(loaded.drawing.fieldToFinish.rawObservations.auditTrail.size() == 2);
   CHECK(loaded.drawing.fieldToFinish.rawObservations.setups[0].instrumentHeight == Catch::Approx(5.5).margin(1e-6));
 
-  // Verify the shipped samples/topo-site-raw.rw5 file imports cleanly, catches the Pt 300 rod-height bust
+  // Verify the tests/fixtures/topo-site-raw.rw5 file imports cleanly, catches the Pt 300 rod-height bust
   // in Field Review, and resolves it cleanly in one EditRawShotRodHeightRange call.
   const std::filesystem::path sampleRw5 =
-      std::filesystem::path(__FILE__).parent_path().parent_path() / "samples" / "topo-site-raw.rw5";
+      std::filesystem::path(__FILE__).parent_path().parent_path() / "tests" / "fixtures" / "topo-site-raw.rw5";
   if (std::filesystem::exists(sampleRw5)) {
     AppCommandState sampleSt;
     sampleSt.drawing.drawingInsUnits = 2;
@@ -1122,10 +1122,7 @@ TEST_CASE("F2F Issue #1863: rebuild drawing through a second client standard, pr
   std::filesystem::create_directories(tempDir);
   const std::filesystem::path activeDwg = tempDir / "site_active.dxf";
   st.activeDocFilePath = activeDwg.u8string();
-  {
-    bool loss = false;
-    REQUIRE(SaveDrawingDocument(st, activeDwg.u8string().c_str(), log, &loss));
-  }
+  REQUIRE(SaveDrawingDocument(st, activeDwg.u8string().c_str(), log));
   const std::filesystem::path muniOut = tempDir / "site_municipal.dxf";
 
   StandardRebuildOptions exportOpts;

@@ -1,6 +1,7 @@
 #include "LibreDwgCad.hpp"
 #include "AcadMtextCodes.hpp"
 #include "LibreDwgCivil.hpp"
+#include "LibreDwgCivilWriter.hpp"
 #include "ProjectPoints.hpp"
 
 #include "AcisSatParser.hpp"
@@ -26,6 +27,7 @@
 #include "PolylineTiltedArc.hpp"
 #include "CurveExchange.hpp"
 #include "DxfColors.hpp"
+#include "DxfEntityEmit.hpp"
 #include "GoSurvey/Document/MtextRichFormat.hpp"
 #include "DwgIo.hpp"
 #include "FileLockInfo.hpp"
@@ -446,26 +448,28 @@ BITCODE_RC LineweightDwgIndexFromMm(float mm, bool layerRow) {
   return static_cast<BITCODE_RC>(dxf_revcvt_lweight(CadDxfLineweightEnum370FromMm(mm)));
 }
 
+/// The color flag that says the entity carries its own transparency.
+constexpr uint16_t kEncHasTransparency = 0x20;
+
+/// The transparency an entity's color carries; -1 when it is ByLayer or ByBlock. The packed value is DXF group 440's.
 float Transparency01FromEntityColor(const Dwg_Color& c) {
-  if ((c.flag & 0x20) == 0)
-    return -1.0;
-  const BITCODE_RC alpha = c.alpha_type == 3 ? c.alpha : static_cast<BITCODE_RC>(c.alpha_raw & 0xFFu);
-  if (alpha <= 0)
-    return -1.0;
-  return static_cast<float>(alpha) / 255.f;
+  if ((c.flag & kEncHasTransparency) == 0)
+    return -1.f;
+  // GoSurvey up to 0.9.0 wrote type 3, which AutoCAD never does, and transparency in place of opacity (ADR 0033).
+  if (c.alpha_type == 3)
+    return static_cast<float>(std::round(100.0 * c.alpha / 255.0) / 100.0);
+  return DxfTransparency01From440(static_cast<int>((static_cast<BITCODE_BL>(c.alpha_type) << 24) | c.alpha));
 }
 
-void ApplyEntityEncTransparency(Dwg_Color* color, float transparency01) {
-  if (color == nullptr || transparency01 <= 1.e-5f)
+/// Gives an entity's color its own transparency, 0 included. A negative one is ByLayer and leaves the color alone.
+void ApplyEntityTransparency(Dwg_Color* color, float transparency01) {
+  int packed = 0;
+  if (color == nullptr || !DxfTransparency440(transparency01, &packed))
     return;
-  const double t = std::clamp(transparency01, 0.f, 1.f);
-  const BITCODE_RC alpha = static_cast<BITCODE_RC>(static_cast<int>(t * 255.f + 0.5f));
-  if (alpha == 0)
-    return;
-  color->flag = static_cast<uint16_t>(color->flag | 0x20);
-  color->alpha_type = 3;
-  color->alpha = alpha;
-  color->alpha_raw = (static_cast<BITCODE_BL>(3) << 24) | static_cast<BITCODE_BL>(alpha);
+  color->flag = static_cast<uint16_t>(color->flag | kEncHasTransparency);
+  color->alpha_raw = static_cast<BITCODE_BL>(packed);
+  color->alpha_type = static_cast<BITCODE_BB>(color->alpha_raw >> 24);
+  color->alpha = static_cast<BITCODE_RC>(color->alpha_raw & 0xFFu);
 }
 
 EntityAttributes AttrFromEnt(Dwg_Data* dwg, const Dwg_Object_Entity* ent) {
@@ -478,9 +482,7 @@ EntityAttributes AttrFromEnt(Dwg_Data* dwg, const Dwg_Object_Entity* ent) {
     a.linetype = EntityLinetypeName(dwg, ent);
     a.lineweightMm = dxf_cvt_lweight(static_cast<BITCODE_BSd>(ent->linewt)) == -2 ? kLineweightByBlockMm
                                                                                   : LineweightMmFromDwgIndex(ent->linewt);
-    const double tr = Transparency01FromEntityColor(ent->color);
-    if (tr >= 0.0)
-      a.transparency = static_cast<float>(tr);
+    a.transparency = Transparency01FromEntityColor(ent->color);
   }
   return a;
 }
@@ -928,9 +930,9 @@ static bool WriteDwgGeoData(Dwg_Data* dwg, const DwgGeoData& g) {
   obj->supertype = DWG_SUPERTYPE_OBJECT;
   obj->type = static_cast<BITCODE_BS>(classNumber);
   obj->fixedtype = DWG_TYPE_GEODATA;
-  // A new document has DWG_OPTS_IN set, so dwg_free frees both names (as for dwg_add_* objects).
-  obj->name = _strdup("GEODATA");
-  obj->dxfname = _strdup("GEODATA");
+  // Match LibreDWG's string ownership convention: DWG_OPTS_IN frees dxfname on dwg_free.
+  obj->name = (dwg->opts & DWG_OPTS_IN) ? _strdup("GEODATA") : const_cast<char*>("GEODATA");
+  obj->dxfname = (dwg->opts & DWG_OPTS_IN) ? _strdup("GEODATA") : const_cast<char*>("GEODATA");
   obj->tio.object = static_cast<Dwg_Object_Object*>(std::calloc(1, sizeof(Dwg_Object_Object)));
   if (obj->tio.object == nullptr)
     return false;
@@ -1471,6 +1473,23 @@ std::vector<DwgExportLoss> ComputeDwgExportLosses(const AppCommandState& st, Dwg
   return ComputeDwgExportLossesImpl(st, version);
 }
 
+static bool DrawingNeedsNativeCivil3dExport(const AppCommandState& st, bool includeSurveyPoints) {
+  if (includeSurveyPoints && !st.drawing.surveyPoints.empty()) return true;
+  for (const CadSurface& s : st.drawing.cadSurfaces) {
+    if (s.tin != nullptr && s.tin->vertexCount() >= 3 && s.tin->indices.size() >= 3) return true;
+  }
+  for (const alignment::Alignment& al : st.drawing.alignments) {
+    if (!al.Entities().empty()) return true;
+  }
+  for (std::size_t i = 0; i + 1 < st.drawing.featureLineOffsets.size(); ++i) {
+    const int a = st.drawing.featureLineOffsets[i];
+    const int b = st.drawing.featureLineOffsets[i + 1];
+    if (a >= 0 && b - a >= 2 && static_cast<std::size_t>(b) <= st.drawing.featureLineVerts.size() / 3)
+      return true;
+  }
+  return false;
+}
+
 bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
                         bool asDxf) {
   const std::lock_guard<std::mutex> lock(LibreDwgFileMutex());
@@ -1488,7 +1507,11 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
   const DrawingContent::SourceDrawing& source = st.drawing.sourceDrawing;
   const bool imperial = source.present ? source.measurement == 0
                                        : (st.drawing.drawingInsUnits == 1 || st.drawing.drawingInsUnits == 2);
-  Dwg_Data* dwg = dwg_new_Document(libVer, imperial ? 1 : 0, /*loglevel=*/0);
+  const bool useCivilSeed = !asDxf && outputVersion == DwgSaveVersion::R2018 &&
+                            DrawingNeedsNativeCivil3dExport(st, !ProjectOwnsActiveTabPoints(st));
+  Dwg_Data* dwg = useCivilSeed ? libredwgcivil::LoadNativeCivil3dSeedDwg() : nullptr;
+  if (dwg == nullptr)
+    dwg = dwg_new_Document(libVer, imperial ? 1 : 0, /*loglevel=*/0);
   if (dwg == nullptr) {
     log.push_back("CAD export — LibreDWG could not create a drawing.");
     return false;
@@ -1511,6 +1534,8 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
     dwg->header_vars.LUPREC = static_cast<BITCODE_BS>(source.linearPrecision);
     dwg->header_vars.LIMMIN = {source.limitsMin[0], source.limitsMin[1]};
     dwg->header_vars.LIMMAX = {source.limitsMax[0], source.limitsMax[1]};
+  } else if (useCivilSeed && !imperial && st.drawing.drawingInsUnits != 0) {
+    dwg->header_vars.MEASUREMENT = 1;
   }
   dwg->header_vars.PDMODE = static_cast<BITCODE_BS>(st.drawing.pdMode);  // REQ-456 / issue #1010
   dwg->header_vars.PDSIZE = st.drawing.pdSize;

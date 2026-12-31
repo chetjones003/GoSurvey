@@ -9,14 +9,9 @@
 bool AppendGosurveyStringEed(Dwg_Data* dwg, Dwg_Object_Entity* ent, const std::vector<std::string>& strs) {
   if (ent == nullptr || strs.empty())
     return false;
-  BITCODE_H appid = dwg_find_tablehandle(dwg, "GOSURVEY", "APPID");
-  if (appid == nullptr) {
-    if (dwg_add_APPID(dwg, "GOSURVEY") == nullptr)
-      return false;
-    appid = dwg_find_tablehandle(dwg, "GOSURVEY", "APPID");
-    if (appid == nullptr)
-      return false;
-  }
+  const BITCODE_H appid = EnsureAppid(dwg, "GOSURVEY");
+  if (appid == nullptr)
+    return false;
   const BITCODE_BL n = static_cast<BITCODE_BL>(strs.size());
   Dwg_Eed* eed = static_cast<Dwg_Eed*>(calloc(n, sizeof(Dwg_Eed)));
   if (eed == nullptr)

@@ -119,6 +119,7 @@ public:
   bool CommitPdfCoordinate(const pdfview::CoordCandidate& candidate);
   std::size_t CommitPdfCoordinates(const std::vector<pdfview::CoordCandidate>& candidates); ///< one redraw for the lot; returns how many were created
   bool RunSmokeChecks(QString& error);
+  bool RunSettingsLayoutChecks(QString& error);
   bool RunTransparentTourCapture(const QString& outDir);
   void ToggleQuickCalc();
   void PickRibbonAnnotStyle(const QString& galleryObjectName, const QString& styleName);
@@ -224,6 +225,10 @@ private:
   bool CreateDrawingFromTemplate(std::uint32_t projectUid = 0, const QString& templatePath = {});
   bool RefuseDrawingChangeDuringBlockEdit(const QString& title);
   bool WarnIfDrawingSaveRefused(const QString& title);
+  /// What the drawing was opened with that a save to \p path leaves out or changes.
+  std::vector<DwgExportLoss> SaveLosses(const QString& path, DwgSaveVersion version) const;
+  /// Shows \p losses and asks whether to save. True to save.
+  static bool ConfirmSaveLosses(QWidget* parent, const QString& path, const std::vector<DwgExportLoss>& losses);
   void ShowDrawingTemplateChooser();
   bool SwitchDrawing(int index);
   void CloseDrawing(int index);

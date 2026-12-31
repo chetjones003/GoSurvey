@@ -289,11 +289,13 @@ set(GOSURVEY_IO_SOURCES
     src/io/src/AcadMtextCodes.cpp
     src/io/src/DxfIo.cpp
     src/io/src/DwgIo.cpp
+    src/io/src/DwgLossNames.cpp
     src/io/src/DwgProbe.cpp
     src/io/src/FileLockInfo.cpp
     src/io/src/LibreDwg.cpp
     src/io/src/LibreDwgCad.cpp
     src/io/src/LibreDwgCivil.cpp
+    src/io/src/LibreDwgCivilWriter.cpp
     src/io/src/LibreDwgField.cpp
     src/io/src/LibreDwgDynamicBlock.cpp
     src/io/src/LibreDwgMaterial.cpp
@@ -466,7 +468,8 @@ set(GOSURVEY_DOMAIN_SOURCES
 set_source_files_properties(src/commands/f2f/CadFieldToFinishCommands.cpp src/commands/f2f/CadRawObsCommands.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 set_source_files_properties(src/document/src/StandardPipeParts.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
-gosurvey_prebuilt_current(_io_prebuilt gosurvey_io SOURCES ${GOSURVEY_IO_SOURCES} BUILD_FILES cmake/Engine.cmake)
+gosurvey_prebuilt_current(_io_prebuilt gosurvey_io SOURCES ${GOSURVEY_IO_SOURCES}
+  BUILD_FILES cmake/Engine.cmake cmake/EmbedCivilSeed.cmake resources/templates/civil3d-r2018-seed.dwg)
 gosurvey_prebuilt_current(_domain_prebuilt gosurvey_domain SOURCES ${GOSURVEY_DOMAIN_SOURCES} BUILD_FILES cmake/Engine.cmake)
 # Each library is taken prebuilt on its own fingerprint: they link like any two static libraries, and
 # a header change that could break that link changes both fingerprints.
@@ -493,9 +496,26 @@ gosurvey_library(gosurvey_io GoSurvey::IO INCLUDE src/io/include
   PRIVATE_DEPS
     LibreDWG::libredwg E57Format::E57Format miniz Laszip::laszip GoSurvey::CoreShxFont
     gosurvey_openxlsx gosurvey_pugixml)
-# The two LibreDWG bridges use its private headers.
-set_source_files_properties(src/io/src/LibreDwg.cpp src/io/src/LibreDwgCad.cpp PROPERTIES
+# The LibreDWG bridges use its private headers.
+set_source_files_properties(
+  src/io/src/LibreDwg.cpp src/io/src/LibreDwgCad.cpp src/io/src/LibreDwgCivilWriter.cpp PROPERTIES
   INCLUDE_DIRECTORIES "${GOSURVEY_LIBREDWG_DIR}/src"
+  SKIP_UNITY_BUILD_INCLUSION ON)
+
+set(_civil_seed_src "${CMAKE_SOURCE_DIR}/resources/templates/civil3d-r2018-seed.dwg")
+set(_civil_seed_cpp "${CMAKE_BINARY_DIR}/generated/LibreDwgCivilSeedData.cpp")
+add_custom_command(
+  OUTPUT "${_civil_seed_cpp}"
+  COMMAND "${CMAKE_COMMAND}"
+          "-DINPUT=${_civil_seed_src}"
+          "-DOUTPUT=${_civil_seed_cpp}"
+          "-DSYMBOL=kCivil3dR2018SeedBytes"
+          -P "${CMAKE_SOURCE_DIR}/cmake/EmbedCivilSeed.cmake"
+  DEPENDS "${_civil_seed_src}" "${CMAKE_SOURCE_DIR}/cmake/EmbedCivilSeed.cmake"
+  COMMENT "Embedding Civil 3D R2018 seed DWG")
+target_sources(gosurvey_io PRIVATE "${_civil_seed_cpp}")
+set_source_files_properties("${_civil_seed_cpp}" PROPERTIES
+  SKIP_PRECOMPILE_HEADERS ON
   SKIP_UNITY_BUILD_INCLUSION ON)
 
 set_source_files_properties(

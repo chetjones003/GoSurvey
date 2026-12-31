@@ -11,7 +11,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QFontMetricsF>
 #include <QFormLayout>
@@ -948,7 +948,7 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
     refreshPreview();
   });
   QObject::connect(browseButton, &QPushButton::clicked, &dialog, [&]() {
-    const QString path = QFileDialog::getOpenFileName(&dialog, QStringLiteral("Select Block Symbol File"), QString(),
+    const QString path = QtFilePicker::getOpenFileName(&dialog, QStringLiteral("Select Block Symbol File"), QString(),
                                                       QStringLiteral("Drawings (*.dwg *.dxf)"));
     if (path.isEmpty()) return;
     if (browsedGroup == nullptr) browsedGroup = addGroup(QStringLiteral("Browsed Files"));

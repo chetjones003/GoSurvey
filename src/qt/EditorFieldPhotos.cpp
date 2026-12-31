@@ -9,7 +9,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -816,14 +816,14 @@ void EditorWindow::ShowFieldPhotosDialog() {
   });
 
   connect(pickFolderBtn, &QPushButton::clicked, &dlg, [&] {
-    const QString dir = QFileDialog::getExistingDirectory(&dlg, "Select Field Photo Folder");
+    const QString dir = QtFilePicker::getExistingDirectory(&dlg, "Select Field Photo Folder");
     if (dir.isEmpty()) return;
     pendingFiles = ScanFieldPhotoFolder(ToUtf8(dir), recursiveChk->isChecked());
     tabs->setCurrentIndex(0);
     runMatching();
   });
   connect(pickFilesBtn, &QPushButton::clicked, &dlg, [&] {
-    const QStringList files = QFileDialog::getOpenFileNames(
+    const QStringList files = QtFilePicker::getOpenFileNames(
         &dlg, "Select Field Photos", QString(),
         "Image Files (*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff);;All Files (*)");
     if (files.isEmpty()) return;

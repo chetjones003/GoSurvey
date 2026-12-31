@@ -5,7 +5,7 @@
 
 NEW
 
-IMPORT POINTS samples/state-plane-points.csv
+IMPORT POINTS tests/fixtures/state-plane-points.csv
 EXPECT SURVEYPOINTS 5
 
 CMD ADDPOINTTABLE

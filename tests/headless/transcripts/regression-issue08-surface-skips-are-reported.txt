@@ -12,7 +12,7 @@
 # This transcript was migrated from the retired standalone JSON drawing format to `.dwg` by issue #264;
 # its old-format history explains why the fixture now uses the DWG payload path. Every surface transcript in the
 # suite now opens the same `.dwg` fixture.
-OPEN samples/surface-demo.dwg
+OPEN tests/fixtures/surface-demo.dwg
 CMD SURFACECREATE Test EG, Existing Ground
 EXPECT SURFACES 1
 

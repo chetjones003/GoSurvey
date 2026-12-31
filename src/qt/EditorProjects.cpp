@@ -25,7 +25,7 @@
 #include "GoSurvey/Survey/CoordinateSystems.hpp"
 #include <QApplication>
 #include <QDateTime>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QPushButton>
@@ -281,7 +281,7 @@ void EditorWindow::ShowAddDrawing(std::uint32_t projectUid, const QString& selec
   }
   QString sourcePath = selectedPath;
   if (sourcePath.isEmpty())
-    sourcePath = QFileDialog::getOpenFileName(this, "Choose drawing to add", {}, "Drawings (*.dwg)");
+    sourcePath = QtFilePicker::getOpenFileName(this, "Choose drawing to add", {}, "Drawings (*.dwg)");
   if (sourcePath.isEmpty()) return;
 
   AddDrawingPlan plan;
@@ -314,13 +314,14 @@ void EditorWindow::ShowAddDrawing(std::uint32_t projectUid, const QString& selec
   align->addWidget(alignTitle);
   auto* alignment = new QLabel(alignPage); alignment->setObjectName("addDrawingAlignment"); alignment->setWordWrap(true);
   auto refreshAlignment = [&] {
+    const QString losses = QString::fromStdString(plan.ConversionLosses());
     if (!plan.conversion.Needed()) {
       alignment->setText("This drawing already matches the project's coordinate system and units.");
       QtSetTone(alignment, "good");
     } else if (plan.converted) {
       alignment->setText(QString("Converted copy to the project's coordinate system and units. Estimated leftover error at the drawing extents: %1 m.")
-          .arg(plan.conversion.residualMeters, 0, 'f', 4));
-      QtSetTone(alignment, "good");
+          .arg(plan.conversion.residualMeters, 0, 'f', 4) + (losses.isEmpty() ? QString() : "\n\nThe copy leaves out " + losses + "."));
+      QtSetTone(alignment, losses.isEmpty() ? "good" : "warning");
     } else {
       QString text = "The drawing differs from the project:";
       if (plan.conversion.unitsDiffer) text += "\n• Linear units differ";
@@ -334,6 +335,9 @@ void EditorWindow::ShowAddDrawing(std::uint32_t projectUid, const QString& selec
         text += QString("\n\nEstimated leftover error at the drawing extents: %1 m (maximum allowed 0.02 m).")
             .arg(plan.conversion.residualMeters, 0, 'f', 4);
       }
+      if (plan.CanConvert() && !losses.isEmpty())
+        text += "\n\nGoSurvey cannot keep everything in the converted copy. It leaves out " + losses +
+                ". Your original file is not changed.";
       alignment->setText(text); QtSetTone(alignment, "warning");
     }
   };
@@ -688,8 +692,10 @@ void ShowInFolder(const QString& path) {
 QString PickMissingFile(QWidget* parent, const QString& listed) {
   const QFileInfo old(listed);
   const QString suffix = old.suffix();
-  return QFileDialog::getOpenFileName(parent, "Find " + old.fileName(), {},
-                                      suffix.isEmpty() ? QString("All files (*)") : QString("%1 files (*.%2)").arg(suffix.toUpper(), suffix));
+  QtFilePicker dialog(parent, "Find missing file", {},
+                      suffix.isEmpty() ? QString("All files (*)") : QString("%1 files (*.%2)").arg(suffix.toUpper(), suffix));
+  dialog.setWindowTitle("Find " + old.fileName());
+  return dialog.exec() == QDialog::Accepted ? dialog.selectedFiles().value(0) : QString();
 }
 
 /// What the project functions reported after the first \p from lines of \p log, for the user.
@@ -1562,7 +1568,7 @@ void EditorWindow::ShowProjectShare(std::uint32_t uid) {
 void EditorWindow::OpenPackedProject(const QString& given) {
   if (RefuseDrawingChangeDuringBlockEdit("Open project")) return;
   const QString pack = !given.isEmpty() ? given
-                                        : QFileDialog::getOpenFileName(this, "Choose the file you were sent", {}, "GoSurvey project to share (*.gspack)");
+                                        : QtFilePicker::getOpenFileName(this, "Choose the file you were sent", {}, "GoSurvey project to share (*.gspack)");
   if (pack.isEmpty()) return;
   QString folder;  // beside the project worked in last
   for (const auto& entry : recent::Load(RecentProjectStorePath())) {

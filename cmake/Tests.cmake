@@ -95,8 +95,8 @@ if(GOSURVEY_BUILD_FULL_TESTS AND GOSURVEY_BUILD_APP)
     GoSurvey::Terrain GoSurvey::OcrFontRaster GoSurvey::IOPointCloud E57Format::E57Format LibreDWG::libredwg Catch2::Catch2WithMain)
   target_compile_definitions(GoSurveyFullTests PRIVATE
     NOMINMAX
-    GOSURVEY_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/samples"
-    GOSURVEY_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/samples"
+    GOSURVEY_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures"
+    GOSURVEY_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures"
     GOSURVEY_CSMAP_DICTIONARY_DIR="$<TARGET_FILE_DIR:GoSurveyQt>/resources/csmap")
   set_source_files_properties(tests/IO/LibreDwgCadTests.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
   gosurvey_target_warnings(GoSurveyFullTests TEST)
@@ -105,7 +105,10 @@ if(GOSURVEY_BUILD_FULL_TESTS AND GOSURVEY_BUILD_APP)
   gosurvey_tool_output_dir(GoSurveyFullTests)
   add_dependencies(GoSurveyFullTests GoSurveyQt)
   # The real editor window, off screen, for what only the window shows.
-  add_executable(GoSurveyQtTests tests/qt/PropertiesPanelMeasurementTests.cpp)
+  add_executable(GoSurveyQtTests
+    tests/qt/PropertiesPanelMeasurementTests.cpp
+    tests/qt/FieldReviewPanelTests.cpp
+    tests/qt/FilePickerTests.cpp)
   target_include_directories(GoSurveyQtTests PRIVATE src src/commands src/qt src/qt/include)
   target_link_libraries(GoSurveyQtTests PRIVATE gosurvey_qt_frontend GoSurvey::Engine GoSurvey::OcrFontRaster Catch2::Catch2WithMain)
   target_compile_definitions(GoSurveyQtTests PRIVATE

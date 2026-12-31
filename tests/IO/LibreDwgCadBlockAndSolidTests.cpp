@@ -923,7 +923,7 @@ TEST_CASE("Civil3D parts-catalog class signature is detected from the class tabl
 }
 
 // issue #786 / TASK-734 (REQ-320 increment 2, D-2026-10-08-a/b) — the Plant 3D PI piping fixture,
-// checked against AutoCAD itself. `samples/example-piping-system.acad-*.csv` hold AutoCAD 2027's
+// checked against AutoCAD itself. `tests/fixtures/example-piping-system.acad-*.csv` hold AutoCAD 2027's
 // MASSPROP of the same solids (tools/acad/*.lsp regenerate them); `Validate` passing is not evidence
 // of the right shape on its own, so every solid GoSurvey keeps must match AutoCAD's volume and
 // extents. Volume and extents are taken from the tessellated mesh — what the viewport draws.
@@ -1246,7 +1246,7 @@ TEST_CASE("DWG export keeps layer handles valid after many entities (issue #167)
 }
 
 // issue #160 / DEBT-151-a — end-to-end against a genuine AutoCAD 2018 (AC1032, from_version
-// R_2018) file, committed as samples/duke-main-clean-r2018.dwg (a real survey/topo drawing:
+// R_2018) file, committed as tests/fixtures/duke-main-clean-r2018.dwg (a real survey/topo drawing:
 // 154 named layers, ~2300 lines, ~1500 polylines). LibreDWG 0.13.4's own encoder cannot produce
 // an R2004+ file its decoder can re-read, so a real committed fixture is the only way to run the
 // UTF-16LE (BITCODE_TU) name-decode path (IS_FROM_TU_DWG, from_version >= R_2007) end to end

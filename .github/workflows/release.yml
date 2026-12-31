@@ -476,6 +476,8 @@ jobs:
                               'build\Qt6OpenGLWidgets.dll', 'build\pdfium.dll',
                               'build\qt.conf', 'build\qt-plugins\platforms\qwindows.dll',
                               'build\resources\default-template.gst',
+                              'samples\topo-site-clean.csv',
+                              'samples\topo-site-field-review-test.csv',
                               'build\vc_redist.x64.exe')) {
             if (-not (Test-Path $path)) {
               throw "Expected $path in packaging inputs; offline installer would be incomplete."

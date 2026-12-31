@@ -1,13 +1,11 @@
-void ApplyLayerTableColor(Dwg_Object_LAYER* ly, const std::string& colorStr, bool on, bool useTrueColor,
-                          float layerTransparency01) {
+void ApplyLayerTableColor(Dwg_Object_LAYER* ly, const std::string& colorStr, bool on, bool useTrueColor) {
   if (ly == nullptr)
     return;
   uint32_t rgb = 0;
   const bool hasRgb = DxfColorStringToRgbPacked(colorStr, &rgb);
   const int aci = hasRgb ? DxfNearestAciFromRgbPacked(rgb) : 7;
   const bool exactPalette = hasRgb && ((DxfRgbPackedFromAci(aci) & 0xFFFFFFu) == (rgb & 0xFFFFFFu));
-  const bool needsTrueColor =
-      useTrueColor && hasRgb && (!exactPalette || layerTransparency01 > 1.e-5f);
+  const bool needsTrueColor = useTrueColor && hasRgb && !exactPalette;
   if (needsTrueColor) {
     ly->color.method = kNativeCmcByColor;
     ly->color.rgb = 0xC2000000u | (rgb & 0xFFFFFFu);
@@ -19,8 +17,63 @@ void ApplyLayerTableColor(Dwg_Object_LAYER* ly, const std::string& colorStr, boo
     // index in the low bytes, rather than the palette's expanded RGB value.
     ly->color.rgb = useTrueColor ? (0xC3000000u | static_cast<unsigned>(aci)) : 0;
   }
-  if (useTrueColor && layerTransparency01 > 1.e-5f)
-    ApplyEntityEncTransparency(&ly->color, layerTransparency01);
+}
+
+/// The APPID table entry extended data named \p name belongs to, added when the drawing has none. Null on failure.
+BITCODE_H EnsureAppid(Dwg_Data* dwg, const char* name) {
+  BITCODE_H app = dwg_find_tablehandle(dwg, name, "APPID");
+  if (app == nullptr && dwg_add_APPID(dwg, name) != nullptr)
+    app = dwg_find_tablehandle(dwg, name, "APPID");
+  return app;
+}
+
+/// Keeps a layer's transparency where AutoCAD does: extended data on the layer, not its color.
+void WriteLayerTransparencyEed(Dwg_Data* dwg, Dwg_Object_Object* layer, float transparency01) {
+  if (dwg == nullptr || layer == nullptr || !std::isfinite(transparency01))
+    return;
+  int packed = 0;
+  const bool writeValue = transparency01 > 0.f && DxfTransparency440(transparency01, &packed);
+  const BITCODE_H app = writeValue ? EnsureAppid(dwg, kDxfLayerTransparencyApp)
+                                 : dwg_find_tablehandle(dwg, kDxfLayerTransparencyApp, "APPID");
+  if (app == nullptr)
+    return;
+  Dwg_Eed_Data* data = nullptr;
+  if (writeValue) {
+    data = static_cast<Dwg_Eed_Data*>(calloc(1, sizeof(Dwg_Eed_Data)));
+    if (data == nullptr)
+      return;
+    auto* eed = static_cast<Dwg_Eed*>(realloc(layer->eed, (layer->num_eed + 1) * sizeof(Dwg_Eed)));
+    if (eed == nullptr) {
+      free(data);
+      return;
+    }
+    layer->eed = eed;
+  }
+  // An application section starts with a size and may have zero-size continuation records.
+  // Replace the entire transparency section, including its cached raw bytes, and keep other apps' data.
+  BITCODE_BL kept = 0;
+  bool isTransparency = false;
+  for (BITCODE_BL i = 0; i < layer->num_eed; ++i) {
+    const Dwg_Eed& item = layer->eed[i];
+    if (item.size != 0)
+      isTransparency = item.handle.value == app->absolute_ref;
+    if (isTransparency) {
+      free(item.raw);
+      free(item.data);
+    } else {
+      layer->eed[kept++] = item;
+    }
+  }
+  layer->num_eed = kept;
+  if (data == nullptr)
+    return;
+  data->code = 71;
+  data->u.eed_71.rl = static_cast<BITCODE_RL>(packed);
+  Dwg_Eed& item = layer->eed[layer->num_eed++];
+  item = {};
+  item.size = 1 + 4;  // the code byte and the value
+  item.data = data;
+  dwg_add_handle(&item.handle, 5, app->absolute_ref, nullptr);
 }
 
 // Builds the DWG LAYER and LTYPE tables from the GoSurvey layer table and wires each exported
@@ -63,6 +116,13 @@ struct TableWriter {
     auto it = ltypes.find(key);
     if (it != ltypes.end())
       return ObjectAt(it->second);
+    if (BITCODE_H existing = dwg_find_tablehandle(dwg, name.c_str(), "LTYPE")) {
+      Dwg_Object* obj = dwg_resolve_handle_silent(dwg, existing->absolute_ref);
+      if (obj != nullptr && obj->fixedtype == DWG_TYPE_LTYPE && obj->tio.object != nullptr) {
+        ltypes[key] = obj->index;
+        return obj;
+      }
+    }
     Dwg_Object_LTYPE* lt = dwg_add_LTYPE(dwg, name.c_str());
     if (lt == nullptr || lt->parent == nullptr)
       return nullptr;
@@ -125,7 +185,7 @@ struct TableWriter {
       if (layer0Obj != nullptr && layer0Obj->fixedtype == DWG_TYPE_LAYER &&
           layer0Obj->tio.object != nullptr && layer0Obj->tio.object->tio.LAYER != nullptr) {
         Dwg_Object_LAYER* layer0 = layer0Obj->tio.object->tio.LAYER;
-        ApplyLayerTableColor(layer0, "#FFFFFF", true, useTrueColor, 0.0f);
+        ApplyLayerTableColor(layer0, "#FFFFFF", true, useTrueColor);
         layers["0"] = layer0Obj->index;
       }
     }
@@ -138,12 +198,18 @@ struct TableWriter {
         Dwg_Object* object = ObjectAt(existing->second);
         if (object != nullptr && object->tio.object != nullptr)
           ly = object->tio.object->tio.LAYER;
-      } else {
+      } else if (BITCODE_H existingRef = dwg_find_tablehandle(dwg, row.name.c_str(), "LAYER")) {
+        Dwg_Object* object = dwg_resolve_handle_silent(dwg, existingRef->absolute_ref);
+        if (object != nullptr && object->fixedtype == DWG_TYPE_LAYER && object->tio.object != nullptr)
+          ly = object->tio.object->tio.LAYER;
+      }
+      if (ly == nullptr) {
         ly = dwg_add_LAYER(dwg, row.name.c_str());
       }
       if (ly == nullptr || ly->parent == nullptr)
         continue;
-      ApplyLayerTableColor(ly, row.color, row.on, useTrueColor, row.transparency);
+      ApplyLayerTableColor(ly, row.color, row.on, useTrueColor);
+      WriteLayerTransparencyEed(dwg, ly->parent, row.transparency);
       ly->off = row.on ? 0 : 1;
       ly->frozen = row.frozen ? 1 : 0;
       ly->locked = row.locked ? 1 : 0;
@@ -391,7 +457,15 @@ struct TableWriter {
     const std::initializer_list<const char*> alignments = {"Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"};
     for (const auto& style : state.drawing.tableStyles) {
       if (style.name.empty()) continue;
-      auto* record = dwg_add_TABLESTYLE(dwg, style.name.c_str());
+      Dwg_Object_TABLESTYLE* record = nullptr;
+      if (BITCODE_H dictRef = dwg_find_dictionary(dwg, "ACAD_TABLESTYLE")) {
+        if (BITCODE_H existingRef = dwg_find_dicthandle(dwg, dictRef, style.name.c_str())) {
+          Dwg_Object* obj = dwg_resolve_handle_silent(dwg, existingRef->absolute_ref);
+          if (obj != nullptr && obj->fixedtype == DWG_TYPE_TABLESTYLE && obj->tio.object != nullptr)
+            record = obj->tio.object->tio.TABLESTYLE;
+        }
+      }
+      if (record == nullptr) record = dwg_add_TABLESTYLE(dwg, style.name.c_str());
       if (!record) continue;
       record->flow_direction = StyleProperty(style.props, "direction", "Down") == "Up" ? 1 : 0;
       record->horiz_cell_margin = StyleNumber(style.props, "Data.horizontalMargin", .06) * mup;
@@ -477,11 +551,8 @@ struct TableWriter {
         ent->layer = RefObjId(it->second);
     }
     SetEntityColorFromStorage(&ent->color, a.color, useTrueColor);
-    if (useTrueColor && layerState != nullptr) {
-      const std::string layerKey = a.layer.empty() ? std::string("0") : a.layer;
-      const CadLayerRow* lyr = FindDrawingLayerRowCi(*layerState, layerKey);
-      ApplyEntityEncTransparency(&ent->color, EffectiveEntityTransparency01(a, lyr));
-    }
+    if (useTrueColor)
+      ApplyEntityTransparency(&ent->color, a.transparency);
     if (Dwg_Object* lt = EnsureLtype(a.linetype)) {
       ent->ltype = Ref(lt);
       ent->ltype_flags = 3;  // has explicit handle
@@ -548,6 +619,13 @@ static bool EnsureExportLayer(TableWriter& tw, const std::string& layerName) {
   if (tw.dwg == nullptr || layerName.empty()) return false;
   const std::string layerKey = LowerAscii(layerName);
   if (tw.layers.find(layerKey) != tw.layers.end()) return true;
+  if (BITCODE_H existingRef = dwg_find_tablehandle(tw.dwg, layerName.c_str(), "LAYER")) {
+    Dwg_Object* object = dwg_resolve_handle_silent(tw.dwg, existingRef->absolute_ref);
+    if (object != nullptr && object->fixedtype == DWG_TYPE_LAYER && object->tio.object != nullptr) {
+      tw.layers[layerKey] = object->index;
+      return true;
+    }
+  }
   Dwg_Object_LAYER* addedLayer = dwg_add_LAYER(tw.dwg, layerName.c_str());
   if (addedLayer == nullptr || addedLayer->parent == nullptr) return false;
   // AutoCAD treats ACI 0 as an invalid layer color.

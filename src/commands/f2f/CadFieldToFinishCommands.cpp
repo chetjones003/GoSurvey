@@ -1496,8 +1496,8 @@ bool ExportDrawingWithCodeLibrary(const AppCommandState& sourceState, const f2f:
     return false;
   }
 
-  bool hasDwgLoss = false;
-  const bool saved = SaveDrawingDocument(copy, outputPath.c_str(), log ? *log : localLog, &hasDwgLoss);
+  // The output is never the open drawing, and the caller confirmed replacing any file there.
+  const bool saved = SaveDrawingDocument(copy, outputPath.c_str(), log ? *log : localLog, /*confirmedDwgLoss=*/true);
   if (!saved) {
     if (err) *err = "Could not save rebuilt drawing to \"" + outputPath + "\".";
     return false;

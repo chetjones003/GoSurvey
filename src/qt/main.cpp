@@ -10,6 +10,7 @@
 #include "Version.hpp"
 #include <QApplication>
 #include <QGuiApplication>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QElapsedTimer>
@@ -163,7 +164,8 @@ int main(int argc, char** argv) {
     ExecFailureReportDialog(crashTitle, crashReport);
     return 0;
   }
-  const bool smoke = app.arguments().contains("--smoke-test");
+  const bool settingsLayoutSmoke = app.arguments().contains("--settings-layout-test");
+  const bool smoke = settingsLayoutSmoke || app.arguments().contains("--smoke-test");
 #ifdef _WIN32
   // REQ-456: a file handed over by Windows file association opens in the running GoSurvey from this
   // executable path. With no such window, or for any other launch, this process continues normally.
@@ -264,13 +266,15 @@ int main(int argc, char** argv) {
     } else if (smoke) {
       QTimer::singleShot(800, &window, [&] {
         QString error;
-        const bool ok = window.RunSmokeChecks(error);
-        QFile result(QCoreApplication::applicationDirPath() + "/qt-editor-smoke.txt");
+        const bool ok = settingsLayoutSmoke ? window.RunSettingsLayoutChecks(error) : window.RunSmokeChecks(error);
+        const char* passed = settingsLayoutSmoke ? "Settings layout checks passed" : "Qt editor smoke checks passed";
+        const QDir output(QCoreApplication::applicationDirPath());
+        if (settingsLayoutSmoke) output.mkpath("artifacts");
+        QFile result(output.filePath(settingsLayoutSmoke ? "artifacts/settings-layout-test.txt" : "qt-editor-smoke.txt"));
         if (result.open(QIODevice::WriteOnly | QIODevice::Truncate))
-          result.write(ok ? QByteArray("Qt editor smoke checks passed\n") : error.toUtf8());
-        const auto screenshot = window.grab();
-        screenshot.save(QCoreApplication::applicationDirPath() + "/qt-editor-smoke.png");
-        std::fprintf(ok ? stdout : stderr, "%s\n", ok ? "Qt editor smoke checks passed" : error.toUtf8().constData());
+          result.write(ok ? QByteArray(passed) + '\n' : error.toUtf8());
+        if (!settingsLayoutSmoke) window.grab().save(output.filePath("qt-editor-smoke.png"));
+        std::fprintf(ok ? stdout : stderr, "%s\n", ok ? passed : error.toUtf8().constData());
         app.exit(ok ? 0 : 2);
       });
     } else {

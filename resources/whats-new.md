@@ -1,4 +1,23 @@
-# GoSurvey 0.9.0
+# GoSurvey 0.9.8
+
+## New in 0.9.8
+
+### Files, import and export
+
+- **Native Civil 3D export:** Save editable survey points, TIN surfaces, alignments and siteless feature lines in AutoCAD 2018 DWG files.
+- **DWG save warnings:** See which Civil 3D objects would be lost before you save or export.
+- **DWG transparency:** Transparency matches AutoCAD.
+- **AutoCAD 2004 DWG:** Drawings saved in the 2004 DWG format open in AutoCAD.
+- **File picker:** Browse from Home, Quick Access or This PC, and return to the last folder used for each action.
+
+### Survey and points
+
+- **Field Review:** Browse findings alongside their details and suggested fixes.
+- **Practice files:** Find two Field to Finish tutorial CSVs in the installed `samples` folder.
+
+### Interface and performance
+
+- **Dialog spacing:** Affected Settings and manager lists open with correctly spaced rows.
 
 ## New in 0.9.0
 
@@ -146,4 +165,4 @@
 - See clearer input focus, command history, selection feedback, and PDF workflow guidance in the editor and panels.
 - The start screen shows update-checking progress before an available update is offered.
 
-See the [0.9.0 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.9.0) for the full list of changes.
+See the [0.9.8 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.9.8) for the full list of changes.

@@ -114,3 +114,10 @@ std::vector<DwgExportLoss> ComputeDwgExportLosses(const AppCommandState& st, Dwg
 
 /// Reports unsupported source objects and source object data lost in the requested output version.
 std::vector<DwgExportLoss> ComputeDwgSourceExportLosses(const AppCommandState& st, DwgSaveVersion version);
+
+/// \p losses for a person to read: Civil 3D and Architecture class names become plain names ("feature lines"), one line
+/// each, with styles and unnamed data last. Every other label is kept.
+std::vector<DwgExportLoss> DescribeDwgExportLosses(const std::vector<DwgExportLoss>& losses);
+
+/// "4 feature lines, 1 surfaces": each count and label, with \p separator between them.
+std::string DwgLossText(const std::vector<DwgExportLoss>& losses, const char* separator);

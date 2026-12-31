@@ -11,9 +11,11 @@ extern "C" {
 #include <dwg_api.h>
 #include "../third_party/libredwg/src/bits.h"
 #include "../third_party/libredwg/src/decode.h"
+void dwg_set_next_objhandle(Dwg_Object* obj);
 }
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -65,6 +67,66 @@ TEST_CASE("LibreDwgWriteMinimalR2000 refuses an empty path", "[dwg][libredwg]") 
 
 TEST_CASE("LibreDwgReadVersionName refuses a missing file", "[dwg][libredwg]") {
   REQUIRE(LibreDwgReadVersionName("Z:/gosurvey-no-such-file.dwg").empty());
+}
+
+TEST_CASE("LibreDWG preserves the handle stream of a newly authored opaque entity",
+          "[dwg][libredwg][bits]") {
+  ScratchDir dir("new-opaque-entity");
+  const std::string path = (dir.path / "opaque.dwg").string();
+  const bool loaded = GENERATE(false, true);
+  const auto freeDocument = [](Dwg_Data* dwg) { dwg_free(dwg); std::free(dwg); };
+  std::unique_ptr<Dwg_Data, decltype(freeDocument)> dwg(dwg_new_Document(R_2018, 0, 0), freeDocument);
+  REQUIRE(dwg);
+  if (loaded) {
+    const std::string basePath = (dir.path / "base.dwg").string();
+    REQUIRE(dwg_write_file(basePath.c_str(), dwg.get()) == 0);
+    dwg.reset(static_cast<Dwg_Data*>(std::calloc(1, sizeof(Dwg_Data))));
+    REQUIRE(dwg);
+    REQUIRE(dwg_read_file(basePath.c_str(), dwg.get()) < DWG_ERR_CRITICAL);
+  }
+  const int classNumber = dwg_add_class(dwg.get(), "GS_TEST_OPAQUE", "", "", true);
+  REQUIRE(classNumber >= 500);
+  const auto objectIndex = dwg->num_objects;
+  REQUIRE(dwg_add_object(dwg.get()) <= 0);
+  auto& object = dwg->object[objectIndex];
+  REQUIRE(dwg_setup_UNKNOWN_ENT(&object) == 0);
+  object.type = static_cast<BITCODE_BS>(classNumber);
+  dwg_set_next_objhandle(&object);
+  auto* entity = object.tio.entity;
+  dwg_add_entity_defaults(dwg.get(), entity);
+  entity->is_xdic_missing = 1;
+  auto* model = dwg_model_space_object(dwg.get());
+  REQUIRE(model);
+  REQUIRE(dwg_insert_entity(model->tio.object->tio.BLOCK_HEADER, &object) == 0);
+  REQUIRE(entity->layer);
+  const BITCODE_HV layer = entity->layer->absolute_ref;
+  REQUIRE(layer > 0);
+  REQUIRE(layer <= 255);
+  // Seven payload bits ending in the no-string flag, followed by a one-byte layer handle.
+  const std::array<unsigned char, 3> record{
+      0x00, static_cast<unsigned char>(0xa2 | (layer >> 7)),
+      static_cast<unsigned char>((layer & 0x7fu) << 1),
+  };
+  object.unknown_bits = static_cast<BITCODE_TF>(std::malloc(record.size()));
+  REQUIRE(object.unknown_bits);
+  std::memcpy(object.unknown_bits, record.data(), record.size());
+  object.num_unknown_bits = 23;
+  object.handlestream_size = 16;
+  REQUIRE(object.size == 0);
+  const auto handle = object.handle.value;
+  REQUIRE(dwg_write_file(path.c_str(), dwg.get()) == 0);
+  CHECK(object.handlestream_size >= 16);
+
+  std::unique_ptr<Dwg_Data, decltype(freeDocument)> reread(
+      static_cast<Dwg_Data*>(std::calloc(1, sizeof(Dwg_Data))), freeDocument);
+  REQUIRE(reread);
+  REQUIRE(dwg_read_file(path.c_str(), reread.get()) < DWG_ERR_CRITICAL);
+  const auto* decoded = dwg_resolve_handle(reread.get(), handle);
+  REQUIRE(decoded);
+  CHECK(decoded->handlestream_size >= 16);
+  CHECK(decoded->handlestream_size < 24);
+  REQUIRE(decoded->tio.entity->layer);
+  CHECK(decoded->tio.entity->layer->absolute_ref == layer);
 }
 
 TEST_CASE("LibreDWG UMC encoding uses canonical unsigned continuation bytes",
@@ -270,10 +332,10 @@ TEST_CASE("LibreDwg writes R2010/R2013/R2018 minimal LINE files (R2018 export pa
   }
 }
 
-// REQ-170 / issue #993: LibreDWG's reader skips the CLASSES trailer, so an
-// ordinary round trip cannot catch the R2010 file AutoCAD rejects with status 53.
-TEST_CASE("DWG class sections terminate with the target version trailer",
-          "[dwg][libredwg][req170][issue993]") {
+// Issues #993, #1996: LibreDWG's reader skips the CLASSES trailer, so an ordinary round trip cannot catch
+// the file AutoCAD rejects with status 53. AutoCAD's own files end the section with eight zero bytes.
+TEST_CASE("DWG class sections end with eight zero bytes, as AutoCAD writes them",
+          "[dwg][libredwg][issue993][issue1996]") {
   for (const auto version : {R_2004, R_2010, R_2013, R_2018}) {
     CAPTURE(version);
     const std::string scratchTag = "class-trailer-" + std::to_string(version);
@@ -316,7 +378,6 @@ TEST_CASE("DWG class sections terminate with the target version trailer",
     dst.size = decoded.size();
     REQUIRE(decompress_R2004_section(&src, &dst) == 0);
     decoded.resize(static_cast<size_t>(classes->size));
-    const size_t trailerSize = version >= R_2010 ? 8 : 4;
     // Locate the fixed end sentinel independently of the size/CRC fields.
     const std::array<unsigned char, 16> endSentinel = {
         0x72, 0x5e, 0x3b, 0x47, 0x3b, 0x56, 0x07, 0x3a,
@@ -324,13 +385,41 @@ TEST_CASE("DWG class sections terminate with the target version trailer",
     const auto end = std::search(decoded.begin(), decoded.end(),
                                  endSentinel.begin(), endSentinel.end());
     REQUIRE(end != decoded.end());
+    constexpr size_t trailerSize = 8;
     REQUIRE(static_cast<size_t>(decoded.end() - end) == endSentinel.size() + trailerSize);
-    const auto trailer = end + endSentinel.size();
-    if (version >= R_2010) {
-      CHECK(std::all_of(trailer, decoded.end(), [](unsigned char b) { return b == 0; }));
-    } else {
-      CHECK(std::vector<unsigned char>(trailer, decoded.end()) ==
-            std::vector<unsigned char>{0xca, 0x0d, 0, 0});
-    }
+    CHECK(std::all_of(end + endSentinel.size(), decoded.end(), [](unsigned char b) { return b == 0; }));
   }
+}
+
+TEST_CASE("R2018 objects with string streams exceeding 32767 bits widen the footer to 32 bits",
+          "[dwg][libredwg][civil3d]") {
+  ScratchDir dir("r2018-long-stringstream");
+  const auto path = (dir.path / "long-dict.dwg").string();
+  Dwg_Data* dwg = dwg_new_Document(R_2018, 0, 0);
+  REQUIRE(dwg != nullptr);
+  Dwg_Object_DICTIONARY* dict = dwg_add_DICTIONARY(dwg, "LONG_STRINGSTREAM_DICT", nullptr, 0);
+  REQUIRE(dict != nullptr);
+  // 160 entries * ~36 chars * 16 bits/char > 92,000 bits (> 0x7fff and > 0xffff).
+  constexpr int kEntries = 160;
+  for (int i = 0; i < kEntries; ++i) {
+    char key[64];
+    std::snprintf(key, sizeof(key), "ENTRY_%04d_CIVIL_DISP_REP_KEY_PADDING", i);
+    REQUIRE(dwg_add_DICTIONARY_item(dict, key, 0) != nullptr);
+  }
+  REQUIRE(dwg_write_file(path.c_str(), dwg) < DWG_ERR_CRITICAL);
+  dwg_free(dwg);
+  std::free(dwg);
+
+  Dwg_Data reread{};
+  const int err = dwg_read_file(path.c_str(), &reread);
+  REQUIRE(err < DWG_ERR_CRITICAL);
+  CHECK(err == 0);
+  BITCODE_H ref = dwg_find_dictionary(&reread, "LONG_STRINGSTREAM_DICT");
+  REQUIRE(ref != nullptr);
+  const Dwg_Object* dictObj = dwg_resolve_handle_silent(&reread, ref->absolute_ref);
+  REQUIRE(dictObj != nullptr);
+  REQUIRE(dictObj->fixedtype == DWG_TYPE_DICTIONARY);
+  CHECK(dictObj->stringstream_size > 0x10000u);
+  CHECK(dictObj->tio.object->tio.DICTIONARY->numitems == kEntries);
+  dwg_free(&reread);
 }

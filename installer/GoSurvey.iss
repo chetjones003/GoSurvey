@@ -114,6 +114,8 @@ Type: filesandordirs; Name: "{app}\licenses"
 [Files]
 Source: "{#BuildDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\resources\*"; DestDir: "{app}\resources"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\samples\topo-site-clean.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
+Source: "..\samples\topo-site-field-review-test.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
 Source: "{#BuildDir}\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; Qt6Test.dll is not part of the app; tools/verify-qt-deployment.ps1 excludes it from the deployed set too.
 Source: "{#BuildDir}\*.dll"; DestDir: "{app}"; Excludes: "Qt6Test.dll"; Flags: ignoreversion

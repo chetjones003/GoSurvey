@@ -879,6 +879,7 @@ TEST_CASE("DWG export writes each survey point as a GOSURVEY_POINT block insert 
   ScratchDir dir("dwg-survey-points");
   const auto p = (dir.path / "points.dwg").string();
   AppCommandState st;
+  st.dwgExportVersion = DwgSaveVersion::R2010;  // Block fallback path (R2018 writes native AECC_COGO_POINT)
   st.drawing.worldDocumentOriginX = 0.0;
   st.drawing.worldDocumentOriginY = 0.0;
 
@@ -1235,6 +1236,7 @@ TEST_CASE("DWG export writes a feature line as POLYLINE_3D with XDATA identity (
   ScratchDir dir("dwg-featureline");
   const auto p = (dir.path / "fl.dwg").string();
   AppCommandState st;
+  st.dwgExportVersion = DwgSaveVersion::R2010;  // POLYLINE_3D fallback path (R2018 writes native AECC_FEATURE_LINE)
   st.drawing.worldDocumentOriginX = 0.0;
   st.drawing.worldDocumentOriginY = 0.0;
   st.drawing.featureLineOffsets = {0, 3};

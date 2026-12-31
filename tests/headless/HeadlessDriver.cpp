@@ -174,7 +174,7 @@ bool SyncDynInput(Run& run) {
 /// (CON-07 / REQ-200), and a fuzz run writes a lot of files.
 std::string ExpandVars(const Run& run, const std::string& s) {
   // %OUT%  — this run's scratch directory.
-  // %DATA% — the repository's `samples/` directory, so a transcript can name a fixture file
+  // %DATA% — the repository's `tests/fixtures/` directory, so a transcript can name a fixture file
   //          without hard-coding whoever's checkout it was written in.
   const std::pair<const char*, std::string> vars[] = {
       {"%OUT%", run.outDir.string()},
@@ -510,7 +510,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
         }
       } else {
         std::snprintf(run.st.surveyImportCsvPath, sizeof run.st.surveyImportCsvPath, "%s", path.c_str());
-        run.st.surveyImportCsvLayoutIdx = 0;  // P,N,E,Z,D — the layout every samples/ point file uses
+        run.st.surveyImportCsvLayoutIdx = 0;  // P,N,E,Z,D — the layout every tests/fixtures/ point file uses
         // Skip a header row if there is one. The importer would otherwise reject it as an unparsable
         // row and say so, which is correct behavior but reads as a failure in a transcript log.
         run.st.surveyImportCsvSkipFirstRow = FirstRowLooksLikeHeader(path);

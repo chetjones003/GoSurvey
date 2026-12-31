@@ -2590,10 +2590,10 @@ encode_classes (Dwg_Data *restrict dwg, Bit_Chain *restrict dat)
   dwg->header.section[sec_id].size
       = (dat->byte - dwg->header.section[sec_id].address) & 0xFFFFFFFF;
   LOG_TRACE ("       Classes (end): %4zu\n", dat->byte);
-  if (dat->version >= R_2010)
+  if (dat->version >= R_2004a)
     {
-      /* R2010+ terminates CLASSES with eight reserved zero bytes. The older
-         0x0DCA trailer makes AutoCAD reject R2010 files with a CRC error. */
+      /* R2004+ terminates CLASSES with eight reserved zero bytes. The older
+         0x0DCA trailer makes AutoCAD reject the file with a CRC error. */
       bit_write_RL (dat, 0);
       bit_write_RL (dat, 0);
     }
@@ -6713,6 +6713,14 @@ dwg_encode_add_object (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
   size_t end_address = address + obj->size;
   size_t old_handlestream_size_bytes = 0;
   Dwg_Data *dwg = obj->parent;
+  /* A freshly authored opaque record carries its own handle stream. There
+     is no class-specific START_HANDLE_STREAM to recompute its length. */
+  const BITCODE_UMC new_raw_handle_bits
+      = (!obj->size && can_emit_raw_unknown (dwg, obj)
+         && (obj->fixedtype == DWG_TYPE_UNKNOWN_ENT
+             || obj->fixedtype == DWG_TYPE_UNKNOWN_OBJ))
+            ? obj->handlestream_size
+            : 0;
 
   PRE (R_2004a)
   {
@@ -7211,7 +7219,9 @@ dwg_encode_add_object (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
       {
         size_t new_handlestream_size_bytes;
 
-        if (!obj->handlestream_size && obj->bitsize)
+        if (new_raw_handle_bits)
+          obj->handlestream_size = new_raw_handle_bits + ((8 - pos % 8) % 8);
+        else if (!obj->handlestream_size && obj->bitsize)
           obj->handlestream_size = (obj->size * 8) - obj->bitsize;
         new_handlestream_size_bytes = bit_umc_size (obj->handlestream_size);
         if (new_handlestream_size_bytes != old_handlestream_size_bytes)

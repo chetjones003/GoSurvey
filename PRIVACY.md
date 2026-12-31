@@ -30,6 +30,8 @@ GoSurvey keeps application preferences and the random installation ID in a local
 
 Earlier GoSurvey versions also offered account sign-in and sent account details to a separate tier lookup service. The current application no longer signs in or sends new account lookups. Account records already submitted by earlier versions may remain in that service; the project has no confirmed automatic deletion schedule for those records. Contact the address below with a request about GoSurvey-managed records.
 
+The file picker reads your Windows File Explorer Quick Access folders and saves the last folder used for each dialog in local Windows settings. The file picker keeps those folder paths on your device.
+
 ## Website and update services
 
 The GoSurvey website is hosted by Cloudflare. The page requests release information from GitHub's public API and loads web fonts from Google Fonts. Cloudflare, GitHub, and Google receive the network information needed to provide those services, such as your IP address and browser request data, and handle it under their own privacy terms.

@@ -38,7 +38,7 @@
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFile>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
@@ -2252,7 +2252,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
     }
   }
   else if (command == "@surfaceDrapeImage" && surface >= 0) {
-    const QString path = QFileDialog::getOpenFileName(this, "Attach image to surface", {},
+    const QString path = QtFilePicker::getOpenFileName(this, "Attach image to surface", {},
         "Images (*.png *.jpg *.jpeg *.bmp)");
     if (!path.isEmpty()) {
       bool accepted = false;
@@ -2299,7 +2299,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
     }
   } else if (command == "@importDxf" || command == "@importDwg") {
     const bool dxf = command == "@importDxf";
-    const auto path = QFileDialog::getOpenFileName(this, "Import drawing", {}, dxf ? "DXF (*.dxf)" : "DWG (*.dwg)");
+    const auto path = QtFilePicker::getOpenFileName(this, "Import drawing", {}, dxf ? "DXF (*.dxf)" : "DWG (*.dwg)");
     if (!path.isEmpty()) WaitForBackgroundSave();
     if (!path.isEmpty()) { if (dxf) ImportDxfFile(m_State, path.toUtf8().constData(), m_Log); else ImportDwgFile(m_State, path.toUtf8().constData(), m_Log); }
   } else if (command == "@exportDxf" || command == "@exportDwg") {
@@ -2309,9 +2309,10 @@ void EditorWindow::RunRibbonAction(const QString& id) {
     }
     if (WarnIfDrawingSaveRefused("Export drawing")) return;
     const bool dxf = command == "@exportDxf";
-    const auto path = QFileDialog::getSaveFileName(this, "Export drawing", {}, dxf ? "DXF (*.dxf)" : "DWG (*.dwg)");
+    const auto path = QtFilePicker::getSaveFileName(this, "Export drawing", {}, dxf ? "DXF (*.dxf)" : "DWG (*.dwg)");
     if (!path.isEmpty()) {
-      const bool proceed = dxf || ConfirmDwgExport(path);
+      const auto dxfLosses = dxf ? SaveLosses(path, m_State.dwgExportVersion) : std::vector<DwgExportLoss>{};
+      const bool proceed = dxf ? dxfLosses.empty() || ConfirmSaveLosses(this, path, dxfLosses) : ConfirmDwgExport(path);
       if (proceed) RefreshLineLabels(m_State);
       if (proceed) { if (dxf) ExportDxfFile(m_State, path.toUtf8().constData(), m_Log); else ExportDwgFile(m_State, path.toUtf8().constData(), m_Log); }
     }
@@ -2326,10 +2327,9 @@ void EditorWindow::RunRibbonAction(const QString& id) {
         static_cast<size_t>(m_State.activeSpaceIndex) >= m_State.drawing.paperLayouts.size()) {
       m_Log.push_back("PDF Export — switch to a paper layout first.");
     } else {
-      QFileDialog dialog(this, "Export current layout to PDF", {}, "PDF (*.pdf)");
+      QtFilePicker dialog(this, "Export current layout to PDF", {}, "PDF (*.pdf)",
+                          QFileDialog::AnyFile, QFileDialog::AcceptSave);
       dialog.setObjectName("currentLayoutPdfExportDialog");
-      dialog.setAcceptMode(QFileDialog::AcceptSave);
-      dialog.setFileMode(QFileDialog::AnyFile);
       dialog.setDefaultSuffix("pdf");
       if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().empty()) {
         const QString outputPath = dialog.selectedFiles().front();
@@ -2390,7 +2390,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
     if (m_State.activeSpaceIndex < 0) QMessageBox::information(this, "Viewports", "Switch to a paper layout first.");
     else ShowViewportsManager();
   } else if (command == "PLOT") {
-    const auto path = QFileDialog::getSaveFileName(this, "Plot layout", {}, "PDF (*.pdf)");
+    const auto path = QtFilePicker::getSaveFileName(this, "Plot layout", {}, "PDF (*.pdf)");
     if (!path.isEmpty()) PlotLayoutsToPdf(m_State, {std::max(0, m_State.activeSpaceIndex)}, path.toUtf8().constData(), m_Log);
   } else if (command == "GRADING") {
     CancelActiveCommand(m_State, m_Log);
@@ -2435,7 +2435,7 @@ bool EditorWindow::ConfirmDwgExport(const QString& path) {
   scroll->setWidget(details);
   auto updateDetails = [&, details](int index) {
     const auto version = static_cast<DwgSaveVersion>(format->itemData(index).toInt());
-    const auto losses = ComputeDwgExportLosses(m_State, version);
+    const auto losses = DescribeDwgExportLosses(ComputeDwgExportLosses(m_State, version));
     QStringList lines;
     if (!losses.empty()) {
       lines.append(QString("This export drops or changes (as %1):").arg(Text(DwgSaveVersionAcTag(version))));

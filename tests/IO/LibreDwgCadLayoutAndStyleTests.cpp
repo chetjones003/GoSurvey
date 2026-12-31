@@ -1341,6 +1341,28 @@ TEST_CASE("DWG save names the Civil 3D objects and tables of the opened drawing 
   }));
 }
 
+TEST_CASE("A recovery copy still warns about the Civil 3D objects a save would lose (issue #1913)", "[dwg][issue1913]") {
+  AppCommandState st;
+  st.drawing.sourceDrawing.present = true;
+  st.drawing.sourceDrawing.skippedClasses = {
+      {"AECC_COGO_POINT", 12}, {"AECC_POINT_STYLE", 3}, {"AECC_TIN_SURFACE", 1}, {"AEC_VARS_DWG_SETUP", 1},
+      {"AECC_DISP_REP_TIN_SURFACE", 1}, {"AECC_SURFACE_CONTOUR_LABEL_GROUP", 5}, {"ACAD_TABLE", 2}};
+  std::vector<std::string> log;
+  AppCommandState recovered;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(recovered, SerializeGoSurveyJson(st, /*preserveNativeDwgObjects=*/true), log));
+  const auto losses = ComputeDwgSourceExportLosses(recovered, DwgSaveVersion::R2018);
+  CHECK(losses.size() == 7);
+
+  const auto named = DescribeDwgExportLosses(losses);
+  REQUIRE(named.size() == 5);  // settings, and how objects are displayed, share one line at the end
+  CHECK((named[0].label == "survey points (COGO points)" && named[0].count == 12));
+  CHECK((named[1].label == "surfaces" && named[1].count == 1));
+  CHECK((named[2].label == "Civil 3D labels" && named[2].count == 5));
+  CHECK((named[3].label == "AutoCAD tables" && named[3].count == 2));
+  CHECK((named[4].label == "styles, settings and other Civil 3D data" && named[4].count == 5));
+  CHECK(DwgLossText({named[1], named[3]}, ", ") == "1 surfaces, 2 AutoCAD tables");
+}
+
 TEST_CASE("GoSurvey opens the cells and placement of a native AutoCAD R2018 table",
           "[dwg][libredwg][issue1788][native-table]") {
   const auto path = SamplePath("autocad-r2018-native-table.dwg");

@@ -24,7 +24,7 @@
 #include <QDialogButtonBox>
 #include <QFrame>
 #include <QDir>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -416,7 +416,7 @@ void EditorWindow::ShowPointCloudAttach() {
   };
   connect(path, &QLineEdit::textChanged, &dialog, validate);
   connect(browse, &QPushButton::clicked, &dialog, [&] {
-    const QString selected = QFileDialog::getOpenFileName(&dialog, "Select point cloud", path->text(),
+    const QString selected = QtFilePicker::getOpenFileName(&dialog, "Select point cloud", path->text(),
         "Point clouds (*.e57 *.las *.laz *.pts *.ptx);;E57 (*.e57);;LAS (*.las);;LAZ (*.laz);;PTS (*.pts);;PTX (*.ptx);;All files (*)");
     if (!selected.isEmpty()) path->setText(QDir::toNativeSeparators(selected));
   });
@@ -543,7 +543,7 @@ void EditorWindow::ShowPointCloudExport(int formatIndex) {
   connect(format, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, [&](int) { refresh(); });
   connect(browse, &QPushButton::clicked, &dialog, [&] {
     const auto& row = currentFormat();
-    const QString selected = QFileDialog::getSaveFileName(&dialog, "Export point cloud", path->text(),
+    const QString selected = QtFilePicker::getSaveFileName(&dialog, "Export point cloud", path->text(),
         QString("%1 (*.%2)").arg(row.name, row.extension));
     if (!selected.isEmpty()) path->setText(QDir::toNativeSeparators(selected));
   });

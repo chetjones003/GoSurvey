@@ -1671,8 +1671,8 @@ typedef struct _dwg_color /* CmColor: R15 and earlier */
   // Entities only:
   BITCODE_H  handle;
   BITCODE_BL alpha_raw;
-  BITCODE_BB alpha_type; /* 0 BYLAYER, 1 BYBLOCK, 3 alpha */
-  BITCODE_RC alpha;      /* DXF 440. 0-255 */
+  BITCODE_BB alpha_type; /* 0 BYLAYER, 1 BYBLOCK, 2 alpha (3: GoSurvey up to 0.9.0) */
+  BITCODE_RC alpha;      /* opacity, 255 opaque. DXF 440 is alpha_raw */
 } Dwg_Color;
 
 typedef Dwg_Color BITCODE_CMC;

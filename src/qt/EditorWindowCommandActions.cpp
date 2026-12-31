@@ -27,7 +27,7 @@
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFile>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFrame>
@@ -192,7 +192,7 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   else if (verb == "PASTECLIP") StartPasteCommand(m_State, m_Log);
   else if (verb == "NEWPROJECT") NewProject();
   else if (verb == "OPENPROJECT") {
-    const auto path = QFileDialog::getOpenFileName(this, "Open project", {}, "GoSurvey projects (*.gsproj *.gspack)");
+    const auto path = QtFilePicker::getOpenFileName(this, "Open project", {}, "GoSurvey projects (*.gsproj *.gspack)");
     if (!path.isEmpty()) OpenFile(path);
   }
   else if (verb == "PROJECTSETTINGS") {
@@ -222,7 +222,7 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   else if (verb == "EXPORTLANDXML") {
     if (m_State.activeDrawingIdx == 0) QMessageBox::information(this, "Export to LandXML", "Open a drawing to export first.");
     else {
-      QString path = QFileDialog::getSaveFileName(this, "Export to LandXML", {}, "LandXML (*.xml)");
+      QString path = QtFilePicker::getSaveFileName(this, "Export to LandXML", {}, "LandXML (*.xml)");
       if (!path.isEmpty()) {
         if (QFileInfo(path).suffix().isEmpty()) path += ".xml";
         Submit("EXPORTLANDXML \"" + QDir::toNativeSeparators(path) + "\"");
@@ -233,7 +233,7 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     if (m_State.activeDrawingIdx == 0) QMessageBox::information(this, "Import LandXML", "Open a drawing to import into first.");
     else if (ActiveDrawingReadOnly()) QMessageBox::information(this, "Read-only drawing", "LandXML cannot be imported into a read-only drawing.");
     else {
-      QString path = QFileDialog::getOpenFileName(this, "Import LandXML", {}, "LandXML (*.xml *.landxml)");
+      QString path = QtFilePicker::getOpenFileName(this, "Import LandXML", {}, "LandXML (*.xml *.landxml)");
       if (!path.isEmpty()) Submit("IMPORTLANDXML \"" + QDir::toNativeSeparators(path) + "\"");
     }
   }
@@ -247,7 +247,7 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   }
   else if (verb == "OPENPACK") OpenPackedProject();
   else if (verb == "OPEN") {
-    const QString path = QFileDialog::getOpenFileName(this, "Open drawing", {}, "Drawing (*.dwg *.dxf)");
+    const QString path = QtFilePicker::getOpenFileName(this, "Open drawing", {}, "Drawing (*.dwg *.dxf)");
     if (!path.isEmpty()) OpenDrawing(path);
   } else if (verb == "QSAVE") SaveDrawing(DrawingSaveMode::QuickSave, true);
   else if (verb == "SAVE") SaveDrawing(DrawingSaveMode::SaveCopy, true);
@@ -419,7 +419,7 @@ void EditorWindow::ShowPageSetupEditor(int targetIndex) {
   plotStyleRowLayout->setContentsMargins(0, 0, 0, 0); plotStyleRowLayout->addWidget(plotStylePath); plotStyleRowLayout->addWidget(browsePlotStyle);
   form->addRow("Plot style table", plotStyleRow);
   connect(browsePlotStyle, &QPushButton::clicked, &dialog, [this, plotStylePath] {
-    const QString path = QFileDialog::getOpenFileName(this, "Select plot style table", plotStylePath->text(),
+    const QString path = QtFilePicker::getOpenFileName(this, "Select plot style table", plotStylePath->text(),
                                                        "Plot style tables (*.ctb *.stb)");
     if (!path.isEmpty()) plotStylePath->setText(path);
   });

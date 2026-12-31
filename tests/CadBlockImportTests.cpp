@@ -414,7 +414,7 @@ TEST_CASE("INSERT with attributes opens Edit Attributes after place", "[issue124
 
 TEST_CASE("bundled _matchline_NORTHING DXF carries ATTDEF and labels", "[issue124][blockimport]") {
   namespace fs = std::filesystem;
-  const fs::path dxf = fs::path(GOSURVEY_SAMPLES_DIR).parent_path() / "resources" / "blocks" / "_matchline_NORTHING.dxf";
+  const fs::path dxf = fs::path(GOSURVEY_SAMPLES_DIR).parent_path().parent_path() / "resources" / "blocks" / "_matchline_NORTHING.dxf";
   REQUIRE(fs::exists(dxf));
   AppCommandState st;
   std::vector<std::string> log;
@@ -462,7 +462,7 @@ TEST_CASE("bundled _matchline_NORTHING DXF carries ATTDEF and labels", "[issue12
 TEST_CASE("matchline INSERT world annotations follow the insert, not the origin",
           "[issue124][blockimport]") {
   namespace fs = std::filesystem;
-  const fs::path dxf = fs::path(GOSURVEY_SAMPLES_DIR).parent_path() / "resources" / "blocks" / "_matchline_NORTHING.dxf";
+  const fs::path dxf = fs::path(GOSURVEY_SAMPLES_DIR).parent_path().parent_path() / "resources" / "blocks" / "_matchline_NORTHING.dxf";
   REQUIRE(fs::exists(dxf));
   AppCommandState st;
   std::vector<std::string> log;
@@ -515,7 +515,7 @@ TEST_CASE("bundled matchline import upgrades a definition that has no attributes
   stub.content.userLinesFlat = {0.f, -2.f, 0.f, 0.f, 2.f, 0.f};
   st.drawing.blockDefs.push_back(stub);
   namespace fs = std::filesystem;
-  const fs::path dxf = fs::path(GOSURVEY_SAMPLES_DIR).parent_path() / "resources" / "blocks" / "_matchline_NORTHING.dxf";
+  const fs::path dxf = fs::path(GOSURVEY_SAMPLES_DIR).parent_path().parent_path() / "resources" / "blocks" / "_matchline_NORTHING.dxf";
   REQUIRE(fs::exists(dxf));
   std::vector<std::string> log;
   REQUIRE(ImportCadBlocksFromPath(st, dxf.u8string().c_str(), log));
@@ -1503,7 +1503,7 @@ TEST_CASE("INSERT preview is inert with no definition selected", "[issue124][blo
 // BLOCKIMPORT: the solid drops straight into the drawing, re-based onto the origin (the .sat
 // carries its absolute position — ~4999 units — from the source drawing), and a block definition
 // is kept. INSERT cannot place a 3D solid (it is a 2D command). Fixture is the real 4" weld-neck
-// flange (samples/CJ_4in_WELD_NECK_FLANGE.sat).
+// flange (tests/fixtures/CJ_4in_WELD_NECK_FLANGE.sat).
 TEST_CASE("BLOCKIMPORT of a standalone ACIS .sat drops the solid on the origin",
           "[issue473][blockimport][sat]") {
   const std::string sat = std::string(GOSURVEY_SAMPLES_DIR) + "/CJ_4in_WELD_NECK_FLANGE.sat";

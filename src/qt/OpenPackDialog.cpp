@@ -2,7 +2,7 @@
 
 #include <QApplication>
 #include <QDir>
-#include <QFileDialog>
+#include <GoSurvey/Qt/QtFilePicker.hpp>
 #include <QPushButton>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -87,13 +87,13 @@ OpenPackDialog::OpenPackDialog(const QString& pack, const QString& folder, OpenP
   });
   connect(m_Folder, &QLineEdit::textEdited, this, [this] { m_CheckSoon->start(); });
   connect(findFile, &QPushButton::clicked, this, [this] {
-    const QString file = QFileDialog::getOpenFileName(this, "Choose the file you were sent", m_File->text(), "GoSurvey project to share (*.gspack)");
+    const QString file = QtFilePicker::getOpenFileName(this, "Choose the file you were sent", m_File->text(), "GoSurvey project to share (*.gspack)");
     if (file.isEmpty()) return;
     m_File->setText(QDir::toNativeSeparators(file));
     Read();
   });
   connect(findFolder, &QPushButton::clicked, this, [this] {
-    const QString chosen = QFileDialog::getExistingDirectory(this, "Choose the folder to save in", m_Folder->text());
+    const QString chosen = QtFilePicker::getExistingDirectory(this, "Choose the folder to save in", m_Folder->text());
     if (chosen.isEmpty()) return;
     m_Folder->setText(QDir::toNativeSeparators(chosen));
     SuggestName();

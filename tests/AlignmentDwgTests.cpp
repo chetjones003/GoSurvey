@@ -224,7 +224,8 @@ TEST_CASE("Alignments survive a DWG save and reopen with every stored value", "[
 }
 
 TEST_CASE("An alignment is written for AutoCAD as lines, arcs and one polyline per spiral", "[req496][alignment][dwg]") {
-  const AppCommandState st = RichRoad(true);
+  AppCommandState st = RichRoad(true);
+  st.dwgExportVersion = DwgSaveVersion::R2010;  // Tagged LINE/ARC/LWPOLYLINE fallback (R2018 writes native AECC_ALIGNMENT)
   ScratchDir dir("entities");
   const std::string path = (dir.path / "road.dwg").string();
   std::vector<std::string> log;
@@ -240,7 +241,8 @@ TEST_CASE("An alignment is written for AutoCAD as lines, arcs and one polyline p
 
 TEST_CASE("Spiral polyline vertices are exact and their chords stay within the export tolerance",
           "[req496][alignment][dwg]") {
-  const AppCommandState st = RichRoad(true);
+  AppCommandState st = RichRoad(true);
+  st.dwgExportVersion = DwgSaveVersion::R2010;  // Tagged spiral LWPOLYLINE fallback (R2018 writes native AECC_ALIGNMENT)
   ScratchDir dir("chords");
   const std::string path = (dir.path / "road.dwg").string();
   std::vector<std::string> log;
@@ -319,6 +321,7 @@ TEST_CASE("A state-plane polyline reads back from a DWG at full precision", "[re
 
 TEST_CASE("A DWG without GoSurvey's data reads the alignment back from its entities", "[req496][req485][alignment][dwg]") {
   AppCommandState st = RichRoad(false);
+  st.dwgExportVersion = DwgSaveVersion::R2010;  // Tagged entity rebuild path (R2018 writes native AECC_ALIGNMENT)
   st.drawing.alignments.resize(1);  // the road only: four tangents and three curves
   REQUIRE(st.drawing.alignments[0].Entities().size() == 7);
   ScratchDir dir("foreign");
@@ -353,6 +356,7 @@ TEST_CASE("A DWG without GoSurvey's data reads the alignment back from its entit
 TEST_CASE("Spirals in a DWG without GoSurvey's data come back as tangents, and the log says so",
           "[req496][alignment][dwg]") {
   AppCommandState st = RichRoad(true);
+  st.dwgExportVersion = DwgSaveVersion::R2010;  // Tagged entity fallback (R2018 writes native FreeScs spirals)
   st.drawing.alignments.resize(1);
   ScratchDir dir("foreign-spiral");
   const std::string path = (dir.path / "road.dwg").string();
@@ -368,6 +372,7 @@ TEST_CASE("Spirals in a DWG without GoSurvey's data come back as tangents, and t
 
 TEST_CASE("Tagged entities that do not chain stay lines and arcs, with the reason", "[req496][alignment][dwg]") {
   AppCommandState st = RichRoad(false);
+  st.dwgExportVersion = DwgSaveVersion::R2010;  // Tagged entity fallback (R2018 writes separate native AECC_ALIGNMENTs)
   st.drawing.alignments.resize(1);
   alignment::Alignment far = st.drawing.alignments[0];
   far.Translate(5000.0, 0.0);  // same name, not connected: the conversion refuses the gap
