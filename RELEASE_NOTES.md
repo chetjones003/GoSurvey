@@ -23,6 +23,25 @@ time. Current GoSurvey drawings use DWG.
 
 ---
 
+## 0.9.8
+
+### Files, import and export
+
+- **Native Civil 3D export:** Save survey points, built TIN surfaces, alignments and siteless feature lines as editable Civil 3D objects in AutoCAD 2018 DWG files.
+- **DWG save warnings:** See which Civil 3D objects a save or export would lose, and cancel to keep the original file.
+- **DWG transparency:** Object and layer transparency now match AutoCAD.
+- **AutoCAD 2004 DWG:** Drawings saved in the 2004 DWG format now open in AutoCAD.
+- **File picker:** Reach your Home folder, File Explorer Quick Access folders and This PC drives from the sidebar. The picker remembers the last folder used for each action.
+
+### Survey and points
+
+- **Field Review:** Scan findings on the left and review details and suggested fixes on the right. The docked Properties panel hides when Field Review opens to give the drawing more room.
+- **Practice files:** The installer includes two Field to Finish CSVs for building a drawing and practicing Field Review.
+
+### Interface and performance
+
+- **Dialog spacing:** Rows in affected Settings and manager lists no longer overlap when first shown.
+
 ## 0.9.0
 
 ### Survey and points
