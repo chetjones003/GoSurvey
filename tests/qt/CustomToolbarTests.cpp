@@ -132,7 +132,19 @@ TEST_CASE("Custom toolbar edits become available only after saving", "[qt][toolb
   REQUIRE(movedBars.size() == 1);
   REQUIRE(movedBars.first()->isFloating());
   movedToolbars.RecoverFloatingToolbars();
-  CHECK(moved.screen()->availableGeometry().contains(movedBars.first()->frameGeometry().topLeft()));
+  const QRect available = moved.screen()->availableGeometry();
+  QToolBar* recovered = movedBars.first();
+  CHECK(available.contains(recovered->frameGeometry().topLeft()));
+
+  recovered->move(available.right(), available.center().y());
+  REQUIRE(recovered->frameGeometry().left() == available.right());
+  movedToolbars.RecoverFloatingToolbars();
+  CHECK(recovered->frameGeometry().left() < available.right());
+
+  recovered->move(available.topLeft() + QPoint(80, 80));
+  const auto reachable = recovered->frameGeometry();
+  movedToolbars.RecoverFloatingToolbars();
+  CHECK(recovered->frameGeometry() == reachable);
 }
 
 TEST_CASE("Toolbar import keeps unavailable commands and defaults to keeping both names", "[qt][toolbars]") {

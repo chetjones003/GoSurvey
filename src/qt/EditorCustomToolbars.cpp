@@ -509,8 +509,9 @@ void EditorCustomToolbars::RecoverFloatingToolbars() {
     auto* toolbar = m_Toolbars.value(definition.id);
     if (!toolbar->isFloating()) continue;
     const QRect frame = toolbar->frameGeometry();
+    const QRect dragArea(frame.topLeft(), QSize(std::min(frame.width(), 64), std::min(frame.height(), 24)));
     const bool reachable = std::any_of(screens.cbegin(), screens.cend(),
-        [&](QScreen* screen) { return screen->availableGeometry().contains(frame.topLeft()); });
+        [&](QScreen* screen) { return screen->availableGeometry().contains(dragArea); });
     if (reachable) continue;
     toolbar->move(next);
     next.ry() += frame.height() + 8;
