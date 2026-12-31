@@ -29,23 +29,47 @@ BITCODE_H EnsureAppid(Dwg_Data* dwg, const char* name) {
 
 /// Keeps a layer's transparency where AutoCAD does: extended data on the layer, not its color.
 void WriteLayerTransparencyEed(Dwg_Data* dwg, Dwg_Object_Object* layer, float transparency01) {
-  int packed = 0;
-  if (dwg == nullptr || layer == nullptr || transparency01 <= 0.f || !DxfTransparency440(transparency01, &packed))
+  if (dwg == nullptr || layer == nullptr || !std::isfinite(transparency01))
     return;
-  const BITCODE_H app = EnsureAppid(dwg, kDxfLayerTransparencyApp);
+  int packed = 0;
+  const bool writeValue = transparency01 > 0.f && DxfTransparency440(transparency01, &packed);
+  const BITCODE_H app = writeValue ? EnsureAppid(dwg, kDxfLayerTransparencyApp)
+                                 : dwg_find_tablehandle(dwg, kDxfLayerTransparencyApp, "APPID");
   if (app == nullptr)
     return;
-  auto* data = static_cast<Dwg_Eed_Data*>(calloc(1, sizeof(Dwg_Eed_Data)));
-  auto* eed = static_cast<Dwg_Eed*>(realloc(layer->eed, (layer->num_eed + 1) * sizeof(Dwg_Eed)));
-  if (eed != nullptr)
+  Dwg_Eed_Data* data = nullptr;
+  if (writeValue) {
+    data = static_cast<Dwg_Eed_Data*>(calloc(1, sizeof(Dwg_Eed_Data)));
+    if (data == nullptr)
+      return;
+    auto* eed = static_cast<Dwg_Eed*>(realloc(layer->eed, (layer->num_eed + 1) * sizeof(Dwg_Eed)));
+    if (eed == nullptr) {
+      free(data);
+      return;
+    }
     layer->eed = eed;
-  if (data == nullptr || eed == nullptr) {
-    free(data);
-    return;
   }
+  // An application section starts with a size and may have zero-size continuation records.
+  // Replace the entire transparency section, including its cached raw bytes, and keep other apps' data.
+  BITCODE_BL kept = 0;
+  bool isTransparency = false;
+  for (BITCODE_BL i = 0; i < layer->num_eed; ++i) {
+    const Dwg_Eed& item = layer->eed[i];
+    if (item.size != 0)
+      isTransparency = item.handle.value == app->absolute_ref;
+    if (isTransparency) {
+      free(item.raw);
+      free(item.data);
+    } else {
+      layer->eed[kept++] = item;
+    }
+  }
+  layer->num_eed = kept;
+  if (data == nullptr)
+    return;
   data->code = 71;
   data->u.eed_71.rl = static_cast<BITCODE_RL>(packed);
-  Dwg_Eed& item = eed[layer->num_eed++];
+  Dwg_Eed& item = layer->eed[layer->num_eed++];
   item = {};
   item.size = 1 + 4;  // the code byte and the value
   item.data = data;

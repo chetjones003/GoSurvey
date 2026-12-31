@@ -1,5 +1,9 @@
 #include "LibreDwgCadTestFixtures.hpp"
+#include "LibreDwgCivilWriter.hpp"
 #include "ToolspaceCatalog.hpp"
+
+#include <limits>
+#include <memory>
 
 TEST_CASE("LibreDWG imports the full layer table of a real R2018 DWG (issue #160)",
           "[dwg][libredwg][issue140][issue160]") {
@@ -2085,6 +2089,55 @@ AppCommandState MakeAllFourCivil3dObjectsState() {
 }
 
 }  // namespace
+
+TEST_CASE("DWG export replaces transparency on a reused layer", "[dwg][libredwg][dwg-review]") {
+  const float finalTransparency = GENERATE(0.f, 0.75f);
+  AppCommandState src = MakeAllFourCivil3dObjectsState();
+  auto& layers = src.drawing.drawingLayerTable;
+  layers.front().transparency = 0.25f;
+  CadLayerRow updated = layers.front();
+  updated.transparency = finalTransparency;
+  layers.push_back(updated);
+
+  ScratchDir dir("reused-layer-transparency");
+  const auto path = (dir.path / "reused-layer.dwg").string();
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(src, path.c_str(), log, /*asDxf=*/false));
+  AppCommandState reloaded;
+  REQUIRE(ImportLibreCadFile(reloaded, path.c_str(), log, /*asDxf=*/false));
+  const auto& reloadedLayers = reloaded.drawing.drawingLayerTable;
+  const auto layer = std::find_if(reloadedLayers.begin(), reloadedLayers.end(),
+                                  [&](const CadLayerRow& row) { return row.name == updated.name; });
+  REQUIRE(layer != reloadedLayers.end());
+  CHECK(layer->transparency == Catch::Approx(finalTransparency));
+}
+
+TEST_CASE("Native COGO export rejects a mixed batch before adding points",
+          "[dwg][libredwg][civil3d][dwg-review]") {
+  auto freeDrawing = [](Dwg_Data* dwg) {
+    dwg_free(dwg);
+    std::free(dwg);
+  };
+  std::unique_ptr<Dwg_Data, decltype(freeDrawing)> dwg(libredwgcivil::LoadNativeCivil3dSeedDwg(), freeDrawing);
+  REQUIRE(dwg != nullptr);
+  auto* model = dwg_model_space_object(dwg.get());
+  REQUIRE(model != nullptr);
+  const auto count = dwg->num_objects;
+  std::vector<libredwgcivil::NativeCogoPointInput> points(2);
+  points[0].number = 1;
+  points[1].number = 2;
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  SECTION("invalid easting") { points[1].worldX = nan; }
+  SECTION("invalid northing") { points[1].worldY = nan; }
+  SECTION("invalid elevation") { points[1].worldZ = nan; }
+
+  std::vector<std::string> log;
+  std::vector<std::pair<std::size_t, uint64_t>> handles;
+  CHECK(libredwgcivil::WriteNativeCivil3dCogoPoints(
+            dwg.get(), model->tio.object->tio.BLOCK_HEADER, points, log, &handles) == 0);
+  CHECK(handles.empty());
+  CHECK(dwg->num_objects == count);
+}
 
 TEST_CASE("GoSurvey R2018 DWG exports native Civil 3D COGO points, TIN surfaces, alignments, and feature lines",
           "[dwg][libredwg][civil3d][civil-export]") {

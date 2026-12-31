@@ -847,7 +847,10 @@ std::size_t WriteNativeCivil3dCogoPoints(
 
   for (std::size_t idx = 0; idx < inputPoints.size(); ++idx) {
     const NativeCogoPointInput& sp = inputPoints[idx];
-    if (!std::isfinite(sp.worldX) || !std::isfinite(sp.worldY)) continue;
+    if (!std::isfinite(sp.worldX) || !std::isfinite(sp.worldY) || !std::isfinite(sp.worldZ)) {
+      log.push_back("DWG export — using portable point blocks because a survey point has a non-finite coordinate.");
+      return 0;
+    }
     std::u16string rawDesc16 = Utf8ToU16(sp.rawDescription);
     if (rawDesc16.size() > 0xffffu) return 0;
     int num = sp.number;
@@ -887,8 +890,6 @@ std::size_t WriteNativeCivil3dCogoPoints(
     }
     pts.push_back(std::move(out));
   }
-  if (pts.empty()) return 0;
-
   // 1. Build AECC_POINT_NODE payload completely before mutating dwg.
   BitBuf pnodeMain, pnodeStrs, pnodeHdls;
   {
