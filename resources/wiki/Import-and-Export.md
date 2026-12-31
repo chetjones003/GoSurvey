@@ -188,7 +188,7 @@ a point set between drawings without going through CSV.
 > *Import an Autodesk Field Book (.fbk) raw data file. Replaces the current traverse with the
 > imported stations, backsight and observations.*
 
-**This replaces the current traverse.** Sample files are in the repository under `samples/`.
+**This replaces the current traverse.** Traverse format fixtures are in the repository under `tests/fixtures/`.
 
 Full detail: [[Traverse Editor]]
 

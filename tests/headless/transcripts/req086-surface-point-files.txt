@@ -7,18 +7,18 @@
 #
 # Fixtures are PNEZD (P,N,E,Z,D): pad-points.csv has 7 points, pad-points-more.csv the same 7 plus 3.
 
-OPEN samples/surface-demo.dwg
+OPEN tests/fixtures/surface-demo.dwg
 CMD SURFACECREATE Pad, Existing Ground
 CMD SURFACELIST
 EXPECT LOG "Surface "Pad": 500 points, 982 triangles"
 
 # --- link: the file's points reach the triangulation ------------------------------------------------
-CMD SURFACEADDFILE Pad, samples/pad-points.csv
-EXPECT LOG "linked "samples/pad-points.csv""
+CMD SURFACEADDFILE Pad, tests/fixtures/pad-points.csv
+EXPECT LOG "linked "tests/fixtures/pad-points.csv""
 CMD SURFACEREBUILD Pad
 CMD SURFACELIST
 EXPECT LOG "Surface "Pad": 507 points, 1000 triangles"
-EXPECT LOG "point file 1: "samples/pad-points.csv" (PNEZD)"
+EXPECT LOG "point file 1: "tests/fixtures/pad-points.csv" (PNEZD)"
 
 # ...and the DRAWING gained none of them. This is the assertion the whole requirement turns on:
 # a linked file is not an import.
@@ -26,14 +26,14 @@ EXPECT SURVEYPOINTS 546
 
 # --- "editing the file" changes the surface ---------------------------------------------------------
 CMD UNDESIGNATE Pad, POINTFILE, 1
-CMD SURFACEADDFILE Pad, samples/pad-points-more.csv
+CMD SURFACEADDFILE Pad, tests/fixtures/pad-points-more.csv
 CMD SURFACEREBUILD Pad
 CMD SURFACELIST
 EXPECT LOG "Surface "Pad": 510 points"
 
 # --- a bad path is refused at the point of linking, not discovered at the next rebuild --------------
-CMD SURFACEADDFILE Pad, samples/no-such-file.csv
-EXPECT LOG "cannot read "samples/no-such-file.csv""
+CMD SURFACEADDFILE Pad, tests/fixtures/no-such-file.csv
+EXPECT LOG "cannot read "tests/fixtures/no-such-file.csv""
 CMD SURFACELIST
 EXPECT LOG "1 point file(s)"
 
@@ -51,11 +51,11 @@ CMD SURFACELIST
 EXPECT LOG "Surface "Pad": 510 points"
 
 # --- the link survives a document JSON payload round trip -------------------------------------------------------------
-CMD SURFACEADDFILE Pad, samples/pad-points.csv
+CMD SURFACEADDFILE Pad, tests/fixtures/pad-points.csv
 SAVEAS %OUT%/pf-a.dwg
 OPEN %OUT%/pf-a.dwg
 CMD SURFACELIST
-EXPECT LOG "point file 1: "samples/pad-points.csv" (PNEZD)"
+EXPECT LOG "point file 1: "tests/fixtures/pad-points.csv" (PNEZD)"
 SAVEAS %OUT%/pf-b.dwg
 EXPECT SAMEFILE %OUT%/pf-a.dwg %OUT%/pf-b.dwg
 
@@ -70,7 +70,7 @@ CHECK ALL
 # It cannot be produced by SURFACEADDFILE, which refuses an unreadable path up front — the file has
 # to go missing AFTER the link was made, which is exactly the case this covers.
 
-OPEN samples/missing-point-file.dwg
+OPEN tests/fixtures/missing-point-file.dwg
 CMD SURFACELIST
 EXPECT LOG "Surface "Pad": 507 points, 1000 triangles"
 

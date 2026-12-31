@@ -1825,7 +1825,7 @@ TEST_CASE("Write multileader audit fixtures for accoreconsole", "[.][mleader-aud
 TEST_CASE("Write full Rapides mapped export for accoreconsole AUDIT", "[req479][full-baseline-audit]") {
   const char* root = std::getenv("GOSURVEY_ORACLE_DIR");
   const std::filesystem::path out = root ? std::filesystem::path(root) :
-      std::filesystem::path(GOSURVEY_SAMPLES_DIR).parent_path() / "build" / "artifacts" / "full-baseline-audit";
+      std::filesystem::path(GOSURVEY_SAMPLES_DIR).parent_path().parent_path() / "build" / "artifacts" / "full-baseline-audit";
   std::filesystem::create_directories(out);
   AppCommandState mapped;
   std::vector<std::string> log;

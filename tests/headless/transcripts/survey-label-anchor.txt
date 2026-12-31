@@ -17,7 +17,7 @@
 #       (dy = 0) did — every label sat entirely below its own point, and every existing drawing's
 #       labels shifted down by half a box.
 #
-# `samples/points-label-lengths.csv` holds six points that differ in ONE respect — description
+# `tests/fixtures/points-label-lengths.csv` holds six points that differ in ONE respect — description
 # length, 0 to 103 characters — and share an easting, so the dumped offsets are directly
 # comparable down the column.
 #

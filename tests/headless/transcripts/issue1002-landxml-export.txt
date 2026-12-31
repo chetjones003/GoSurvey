@@ -1,10 +1,10 @@
 # Issue #1002 / sub-issue of #802 - EXPORTLANDXML written from a real drawing, driven entirely from the
-# command line: survey points and a built TIN come from samples/surface-demo.dwg, the feature line is
+# command line: survey points and a built TIN come from tests/fixtures/surface-demo.dwg, the feature line is
 # drawn here. The unit tests (tests/LandXmlExportTests.cpp) read the file back with an XML parser; this
 # transcript runs the same command the Qt window submits and leaves the file under %OUT% so it can be
 # validated against the LandXML 1.2 schema (tools/validate-landxml.ps1).
 
-OPEN samples/surface-demo.dwg
+OPEN tests/fixtures/surface-demo.dwg
 CMD SURFACECREATE Test EG, Existing Ground
 EXPECT LOG "Test EG"
 

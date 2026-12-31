@@ -30,10 +30,10 @@ gosurvey_tool(gosurvey_headless
   tests/headless/Minimizer.cpp
   tests/headless/FuzzMain.cpp
   tests/TestSoundGuard.cpp)
-# %DATA% in a transcript resolves here, so fixtures are named relative to the repository.
-target_compile_definitions(gosurvey_headless PRIVATE GOSURVEY_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/samples")
+# %DATA% in a transcript resolves to the test fixture directory.
+target_compile_definitions(gosurvey_headless PRIVATE GOSURVEY_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 gosurvey_target_warnings(gosurvey_headless TEST)
 gosurvey_copy_pdfium(gosurvey_headless)
 
-# GsJsonDwgFixture: converts readable JSON to and from samples/*.dwg test fixtures (tools/Make-*.ps1).
+# GsJsonDwgFixture: converts readable JSON to and from DWG test fixtures.
 gosurvey_tool(GsJsonDwgFixture tools/GsJsonDwgFixture.cpp)
