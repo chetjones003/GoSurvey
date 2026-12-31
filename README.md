@@ -36,7 +36,7 @@ Inside the app, press **F1** or type **`HELP`** to open the same manual.
 
 ## Sample drawings
 
-The Windows installer includes two Field to Finish practice CSVs under `samples` in the GoSurvey install folder. Use `topo-site-clean.csv` to build a drawing, and `topo-site-field-review-test.csv` to practice reviewing field issues.
+The Windows installer includes the tutorial sample files under `samples` in the GoSurvey install folder: `maple-topo.csv`, `maple-day2.csv`, `Site Design.dwg`, and `Maple Drive Plat.pdf` for the Importing, Exporting and Aligning tutorial, plus `topo-site-clean.csv` and `topo-site-field-review-test.csv` for the Field to Finish and Field Review tutorials.
 
 The [GoSurvey Feature Showcase](examples/GoSurvey-Feature-Showcase/) contains an authored project and
 separate drawings for geometry and survey objects, a 500-point mountainous TIN, grading, alignments,

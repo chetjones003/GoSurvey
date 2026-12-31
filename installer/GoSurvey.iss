@@ -114,6 +114,10 @@ Type: filesandordirs; Name: "{app}\licenses"
 [Files]
 Source: "{#BuildDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\resources\*"; DestDir: "{app}\resources"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\samples\maple-topo.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
+Source: "..\samples\maple-day2.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
+Source: "..\samples\Site Design.dwg"; DestDir: "{app}\samples"; Flags: ignoreversion
+Source: "..\samples\Maple Drive Plat.pdf"; DestDir: "{app}\samples"; Flags: ignoreversion
 Source: "..\samples\topo-site-clean.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
 Source: "..\samples\topo-site-field-review-test.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
 Source: "{#BuildDir}\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversion
