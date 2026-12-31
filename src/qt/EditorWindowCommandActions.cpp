@@ -122,6 +122,14 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     HandleLayoutCommand(command.mid(7).toUtf8().toStdString(), m_State, m_Log); Refresh(); return;
   }
   if (verb == "PAGESETUP") { StartPageSetupCommand(m_State, m_Log); if (m_State.showPageSetupManager) ShowPageSetupManager(); else Refresh(); return; }
+  if (verb == "PLOT") {
+    if (m_State.activeDrawingIdx == 0) {
+      ShowStatusNotice("Open a drawing before plotting.", 3000);
+      return;
+    }
+    RunRibbonAction("PLOT");
+    return;
+  }
   if ((verb == "PIPERUN" || verb == "PIPE") && m_State.active == AppCommandState::Kind::None && m_State.activeDrawingIdx > 0) {
     const QString commandText = RunPipeRunDialog();  // no arguments opens the dialog; it submits the command
     if (!commandText.isEmpty()) Submit(commandText);

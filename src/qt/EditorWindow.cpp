@@ -1,6 +1,7 @@
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include <GoSurvey/Qt/ReleaseNotes.hpp>
 #include "EditorWindow.hpp"
+#include "EditorCustomToolbars.hpp"
 #include "EditorViewFrameDialog.hpp"  // REQ-517.1
 #include "EditorSheetsDialog.hpp"  // REQ-518.1
 #include "EditorSampleLinesDialog.hpp"  // REQ-519.1
@@ -130,6 +131,7 @@ QString QtAsset(const QString& relative) {
 }
 
 namespace {
+constexpr int kEditorLayoutVersion = 2;
 
 class VisibleSizeGrip final : public QSizeGrip {
 public:
@@ -498,9 +500,63 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   restoreGeometry(settings.value("editor/geometry").toByteArray());
   // Comfortable side panels by default; a saved layout keeps the widths the user chose.
   resizeDocks({m_PropertiesDock, m_ToolspaceDock}, {260, 260}, Qt::Horizontal);
-  restoreState(settings.value("editor/layout").toByteArray(), 2);
+  BuildCustomToolbars(settings);
+  restoreState(settings.value("editor/layout").toByteArray(), kEditorLayoutVersion);
   Refresh();
   qApp->installEventFilter(this);
+}
+
+void EditorWindow::BuildCustomToolbars(const QSettings& settings) {
+  auto* view = findChild<QMenu*>("viewMenu");
+  Q_ASSERT(view);
+  QMap<QString, EditorCustomToolbars::Command> commands;
+  for (const auto& command : ListCommands()) {
+    const QString id = QString::fromStdString(command.name).toLower();
+    commands.insert(id, {id, id.toUpper(), QString::fromStdString(command.description),
+                         QString::fromStdString(command.aliases), {}});
+  }
+  // These editor commands are handled by the Qt window and are not listed by engine autocomplete.
+  const std::pair<const char*, const char*> editorCommands[] = {
+      {"cut", "Cut selected objects to the clipboard"},
+      {"filedia", "Set whether file dialogs appear"},
+      {"layout", "Manage drawing layouts"},
+      {"pagesetup", "Open the Page Setup Manager"},
+      {"plot", "Plot the current layout to a vector PDF"},
+      {"pointdatabase", "Open the shared project point database"},
+      {"vpscale", "Set the viewport scale"},
+  };
+  for (const auto& [name, description] : editorCommands) {
+    const QString id = QString::fromLatin1(name);
+    commands.insert(id, {id, id.toUpper(), QString::fromLatin1(description), {}, {}});
+  }
+  for (const auto* action : findChildren<QAction*>()) {
+    const auto ribbonCommand = action->property("ribbonCommand").toString();
+    const auto menuCommand = action->property("editorCommand").toString();
+    const auto invocation = menuCommand.isEmpty() ? ribbonCommand : menuCommand;
+    if (invocation.isEmpty() || invocation.startsWith('@') || action->property("releasePlaceholder").toBool() ||
+        action->property("nativeDialogPending").toBool())
+      continue;
+    const auto primary = CommandPrimaryForName(invocation.toUtf8().toStdString());
+    const QString id = primary.empty() ? invocation.toLower() : QString::fromStdString(primary);
+    if (primary.empty() && menuCommand.isEmpty() && !commands.contains(id)) continue;
+    auto& command = commands[id];
+    if (command.id.isEmpty()) command = {id, id.toUpper(), {}, {}, {}};
+    const auto icon = action->property("cadIcon").toString();
+    if (command.iconPath.isEmpty() && !icon.isEmpty()) {
+      command.iconPath = icon;
+      command.label = QString(action->text()).remove('&').simplified();
+    }
+  }
+  m_CustomToolbars = new EditorCustomToolbars(*this, *view, settings, commands.values(),
+      [this](const QString& command) {
+        CancelActiveCommand(m_State, m_Log);
+        Submit(command.toUpper());
+      },
+      [this] {
+        QSettings settings;
+        m_CustomToolbars->Save(settings);
+        settings.setValue("editor/layout", saveState(kEditorLayoutVersion));
+      }, CadCommandIcon);
 }
 
 void EditorWindow::EnableTelemetry() {
@@ -737,6 +793,7 @@ void EditorWindow::ShowViewportsManager() {
 
 void EditorWindow::showEvent(QShowEvent* event) {
   QMainWindow::showEvent(event);
+  if (m_CustomToolbars) m_CustomToolbars->RecoverFloatingToolbars();
 #ifdef _WIN32
   // Qt reapplies the frameless flag while first showing the native window, so
   // restore the shell-facing styles after that transition.
@@ -1457,7 +1514,8 @@ void EditorWindow::closeEvent(QCloseEvent* event) {
   }
   QSettings settings;
   settings.setValue("editor/geometry", saveGeometry());
-  settings.setValue("editor/layout", saveState(1));
+  settings.setValue("editor/layout", saveState(kEditorLayoutVersion));
+  if (m_CustomToolbars) m_CustomToolbars->Save(settings);
   // REQ-078: the installer starts only once every save prompt is settled, as the last step
   // before closing. If it cannot start (the user declined elevation, or the launch failed) the
   // application stays open and the update dialog reports why, rather than quitting without

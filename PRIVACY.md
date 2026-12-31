@@ -32,6 +32,8 @@ Earlier GoSurvey versions also offered account sign-in and sent account details 
 
 The file picker reads your Windows File Explorer Quick Access folders and saves the last folder used for each dialog in local Windows settings. The file picker keeps those folder paths on your device.
 
+GoSurvey saves custom toolbar definitions, visibility, and placement in local Windows settings. A toolbar export file contains its name, button order, and display mode and is saved to the location you choose.
+
 ## Website and update services
 
 The GoSurvey website is hosted by Cloudflare. The page requests release information from GitHub's public API and loads web fonts from Google Fonts. Cloudflare, GitHub, and Google receive the network information needed to provide those services, such as your IP address and browser request data, and handle it under their own privacy terms.

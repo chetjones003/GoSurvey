@@ -2468,6 +2468,15 @@ struct CommandSuggestion {
 /// Ranked fuzzy matches with descriptions, for the nanoCAD-style command picker.
 std::vector<CommandSuggestion> FuzzyCommandSuggestions(const std::string& query, int maxResults);
 
+struct ListedCommand {
+  std::string name;
+  std::string description;
+  std::string aliases;
+};
+
+/// The public command catalog, including commands with no ribbon button.
+std::vector<ListedCommand> ListCommands();
+
 /// What the command line should actually run for \p typedText, decided fresh against the text
 /// itself rather than a suggestion computed on an earlier keystroke (GitHub issue #766: the UI's
 /// persisted autocomplete highlight could survive from an unrelated earlier query, so typing the

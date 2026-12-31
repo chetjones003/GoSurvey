@@ -69,9 +69,26 @@ The Undo item names the action it will reverse, for example *Undo: Edit hatch*.
 | **Command line** | `Ctrl+9` | Shows and hides the floating command bar |
 | **Classic command dock** | — | Switches the command line between the floating bar and a docked panel |
 | **Toolspace** | — | Shows and hides the Toolspace panel (Project, Prospector and Settings tabs) |
+| **Toolbars** | — | Creates, edits, shows, and hides custom toolbars |
 | **Settings…** | — | Opens the Options dialog ([[Settings and Options]]) |
 
 ---
+
+## Custom toolbars
+
+Open **GoSurvey → View → Toolbars → Customize Toolbars…** to create a named toolbar. Search
+by command name, alias, or description. Add commands and separators, arrange them with
+**Move Up** and **Move Down**, then choose how to show the buttons and click **Save**.
+Commands without icons always have text labels.
+
+Use the **Toolbars** menu to show or hide each toolbar. Drag its handle to any side of the
+drawing area, or drag it away from the main window to float it. GoSurvey remembers each
+toolbar's location and visibility on this computer.
+
+Use **Export…** and **Import…** in the customization dialog to share one toolbar at a time.
+The recipient chooses where to place it. If a toolbar with the same name already exists,
+choose **Keep Both** or **Replace**. A command unavailable in the installed version appears
+as a disabled button in its original position.
 
 ## Ribbon
 

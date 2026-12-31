@@ -257,6 +257,7 @@ QAction* EditorWindow::CommandAction(const QString& label, const QString& icon,
   action->setProperty("cadIcon", icon);
   if (action->icon().isNull()) action->setIcon(QIcon(QtAsset("icons/app.png")));
   action->setObjectName("command_" + command);
+  action->setProperty("editorCommand", command);
   action->setToolTip(label + " (" + command + ")");
   action->setShortcut(shortcut);
   addAction(action);

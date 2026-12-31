@@ -255,6 +255,13 @@ std::vector<CommandSuggestion> FuzzyCommandSuggestions(const std::string& query,
   return stepengine::RegistryFuzzyCommandSuggestions(query, maxResults);
 }
 
+std::vector<ListedCommand> ListCommands() {
+  std::vector<ListedCommand> commands;
+  for (const auto& def : stepengine::CommandRegistry::Instance().All())
+    if (def.listed) commands.push_back({def.primary, def.description, def.aliases});
+  return commands;
+}
+
 std::string CommandPrimaryForName(const std::string& name) {
   const std::string low = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(name));
   const stepengine::CommandDef* def = stepengine::CommandRegistry::Instance().FindAny(low);
