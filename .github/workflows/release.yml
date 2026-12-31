@@ -476,6 +476,10 @@ jobs:
                               'build\Qt6OpenGLWidgets.dll', 'build\pdfium.dll',
                               'build\qt.conf', 'build\qt-plugins\platforms\qwindows.dll',
                               'build\resources\default-template.gst',
+                              'samples\maple-topo.csv',
+                              'samples\maple-day2.csv',
+                              'samples\Site Design.dwg',
+                              'samples\Maple Drive Plat.pdf',
                               'samples\topo-site-clean.csv',
                               'samples\topo-site-field-review-test.csv',
                               'build\vc_redist.x64.exe')) {
