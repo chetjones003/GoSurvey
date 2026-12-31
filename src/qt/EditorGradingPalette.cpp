@@ -310,7 +310,6 @@ void EditorWindow::ShowGradingTools() {
   form->addRow("Open baseline side", side);
   inputsLayout->addLayout(form);
   inputsLayout->addWidget(targetHelp);
-  inputsLayout->addStretch(1);
   auto updateFields = [surface, value, valueLabel, grade, targetHelp](int index) {
     surface->setEnabled(index == 0);
     value->setEnabled(index != 0);
@@ -377,6 +376,7 @@ void EditorWindow::ShowGradingTools() {
   create->setToolTip("Create a grading result or rebuild the selected result with these inputs.");
   create->setAccessibleName("Create or rebuild grading");
   inputsLayout->addWidget(create);
+  inputsLayout->addStretch(1);
   QObject::connect(create, &QPushButton::clicked, dialog, [this, line, target, surface, value, grade, cut, fill, side, status, populateInputs, paletteIsCurrent] {
     if (!paletteIsCurrent()) return;
     const std::uint64_t selectedId = CurrentFeatureId(line);
@@ -668,7 +668,6 @@ void EditorWindow::ShowGradingTools() {
     if (!SelectFeature(*this, line)) { status->setText("Select a feature line to delete."); return; }
     Submit("ERASE"); RefreshFeatureLines(*this, line, 0); status->setText(m_Log.empty() ? "No delete result." : QString::fromUtf8(m_Log.back().c_str()));
   });
-  dialog->setMinimumSize(620, 380);
   dialog->resize(780, 585);
   dialog->show(); dialog->raise();
 }

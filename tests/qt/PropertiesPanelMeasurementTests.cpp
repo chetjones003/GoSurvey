@@ -322,33 +322,38 @@ void OkChangesNothing(EditorWindow& window) {
         REQUIRE(field);
         const QRect rect = rectInBody(field);
         CHECK(rect.height() >= 18);
-        if (!previous.isNull()) CHECK(rect.top() >= previous.bottom());
+        if (!previous.isNull()) {
+          CHECK(rect.top() > previous.bottom());
+          CHECK_FALSE(rect.intersects(previous));
+        }
         previous = rect;
       }
       const QRect cutRect = rectInBody(cutField);
       const QRect fillRect = rectInBody(fillField);
       CHECK(fillRect.height() >= 18);
-      CHECK(fillRect.left() >= cutRect.right());
+      CHECK(fillRect.left() > cutRect.right());
+      CHECK_FALSE(fillRect.intersects(cutRect));
 
       const QRect inputsRect = rectInBody(inputsBox);
       const QRect groupRect = rectInBody(groupBox);
       const QRect presetRect = rectInBody(presetBox);
       const QRect copyRect = rectInBody(copyBox);
-      CHECK(groupRect.left() >= inputsRect.right());
-      CHECK(presetRect.top() >= groupRect.bottom());
-      CHECK(copyRect.top() >= presetRect.bottom());
-      CHECK(rectInBody(addBtn).top() >= rectInBody(groupName).bottom());
+      CHECK(groupRect.left() > inputsRect.right());
+      CHECK(presetRect.top() > groupRect.bottom());
+      CHECK(copyRect.top() > presetRect.bottom());
+      CHECK(rectInBody(addBtn).top() > rectInBody(groupName).bottom());
 
       const QRect scrollRect(scroll->mapTo(palette, QPoint(0, 0)), scroll->size());
       const QRect statusRect(status->mapTo(palette, QPoint(0, 0)), status->size());
-      CHECK(statusRect.top() >= scrollRect.bottom());
+      CHECK(statusRect.top() > scrollRect.bottom());
+      CHECK_FALSE(statusRect.intersects(scrollRect));
       if (expectNoScroll) {
         CHECK(scroll->verticalScrollBar()->maximum() == 0);
       }
     };
     const QSize defaultSize = palette->size();
     checkLayout(true);
-    palette->resize(620, 380);
+    palette->resize(480, 320);
     checkLayout(false);
     palette->resize(defaultSize);
     QApplication::processEvents();
@@ -980,26 +985,31 @@ TEST_CASE("Grading Tools palette uses a non-overlapping two-column layout", "[qt
       REQUIRE(field);
       const QRect rect = rectInBody(field);
       CHECK(rect.height() >= 18);
-      if (!previous.isNull()) CHECK(rect.top() >= previous.bottom());
+      if (!previous.isNull()) {
+        CHECK(rect.top() > previous.bottom());
+        CHECK_FALSE(rect.intersects(previous));
+      }
       previous = rect;
     }
     const QRect cutRect = rectInBody(cutField);
     const QRect fillRect = rectInBody(fillField);
     CHECK(fillRect.height() >= 18);
-    CHECK(fillRect.left() >= cutRect.right());
+    CHECK(fillRect.left() > cutRect.right());
+    CHECK_FALSE(fillRect.intersects(cutRect));
 
     const QRect inputsRect = rectInBody(inputsBox);
     const QRect groupRect = rectInBody(groupBox);
     const QRect presetRect = rectInBody(presetBox);
     const QRect copyRect = rectInBody(copyBox);
-    CHECK(groupRect.left() >= inputsRect.right());
-    CHECK(presetRect.top() >= groupRect.bottom());
-    CHECK(copyRect.top() >= presetRect.bottom());
-    CHECK(rectInBody(addBtn).top() >= rectInBody(groupName).bottom());
+    CHECK(groupRect.left() > inputsRect.right());
+    CHECK(presetRect.top() > groupRect.bottom());
+    CHECK(copyRect.top() > presetRect.bottom());
+    CHECK(rectInBody(addBtn).top() > rectInBody(groupName).bottom());
 
     const QRect scrollRect(scroll->mapTo(palette, QPoint(0, 0)), scroll->size());
     const QRect statusRect(status->mapTo(palette, QPoint(0, 0)), status->size());
-    CHECK(statusRect.top() >= scrollRect.bottom());
+    CHECK(statusRect.top() > scrollRect.bottom());
+    CHECK_FALSE(statusRect.intersects(scrollRect));
     if (expectNoScroll) {
       CHECK(scroll->verticalScrollBar()->maximum() == 0);
       if (QGuiApplication::platformName() != QStringLiteral("offscreen")) {
@@ -1010,8 +1020,9 @@ TEST_CASE("Grading Tools palette uses a non-overlapping two-column layout", "[qt
 
   const QSize defaultSize = palette->size();
   checkLayout(true);
-  palette->resize(620, 380);
+  palette->resize(480, 320);
   checkLayout(false);
+  CHECK(palette->height() <= 320);
   palette->resize(defaultSize);
   palette->close();
 }
