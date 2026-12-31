@@ -121,7 +121,9 @@ Any line code marked **Breakline** in the Field Code Library automatically feeds
 
 ## Field Review panel (`FIELDREVIEW`)
 
-Run **`FIELDREVIEW`** (`F2FREVIEW`) to open the dockable **Field Review** QA panel. After a CSV point import, GoSurvey opens it automatically when findings exist.
+Run **`FIELDREVIEW`** (`F2FREVIEW`) to open the dockable **Field Review** QA panel. After a CSV point import, GoSurvey opens it automatically when findings exist. To keep plenty of canvas room alongside the wider two-column dock, a docked **Properties** panel auto-hides when Field Review opens (you can reopen Properties anytime from the ribbon or View menu).
+
+The panel uses a resizable two-column layout: search, category filter, and the grouped findings tree on the left, with the selected finding's inspector and anchored action bar on the right.
 
 ### Built-in checks (unit-aware)
 
@@ -151,10 +153,10 @@ Run **`FIELDREVIEW`** (`F2FREVIEW`) to open the dockable **Field Review** QA pan
 
 ### Fixing and dismissing findings
 
-- Click any finding to **zoom and highlight** the point or segment in the viewport.
-- Pick a one-click option under **Suggested resolutions** / **Suggested codes**, or edit the code override / elevation directly and click **Apply Fix** to rebuild linework, surfaces, and checks in one undoable step.
-- Click **Dismiss** on intentional field conditions (persisted with the drawing); click **Restore dismissed** to bring them back.
-- Adjust tolerances anytime under **Thresholds** inside the Field Review dock.
+- Click any finding on the left to **zoom and highlight** the point or segment in the viewport (toggle **Auto-zoom** in the top bar anytime).
+- Pick a one-click option under **Suggested fixes** (**Apply Suggested Fix**) or **Suggested codes**, or edit the shot's **Raw code** / **Elevation** directly and click **Apply Fix** (**Apply Edit** when suggested fixes are present) to rebuild linework, surfaces, and checks in one undoable step.
+- Click **Dismiss** on intentional field conditions (persisted with the drawing); click **Restore dismissed** at the bottom of the findings list to bring them back.
+- Adjust tolerances anytime under **Thresholds** (a compact two-column drawer) or manage saved typo aliases under **Fixes** in the top bar.
 
 ---
 

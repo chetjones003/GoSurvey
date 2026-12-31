@@ -11,6 +11,7 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -118,6 +119,7 @@ bool RawCodeMatchesLibrary(const std::string& raw, const f2f::FieldCodeLibrary& 
 void EditorWindow::ShowFieldReviewDock() {
   auto* dock = findChild<QDockWidget*>("fieldReviewDock");
   const bool newDock = (dock == nullptr);
+  const bool wasVisible = (dock != nullptr && dock->isVisible());
   if (newDock) {
     dock = new QDockWidget("Field Review", this);
     dock->setObjectName("fieldReviewDock");
@@ -211,7 +213,7 @@ void EditorWindow::ShowFieldReviewDock() {
   root->setSpacing(8);
 
   // =========================================================================
-  // Top Bar: Status pill + Prev / Next stepping + Thresholds + Rescan
+  // Top Bar: Status pill + Prev / Next stepping + Auto-zoom + Drawers + Rescan
   // =========================================================================
   auto* topRow = new QHBoxLayout;
   topRow->setSpacing(6);
@@ -230,6 +232,11 @@ void EditorWindow::ShowFieldReviewDock() {
   nextBtn->setFixedWidth(28);
   nextBtn->setStyleSheet("padding:0;");
 
+  auto* autoZoomCheck = new QCheckBox("Auto-zoom", content);
+  autoZoomCheck->setObjectName("fieldReviewAutoZoom");
+  autoZoomCheck->setToolTip("Auto-zoom viewport when selecting an issue");
+  autoZoomCheck->setChecked(true);
+
   auto* aliasesToggle = new QPushButton("Fixes", content);
   aliasesToggle->setObjectName("fieldReviewAliasesToggle");
   aliasesToggle->setCheckable(true);
@@ -243,9 +250,11 @@ void EditorWindow::ShowFieldReviewDock() {
   rescanBtn->setObjectName("fieldReviewRescan");
 
   topRow->addWidget(summaryPill);
-  topRow->addStretch();
   topRow->addWidget(prevBtn);
   topRow->addWidget(nextBtn);
+  topRow->addSpacing(4);
+  topRow->addWidget(autoZoomCheck);
+  topRow->addStretch();
   topRow->addWidget(aliasesToggle);
   topRow->addWidget(threshToggle);
   topRow->addWidget(rescanBtn);
@@ -265,31 +274,38 @@ void EditorWindow::ShowFieldReviewDock() {
   aliasesHeader->setProperty("frMuted", true);
   aliasesHeader->setWordWrap(true);
   aliasesLay->addWidget(aliasesHeader);
+  auto* aliasesBodyRow = new QHBoxLayout;
+  aliasesBodyRow->setSpacing(8);
   auto* aliasesList = new QListWidget(aliasesCard);
   aliasesList->setObjectName("fieldReviewAliasesList");
-  aliasesList->setMaximumHeight(110);
-  aliasesLay->addWidget(aliasesList);
-  auto* aliasesBtnRow = new QHBoxLayout;
+  aliasesList->setMaximumHeight(92);
   auto* removeAliasBtn = new QPushButton("Delete mapping", aliasesCard);
   removeAliasBtn->setObjectName("fieldReviewRemoveAlias");
   removeAliasBtn->setEnabled(false);
-  aliasesBtnRow->addStretch();
-  aliasesBtnRow->addWidget(removeAliasBtn);
-  aliasesLay->addLayout(aliasesBtnRow);
+  aliasesBodyRow->addWidget(aliasesList, 1);
+  aliasesBodyRow->addWidget(removeAliasBtn, 0, Qt::AlignTop);
+  aliasesLay->addLayout(aliasesBodyRow);
   root->addWidget(aliasesCard);
-  connect(aliasesToggle, &QPushButton::toggled, aliasesCard, &QWidget::setVisible);
+  connect(aliasesToggle, &QPushButton::toggled, content, [aliasesCard, threshToggle](bool on) {
+    aliasesCard->setVisible(on);
+    if (on && threshToggle->isChecked()) threshToggle->setChecked(false);
+  });
 
   // =========================================================================
-  // Collapsible Thresholds Card
+  // Collapsible Thresholds Card (compact two-column grid so Apply/Reset never clip)
   // =========================================================================
   auto* threshCard = new QFrame(content);
   threshCard->setObjectName("fieldReviewThresholdsPanel");
   threshCard->setProperty("frCard", true);
   threshCard->setVisible(false);
-  auto* threshForm = new QFormLayout(threshCard);
-  threshForm->setContentsMargins(12, 10, 12, 10);
-  threshForm->setHorizontalSpacing(10);
-  threshForm->setVerticalSpacing(6);
+  auto* threshWrap = new QVBoxLayout(threshCard);
+  threshWrap->setContentsMargins(12, 10, 12, 10);
+  threshWrap->setSpacing(8);
+
+  auto* threshGrid = new QGridLayout;
+  threshGrid->setContentsMargins(0, 0, 0, 0);
+  threshGrid->setHorizontalSpacing(12);
+  threshGrid->setVerticalSpacing(6);
 
   auto makeSpin = [&](double minV, double maxV, int decimals, double step, const QString& suffix) {
     auto* s = new QDoubleSpinBox(threshCard);
@@ -318,41 +334,68 @@ void EditorWindow::ShowFieldReviewDock() {
   bldgMoveSpin->setObjectName("fieldReviewBuildingSquareMaxMove");
   bldgMoveSpin->setToolTip("Maximum plan distance a building corner may move during squaring; corners exceeding this are flagged.");
 
-  threshForm->addRow("Rod-height jump", rodSpin);
-  threshForm->addRow("Zig-zag angle", zigSpin);
-  threshForm->addRow("Crossing ΔZ", xingSpin);
-  threshForm->addRow("Duplicate tol", dupSpin);
-  threshForm->addRow("Spike min grade", spikeGradeSpin);
-  threshForm->addRow("Spike ratio", spikeRatioSpin);
-  threshForm->addRow("Arc tolerance", arcTolSpin);
-  threshForm->addRow("Smallest arc radius", arcMinSpin);
-  threshForm->addRow("Largest arc radius", arcMaxSpin);
-  threshForm->addRow("Square angle tol", bldgAngleSpin);
-  threshForm->addRow("Square max move", bldgMoveSpin);
+  auto addThreshField = [&](int row, int colPair, const QString& label, QDoubleSpinBox* spin) {
+    auto* lbl = new QLabel(label, threshCard);
+    lbl->setProperty("frMuted", true);
+    threshGrid->addWidget(lbl, row, colPair * 2);
+    threshGrid->addWidget(spin, row, colPair * 2 + 1);
+  };
+  addThreshField(0, 0, "Rod-height jump", rodSpin);
+  addThreshField(1, 0, "Zig-zag angle", zigSpin);
+  addThreshField(2, 0, "Crossing ΔZ", xingSpin);
+  addThreshField(3, 0, "Duplicate tol", dupSpin);
+  addThreshField(4, 0, "Spike min grade", spikeGradeSpin);
+  addThreshField(5, 0, "Spike ratio", spikeRatioSpin);
+
+  addThreshField(0, 1, "Arc tolerance", arcTolSpin);
+  addThreshField(1, 1, "Smallest arc rad", arcMinSpin);
+  addThreshField(2, 1, "Largest arc rad", arcMaxSpin);
+  addThreshField(3, 1, "Square angle tol", bldgAngleSpin);
+  addThreshField(4, 1, "Square max move", bldgMoveSpin);
+
+  threshGrid->setColumnStretch(1, 1);
+  threshGrid->setColumnStretch(3, 1);
+  threshWrap->addLayout(threshGrid);
 
   auto* threshBtnRow = new QHBoxLayout;
+  threshBtnRow->setSpacing(6);
   auto* applyThreshBtn = new QPushButton("Apply", threshCard);
+  applyThreshBtn->setObjectName("fieldReviewApplyThresholds");
   applyThreshBtn->setProperty("primaryAction", true);
   auto* resetThreshBtn = new QPushButton("Reset defaults", threshCard);
+  resetThreshBtn->setObjectName("fieldReviewResetThresholds");
   threshBtnRow->addWidget(applyThreshBtn);
   threshBtnRow->addWidget(resetThreshBtn);
   threshBtnRow->addStretch();
-  threshForm->addRow(threshBtnRow);
+  threshWrap->addLayout(threshBtnRow);
   root->addWidget(threshCard);
 
-  connect(threshToggle, &QPushButton::toggled, threshCard, &QWidget::setVisible);
+  connect(threshToggle, &QPushButton::toggled, content, [threshCard, aliasesToggle](bool on) {
+    threshCard->setVisible(on);
+    if (on && aliasesToggle->isChecked()) aliasesToggle->setChecked(false);
+  });
 
   // =========================================================================
-  // Filter Strip: Search + Category filter + Auto-zoom checkbox
+  // Two-Column Splitter: Findings Tree (left) + Quick-Fix Inspector (right)
   // =========================================================================
-  auto* filterRow = new QHBoxLayout;
-  filterRow->setSpacing(6);
-  auto* filterEdit = new QLineEdit(content);
+  auto* splitter = new QSplitter(Qt::Horizontal, content);
+  splitter->setObjectName("fieldReviewSplitter");
+  splitter->setChildrenCollapsible(false);
+  splitter->setHandleWidth(8);
+
+  // --- Left column: search + category filter + full-height findings tree ---
+  auto* leftPane = new QWidget(splitter);
+  leftPane->setMinimumWidth(195);
+  auto* leftLay = new QVBoxLayout(leftPane);
+  leftLay->setContentsMargins(0, 0, 0, 0);
+  leftLay->setSpacing(6);
+
+  auto* filterEdit = new QLineEdit(leftPane);
   filterEdit->setObjectName("fieldReviewFilter");
   filterEdit->setPlaceholderText("Filter by code, point ID…");
   filterEdit->setClearButtonEnabled(true);
 
-  auto* categoryCombo = new QComboBox(content);
+  auto* categoryCombo = new QComboBox(leftPane);
   categoryCombo->setObjectName("fieldReviewCategoryFilter");
   categoryCombo->addItem("All types", -1);
   categoryCombo->addItem("Unknown code", static_cast<int>(f2f::ReviewIssueKind::UnknownCode));
@@ -368,25 +411,11 @@ void EditorWindow::ShowFieldReviewDock() {
   categoryCombo->addItem("Out-of-square corner", static_cast<int>(f2f::ReviewIssueKind::OutOfSquareCorner));
   categoryCombo->addItem("Invert above rim", static_cast<int>(f2f::ReviewIssueKind::UtilityInvertAboveRim));
   categoryCombo->addItem("Utility pipe slope", static_cast<int>(f2f::ReviewIssueKind::UtilityPipeSlope));
-  categoryCombo->setMaximumWidth(145);
 
-  filterRow->addWidget(filterEdit, 1);
-  filterRow->addWidget(categoryCombo);
-  root->addLayout(filterRow);
+  leftLay->addWidget(filterEdit);
+  leftLay->addWidget(categoryCombo);
 
-  auto* autoZoomCheck = new QCheckBox("Auto-zoom viewport when selecting an issue", content);
-  autoZoomCheck->setObjectName("fieldReviewAutoZoom");
-  autoZoomCheck->setChecked(true);
-  root->addWidget(autoZoomCheck);
-
-  // =========================================================================
-  // Splitter: Findings Tree (top) + Clean Quick-Fix Inspector Card (bottom)
-  // =========================================================================
-  auto* splitter = new QSplitter(Qt::Vertical, content);
-  splitter->setChildrenCollapsible(false);
-  splitter->setHandleWidth(8);
-
-  auto* tree = new QTreeWidget(splitter);
+  auto* tree = new QTreeWidget(leftPane);
   tree->setObjectName("fieldReviewTree");
   tree->setColumnCount(1);
   tree->setHeaderHidden(true);
@@ -394,30 +423,51 @@ void EditorWindow::ShowFieldReviewDock() {
   tree->setRootIsDecorated(true);
   tree->setIndentation(14);
   tree->setTextElideMode(Qt::ElideRight);
-  splitter->addWidget(tree);
+  leftLay->addWidget(tree, 1);
 
-  // Quick-Fix Card inside a clean frameless scroll area so candidate suggestions never clip.
-  auto* fixScroll = new QScrollArea(splitter);
+  auto* restoreBtn = new QPushButton("Restore dismissed", leftPane);
+  restoreBtn->setObjectName("fieldReviewRestore");
+  restoreBtn->setVisible(false);
+  leftLay->addWidget(restoreBtn);
+  splitter->addWidget(leftPane);
+
+  // --- Right column: Quick-Fix Inspector Card + anchored action footer ---
+  auto* rightPane = new QFrame(splitter);
+  rightPane->setObjectName("fieldReviewFixFrame");
+  rightPane->setProperty("frCard", true);
+  rightPane->setMinimumWidth(275);
+  auto* rightLay = new QVBoxLayout(rightPane);
+  rightLay->setContentsMargins(0, 0, 0, 0);
+  rightLay->setSpacing(0);
+
+  auto* fixScroll = new QScrollArea(rightPane);
   fixScroll->setObjectName("fieldReviewFixScroll");
   fixScroll->setWidgetResizable(true);
   fixScroll->setFrameShape(QFrame::NoFrame);
   fixScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
-  auto* fixCard = new QFrame(fixScroll);
-  fixCard->setObjectName("fieldReviewFixFrame");
-  fixCard->setProperty("frCard", true);
+  auto* fixCard = new QWidget(fixScroll);
   auto* cardLay = new QVBoxLayout(fixCard);
-  cardLay->setContentsMargins(12, 10, 12, 10);
-  cardLay->setSpacing(8);
+  cardLay->setContentsMargins(10, 10, 10, 8);
+  cardLay->setSpacing(6);
+
+  // Preserve QLabel's height-for-width flag when allowing horizontal shrinking on wrapped labels.
+  auto setHorizontalIgnored = [](QLabel* label) {
+    QSizePolicy policy = label->sizePolicy();
+    policy.setHorizontalPolicy(QSizePolicy::Ignored);
+    if (label->wordWrap()) policy.setHeightForWidth(true);
+    label->setSizePolicy(policy);
+  };
 
   auto* detailHeader = new QHBoxLayout;
   detailHeader->setSpacing(8);
   auto* kindBadge = new QLabel("Issue", fixCard);
   kindBadge->setProperty("frBadge", true);
-  auto* detailTitle = new QLabel("Select an issue to inspect", fixCard);
+  auto* detailTitle = new QLabel("Select an issue on the left", fixCard);
   detailTitle->setObjectName("fieldReviewDetailTitle");
   detailTitle->setProperty("frTitle", true);
   detailTitle->setWordWrap(true);
+  setHorizontalIgnored(detailTitle);
   detailHeader->addWidget(kindBadge, 0, Qt::AlignTop);
   detailHeader->addWidget(detailTitle, 1);
   cardLay->addLayout(detailHeader);
@@ -426,6 +476,7 @@ void EditorWindow::ShowFieldReviewDock() {
   detailReason->setObjectName("fieldReviewDetailReason");
   detailReason->setProperty("frReason", true);
   detailReason->setWordWrap(true);
+  setHorizontalIgnored(detailReason);
   cardLay->addWidget(detailReason);
 
   auto* cardDiv = new QFrame(fixCard);
@@ -435,12 +486,16 @@ void EditorWindow::ShowFieldReviewDock() {
   auto* fixForm = new QFormLayout;
   fixForm->setContentsMargins(0, 0, 0, 0);
   fixForm->setHorizontalSpacing(10);
-  fixForm->setVerticalSpacing(6);
+  fixForm->setVerticalSpacing(5);
+  fixForm->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
 
   auto* targetPtRow = new QHBoxLayout;
   targetPtRow->setSpacing(6);
   auto* targetPtCombo = new QComboBox(fixCard);
   targetPtCombo->setObjectName("fieldReviewTargetPoint");
+  targetPtCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  targetPtCombo->setMinimumContentsLength(10);
+  targetPtCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   auto* zoomPtBtn = new QPushButton("Zoom Pt", fixCard);
   zoomPtBtn->setObjectName("fieldReviewZoomPoint");
   zoomPtBtn->setToolTip("Center viewport directly on this survey point");
@@ -450,6 +505,7 @@ void EditorWindow::ShowFieldReviewDock() {
   auto* fixCodeEdit = new QLineEdit(fixCard);
   fixCodeEdit->setObjectName("fieldReviewFixCode");
   fixCodeEdit->setPlaceholderText("Raw field code (e.g. EP1 BEG)");
+  fixCodeEdit->setMinimumWidth(80);
 
   auto* fixElevSpin = new QDoubleSpinBox(fixCard);
   fixElevSpin->setObjectName("fieldReviewFixElev");
@@ -457,6 +513,7 @@ void EditorWindow::ShowFieldReviewDock() {
   fixElevSpin->setDecimals(4);
   fixElevSpin->setSingleStep(0.1);
   fixElevSpin->setSuffix(unitSuffix);
+  fixElevSpin->setMinimumWidth(80);
 
   fixForm->addRow("Shot", targetPtRow);
   fixForm->addRow("Raw code", fixCodeEdit);
@@ -476,8 +533,9 @@ void EditorWindow::ShowFieldReviewDock() {
   candHeader->setSpacing(6);
   auto* candTitle = new QLabel("Suggested codes", candidatesBox);
   candTitle->setProperty("frTitle", true);
-  auto* candHint = new QLabel("Click to fill \u00B7 Double-click to apply", candidatesBox);
+  auto* candHint = new QLabel("Double-click to apply", candidatesBox);
   candHint->setProperty("frMuted", true);
+  setHorizontalIgnored(candHint);
   auto* candAllToggle = new QPushButton("All", candidatesBox);
   candAllToggle->setObjectName("fieldReviewCandidatesAll");
   candAllToggle->setCheckable(true);
@@ -491,7 +549,7 @@ void EditorWindow::ShowFieldReviewDock() {
   auto* candList = new QListWidget(candidatesBox);
   candList->setObjectName("fieldReviewCandidates");
   candList->setMinimumHeight(104);
-  candList->setMaximumHeight(164);
+  candList->setMaximumHeight(168);
   candList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   candList->setTextElideMode(Qt::ElideRight);
   candList->setUniformItemSizes(true);
@@ -527,14 +585,15 @@ void EditorWindow::ShowFieldReviewDock() {
   resTitle->setProperty("frTitle", true);
   auto* resHint = new QLabel("Double-click or click Apply", resBox);
   resHint->setProperty("frMuted", true);
+  setHorizontalIgnored(resHint);
   resHeader->addWidget(resTitle);
   resHeader->addWidget(resHint, 1);
   resLay->addLayout(resHeader);
 
   auto* resList = new QListWidget(resBox);
   resList->setObjectName("fieldReviewResolutions");
-  resList->setMinimumHeight(82);
-  resList->setMaximumHeight(138);
+  resList->setMinimumHeight(88);
+  resList->setMaximumHeight(148);
   resList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   resList->setTextElideMode(Qt::ElideRight);
   resList->setUniformItemSizes(true);
@@ -544,6 +603,7 @@ void EditorWindow::ShowFieldReviewDock() {
   resDetailLabel->setObjectName("fieldReviewResolutionDetail");
   resDetailLabel->setProperty("frMuted", true);
   resDetailLabel->setWordWrap(true);
+  setHorizontalIgnored(resDetailLabel);
   resLay->addWidget(resDetailLabel);
 
   auto* applyResBtn = new QPushButton("Apply Suggested Fix", resBox);
@@ -552,42 +612,48 @@ void EditorWindow::ShowFieldReviewDock() {
   resLay->addWidget(applyResBtn);
   cardLay->addWidget(resBox);
 
-  auto* actionRow = new QHBoxLayout;
-  actionRow->setSpacing(6);
-  auto* applyFixBtn = new QPushButton("Apply Fix", fixCard);
-  applyFixBtn->setObjectName("fieldReviewApplyFix");
-  applyFixBtn->setProperty("primaryAction", true);
-  auto* rawDataBtn = new QPushButton("Raw Data\u2026", fixCard);
+  cardLay->addStretch(1);
+  fixScroll->setWidget(fixCard);
+  rightLay->addWidget(fixScroll, 1);
+
+  // Anchored bottom action bar inside the right card so Apply / Zoom / Dismiss never scroll away.
+  // Raw Data sits on its own row when RW5 observations are present so narrow inspector widths never clip actions.
+  auto* footerDiv = new QFrame(rightPane);
+  footerDiv->setProperty("frDivider", true);
+  rightLay->addWidget(footerDiv);
+
+  auto* footerLay = new QVBoxLayout;
+  footerLay->setContentsMargins(10, 8, 10, 10);
+  footerLay->setSpacing(6);
+
+  auto* rawDataBtn = new QPushButton("Raw Data\u2026", rightPane);
   rawDataBtn->setObjectName("fieldReviewRawData");
   rawDataBtn->setToolTip("Open the Raw Observations Editor focused on this shot to fix HI or rod height at the source");
   rawDataBtn->setVisible(false);
-  auto* zoomBtn = new QPushButton("Zoom Issue", fixCard);
+  footerLay->addWidget(rawDataBtn);
+
+  auto* actionRow = new QHBoxLayout;
+  actionRow->setContentsMargins(0, 0, 0, 0);
+  actionRow->setSpacing(6);
+  auto* applyFixBtn = new QPushButton("Apply Fix", rightPane);
+  applyFixBtn->setObjectName("fieldReviewApplyFix");
+  applyFixBtn->setProperty("primaryAction", true);
+  auto* zoomBtn = new QPushButton("Zoom Issue", rightPane);
   zoomBtn->setObjectName("fieldReviewZoom");
   zoomBtn->setToolTip("Frame the issue location in the viewport");
-  auto* dismissBtn = new QPushButton("Dismiss", fixCard);
+  auto* dismissBtn = new QPushButton("Dismiss", rightPane);
   dismissBtn->setObjectName("fieldReviewDismiss");
   actionRow->addWidget(applyFixBtn, 1);
-  actionRow->addWidget(rawDataBtn);
   actionRow->addWidget(zoomBtn);
   actionRow->addWidget(dismissBtn);
-  cardLay->addLayout(actionRow);
-  cardLay->addStretch(1);
+  footerLay->addLayout(actionRow);
+  rightLay->addLayout(footerLay);
 
-  fixScroll->setWidget(fixCard);
-  splitter->addWidget(fixScroll);
-  splitter->setStretchFactor(0, 3);
-  splitter->setStretchFactor(1, 3);
-  splitter->setSizes({310, 310});
+  splitter->addWidget(rightPane);
+  splitter->setStretchFactor(0, 4);
+  splitter->setStretchFactor(1, 6);
+  splitter->setSizes({215, 337});
   root->addWidget(splitter, 1);
-
-  // Subtle footer for dismissed items
-  auto* footerRow = new QHBoxLayout;
-  auto* restoreBtn = new QPushButton("Restore dismissed", content);
-  restoreBtn->setObjectName("fieldReviewRestore");
-  restoreBtn->setVisible(false);
-  footerRow->addStretch();
-  footerRow->addWidget(restoreBtn);
-  root->addLayout(footerRow);
 
   // =========================================================================
   // Logic & live syncing
@@ -776,13 +842,34 @@ void EditorWindow::ShowFieldReviewDock() {
     }
   };
 
+  auto syncInspectorMinWidth = [=] {
+    const int actionMin = applyFixBtn->minimumSizeHint().width() + zoomBtn->minimumSizeHint().width() +
+                          dismissBtn->minimumSizeHint().width() + actionRow->spacing() * 2;
+    const int rawMin = rawDataBtn->isVisibleTo(rightPane) ? rawDataBtn->minimumSizeHint().width() : 0;
+    const QMargins fm = footerLay->contentsMargins();
+    const int footerMin = std::max(actionMin, rawMin) + fm.left() + fm.right() + 4;
+    rightPane->setMinimumWidth(std::max(275, footerMin));
+  };
+
+  auto setApplyFixMode = [=](bool hasSuggestedFixes) {
+    const bool primary = !hasSuggestedFixes;
+    applyFixBtn->setText(hasSuggestedFixes ? QStringLiteral("Apply Edit") : QStringLiteral("Apply Fix"));
+    if (applyFixBtn->property("primaryAction").toBool() != primary) {
+      applyFixBtn->setProperty("primaryAction", primary);
+      applyFixBtn->style()->unpolish(applyFixBtn);
+      applyFixBtn->style()->polish(applyFixBtn);
+      applyFixBtn->update();
+    }
+    syncInspectorMinWidth();
+  };
+
   auto updateDetailPane = [=] {
     const bool writable = !ActiveDrawingReadOnly() && !m_State.blockEditActive;
     const f2f::FieldReviewItem* it = currentItemPtr();
     if (!it) {
       kindBadge->setStyleSheet({});  // drop the last issue's color
       kindBadge->setText(itemsPtr->empty() ? QString::fromUtf8("✓ Clean") : "None");
-      detailTitle->setText(itemsPtr->empty() ? "No field review issues found" : "Select an issue above");
+      detailTitle->setText(itemsPtr->empty() ? "No field review issues found" : "Select an issue on the left");
       detailReason->setText(itemsPtr->empty() ? "All surveyed linework, codes, and surfaces passed checks." : "");
       {
         const QSignalBlocker b(targetPtCombo);
@@ -793,6 +880,7 @@ void EditorWindow::ShowFieldReviewDock() {
       fixCodeEdit->setEnabled(false);
       fixElevSpin->setEnabled(false);
       applyFixBtn->setEnabled(false);
+      setApplyFixMode(false);
       zoomPtBtn->setEnabled(false);
       zoomBtn->setEnabled(false);
       dismissBtn->setEnabled(false);
@@ -838,6 +926,7 @@ void EditorWindow::ShowFieldReviewDock() {
     *resolutionsPtr = SuggestResolutionsForFieldReviewItem(m_State, *it);
     const bool showRes = !resolutionsPtr->empty();
     resBox->setVisible(showRes);
+    setApplyFixMode(showRes);
     if (showRes) {
       const QSignalBlocker block(resList);
       resList->clear();
@@ -1230,7 +1319,14 @@ void EditorWindow::ShowFieldReviewDock() {
     if (m_ToolspaceDock && !m_ToolspaceDock->isFloating())
       tabifyDockWidget(m_ToolspaceDock, dock);
   }
+  if (!wasVisible && m_PropertiesDock && m_PropertiesDock->isVisible() && !m_PropertiesDock->isFloating()) {
+    m_PropertiesDockWanted = false;
+    m_PropertiesDockExpandedCompact = false;
+    m_PropertiesDock->hide();
+    UpdateAdaptiveDocks();
+  }
+  dock->setMinimumWidth(500);
   dock->show();
   dock->raise();
-  resizeDocks({dock}, {380}, Qt::Horizontal);
+  resizeDocks({dock}, {580}, Qt::Horizontal);
 }
