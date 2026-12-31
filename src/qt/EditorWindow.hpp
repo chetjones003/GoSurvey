@@ -24,6 +24,7 @@ namespace recent { struct Entry; }
 struct EditorAutosaveState;
 
 class EditorViewport;
+class EditorCustomToolbars;
 class ProjectHomePage;
 struct ProjectHomeModel;
 struct TurnoverCheck;
@@ -51,6 +52,7 @@ class QLabel;
 class QStackedWidget;
 class QAction;
 class QMenu;
+class QSettings;
 class QVBoxLayout;
 class QPoint;
 class QGridLayout;
@@ -144,6 +146,7 @@ private:
   QAction* CommandAction(const QString& label, const QString& icon, const QString& command,
                         const QKeySequence& shortcut = {});
   void BuildRibbon();
+  void BuildCustomToolbars(const QSettings& settings);
   void BuildRibbonPages();
   void RefreshRibbon();
   void ApplyRibbonAppearance();
@@ -519,6 +522,7 @@ private:
   QPointer<PdfWindow> m_LastActivePdf;
   QPointer<QDialog> m_GradingOptimizer;  ///< issue #1783: the open Grading Optimization window
   QToolBar* m_PropertiesRail = nullptr;
+  EditorCustomToolbars* m_CustomToolbars = nullptr;
   QToolBar* m_ToolspaceRail = nullptr;
   bool m_PropertiesRailInstalled = false;
   bool m_ToolspaceRailInstalled = false;
