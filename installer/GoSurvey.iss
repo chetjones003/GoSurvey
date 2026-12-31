@@ -120,6 +120,9 @@ Source: "..\samples\Site Design.dwg"; DestDir: "{app}\samples"; Flags: ignorever
 Source: "..\samples\Maple Drive Plat.pdf"; DestDir: "{app}\samples"; Flags: ignoreversion
 Source: "..\samples\topo-site-clean.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
 Source: "..\samples\topo-site-field-review-test.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
+Source: "..\samples\maple-control.rw5"; DestDir: "{app}\samples"; Flags: ignoreversion
+Source: "..\samples\road-control.rw5"; DestDir: "{app}\samples"; Flags: ignoreversion
+Source: "..\samples\riverside-network.dat"; DestDir: "{app}\samples"; Flags: ignoreversion
 Source: "{#BuildDir}\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; Qt6Test.dll is not part of the app; tools/verify-qt-deployment.ps1 excludes it from the deployed set too.
 Source: "{#BuildDir}\*.dll"; DestDir: "{app}"; Excludes: "Qt6Test.dll"; Flags: ignoreversion
