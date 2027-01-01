@@ -48,6 +48,7 @@
 #include "RibbonCatalog.hpp"
 #include "StyleEditors.hpp"
 #include "TraverseActions.hpp"
+#include <GoSurvey/Pdf/PdfDocument.hpp>
 #include <GoSurvey/Survey/CoordinateSystems.hpp>
 
 namespace {
@@ -780,6 +781,53 @@ void LsaEditorRawObservationsWorkflow(EditorWindow& window) {
   CHECK_FALSE(redo->isEnabled());
 }
 
+void BatchPlotDialogWorkflow(EditorWindow& window) {
+  AppCommandState& st = window.State();
+  REQUIRE(st.activeDrawingIdx > 0);
+  window.Submit("LAYOUT NEW C-101 Overview");
+  window.Submit("LAYOUT NEW C-102 Profiles");
+  REQUIRE(st.drawing.paperLayouts.size() >= 2);
+  const int layoutCount = static_cast<int>(st.drawing.paperLayouts.size());
+
+  QTemporaryDir outDir;
+  REQUIRE(outDir.isValid());
+  const QString pdfPath = outDir.filePath("sheet-set.pdf");
+  QString err;
+  std::vector<int> indices;
+  for (int i = 0; i < layoutCount; ++i) indices.push_back(i);
+  REQUIRE(window.BatchPlotLayoutsToFile(indices, pdfPath, &err));
+  CHECK(err.isEmpty());
+  auto opened = pdfview::PdfDocument::Open(std::filesystem::path(pdfPath.toStdWString()));
+  REQUIRE(opened.doc != nullptr);
+  CHECK(opened.doc->PageCount() == layoutCount);
+
+  int listRows = 0;
+  bool selectNoneDisabledPlot = false;
+  bool selectAllEnabledPlot = false;
+  bool openAfterDefaultOn = false;
+  const bool sawDialog = PressOk("batchPlotDialog", [&] { window.Submit("BATCHPLOT"); }, [&](QDialog& dlg) {
+    auto* list = dlg.findChild<QListWidget*>("batchPlotList");
+    auto* noneBtn = dlg.findChild<QPushButton*>("batchPlotSelectNone");
+    auto* allBtn = dlg.findChild<QPushButton*>("batchPlotSelectAll");
+    auto* okBtn = dlg.findChild<QPushButton*>("batchPlotOk");
+    auto* openBox = dlg.findChild<QCheckBox*>("batchPlotOpenAfter");
+    if (list && noneBtn && allBtn && okBtn && openBox) {
+      listRows = list->count();
+      openAfterDefaultOn = openBox->isChecked();
+      noneBtn->click();
+      selectNoneDisabledPlot = !okBtn->isEnabled();
+      allBtn->click();
+      selectAllEnabledPlot = okBtn->isEnabled();
+    }
+  });
+  CHECK(sawDialog);
+  CHECK(listRows == layoutCount);
+  CHECK(openAfterDefaultOn);
+  CHECK(selectNoneDisabledPlot);
+  CHECK(selectAllEnabledPlot);
+  CHECK_FALSE(st.showBatchPlotDialog);
+}
+
 }  // namespace
 
 TEST_CASE("The Properties panel matches hand math", "[qt][handmath][issue1906]") {
@@ -847,6 +895,7 @@ TEST_CASE("The Properties panel matches hand math", "[qt][handmath][issue1906]")
   TraverseFromAnotherUnit(window);
   SummaryUsesTheScale(window);
   LsaEditorRawObservationsWorkflow(window);
+  BatchPlotDialogWorkflow(window);
 
   // App-wide wheel/trackpad guard: scrolling over any spinbox, closed combobox, or slider — whether
   // focused or unfocused, and without any opt-in page property — must never mutate values and must

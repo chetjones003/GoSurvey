@@ -6,6 +6,7 @@
 #include "EditorWindow.hpp"
 #include <GoSurvey/Qt/PropertiesSection.hpp>
 #include "QtTheme.hpp"
+#include "StylePreview.hpp"
 
 #include <QAction>
 #include <QCheckBox>
@@ -197,6 +198,8 @@ bool EditorWindow::FillViewportProperties(QWidget* body, QVBoxLayout* root) {
                          std::function<void(int)> picked) {
     auto* box = new ElidedComboBox(body);
     box->setObjectName(objectName);
+    box->setMaxVisibleItems(10);
+    box->setStyleSheet(PopupComboStyleSheet());
     box->addItems(items);
     box->setCurrentIndex(current);
     box->setEnabled(editable);

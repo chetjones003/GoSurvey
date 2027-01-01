@@ -1,4 +1,5 @@
 #include "EditorWindow.hpp"
+#include "PdfPlot.hpp"
 #include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "EditorViewFrameDialog.hpp"
 #include "EditorSheetsDialog.hpp"
@@ -48,6 +49,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QSaveFile>
 #include <QScrollArea>
 #include <QSettings>
 #include <QShortcut>
@@ -59,6 +61,7 @@
 #include <QStyle>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTemporaryFile>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -122,6 +125,7 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     HandleLayoutCommand(command.mid(7).toUtf8().toStdString(), m_State, m_Log); Refresh(); return;
   }
   if (verb == "PAGESETUP") { StartPageSetupCommand(m_State, m_Log); if (m_State.showPageSetupManager) ShowPageSetupManager(); else Refresh(); return; }
+  if (verb == "BATCHPLOT" || verb == "PUBLISH") { m_State.batchPlotSelected.clear(); ShowBatchPlot(); return; }
   if (verb == "PLOT") {
     if (m_State.activeDrawingIdx == 0) {
       ShowStatusNotice("Open a drawing before plotting.", 3000);
@@ -398,6 +402,187 @@ void EditorWindow::ShowLayoutManager() {
   connect(setup, &QPushButton::clicked, &dialog, [&] { const int rowIndex = list->currentRow(); if (rowIndex > 0) ShowPageSetupManager(rowIndex - 1); });
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::accept);
   dialog.exec();
+}
+
+bool EditorWindow::BatchPlotLayoutsToFile(const std::vector<int>& layoutIndices, const QString& outputPath,
+                                          QString* outError) {
+  auto fail = [&](const QString& msg) {
+    const std::string logLine = msg.toUtf8().toStdString();
+    if (m_Log.empty() || m_Log.back() != logLine) m_Log.push_back(logLine);
+    if (outError) *outError = msg;
+    return false;
+  };
+  if (layoutIndices.empty()) return fail("BATCHPLOT — select at least one layout.");
+  if (outputPath.trimmed().isEmpty()) return fail("BATCHPLOT — choose an output PDF path.");
+  const QString stagingTemplate = QFileInfo(outputPath).dir().filePath(".gosurvey-batchplot-XXXXXX.pdf");
+  QTemporaryFile staged(stagingTemplate);
+  if (!staged.open()) return fail("BATCHPLOT — could not create a temporary output file.");
+  const QString stagedPath = staged.fileName();
+  staged.close();
+  if (!PlotLayoutsToPdf(m_State, layoutIndices, stagedPath.toUtf8().constData(), m_Log)) {
+    return fail(m_Log.empty() ? QString("BATCHPLOT — plotting failed.") : QString::fromUtf8(m_Log.back().c_str()));
+  }
+  QFile source(stagedPath);
+  QSaveFile destination(outputPath);
+  if (!source.open(QIODevice::ReadOnly) || !destination.open(QIODevice::WriteOnly)) {
+    return fail("BATCHPLOT — could not open the final PDF file for writing.");
+  }
+  QByteArray buffer(64 * 1024, Qt::Uninitialized);
+  while (!source.atEnd()) {
+    const qint64 bytesRead = source.read(buffer.data(), buffer.size());
+    if (bytesRead <= 0 || destination.write(buffer.constData(), bytesRead) != bytesRead) {
+      destination.cancelWriting();
+      return fail("BATCHPLOT — could not write the completed PDF.");
+    }
+  }
+  source.close();
+  if (!destination.commit()) return fail("BATCHPLOT — could not finalize the output PDF.");
+  const std::string summary =
+      "BATCHPLOT — wrote " + std::to_string(layoutIndices.size()) + " page(s) to " + outputPath.toUtf8().toStdString();
+  if (!m_Log.empty() && m_Log.back().find("PLOT — wrote ") == 0) m_Log.back() = summary;
+  else m_Log.push_back(summary);
+  return true;
+}
+
+void EditorWindow::ShowBatchPlot() {
+  m_State.showBatchPlotDialog = false;
+  if (m_State.activeDrawingIdx == 0) {
+    QMessageBox::information(this, "Batch Plot", "Open a drawing to batch plot its layouts.");
+    return;
+  }
+  if (m_State.drawing.paperLayouts.empty()) {
+    QMessageBox::information(this, "Batch Plot", "This drawing has no paper layouts to plot. Create a layout first.");
+    return;
+  }
+
+  QDialog dialog(this);
+  dialog.setObjectName("batchPlotDialog");
+  dialog.setWindowTitle("Batch Plot");
+  dialog.resize(480, 390);
+  auto* outer = new QVBoxLayout(&dialog);
+  outer->setSpacing(10);
+
+  auto* description = new QLabel(
+      "Choose the layouts to combine into one multi-page PDF. Sheets plot in the order shown.", &dialog);
+  description->setWordWrap(true);
+  outer->addWidget(description);
+
+  auto* list = new QListWidget(&dialog);
+  list->setObjectName("batchPlotList");
+  list->setAlternatingRowColors(true);
+  const auto& layouts = m_State.drawing.paperLayouts;
+  const bool usePreset = !m_State.batchPlotSelected.empty();
+  for (int i = 0; i < static_cast<int>(layouts.size()); ++i) {
+    const PaperLayout& L = layouts[static_cast<size_t>(i)];
+    const int vpCount = static_cast<int>(L.viewports.size());
+    const QString label = QString("%1  —  %2\" × %3\" %4 (%5 %6)")
+        .arg(QString::fromUtf8(L.name.c_str()))
+        .arg(L.sheetWidthIn(), 0, 'g', 4)
+        .arg(L.sheetHeightIn(), 0, 'g', 4)
+        .arg(L.landscape ? "Landscape" : "Portrait")
+        .arg(vpCount)
+        .arg(vpCount == 1 ? "viewport" : "viewports");
+    auto* item = new QListWidgetItem(label, list);
+    item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+    item->setData(Qt::UserRole, i);
+    const bool checked = !usePreset ||
+        std::find(m_State.batchPlotSelected.begin(), m_State.batchPlotSelected.end(), i) != m_State.batchPlotSelected.end();
+    item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+  }
+  outer->addWidget(list, 1);
+
+  auto* selectRow = new QHBoxLayout();
+  auto* selectAll = new QPushButton("Select All", &dialog);
+  selectAll->setObjectName("batchPlotSelectAll");
+  auto* selectNone = new QPushButton("Select None", &dialog);
+  selectNone->setObjectName("batchPlotSelectNone");
+  auto* countLabel = new QLabel(&dialog);
+  countLabel->setObjectName("batchPlotCountLabel");
+  selectRow->addWidget(selectAll);
+  selectRow->addWidget(selectNone);
+  selectRow->addStretch();
+  selectRow->addWidget(countLabel);
+  outer->addLayout(selectRow);
+
+  auto* openAfter = new QCheckBox("Open PDF after plotting", &dialog);
+  openAfter->setObjectName("batchPlotOpenAfter");
+  openAfter->setChecked(true);
+  outer->addWidget(openAfter);
+
+  auto* actionRow = new QHBoxLayout();
+  actionRow->addStretch();
+  auto* cancel = new QPushButton("Cancel", &dialog);
+  cancel->setObjectName("batchPlotCancel");
+  auto* plotBtn = new QPushButton("Plot to PDF…", &dialog);
+  plotBtn->setObjectName("batchPlotOk");
+  plotBtn->setProperty("primary", true);
+  plotBtn->setDefault(true);
+  actionRow->addWidget(cancel);
+  actionRow->addWidget(plotBtn);
+  outer->addLayout(actionRow);
+
+  auto checkedIndices = [list]() {
+    std::vector<int> out;
+    for (int r = 0; r < list->count(); ++r) {
+      if (auto* it = list->item(r); it && it->checkState() == Qt::Checked)
+        out.push_back(it->data(Qt::UserRole).toInt());
+    }
+    return out;
+  };
+  auto syncState = [&] {
+    const int n = static_cast<int>(checkedIndices().size());
+    const int total = list->count();
+    countLabel->setText(QString("%1 of %2 %3 selected").arg(n).arg(total).arg(total == 1 ? "sheet" : "sheets"));
+    plotBtn->setEnabled(n > 0);
+  };
+  syncState();
+
+  connect(list, &QListWidget::itemChanged, &dialog, [&](QListWidgetItem*) { syncState(); });
+  connect(selectAll, &QPushButton::clicked, &dialog, [&] {
+    const QSignalBlocker block(list);
+    for (int r = 0; r < list->count(); ++r) list->item(r)->setCheckState(Qt::Checked);
+    syncState();
+  });
+  connect(selectNone, &QPushButton::clicked, &dialog, [&] {
+    const QSignalBlocker block(list);
+    for (int r = 0; r < list->count(); ++r) list->item(r)->setCheckState(Qt::Unchecked);
+    syncState();
+  });
+  connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+
+  QString plottedPath;
+  bool shouldOpen = false;
+  connect(plotBtn, &QPushButton::clicked, &dialog, [&] {
+    const std::vector<int> selected = checkedIndices();
+    if (selected.empty()) return;
+    m_State.batchPlotSelected = selected;
+    QString initialName = "Sheet Set.pdf";
+    if (m_State.activeDrawingIdx > 0 &&
+        static_cast<size_t>(m_State.activeDrawingIdx) < m_State.drawingTabs.size()) {
+      const QString tabName = QString::fromUtf8(m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].name.c_str()).trimmed();
+      if (!tabName.isEmpty()) initialName = QFileInfo(tabName).completeBaseName() + ".pdf";
+    }
+    QtFilePicker saveDialog(&dialog, "Batch Plot to PDF", initialName, "PDF (*.pdf)",
+                            QFileDialog::AnyFile, QFileDialog::AcceptSave);
+    saveDialog.setObjectName("batchPlotSaveDialog");
+    saveDialog.setDefaultSuffix("pdf");
+    if (saveDialog.exec() != QDialog::Accepted || saveDialog.selectedFiles().empty()) return;
+    QString outputPath = saveDialog.selectedFiles().front();
+    if (QFileInfo(outputPath).suffix().isEmpty()) outputPath += ".pdf";
+    QString error;
+    if (!BatchPlotLayoutsToFile(selected, outputPath, &error)) {
+      QMessageBox::warning(&dialog, "Batch Plot", error);
+      return;
+    }
+    plottedPath = outputPath;
+    shouldOpen = openAfter->isChecked();
+    dialog.accept();
+  });
+
+  if (dialog.exec() == QDialog::Accepted && shouldOpen && !plottedPath.isEmpty()) {
+    ShowPdfFile(plottedPath);
+  }
+  Refresh();
 }
 
 void EditorWindow::ShowPageSetupEditor(int targetIndex) {
