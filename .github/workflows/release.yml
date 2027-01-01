@@ -482,6 +482,9 @@ jobs:
                               'samples\Maple Drive Plat.pdf',
                               'samples\topo-site-clean.csv',
                               'samples\topo-site-field-review-test.csv',
+                              'samples\maple-control.rw5',
+                              'samples\road-control.rw5',
+                              'samples\riverside-network.dat',
                               'build\vc_redist.x64.exe')) {
             if (-not (Test-Path $path)) {
               throw "Expected $path in packaging inputs; offline installer would be incomplete."
