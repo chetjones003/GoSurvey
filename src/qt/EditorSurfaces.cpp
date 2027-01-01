@@ -8,7 +8,6 @@
 #include "EditorWindow.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Qt/EditorToolspace.hpp>
-#include "CadCoordinateFrame.hpp"
 #include "CadSurfaceEdit.hpp"
 #include "EditorSurfaceUi.hpp"
 #include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
@@ -755,6 +754,7 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
                                    Q(alignment::FormatStation(a.StartStation(), staFmt)),
                                    Q(alignment::FormatStation(a.EndStationWithEquations(), staFmt)));
     alignCombo->addItem(label, Q(a.name));
+    alignCombo->setItemData(static_cast<int>(i), QVariant::fromValue<qulonglong>(a.id), Qt::UserRole + 1);
     if (selectedAlignId != 0 && a.id == selectedAlignId) selectedAlignRow = static_cast<int>(i);
   }
   if (selectedAlignRow >= 0) alignCombo->setCurrentIndex(selectedAlignRow);
@@ -762,7 +762,7 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
 
   auto* surfaceList = new QListWidget(sourceBox);
   surfaceList->setObjectName("profileCreateSurfaces");
-  surfaceList->setSelectionMode(QAbstractItemView::NoSelection);
+  surfaceList->setSelectionMode(QAbstractItemView::SingleSelection);
   surfaceList->setFixedHeight(104);
   int defaultCheckRow = -1;
   for (size_t i = 0; i < m_State.drawing.cadSurfaces.size(); ++i) {
@@ -770,7 +770,9 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
     if (!s.tin || s.tin->indices.empty()) continue;
     auto* item = new QListWidgetItem(Q(s.name), surfaceList);
     item->setData(Qt::UserRole, Q(s.name));
-    item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+    item->setData(Qt::UserRole + 1, QString());
+    item->setData(Qt::UserRole + 2, false);
+    item->setFlags(item->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
     item->setCheckState(Qt::Unchecked);
     const int row = surfaceList->count() - 1;
     if (static_cast<int>(i) == preferredSurfaceIndex) {
@@ -780,7 +782,10 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
     }
   }
   if (defaultCheckRow < 0 && surfaceList->count() > 0) defaultCheckRow = 0;
-  if (defaultCheckRow >= 0) surfaceList->item(defaultCheckRow)->setCheckState(Qt::Checked);
+  if (defaultCheckRow >= 0) {
+    surfaceList->item(defaultCheckRow)->setCheckState(Qt::Checked);
+    surfaceList->setCurrentRow(defaultCheckRow);
+  }
   sourceForm->addRow("Surfaces to sample", surfaceList);
 
   auto* nameEdit = new QLineEdit(sourceBox);
@@ -809,6 +814,7 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
   viewForm->setVerticalSpacing(6);
 
   struct ExistingFrame {
+    std::uint64_t alignmentId = 0;
     double worldX = 0.0;
     double worldY = 0.0;
     double hScale = 1.0;
@@ -817,10 +823,11 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
   };
   auto existingFrames = std::make_shared<std::vector<ExistingFrame>>();
   for (const CadSurfaceProfile& p : m_State.drawing.surfaceProfiles) {
-    double wx = 0.0, wy = 0.0;
-    CadCoord::WorldFromLocal(m_State, p.viewX, p.viewY, &wx, &wy);
+    const double wx = p.viewX + m_State.drawing.worldDocumentOriginX;
+    const double wy = p.viewY + m_State.drawing.worldDocumentOriginY;
     const bool seen = std::any_of(existingFrames->begin(), existingFrames->end(), [&](const ExistingFrame& f) {
-      return std::abs(f.worldX - wx) < 1.0e-3 && std::abs(f.worldY - wy) < 1.0e-3 &&
+      return f.alignmentId == p.alignmentId &&
+             std::abs(f.worldX - wx) < 1.0e-3 && std::abs(f.worldY - wy) < 1.0e-3 &&
              std::abs(f.hScale - p.horizontalScale) < 1.0e-6 && std::abs(f.vScale - p.verticalScale) < 1.0e-6;
     });
     if (seen) continue;
@@ -831,7 +838,7 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
         break;
       }
     }
-    existingFrames->push_back({wx, wy, p.horizontalScale, p.verticalScale,
+    existingFrames->push_back({p.alignmentId, wx, wy, p.horizontalScale, p.verticalScale,
                                QString("Existing: %1 (%2, %3)")
                                    .arg(frameTitle)
                                    .arg(wx, 0, 'f', 0)
@@ -842,27 +849,46 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
   placementCombo->setObjectName("profileCreatePlacement");
   placementCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
   placementCombo->setMinimumContentsLength(12);
-  placementCombo->addItem("New profile view at origin");
-  for (const ExistingFrame& f : *existingFrames) placementCombo->addItem(f.label);
+  auto matchingFrames = std::make_shared<std::vector<ExistingFrame>>();
+  auto populatePlacement = [alignCombo, placementCombo, existingFrames, matchingFrames]() {
+    const QSignalBlocker bp(placementCombo);
+    const std::uint64_t currentAlignId = alignCombo->currentData(Qt::UserRole + 1).toULongLong();
+    placementCombo->clear();
+    matchingFrames->clear();
+    placementCombo->addItem("New profile view at origin");
+    for (const ExistingFrame& f : *existingFrames) {
+      if (currentAlignId != 0 && f.alignmentId != currentAlignId) continue;
+      matchingFrames->push_back(f);
+      placementCombo->addItem(f.label);
+    }
+  };
+  populatePlacement();
   viewForm->addRow("Placement", placementCombo);
 
-  // Suggest a clean default origin to the right of built surfaces so immediate OK avoids plan overlap.
+  // Suggest a clean default origin to the right of built surfaces and existing profile views
+  // so immediate OK creates a distinct non-overlapping frame rather than colliding with an older one.
   double maxLocalX = 0.0, minLocalY = 0.0, maxLocalY = 0.0;
   bool haveExtent = false;
+  auto extendBox = [&](double x, double y) {
+    if (!haveExtent) { maxLocalX = x; minLocalY = y; maxLocalY = y; haveExtent = true; }
+    else { maxLocalX = std::max(maxLocalX, x); minLocalY = std::min(minLocalY, y); maxLocalY = std::max(maxLocalY, y); }
+  };
   for (const CadSurface& s : m_State.drawing.cadSurfaces) {
     if (!s.tin) continue;
     for (size_t vi = 0; vi + 2 < s.tin->vertsXyz.size(); vi += 3) {
-      const double x = s.tin->vertsXyz[vi];
-      const double y = s.tin->vertsXyz[vi + 1];
-      if (!haveExtent) { maxLocalX = x; minLocalY = y; maxLocalY = y; haveExtent = true; }
-      else { maxLocalX = std::max(maxLocalX, x); minLocalY = std::min(minLocalY, y); maxLocalY = std::max(maxLocalY, y); }
+      extendBox(s.tin->vertsXyz[vi], s.tin->vertsXyz[vi + 1]);
     }
+  }
+  for (const CadSurfaceProfile& p : m_State.drawing.surfaceProfiles) {
+    const double spanX = p.stations.empty() ? 0.0 : p.stations.back() * std::max(0.001, p.horizontalScale);
+    extendBox(p.viewX + spanX, p.viewY);
   }
   double defaultWorldX = 0.0, defaultWorldY = 0.0;
   if (haveExtent) {
     const double suggestedLocalX = maxLocalX + 120.0;
     const double suggestedLocalY = minLocalY + (maxLocalY - minLocalY) * 0.25;
-    CadCoord::WorldFromLocal(m_State, suggestedLocalX, suggestedLocalY, &defaultWorldX, &defaultWorldY);
+    defaultWorldX = suggestedLocalX + m_State.drawing.worldDocumentOriginX;
+    defaultWorldY = suggestedLocalY + m_State.drawing.worldDocumentOriginY;
     defaultWorldX = std::ceil(defaultWorldX / 10.0) * 10.0;
     defaultWorldY = std::round(defaultWorldY / 10.0) * 10.0;
   }
@@ -964,9 +990,6 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
   buttons->addWidget(ok);
   root->addLayout(buttons);
 
-  auto userEditedName = std::make_shared<bool>(false);
-  QObject::connect(nameEdit, &QLineEdit::textEdited, dialog, [userEditedName] { *userEditedName = true; });
-
   auto uniqueProfileName = [this](const QString& base, const QStringList& pending) {
     auto taken = [&](const QString& candidate) {
       const std::string utf8 = S(candidate);
@@ -982,21 +1005,43 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
     return base;
   };
 
-  auto checkedSurfaces = [surfaceList]() {
-    QStringList list;
+  auto checkedRows = [surfaceList]() {
+    QList<int> rows;
     for (int r = 0; r < surfaceList->count(); ++r) {
       auto* item = surfaceList->item(r);
-      if (item && item->checkState() == Qt::Checked) list.push_back(item->data(Qt::UserRole).toString());
+      if (item && item->checkState() == Qt::Checked) rows.push_back(r);
     }
-    return list;
+    return rows;
   };
 
-  auto refreshUi = [this, alignCombo, surfaceList, nameEdit, surfaceHint, placementCombo, existingFrames,
-                    originX, originY, pickOrigin, hScaleSpin, vScaleSpin, exagLabel, status, ok,
-                    userEditedName, uniqueProfileName, checkedSurfaces]() {
-    const double vex = hScaleSpin->value() > 1.0e-9 ? (vScaleSpin->value() / hScaleSpin->value()) : 1.0;
-    exagLabel->setText(QString("%1x V").arg(vex, 0, 'f', std::abs(vex - std::round(vex)) < 0.05 ? 0 : 1));
+  auto activeEditRow = [surfaceList, checkedRows]() -> int {
+    const QList<int> rows = checkedRows();
+    if (rows.isEmpty()) return -1;
+    const int cur = surfaceList->currentRow();
+    if (rows.contains(cur)) return cur;
+    return rows.front();
+  };
 
+  auto ensureRowNames = [alignCombo, surfaceList, uniqueProfileName]() {
+    const QSignalBlocker bl(surfaceList);
+    const QString alignName = alignCombo->currentData().toString();
+    QStringList assigned;
+    for (int r = 0; r < surfaceList->count(); ++r) {
+      auto* item = surfaceList->item(r);
+      if (!item || item->checkState() != Qt::Checked) continue;
+      const bool edited = item->data(Qt::UserRole + 2).toBool();
+      QString n = item->data(Qt::UserRole + 1).toString();
+      if (!edited && !alignName.isEmpty()) {
+        n = uniqueProfileName(QString("%1 - %2").arg(item->data(Qt::UserRole).toString(), alignName), assigned);
+        item->setData(Qt::UserRole + 1, n);
+      }
+      assigned.push_back(n);
+    }
+  };
+
+  auto refreshUi = [this, alignCombo, surfaceList, nameEdit, surfaceHint, placementCombo, matchingFrames,
+                    originX, originY, pickOrigin, hScaleSpin, vScaleSpin, exagLabel, status, ok,
+                    checkedRows, activeEditRow, ensureRowNames]() {
     const int placeIx = placementCombo->currentIndex();
     const bool newView = (placeIx <= 0);
     originX->setEnabled(newView);
@@ -1004,34 +1049,39 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
     pickOrigin->setEnabled(newView);
     hScaleSpin->setEnabled(newView);
     vScaleSpin->setEnabled(newView);
-    if (!newView && placeIx - 1 < static_cast<int>(existingFrames->size())) {
-      const ExistingFrame& f = (*existingFrames)[static_cast<size_t>(placeIx - 1)];
+    if (!newView && placeIx - 1 < static_cast<int>(matchingFrames->size())) {
+      const ExistingFrame& f = (*matchingFrames)[static_cast<size_t>(placeIx - 1)];
       const QSignalBlocker bx(originX), by(originY), bh(hScaleSpin), bv(vScaleSpin);
       originX->setValue(f.worldX);
       originY->setValue(f.worldY);
       hScaleSpin->setValue(f.hScale);
       vScaleSpin->setValue(f.vScale);
     }
+    const double vex = hScaleSpin->value() > 1.0e-9 ? (vScaleSpin->value() / hScaleSpin->value()) : 1.0;
+    exagLabel->setText(QString("%1x V").arg(vex, 0, 'f', std::abs(vex - std::round(vex)) < 0.05 ? 0 : 1));
 
-    const QString alignName = alignCombo->currentData().toString();
-    const QStringList surfaces = checkedSurfaces();
-    if (surfaces.size() == 1) {
+    ensureRowNames();
+    const QList<int> rows = checkedRows();
+    const int editRow = activeEditRow();
+    if (editRow >= 0) {
+      auto* item = surfaceList->item(editRow);
       nameEdit->setEnabled(true);
-      if (!*userEditedName && !alignName.isEmpty()) {
+      if (nameEdit->text() != item->data(Qt::UserRole + 1).toString()) {
         const QSignalBlocker b(nameEdit);
-        nameEdit->setText(uniqueProfileName(QString("%1 - %2").arg(surfaces.front(), alignName), {}));
+        nameEdit->setText(item->data(Qt::UserRole + 1).toString());
       }
-      surfaceHint->setText("Check additional surfaces above to plot them together on the same profile grid.");
-    } else if (surfaces.size() > 1) {
-      nameEdit->setEnabled(false);
-      QStringList generated;
-      for (const QString& s : surfaces)
-        generated.push_back(uniqueProfileName(QString("%1 - %2").arg(s, alignName), generated));
-      surfaceHint->setText(QString("Creates %1 profiles on one shared grid: %2")
-                               .arg(generated.size())
-                               .arg(generated.join(", ")));
     } else {
-      nameEdit->setEnabled(true);
+      nameEdit->setEnabled(false);
+    }
+    if (rows.size() == 1) {
+      surfaceHint->setText("Check additional surfaces above to plot them together on the same profile grid.");
+    } else if (rows.size() > 1) {
+      QStringList preview;
+      for (int r : rows) preview.push_back(surfaceList->item(r)->data(Qt::UserRole + 1).toString());
+      surfaceHint->setText(QString("Creates %1 profiles on one shared grid: %2 (select a surface row to edit its name)")
+                               .arg(preview.size())
+                               .arg(preview.join(", ")));
+    } else {
       surfaceHint->setText("Check one or more built surfaces to sample along the alignment.");
     }
 
@@ -1041,7 +1091,7 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
     } else if (surfaceList->count() == 0) {
       status->setText("Build at least one surface before creating a surface profile.");
       ok->setEnabled(false);
-    } else if (surfaces.isEmpty()) {
+    } else if (rows.isEmpty()) {
       status->setText("Check at least one surface to sample.");
       ok->setEnabled(false);
     } else {
@@ -1052,21 +1102,45 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
     }
   };
 
-  QObject::connect(alignCombo, qOverload<int>(&QComboBox::currentIndexChanged), dialog, refreshUi);
-  QObject::connect(surfaceList, &QListWidget::itemChanged, dialog, [refreshUi](QListWidgetItem*) { refreshUi(); });
+  QObject::connect(nameEdit, &QLineEdit::textEdited, dialog, [surfaceList, activeEditRow, refreshUi](const QString& text) {
+    const int row = activeEditRow();
+    if (row >= 0) {
+      const QSignalBlocker bl(surfaceList);
+      auto* item = surfaceList->item(row);
+      item->setData(Qt::UserRole + 1, text);
+      item->setData(Qt::UserRole + 2, true);
+    }
+    refreshUi();
+  });
+  QObject::connect(alignCombo, qOverload<int>(&QComboBox::currentIndexChanged), dialog, [populatePlacement, refreshUi] {
+    populatePlacement();
+    refreshUi();
+  });
+  QObject::connect(surfaceList, &QListWidget::itemChanged, dialog, [surfaceList, refreshUi](QListWidgetItem* item) {
+    if (item && item->checkState() == Qt::Checked) {
+      const QSignalBlocker bs(surfaceList);
+      surfaceList->setCurrentItem(item);
+    }
+    refreshUi();
+  });
+  QObject::connect(surfaceList, &QListWidget::currentRowChanged, dialog, [refreshUi](int) { refreshUi(); });
   QObject::connect(placementCombo, qOverload<int>(&QComboBox::currentIndexChanged), dialog, refreshUi);
   QObject::connect(hScaleSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), dialog, refreshUi);
   QObject::connect(vScaleSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), dialog, refreshUi);
   refreshUi();
 
-  QObject::connect(pickOrigin, &QPushButton::clicked, dialog, [this, dialog, originX, originY, status] {
+  auto ownedPickToken = std::make_shared<std::weak_ptr<int>>();
+  QObject::connect(pickOrigin, &QPushButton::clicked, dialog, [this, dialog, originX, originY, status, ownedPickToken] {
     if (!m_Viewport) return;
     m_Log.push_back("Create Surface Profile \xe2\x80\x94 click the bottom-left origin of the profile view. Esc to cancel.");
     Refresh();
     const QRect where = dialog->geometry();
     dialog->hide();
     QPointer<QDialog> guard(dialog);
-    m_Viewport->pointPick = [this, guard, where, originX, originY, status](std::optional<ray3d::Vec3> pt) {
+    auto token = std::make_shared<int>(1);
+    *ownedPickToken = token;
+    m_Viewport->pointPick = [this, guard, where, originX, originY, status, token](std::optional<ray3d::Vec3> pt) {
+      (void)token;
       if (!guard) return;
       guard->setGeometry(where);
       guard->show();
@@ -1074,8 +1148,8 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
       guard->raise();
       guard->activateWindow();
       if (pt) {
-        double wx = 0.0, wy = 0.0;
-        CadCoord::WorldFromLocal(m_State, pt->x, pt->y, &wx, &wy);
+        const double wx = pt->x + m_State.drawing.worldDocumentOriginX;
+        const double wy = pt->y + m_State.drawing.worldDocumentOriginY;
         originX->setValue(wx);
         originY->setValue(wy);
         status->setText(QString("Origin picked at E %1, N %2.").arg(wx, 0, 'f', 2).arg(wy, 0, 'f', 2));
@@ -1086,50 +1160,61 @@ void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
     m_Viewport->setFocus();
   });
 
-  QObject::connect(dialog, &QObject::destroyed, this, [viewport = QPointer<EditorViewport>(m_Viewport)] {
-    if (viewport) viewport->pointPick = nullptr;
+  QObject::connect(dialog, &QObject::destroyed, this, [viewport = QPointer<EditorViewport>(m_Viewport), ownedPickToken] {
+    if (viewport && !ownedPickToken->expired()) viewport->pointPick = nullptr;
   });
 
   QObject::connect(cancel, &QPushButton::clicked, dialog, &QDialog::close);
-  QObject::connect(ok, &QPushButton::clicked, dialog, [this, dialog, alignCombo, nameEdit, originX, originY,
+  QObject::connect(ok, &QPushButton::clicked, dialog, [this, dialog, alignCombo, surfaceList, nameEdit, originX, originY,
                                                        intervalSpin, hScaleSpin, vScaleSpin, status,
-                                                       checkedSurfaces, uniqueProfileName] {
+                                                       checkedRows, activeEditRow, ensureRowNames] {
     const QString alignName = alignCombo->currentData().toString().trimmed();
-    const QStringList surfaces = checkedSurfaces();
-    if (alignName.isEmpty() || surfaces.isEmpty()) {
+    const int editRow = activeEditRow();
+    if (editRow >= 0 && surfaceList->item(editRow)->data(Qt::UserRole + 1).toString() != nameEdit->text()) {
+      surfaceList->item(editRow)->setData(Qt::UserRole + 1, nameEdit->text());
+      surfaceList->item(editRow)->setData(Qt::UserRole + 2, true);
+    }
+    ensureRowNames();
+    const QList<int> rows = checkedRows();
+    if (alignName.isEmpty() || rows.isEmpty()) {
       status->setText("Choose an alignment and check at least one surface.");
       return;
     }
     auto quoteField = [](const QString& field) {
       return field.contains(',') ? QString("\"%1\"").arg(field) : field;
     };
+    QStringList surfaces;
     QStringList names;
-    if (surfaces.size() == 1) {
-      const QString typed = nameEdit->text().trimmed();
-      if (typed.isEmpty()) {
-        status->setText("Enter a profile name.");
+    for (int r : rows) {
+      auto* item = surfaceList->item(r);
+      const QString surfName = item->data(Qt::UserRole).toString();
+      const QString profName = item->data(Qt::UserRole + 1).toString().trimmed();
+      if (profName.isEmpty()) {
+        status->setText(QString("Enter a profile name for \"%1\".").arg(surfName));
         return;
       }
-      const std::string utf8 = S(typed);
+      if (names.contains(profName, Qt::CaseInsensitive)) {
+        status->setText(QString("Duplicate profile name \"%1\" in selection. Give each profile a unique name.").arg(profName));
+        return;
+      }
+      const std::string utf8 = S(profName);
       const bool duplicate = std::any_of(m_State.drawing.surfaceProfiles.begin(), m_State.drawing.surfaceProfiles.end(),
                                          [&](const CadSurfaceProfile& p) { return p.name == utf8; });
       if (duplicate) {
-        status->setText(QString("A profile named \"%1\" already exists. Choose a different name.").arg(typed));
+        status->setText(QString("A profile named \"%1\" already exists. Choose a different name.").arg(profName));
         return;
       }
-      names.push_back(typed);
-    } else {
-      for (const QString& s : surfaces)
-        names.push_back(uniqueProfileName(QString("%1 - %2").arg(s, alignName), names));
+      surfaces.push_back(surfName);
+      names.push_back(profName);
     }
     for (int i = 0; i < surfaces.size(); ++i) {
       Submit(QString("CREATEPROFILEFROMSURFACE %1, %2, %3, %4, %5, %6, %7, %8")
                  .arg(quoteField(surfaces[i]), quoteField(alignName), quoteField(names[i]))
-                 .arg(intervalSpin->value(), 0, 'f', 4)
-                 .arg(originX->value(), 0, 'f', 4)
-                 .arg(originY->value(), 0, 'f', 4)
-                 .arg(hScaleSpin->value(), 0, 'f', 4)
-                 .arg(vScaleSpin->value(), 0, 'f', 4));
+                 .arg(intervalSpin->value(), 0, 'g', 17)
+                 .arg(originX->value(), 0, 'g', 17)
+                 .arg(originY->value(), 0, 'g', 17)
+                 .arg(hScaleSpin->value(), 0, 'g', 17)
+                 .arg(vScaleSpin->value(), 0, 'g', 17));
     }
     Refresh();
     dialog->close();

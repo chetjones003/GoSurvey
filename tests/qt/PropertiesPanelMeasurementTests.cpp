@@ -961,11 +961,25 @@ TEST_CASE("Create Surface Profile dialog creates multi-surface profiles and wire
   dialog->resize(defSize);
   for (int i = 0; i < 4; ++i) QApplication::processEvents();
 
-  // Check both surfaces to plot EG + FG together on one shared grid in one click.
+  // Check both surfaces, rename both independently, and plot EG + FG together on one shared grid in one click.
+  auto* nameEdit = dialog->findChild<QLineEdit*>("profileCreateName");
+  auto* vScale = dialog->findChild<QDoubleSpinBox*>("profileCreateVScale");
+  REQUIRE((nameEdit && vScale));
   for (int r = 0; r < surfaceList->count(); ++r)
     surfaceList->item(r)->setCheckState(Qt::Checked);
+  surfaceList->setCurrentRow(0);
+  QApplication::processEvents();
+  CHECK(nameEdit->isEnabled());
+  nameEdit->setText("EG-Custom");
+  Q_EMIT nameEdit->textEdited("EG-Custom");
+  surfaceList->setCurrentRow(1);
+  QApplication::processEvents();
+  CHECK(nameEdit->isEnabled());
+  nameEdit->setText("FG-Custom");
+  Q_EMIT nameEdit->textEdited("FG-Custom");
   originX->setValue(500.0);
   originY->setValue(500.0);
+  vScale->setValue(5.0);
   for (int i = 0; i < 4; ++i) QApplication::processEvents();
   if (const QString shotDir = qEnvironmentVariable("GOSURVEY_PROFILE_SHOTS_DIR"); !shotDir.isEmpty()) {
     dialog->grab().save(shotDir + "/create-surface-profile-dialog.png");
@@ -974,10 +988,13 @@ TEST_CASE("Create Surface Profile dialog creates multi-surface profiles and wire
   for (int i = 0; i < 4; ++i) QApplication::processEvents();
 
   REQUIRE(st.drawing.surfaceProfiles.size() == 2);
+  CHECK(st.drawing.surfaceProfiles[0].name == "EG-Custom");
+  CHECK(st.drawing.surfaceProfiles[1].name == "FG-Custom");
   CHECK(st.drawing.surfaceProfiles[0].viewX == Catch::Approx(st.drawing.surfaceProfiles[1].viewX));
   CHECK(st.drawing.surfaceProfiles[0].viewY == Catch::Approx(st.drawing.surfaceProfiles[1].viewY));
 
-  // Re-opening the dialog lists the existing profile view frame and locks origin/scales when selected.
+  // Re-opening the dialog suggests a non-overlapping default origin, lists the existing frame,
+  // and updates the exaggeration readout when the 5x existing frame is chosen.
   for (auto* action : window.findChildren<QAction*>()) {
     if (action->property("ribbonCommand").toString() == "@createSurfaceProfile") {
       action->trigger();
@@ -989,12 +1006,15 @@ TEST_CASE("Create Surface Profile dialog creates multi-surface profiles and wire
   for (int i = 0; i < 4; ++i) QApplication::processEvents();
   auto* placement2 = dialog2->findChild<QComboBox*>("profileCreatePlacement");
   auto* originX2 = dialog2->findChild<QDoubleSpinBox*>("profileCreateOriginX");
-  REQUIRE((placement2 && originX2));
+  auto* exag2 = dialog2->findChild<QLabel*>("profileCreateExaggeration");
+  REQUIRE((placement2 && originX2 && exag2));
+  CHECK(originX2->value() > 500.0);
   REQUIRE(placement2->count() == 2);
   placement2->setCurrentIndex(1);
   QApplication::processEvents();
   CHECK_FALSE(originX2->isEnabled());
   CHECK(originX2->value() == Catch::Approx(500.0));
+  CHECK(exag2->text() == "5x V");
   if (const QString shotDir = qEnvironmentVariable("GOSURVEY_PROFILE_SHOTS_DIR"); !shotDir.isEmpty()) {
     dialog2->grab().save(shotDir + "/create-surface-profile-existing.png");
   }

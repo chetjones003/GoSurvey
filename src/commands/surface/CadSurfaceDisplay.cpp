@@ -595,7 +595,7 @@ void RefreshSurfaceDisplayGeometry(AppCommandState& st) {
     // Keep arrows and range assignment full-detail even when triangles use Reduced LOD.
     BuildSurfaceAnalysisGeometry(tin->vertsXyz, tin->indices, resolved,
                                  &it->bandTriangleBuffers, &it->arrowLineBuffers,
-                                 surf.isVolumeSurface());
+                                 true);
   }
 
   st.surfaceWatershedCache.erase(

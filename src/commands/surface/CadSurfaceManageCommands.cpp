@@ -269,7 +269,8 @@ void RunSurfaceCreateVolGrid(AppCommandState& st, const std::string& args, std::
 namespace {
 
 bool SameProfileViewFrame(const CadSurfaceProfile& a, const CadSurfaceProfile& b) {
-  return std::abs(a.viewX - b.viewX) < 1.0e-4 && std::abs(a.viewY - b.viewY) < 1.0e-4 &&
+  return a.alignmentId == b.alignmentId &&
+         std::abs(a.viewX - b.viewX) < 1.0e-4 && std::abs(a.viewY - b.viewY) < 1.0e-4 &&
          std::abs(a.horizontalScale - b.horizontalScale) < 1.0e-6 &&
          std::abs(a.verticalScale - b.verticalScale) < 1.0e-6;
 }
@@ -287,12 +288,16 @@ double ChooseNiceGridStep(double span, int minTicks, int maxTicks) {
   return 1000.0;
 }
 
-std::string FormatProfileElevationLabel(double z) {
+std::string FormatProfileElevationLabel(double z, int drawingInsUnits) {
+  const char* abbrev = CadDrawingInsUnitsAbbrev(drawingInsUnits);
+  std::string suffix;
+  if (abbrev && std::string(abbrev) == "ft") suffix = "'";
+  else if (abbrev && *abbrev) suffix = std::string(" ") + abbrev;
   const double rounded = std::round(z);
-  if (std::abs(z - rounded) < 1.0e-4) return std::to_string(static_cast<long long>(rounded)) + "'";
+  if (std::abs(z - rounded) < 1.0e-4) return std::to_string(static_cast<long long>(rounded)) + suffix;
   char buf[32];
-  std::snprintf(buf, sizeof(buf), "%.1f'", z);
-  return std::string(buf);
+  std::snprintf(buf, sizeof(buf), "%.1f", z);
+  return std::string(buf) + suffix;
 }
 
 void EraseProfileViewEntities(AppCommandState& st, const std::vector<std::uint64_t>& ids) {
@@ -358,6 +363,7 @@ void RebuildProfileViewGeometry(AppCommandState& st, size_t profileIndex) {
   double maxSta = 0.0;
   size_t primaryIndex = profileIndex;
   int rankInFrame = 0;
+  std::vector<size_t> frameMembers;
   for (size_t j = 0; j < st.drawing.surfaceProfiles.size(); ++j) {
     const CadSurfaceProfile& other = st.drawing.surfaceProfiles[j];
     if (!SameProfileViewFrame(profile, other) || other.stations.empty()) continue;
@@ -370,6 +376,7 @@ void RebuildProfileViewGeometry(AppCommandState& st, size_t profileIndex) {
       }
     }
     if (!hasAny) continue;
+    frameMembers.push_back(j);
     maxSta = std::max(maxSta, other.stations.back());
     if (j < primaryIndex) primaryIndex = j;
     if (j < profileIndex) ++rankInFrame;
@@ -449,7 +456,7 @@ void RebuildProfileViewGeometry(AppCommandState& st, size_t profileIndex) {
       const double gy = profile.viewY + (z - datumZ) * profile.verticalScale;
       addLine(profile.viewX - tickLen, gy, profile.viewX, gy, "#94A3B8");
       addLine(endX, gy, endX + tickLen, gy, "#94A3B8");
-      const std::string zText = FormatProfileElevationLabel(z);
+      const std::string zText = FormatProfileElevationLabel(z, st.drawing.drawingInsUnits);
       addLabel(profile.viewX - tickLen - labelModelH * (0.62 * static_cast<double>(zText.size()) + 0.3),
                gy - labelModelH * 0.35, zText, "#94A3B8");
       addLabel(endX + tickLen + labelModelH * 0.35, gy - labelModelH * 0.35, zText, "#94A3B8");
@@ -465,7 +472,21 @@ void RebuildProfileViewGeometry(AppCommandState& st, size_t profileIndex) {
       else std::snprintf(vbuf, sizeof(vbuf), "  (V: %.1fx)", vex);
       title += vbuf;
     }
-    addLabel(profile.viewX, topY + labelModelH * 0.85, title, "#E2E8F0", 1.25, true);
+    // Compute legend layout rows so the title always sits cleanly above all curve names.
+    int legendRows = 1;
+    double curX = profile.viewX;
+    const double legendGap = labelModelH * 2.2;
+    for (size_t memberIdx : frameMembers) {
+      const double w = std::max(4.0, static_cast<double>(st.drawing.surfaceProfiles[memberIdx].name.size())) *
+                       labelModelH * 0.95 * 0.68;
+      if (curX > profile.viewX + 1.0e-6 && curX + w > endX) {
+        ++legendRows;
+        curX = profile.viewX;
+      }
+      curX += w + legendGap;
+    }
+    addLabel(profile.viewX, topY + labelModelH * (0.75 + static_cast<double>(legendRows) * 1.45 + 0.35),
+             title, "#E2E8F0", 1.25, true);
   }
 
   static constexpr const char* kCurvePalette[] = {"#22C55E", "#38BDF8", "#F59E0B", "#E879F9"};
@@ -478,8 +499,25 @@ void RebuildProfileViewGeometry(AppCommandState& st, size_t profileIndex) {
             profile.viewY + (profile.elevations[i] - datumZ) * profile.verticalScale,
             curveColor);
   }
-  const double tagX = endX - labelModelH * (static_cast<double>(rankInFrame + 1) * 5.2);
-  addLabel(std::max(profile.viewX + graphWidth * 0.45, tagX), topY + labelModelH * 0.85,
+  double curX = profile.viewX;
+  int curRow = 0;
+  double myTagX = profile.viewX;
+  int myTagRow = 0;
+  const double legendGap = labelModelH * 2.2;
+  for (size_t memberIdx : frameMembers) {
+    const double w = std::max(4.0, static_cast<double>(st.drawing.surfaceProfiles[memberIdx].name.size())) *
+                     labelModelH * 0.95 * 0.68;
+    if (curX > profile.viewX + 1.0e-6 && curX + w > endX) {
+      ++curRow;
+      curX = profile.viewX;
+    }
+    if (memberIdx == profileIndex) {
+      myTagX = curX;
+      myTagRow = curRow;
+    }
+    curX += w + legendGap;
+  }
+  addLabel(myTagX, topY + labelModelH * (0.75 + static_cast<double>(myTagRow) * 1.45),
            profile.name, curveColor, 0.95, true);
 
   EnsureEntityIds(st);
@@ -612,9 +650,21 @@ void RunSurfaceProfileView(AppCommandState& st, const std::string& args, std::ve
   const int si = FindSurfaceIndexById(st, it->surfaceId);
   if (si < 0) { log.push_back("PROFILEVIEW — source surface is missing; the last saved view remains unchanged."); return; }
   PushUndoSnapshot(st, "Move profile view");
+  const CadSurfaceProfile departedFrame = *it;
   CadCoord::LocalFromWorld(st, v[0], v[1], &it->viewX, &it->viewY);
   it->horizontalScale = v[2]; it->verticalScale = v[3];
+  const bool movedFrames = !SameProfileViewFrame(departedFrame, *it);
   RefreshSurfaceProfilesForSurface(st, st.drawing.cadSurfaces[static_cast<size_t>(si)]);
+  if (movedFrames) {
+    bool rebuiltDeparted = false;
+    for (size_t j = 0; j < st.drawing.surfaceProfiles.size(); ++j) {
+      if (SameProfileViewFrame(departedFrame, st.drawing.surfaceProfiles[j])) {
+        RebuildProfileViewGeometry(st, j);
+        rebuiltDeparted = true;
+      }
+    }
+    if (rebuiltDeparted) BumpCadGpuCache(st);
+  }
   log.push_back("PROFILEVIEW — \"" + it->name + "\" view updated.");
 }
 
@@ -2187,16 +2237,18 @@ void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<s
     if (estCols * estRows > 10000.0) {
       log.push_back("SURFLABEL — grid spacing is too small for this surface extent (increase X/Y spacing)."); return;
     }
-    for (double gy = startY; gy <= y1 + 1.0e-6; gy += dy) {
-      for (double gx = startX; gx <= x1 + 1.0e-6; gx += dx) {
+    const long long nRows = static_cast<long long>(estRows);
+    const long long nCols = static_cast<long long>(estCols);
+    for (long long row = 0; nCols > 0 && row < nRows; ++row) {
+      const double gy = startY + static_cast<double>(row) * dy;
+      for (long long col = 0; col < nCols; ++col) {
+        const double gx = startX + static_cast<double>(col) * dx;
         double z = 0.0;
         if (query(gx, gy, &z)) {
           values.push_back({gx, gy, static_cast<double>(decimals)});
           anchors.push_back({gx, gy});
-          if (values.size() >= 2500) break;
         }
       }
-      if (values.size() >= 2500) break;
     }
     if (anchors.empty()) { log.push_back("SURFLABEL — no grid intersections fell inside surface \"" + surface.name + "\"."); return; }
   } else if (kind == "watershed" && f.size() == 2) {

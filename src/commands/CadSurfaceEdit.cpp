@@ -480,6 +480,11 @@ void RunAnalysisBands(AppCommandState& cmd, int si, int count, std::vector<std::
       step = candidate;
       if (cBands + fBands <= targetMaxBands) break;
     }
+    while ((cutMax > 1.0e-6 ? std::ceil(cutMax / step) : 0.0) +
+               (fillMax > 1.0e-6 ? std::ceil(fillMax / step) : 0.0) >
+           static_cast<double>(targetMaxBands)) {
+      step *= 2.0;
+    }
     const int nCut = cutMax > 1.0e-6 ? std::max(1, static_cast<int>(std::ceil(cutMax / step))) : 0;
     const int nFill = fillMax > 1.0e-6 ? std::max(1, static_cast<int>(std::ceil(fillMax / step))) : 0;
     auto hexLerp = [](int r0, int g0, int b0, int r1, int g1, int b1, double t) {

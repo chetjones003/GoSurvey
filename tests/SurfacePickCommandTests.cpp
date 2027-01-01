@@ -371,8 +371,22 @@ TEST_CASE("Saved surface profile views draw station/elevation axes and share a c
 
   const size_t annCountBeforeMove = job.st.drawing.cadAnnotations.size();
   job.Run("PROFILEVIEW EG-A, 2000600, 1000500, 1, 5");
-  // Moving one profile out of a shared frame cleanly replaces its old annotations and gives each frame its own axes.
-  CHECK(job.st.drawing.cadAnnotations.size() >= annCountBeforeMove);
+  // Moving EG-A out of a shared frame transfers grid ownership back to FG-A so BOTH frames now have station 0+00 axes.
+  int stationZerosAfterMove = 0;
+  for (const CadAnnotation& ann : job.st.drawing.cadAnnotations) {
+    if (ann.text == "0+00") ++stationZerosAfterMove;
+  }
+  CHECK(job.st.drawing.cadAnnotations.size() > annCountBeforeMove);
+  CHECK(stationZerosAfterMove == 2);
+
+  // Metric drawings label profile elevations in metres rather than hard-coding feet.
+  job.st.drawing.drawingInsUnits = 6;  // meters
+  job.Run("PROFILEVIEW EG-A, 2000600, 1000500, 1, 5");
+  bool sawMetricElevation = false;
+  for (const CadAnnotation& ann : job.st.drawing.cadAnnotations) {
+    if (ann.text.size() >= 2 && ann.text.substr(ann.text.size() - 2) == " m") sawMetricElevation = true;
+  }
+  CHECK(sawMetricElevation);
 }
 
 TEST_CASE("Volume surface analysis builds rounded cut/fill red-green bands and grid spot labels", "[surface][volume][issue2018]") {
@@ -434,4 +448,22 @@ TEST_CASE("Volume surface analysis builds rounded cut/fill red-green bands and g
   }
   CHECK(cutLabels > 0);
   CHECK(fillLabels > 0);
+
+  // Sub-ULP grid spacing outside the surface must terminate immediately instead of looping forever.
+  job.Run("SURFLABEL CutFill, GRID, 2000500, 1000500, 2000500, 1000500, 1e-20, 1e-20, 0");
+  CHECK(job.log.back().find("no grid intersections") != std::string::npos);
+
+  // Extreme elevation ranges still obey the requested band cap.
+  job.Run("SURFACECREATE DeepCut");
+  job.Run("SURFACEADDPOINT DeepCut, 2000000, 1000000, -10000");
+  job.Run("SURFACEADDPOINT DeepCut, 2000100, 1000000, 10000");
+  job.Run("SURFACEADDPOINT DeepCut, 2000100, 1000100, 10000");
+  job.Run("SURFACEADDPOINT DeepCut, 2000000, 1000100, -10000");
+  job.Run("SURFACEREBUILD DeepCut");
+  job.Run("VOLUMESURFACE ExtremeVol, Ground, DeepCut");
+  surfedit::RunAnalysisBands(job.st, static_cast<int>(job.st.drawing.cadSurfaces.size()) - 1, 12, job.log);
+  const SurfaceStyle* extremeStyle = SurfaceStyles::Resolve(
+      job.st.drawing.surfaceStyles, job.st.drawing.cadSurfaces.back().styleName);
+  REQUIRE(extremeStyle != nullptr);
+  CHECK(extremeStyle->bands.size() <= 12);
 }
