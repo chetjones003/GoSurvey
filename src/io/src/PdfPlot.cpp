@@ -1114,6 +1114,27 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           for (size_t fi = 0; fi < fills.size(); ++fi)
             plotHatch(fills[fi], &attrs[fi], &vp, &vpRect, &toClip, throughView);
         }
+        for (size_t si = 0; si < st.drawing.cadSurfaces.size(); ++si) {
+          if (!SurfaceVisible(st, si) || si >= st.drawing.cadSurfaceAttrs.size()) continue;
+          const EntityAttributes& attr = st.drawing.cadSurfaceAttrs[si];
+          if (!plottable(attr.layer) || IsLayerFrozenInViewport(vp, attr.layer)) continue;
+          auto sit = std::find_if(st.surfaceDisplayCache.begin(), st.surfaceDisplayCache.end(),
+                                  [&](const AppCommandState::SurfaceDisplayCacheEntry& e) { return e.surfaceId == attr.id; });
+          if (sit == st.surfaceDisplayCache.end() || sit->bandTriangleBuffers.empty()) continue;
+          for (size_t bIdx = 0; bIdx < sit->bandTriangleBuffers.size(); ++bIdx) {
+            const auto& buf = sit->bandTriangleBuffers[bIdx];
+            if (buf.empty()) continue;
+            const std::string& col = bIdx < sit->style.bands.size() ? sit->style.bands[bIdx].color : sit->style.triangles.color;
+            const uint32_t bandRgb = plotRgb(&vp, attr.layer, col, "Normal", false, !col.empty() && col != "ByLayer");
+            for (size_t i = 0; i + 8 < buf.size(); i += 9) {
+              double x0, y0, x1, y1, x2, y2;
+              m2pz(static_cast<double>(buf[i]) + oX, static_cast<double>(buf[i + 1]) + oY, static_cast<double>(buf[i + 2]), &x0, &y0);
+              m2pz(static_cast<double>(buf[i + 3]) + oX, static_cast<double>(buf[i + 4]) + oY, static_cast<double>(buf[i + 5]), &x1, &y1);
+              m2pz(static_cast<double>(buf[i + 6]) + oX, static_cast<double>(buf[i + 7]) + oY, static_cast<double>(buf[i + 8]), &x2, &y2);
+              fillPolygon({{x0, y0}, {x1, y1}, {x2, y2}}, &vpRect, bandRgb);
+            }
+          }
+        }
         if (!toClip.empty() && !InsertClippedPlotObjects(doc, page, toClip, wPts, hPts, clipPdfFor(vpRect)))
           textClipFailed = true;
       }

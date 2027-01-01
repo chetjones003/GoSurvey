@@ -2363,7 +2363,9 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, dou
     if (StyleProperty(style.props, "leaderType") != "None") DrawQtLeaderPath(painter, ml, ml.pathXyz, camera, width, height, leaderArrow);
     for (const auto& branch : ml.extraLeaderPaths)
       DrawQtLeaderPath(painter, ml, branch, camera, width, height, leaderArrow);
-    if (!ml.label.text.empty() && StyleProperty(style.props, "contentType", "Mtext") == "Mtext") {
+    const bool editingThisLabel = vp == nullptr && state.mtextRichEditorOpen && !state.mtextRichEditorPaper &&
+        state.mtextRichEditorMultileaderIndex == static_cast<int>(i);
+    if (!editingThisLabel && !ml.label.text.empty() && StyleProperty(style.props, "contentType", "Mtext") == "Mtext") {
       CadAnnotation label = ml.label;
       if (!label.ovHeight && ml.labelHeightWorld <= 0.f) label.plottedHeightInches = style.textSizeInches;
       if (!label.ovFont && (ml.labelHeightWorld <= 0.f || label.fontFamily.empty())) {

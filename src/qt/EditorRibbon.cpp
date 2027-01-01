@@ -89,7 +89,7 @@ QString RibbonIconPath(QString icon) {
   return "ribbon:" + icon;
 }
 bool NeedsNativeDialog(const QString& command) {
-  static const QSet<QString> pending = {"@createBlock", "@batchPlot", "BEDIT", "INSERT"};
+  static const QSet<QString> pending = {"@createBlock", "BEDIT", "INSERT"};
   return pending.contains(command);
 }
 int SelectedSurface(const AppCommandState& state) {
@@ -2314,7 +2314,8 @@ void EditorWindow::RunRibbonAction(const QString& id) {
       if (proceed) { if (dxf) ExportDxfFile(m_State, path.toUtf8().constData(), m_Log); else ExportDwgFile(m_State, path.toUtf8().constData(), m_Log); }
     }
   } else if (command == "@batchPlot") {
-    m_State.batchPlotSelected.clear(); if (m_State.activeSpaceIndex >= 0) m_State.batchPlotSelected.push_back(m_State.activeSpaceIndex); m_State.showBatchPlotDialog = true;
+    m_State.batchPlotSelected.clear();
+    ShowBatchPlot();
   } else if (command == "@plotPreview") {
     PreviewActiveLayout();
   } else if (command == "@viewDetails") {

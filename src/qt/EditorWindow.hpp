@@ -127,6 +127,7 @@ public:
   void PickRibbonAnnotStyle(const QString& galleryObjectName, const QString& styleName);
   void OpenRibbonStyleManager(const QString& galleryObjectName);
   void ShowTableStyles();
+  bool BatchPlotLayoutsToFile(const std::vector<int>& layoutIndices, const QString& outputPath, QString* outError);
   /// Select Color (EditorColorDialog) for a CadColor storage string, defined in EditorLayerManager.cpp.
   static bool PickCadColor(QWidget* parent, const QString& title, std::string* storage, bool byLayerAndBlock);
   /// The colour a CadColor storage string names; false for ByLayer and ByBlock, which name none of their own.
@@ -378,6 +379,7 @@ private:
   void ShowFieldLegendDialog();
   void ShowSurfaceStyles(const QString& focusName, bool surfacesTitle);
   void ShowLayoutManager();
+  void ShowBatchPlot();
   void ShowPageSetupManager(int layoutIndex = -1);
   void ShowPageSetupEditor(int targetIndex);
   void ShowViewportScale();
