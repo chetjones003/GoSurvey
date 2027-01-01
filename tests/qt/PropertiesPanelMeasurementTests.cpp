@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,7 @@
 #include "CompactStyle.hpp"
 #include "EditorAlignmentCreate.hpp"
 #include "EditorWindow.hpp"
+#include "QtAppearance.hpp"
 #include "RibbonCatalog.hpp"
 #include "StyleEditors.hpp"
 #include "TraverseActions.hpp"
@@ -289,6 +291,73 @@ void OkChangesNothing(EditorWindow& window) {
     }
   auto* palette = window.findChild<QDialog*>("gradingToolsPalette");
   REQUIRE(palette);
+  QApplication::processEvents();
+  // Issue #2016: Grading inputs, right-column tools, and status footer must never overlap,
+  // and the default size must show the entire dialog without scrolling.
+  {
+    auto* scroll = palette->findChild<QScrollArea*>("gradingPaletteScroll");
+    auto* status = palette->findChild<QLabel*>("gradingStatus");
+    auto* inputsBox = palette->findChild<QWidget*>("gradingInputsGroup");
+    auto* groupBox = palette->findChild<QWidget*>("gradingGroupToolsBox");
+    auto* presetBox = palette->findChild<QWidget*>("gradingPresetsBox");
+    auto* copyBox = palette->findChild<QWidget*>("gradingCopyBox");
+    auto* cutField = palette->findChild<QWidget*>("gradingCutSlope");
+    auto* fillField = palette->findChild<QWidget*>("gradingFillSlope");
+    auto* groupName = palette->findChild<QWidget*>("gradingGroupName");
+    auto* addBtn = palette->findChild<QWidget*>("gradingAdd");
+    REQUIRE((scroll && status && inputsBox && groupBox && presetBox && copyBox &&
+             cutField && fillField && groupName && addBtn && scroll->widget()));
+    const auto rectInBody = [&](QWidget* w) {
+      return QRect(w->mapTo(scroll->widget(), QPoint(0, 0)), w->size());
+    };
+    const auto checkLayout = [&](bool expectNoScroll) {
+      QApplication::processEvents();
+      const char* const leftRows[] = {
+          "gradingFeatureLine", "gradingTarget", "gradingSurface",
+          "gradingTargetValue", "gradingDistanceGrade", "gradingCutSlope",
+          "gradingSide", "gradingApply"};
+      QRect previous;
+      for (const char* fieldName : leftRows) {
+        auto* field = palette->findChild<QWidget*>(fieldName);
+        REQUIRE(field);
+        const QRect rect = rectInBody(field);
+        CHECK(rect.height() >= 18);
+        if (!previous.isNull()) {
+          CHECK(rect.top() > previous.bottom());
+          CHECK_FALSE(rect.intersects(previous));
+        }
+        previous = rect;
+      }
+      const QRect cutRect = rectInBody(cutField);
+      const QRect fillRect = rectInBody(fillField);
+      CHECK(fillRect.height() >= 18);
+      CHECK(fillRect.left() > cutRect.right());
+      CHECK_FALSE(fillRect.intersects(cutRect));
+
+      const QRect inputsRect = rectInBody(inputsBox);
+      const QRect groupRect = rectInBody(groupBox);
+      const QRect presetRect = rectInBody(presetBox);
+      const QRect copyRect = rectInBody(copyBox);
+      CHECK(groupRect.left() > inputsRect.right());
+      CHECK(presetRect.top() > groupRect.bottom());
+      CHECK(copyRect.top() > presetRect.bottom());
+      CHECK(rectInBody(addBtn).top() > rectInBody(groupName).bottom());
+
+      const QRect scrollRect(scroll->mapTo(palette, QPoint(0, 0)), scroll->size());
+      const QRect statusRect(status->mapTo(palette, QPoint(0, 0)), status->size());
+      CHECK(statusRect.top() > scrollRect.bottom());
+      CHECK_FALSE(statusRect.intersects(scrollRect));
+      if (expectNoScroll) {
+        CHECK(scroll->verticalScrollBar()->maximum() == 0);
+      }
+    };
+    const QSize defaultSize = palette->size();
+    checkLayout(true);
+    palette->resize(480, 320);
+    checkLayout(false);
+    palette->resize(defaultSize);
+    QApplication::processEvents();
+  }
   auto* presets = palette->findChild<QComboBox*>("gradingPreset");
   presets->setCurrentIndex(-1);
   presets->setCurrentIndex(0);
@@ -848,4 +917,112 @@ TEST_CASE("The Properties panel matches hand math", "[qt][handmath][issue1906]")
     sendWheel(combo, QPoint(0, 0), QPoint(0, -120));
     CHECK(combo->currentIndex() == 1);
   }
+}
+
+TEST_CASE("Grading Tools palette uses a non-overlapping two-column layout", "[qt][grading-palette][issue2016]") {
+  QStandardPaths::setTestModeEnabled(true);
+  QTemporaryDir home;
+  for (const char* folder : {"APPDATA", "LOCALAPPDATA"}) qputenv(folder, home.path().toLocal8Bit());
+
+  int argc = 1;
+  char name[] = "GoSurveyQtTests";
+  char* argv[] = {name, nullptr};
+  QApplication* app = qobject_cast<QApplication*>(QCoreApplication::instance());
+  std::unique_ptr<QApplication> ownedApp;
+  if (!app) {
+    ownedApp = std::make_unique<QApplication>(argc, argv);
+    app = ownedApp.get();
+  }
+  ApplyQtAppearance(*app, /*light=*/false);
+
+  EditorWindow window;
+  window.resize(1280, 720);
+  AppCommandState& st = window.State();
+  std::snprintf(st.defaultDrawingTemplatePathUtf8, sizeof(st.defaultDrawingTemplatePathUtf8), "%s",
+                GOSURVEY_DEFAULT_TEMPLATE);
+  window.Submit("NEW");
+  REQUIRE(st.activeDrawingIdx > 0);
+  window.show();
+  QApplication::processEvents();
+
+  for (auto* action : window.findChildren<QAction*>()) {
+    if (action->property("ribbonCommand").toString() == "GRADING") {
+      action->trigger();
+      break;
+    }
+  }
+  auto* palette = window.findChild<QDialog*>("gradingToolsPalette");
+  REQUIRE(palette);
+  for (int i = 0; i < 4; ++i) QApplication::processEvents();
+
+  auto* scroll = palette->findChild<QScrollArea*>("gradingPaletteScroll");
+  auto* status = palette->findChild<QLabel*>("gradingStatus");
+  auto* inputsBox = palette->findChild<QWidget*>("gradingInputsGroup");
+  auto* groupBox = palette->findChild<QWidget*>("gradingGroupToolsBox");
+  auto* presetBox = palette->findChild<QWidget*>("gradingPresetsBox");
+  auto* copyBox = palette->findChild<QWidget*>("gradingCopyBox");
+  auto* cutField = palette->findChild<QWidget*>("gradingCutSlope");
+  auto* fillField = palette->findChild<QWidget*>("gradingFillSlope");
+  auto* groupName = palette->findChild<QWidget*>("gradingGroupName");
+  auto* addBtn = palette->findChild<QWidget*>("gradingAdd");
+  auto* applyBtn = palette->findChild<QPushButton*>("gradingApply");
+  REQUIRE((scroll && status && inputsBox && groupBox && presetBox && copyBox &&
+           cutField && fillField && groupName && addBtn && applyBtn && scroll->widget()));
+  CHECK(applyBtn->property("primary").toBool());
+
+  const auto rectInBody = [&](QWidget* w) {
+    return QRect(w->mapTo(scroll->widget(), QPoint(0, 0)), w->size());
+  };
+  const auto checkLayout = [&](bool expectNoScroll) {
+    for (int i = 0; i < 4; ++i) QApplication::processEvents();
+    const char* const leftRows[] = {
+        "gradingFeatureLine", "gradingTarget", "gradingSurface",
+        "gradingTargetValue", "gradingDistanceGrade", "gradingCutSlope",
+        "gradingSide", "gradingApply"};
+    QRect previous;
+    for (const char* fieldName : leftRows) {
+      auto* field = palette->findChild<QWidget*>(fieldName);
+      REQUIRE(field);
+      const QRect rect = rectInBody(field);
+      CHECK(rect.height() >= 18);
+      if (!previous.isNull()) {
+        CHECK(rect.top() > previous.bottom());
+        CHECK_FALSE(rect.intersects(previous));
+      }
+      previous = rect;
+    }
+    const QRect cutRect = rectInBody(cutField);
+    const QRect fillRect = rectInBody(fillField);
+    CHECK(fillRect.height() >= 18);
+    CHECK(fillRect.left() > cutRect.right());
+    CHECK_FALSE(fillRect.intersects(cutRect));
+
+    const QRect inputsRect = rectInBody(inputsBox);
+    const QRect groupRect = rectInBody(groupBox);
+    const QRect presetRect = rectInBody(presetBox);
+    const QRect copyRect = rectInBody(copyBox);
+    CHECK(groupRect.left() > inputsRect.right());
+    CHECK(presetRect.top() > groupRect.bottom());
+    CHECK(copyRect.top() > presetRect.bottom());
+    CHECK(rectInBody(addBtn).top() > rectInBody(groupName).bottom());
+
+    const QRect scrollRect(scroll->mapTo(palette, QPoint(0, 0)), scroll->size());
+    const QRect statusRect(status->mapTo(palette, QPoint(0, 0)), status->size());
+    CHECK(statusRect.top() > scrollRect.bottom());
+    CHECK_FALSE(statusRect.intersects(scrollRect));
+    if (expectNoScroll) {
+      CHECK(scroll->verticalScrollBar()->maximum() == 0);
+      if (QGuiApplication::platformName() != QStringLiteral("offscreen")) {
+        CHECK(scroll->horizontalScrollBar()->maximum() == 0);
+      }
+    }
+  };
+
+  const QSize defaultSize = palette->size();
+  checkLayout(true);
+  palette->resize(480, 320);
+  checkLayout(false);
+  CHECK(palette->height() <= 320);
+  palette->resize(defaultSize);
+  palette->close();
 }
