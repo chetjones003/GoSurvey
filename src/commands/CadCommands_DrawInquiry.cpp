@@ -9,6 +9,7 @@
 #include <GoSurvey/Core/StringUtil.hpp>
 #include "io/src/DataExtract.hpp"
 #include "GoSurvey/Document/cadtablestyle.hpp"
+#include "GoSurvey/Document/styleproperty.hpp"
 #include "SpreadsheetIo.hpp"
 #include <GoSurvey/UI/FileDialogs.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
@@ -443,20 +444,36 @@ void FinishLeader(AppCommandState& st, std::vector<std::string>& log) {
     ml.pathXyz.push_back(p.z);
   }
   const spline::Vec3& land = ls->draftPoints.back();
+  const spline::Vec3& prev = ls->draftPoints[ls->draftPoints.size() - 2];
+  const bool textOnRight = (land.x >= prev.x - 1.e-9);
+  const double side = textOnRight ? 1.0 : -1.0;
+  const MultileaderStyle& style = st.drawing.activeMultileaderStyle;
+  const double unit = ActivePaperGeometryTarget(st) != nullptr
+                          ? 1.0
+                          : std::max<double>(st.drawing.modelUnitsPerPlottedInch, 1.e-6);
+  const double overallScale = style.annotativeDefault ? 1.0 : std::max(StyleNumber(style.props, "overallScale", 1.0), 1.e-6);
+  const bool landingOn = StyleFlag(style.props, "landingEnabled", true) && StyleFlag(style.props, "doglegEnabled", true);
+  const double doglegLen = landingOn ? std::max(0.0, StyleNumber(style.props, "landingLength", 0.25)) * overallScale * unit : 0.0;
+  const double gapLen = std::max(0.0, style.landingGapInches) * overallScale * unit;
+  double doglegEndX = land.x;
+  if (ls->annotation == stepengine::LeaderAnnotation::Mtext && doglegLen > 1.e-9) {
+    doglegEndX = land.x + side * doglegLen;
+    ml.pathXyz.push_back(doglegEndX);
+    ml.pathXyz.push_back(land.y);
+    ml.pathXyz.push_back(land.z);
+  }
   if (ls->annotation == stepengine::LeaderAnnotation::Mtext) {
-    const double plotH = std::max(st.drawing.activeMultileaderStyle.textSizeInches, 0.01);
-    const double unit = ActivePaperGeometryTarget(st) != nullptr
-                           ? 1.0
-                           : std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
+    const double plotH = std::max(style.textSizeInches, 0.01);
     CadAnnotation& a = ml.label;
     a.kind = CadAnnotation::Kind::Mtext;
     a.plottedHeightInches = plotH;
-    a.insX = land.x;
+    a.mtextAttach = textOnRight ? 4 : 6;
+    a.insX = doglegEndX + side * gapLen;
     a.insY = land.y;
     a.insZ = land.z;
-    // The frame from the insertion at the landing and the label's attachment, as transforms read it.
+    // The frame from the insertion at the text side of the dogleg and the label's attachment, as transforms read it.
     CadMtextPlaceFrame(a, 22.0 * plotH * unit, 2.6 * plotH * unit);
-    a.text = "Leader";
+    a.text = StyleProperty(style.props, "defaultText", "");
     StampActiveTextStyleOnNewText(st, a);
   }
   if (PaperLayout* L = ActivePaperGeometryTarget(st)) {

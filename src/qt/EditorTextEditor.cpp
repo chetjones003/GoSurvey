@@ -284,7 +284,7 @@ void EditorWindow::OpenInPlaceTextEditor() {
   if (m_TextRuler && m_TextRuler->isVisible()) m_TextRuler->raise();
   if (m_TextToolbar && m_TextToolbar->isVisible()) m_TextToolbar->raise();
   edit->setFocus();
-  if (edit->plain) edit->selectAll();
+  if (edit->plain || m_State.mtextRichEditorMultileaderJustPlaced) edit->selectAll();
   else edit->moveCursor(QTextCursor::End);
   RefreshRibbon();
   SyncTextEditorRibbon();
@@ -313,18 +313,26 @@ void EditorWindow::PlaceInPlaceTextEditor() {
   }
   const int margin = 2 * static_cast<int>(document->documentMargin()) + 2;
   int width = 0;
+  int left = qRound(frame.topLeft.x()) - margin / 2;
   if (frame.widthPx > 0) {
     // The frame's own width: enlarged text wraps sooner, but the box stays where the text will go.
     width = static_cast<int>(std::ceil(frame.widthPx)) + margin;
-    width = std::min(width, std::max(static_cast<int>(fontPx * 4), m_Viewport->width() - qRound(frame.topLeft.x())));
+    if (column == 2) {
+      // Right-aligned box (e.g., left-side multileader): keep the right edge pinned at the dogleg end.
+      const int right = std::min(left + width, std::max(4 + static_cast<int>(fontPx * 4), m_Viewport->width() - 4));
+      left = std::max(4, left);
+      width = std::max(static_cast<int>(fontPx * 4), right - left);
+    } else {
+      width = std::min(width, std::max(static_cast<int>(fontPx * 4), m_Viewport->width() - qRound(frame.topLeft.x())));
+    }
     m_InPlaceText->setLineWrapColumnOrWidth(std::max(20, width - margin));
   } else {
     width = static_cast<int>(std::ceil(QFontMetricsF(font).horizontalAdvance(m_InPlaceText->toPlainText()))) + margin + 4;
   }
   width = std::max(width, static_cast<int>(fontPx * (frame.widthPx > 0 ? 3 : 1)));
   const int lineHeight = static_cast<int>(std::ceil(QFontMetricsF(font).lineSpacing()));
-  const int height = std::max(lineHeight + margin, static_cast<int>(std::ceil(document->size().height())) + 2);
-  const QRect rect(QPoint(qRound(frame.topLeft.x()) - margin / 2, qRound(frame.topLeft.y()) - margin / 2), QSize(width, height));
+  const int height = std::max(lineHeight + margin + 4, static_cast<int>(std::ceil(document->size().height())) + 4);
+  const QRect rect(QPoint(left, qRound(frame.topLeft.y()) - margin / 2), QSize(width, height));
   if (m_InPlaceText->geometry() != rect) m_InPlaceText->setGeometry(rect);
   PlaceTextFormattingToolbar(rect, fontPx);
 }

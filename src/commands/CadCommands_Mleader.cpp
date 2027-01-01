@@ -18,8 +18,34 @@ void AppendPathPoint(CadMultileader* ml, double x, double y, double z) {
   ml->pathXyz.push_back(z);
 }
 
-void InitMultileaderLabelAtLanding(CadMultileader* ml, double landX, double landY, double landZ,
-                                   AppCommandState& st) {
+void MultileaderLandingMetrics(const AppCommandState& st, double* doglegWorld, double* gapWorld) {
+  const MultileaderStyle& style = st.drawing.activeMultileaderStyle;
+  const double mup = std::max<double>(
+      ModelObjectUnitsPerPlottedInch(style.annotativeDefault, /*modelSpace=*/true, st.drawing.modelUnitsPerPlottedInch,
+                                     st.drawing.annotationScales, st.currentAnnotationScaleIndex),
+      1.e-6);
+  const double overallScale = style.annotativeDefault ? 1.0 : std::max(StyleNumber(style.props, "overallScale", 1.0), 1.e-6);
+  const bool landingEnabled = StyleFlag(style.props, "landingEnabled", true);
+  const bool doglegEnabled = StyleFlag(style.props, "doglegEnabled", true);
+  const double landingLenIn = std::max(0.0, StyleNumber(style.props, "landingLength", 0.25));
+  *doglegWorld = (landingEnabled && doglegEnabled && landingLenIn > 0.0) ? (landingLenIn * overallScale * mup) : 0.0;
+  *gapWorld = std::max(0.0, style.landingGapInches) * overallScale * mup;
+}
+
+int MultileaderAttachmentForSide(const MultileaderStyle& style, bool textOnRight) {
+  const std::string att = StyleProperty(style.props, textOnRight ? "leftAttachment" : "rightAttachment",
+                                        "Middle of top line");
+  const int col = textOnRight ? 0 : 2;  // 0 = left edge of text (text extends right), 2 = right edge (text extends left)
+  int row = 1;                          // middle (AutoCAD default: Middle of top line / Middle of text)
+  if (att == "Top of top line")
+    row = 0;
+  else if (att == "Bottom of bottom line" || att == "Bottom of top line" || att == "Underline bottom line")
+    row = 2;
+  return 1 + row * 3 + col;
+}
+
+void InitMultileaderLabelAtLanding(CadMultileader* ml, double labelX, double landY, double landZ,
+                                   bool textOnRight, AppCommandState& st) {
   const double mup = std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
   const double plotH = std::max(st.drawing.activeMultileaderStyle.textSizeInches, 0.01);
   const double h = plotH * mup;
@@ -27,13 +53,14 @@ void InitMultileaderLabelAtLanding(CadMultileader* ml, double landX, double land
   a.kind = CadAnnotation::Kind::Mtext;
   a.plottedHeightInches = plotH;
   MultileaderStyles::BakeOntoMultileaderLabel(a, st.drawing.activeMultileaderStyle);
-  a.insX = landX;
+  a.mtextAttach = MultileaderAttachmentForSide(st.drawing.activeMultileaderStyle, textOnRight);
+  a.insX = labelX;
   a.insY = landY;
   a.insZ = landZ;
-  // The frame from the insertion at the landing and the label's attachment, as every transform
-  // reads it (a box placed above the landing jumped 2.6 heights on the first ROTATE).
+  // The frame from the insertion at the text side of the dogleg and the label's attachment, as every
+  // transform reads it (a box placed above the landing jumped 2.6 heights on the first ROTATE).
   CadMtextPlaceFrame(a, 22.0 * h, 2.6 * h);
-  a.text = StyleProperty(st.drawing.activeMultileaderStyle.props, "defaultText", "Multileader");
+  a.text = StyleProperty(st.drawing.activeMultileaderStyle.props, "defaultText", "");
   StampActiveTextStyleOnNewText(st, a);
 }
 
@@ -99,9 +126,19 @@ void CommitMleaderLandingAt(AppCommandState& st, double landX, double landY, std
   ml.annotative = st.drawing.activeMultileaderStyle.annotativeDefault;
   ml.splinePath = StyleProperty(st.drawing.activeMultileaderStyle.props, "leaderType") == "Spline";
   ml.showArrow = StyleProperty(st.drawing.activeMultileaderStyle.props, "arrowSymbol") != "None";
+  const bool textOnRight = (landX >= mlSess->tipX - 1.e-9);
+  const double side = textOnRight ? 1.0 : -1.0;
+  double doglegWorld = 0.0;
+  double gapWorld = 0.0;
+  MultileaderLandingMetrics(st, &doglegWorld, &gapWorld);
   AppendPathPoint(&ml, mlSess->tipX, mlSess->tipY, mlSess->tipZ);
   AppendPathPoint(&ml, landX, landY, landZ);
-  InitMultileaderLabelAtLanding(&ml, landX, landY, landZ, st);
+  double doglegEndX = landX;
+  if (doglegWorld > 1.e-9) {
+    doglegEndX = landX + side * doglegWorld;
+    AppendPathPoint(&ml, doglegEndX, landY, landZ);
+  }
+  InitMultileaderLabelAtLanding(&ml, doglegEndX + side * gapWorld, landY, landZ, textOnRight, st);
   st.drawing.cadMultileaders.push_back(std::move(ml));
   st.drawing.cadMultileaderAttrs.push_back(MakeNewEntityAttrs(st));
   BumpCadGpuCache(st);
@@ -188,8 +225,41 @@ void CommitMleaderAddLeaderAt(AppCommandState& st, double tipX, double tipY, std
   double landZ = 0.0;
   CadMultileaderLandingLocal(ml, &landX, &landY, &landZ);
   const double tipZ = CadCommitElevation(st);
+  double doglegWorld = 0.0;
+  double gapWorld = 0.0;
+  MultileaderLandingMetrics(st, &doglegWorld, &gapWorld);
   PushUndoSnapshot(st, "Add Leader");
-  ml.extraLeaderPaths.push_back({tipX, tipY, tipZ, landX, landY, landZ});
+  const size_t n = ml.pathXyz.size();
+  const bool hasDogleg = n >= 9 && std::abs(ml.label.rotationRad) < 1.e-4 &&
+                         std::abs(ml.pathXyz[n - 2] - ml.pathXyz[n - 5]) < 1.e-4 &&
+                         std::abs(ml.pathXyz[n - 3] - ml.pathXyz[n - 6]) > 1.e-6;
+  if (hasDogleg) {
+    const double elbowX = ml.pathXyz[n - 6];
+    const double elbowY = ml.pathXyz[n - 5];
+    const double elbowZ = ml.pathXyz[n - 4];
+    const double primarySide = (landX >= elbowX) ? 1.0 : -1.0;
+    if ((elbowX - tipX) * primarySide >= 0.0) {
+      // Same side as the existing dogleg: join cleanly at the break point.
+      ml.extraLeaderPaths.push_back({tipX, tipY, tipZ, elbowX, elbowY, elbowZ});
+    } else {
+      // Opposite side of the text: add a matching horizontal dogleg on the far edge of the label.
+      const double textHeight = std::max(ml.label.plottedHeightInches * std::max<double>(st.drawing.modelUnitsPerPlottedInch, 1.e-6), 1.e-6);
+      const std::string plain = MtextRichFlattenToPlain(ml.label.text);
+      size_t longestLine = 1;
+      size_t curLen = 0;
+      for (char ch : plain) {
+        if (ch == '\n') { longestLine = std::max(longestLine, curLen); curLen = 0; }
+        else ++curLen;
+      }
+      longestLine = std::max(longestLine, curLen);
+      const double textW = std::max(textHeight, static_cast<double>(longestLine) * textHeight * 0.65);
+      const double oppEndX = ml.label.insX + primarySide * (textW + gapWorld);
+      const double oppElbowX = oppEndX + primarySide * std::max(doglegWorld, std::abs(landX - elbowX));
+      ml.extraLeaderPaths.push_back({tipX, tipY, tipZ, oppElbowX, landY, landZ, oppEndX, landY, landZ});
+    }
+  } else {
+    ml.extraLeaderPaths.push_back({tipX, tipY, tipZ, landX, landY, landZ});
+  }
   BumpCadGpuCache(st);
   stepengine::EndSession(st);
   log.push_back("Add Leader — branch added.");

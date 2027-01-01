@@ -7,6 +7,7 @@
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include "GoSurvey/Document/CadPipePorts.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"  // CadBuildPipeRunSolids (issue #486 increment B2 / REQ-345)
+#include "GoSurvey/Document/styleproperty.hpp"
 
 #include <vector>
 
@@ -473,14 +474,27 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
 
   if (const auto* mls = cmd.sessionAs<stepengine::MleaderSession>()) {
     using MLp = stepengine::MleaderPhase;
-    if (mls->phase == MLp::WaitLanding)
-      PushRubberSegViewRel(rubberLines, mls->tipX, mls->tipY, curXf, curYf, 0., 0., mls->tipZ,
-                           zc);
-    else if (mls->phase == MLp::WaitLabel && cmd.drawing.cadMultileaders.size() > 0) {
+    if (mls->phase == MLp::WaitLanding) {
+      PushRubberSegViewRel(rubberLines, mls->tipX, mls->tipY, curXf, curYf, 0., 0., mls->tipZ, zc);
+      const MultileaderStyle& style = cmd.drawing.activeMultileaderStyle;
+      const bool landingOn = StyleFlag(style.props, "landingEnabled", true) && StyleFlag(style.props, "doglegEnabled", true);
+      const double lenIn = std::max(0.0, StyleNumber(style.props, "landingLength", 0.25));
+      const double overallScale = style.annotativeDefault ? 1.0 : std::max(StyleNumber(style.props, "overallScale", 1.0), 1.e-6);
+      const double mup = std::max<double>(
+          ModelObjectUnitsPerPlottedInch(style.annotativeDefault, /*modelSpace=*/true,
+                                         cmd.drawing.modelUnitsPerPlottedInch, cmd.drawing.annotationScales,
+                                         cmd.currentAnnotationScaleIndex),
+          1.e-6);
+      const double doglegWorld = landingOn ? lenIn * overallScale * mup : 0.0;
+      if (doglegWorld > 1.e-9) {
+        const double side = (curXf >= mls->tipX - 1.e-9) ? 1.0 : -1.0;
+        PushRubberSegViewRel(rubberLines, curXf, curYf, curXf + side * doglegWorld, curYf, 0., 0., zc, zc);
+      }
+    } else if (mls->phase == MLp::WaitLabel && !cmd.drawing.cadMultileaders.empty()) {
       const CadMultileader& ml = cmd.drawing.cadMultileaders.back();
-      if (ml.pathXyz.size() >= 6)
-        PushRubberSegViewRel(rubberLines, ml.pathXyz[0], ml.pathXyz[1], ml.pathXyz[3], ml.pathXyz[4], 0., 0.,
-                             ml.pathXyz[2], ml.pathXyz[5]);
+      for (size_t i = 0; i + 5 < ml.pathXyz.size(); i += 3)
+        PushRubberSegViewRel(rubberLines, ml.pathXyz[i], ml.pathXyz[i + 1], ml.pathXyz[i + 3], ml.pathXyz[i + 4],
+                             0., 0., ml.pathXyz[i + 2], ml.pathXyz[i + 5]);
     }
   }
 

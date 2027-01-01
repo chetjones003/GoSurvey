@@ -1311,3 +1311,93 @@ TEST_CASE("LSAEDITOR is the canonical command and preserves LSA/TRAVERSE aliases
     CHECK(log.back().find("LSAEDITOR") != std::string::npos);
   }
 }
+
+TEST_CASE("MLEADER adds horizontal dogleg, chooses text side automatically, and opens without Multileader placeholder", "[commands][mleader][issue2021]") {
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 40.0f;
+  std::vector<std::string> log;
+  auto submit = [&](const char* text) {
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "%s", text);
+    ProcessCommandLineSubmit(buf, sizeof(buf), st, log);
+  };
+
+  // 1. Landing to the right of arrowhead: horizontal dogleg goes right (+10 ft = 0.25" * 40),
+  //    label sits +2 ft (0.05" * 40) past the dogleg end, MiddleLeft (4), empty initial text.
+  submit("MLEADER");
+  submit("100,200");
+  submit("120,250");
+  REQUIRE(st.drawing.cadMultileaders.size() == 1);
+  {
+    const CadMultileader& ml = st.drawing.cadMultileaders[0];
+    REQUIRE(ml.pathXyz.size() == 9);
+    CHECK(ml.pathXyz[0] == Catch::Approx(100.0));
+    CHECK(ml.pathXyz[1] == Catch::Approx(200.0));
+    CHECK(ml.pathXyz[3] == Catch::Approx(120.0));
+    CHECK(ml.pathXyz[4] == Catch::Approx(250.0));
+    CHECK(ml.pathXyz[6] == Catch::Approx(130.0));
+    CHECK(ml.pathXyz[7] == Catch::Approx(250.0));
+    CHECK(ml.label.mtextAttach == 4);
+    CHECK(ml.label.insX == Catch::Approx(132.0));
+    CHECK(ml.label.insY == Catch::Approx(250.0));
+    CHECK(ml.label.boxMinX == Catch::Approx(132.0));
+    CHECK(ml.label.boxMaxX > ml.label.boxMinX);
+    CHECK(ml.label.text.empty());
+    CHECK(st.mtextRichEditorOpen);
+    CHECK(st.mtextRichEditorBuf.empty());
+  }
+  st.mtextRichEditorBuf = "A-A SEE SHEET C-102";
+  CommitMtextRichEditor(st, log);
+  CHECK(st.drawing.cadMultileaders[0].label.text == "A-A SEE SHEET C-102");
+  CHECK_FALSE(st.mtextRichEditorOpen);
+
+  // 2. Landing to the left of arrowhead: horizontal dogleg goes left (-10 ft),
+  //    label sits -2 ft past the dogleg end, MiddleRight (6) so text extends left without crossing the leader.
+  submit("MLEADER");
+  submit("200,200");
+  submit("150,250");
+  REQUIRE(st.drawing.cadMultileaders.size() == 2);
+  {
+    const CadMultileader& ml = st.drawing.cadMultileaders[1];
+    REQUIRE(ml.pathXyz.size() == 9);
+    CHECK(ml.pathXyz[3] == Catch::Approx(150.0));
+    CHECK(ml.pathXyz[4] == Catch::Approx(250.0));
+    CHECK(ml.pathXyz[6] == Catch::Approx(140.0));
+    CHECK(ml.pathXyz[7] == Catch::Approx(250.0));
+    CHECK(ml.label.mtextAttach == 6);
+    CHECK(ml.label.insX == Catch::Approx(138.0));
+    CHECK(ml.label.insY == Catch::Approx(250.0));
+    CHECK(ml.label.boxMaxX == Catch::Approx(138.0));
+    CHECK(ml.label.boxMinX < ml.label.boxMaxX);
+  }
+  st.mtextRichEditorBuf = "C-C SEE SHEET C-103";
+  CommitMtextRichEditor(st, log);
+  CHECK(st.drawing.cadMultileaders[1].label.text == "C-C SEE SHEET C-103");
+
+  // 3. Add Leader on same side joins the dogleg break point; opposite side adds a far-side dogleg.
+  st.selection = {{SelectedEntity::Type::Multileader, 0}};
+  StartMleaderAddLeaderCommand(st, log);
+  CommitMleaderAddLeaderAt(st, 95.0, 180.0, log);
+  REQUIRE(st.drawing.cadMultileaders[0].extraLeaderPaths.size() == 1);
+  CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[0].size() == 6);
+  CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[0][3] == Catch::Approx(120.0));
+  CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[0][4] == Catch::Approx(250.0));
+
+  StartMleaderAddLeaderCommand(st, log);
+  CommitMleaderAddLeaderAt(st, 260.0, 190.0, log);
+  REQUIRE(st.drawing.cadMultileaders[0].extraLeaderPaths.size() == 2);
+  CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[1].size() == 9);
+  CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[1][6] > st.drawing.cadMultileaders[0].label.insX);
+  CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[1][3] > st.drawing.cadMultileaders[0].extraLeaderPaths[1][6]);
+
+  // 4. Disabling landing in style omits the dogleg segment while preserving smart side + landing gap.
+  st.drawing.activeMultileaderStyle.props["landingEnabled"] = "0";
+  submit("MLEADER");
+  submit("300,100");
+  submit("260,120");
+  REQUIRE(st.drawing.cadMultileaders.size() == 3);
+  CHECK(st.drawing.cadMultileaders[2].pathXyz.size() == 6);
+  CHECK(st.drawing.cadMultileaders[2].label.mtextAttach == 6);
+  CHECK(st.drawing.cadMultileaders[2].label.insX == Catch::Approx(258.0));
+  CommitMtextRichEditor(st, log);
+}

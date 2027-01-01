@@ -1291,8 +1291,12 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       for (const auto& branch : leader.extraLeaderPaths)
         drawPath(branch);
       const auto& label = leader.label;
-      painter.setPen(leaderPen.color());
-      drawSheetMtext(label);
+      const bool editingThisLabel = m_State.mtextRichEditorOpen && m_State.mtextRichEditorPaper &&
+          m_State.mtextRichEditorMultileaderIndex == static_cast<int>(li);
+      if (!editingThisLabel && !label.text.empty()) {
+        painter.setPen(leaderPen.color());
+        drawSheetMtext(label);
+      }
     }
     const std::vector<CadBlockShownText> sheetBlockTexts =
         CadBlockSheetTexts(m_State.drawing.blockDefs, layout, m_State.drawing.modelUnitsPerPlottedInch);
