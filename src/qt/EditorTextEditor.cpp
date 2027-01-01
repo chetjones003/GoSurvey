@@ -319,9 +319,10 @@ void EditorWindow::PlaceInPlaceTextEditor() {
     width = static_cast<int>(std::ceil(frame.widthPx)) + margin;
     if (column == 2) {
       // Right-aligned box (e.g., left-side multileader): keep the right edge pinned at the dogleg end.
-      const int right = std::min(left + width, std::max(4 + static_cast<int>(fontPx * 4), m_Viewport->width() - 4));
-      left = std::max(4, left);
-      width = std::max(static_cast<int>(fontPx * 4), right - left);
+      const int minW = static_cast<int>(fontPx * 4);
+      const int right = std::min(left + width, std::max(minW, m_Viewport->width() - 4));
+      width = std::clamp(width, minW, std::max(minW, right - 4));
+      left = right - width;
     } else {
       width = std::min(width, std::max(static_cast<int>(fontPx * 4), m_Viewport->width() - qRound(frame.topLeft.x())));
     }

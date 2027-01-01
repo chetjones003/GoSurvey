@@ -18,18 +18,23 @@ void AppendPathPoint(CadMultileader* ml, double x, double y, double z) {
   ml->pathXyz.push_back(z);
 }
 
-void MultileaderLandingMetrics(const AppCommandState& st, double* doglegWorld, double* gapWorld) {
-  const MultileaderStyle& style = st.drawing.activeMultileaderStyle;
+void MultileaderLandingMetricsFor(const AppCommandState& st, const MultileaderStyle& style, bool annotative,
+                                  double* doglegWorld, double* gapWorld) {
   const double mup = std::max<double>(
-      ModelObjectUnitsPerPlottedInch(style.annotativeDefault, /*modelSpace=*/true, st.drawing.modelUnitsPerPlottedInch,
+      ModelObjectUnitsPerPlottedInch(annotative, /*modelSpace=*/true, st.drawing.modelUnitsPerPlottedInch,
                                      st.drawing.annotationScales, st.currentAnnotationScaleIndex),
       1.e-6);
-  const double overallScale = style.annotativeDefault ? 1.0 : std::max(StyleNumber(style.props, "overallScale", 1.0), 1.e-6);
+  const double overallScale = annotative ? 1.0 : std::max(StyleNumber(style.props, "overallScale", 1.0), 1.e-6);
   const bool landingEnabled = StyleFlag(style.props, "landingEnabled", true);
   const bool doglegEnabled = StyleFlag(style.props, "doglegEnabled", true);
   const double landingLenIn = std::max(0.0, StyleNumber(style.props, "landingLength", 0.25));
   *doglegWorld = (landingEnabled && doglegEnabled && landingLenIn > 0.0) ? (landingLenIn * overallScale * mup) : 0.0;
   *gapWorld = std::max(0.0, style.landingGapInches) * overallScale * mup;
+}
+
+void MultileaderLandingMetrics(const AppCommandState& st, double* doglegWorld, double* gapWorld) {
+  const MultileaderStyle& style = st.drawing.activeMultileaderStyle;
+  MultileaderLandingMetricsFor(st, style, style.annotativeDefault, doglegWorld, gapWorld);
 }
 
 int MultileaderAttachmentForSide(const MultileaderStyle& style, bool textOnRight) {
@@ -225,9 +230,11 @@ void CommitMleaderAddLeaderAt(AppCommandState& st, double tipX, double tipY, std
   double landZ = 0.0;
   CadMultileaderLandingLocal(ml, &landX, &landY, &landZ);
   const double tipZ = CadCommitElevation(st);
+  const MultileaderStyle* namedStyle = MultileaderStyles::Find(st.drawing.multileaderStyles, ml.styleName);
+  const MultileaderStyle& targetStyle = namedStyle ? *namedStyle : st.drawing.activeMultileaderStyle;
   double doglegWorld = 0.0;
   double gapWorld = 0.0;
-  MultileaderLandingMetrics(st, &doglegWorld, &gapWorld);
+  MultileaderLandingMetricsFor(st, targetStyle, ml.annotative, &doglegWorld, &gapWorld);
   PushUndoSnapshot(st, "Add Leader");
   const size_t n = ml.pathXyz.size();
   const bool hasDogleg = n >= 9 && std::abs(ml.label.rotationRad) < 1.e-4 &&
@@ -238,23 +245,18 @@ void CommitMleaderAddLeaderAt(AppCommandState& st, double tipX, double tipY, std
     const double elbowY = ml.pathXyz[n - 5];
     const double elbowZ = ml.pathXyz[n - 4];
     const double primarySide = (landX >= elbowX) ? 1.0 : -1.0;
-    if ((elbowX - tipX) * primarySide >= 0.0) {
-      // Same side as the existing dogleg: join cleanly at the break point.
+    if ((ml.label.insX - tipX) * primarySide >= 0.0) {
+      // Same side of the label's attachment edge as the existing dogleg: join cleanly at the break point.
       ml.extraLeaderPaths.push_back({tipX, tipY, tipZ, elbowX, elbowY, elbowZ});
     } else {
-      // Opposite side of the text: add a matching horizontal dogleg on the far edge of the label.
-      const double textHeight = std::max(ml.label.plottedHeightInches * std::max<double>(st.drawing.modelUnitsPerPlottedInch, 1.e-6), 1.e-6);
-      const std::string plain = MtextRichFlattenToPlain(ml.label.text);
-      size_t longestLine = 1;
-      size_t curLen = 0;
-      for (char ch : plain) {
-        if (ch == '\n') { longestLine = std::max(longestLine, curLen); curLen = 0; }
-        else ++curLen;
-      }
-      longestLine = std::max(longestLine, curLen);
-      const double textW = std::max(textHeight, static_cast<double>(longestLine) * textHeight * 0.65);
-      const double oppEndX = ml.label.insX + primarySide * (textW + gapWorld);
-      const double oppElbowX = oppEndX + primarySide * std::max(doglegWorld, std::abs(landX - elbowX));
+      // Opposite side of the text: locate the label's actual drawn far edge and attach a matching dogleg.
+      double xs[4]{}, ys[4]{};
+      CadMtextDrawnCorners(st, ml.label, xs, ys);
+      const double farEdgeX = primarySide > 0.0 ? std::max({xs[0], xs[1], xs[2], xs[3], ml.label.insX})
+                                                : std::min({xs[0], xs[1], xs[2], xs[3], ml.label.insX});
+      const double oppEndX = farEdgeX + primarySide * gapWorld;
+      const double oppDogleg = doglegWorld > 1.e-9 ? doglegWorld : std::abs(landX - elbowX);
+      const double oppElbowX = oppEndX + primarySide * oppDogleg;
       ml.extraLeaderPaths.push_back({tipX, tipY, tipZ, oppElbowX, landY, landZ, oppEndX, landY, landZ});
     }
   } else {

@@ -1374,21 +1374,30 @@ TEST_CASE("MLEADER adds horizontal dogleg, chooses text side automatically, and 
   CommitMtextRichEditor(st, log);
   CHECK(st.drawing.cadMultileaders[1].label.text == "C-C SEE SHEET C-103");
 
-  // 3. Add Leader on same side joins the dogleg break point; opposite side adds a far-side dogleg.
+  // 3. Add Leader: arrowhead between elbow (120) and label attachment (132) still joins same-side elbow;
+  //    opposite-side branch resolves metrics from the target multileader's own style (not a newly active style)
+  //    and places its dogleg outside the label's actual drawn frame.
   st.selection = {{SelectedEntity::Type::Multileader, 0}};
   StartMleaderAddLeaderCommand(st, log);
-  CommitMleaderAddLeaderAt(st, 95.0, 180.0, log);
+  CommitMleaderAddLeaderAt(st, 125.0, 180.0, log);
   REQUIRE(st.drawing.cadMultileaders[0].extraLeaderPaths.size() == 1);
   CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[0].size() == 6);
   CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[0][3] == Catch::Approx(120.0));
   CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[0][4] == Catch::Approx(250.0));
 
+  MultileaderStyle giant = MultileaderStyles::Default();
+  giant.name = "Giant";
+  giant.landingGapInches = 2.0;
+  giant.props["landingLength"] = "5.0";
+  st.drawing.multileaderStyles = {MultileaderStyles::Default(), giant};
+  st.drawing.activeMultileaderStyle = giant;
   StartMleaderAddLeaderCommand(st, log);
-  CommitMleaderAddLeaderAt(st, 260.0, 190.0, log);
+  CommitMleaderAddLeaderAt(st, 360.0, 190.0, log);
   REQUIRE(st.drawing.cadMultileaders[0].extraLeaderPaths.size() == 2);
   CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[1].size() == 9);
-  CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[1][6] > st.drawing.cadMultileaders[0].label.insX);
-  CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[1][3] > st.drawing.cadMultileaders[0].extraLeaderPaths[1][6]);
+  CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[1][6] == Catch::Approx(st.drawing.cadMultileaders[0].label.boxMaxX + 2.0));
+  CHECK(st.drawing.cadMultileaders[0].extraLeaderPaths[1][3] == Catch::Approx(st.drawing.cadMultileaders[0].extraLeaderPaths[1][6] + 10.0));
+  st.drawing.activeMultileaderStyle = MultileaderStyles::Default();
 
   // 4. Disabling landing in style omits the dogleg segment while preserving smart side + landing gap.
   st.drawing.activeMultileaderStyle.props["landingEnabled"] = "0";
