@@ -148,6 +148,91 @@ constexpr double kArrowHeadFraction = 0.35;
 /// The half-angle each head barb sweeps back from the shaft.
 constexpr double kArrowHeadAngleRad = 0.4363;  // 25 degrees
 
+namespace {
+
+struct ClipVert {
+  double x, y, z;
+};
+
+void ClipPolygonByZ(const std::vector<ClipVert>& in, bool keepAbove, double planeZ, std::vector<ClipVert>* out) {
+  out->clear();
+  if (in.empty()) return;
+  const auto inside = [keepAbove, planeZ](double z) { return keepAbove ? (z >= planeZ) : (z <= planeZ); };
+  const auto intersect = [planeZ](const ClipVert& a, const ClipVert& b) {
+    const double dz = b.z - a.z;
+    const double t = std::abs(dz) > 1.0e-12 ? std::clamp((planeZ - a.z) / dz, 0.0, 1.0) : 0.5;
+    return ClipVert{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, planeZ};
+  };
+  ClipVert prev = in.back();
+  bool prevIn = inside(prev.z);
+  for (const ClipVert& curr : in) {
+    const bool currIn = inside(curr.z);
+    if (currIn) {
+      if (!prevIn) out->push_back(intersect(prev, curr));
+      out->push_back(curr);
+    } else if (prevIn) {
+      out->push_back(intersect(prev, curr));
+    }
+    prev = curr;
+    prevIn = currIn;
+  }
+}
+
+void EmitClippedElevationTriangle(const AnalysisTriangle& t, const std::vector<double>& bandBounds,
+                                  std::vector<std::vector<float>>* bandBuffers) {
+  const double triMinZ = std::min({t.z0, t.z1, t.z2});
+  const double triMaxZ = std::max({t.z0, t.z1, t.z2});
+  std::vector<double> splits;
+  for (double b : bandBounds) {
+    if (b > triMinZ + 1.0e-9 && b < triMaxZ - 1.0e-9)
+      splits.push_back(b);
+  }
+  if (splits.empty()) {
+    const int idx = AssignBand((t.z0 + t.z1 + t.z2) / 3.0, bandBounds);
+    std::vector<float>& buf = (*bandBuffers)[idx >= 0 ? static_cast<size_t>(idx) : bandBounds.size()];
+    buf.push_back(static_cast<float>(t.x0)); buf.push_back(static_cast<float>(t.y0)); buf.push_back(static_cast<float>(t.z0));
+    buf.push_back(static_cast<float>(t.x1)); buf.push_back(static_cast<float>(t.y1)); buf.push_back(static_cast<float>(t.z1));
+    buf.push_back(static_cast<float>(t.x2)); buf.push_back(static_cast<float>(t.y2)); buf.push_back(static_cast<float>(t.z2));
+    return;
+  }
+  std::sort(splits.begin(), splits.end());
+  splits.erase(std::unique(splits.begin(), splits.end(), [](double a, double b) { return std::abs(a - b) <= 1.0e-9; }),
+               splits.end());
+
+  const std::vector<ClipVert> base{{t.x0, t.y0, t.z0}, {t.x1, t.y1, t.z1}, {t.x2, t.y2, t.z2}};
+  std::vector<ClipVert> work, slice;
+  const size_t stripCount = splits.size() + 1;
+  for (size_t s = 0; s < stripCount; ++s) {
+    const bool hasLo = s > 0;
+    const bool hasHi = s < splits.size();
+    const double lo = hasLo ? splits[s - 1] : triMinZ;
+    const double hi = hasHi ? splits[s] : triMaxZ;
+    if (hasLo) {
+      ClipPolygonByZ(base, true, lo, &work);
+    } else {
+      work = base;
+    }
+    if (hasHi) {
+      ClipPolygonByZ(work, false, hi, &slice);
+    } else {
+      slice = work;
+    }
+    if (slice.size() < 3) continue;
+    double sumZ = 0.0;
+    for (const ClipVert& v : slice) sumZ += v.z;
+    const double midZ = sumZ / static_cast<double>(slice.size());
+    const int idx = AssignBand(midZ, bandBounds);
+    std::vector<float>& buf = (*bandBuffers)[idx >= 0 ? static_cast<size_t>(idx) : bandBounds.size()];
+    for (size_t k = 1; k + 1 < slice.size(); ++k) {
+      buf.push_back(static_cast<float>(slice[0].x)); buf.push_back(static_cast<float>(slice[0].y)); buf.push_back(static_cast<float>(slice[0].z));
+      buf.push_back(static_cast<float>(slice[k].x)); buf.push_back(static_cast<float>(slice[k].y)); buf.push_back(static_cast<float>(slice[k].z));
+      buf.push_back(static_cast<float>(slice[k + 1].x)); buf.push_back(static_cast<float>(slice[k + 1].y)); buf.push_back(static_cast<float>(slice[k + 1].z));
+    }
+  }
+}
+
+}  // namespace
+
 /// Builds REQ-072 band-fill and slope-arrow geometry for one triangulation under one style.
 ///
 /// Both outputs are bucketed exactly as \ref AppCommandState::SurfaceDisplayCacheEntry documents:
@@ -158,7 +243,8 @@ constexpr double kArrowHeadAngleRad = 0.4363;  // 25 degrees
 void BuildSurfaceAnalysisGeometry(const std::vector<double>& vertsXyz, const std::vector<std::uint32_t>& indices,
                                   const SurfaceStyle& style,
                                   std::vector<std::vector<float>>* bandBuffers,
-                                  std::vector<std::vector<float>>* arrowBuffers) {
+                                  std::vector<std::vector<float>>* arrowBuffers,
+                                  bool clipElevationBands = false) {
   bandBuffers->clear();
   arrowBuffers->clear();
   const bool wantBands = style.analysisMode != SurfaceAnalysisMode::None;
@@ -201,13 +287,17 @@ void BuildSurfaceAnalysisGeometry(const std::vector<double>& vertsXyz, const std
     t.x2 = vertsXyz[ic * 3 + 0]; t.y2 = vertsXyz[ic * 3 + 1]; t.z2 = vertsXyz[ic * 3 + 2];
 
     if (wantBands) {
-      double value = 0.0;
-      const bool haveValue = TriangleAnalysisValue(t, style.analysisMode, &value);
-      const int idx = haveValue ? AssignBand(value, bandBounds) : -1;
-      std::vector<float>& buf = (*bandBuffers)[idx >= 0 ? static_cast<size_t>(idx) : bandBounds.size()];
-      buf.push_back(static_cast<float>(t.x0)); buf.push_back(static_cast<float>(t.y0)); buf.push_back(static_cast<float>(t.z0));
-      buf.push_back(static_cast<float>(t.x1)); buf.push_back(static_cast<float>(t.y1)); buf.push_back(static_cast<float>(t.z1));
-      buf.push_back(static_cast<float>(t.x2)); buf.push_back(static_cast<float>(t.y2)); buf.push_back(static_cast<float>(t.z2));
+      if (clipElevationBands && style.analysisMode == SurfaceAnalysisMode::Elevation && !bandBounds.empty()) {
+        EmitClippedElevationTriangle(t, bandBounds, bandBuffers);
+      } else {
+        double value = 0.0;
+        const bool haveValue = TriangleAnalysisValue(t, style.analysisMode, &value);
+        const int idx = haveValue ? AssignBand(value, bandBounds) : -1;
+        std::vector<float>& buf = (*bandBuffers)[idx >= 0 ? static_cast<size_t>(idx) : bandBounds.size()];
+        buf.push_back(static_cast<float>(t.x0)); buf.push_back(static_cast<float>(t.y0)); buf.push_back(static_cast<float>(t.z0));
+        buf.push_back(static_cast<float>(t.x1)); buf.push_back(static_cast<float>(t.y1)); buf.push_back(static_cast<float>(t.z1));
+        buf.push_back(static_cast<float>(t.x2)); buf.push_back(static_cast<float>(t.y2)); buf.push_back(static_cast<float>(t.z2));
+      }
     }
 
     if (wantArrows) {
@@ -504,7 +594,8 @@ void RefreshSurfaceDisplayGeometry(AppCommandState& st) {
     // Analysis data is authoritative surface information, not a viewport mesh simplification.
     // Keep arrows and range assignment full-detail even when triangles use Reduced LOD.
     BuildSurfaceAnalysisGeometry(tin->vertsXyz, tin->indices, resolved,
-                                 &it->bandTriangleBuffers, &it->arrowLineBuffers);
+                                 &it->bandTriangleBuffers, &it->arrowLineBuffers,
+                                 true);
   }
 
   st.surfaceWatershedCache.erase(

@@ -596,7 +596,8 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
     return hasBuiltTin && TinElevationAt(surface.tin->vertsXyz, surface.tin->indices, x, y, z);
   };
   bool changed = RefreshAutomaticSurfaceSpots(st, surface, id);
-  for (CadAnnotation& label : st.drawing.cadAnnotations) {
+  for (size_t li = 0; li < st.drawing.cadAnnotations.size(); ++li) {
+    CadAnnotation& label = st.drawing.cadAnnotations[li];
     if (label.surfaceLabelForId != id || label.surfaceLabelKind == kAutoSpotLabelKind) continue;
     if (!hasBuiltTin) {
       const std::string unavailable = "Surface value unavailable";
@@ -610,6 +611,36 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
         elevation(label.surfaceLabelValues[0], label.surfaceLabelValues[1], &z0)) {
       label.text = "Elev " + FormatLinear(z0, st.displayLinearPrecision);
       changed = true; valueAvailable = true;
+    } else if (label.surfaceLabelKind == kGridSpotLabelKind && label.surfaceLabelValues.size() >= 2 &&
+               elevation(label.surfaceLabelValues[0], label.surfaceLabelValues[1], &z0)) {
+      const int decimals = label.surfaceLabelValues.size() >= 3
+                               ? std::clamp(static_cast<int>(std::lround(label.surfaceLabelValues[2])), 0, 6)
+                               : (surface.isVolumeSurface() ? 0 : st.displayLinearPrecision);
+      const double scale = std::pow(10.0, static_cast<double>(decimals));
+      const double rounded = std::round(z0 * scale) / scale;
+      std::string text;
+      if (surface.isVolumeSurface()) {
+        if (std::abs(rounded) < 0.5 / scale) {
+          text = decimals == 0 ? "0" : FormatLinear(0.0, decimals);
+        } else {
+          // Match Civil 3D cut/fill grid exhibits: clean magnitude colored red for cut and green for fill.
+          const std::string mag = FormatLinear(std::abs(rounded), decimals);
+          text = rounded < 0.0 ? ("-" + mag) : mag;
+        }
+        if (li < st.drawing.cadAnnotationAttrs.size()) {
+          const std::string color = rounded < -0.5 / scale ? "#991B1B"
+                                    : rounded > 0.5 / scale ? "#166534"
+                                                            : "#1F2937";
+          if (st.drawing.cadAnnotationAttrs[li].color != color) {
+            st.drawing.cadAnnotationAttrs[li].color = color;
+            changed = true;
+          }
+        }
+      } else {
+        text = FormatLinear(rounded, decimals);
+      }
+      if (label.text != text) { label.text = text; changed = true; }
+      valueAvailable = true;
     } else if (label.surfaceLabelKind == 2 && label.surfaceLabelValues.size() == 4 &&
                elevation(label.surfaceLabelValues[0], label.surfaceLabelValues[1], &z0) &&
                elevation(label.surfaceLabelValues[2], label.surfaceLabelValues[3], &z1)) {
@@ -640,7 +671,8 @@ bool RefreshSurfaceLabelValues(AppCommandState& st, const CadSurface& surface, b
       }
     }
     if (!valueAvailable && (label.surfaceLabelKind == 1 || label.surfaceLabelKind == 2 ||
-                            label.surfaceLabelKind == 3 || label.surfaceLabelKind == 4)) {
+                            label.surfaceLabelKind == 3 || label.surfaceLabelKind == 4 ||
+                            label.surfaceLabelKind == kGridSpotLabelKind)) {
       const std::string unavailable = "Surface value unavailable";
       if (label.text != unavailable) { label.text = unavailable; changed = true; }
     }

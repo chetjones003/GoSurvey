@@ -1075,3 +1075,172 @@ TEST_CASE("Grading Tools palette uses a non-overlapping two-column layout", "[qt
   palette->resize(defaultSize);
   palette->close();
 }
+
+TEST_CASE("Create Surface Profile dialog creates multi-surface profiles and wires ribbon buttons", "[qt][profile-dialog][issue2019]") {
+  int wiredButtons = 0;
+  for (const qtribbon::Button& btn : qtribbon::kButtons) {
+    const std::string id(btn.id);
+    if (id == "##CdProfile" || id == "##PsvProfileView" || id == "##AlSurfaceProfile" || id == "##AlProfileView") {
+      ++wiredButtons;
+      CHECK_FALSE(btn.placeholder);
+      CHECK(std::string(btn.command) == "@createSurfaceProfile");
+    }
+  }
+  CHECK(wiredButtons == 4);
+
+  QStandardPaths::setTestModeEnabled(true);
+  QTemporaryDir home;
+  for (const char* folder : {"APPDATA", "LOCALAPPDATA"}) qputenv(folder, home.path().toLocal8Bit());
+
+  int argc = 1;
+  char name[] = "GoSurveyQtTests";
+  char* argv[] = {name, nullptr};
+  QApplication* app = qobject_cast<QApplication*>(QCoreApplication::instance());
+  std::unique_ptr<QApplication> ownedApp;
+  if (!app) {
+    ownedApp = std::make_unique<QApplication>(argc, argv);
+    app = ownedApp.get();
+  }
+  ApplyQtAppearance(*app, /*light=*/false);
+
+  EditorWindow window;
+  window.resize(1280, 720);
+  AppCommandState& st = window.State();
+  std::snprintf(st.defaultDrawingTemplatePathUtf8, sizeof(st.defaultDrawingTemplatePathUtf8), "%s",
+                GOSURVEY_DEFAULT_TEMPLATE);
+  window.Submit("NEW");
+  REQUIRE(st.activeDrawingIdx > 0);
+  window.show();
+  QApplication::processEvents();
+
+  for (const char* cmd : {
+           "SURFACECREATE Existing Ground",
+           "SURFACEADDPOINT Existing Ground, 0, 0, 100",
+           "SURFACEADDPOINT Existing Ground, 100, 0, 104",
+           "SURFACEADDPOINT Existing Ground, 100, 100, 106",
+           "SURFACEADDPOINT Existing Ground, 0, 100, 102",
+           "SURFACEREBUILD Existing Ground",
+           "SURFACECREATE Final Grading",
+           "SURFACEADDPOINT Final Grading, 0, 0, 103",
+           "SURFACEADDPOINT Final Grading, 100, 0, 103",
+           "SURFACEADDPOINT Final Grading, 100, 100, 103",
+           "SURFACEADDPOINT Final Grading, 0, 100, 103",
+           "SURFACEREBUILD Final Grading"}) {
+    window.Submit(cmd);
+  }
+  st.drawing.pushLine(CadLineRecord{0.0, 50.0, 0.0, 100.0, 50.0, 0.0});
+  st.drawing.userLineAttrs.push_back(EntityAttributes{});
+  EnsureEntityIds(st);
+  st.selection = {{SelectedEntity::Type::LineSeg, static_cast<int>(st.drawing.lineCount()) - 1}};
+  window.Submit("CREATEALIGNMENTFROMOBJECTS Section A-A");
+  REQUIRE(st.drawing.alignments.size() == 1);
+
+  for (auto* action : window.findChildren<QAction*>()) {
+    if (action->property("ribbonCommand").toString() == "@createSurfaceProfile") {
+      action->trigger();
+      break;
+    }
+  }
+  auto* dialog = window.findChild<QDialog*>("createSurfaceProfileDialog");
+  REQUIRE(dialog);
+  for (int i = 0; i < 4; ++i) QApplication::processEvents();
+
+  auto* scroll = dialog->findChild<QScrollArea*>("createSurfaceProfileScroll");
+  auto* status = dialog->findChild<QLabel*>("profileCreateStatus");
+  auto* surfaceList = dialog->findChild<QListWidget*>("profileCreateSurfaces");
+  auto* placement = dialog->findChild<QComboBox*>("profileCreatePlacement");
+  auto* originX = dialog->findChild<QDoubleSpinBox*>("profileCreateOriginX");
+  auto* originY = dialog->findChild<QDoubleSpinBox*>("profileCreateOriginY");
+  auto* okBtn = dialog->findChild<QPushButton*>("profileCreateOk");
+  REQUIRE((scroll && status && surfaceList && placement && originX && originY && okBtn && scroll->widget()));
+  CHECK(okBtn->property("primary").toBool());
+  CHECK(surfaceList->count() == 2);
+
+  // Verify non-overlapping layout at default size and when shrunk.
+  const auto checkLayout = [&](bool expectNoScroll) {
+    for (int i = 0; i < 4; ++i) QApplication::processEvents();
+    auto* sourceBox = dialog->findChild<QWidget*>("profileCreateSourceBox");
+    auto* viewBox = dialog->findChild<QWidget*>("profileCreateViewBox");
+    REQUIRE((sourceBox && viewBox));
+    const QRect srcRect(sourceBox->mapTo(scroll->widget(), QPoint(0, 0)), sourceBox->size());
+    const QRect viewRect(viewBox->mapTo(scroll->widget(), QPoint(0, 0)), viewBox->size());
+    CHECK(viewRect.left() > srcRect.right());
+    CHECK_FALSE(viewRect.intersects(srcRect));
+    const QRect scrollRect(scroll->mapTo(dialog, QPoint(0, 0)), scroll->size());
+    const QRect statusRect(status->mapTo(dialog, QPoint(0, 0)), status->size());
+    CHECK(statusRect.top() > scrollRect.bottom());
+    CHECK_FALSE(statusRect.intersects(scrollRect));
+    if (expectNoScroll) {
+      CHECK(scroll->verticalScrollBar()->maximum() == 0);
+      if (QGuiApplication::platformName() != QStringLiteral("offscreen")) {
+        CHECK(scroll->horizontalScrollBar()->maximum() == 0);
+      }
+    }
+  };
+  const QSize defSize = dialog->size();
+  checkLayout(true);
+  dialog->resize(460, 320);
+  checkLayout(false);
+  CHECK(dialog->height() <= 320);
+  dialog->resize(defSize);
+  for (int i = 0; i < 4; ++i) QApplication::processEvents();
+
+  // Check both surfaces, rename both independently, and plot EG + FG together on one shared grid in one click.
+  auto* nameEdit = dialog->findChild<QLineEdit*>("profileCreateName");
+  auto* vScale = dialog->findChild<QDoubleSpinBox*>("profileCreateVScale");
+  REQUIRE((nameEdit && vScale));
+  for (int r = 0; r < surfaceList->count(); ++r)
+    surfaceList->item(r)->setCheckState(Qt::Checked);
+  surfaceList->setCurrentRow(0);
+  QApplication::processEvents();
+  CHECK(nameEdit->isEnabled());
+  nameEdit->setText("EG-Custom");
+  Q_EMIT nameEdit->textEdited("EG-Custom");
+  surfaceList->setCurrentRow(1);
+  QApplication::processEvents();
+  CHECK(nameEdit->isEnabled());
+  nameEdit->setText("FG-Custom");
+  Q_EMIT nameEdit->textEdited("FG-Custom");
+  originX->setValue(500.0);
+  originY->setValue(500.0);
+  vScale->setValue(5.0);
+  for (int i = 0; i < 4; ++i) QApplication::processEvents();
+  if (const QString shotDir = qEnvironmentVariable("GOSURVEY_PROFILE_SHOTS_DIR"); !shotDir.isEmpty()) {
+    dialog->grab().save(shotDir + "/create-surface-profile-dialog.png");
+  }
+  okBtn->click();
+  for (int i = 0; i < 4; ++i) QApplication::processEvents();
+
+  REQUIRE(st.drawing.surfaceProfiles.size() == 2);
+  CHECK(st.drawing.surfaceProfiles[0].name == "EG-Custom");
+  CHECK(st.drawing.surfaceProfiles[1].name == "FG-Custom");
+  CHECK(st.drawing.surfaceProfiles[0].viewX == Catch::Approx(st.drawing.surfaceProfiles[1].viewX));
+  CHECK(st.drawing.surfaceProfiles[0].viewY == Catch::Approx(st.drawing.surfaceProfiles[1].viewY));
+
+  // Re-opening the dialog suggests a non-overlapping default origin, lists the existing frame,
+  // and updates the exaggeration readout when the 5x existing frame is chosen.
+  for (auto* action : window.findChildren<QAction*>()) {
+    if (action->property("ribbonCommand").toString() == "@createSurfaceProfile") {
+      action->trigger();
+      break;
+    }
+  }
+  auto* dialog2 = window.findChild<QDialog*>("createSurfaceProfileDialog");
+  REQUIRE(dialog2);
+  for (int i = 0; i < 4; ++i) QApplication::processEvents();
+  auto* placement2 = dialog2->findChild<QComboBox*>("profileCreatePlacement");
+  auto* originX2 = dialog2->findChild<QDoubleSpinBox*>("profileCreateOriginX");
+  auto* exag2 = dialog2->findChild<QLabel*>("profileCreateExaggeration");
+  REQUIRE((placement2 && originX2 && exag2));
+  CHECK(originX2->value() > 500.0);
+  REQUIRE(placement2->count() == 2);
+  placement2->setCurrentIndex(1);
+  QApplication::processEvents();
+  CHECK_FALSE(originX2->isEnabled());
+  CHECK(originX2->value() == Catch::Approx(500.0));
+  CHECK(exag2->text() == "5x V");
+  if (const QString shotDir = qEnvironmentVariable("GOSURVEY_PROFILE_SHOTS_DIR"); !shotDir.isEmpty()) {
+    dialog2->grab().save(shotDir + "/create-surface-profile-existing.png");
+  }
+  dialog2->close();
+}

@@ -2,6 +2,7 @@
 // coordinates make.
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -11,6 +12,7 @@
 #include "HandMathJob.hpp"
 #include "SurveyPointActions.hpp"
 #include "engine/StepEngine.hpp"
+#include "surface/CadSurfaceInternal.hpp"
 
 namespace {
 
@@ -330,4 +332,138 @@ TEST_CASE("Spot spacing compares nearby northings even across spacing cells", "[
   REQUIRE(labels.size() == 2);
   CHECK(labels[0].insY == -11);
   CHECK(labels[1].insY == 30);
+}
+
+TEST_CASE("Saved surface profile views draw station/elevation axes and share a common datum", "[surface][profile][issue2018]") {
+  Job job = Hillside();
+  job.Run("SURFACECREATE Design");
+  job.Run("SURFACEADDPOINT Design, 2000000, 1000000, 104");
+  job.Run("SURFACEADDPOINT Design, 2000100, 1000000, 104");
+  job.Run("SURFACEADDPOINT Design, 2000100, 1000100, 104");
+  job.Run("SURFACEADDPOINT Design, 2000000, 1000100, 104");
+  job.Run("SURFACEREBUILD Design");
+  job.st.drawing.pushLine(CadLineRecord{0.0, 50.0, 0.0, 100.0, 50.0, 0.0});
+  EntityAttributes attrs;
+  attrs.id = 700;
+  job.st.drawing.userLineAttrs.push_back(attrs);
+  job.st.selection = {{SelectedEntity::Type::LineSeg, 0}};
+  INFO(job.Run("CREATEALIGNMENTFROMOBJECTS SecA"));
+  REQUIRE(job.st.drawing.alignments.size() == 1);
+
+  job.Run("CREATEPROFILEFROMSURFACE Ground, SecA, EG-A, 10, 2000500, 1000500, 1, 5");
+  job.Run("CREATEPROFILEFROMSURFACE Design, SecA, FG-A, 10, 2000500, 1000500, 1, 5");
+  REQUIRE(job.st.drawing.surfaceProfiles.size() == 2);
+
+  int stationZeros = 0;
+  bool sawStationHundred = false;
+  bool sawElevationTick = false;
+  bool sawTitle = false;
+  for (const CadAnnotation& ann : job.st.drawing.cadAnnotations) {
+    if (ann.text == "0+00") ++stationZeros;
+    if (ann.text == "1+00") sawStationHundred = true;
+    if (!ann.text.empty() && ann.text.back() == '\'') sawElevationTick = true;
+    if (ann.text.find("SecA") != std::string::npos) sawTitle = true;
+  }
+  CHECK(stationZeros == 1);
+  CHECK(sawStationHundred);
+  CHECK(sawElevationTick);
+  CHECK(sawTitle);
+
+  const size_t annCountBeforeMove = job.st.drawing.cadAnnotations.size();
+  job.Run("PROFILEVIEW EG-A, 2000600, 1000500, 1, 5");
+  // Moving EG-A out of a shared frame transfers grid ownership back to FG-A so BOTH frames now have station 0+00 axes.
+  int stationZerosAfterMove = 0;
+  for (const CadAnnotation& ann : job.st.drawing.cadAnnotations) {
+    if (ann.text == "0+00") ++stationZerosAfterMove;
+  }
+  CHECK(job.st.drawing.cadAnnotations.size() > annCountBeforeMove);
+  CHECK(stationZerosAfterMove == 2);
+
+  // Metric drawings label profile elevations in metres rather than hard-coding feet.
+  job.st.drawing.drawingInsUnits = 6;  // meters
+  job.Run("PROFILEVIEW EG-A, 2000600, 1000500, 1, 5");
+  bool sawMetricElevation = false;
+  for (const CadAnnotation& ann : job.st.drawing.cadAnnotations) {
+    if (ann.text.size() >= 2 && ann.text.substr(ann.text.size() - 2) == " m") sawMetricElevation = true;
+  }
+  CHECK(sawMetricElevation);
+}
+
+TEST_CASE("Volume surface analysis builds rounded cut/fill red-green bands and grid spot labels", "[surface][volume][issue2018]") {
+  Job job = Hillside();
+  job.Run("SURFACECREATE Design");
+  job.Run("SURFACEADDPOINT Design, 2000000, 1000000, 105");
+  job.Run("SURFACEADDPOINT Design, 2000100, 1000000, 105");
+  job.Run("SURFACEADDPOINT Design, 2000100, 1000100, 105");
+  job.Run("SURFACEADDPOINT Design, 2000000, 1000100, 105");
+  job.Run("SURFACEREBUILD Design");
+  job.Run("VOLUMESURFACE CutFill, Ground, Design");
+  REQUIRE(job.st.drawing.cadSurfaces.size() == 3);
+  REQUIRE(job.st.drawing.cadSurfaces[2].isVolumeSurface());
+
+  surfedit::RunAnalysisBands(job.st, 2, 12, job.log);
+  const SurfaceStyle* style = SurfaceStyles::Resolve(job.st.drawing.surfaceStyles, job.st.drawing.cadSurfaces[2].styleName);
+  REQUIRE(style != nullptr);
+  CHECK(style->analysisMode == SurfaceAnalysisMode::Elevation);
+  REQUIRE(style->bands.size() >= 2);
+  bool hasZeroBoundary = false;
+  bool hasCutBand = false;
+  bool hasFillBand = false;
+  for (const SurfaceBand& b : style->bands) {
+    CHECK(b.color.size() == 7);
+    CHECK(b.color[0] == '#');
+    if (std::abs(b.upperBound) < 1.0e-9) hasZeroBoundary = true;
+    if (b.upperBound <= 0.0) hasCutBand = true;
+    if (b.upperBound > 0.0) hasFillBand = true;
+  }
+  CHECK(hasZeroBoundary);
+  CHECK(hasCutBand);
+  CHECK(hasFillBand);
+
+  RefreshSurfaceDisplayGeometry(job.st);
+  const auto it = std::find_if(job.st.surfaceDisplayCache.begin(), job.st.surfaceDisplayCache.end(),
+                               [&](const auto& e) { return e.surfaceId == job.st.drawing.cadSurfaceAttrs[2].id; });
+  REQUIRE(it != job.st.surfaceDisplayCache.end());
+  REQUIRE(it->bandTriangleBuffers.size() == style->bands.size() + 1);
+  int nonEmptyBuckets = 0;
+  for (size_t band = 0; band < it->bandTriangleBuffers.size(); ++band) {
+    const auto& vertices = it->bandTriangleBuffers[band];
+    if (vertices.empty()) continue;
+    ++nonEmptyBuckets;
+    REQUIRE(vertices.size() % 9 == 0);
+    for (size_t z = 2; z < vertices.size(); z += 3) {
+      if (band > 0) CHECK(vertices[z] >= style->bands[band - 1].upperBound - 1.0e-5);
+      if (band < style->bands.size()) CHECK(vertices[z] <= style->bands[band].upperBound + 1.0e-5);
+    }
+  }
+  CHECK(nonEmptyBuckets >= 2);
+
+  job.Run("SURFLABEL CutFill, GRID, 25, 25, 0");
+  int cutLabels = 0, fillLabels = 0;
+  for (size_t i = 0; i < job.st.drawing.cadAnnotations.size(); ++i) {
+    const auto& ann = job.st.drawing.cadAnnotations[i];
+    if (ann.surfaceLabelKind != kGridSpotLabelKind) continue;
+    if (job.st.drawing.cadAnnotationAttrs[i].color == "#991B1B") ++cutLabels;
+    if (job.st.drawing.cadAnnotationAttrs[i].color == "#166534") ++fillLabels;
+  }
+  CHECK(cutLabels > 0);
+  CHECK(fillLabels > 0);
+
+  // Sub-ULP grid spacing outside the surface must terminate immediately instead of looping forever.
+  job.Run("SURFLABEL CutFill, GRID, 2000500, 1000500, 2000500, 1000500, 1e-20, 1e-20, 0");
+  CHECK(job.log.back().find("no grid intersections") != std::string::npos);
+
+  // Extreme elevation ranges still obey the requested band cap.
+  job.Run("SURFACECREATE DeepCut");
+  job.Run("SURFACEADDPOINT DeepCut, 2000000, 1000000, -10000");
+  job.Run("SURFACEADDPOINT DeepCut, 2000100, 1000000, 10000");
+  job.Run("SURFACEADDPOINT DeepCut, 2000100, 1000100, 10000");
+  job.Run("SURFACEADDPOINT DeepCut, 2000000, 1000100, -10000");
+  job.Run("SURFACEREBUILD DeepCut");
+  job.Run("VOLUMESURFACE ExtremeVol, Ground, DeepCut");
+  surfedit::RunAnalysisBands(job.st, static_cast<int>(job.st.drawing.cadSurfaces.size()) - 1, 12, job.log);
+  const SurfaceStyle* extremeStyle = SurfaceStyles::Resolve(
+      job.st.drawing.surfaceStyles, job.st.drawing.cadSurfaces.back().styleName);
+  REQUIRE(extremeStyle != nullptr);
+  CHECK(extremeStyle->bands.size() <= 12);
 }

@@ -362,6 +362,7 @@ void StartSurfacePickCommand(AppCommandState& st, const std::string& surfaceName
 /// The contour elevations \p surface's style draws, lowest first: all of them, or only the major ones.
 std::vector<double> SurfaceDisplayedContourLevels(const AppCommandState& st, const CadSurface& surface, bool majorOnly);
 inline constexpr std::uint8_t kAutoSpotLabelKind = 5;
+inline constexpr std::uint8_t kGridSpotLabelKind = 6;
 bool IsFieldBreakline(const EntityAttributes& attr, const GoSurvey::Survey::f2f::FieldCodeLibrary& lib);
 bool RefreshAutomaticSurfaceSpots(AppCommandState& st, const CadSurface& surface, std::uint64_t id);
 void RunAutomaticSurfaceSpots(AppCommandState& st, CadSurface& surface,

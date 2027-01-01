@@ -23,15 +23,19 @@
 #include <QDoubleSpinBox>
 #include <QFontDatabase>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -620,6 +624,606 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
   dialog.exec();
   m_ModalOpen = outerModal;
   Refresh();
+}
+
+void EditorWindow::ShowSurfaceSpotGrid(int surfaceIndex) {
+  if (surfaceIndex < 0 || static_cast<size_t>(surfaceIndex) >= m_State.drawing.cadSurfaces.size()) return;
+  const CadSurface& surf = m_State.drawing.cadSurfaces[static_cast<size_t>(surfaceIndex)];
+  const bool outerModal = m_ModalOpen;
+  m_ModalOpen = true;
+
+  QDialog dialog(this);
+  dialog.setObjectName("surfaceSpotGridDialog");
+  dialog.setWindowTitle("Spot Elevations on Grid");
+  dialog.setModal(true);
+  auto* root = new QVBoxLayout(&dialog);
+  root->setContentsMargins(14, 12, 14, 12);
+  root->setSpacing(10);
+  surfaceui::AddBanner(root, &dialog, "Spot Elevations on Grid",
+                       QString("Place linked %1 labels at regular X/Y grid intersections on \"%2\".")
+                           .arg(surf.isVolumeSurface() ? "cut/fill depth" : "spot elevation", Q(surf.name)));
+
+  auto* form = new QFormLayout;
+  form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  form->setHorizontalSpacing(12);
+  form->setVerticalSpacing(8);
+  const QString unitText = Q(CadDrawingInsUnitsAbbrev(m_State.drawing.drawingInsUnits));
+  auto* dxSpin = new FullPrecisionSpinBox(&dialog);
+  dxSpin->setObjectName("surfaceSpotGridDx");
+  dxSpin->setRange(0.1, 100000.0);
+  dxSpin->setValue(20.0);
+  dxSpin->setSuffix(" " + unitText);
+  auto* dySpin = new FullPrecisionSpinBox(&dialog);
+  dySpin->setObjectName("surfaceSpotGridDy");
+  dySpin->setRange(0.1, 100000.0);
+  dySpin->setValue(20.0);
+  dySpin->setSuffix(" " + unitText);
+  auto* decSpin = new QSpinBox(&dialog);
+  decSpin->setObjectName("surfaceSpotGridDecimals");
+  decSpin->setRange(0, 4);
+  decSpin->setValue(surf.isVolumeSurface() ? 0 : std::clamp(m_State.displayLinearPrecision, 0, 4));
+  form->addRow("X spacing", dxSpin);
+  form->addRow("Y spacing", dySpin);
+  form->addRow("Decimal places", decSpin);
+  root->addLayout(form);
+
+  auto* buttons = new QHBoxLayout;
+  buttons->addStretch(1);
+  auto* cancel = new QPushButton("Cancel", &dialog);
+  cancel->setObjectName("surfaceSpotGridCancel");
+  auto* ok = new QPushButton("Place Grid", &dialog);
+  ok->setObjectName("surfaceSpotGridOk");
+  ok->setProperty("primary", true);
+  ok->setDefault(true);
+  buttons->addWidget(cancel);
+  buttons->addWidget(ok);
+  root->addLayout(buttons);
+
+  QObject::connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+  QObject::connect(ok, &QPushButton::clicked, &dialog, &QDialog::accept);
+  dialog.resize(400, 230);
+  const int result = dialog.exec();
+  m_ModalOpen = outerModal;
+  if (result == QDialog::Accepted) {
+    const std::string escaped = surf.name.find(',') == std::string::npos ? surf.name : ("\"" + surf.name + "\"");
+    Submit(QString("SURFLABEL %1, GRID, %2, %3, %4")
+               .arg(Q(escaped))
+               .arg(dxSpin->value(), 0, 'f', 4)
+               .arg(dySpin->value(), 0, 'f', 4)
+               .arg(decSpin->value()));
+  }
+  Refresh();
+}
+
+void EditorWindow::ShowCreateSurfaceProfile(int preferredSurfaceIndex) {
+  if (auto* prior = findChild<QDialog*>("createSurfaceProfileDialog")) {
+    prior->close();
+  }
+
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName("createSurfaceProfileDialog");
+  dialog->setWindowTitle("Create Surface Profile");
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setModal(false);
+
+  auto* root = new QVBoxLayout(dialog);
+  root->setContentsMargins(14, 12, 14, 12);
+  root->setSpacing(10);
+  surfaceui::AddBanner(root, dialog, "Create Surface Profile",
+                       "Sample one or more built surfaces along an alignment and place a labeled profile view.");
+
+  auto* scroll = new QScrollArea(dialog);
+  scroll->setObjectName("createSurfaceProfileScroll");
+  scroll->setWidgetResizable(true);
+  scroll->setFrameShape(QFrame::NoFrame);
+  auto* body = new QWidget(scroll);
+  auto* bodyLayout = new QHBoxLayout(body);
+  bodyLayout->setContentsMargins(0, 0, 0, 0);
+  bodyLayout->setSpacing(12);
+
+  // --- Alignment & surfaces ---
+  auto* sourceBox = new QGroupBox("Alignment and surfaces", body);
+  sourceBox->setObjectName("profileCreateSourceBox");
+  auto* sourceLayout = new QVBoxLayout(sourceBox);
+  sourceLayout->setContentsMargins(10, 12, 10, 10);
+  sourceLayout->setSpacing(8);
+  auto* sourceForm = new QFormLayout;
+  sourceForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  sourceForm->setHorizontalSpacing(12);
+  sourceForm->setVerticalSpacing(6);
+
+  auto* alignCombo = new QComboBox(sourceBox);
+  alignCombo->setObjectName("profileCreateAlignment");
+  alignCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  alignCombo->setMinimumContentsLength(12);
+  int selectedAlignRow = -1;
+  std::uint64_t selectedAlignId = 0;
+  for (const SelectedEntity& sel : m_State.selection) {
+    if (sel.type == SelectedEntity::Type::Alignment && sel.index >= 0 &&
+        static_cast<size_t>(sel.index) < m_State.drawing.alignments.size()) {
+      selectedAlignId = m_State.drawing.alignments[static_cast<size_t>(sel.index)].id;
+      break;
+    }
+  }
+  alignment::StationFormat staFmt = m_State.drawing.alignmentStationFormat;
+  staFmt.decimals = 0;
+  for (size_t i = 0; i < m_State.drawing.alignments.size(); ++i) {
+    const auto& a = m_State.drawing.alignments[i];
+    const QString label = QString("%1 (%2\xe2\x80\x93%3)")
+                              .arg(Q(a.name),
+                                   Q(alignment::FormatStation(a.StartStation(), staFmt)),
+                                   Q(alignment::FormatStation(a.EndStationWithEquations(), staFmt)));
+    alignCombo->addItem(label, Q(a.name));
+    alignCombo->setItemData(static_cast<int>(i), QVariant::fromValue<qulonglong>(a.id), Qt::UserRole + 1);
+    if (selectedAlignId != 0 && a.id == selectedAlignId) selectedAlignRow = static_cast<int>(i);
+  }
+  if (selectedAlignRow >= 0) alignCombo->setCurrentIndex(selectedAlignRow);
+  sourceForm->addRow("Alignment", alignCombo);
+
+  auto* surfaceList = new QListWidget(sourceBox);
+  surfaceList->setObjectName("profileCreateSurfaces");
+  surfaceList->setSelectionMode(QAbstractItemView::SingleSelection);
+  surfaceList->setFixedHeight(104);
+  int defaultCheckRow = -1;
+  for (size_t i = 0; i < m_State.drawing.cadSurfaces.size(); ++i) {
+    const CadSurface& s = m_State.drawing.cadSurfaces[i];
+    if (!s.tin || s.tin->indices.empty()) continue;
+    auto* item = new QListWidgetItem(Q(s.name), surfaceList);
+    item->setData(Qt::UserRole, Q(s.name));
+    item->setData(Qt::UserRole + 1, QString());
+    item->setData(Qt::UserRole + 2, false);
+    item->setFlags(item->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
+    item->setCheckState(Qt::Unchecked);
+    const int row = surfaceList->count() - 1;
+    if (static_cast<int>(i) == preferredSurfaceIndex) {
+      defaultCheckRow = row;
+    } else if (defaultCheckRow < 0 && !s.isVolumeSurface()) {
+      defaultCheckRow = row;
+    }
+  }
+  if (defaultCheckRow < 0 && surfaceList->count() > 0) defaultCheckRow = 0;
+  if (defaultCheckRow >= 0) {
+    surfaceList->item(defaultCheckRow)->setCheckState(Qt::Checked);
+    surfaceList->setCurrentRow(defaultCheckRow);
+  }
+  sourceForm->addRow("Surfaces to sample", surfaceList);
+
+  auto* nameEdit = new QLineEdit(sourceBox);
+  nameEdit->setObjectName("profileCreateName");
+  nameEdit->setPlaceholderText("Profile name");
+  sourceForm->addRow("Profile name", nameEdit);
+  sourceLayout->addLayout(sourceForm);
+
+  auto* surfaceHint = new QLabel(sourceBox);
+  surfaceHint->setObjectName("profileCreateNamePreview");
+  surfaceHint->setWordWrap(true);
+  QtSetTone(surfaceHint, "quiet");
+  sourceLayout->addWidget(surfaceHint);
+  sourceLayout->addStretch(1);
+  bodyLayout->addWidget(sourceBox, 10);
+
+  // --- Profile view placement & scales ---
+  auto* viewBox = new QGroupBox("Profile view and scales", body);
+  viewBox->setObjectName("profileCreateViewBox");
+  auto* viewLayout = new QVBoxLayout(viewBox);
+  viewLayout->setContentsMargins(10, 12, 10, 10);
+  viewLayout->setSpacing(8);
+  auto* viewForm = new QFormLayout;
+  viewForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  viewForm->setHorizontalSpacing(12);
+  viewForm->setVerticalSpacing(6);
+
+  struct ExistingFrame {
+    std::uint64_t alignmentId = 0;
+    double worldX = 0.0;
+    double worldY = 0.0;
+    double hScale = 1.0;
+    double vScale = 10.0;
+    QString label;
+  };
+  auto existingFrames = std::make_shared<std::vector<ExistingFrame>>();
+  for (const CadSurfaceProfile& p : m_State.drawing.surfaceProfiles) {
+    const double wx = p.viewX + m_State.drawing.worldDocumentOriginX;
+    const double wy = p.viewY + m_State.drawing.worldDocumentOriginY;
+    const bool seen = std::any_of(existingFrames->begin(), existingFrames->end(), [&](const ExistingFrame& f) {
+      return f.alignmentId == p.alignmentId &&
+             std::abs(f.worldX - wx) < 1.0e-3 && std::abs(f.worldY - wy) < 1.0e-3 &&
+             std::abs(f.hScale - p.horizontalScale) < 1.0e-6 && std::abs(f.vScale - p.verticalScale) < 1.0e-6;
+    });
+    if (seen) continue;
+    QString frameTitle = Q(p.name);
+    for (const auto& a : m_State.drawing.alignments) {
+      if (a.id == p.alignmentId && !a.name.empty()) {
+        frameTitle = Q(a.name);
+        break;
+      }
+    }
+    existingFrames->push_back({p.alignmentId, wx, wy, p.horizontalScale, p.verticalScale,
+                               QString("Existing: %1 (%2, %3)")
+                                   .arg(frameTitle)
+                                   .arg(wx, 0, 'f', 0)
+                                   .arg(wy, 0, 'f', 0)});
+  }
+
+  auto* placementCombo = new QComboBox(viewBox);
+  placementCombo->setObjectName("profileCreatePlacement");
+  placementCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  placementCombo->setMinimumContentsLength(12);
+  auto matchingFrames = std::make_shared<std::vector<ExistingFrame>>();
+  auto populatePlacement = [alignCombo, placementCombo, existingFrames, matchingFrames]() {
+    const QSignalBlocker bp(placementCombo);
+    const std::uint64_t currentAlignId = alignCombo->currentData(Qt::UserRole + 1).toULongLong();
+    placementCombo->clear();
+    matchingFrames->clear();
+    placementCombo->addItem("New profile view at origin");
+    for (const ExistingFrame& f : *existingFrames) {
+      if (currentAlignId != 0 && f.alignmentId != currentAlignId) continue;
+      matchingFrames->push_back(f);
+      placementCombo->addItem(f.label);
+    }
+  };
+  populatePlacement();
+  viewForm->addRow("Placement", placementCombo);
+
+  // Suggest a clean default origin to the right of built surfaces and existing profile views
+  // so immediate OK creates a distinct non-overlapping frame rather than colliding with an older one.
+  double maxLocalX = 0.0, minLocalY = 0.0, maxLocalY = 0.0;
+  bool haveExtent = false;
+  auto extendBox = [&](double x, double y) {
+    if (!haveExtent) { maxLocalX = x; minLocalY = y; maxLocalY = y; haveExtent = true; }
+    else { maxLocalX = std::max(maxLocalX, x); minLocalY = std::min(minLocalY, y); maxLocalY = std::max(maxLocalY, y); }
+  };
+  for (const CadSurface& s : m_State.drawing.cadSurfaces) {
+    if (!s.tin) continue;
+    for (size_t vi = 0; vi + 2 < s.tin->vertsXyz.size(); vi += 3) {
+      extendBox(s.tin->vertsXyz[vi], s.tin->vertsXyz[vi + 1]);
+    }
+  }
+  for (const CadSurfaceProfile& p : m_State.drawing.surfaceProfiles) {
+    const double spanX = p.stations.empty() ? 0.0 : p.stations.back() * std::max(0.001, p.horizontalScale);
+    extendBox(p.viewX + spanX, p.viewY);
+  }
+  double defaultWorldX = 0.0, defaultWorldY = 0.0;
+  if (haveExtent) {
+    const double suggestedLocalX = maxLocalX + 120.0;
+    const double suggestedLocalY = minLocalY + (maxLocalY - minLocalY) * 0.25;
+    defaultWorldX = suggestedLocalX + m_State.drawing.worldDocumentOriginX;
+    defaultWorldY = suggestedLocalY + m_State.drawing.worldDocumentOriginY;
+    defaultWorldX = std::ceil(defaultWorldX / 10.0) * 10.0;
+    defaultWorldY = std::round(defaultWorldY / 10.0) * 10.0;
+  }
+
+  auto* originX = new FullPrecisionSpinBox(viewBox);
+  originX->setObjectName("profileCreateOriginX");
+  originX->setRange(-1.0e9, 1.0e9);
+  originX->setValue(defaultWorldX);
+  originX->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  originX->setMinimumWidth(96);
+
+  auto* originY = new FullPrecisionSpinBox(viewBox);
+  originY->setObjectName("profileCreateOriginY");
+  originY->setRange(-1.0e9, 1.0e9);
+  originY->setValue(defaultWorldY);
+  originY->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  originY->setMinimumWidth(96);
+
+  auto* pickOrigin = new QPushButton("Pick in Drawing...", viewBox);
+  pickOrigin->setObjectName("profileCreatePickOrigin");
+  pickOrigin->setToolTip("Click the bottom-left origin for the profile view grid in model space.");
+
+  auto* originRow = new QHBoxLayout;
+  originRow->setContentsMargins(0, 0, 0, 0);
+  originRow->setSpacing(6);
+  auto* eLbl = new QLabel("E", viewBox); QtSetTone(eLbl, "quiet");
+  auto* nLbl = new QLabel("N", viewBox); QtSetTone(nLbl, "quiet");
+  originRow->addWidget(eLbl);
+  originRow->addWidget(originX, 1);
+  originRow->addWidget(nLbl);
+  originRow->addWidget(originY, 1);
+  viewForm->addRow("View origin", originRow);
+  viewForm->addRow("", pickOrigin);
+
+  const QString unitText = Q(CadDrawingInsUnitsAbbrev(m_State.drawing.drawingInsUnits));
+  auto* intervalSpin = new FullPrecisionSpinBox(viewBox);
+  intervalSpin->setObjectName("profileCreateInterval");
+  intervalSpin->setRange(0.1, 10000.0);
+  intervalSpin->setValue(5.0);
+  intervalSpin->setSuffix(" " + unitText);
+  intervalSpin->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  intervalSpin->setMinimumWidth(96);
+  viewForm->addRow("Sample interval", intervalSpin);
+
+  auto* hScaleSpin = new FullPrecisionSpinBox(viewBox);
+  hScaleSpin->setObjectName("profileCreateHScale");
+  hScaleSpin->setRange(0.001, 1000.0);
+  hScaleSpin->setValue(1.0);
+  hScaleSpin->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  hScaleSpin->setMinimumWidth(80);
+
+  auto* vScaleSpin = new FullPrecisionSpinBox(viewBox);
+  vScaleSpin->setObjectName("profileCreateVScale");
+  vScaleSpin->setRange(0.001, 1000.0);
+  vScaleSpin->setValue(10.0);
+  vScaleSpin->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  vScaleSpin->setMinimumWidth(80);
+
+  auto* exagLabel = new QLabel(viewBox);
+  exagLabel->setObjectName("profileCreateExaggeration");
+  QtSetTone(exagLabel, "quiet");
+
+  auto* scaleRow = new QHBoxLayout;
+  scaleRow->setContentsMargins(0, 0, 0, 0);
+  scaleRow->setSpacing(6);
+  auto* hLbl = new QLabel("H", viewBox); QtSetTone(hLbl, "quiet");
+  auto* vLbl = new QLabel("V", viewBox); QtSetTone(vLbl, "quiet");
+  scaleRow->addWidget(hLbl);
+  scaleRow->addWidget(hScaleSpin, 1);
+  scaleRow->addWidget(vLbl);
+  scaleRow->addWidget(vScaleSpin, 1);
+  scaleRow->addWidget(exagLabel);
+  viewForm->addRow("Grid scale", scaleRow);
+  viewLayout->addLayout(viewForm);
+  viewLayout->addStretch(1);
+  bodyLayout->addWidget(viewBox, 11);
+
+  scroll->setWidget(body);
+  root->addWidget(scroll, 1);
+
+  auto* rule = new QFrame(dialog);
+  rule->setFrameShape(QFrame::HLine);
+  rule->setFrameShadow(QFrame::Plain);
+  root->addWidget(rule);
+
+  auto* status = new QLabel(dialog);
+  status->setObjectName("profileCreateStatus");
+  status->setWordWrap(true);
+  QtSetTone(status, "quiet");
+  root->addWidget(status);
+
+  auto* buttons = new QHBoxLayout;
+  buttons->addStretch(1);
+  auto* cancel = new QPushButton("Cancel", dialog);
+  cancel->setObjectName("profileCreateCancel");
+  auto* ok = PrimaryButton("Create Profile View", dialog, "profileCreateOk");
+  ok->setDefault(true);
+  buttons->addWidget(cancel);
+  buttons->addWidget(ok);
+  root->addLayout(buttons);
+
+  auto uniqueProfileName = [this](const QString& base, const QStringList& pending) {
+    auto taken = [&](const QString& candidate) {
+      const std::string utf8 = S(candidate);
+      if (pending.contains(candidate, Qt::CaseInsensitive)) return true;
+      return std::any_of(m_State.drawing.surfaceProfiles.begin(), m_State.drawing.surfaceProfiles.end(),
+                         [&](const CadSurfaceProfile& p) { return p.name == utf8; });
+    };
+    if (!taken(base)) return base;
+    for (int n = 2; n < 1000; ++n) {
+      const QString next = QString("%1 %2").arg(base).arg(n);
+      if (!taken(next)) return next;
+    }
+    return base;
+  };
+
+  auto checkedRows = [surfaceList]() {
+    QList<int> rows;
+    for (int r = 0; r < surfaceList->count(); ++r) {
+      auto* item = surfaceList->item(r);
+      if (item && item->checkState() == Qt::Checked) rows.push_back(r);
+    }
+    return rows;
+  };
+
+  auto activeEditRow = [surfaceList, checkedRows]() -> int {
+    const QList<int> rows = checkedRows();
+    if (rows.isEmpty()) return -1;
+    const int cur = surfaceList->currentRow();
+    if (rows.contains(cur)) return cur;
+    return rows.front();
+  };
+
+  auto ensureRowNames = [alignCombo, surfaceList, uniqueProfileName]() {
+    const QSignalBlocker bl(surfaceList);
+    const QString alignName = alignCombo->currentData().toString();
+    QStringList assigned;
+    for (int r = 0; r < surfaceList->count(); ++r) {
+      auto* item = surfaceList->item(r);
+      if (!item || item->checkState() != Qt::Checked) continue;
+      const bool edited = item->data(Qt::UserRole + 2).toBool();
+      QString n = item->data(Qt::UserRole + 1).toString();
+      if (!edited && !alignName.isEmpty()) {
+        n = uniqueProfileName(QString("%1 - %2").arg(item->data(Qt::UserRole).toString(), alignName), assigned);
+        item->setData(Qt::UserRole + 1, n);
+      }
+      assigned.push_back(n);
+    }
+  };
+
+  auto refreshUi = [this, alignCombo, surfaceList, nameEdit, surfaceHint, placementCombo, matchingFrames,
+                    originX, originY, pickOrigin, hScaleSpin, vScaleSpin, exagLabel, status, ok,
+                    checkedRows, activeEditRow, ensureRowNames]() {
+    const int placeIx = placementCombo->currentIndex();
+    const bool newView = (placeIx <= 0);
+    originX->setEnabled(newView);
+    originY->setEnabled(newView);
+    pickOrigin->setEnabled(newView);
+    hScaleSpin->setEnabled(newView);
+    vScaleSpin->setEnabled(newView);
+    if (!newView && placeIx - 1 < static_cast<int>(matchingFrames->size())) {
+      const ExistingFrame& f = (*matchingFrames)[static_cast<size_t>(placeIx - 1)];
+      const QSignalBlocker bx(originX), by(originY), bh(hScaleSpin), bv(vScaleSpin);
+      originX->setValue(f.worldX);
+      originY->setValue(f.worldY);
+      hScaleSpin->setValue(f.hScale);
+      vScaleSpin->setValue(f.vScale);
+    }
+    const double vex = hScaleSpin->value() > 1.0e-9 ? (vScaleSpin->value() / hScaleSpin->value()) : 1.0;
+    exagLabel->setText(QString("%1x V").arg(vex, 0, 'f', std::abs(vex - std::round(vex)) < 0.05 ? 0 : 1));
+
+    ensureRowNames();
+    const QList<int> rows = checkedRows();
+    const int editRow = activeEditRow();
+    if (editRow >= 0) {
+      auto* item = surfaceList->item(editRow);
+      nameEdit->setEnabled(true);
+      if (nameEdit->text() != item->data(Qt::UserRole + 1).toString()) {
+        const QSignalBlocker b(nameEdit);
+        nameEdit->setText(item->data(Qt::UserRole + 1).toString());
+      }
+    } else {
+      nameEdit->setEnabled(false);
+    }
+    if (rows.size() == 1) {
+      surfaceHint->setText("Check additional surfaces above to plot them together on the same profile grid.");
+    } else if (rows.size() > 1) {
+      QStringList preview;
+      for (int r : rows) preview.push_back(surfaceList->item(r)->data(Qt::UserRole + 1).toString());
+      surfaceHint->setText(QString("Creates %1 profiles on one shared grid: %2 (select a surface row to edit its name)")
+                               .arg(preview.size())
+                               .arg(preview.join(", ")));
+    } else {
+      surfaceHint->setText("Check one or more built surfaces to sample along the alignment.");
+    }
+
+    if (alignCombo->count() == 0) {
+      status->setText("Create an alignment first (Home \xe2\x86\x92 Create Design \xe2\x86\x92 Alignment).");
+      ok->setEnabled(false);
+    } else if (surfaceList->count() == 0) {
+      status->setText("Build at least one surface before creating a surface profile.");
+      ok->setEnabled(false);
+    } else if (rows.isEmpty()) {
+      status->setText("Check at least one surface to sample.");
+      ok->setEnabled(false);
+    } else {
+      status->setText(newView
+                          ? "Ready. Adjust the origin or click Pick in Drawing to choose where the grid is placed."
+                          : "Ready. Selected surface(s) will share the existing profile view grid and elevation datum.");
+      ok->setEnabled(true);
+    }
+  };
+
+  QObject::connect(nameEdit, &QLineEdit::textEdited, dialog, [surfaceList, activeEditRow, refreshUi](const QString& text) {
+    const int row = activeEditRow();
+    if (row >= 0) {
+      const QSignalBlocker bl(surfaceList);
+      auto* item = surfaceList->item(row);
+      item->setData(Qt::UserRole + 1, text);
+      item->setData(Qt::UserRole + 2, true);
+    }
+    refreshUi();
+  });
+  QObject::connect(alignCombo, qOverload<int>(&QComboBox::currentIndexChanged), dialog, [populatePlacement, refreshUi] {
+    populatePlacement();
+    refreshUi();
+  });
+  QObject::connect(surfaceList, &QListWidget::itemChanged, dialog, [surfaceList, refreshUi](QListWidgetItem* item) {
+    if (item && item->checkState() == Qt::Checked) {
+      const QSignalBlocker bs(surfaceList);
+      surfaceList->setCurrentItem(item);
+    }
+    refreshUi();
+  });
+  QObject::connect(surfaceList, &QListWidget::currentRowChanged, dialog, [refreshUi](int) { refreshUi(); });
+  QObject::connect(placementCombo, qOverload<int>(&QComboBox::currentIndexChanged), dialog, refreshUi);
+  QObject::connect(hScaleSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), dialog, refreshUi);
+  QObject::connect(vScaleSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), dialog, refreshUi);
+  refreshUi();
+
+  auto ownedPickToken = std::make_shared<std::weak_ptr<int>>();
+  QObject::connect(pickOrigin, &QPushButton::clicked, dialog, [this, dialog, originX, originY, status, ownedPickToken] {
+    if (!m_Viewport) return;
+    m_Log.push_back("Create Surface Profile \xe2\x80\x94 click the bottom-left origin of the profile view. Esc to cancel.");
+    Refresh();
+    const QRect where = dialog->geometry();
+    dialog->hide();
+    QPointer<QDialog> guard(dialog);
+    auto token = std::make_shared<int>(1);
+    *ownedPickToken = token;
+    m_Viewport->pointPick = [this, guard, where, originX, originY, status, token](std::optional<ray3d::Vec3> pt) {
+      (void)token;
+      if (!guard) return;
+      guard->setGeometry(where);
+      guard->show();
+      guard->setGeometry(where);
+      guard->raise();
+      guard->activateWindow();
+      if (pt) {
+        const double wx = pt->x + m_State.drawing.worldDocumentOriginX;
+        const double wy = pt->y + m_State.drawing.worldDocumentOriginY;
+        originX->setValue(wx);
+        originY->setValue(wy);
+        status->setText(QString("Origin picked at E %1, N %2.").arg(wx, 0, 'f', 2).arg(wy, 0, 'f', 2));
+      } else {
+        status->setText("Origin pick cancelled.");
+      }
+    };
+    m_Viewport->setFocus();
+  });
+
+  QObject::connect(dialog, &QObject::destroyed, this, [viewport = QPointer<EditorViewport>(m_Viewport), ownedPickToken] {
+    if (viewport && !ownedPickToken->expired()) viewport->pointPick = nullptr;
+  });
+
+  QObject::connect(cancel, &QPushButton::clicked, dialog, &QDialog::close);
+  QObject::connect(ok, &QPushButton::clicked, dialog, [this, dialog, alignCombo, surfaceList, nameEdit, originX, originY,
+                                                       intervalSpin, hScaleSpin, vScaleSpin, status,
+                                                       checkedRows, activeEditRow, ensureRowNames] {
+    const QString alignName = alignCombo->currentData().toString().trimmed();
+    const int editRow = activeEditRow();
+    if (editRow >= 0 && surfaceList->item(editRow)->data(Qt::UserRole + 1).toString() != nameEdit->text()) {
+      surfaceList->item(editRow)->setData(Qt::UserRole + 1, nameEdit->text());
+      surfaceList->item(editRow)->setData(Qt::UserRole + 2, true);
+    }
+    ensureRowNames();
+    const QList<int> rows = checkedRows();
+    if (alignName.isEmpty() || rows.isEmpty()) {
+      status->setText("Choose an alignment and check at least one surface.");
+      return;
+    }
+    auto quoteField = [](const QString& field) {
+      return field.contains(',') ? QString("\"%1\"").arg(field) : field;
+    };
+    QStringList surfaces;
+    QStringList names;
+    for (int r : rows) {
+      auto* item = surfaceList->item(r);
+      const QString surfName = item->data(Qt::UserRole).toString();
+      const QString profName = item->data(Qt::UserRole + 1).toString().trimmed();
+      if (profName.isEmpty()) {
+        status->setText(QString("Enter a profile name for \"%1\".").arg(surfName));
+        return;
+      }
+      if (names.contains(profName, Qt::CaseInsensitive)) {
+        status->setText(QString("Duplicate profile name \"%1\" in selection. Give each profile a unique name.").arg(profName));
+        return;
+      }
+      const std::string utf8 = S(profName);
+      const bool duplicate = std::any_of(m_State.drawing.surfaceProfiles.begin(), m_State.drawing.surfaceProfiles.end(),
+                                         [&](const CadSurfaceProfile& p) { return p.name == utf8; });
+      if (duplicate) {
+        status->setText(QString("A profile named \"%1\" already exists. Choose a different name.").arg(profName));
+        return;
+      }
+      surfaces.push_back(surfName);
+      names.push_back(profName);
+    }
+    for (int i = 0; i < surfaces.size(); ++i) {
+      Submit(QString("CREATEPROFILEFROMSURFACE %1, %2, %3, %4, %5, %6, %7, %8")
+                 .arg(quoteField(surfaces[i]), quoteField(alignName), quoteField(names[i]))
+                 .arg(intervalSpin->value(), 0, 'g', 17)
+                 .arg(originX->value(), 0, 'g', 17)
+                 .arg(originY->value(), 0, 'g', 17)
+                 .arg(hScaleSpin->value(), 0, 'g', 17)
+                 .arg(vScaleSpin->value(), 0, 'g', 17));
+    }
+    Refresh();
+    dialog->close();
+  });
+
+  dialog->resize(840, 500);
+  dialog->show();
+  dialog->raise();
+  dialog->activateWindow();
 }
 
 // --- Toolspace menus -------------------------------------------------------------------------------
