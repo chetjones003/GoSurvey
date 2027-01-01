@@ -44,9 +44,11 @@ inline QIcon Swatch(const std::string& storage) {
   return QIcon(pixmap);
 }
 
+inline constexpr const char* kCustomColorSentinel = "__custom__";
+
 /// Fills \p combo with the named colour presets (item data = stored value) and selects \p current. A
 /// stored `#RRGGBB` that is not a preset gets its own item, so opening the dialog never loses it.
-inline void FillColorCombo(QComboBox* combo, const std::string& current) {
+inline void FillColorCombo(QComboBox* combo, const std::string& current, bool allowCustom = false) {
   combo->clear();
   int selected = -1;
   for (const auto& preset : kNamedColors) {
@@ -56,6 +58,9 @@ inline void FillColorCombo(QComboBox* combo, const std::string& current) {
   if (selected < 0) {
     combo->addItem(Swatch(current), Q(current), Q(current));
     selected = combo->count() - 1;
+  }
+  if (allowCustom) {
+    combo->addItem("Custom color...", QString::fromLatin1(kCustomColorSentinel));
   }
   combo->setCurrentIndex(selected);
 }

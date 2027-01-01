@@ -266,18 +266,39 @@ void RunSurfaceCreateVolGrid(AppCommandState& st, const std::string& args, std::
 }
 
 
-bool RefreshSurfaceProfilesForSurface(AppCommandState& st, const CadSurface& surface, bool invalidateCache,
-                                      std::uint64_t alignmentId) {
-  const auto surfaceIt = std::find_if(st.drawing.cadSurfaces.begin(), st.drawing.cadSurfaces.end(),
-                                     [&](const CadSurface& value) { return &value == &surface; });
-  if (surfaceIt == st.drawing.cadSurfaces.end()) return false;
-  const size_t surfaceIndex = static_cast<size_t>(surfaceIt - st.drawing.cadSurfaces.begin());
-  if (surfaceIndex >= st.drawing.cadSurfaceAttrs.size()) return false;
-  const std::uint64_t surfaceId = st.drawing.cadSurfaceAttrs[surfaceIndex].id;
-  if (surfaceId == 0) return false;
-  bool changed = false;
-  auto eraseEntities = [&](const std::vector<std::uint64_t>& ids) {
-    const std::unordered_set<std::uint64_t> remove(ids.begin(), ids.end());
+namespace {
+
+bool SameProfileViewFrame(const CadSurfaceProfile& a, const CadSurfaceProfile& b) {
+  return std::abs(a.viewX - b.viewX) < 1.0e-4 && std::abs(a.viewY - b.viewY) < 1.0e-4 &&
+         std::abs(a.horizontalScale - b.horizontalScale) < 1.0e-6 &&
+         std::abs(a.verticalScale - b.verticalScale) < 1.0e-6;
+}
+
+double ChooseNiceGridStep(double span, int minTicks, int maxTicks) {
+  static constexpr double kSteps[] = {0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 500.0, 1000.0};
+  const double safeSpan = std::max(span, 0.5);
+  for (double s : kSteps) {
+    const double count = safeSpan / s;
+    if (count >= static_cast<double>(minTicks) && count <= static_cast<double>(maxTicks)) return s;
+  }
+  for (double s : kSteps) {
+    if (safeSpan / s <= static_cast<double>(maxTicks)) return s;
+  }
+  return 1000.0;
+}
+
+std::string FormatProfileElevationLabel(double z) {
+  const double rounded = std::round(z);
+  if (std::abs(z - rounded) < 1.0e-4) return std::to_string(static_cast<long long>(rounded)) + "'";
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%.1f'", z);
+  return std::string(buf);
+}
+
+void EraseProfileViewEntities(AppCommandState& st, const std::vector<std::uint64_t>& ids) {
+  if (ids.empty()) return;
+  const std::unordered_set<std::uint64_t> remove(ids.begin(), ids.end());
+  {
     std::vector<CadLineRecord> lines;
     std::vector<EntityAttributes> attrs;
     std::vector<int> oldToNew(st.drawing.userLineAttrs.size(), -1);
@@ -300,8 +321,189 @@ bool RefreshSurfaceProfilesForSurface(AppCommandState& st, const CadSurface& sur
       if (mapped < 0) st.selection.erase(st.selection.begin() + static_cast<std::ptrdiff_t>(i - 1));
       else selected.index = mapped;
     }
+  }
+  {
+    std::vector<CadAnnotation> anns;
+    std::vector<EntityAttributes> attrs;
+    std::vector<int> oldToNew(st.drawing.cadAnnotationAttrs.size(), -1);
+    anns.reserve(st.drawing.cadAnnotations.size()); attrs.reserve(st.drawing.cadAnnotationAttrs.size());
+    const size_t n = std::min(st.drawing.cadAnnotations.size(), st.drawing.cadAnnotationAttrs.size());
+    for (size_t i = 0; i < n; ++i) {
+      if (remove.find(st.drawing.cadAnnotationAttrs[i].id) != remove.end()) continue;
+      oldToNew[i] = static_cast<int>(attrs.size());
+      anns.push_back(std::move(st.drawing.cadAnnotations[i]));
+      attrs.push_back(std::move(st.drawing.cadAnnotationAttrs[i]));
+    }
+    st.drawing.cadAnnotations.swap(anns);
+    st.drawing.cadAnnotationAttrs.swap(attrs);
+    for (size_t i = st.selection.size(); i > 0; --i) {
+      SelectedEntity& selected = st.selection[i - 1];
+      if (selected.type != SelectedEntity::Type::Annotation || selected.index < 0 ||
+          static_cast<size_t>(selected.index) >= oldToNew.size()) continue;
+      const int mapped = oldToNew[static_cast<size_t>(selected.index)];
+      if (mapped < 0) st.selection.erase(st.selection.begin() + static_cast<std::ptrdiff_t>(i - 1));
+      else selected.index = mapped;
+    }
+  }
+}
+
+void RebuildProfileViewGeometry(AppCommandState& st, size_t profileIndex) {
+  CadSurfaceProfile& profile = st.drawing.surfaceProfiles[profileIndex];
+  if (profile.stations.empty() || profile.elevations.empty()) return;
+
+  // Co-located profiles (e.g., Existing Ground + Final Grading at the same view origin) share one
+  // rounded datum, elevation range, station extent, and grid frame so curves align accurately.
+  double minZ = std::numeric_limits<double>::infinity();
+  double maxZ = -std::numeric_limits<double>::infinity();
+  double maxSta = 0.0;
+  size_t primaryIndex = profileIndex;
+  int rankInFrame = 0;
+  for (size_t j = 0; j < st.drawing.surfaceProfiles.size(); ++j) {
+    const CadSurfaceProfile& other = st.drawing.surfaceProfiles[j];
+    if (!SameProfileViewFrame(profile, other) || other.stations.empty()) continue;
+    bool hasAny = false;
+    for (double z : other.elevations) {
+      if (std::isfinite(z)) {
+        minZ = std::min(minZ, z);
+        maxZ = std::max(maxZ, z);
+        hasAny = true;
+      }
+    }
+    if (!hasAny) continue;
+    maxSta = std::max(maxSta, other.stations.back());
+    if (j < primaryIndex) primaryIndex = j;
+    if (j < profileIndex) ++rankInFrame;
+  }
+  if (!std::isfinite(minZ) || !std::isfinite(maxZ)) return;
+
+  const double elevStep = ChooseNiceGridStep(std::max(1.0, maxZ - minZ), 3, 7);
+  const double datumZ = std::floor(minZ / elevStep) * elevStep;
+  double topZ = std::ceil(maxZ / elevStep) * elevStep;
+  if (topZ - datumZ < elevStep) topZ = datumZ + elevStep;
+  const double staStep = ChooseNiceGridStep(std::max(10.0, maxSta), 4, 10);
+
+  EraseProfileViewEntities(st, profile.viewEntityIds);
+  profile.viewEntityIds.clear();
+
+  const size_t firstLine = st.drawing.userLineAttrs.size();
+  const size_t firstAnn = st.drawing.cadAnnotationAttrs.size();
+  auto addLine = [&](double x0, double y0, double x1, double y1, const char* color) {
+    st.drawing.pushLine(CadLineRecord{x0, y0, 0.0, x1, y1, 0.0});
+    EntityAttributes attrs = MakeNewEntityAttrs(st);
+    attrs.id = st.nextEntityId++;
+    if (color && *color) attrs.color = color;
+    st.drawing.userLineAttrs.push_back(std::move(attrs));
   };
-  for (CadSurfaceProfile& profile : st.drawing.surfaceProfiles) {
+  const double modelPerInch = std::max(1.0, static_cast<double>(st.drawing.modelUnitsPerPlottedInch));
+  const double graphWidth = std::max(1.0, maxSta * profile.horizontalScale);
+  const double graphHeight = std::max(0.1, (topZ - datumZ) * profile.verticalScale);
+  const double endX = profile.viewX + graphWidth;
+  const double topY = profile.viewY + graphHeight;
+  const double labelModelH = std::clamp(std::min(graphHeight * 0.065, graphWidth * 0.024), 2.5, 9.0);
+  const double labelPlottedH = labelModelH / modelPerInch;
+
+  auto addLabel = [&](double x, double y, const std::string& text, const char* color, double heightScale = 1.0, bool bold = false) {
+    CadAnnotation ann;
+    ann.insX = x;
+    ann.insY = y;
+    ann.text = text;
+    ann.plottedHeightInches = labelPlottedH * heightScale;
+    ann.bold = bold;
+    StampActiveTextStyleOnNewText(st, ann);
+    EntityAttributes attrs = MakeNewEntityAttrs(st);
+    attrs.id = st.nextEntityId++;
+    if (color && *color) attrs.color = color;
+    st.drawing.cadAnnotations.push_back(std::move(ann));
+    st.drawing.cadAnnotationAttrs.push_back(std::move(attrs));
+  };
+
+  // Draw the shared grid, axes, station labels, elevation labels, and title once (owned by primaryIndex).
+  if (profileIndex == primaryIndex) {
+    for (double sta = staStep; sta < maxSta - 1.0e-6; sta += staStep) {
+      const double gx = profile.viewX + sta * profile.horizontalScale;
+      addLine(gx, profile.viewY, gx, topY, "#475569");
+    }
+    for (double z = datumZ + elevStep; z < topZ - 1.0e-6; z += elevStep) {
+      const double gy = profile.viewY + (z - datumZ) * profile.verticalScale;
+      addLine(profile.viewX, gy, endX, gy, "#475569");
+    }
+    addLine(profile.viewX, profile.viewY, endX, profile.viewY, "#94A3B8");
+    addLine(profile.viewX, topY, endX, topY, "#94A3B8");
+    addLine(profile.viewX, profile.viewY, profile.viewX, topY, "#94A3B8");
+    addLine(endX, profile.viewY, endX, topY, "#94A3B8");
+
+    const auto alignIt = std::find_if(st.drawing.alignments.begin(), st.drawing.alignments.end(),
+                                      [&](const alignment::Alignment& a) { return a.id == profile.alignmentId; });
+    alignment::StationFormat staFmt = st.drawing.alignmentStationFormat;
+    staFmt.decimals = 0;
+    const double tickLen = labelModelH * 0.45;
+    for (double sta = 0.0; sta <= maxSta + 1.0e-6; sta += staStep) {
+      const double gx = profile.viewX + sta * profile.horizontalScale;
+      addLine(gx, profile.viewY - tickLen, gx, profile.viewY, "#94A3B8");
+      const double dispSta = alignIt != st.drawing.alignments.end() ? alignIt->DisplayedStation(sta, true) : sta;
+      const std::string staText = alignment::FormatStation(dispSta, staFmt);
+      addLabel(gx - labelModelH * (0.28 * static_cast<double>(staText.size())),
+               profile.viewY - tickLen - labelModelH * 1.25, staText, "#94A3B8");
+    }
+    for (double z = datumZ; z <= topZ + 1.0e-6; z += elevStep) {
+      const double gy = profile.viewY + (z - datumZ) * profile.verticalScale;
+      addLine(profile.viewX - tickLen, gy, profile.viewX, gy, "#94A3B8");
+      addLine(endX, gy, endX + tickLen, gy, "#94A3B8");
+      const std::string zText = FormatProfileElevationLabel(z);
+      addLabel(profile.viewX - tickLen - labelModelH * (0.62 * static_cast<double>(zText.size()) + 0.3),
+               gy - labelModelH * 0.35, zText, "#94A3B8");
+      addLabel(endX + tickLen + labelModelH * 0.35, gy - labelModelH * 0.35, zText, "#94A3B8");
+    }
+    std::string title = alignIt != st.drawing.alignments.end() && !alignIt->name.empty()
+                            ? alignIt->name
+                            : profile.name;
+    const double vex = profile.horizontalScale > 1.0e-9 ? profile.verticalScale / profile.horizontalScale : 1.0;
+    if (std::abs(vex - 1.0) > 0.05) {
+      char vbuf[32];
+      const double vr = std::round(vex);
+      if (std::abs(vex - vr) < 0.05) std::snprintf(vbuf, sizeof(vbuf), "  (V: %.0fx)", vr);
+      else std::snprintf(vbuf, sizeof(vbuf), "  (V: %.1fx)", vex);
+      title += vbuf;
+    }
+    addLabel(profile.viewX, topY + labelModelH * 0.85, title, "#E2E8F0", 1.25, true);
+  }
+
+  static constexpr const char* kCurvePalette[] = {"#22C55E", "#38BDF8", "#F59E0B", "#E879F9"};
+  const char* curveColor = kCurvePalette[static_cast<size_t>(rankInFrame) % 4];
+  for (size_t i = 1; i < profile.stations.size(); ++i) {
+    if (!std::isfinite(profile.elevations[i - 1]) || !std::isfinite(profile.elevations[i])) continue;
+    addLine(profile.viewX + profile.stations[i - 1] * profile.horizontalScale,
+            profile.viewY + (profile.elevations[i - 1] - datumZ) * profile.verticalScale,
+            profile.viewX + profile.stations[i] * profile.horizontalScale,
+            profile.viewY + (profile.elevations[i] - datumZ) * profile.verticalScale,
+            curveColor);
+  }
+  const double tagX = endX - labelModelH * (static_cast<double>(rankInFrame + 1) * 5.2);
+  addLabel(std::max(profile.viewX + graphWidth * 0.45, tagX), topY + labelModelH * 0.85,
+           profile.name, curveColor, 0.95, true);
+
+  EnsureEntityIds(st);
+  for (size_t i = firstLine; i < st.drawing.userLineAttrs.size(); ++i)
+    profile.viewEntityIds.push_back(st.drawing.userLineAttrs[i].id);
+  for (size_t i = firstAnn; i < st.drawing.cadAnnotationAttrs.size(); ++i)
+    profile.viewEntityIds.push_back(st.drawing.cadAnnotationAttrs[i].id);
+}
+
+}  // namespace
+
+bool RefreshSurfaceProfilesForSurface(AppCommandState& st, const CadSurface& surface, bool invalidateCache,
+                                      std::uint64_t alignmentId) {
+  const auto surfaceIt = std::find_if(st.drawing.cadSurfaces.begin(), st.drawing.cadSurfaces.end(),
+                                     [&](const CadSurface& value) { return &value == &surface; });
+  if (surfaceIt == st.drawing.cadSurfaces.end()) return false;
+  const size_t surfaceIndex = static_cast<size_t>(surfaceIt - st.drawing.cadSurfaces.begin());
+  if (surfaceIndex >= st.drawing.cadSurfaceAttrs.size()) return false;
+  const std::uint64_t surfaceId = st.drawing.cadSurfaceAttrs[surfaceIndex].id;
+  if (surfaceId == 0) return false;
+  bool changed = false;
+  std::vector<size_t> updatedIndices;
+  for (size_t pi = 0; pi < st.drawing.surfaceProfiles.size(); ++pi) {
+    CadSurfaceProfile& profile = st.drawing.surfaceProfiles[pi];
     if (profile.surfaceId != surfaceId || (alignmentId != 0 && profile.alignmentId != alignmentId)) continue;
     auto setStatus = [&](const std::string& status) {
       if (profile.sourceStatus == status) return;
@@ -327,40 +529,34 @@ bool RefreshSurfaceProfilesForSurface(AppCommandState& st, const CadSurface& sur
     }
     std::vector<double> stations, elevations;
     stations.reserve(sampled.size()); elevations.reserve(sampled.size());
-    double minZ = std::numeric_limits<double>::infinity(), maxZ = -minZ;
+    double minZ = std::numeric_limits<double>::infinity();
     for (const auto& point : sampled) {
       stations.push_back(point.internalStation);
       elevations.push_back(point.hasGround ? point.ground : std::numeric_limits<double>::quiet_NaN());
-      if (point.hasGround) { minZ = std::min(minZ, point.ground); maxZ = std::max(maxZ, point.ground); }
+      if (point.hasGround) minZ = std::min(minZ, point.ground);
     }
     if (!std::isfinite(minZ)) {
       setStatus("Surface profile unavailable: alignment has no covered stations.");
-      continue; // preserve the last good graph while the source is unavailable
+      continue;
     }
     setStatus("");
-    eraseEntities(profile.viewEntityIds);
-    profile.viewEntityIds.clear(); profile.stations = std::move(stations); profile.elevations = std::move(elevations);
+    profile.stations = std::move(stations);
+    profile.elevations = std::move(elevations);
     changed = true;
-    const size_t firstLine = st.drawing.userLineAttrs.size();
-    auto addLine = [&](double x0, double y0, double x1, double y1) {
-      st.drawing.pushLine(CadLineRecord{x0, y0, 0.0, x1, y1, 0.0});
-      EntityAttributes attrs = MakeNewEntityAttrs(st);
-      attrs.id = st.nextEntityId++;
-      st.drawing.userLineAttrs.push_back(std::move(attrs));
-    };
-    const double endX = profile.viewX + profile.stations.back() * profile.horizontalScale;
-    const double graphHeight = std::max(0.1, (maxZ - minZ) * profile.verticalScale);
-    addLine(profile.viewX, profile.viewY, endX, profile.viewY); // station axis
-    addLine(profile.viewX, profile.viewY, profile.viewX, profile.viewY + graphHeight); // elevation axis
-    for (size_t i = 1; i < profile.stations.size(); ++i) {
-      if (!std::isfinite(profile.elevations[i - 1]) || !std::isfinite(profile.elevations[i])) continue;
-      addLine(profile.viewX + profile.stations[i - 1] * profile.horizontalScale,
-              profile.viewY + (profile.elevations[i - 1] - minZ) * profile.verticalScale,
-              profile.viewX + profile.stations[i] * profile.horizontalScale,
-              profile.viewY + (profile.elevations[i] - minZ) * profile.verticalScale);
+    updatedIndices.push_back(pi);
+  }
+  if (!updatedIndices.empty()) {
+    std::vector<bool> toRebuild(st.drawing.surfaceProfiles.size(), false);
+    for (size_t ui : updatedIndices) {
+      toRebuild[ui] = true;
+      for (size_t j = 0; j < st.drawing.surfaceProfiles.size(); ++j) {
+        if (SameProfileViewFrame(st.drawing.surfaceProfiles[ui], st.drawing.surfaceProfiles[j]))
+          toRebuild[j] = true;
+      }
     }
-    EnsureEntityIds(st);
-    for (size_t i = firstLine; i < st.drawing.userLineAttrs.size(); ++i) profile.viewEntityIds.push_back(st.drawing.userLineAttrs[i].id);
+    for (size_t j = 0; j < st.drawing.surfaceProfiles.size(); ++j) {
+      if (toRebuild[j]) RebuildProfileViewGeometry(st, j);
+    }
     if (invalidateCache) BumpCadGpuCache(st);
   }
   return changed;
@@ -1857,7 +2053,7 @@ void RunSurfaceVisibility(AppCommandState& st, const std::string& args, std::vec
 void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::vector<std::string> f = SplitCommaFields(args);
   if (f.size() < 2) {
-    log.push_back("SURFLABEL — usage: SURFLABEL <surface>, SPOT, x, y | SLOPE, x1, y1, x2, y2 | CONTOUR, elevation, x, y | CONTOUR, elevation|MAJOR, GUIDE, x1, y1, ... | WATERSHED | AUTO. Leave the coordinates off to click them.");
+    log.push_back("SURFLABEL — usage: SURFLABEL <surface>, SPOT, x, y | GRID, [x0, y0, x1, y1,] dx, dy [, decimals] | SLOPE, x1, y1, x2, y2 | CONTOUR, elevation, x, y | CONTOUR, elevation|MAJOR, GUIDE, x1, y1, ... | WATERSHED | AUTO. Leave the coordinates off to click them.");
     return;
   }
   const int si = FindSurfaceIndex(st, StringUtil::trimCopy(f[0]));
@@ -1954,6 +2150,55 @@ void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<s
       }
     }
     if (anchors.empty()) { log.push_back("SURFLABEL — guide does not cross the requested contour on surface \"" + surface.name + "\"."); return; }
+  } else if (kind == "grid" && (f.size() == 4 || f.size() == 5 || f.size() == 8 || f.size() == 9)) {
+    double dx = 0.0, dy = 0.0, x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
+    int decimals = surface.isVolumeSurface() ? 0 : st.displayLinearPrecision;
+    const bool customBounds = (f.size() == 8 || f.size() == 9);
+    if (customBounds) {
+      double wx0 = 0.0, wy0 = 0.0, wx1 = 0.0, wy1 = 0.0, decD = decimals;
+      if (!parse(2, &wx0) || !parse(3, &wy0) || !parse(4, &wx1) || !parse(5, &wy1) || !parse(6, &dx) || !parse(7, &dy) ||
+          (f.size() == 9 && !parse(8, &decD))) {
+        log.push_back("SURFLABEL — grid bounds and spacing must be finite numbers."); return;
+      }
+      if (f.size() == 9) decimals = std::clamp(static_cast<int>(std::lround(decD)), 0, 6);
+      const auto p0 = local(wx0, wy0), p1 = local(wx1, wy1);
+      x0 = std::min(p0.first, p1.first); x1 = std::max(p0.first, p1.first);
+      y0 = std::min(p0.second, p1.second); y1 = std::max(p0.second, p1.second);
+    } else {
+      double decD = decimals;
+      if (!parse(2, &dx) || !parse(3, &dy) || (f.size() == 5 && !parse(4, &decD))) {
+        log.push_back("SURFLABEL — grid X and Y spacing must be finite numbers."); return;
+      }
+      if (f.size() == 5) decimals = std::clamp(static_cast<int>(std::lround(decD)), 0, 6);
+      x0 = std::numeric_limits<double>::infinity(); y0 = x0;
+      x1 = -x0; y1 = -x0;
+      for (size_t vi = 0; vi + 2 < surface.tin->vertsXyz.size(); vi += 3) {
+        x0 = std::min(x0, surface.tin->vertsXyz[vi]);
+        x1 = std::max(x1, surface.tin->vertsXyz[vi]);
+        y0 = std::min(y0, surface.tin->vertsXyz[vi + 1]);
+        y1 = std::max(y1, surface.tin->vertsXyz[vi + 1]);
+      }
+    }
+    if (dx <= 0.0 || dy <= 0.0) { log.push_back("SURFLABEL — grid spacing must be positive."); return; }
+    const double startX = std::ceil(x0 / dx) * dx;
+    const double startY = std::ceil(y0 / dy) * dy;
+    const double estCols = std::max(0.0, std::floor((x1 - startX) / dx) + 1.0);
+    const double estRows = std::max(0.0, std::floor((y1 - startY) / dy) + 1.0);
+    if (estCols * estRows > 10000.0) {
+      log.push_back("SURFLABEL — grid spacing is too small for this surface extent (increase X/Y spacing)."); return;
+    }
+    for (double gy = startY; gy <= y1 + 1.0e-6; gy += dy) {
+      for (double gx = startX; gx <= x1 + 1.0e-6; gx += dx) {
+        double z = 0.0;
+        if (query(gx, gy, &z)) {
+          values.push_back({gx, gy, static_cast<double>(decimals)});
+          anchors.push_back({gx, gy});
+          if (values.size() >= 2500) break;
+        }
+      }
+      if (values.size() >= 2500) break;
+    }
+    if (anchors.empty()) { log.push_back("SURFLABEL — no grid intersections fell inside surface \"" + surface.name + "\"."); return; }
   } else if (kind == "watershed" && f.size() == 2) {
     const WatershedResult watersheds = ComputeWatershed(surface.tin->vertsXyz, surface.tin->indices);
     if (!watersheds.ok || watersheds.basins.empty()) { log.push_back("SURFLABEL — no watershed basins are available on surface \"" + surface.name + "\"."); return; }
@@ -1961,7 +2206,7 @@ void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<s
       values.push_back({basin.drainX,basin.drainY}); anchors.push_back({basin.drainX,basin.drainY});
     }
   } else {
-    log.push_back("SURFLABEL — choose SPOT, SLOPE, CONTOUR, or WATERSHED with the documented arguments."); return;
+    log.push_back("SURFLABEL — choose SPOT, GRID, SLOPE, CONTOUR, or WATERSHED with the documented arguments."); return;
   }
   EnsureEntityIds(st);
   if (static_cast<size_t>(si) >= st.drawing.cadSurfaceAttrs.size() || st.drawing.cadSurfaceAttrs[static_cast<size_t>(si)].id == 0) {
@@ -1972,9 +2217,18 @@ void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<s
     CadAnnotation label;
     label.insX = anchors[i].first; label.insY = anchors[i].second;
     label.surfaceLabelForId = st.drawing.cadSurfaceAttrs[static_cast<size_t>(si)].id;
-    label.surfaceLabelKind = kind == "spot" ? 1 : kind == "slope" ? 2 : kind == "contour" ? 3 : 4;
+    label.surfaceLabelKind = kind == "spot" ? 1 : kind == "grid" ? kGridSpotLabelKind : kind == "slope" ? 2 : kind == "contour" ? 3 : 4;
     label.surfaceLabelValues = values[i];
     label.plottedHeightInches = st.drawing.defaultPlottedTextHeightInches;
+    if (kind == "grid") {
+      double dx = 20.0, dy = 20.0;
+      const size_t spIx = (f.size() == 8 || f.size() == 9) ? 6 : 2;
+      parse(spIx, &dx); parse(spIx + 1, &dy);
+      const double modelPerInch = std::max(1.0, static_cast<double>(st.drawing.modelUnitsPerPlottedInch));
+      const double maxCellH = std::min(dx, dy) * 0.28 / modelPerInch;
+      label.plottedHeightInches = std::clamp(std::min(st.drawing.defaultPlottedTextHeightInches, maxCellH), 0.04, 0.25);
+      label.bold = surface.isVolumeSurface();
+    }
     StampActiveTextStyleOnNewText(st, label);
     st.drawing.cadAnnotations.push_back(std::move(label));
     st.drawing.cadAnnotationAttrs.push_back(MakeNewEntityAttrs(st));

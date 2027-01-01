@@ -1320,7 +1320,8 @@ void EditorWindow::BuildRibbonPages() {
             add("Line of Sight", "@surfaceVisibilityLos");
             add("Zone of Visual Influence", "@surfaceVisibilityZvi");
           } else if (id == "##TsAddLabels") {
-            add("Spot Elevation", "@surfaceLabelSpot"); add("Slope", "@surfaceLabelSlope");
+            add("Spot Elevation", "@surfaceLabelSpot"); add("Spot Elevations on Grid...", "@surfaceLabelGrid");
+            add("Slope", "@surfaceLabelSlope");
             add("Contour Elevation", "@surfaceLabelContour"); add("Contours Along a Line", "@surfaceLabelContourLine"); add("Watershed Areas", "@surfaceLabelWatershed");
           } else if (id == "##TsAddLegend") {
             add("Elevation Ranges", "@surfaceLegendElevation"); add("Slope Ranges", "@surfaceLegendSlope");
@@ -2198,6 +2199,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
   // These ask for their points in the drawing, so each starts clear of any command still running.
   else if (command == "@surfaceVisibilityLos" && surface >= 0) Submit(Text(("SURFACEVISIBILITY " + surfaceField + ", LOS").c_str()));
   else if (command == "@surfaceVisibilityZvi" && surface >= 0) Submit(Text(("SURFACEVISIBILITY " + surfaceField + ", ZVI").c_str()));
+  else if (command == "@surfaceLabelGrid" && surface >= 0) ShowSurfaceSpotGrid(surface);
   else if (command == "@surfaceLabelContourLine" && surface >= 0) Submit(Text(("SURFLABEL " + surfaceField + ", CONTOUR, GUIDE").c_str()));
   else if (command.startsWith("@surfaceLabel") && surface >= 0)
     Submit(Text(("SURFLABEL " + surfaceField + ", ").c_str()) + command.mid(QString("@surfaceLabel").size()).toUpper());
@@ -2219,13 +2221,8 @@ void EditorWindow::RunRibbonAction(const QString& id) {
   else if (command == "@surfaceAddPoint" && surface >= 0) StartSurfAddPointCommand(m_State, surfaceName, m_Log);
   else if (command == "@surfaceDeletePoint" && surface >= 0) StartSurfDelPointCommand(m_State, surfaceName, m_Log);
   else if (command == "@surfaceMovePoint" && surface >= 0) StartSurfMovePointCommand(m_State, surfaceName, m_Log);
-  else if (command == "@surfaceCreateProfile" && surface >= 0) {
-    bool accepted = false;
-    const QString values = QInputDialog::getText(this, "Create surface profile",
-        "alignment name, profile name, interval, view X, view Y, horizontal scale, vertical scale",
-        QLineEdit::Normal, {}, &accepted);
-    if (accepted) Submit(Text(("CREATEPROFILEFROMSURFACE " + surfaceField + ", " + values.toStdString()).c_str()));
-  }
+  else if (command == "@createSurfaceProfile") ShowCreateSurfaceProfile(surface);
+  else if (command == "@surfaceCreateProfile") ShowCreateSurfaceProfile(surface);
   else if (command == "@surfaceDataShortcut") {
     QMessageBox chooser(QMessageBox::Question, "Surface data shortcut", "Choose a project shortcut action",
                         QMessageBox::NoButton, this);

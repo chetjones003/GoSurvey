@@ -461,6 +461,54 @@ void RunAnalysisBands(AppCommandState& cmd, int si, int count, std::vector<std::
   PushUndoSnapshot(cmd, "Surface analysis ranges");
   SurfaceStyle& st = OwnStyle(cmd, si, log);
   const SurfaceAnalysisMode mode = st.analysisMode == SurfaceAnalysisMode::None ? SurfaceAnalysisMode::Elevation : st.analysisMode;
+  st.analysisMode = mode;
+  st.bands.clear();
+
+  // Volume surfaces default to rounded cut/fill intervals anchored strictly at 0.0 with graduated
+  // pastel-to-deep red (cut) and green (fill) fills matching standard earthwork exhibits.
+  if (surface.isVolumeSurface() && mode == SurfaceAnalysisMode::Elevation) {
+    const double cutMax = std::max(0.0, -lo);
+    const double fillMax = std::max(0.0, hi);
+    const double maxTotal = cutMax + fillMax;
+    static constexpr double kSteps[] = {0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0};
+    double step = maxTotal < 1.5 ? 0.5 : 1.0;
+    const int targetMaxBands = std::max(n, 2);
+    for (double candidate : kSteps) {
+      if (candidate < step) continue;
+      const int cBands = cutMax > 1.0e-6 ? std::max(1, static_cast<int>(std::ceil(cutMax / candidate))) : 0;
+      const int fBands = fillMax > 1.0e-6 ? std::max(1, static_cast<int>(std::ceil(fillMax / candidate))) : 0;
+      step = candidate;
+      if (cBands + fBands <= targetMaxBands) break;
+    }
+    const int nCut = cutMax > 1.0e-6 ? std::max(1, static_cast<int>(std::ceil(cutMax / step))) : 0;
+    const int nFill = fillMax > 1.0e-6 ? std::max(1, static_cast<int>(std::ceil(fillMax / step))) : 0;
+    auto hexLerp = [](int r0, int g0, int b0, int r1, int g1, int b1, double t) {
+      const double u = std::clamp(t, 0.0, 1.0);
+      const int r = static_cast<int>(std::lround(r0 + (r1 - r0) * u));
+      const int g = static_cast<int>(std::lround(g0 + (g1 - g0) * u));
+      const int b = static_cast<int>(std::lround(b0 + (b1 - b0) * u));
+      char buf[16];
+      std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", r, g, b);
+      return std::string(buf);
+    };
+    // Cut bands: deepest cut (-(nCut-1)*step) up to 0.0, deepest crimson -> soft pink near zero.
+    for (int i = nCut - 1; i >= 0; --i) {
+      const double upper = i == 0 ? 0.0 : -static_cast<double>(i) * step;
+      const double depthT = nCut <= 1 ? 0.35 : static_cast<double>(i) / static_cast<double>(nCut - 1);
+      st.bands.push_back({upper, hexLerp(0xF7, 0xC6, 0xC6, 0xD6, 0x45, 0x45, depthT)});
+    }
+    // Fill bands: +step up to +nFill*step, soft mint near zero -> rich emerald at deepest fill.
+    for (int i = 1; i <= nFill; ++i) {
+      const double upper = static_cast<double>(i) * step;
+      const double depthT = nFill <= 1 ? 0.35 : static_cast<double>(i - 1) / static_cast<double>(nFill - 1);
+      st.bands.push_back({upper, hexLerp(0xC2, 0xEB, 0xC2, 0x3A, 0xA3, 0x4E, depthT)});
+    }
+    if (st.bands.empty())
+      st.bands.push_back({0.0, "#D1D5DB"});
+    BumpCadGpuCache(cmd);
+    return;
+  }
+
   std::vector<double> bounds;
   if (mode == SurfaceAnalysisMode::Slope || mode == SurfaceAnalysisMode::SlopeAngle) {
     bounds = EqualCountBounds(SortedAnalysisValues(*surface.tin, mode), n);
@@ -474,8 +522,6 @@ void RunAnalysisBands(AppCommandState& cmd, int si, int count, std::vector<std::
     for (int i = 1; i <= n; ++i)
       bounds.push_back(lo + (hi - lo) * (static_cast<double>(i) / static_cast<double>(n)));
   }
-  st.analysisMode = mode;
-  st.bands.clear();
   for (size_t i = 0; i < bounds.size(); ++i)
     st.bands.push_back({bounds[i], kBandPalette[i % 8]});
   BumpCadGpuCache(cmd);

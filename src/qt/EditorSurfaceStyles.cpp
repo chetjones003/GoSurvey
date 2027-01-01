@@ -18,6 +18,7 @@
 #include "SurfaceStyle.hpp"
 
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QDialog>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -361,7 +362,7 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
         editor->table->setCellWidget(row, 0, bound);
         auto* color = new QComboBox(editor->table);
         color->setObjectName(QString("surfaceStyleBandColor_%1_%2").arg(key).arg(row));
-        surfaceui::FillColorCombo(color, (*bands)[static_cast<size_t>(row)].color);
+        surfaceui::FillColorCombo(color, (*bands)[static_cast<size_t>(row)].color, /*allowCustom=*/true);
         editor->table->setCellWidget(row, 1, color);
         auto* remove = new QPushButton("Remove", editor->table);
         remove->setObjectName(QString("surfaceStyleRemoveBand_%1_%2").arg(key).arg(row));
@@ -378,7 +379,18 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
         QObject::connect(color, &QComboBox::activated, editor->table, [editor, row, color, &touch](int index) {
           std::vector<SurfaceBand>* list = editor->get();
           if (row >= static_cast<int>(list->size())) return;
-          (*list)[static_cast<size_t>(row)].color = S(color->itemData(index).toString());
+          const QString selected = color->itemData(index).toString();
+          if (selected == QLatin1String(surfaceui::kCustomColorSentinel)) {
+            const QColor initial = surfaceui::StorageColor((*list)[static_cast<size_t>(row)].color);
+            const QColor picked = QColorDialog::getColor(initial, color, "Select band color");
+            if (!picked.isValid()) {
+              touch();
+              return;
+            }
+            (*list)[static_cast<size_t>(row)].color = S(picked.name(QColor::HexRgb).toUpper());
+          } else {
+            (*list)[static_cast<size_t>(row)].color = S(selected);
+          }
           touch();
         });
         QObject::connect(remove, &QPushButton::clicked, editor->table, [editor, row, &touch] {

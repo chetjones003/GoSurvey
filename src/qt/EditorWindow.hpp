@@ -371,6 +371,8 @@ private:
   void ShowQuickProfile();
   void ShowVolumes();
   void ShowSurfaceCrossings(int surfaceIndex);
+  void ShowSurfaceSpotGrid(int surfaceIndex);
+  void ShowCreateSurfaceProfile(int preferredSurfaceIndex = -1);
   void ShowSurfaceCoverageDock();
   void SyncSurfaceCoverageDock();
   void ShowFieldLegendDialog();
