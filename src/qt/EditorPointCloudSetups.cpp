@@ -117,7 +117,7 @@ public:
     const auto visitItem = [this](QListWidgetItem* item) { VisitSetup(m_List->row(item)); };
     connect(m_List, &QListWidget::itemClicked, this, visitItem);
     connect(m_List, &QListWidget::itemActivated, this, visitItem);
-    connect(m_Images, &QComboBox::currentIndexChanged, this, [this](int index) { SelectImage(index); });
+    connect(m_Images, &QComboBox::activated, this, [this](int index) { SelectImage(index); });
     connect(m_FullSize, &QCheckBox::toggled, m_Image, &SetupImageView::SetFullSize);
     connect(m_OverviewButton, &QPushButton::clicked, this, [this] {
       if (m_Overview && CanNavigate()) {
@@ -184,14 +184,16 @@ public:
         unavailable.append(tr("%1: reattach this E57 to browse its registered setups.").arg(source.fileName()));
       } else {
         for (const auto& setup : setups) {
-          const QString name = setup.name.empty() ? tr("Setup %1").arg(setup.number)
+          const QString name = setup.name.empty() ? (setup.placement ? tr("Setup %1") : tr("Scan %1")).arg(setup.number)
                                                   : QString::fromUtf8(setup.name.c_str());
           auto* item = new QListWidgetItem(tr("%1 · %2").arg(source.fileName(), name), m_List);
           item->setToolTip(item->text());
           const int scanRow = static_cast<int>(m_Rows.size());
           m_Rows.push_back({i, &setup, summary.sourceVersion, scanRow});
-          const auto& p = setup.placement.origin;
-          markers.push_back({i, cloud, {p[0], p[1], p[2]}});
+          if (setup.placement) {
+            const auto& p = setup.placement->origin;
+            markers.push_back({scanRow, i, cloud, {p[0], p[1], p[2]}});
+          }
           for (std::size_t imageIndex = 0; imageIndex < setup.images.size(); ++imageIndex) {
             const auto& image = setup.images[imageIndex];
             if (!image.panoramaPlacement) continue;
@@ -199,9 +201,10 @@ public:
                                                      : tr("Panorama · %1").arg(QString::fromUtf8(image.name.c_str()));
             auto* capture = new QListWidgetItem(QStringLiteral("    ") + label, m_List);
             capture->setToolTip(tr("%1 · %2").arg(name, label));
+            const int row = static_cast<int>(m_Rows.size());
             m_Rows.push_back({i, &setup, summary.sourceVersion, scanRow, static_cast<int>(imageIndex)});
             const auto& position = image.panoramaPlacement->origin;
-            markers.push_back({i, cloud, {position[0], position[1], position[2]}, true});
+            markers.push_back({row, i, cloud, {position[0], position[1], position[2]}, true});
           }
         }
       }
@@ -276,8 +279,8 @@ private:
   void VisitSetup(int row) {
     if (const auto* entry = CurrentSetup(row)) {
       const auto& pose = entry->imageIndex < 0 ? entry->setup->placement
-          : *entry->setup->images[entry->imageIndex].panoramaPlacement;
-      GoToSetup(*m_Clouds[entry->cloudIndex], pose);
+          : entry->setup->images[entry->imageIndex].panoramaPlacement;
+      if (pose) GoToSetup(*m_Clouds[entry->cloudIndex], *pose);
     }
   }
 
@@ -445,14 +448,14 @@ int EditorViewport::SetupMarkerAt(QPointF position) const {
   const Camera camera = CadViewCamera(m_State);
   int closest = -1;
   double distance = kMarkerRadius;
-  for (std::size_t i = 0; i < m_SetupMarkers.size(); ++i) {
-    const auto screen = SetupMarkerScreenPosition(m_SetupMarkers[i], camera);
+  for (const auto& marker : m_SetupMarkers) {
+    const auto screen = SetupMarkerScreenPosition(marker, camera);
     if (!screen) continue;
     const double candidate = QLineF(position, *screen).length();
-    const double radius = m_SetupMarkers[i].panorama ? kPanoramaMarkerRadius + 2.0 : kMarkerRadius;
+    const double radius = marker.panorama ? kPanoramaMarkerRadius + 2.0 : kMarkerRadius;
     if (candidate <= radius && candidate <= distance) {
       distance = candidate;
-      closest = static_cast<int>(i);
+      closest = marker.row;
     }
   }
   return closest;

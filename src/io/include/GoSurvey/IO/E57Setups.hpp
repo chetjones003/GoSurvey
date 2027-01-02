@@ -29,7 +29,7 @@ struct SetupImage {
 struct Setup {
   std::int64_t number = 0;  ///< One-based scan number in the source file.
   std::string name;
-  pointcloud::Placement placement;  ///< In the cache frame, in meters.
+  std::optional<pointcloud::Placement> placement;  ///< Recorded scanner pose in the cache frame.
   std::vector<SetupImage> images;
 };
 

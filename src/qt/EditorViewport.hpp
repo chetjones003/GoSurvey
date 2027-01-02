@@ -56,6 +56,7 @@ public:
   /// and pauses active command rubber-banding without cancelling the underlying command.
   bool pointPickSelectObject = false;
   struct SetupMarker {
+    int row;
     std::size_t cloudIndex;
     std::weak_ptr<const CadPointCloud> cloud;
     ray3d::Vec3 cachePosition;

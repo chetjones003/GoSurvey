@@ -126,6 +126,7 @@ TEST_CASE("E57 setup catalog locates scanners in the cache frame and associates 
     AddScan(writer, 2, first, "first");
     AddScan(writer, 2, second, "second");
     AddScan(writer, 2, e57::RigidBodyTransform::identity());
+    AddScan(writer, 2, e57::RigidBodyTransform::identity(), "unposed");
     e57::Image2D image;
     image.guid = "panorama";
     image.associatedData3DGuid = "second";
@@ -138,6 +139,10 @@ TEST_CASE("E57 setup catalog locates scanners in the cache frame and associates 
     const auto index = writer.NewImage2D(image);
     auto bytes = imageBytes;
     writer.WriteImage2DData(index, e57::ImageJPEG, e57::ProjectionSpherical, bytes.data(), 0, bytes.size());
+    image.guid = "unposed-panorama";
+    image.associatedData3DGuid = "unposed";
+    const auto unposedIndex = writer.NewImage2D(image);
+    writer.WriteImage2DData(unposedIndex, e57::ImageJPEG, e57::ProjectionSpherical, bytes.data(), 0, bytes.size());
     writer.Close();
   }
 
@@ -146,12 +151,14 @@ TEST_CASE("E57 setup catalog locates scanners in the cache frame and associates 
   REQUIRE(summary.readable);
   REQUIRE(summary.sourceVersion != 0);
   CHECK(summary.apart);
-  REQUIRE(setups.size() == 2);  // The scan with no recorded pose is omitted.
-  CHECK(setups[0].placement.isIdentity());
+  REQUIRE(setups.size() == 3);  // An unposed scan with no panorama position is omitted.
+  REQUIRE(setups[0].placement);
+  CHECK(setups[0].placement->isIdentity());
   CHECK(setups[0].images.empty());
-  CHECK(setups[1].placement.origin[0] == Approx(20));
-  CHECK(setups[1].placement.origin[1] == Approx(-10));
-  CHECK(setups[1].placement.origin[2] == Approx(3));
+  REQUIRE(setups[1].placement);
+  CHECK(setups[1].placement->origin[0] == Approx(20));
+  CHECK(setups[1].placement->origin[1] == Approx(-10));
+  CHECK(setups[1].placement->origin[2] == Approx(3));
   REQUIRE(setups[1].images.size() == 1);
   CHECK(setups[1].images[0].panorama);
   REQUIRE(setups[1].images[0].panoramaPlacement);
@@ -159,6 +166,10 @@ TEST_CASE("E57 setup catalog locates scanners in the cache frame and associates 
   CHECK(panorama.origin[0] == Approx(27));
   CHECK(panorama.origin[1] == Approx(-25));
   CHECK(panorama.origin[2] == Approx(7));
+  CHECK_FALSE(setups[2].placement);
+  REQUIRE(setups[2].images.size() == 1);
+  REQUIRE(setups[2].images[0].panoramaPlacement);
+  CHECK(setups[2].images[0].panoramaPlacement->origin[0] == Approx(27));
   CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0], summary.sourceVersion) == imageBytes);
   const std::uint64_t differentVersion = summary.sourceVersion == 1 ? 2 : 1;
   CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0], differentVersion).empty());

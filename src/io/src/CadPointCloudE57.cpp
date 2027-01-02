@@ -173,12 +173,14 @@ Setups ReadSetups(const std::string &pathUtf8, std::vector<Setup> *catalog) {
       else
         out.apart = out.apart || !(placed == out.first);
       if (catalog) {
+        std::optional<pointcloud::Placement> scannerPose;
         const auto &p = header.pose.translation;
         if (e57::StructureNode(reader.GetRawData3D().get(scan)).isDefined("pose") &&
             std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
-          if (!header.guid.empty()) byGuid.try_emplace(header.guid, entries.size());
-          entries.push_back({scan + 1, header.name, Relative(out.first, placed), {}});
+          scannerPose = Relative(out.first, placed);
         }
+        if (!header.guid.empty()) byGuid.try_emplace(header.guid, entries.size());
+        entries.push_back({scan + 1, header.name, scannerPose, {}});
       }
     }
     const std::int64_t imageCount = catalog ? reader.GetImage2DCount() : 0;
@@ -209,6 +211,10 @@ Setups ReadSetups(const std::string &pathUtf8, std::vector<Setup> *catalog) {
     reader.Close();
     if (catalog) {
       if (out.sourceVersion != pointcloudcache::SourceScanVersion(pathUtf8, false)) return {};
+      entries.erase(std::remove_if(entries.begin(), entries.end(), [](const Setup &setup) {
+        return !setup.placement && std::none_of(setup.images.begin(), setup.images.end(),
+            [](const SetupImage &image) { return image.panoramaPlacement.has_value(); });
+      }), entries.end());
       *catalog = std::move(entries);
     }
     out.readable = true;

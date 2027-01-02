@@ -57,14 +57,6 @@ TEST_CASE("Clicking an E57 setup visits the placed scanner and shows its embedde
     REQUIRE(buffer.open(QIODevice::WriteOnly));
     REQUIRE(photo.save(&buffer, "PNG"));
     auto png = buffer.data();
-    e57::Image2D image;
-    image.guid = "photo";
-    image.associatedData3DGuid = "second";
-    image.visualReferenceRepresentation.imageWidth = photo.width();
-    image.visualReferenceRepresentation.imageHeight = photo.height();
-    image.visualReferenceRepresentation.pngImageSize = png.size();
-    const auto index = writer.NewImage2D(image);
-    REQUIRE(writer.WriteImage2DData(index, e57::ImagePNG, e57::ProjectionVisual, png.data(), 0, png.size()) == png.size());
     for (int i = 0; i < 2; ++i) {
       e57::Image2D panorama;
       panorama.guid = "pano-" + std::to_string(i + 1);
@@ -80,6 +72,14 @@ TEST_CASE("Clicking an E57 setup visits the placed scanner and shows its embedde
       REQUIRE(writer.WriteImage2DData(panoIndex, e57::ImagePNG, e57::ProjectionSpherical,
                                      png.data(), 0, png.size()) == png.size());
     }
+    e57::Image2D image;
+    image.guid = "photo";
+    image.associatedData3DGuid = "second";
+    image.visualReferenceRepresentation.imageWidth = photo.width();
+    image.visualReferenceRepresentation.imageHeight = photo.height();
+    image.visualReferenceRepresentation.pngImageSize = png.size();
+    const auto index = writer.NewImage2D(image);
+    REQUIRE(writer.WriteImage2DData(index, e57::ImagePNG, e57::ProjectionVisual, png.data(), 0, png.size()) == png.size());
     writer.Close();
   }
 
@@ -139,6 +139,11 @@ TEST_CASE("Clicking an E57 setup visits the placed scanner and shows its embedde
   setups->itemClicked(setups->currentItem());
   CHECK(CadViewCamera(state).targetX == Catch::Approx(camera.targetX));
 
+  // Explicitly choosing the already-previewed panorama should still visit its pose.
+  REQUIRE(images->currentIndex() == 0);
+  images->activated(0);
+  CHECK(setups->currentRow() == 2);
+
   dock->findChild<QPushButton*>()->click();
   CHECK(CadViewCamera(state).projection == overview.projection);
   CHECK(CadViewCamera(state).targetY == overview.targetY);
@@ -154,7 +159,8 @@ TEST_CASE("Clicking an E57 setup visits the placed scanner and shows its embedde
   CHECK(capturedEye.y == Catch::Approx(32));
   CHECK(capturedEye.z == Catch::Approx(5));
 
-  images->setCurrentIndex(2);
+  images->setCurrentIndex(1);
+  images->activated(1);
   CHECK(setups->currentRow() == 3);
   CHECK(images->currentText().contains("pano-2"));
   const auto nextEye = CadViewCamera(state).ScreenRay(center.x(), center.y(), viewport->width(), viewport->height()).origin;
