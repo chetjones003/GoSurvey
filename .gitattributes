@@ -21,6 +21,8 @@ tests/fixtures/state-plane-points-expected.csv text eol=lf
 # --- Binary: never touch ---
 *.ico   binary
 *.dwg   binary
+*.gspdb binary
+*.pdf   binary
 *.png   binary
 *.pfb   binary
 *.shx   binary

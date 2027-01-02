@@ -1,0 +1,19 @@
+Lesson 10 Practice | GoSurvey PDF Viewer
+
+Open the Insert ribbon, choose PDF viewer, then open Maple Drive Plan.pdf.
+Work on page 1 for scale and measurement. The title block gives 1 in = 20 ft.
+The vertical boundary is 376 ft. Use the independent 496 ft boundary as a check.
+
+Open Pump House Slab.pdf for the audit. Enter the nominal 1 in = 10 ft scale
+first, then run Audit scale. Inspect the consensus and the remaining mismatch.
+Use a revision cloud and callout around the discrepancy and Save As to a new PDF.
+
+Compare Maple Drive Plan.pdf with Rev 1 on page 1.
+Compare Rev 1 with Rev 2 on page 2. Check the catch-basin schedule.
+Use Field redlines scan.pdf to practice matching the same two landmarks.
+
+For coordinate extraction, start from a new, active drawing and open page 2 of
+Maple Drive Plan.pdf. Box the drainage schedule, review the candidates and any
+skipped rows, then accept the points you intend to use. Zoom Extents if needed.
+
+All PDFs are demonstration files. Save markups to a new copy.

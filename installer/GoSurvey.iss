@@ -110,19 +110,13 @@ Type: filesandordirs; Name: "{app}\resources\blocks"
 Type: filesandordirs; Name: "{app}\resources\field-code-templates"
 ; The licence texts are rebuilt each release (REQ-520), so a licence removed between releases must not linger.
 Type: filesandordirs; Name: "{app}\licenses"
+; Rebuild the bundled tutorial samples tree on upgrade so older flat sample files do not linger beside the numbered lesson folders.
+Type: filesandordirs; Name: "{app}\samples"
 
 [Files]
 Source: "{#BuildDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\resources\*"; DestDir: "{app}\resources"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\samples\maple-topo.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
-Source: "..\samples\maple-day2.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
-Source: "..\samples\Site Design.dwg"; DestDir: "{app}\samples"; Flags: ignoreversion
-Source: "..\samples\Maple Drive Plat.pdf"; DestDir: "{app}\samples"; Flags: ignoreversion
-Source: "..\samples\topo-site-clean.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
-Source: "..\samples\topo-site-field-review-test.csv"; DestDir: "{app}\samples"; Flags: ignoreversion
-Source: "..\samples\maple-control.rw5"; DestDir: "{app}\samples"; Flags: ignoreversion
-Source: "..\samples\road-control.rw5"; DestDir: "{app}\samples"; Flags: ignoreversion
-Source: "..\samples\riverside-network.dat"; DestDir: "{app}\samples"; Flags: ignoreversion
+Source: "..\samples\*"; DestDir: "{app}\samples"; Flags: ignoreversion recursesubdirs
 Source: "{#BuildDir}\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; Qt6Test.dll is not part of the app; tools/verify-qt-deployment.ps1 excludes it from the deployed set too.
 Source: "{#BuildDir}\*.dll"; DestDir: "{app}"; Excludes: "Qt6Test.dll"; Flags: ignoreversion

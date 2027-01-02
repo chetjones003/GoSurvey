@@ -633,8 +633,8 @@ TEST_CASE("F2F workflow: sample site topo CSVs, APWA survey layer colors, and Fi
           "[f2f][review][workflow]") {
   const std::filesystem::path samplesDir =
       std::filesystem::path(__FILE__).parent_path().parent_path() / "samples";
-  const std::filesystem::path cleanCsv = samplesDir / "topo-site-clean.csv";
-  const std::filesystem::path qaCsv = samplesDir / "topo-site-field-review-test.csv";
+  const std::filesystem::path cleanCsv = samplesDir / "Lesson 4 Field to Finish" / "topo-site-clean.csv";
+  const std::filesystem::path qaCsv = samplesDir / "Lesson 5 Field Review and Raw Data" / "topo-site-field-review-test.csv";
   REQUIRE(std::filesystem::exists(cleanCsv));
   REQUIRE(std::filesystem::exists(qaCsv));
 
