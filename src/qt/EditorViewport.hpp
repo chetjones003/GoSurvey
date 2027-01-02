@@ -55,6 +55,14 @@ public:
   /// When true alongside pointPick, shows the select-objects pickbox cursor, highlights hovered objects,
   /// and pauses active command rubber-banding without cancelling the underlying command.
   bool pointPickSelectObject = false;
+  struct SetupMarker {
+    std::size_t cloudIndex;
+    std::weak_ptr<const CadPointCloud> cloud;
+    ray3d::Vec3 cachePosition;
+  };
+  void SetSetupMarkers(std::vector<SetupMarker> markers);
+  std::function<void(int)> setupMarkerClicked;
+  void SetModelCamera(const Camera& camera);
   /// The opposite corner a typed Length / Width gives RECT (storage space); drawn to in place of the cursor.
   std::optional<ray3d::Vec3> draftCorner;
   void SetOrientation(float azimuth, float elevation);
@@ -97,6 +105,9 @@ private:
   void PaintViewportFrame(int width, int height, bool thumbnail, const QElapsedTimer& frameTimer);
   void CaptureRecentDrawingThumbnail(QPainter& painter, int width, int height, const QColor& background);
   void DrawCursor(QPainter& painter);
+  void DrawSetupMarkers(QPainter& painter) const;
+  [[nodiscard]] std::optional<QPointF> SetupMarkerScreenPosition(const SetupMarker& marker, const Camera& camera) const;
+  [[nodiscard]] int SetupMarkerAt(QPointF position) const;
   /// The crosshair is drawn on a snap or tracking point instead of under the pointer.
   [[nodiscard]] bool CursorHeldOnPoint() const;
   /// The crosshair as an operating-system cursor, which moves with the mouse and not with the next frame.
@@ -232,6 +243,8 @@ private:
   void BuildViewControls();
   QWidget* m_ViewControls = nullptr;
   bool m_CubePressed = false;  ///< The press in progress was consumed by the ViewCube.
+  int m_PressedSetupMarker = -1;
+  std::vector<SetupMarker> m_SetupMarkers;
   std::size_t m_LastMapLogSize = 0;
   int m_LastCaptureGathered = -1;
   int m_LastCaptureTotal = -1;

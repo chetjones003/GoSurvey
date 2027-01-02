@@ -220,6 +220,7 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   else if ((verb.startsWith("POINTCLOUDATTACH ") || verb.startsWith("IMPORTPOINTCLOUD ")) && ActiveDrawingReadOnly())
     QMessageBox::information(this, "Attach Point Cloud", "This drawing is read-only. No point cloud was attached.");
   else if (verb == "POINTCLOUDCLASSES" || verb == "PCCLASSES") ShowPointCloudClasses();
+  else if (verb == "POINTCLOUDSETUPS" || verb == "PCSETUPS") ShowPointCloudSetups();
   else if (verb == "POINTCLOUDGROUND" || verb == "PCGROUND") ShowPointCloudGround();
   else if (verb == "POINTCLOUDSURFACE" || verb == "PCSURFACE") ShowPointCloudSurface();
   else if (verb == "POINTCLOUDPOINT" || verb == "PCPOINT") ShowPointCloudPoint();

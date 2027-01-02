@@ -407,6 +407,7 @@ private:
   void ServicePointCloudImport();
   // Issue #1953: a scan's classes, and the tools that work on a whole scan.
   void ShowPointCloudClasses();
+  void ShowPointCloudSetups();
   void ShowPointCloudGround();
   /// Settings of a new surface from the scan, or of the one at \p surfaceIndex, which is linked to a scan.
   void ShowPointCloudSurface(int surfaceIndex = -1);

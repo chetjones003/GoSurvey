@@ -12,6 +12,19 @@ visible one when none is selected.
 [[Commands/pointcloudattach]] reads E57, LAS, LAZ, PTS and PTX files. To write points out, use
 [[Commands/exportlas]], [[Commands/exportlaz]], [[Commands/exportpts]] or [[Commands/exportptx]].
 
+## Visit scanner setups
+
+In Model space, select an E57 cloud and choose **Scanner Setups** on the **Point Cloud** tab, or run
+`POINTCLOUDSETUPS`. The markers and list show the scanner positions recorded in the visible E57 clouds.
+Click a marker or choose a setup in the list to move the drawing camera to that scanner position.
+
+Use the image menu to switch between linked photos and panoramas. Panoramas are displayed as flat images.
+**Actual size** lets you scroll through the image at its loaded resolution. Choose **Return to overview**
+to restore the view you had before visiting a setup.
+
+Keep the source E57 available. If GoSurvey reports that an older attachment has stacked setups,
+reattach the E57 to browse its registered positions.
+
 ## Put a scan where it belongs
 
 [[Commands/pointcloudfit]] moves a scan onto control points, or onto another scan, and tells how far off it is at each. Do this

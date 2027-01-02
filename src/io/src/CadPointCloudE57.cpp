@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <unordered_map>
 
 namespace pointcloud_e57 {
 
@@ -151,12 +152,15 @@ std::int64_t QuickPointCountEstimate(const std::string &pathUtf8) {
   }
 }
 
-Setups ReadSetups(const std::string &pathUtf8) {
+Setups ReadSetups(const std::string &pathUtf8, std::vector<Setup> *catalog) {
   Setups out;
+  if (catalog) catalog->clear();
   if (pathUtf8.empty()) return out;
   try {
     e57::Reader reader(pathUtf8, e57::ReaderOptions{});
     if (!reader.IsOpen()) return out;
+    std::vector<Setup> entries;
+    std::unordered_map<std::string, std::size_t> byGuid;
     const std::int64_t scanCount = reader.GetData3DCount();
     for (std::int64_t scan = 0; scan < scanCount; ++scan) {
       e57::Data3D header;
@@ -166,12 +170,60 @@ Setups ReadSetups(const std::string &pathUtf8) {
         out.first = placed;
       else
         out.apart = out.apart || !(placed == out.first);
+      if (catalog) {
+        const auto &p = header.pose.translation;
+        if (e57::StructureNode(reader.GetRawData3D().get(scan)).isDefined("pose") &&
+            std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+          if (!header.guid.empty()) byGuid.try_emplace(header.guid, entries.size());
+          entries.push_back({scan + 1, header.name, Relative(out.first, placed), {}});
+        }
+      }
+    }
+    if (!byGuid.empty()) {
+      for (std::int64_t i = 0, count = reader.GetImage2DCount(); i < count; ++i) {
+        try {
+          e57::Image2D image;
+          if (!reader.ReadImage2D(i, image)) continue;
+          const auto match = byGuid.find(image.associatedData3DGuid);
+          if (match == byGuid.end()) continue;
+          const bool panorama = image.sphericalRepresentation.jpegImageSize > 0 ||
+                                image.sphericalRepresentation.pngImageSize > 0 ||
+                                image.cylindricalRepresentation.jpegImageSize > 0 ||
+                                image.cylindricalRepresentation.pngImageSize > 0;
+          entries[match->second].images.push_back({i, image.guid, image.name, panorama});
+        } catch (const e57::E57Exception &) {
+          // An unreadable image header should not hide any of the scanner positions.
+        }
+      }
     }
     reader.Close();
+    if (catalog) *catalog = std::move(entries);
+    out.readable = true;
   } catch (...) {
     return {};
   }
   return out;
+}
+
+std::vector<std::uint8_t> ReadSetupImage(const std::string &pathUtf8, const SetupImage &image) {
+  try {
+    e57::Reader reader(pathUtf8, e57::ReaderOptions{});
+    if (!reader.IsOpen() || image.index < 0 || image.index >= reader.GetImage2DCount()) return {};
+    e57::Image2D header;
+    if (!reader.ReadImage2D(image.index, header) || header.guid != image.guid) return {};
+    e57::Image2DProjection projection;
+    e57::Image2DType type, mask, visual;
+    std::int64_t width = 0, height = 0, bytes = 0;
+    if (!reader.GetImage2DSizes(image.index, projection, type, width, height, bytes, mask, visual) ||
+        (type != e57::ImageJPEG && type != e57::ImagePNG) ||
+        bytes <= 0 || bytes > 128 * 1024 * 1024)
+      return {};
+    std::vector<std::uint8_t> data(static_cast<std::size_t>(bytes));
+    if (reader.ReadImage2DData(image.index, projection, type, data.data(), 0, bytes) != bytes) return {};
+    return data;
+  } catch (...) {
+    return {};
+  }
 }
 
 bool StreamE57File(const std::string &pathUtf8, std::int64_t chunkPointBudget,

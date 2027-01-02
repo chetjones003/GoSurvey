@@ -2,8 +2,10 @@
 
 #include "GoSurvey/PointCloud/Placement.hpp"
 
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pointcloud_e57 {
 
@@ -11,6 +13,21 @@ namespace pointcloud_e57 {
 struct Setups {
   pointcloud::Placement first;  ///< of the first scan
   bool apart = false;           ///< another one stands elsewhere
+  bool readable = false;
+};
+
+struct SetupImage {
+  std::int64_t index = 0;
+  std::string guid;
+  std::string name;
+  bool panorama = false;
+};
+
+struct Setup {
+  std::int64_t number = 0;  ///< One-based scan number in the source file.
+  std::string name;
+  pointcloud::Placement placement;  ///< In the cache frame, in meters.
+  std::vector<SetupImage> images;
 };
 
 /// Added to the name of a file for its cache when \ref Setups::apart, instead of `.gscloud`. The cache of that name has the setups
@@ -24,7 +41,10 @@ inline constexpr char kPlacedCacheSuffix[] = ".gscloud.setups.gscloud";
   return cachePath.size() >= suffix.size() && cachePath.compare(cachePath.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-/// Reads only the headers. A file that cannot be read gives what a file without positions does.
-[[nodiscard]] Setups ReadSetups(const std::string &pathUtf8);
+/// Reads only the headers. When requested, lists recorded scanner poses and associated embedded images.
+[[nodiscard]] Setups ReadSetups(const std::string &pathUtf8, std::vector<Setup> *catalog = nullptr);
+
+/// Reads a single embedded JPEG or PNG. An unavailable or oversized image gives an empty result.
+[[nodiscard]] std::vector<std::uint8_t> ReadSetupImage(const std::string &pathUtf8, const SetupImage &image);
 
 }  // namespace pointcloud_e57

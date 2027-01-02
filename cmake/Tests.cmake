@@ -108,10 +108,12 @@ if(GOSURVEY_BUILD_FULL_TESTS AND GOSURVEY_BUILD_APP)
   add_executable(GoSurveyQtTests
     tests/qt/PropertiesPanelMeasurementTests.cpp
     tests/qt/FieldReviewPanelTests.cpp
+    tests/qt/PointCloudSetupTests.cpp
     tests/qt/CustomToolbarTests.cpp
     tests/qt/FilePickerTests.cpp)
   target_include_directories(GoSurveyQtTests PRIVATE src src/commands src/qt src/qt/include)
-  target_link_libraries(GoSurveyQtTests PRIVATE gosurvey_qt_frontend GoSurvey::Engine GoSurvey::OcrFontRaster Catch2::Catch2WithMain)
+  target_link_libraries(GoSurveyQtTests PRIVATE gosurvey_qt_frontend GoSurvey::Engine GoSurvey::OcrFontRaster
+    E57Format::E57Format Catch2::Catch2WithMain)
   target_compile_definitions(GoSurveyQtTests PRIVATE
     GOSURVEY_DEFAULT_TEMPLATE="${CMAKE_SOURCE_DIR}/resources/default-template.gst"
     GOSURVEY_CSMAP_DICTIONARY_DIR="$<TARGET_FILE_DIR:GoSurveyQt>/resources/csmap")
