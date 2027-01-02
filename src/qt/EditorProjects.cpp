@@ -201,6 +201,11 @@ LockChoice AskLockedProject(QWidget* parent, const QString& projectName, const g
 }
 
 EditorWindow::~EditorWindow() {
+  if (auto* setupsDock = findChild<QDockWidget*>("scannerSetupsDock")) {
+    m_Viewport->setupMarkerClicked = {};
+    setupsDock->disconnect();
+    delete setupsDock;
+  }
   if (auto* replayDock = findChild<QDockWidget*>("fieldReplayDock")) {
     replayDock->disconnect();
     delete replayDock;

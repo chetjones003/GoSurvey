@@ -143,6 +143,7 @@ TEST_CASE("E57 setup catalog locates scanners in the cache frame and associates 
   std::vector<pointcloud_e57::Setup> setups;
   const auto summary = pointcloud_e57::ReadSetups(path.string(), &setups);
   REQUIRE(summary.readable);
+  REQUIRE(summary.sourceVersion != 0);
   CHECK(summary.apart);
   REQUIRE(setups.size() == 2);  // The scan with no recorded pose is omitted.
   CHECK(setups[0].placement.isIdentity());
@@ -152,12 +153,14 @@ TEST_CASE("E57 setup catalog locates scanners in the cache frame and associates 
   CHECK(setups[1].placement.origin[2] == Approx(3));
   REQUIRE(setups[1].images.size() == 1);
   CHECK(setups[1].images[0].panorama);
-  CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0]) == imageBytes);
+  CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0], summary.sourceVersion) == imageBytes);
+  const std::uint64_t differentVersion = summary.sourceVersion == 1 ? 2 : 1;
+  CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0], differentVersion).empty());
   auto wrongImage = setups[1].images[0];
   wrongImage.guid = "changed";
-  CHECK(pointcloud_e57::ReadSetupImage(path.string(), wrongImage).empty());
+  CHECK(pointcloud_e57::ReadSetupImage(path.string(), wrongImage, summary.sourceVersion).empty());
   RemoveWithRetry(path);
-  CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0]).empty());
+  CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0], summary.sourceVersion).empty());
 }
 
 TEST_CASE("ReadE57File: a known-good fixture round-trips point count and XYZ",
@@ -238,6 +241,9 @@ TEST_CASE("An attached E57 is where its scans stood, in the units of the drawing
     CHECK(HasPointAt(in, cloud, 88080.0 * unitUsed, 434060.0 * unitUsed, 39.0 * unitUsed));
   };
   Attach(st, path);
+  std::vector<pointcloud_e57::Setup> setups;
+  const auto catalog = pointcloud_e57::ReadSetups(path.string(), &setups);
+  CHECK(catalog.sourceVersion == st.drawing.cadPointClouds.front()->scanVersion);
   inPlace(st, *st.drawing.cadPointClouds.front());
   CHECK(std::fabs(st.drawing.cadPointClouds.front()->placement.origin[1]) < 1000.0);  // near the drawing's own origin
   CHECK(st.pendingZoomExtents);

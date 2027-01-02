@@ -1,4 +1,5 @@
 #include "io/src/CadPointCloudE57.hpp"
+#include <GoSurvey/PointCloud/CacheStorage.hpp>
 
 #include <E57SimpleData.h>
 #include <E57SimpleReader.h>
@@ -157,6 +158,7 @@ Setups ReadSetups(const std::string &pathUtf8, std::vector<Setup> *catalog) {
   if (catalog) catalog->clear();
   if (pathUtf8.empty()) return out;
   try {
+    if (catalog) out.sourceVersion = pointcloudcache::SourceScanVersion(pathUtf8, false);
     e57::Reader reader(pathUtf8, e57::ReaderOptions{});
     if (!reader.IsOpen()) return out;
     std::vector<Setup> entries;
@@ -197,7 +199,10 @@ Setups ReadSetups(const std::string &pathUtf8, std::vector<Setup> *catalog) {
       }
     }
     reader.Close();
-    if (catalog) *catalog = std::move(entries);
+    if (catalog) {
+      if (out.sourceVersion != pointcloudcache::SourceScanVersion(pathUtf8, false)) return {};
+      *catalog = std::move(entries);
+    }
     out.readable = true;
   } catch (...) {
     return {};
@@ -205,8 +210,10 @@ Setups ReadSetups(const std::string &pathUtf8, std::vector<Setup> *catalog) {
   return out;
 }
 
-std::vector<std::uint8_t> ReadSetupImage(const std::string &pathUtf8, const SetupImage &image) {
+std::vector<std::uint8_t> ReadSetupImage(const std::string &pathUtf8, const SetupImage &image,
+                                       std::uint64_t sourceVersion) {
   try {
+    if (sourceVersion != 0 && sourceVersion != pointcloudcache::SourceScanVersion(pathUtf8, false)) return {};
     e57::Reader reader(pathUtf8, e57::ReaderOptions{});
     if (!reader.IsOpen() || image.index < 0 || image.index >= reader.GetImage2DCount()) return {};
     e57::Image2D header;

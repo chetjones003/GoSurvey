@@ -22,7 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <unordered_map>
+#include <map>
 
 namespace {
 
@@ -76,6 +76,7 @@ struct SetupCatalog {
 struct SetupRow {
   std::size_t cloudIndex;
   const pointcloud_e57::Setup* setup;
+  std::uint64_t sourceVersion;
 };
 
 class ScannerSetupsDock final : public QDockWidget {
@@ -110,6 +111,9 @@ public:
     contents->setMinimumWidth(270);
 
     connect(m_List, &QListWidget::currentRowChanged, this, [this](int row) { OpenSetup(row); });
+    const auto visitItem = [this](QListWidgetItem* item) { VisitSetup(m_List->row(item)); };
+    connect(m_List, &QListWidget::itemClicked, this, visitItem);
+    connect(m_List, &QListWidget::itemActivated, this, visitItem);
     connect(m_Images, &QComboBox::currentIndexChanged, this, [this](int index) { OpenImage(index); });
     connect(m_FullSize, &QCheckBox::toggled, m_Image, &SetupImageView::SetFullSize);
     connect(m_OverviewButton, &QPushButton::clicked, this, [this] {
@@ -121,10 +125,8 @@ public:
       }
     });
     m_Viewport.setupMarkerClicked = [this](int row) {
-      if (row == m_List->currentRow())
-        OpenSetup(row);
-      else
-        m_List->setCurrentRow(row);
+      m_List->setCurrentRow(row);
+      VisitSetup(row);
     };
     connect(this, &QDockWidget::visibilityChanged, this, [this](bool visible) {
       if (visible) Sync(true);
@@ -167,12 +169,14 @@ public:
       if (!cloud) continue;
       const QFileInfo source(QString::fromUtf8(cloud->sourcePath.c_str()));
       if (source.suffix().compare("e57", Qt::CaseInsensitive) != 0) continue;
-      auto [catalog, inserted] = m_Catalogs.try_emplace(cloud->sourcePath);
+      auto [catalog, inserted] = m_Catalogs.try_emplace({cloud->sourcePath, cloud->scanVersion});
       if (inserted)
         catalog->second.summary = pointcloud_e57::ReadSetups(cloud->sourcePath, &catalog->second.setups);
       const auto& [summary, setups] = catalog->second;
       if (!summary.readable) {
         unavailable.append(tr("%1: source E57 could not be read.").arg(source.fileName()));
+      } else if (cloud->scanVersion != 0 && summary.sourceVersion != cloud->scanVersion) {
+        unavailable.append(tr("%1: the source E57 has changed. Reattach it to browse its setups.").arg(source.fileName()));
       } else if (summary.apart && !pointcloud_e57::IsPlacedCache(cloud->cloudCachePath)) {
         unavailable.append(tr("%1: reattach this E57 to browse its registered setups.").arg(source.fileName()));
       } else {
@@ -181,7 +185,7 @@ public:
                                                   : QString::fromUtf8(setup.name.c_str());
           auto* item = new QListWidgetItem(tr("%1 · %2").arg(source.fileName(), name), m_List);
           item->setToolTip(item->text());
-          m_Rows.push_back({i, &setup});
+          m_Rows.push_back({i, &setup, summary.sourceVersion});
           const auto& p = setup.placement.origin;
           markers.push_back({i, cloud, {p[0], p[1], p[2]}});
         }
@@ -254,11 +258,15 @@ private:
     return &entry;
   }
 
+  void VisitSetup(int row) {
+    if (const auto* entry = CurrentSetup(row))
+      GoToSetup(*m_Clouds[entry->cloudIndex], entry->setup->placement);
+  }
+
   void OpenSetup(int row) {
     const QSignalBlocker block(m_Images);
     m_Images->clear();
     if (const auto* entry = CurrentSetup(row)) {
-      GoToSetup(*m_Clouds[entry->cloudIndex], entry->setup->placement);
       int number = 0;
       for (const auto& image : entry->setup->images) {
         ++number;
@@ -278,7 +286,8 @@ private:
       if (index < 0) {
         message = "This setup has no linked images.";
       } else if (static_cast<std::size_t>(index) < entry->setup->images.size()) {
-        const auto bytes = pointcloud_e57::ReadSetupImage(m_Clouds[entry->cloudIndex]->sourcePath, entry->setup->images[index]);
+        const auto bytes = pointcloud_e57::ReadSetupImage(m_Clouds[entry->cloudIndex]->sourcePath,
+                                                        entry->setup->images[index], entry->sourceVersion);
         QBuffer buffer;
         buffer.setData(QByteArray::fromRawData(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
         buffer.open(QIODevice::ReadOnly);
@@ -312,7 +321,7 @@ private:
   bool m_InModel = false;
   std::optional<Camera> m_Overview;
   std::vector<std::shared_ptr<const CadPointCloud>> m_Clouds;
-  std::unordered_map<std::string, SetupCatalog> m_Catalogs;
+  std::map<std::pair<std::string, std::uint64_t>, SetupCatalog> m_Catalogs;
   std::vector<SetupRow> m_Rows;
 };
 

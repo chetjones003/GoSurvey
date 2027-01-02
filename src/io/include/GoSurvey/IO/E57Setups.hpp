@@ -14,6 +14,7 @@ struct Setups {
   pointcloud::Placement first;  ///< of the first scan
   bool apart = false;           ///< another one stands elsewhere
   bool readable = false;
+  std::uint64_t sourceVersion = 0;  ///< Cache source version, populated when reading a catalog.
 };
 
 struct SetupImage {
@@ -45,6 +46,7 @@ inline constexpr char kPlacedCacheSuffix[] = ".gscloud.setups.gscloud";
 [[nodiscard]] Setups ReadSetups(const std::string &pathUtf8, std::vector<Setup> *catalog = nullptr);
 
 /// Reads a single embedded JPEG or PNG. An unavailable or oversized image gives an empty result.
-[[nodiscard]] std::vector<std::uint8_t> ReadSetupImage(const std::string &pathUtf8, const SetupImage &image);
+[[nodiscard]] std::vector<std::uint8_t> ReadSetupImage(const std::string &pathUtf8, const SetupImage &image,
+                                                      std::uint64_t sourceVersion);
 
 }  // namespace pointcloud_e57

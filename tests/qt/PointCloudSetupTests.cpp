@@ -14,16 +14,23 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 
+#include <cstdio>
+
 TEST_CASE("Clicking an E57 setup visits the placed scanner and shows its embedded image", "[qt][pointcloud-setups]") {
+  QStandardPaths::setTestModeEnabled(true);
+  QTemporaryDir folder;
+  REQUIRE(folder.isValid());
+  for (const char* variable : {"APPDATA", "LOCALAPPDATA"}) qputenv(variable, folder.path().toLocal8Bit());
   int argc = 1;
   char name[] = "GoSurveyQtTests";
   char* argv[] = {name, nullptr};
   std::unique_ptr<QApplication> app;
   if (!QApplication::instance()) app = std::make_unique<QApplication>(argc, argv);
-  QTemporaryDir folder;
-  REQUIRE(folder.isValid());
+  QApplication::setOrganizationName("GoSurveyTests");
+  QApplication::setApplicationName("PointCloudSetups");
   const auto path = folder.filePath("setups.e57").toUtf8().toStdString();
 
   {
@@ -63,8 +70,10 @@ TEST_CASE("Clicking an E57 setup visits the placed scanner and shows its embedde
 
   EditorWindow window;
   window.resize(1200, 800);
-  window.Submit("NEW");
   auto& state = window.State();
+  std::snprintf(state.defaultDrawingTemplatePathUtf8, sizeof(state.defaultDrawingTemplatePathUtf8),
+                "%s", GOSURVEY_DEFAULT_TEMPLATE);
+  window.Submit("NEW");
   REQUIRE(state.activeDrawingIdx > 0);
 
   auto cloud = std::make_shared<CadPointCloud>();
@@ -82,7 +91,9 @@ TEST_CASE("Clicking an E57 setup visits the placed scanner and shows its embedde
   QCoreApplication::processEvents();
   auto* dock = window.findChild<QDockWidget*>("scannerSetupsDock");
   REQUIRE(dock);
-  REQUIRE(dock->findChild<QListWidget*>()->count() == 2);
+  auto* setups = dock->findChild<QListWidget*>();
+  REQUIRE(setups);
+  REQUIRE(setups->count() == 2);
   auto* viewport = static_cast<EditorViewport*>(window.findChild<QOpenGLWidget*>());
   REQUIRE(viewport);
   const QPointF center = viewport->rect().center();
@@ -92,7 +103,7 @@ TEST_CASE("Clicking an E57 setup visits the placed scanner and shows its embedde
   QApplication::sendEvent(viewport, &press);
   QApplication::sendEvent(viewport, &release);
 
-  CHECK(dock->findChild<QListWidget*>()->currentRow() == 1);
+  REQUIRE(setups->currentRow() == 1);
   CHECK(dock->findChild<QComboBox*>()->count() == 1);
   const auto* image = dock->findChild<QScrollArea*>();
   REQUIRE(image);
@@ -104,7 +115,17 @@ TEST_CASE("Clicking an E57 setup visits the placed scanner and shows its embedde
   CHECK(eye.y == Catch::Approx(35));
   CHECK(eye.z == Catch::Approx(2));
 
+  state.viewportPanX += 100;
+  setups->itemClicked(setups->currentItem());
+  CHECK(CadViewCamera(state).targetX == Catch::Approx(camera.targetX));
+
   dock->findChild<QPushButton*>()->click();
   CHECK(CadViewCamera(state).projection == overview.projection);
   CHECK(CadViewCamera(state).targetY == overview.targetY);
+
+  auto staleCloud = std::make_shared<CadPointCloud>(*cloud);
+  staleCloud->scanVersion = 1;  // No longer the version of the source E57.
+  state.drawing.cadPointClouds[0] = staleCloud;
+  window.Submit("POINTCLOUDSETUPS");
+  CHECK(setups->count() == 0);
 }
