@@ -1,0 +1,36 @@
+Lesson 11 Practice | GoSurvey 3D Modeling
+
+Included drawings:
+1. Pump Foundation Finished.dwg
+   Completed concrete pump foundation (12 x 8 x 1.5 ft footing + 8 x 4 x 2 ft pedestal)
+   with four 1-ft deep anchor sleeves, four cast-in steel anchor bolts (rods, washers,
+   and 6-sided hex nuts), a through-wall conduit sleeve, chamfered top edges (0.1 ft),
+   and a filleted front corner (0.5 ft). Concrete solid volume: 206.4461 cu ft
+   (7.65 cu yd in the Surveyor Calculator).
+
+   Try these workflows on Pump Foundation Finished.dwg:
+   - Switch Visual Style to Shaded and explore View presets and the ViewCube.
+   - Run Section Plane across (0, 2.5) to (12, 2.5) to slice directly through the front
+     cast-in anchor bolts and the horizontal conduit sleeve. Press Delete to restore.
+   - Click the concrete foundation solid and run Mass Properties, then open the Surveyor
+     Calculator (Ctrl+8) to convert cubic feet to cubic yards (divide by 27).
+
+2. 3D Profiles Practice.dwg
+   Three ready-to-use 2D profiles arranged left to right for the Create panel:
+   - Left: Vertical half pipe flange + vertical centerline axis for Revolve (360 deg).
+   - Middle: 0.30 ft square profile + U-shaped rail path for Sweep.
+   - Right: 2 x 2 ft base square and 1 x 1 ft top square (2.5 ft up) for Loft.
+
+To build the foundation from scratch:
+- Start a new drawing, switch to the Modeling tab, and set Visual Style to Shaded.
+- Footing Box: (0,0,0), Length 12, Width 8, Height 1.5.
+- Pedestal Box: (2,2,1.5), Length 8, Width 4, Height 2 -> Union both solids.
+- Bolt sleeves: Cylinder at (2.5,2.5,2.5), R 0.15, H 1.5 -> Rectangular Array
+  (2 cols @ 7 ft, 2 rows @ 3 ft, 1 level) -> Subtract from foundation.
+- Cast-in anchor bolts: Cylinder rod at (2.5,2.5,2.5), R 0.08, H 1.65 + washer
+  Cylinder at (2.5,2.5,3.5), R 0.19, H 0.06 + extruded 6-sided hex nut (H 0.16)
+  -> Rectangular Array (2 cols @ 7 ft, 2 rows @ 3 ft, 1 level).
+- Conduit sleeve: View -> 3-Point UCS clicking the three corners of the front pedestal
+  wall, draw Circle (R 0.3) centered on the face, reset UCS to World, and Subtract.
+- Edges: Ctrl+click / Ctrl+Shift+click pedestal top edges -> Chamfer 0.1;
+  Ctrl+click front corner vertical edge -> Fillet 0.5.
