@@ -22,6 +22,10 @@ Use the image menu to switch between linked photos and panoramas. Panoramas are 
 **Actual size** lets you scroll through the image at its loaded resolution. Choose **Return to overview**
 to restore the view you had before visiting a setup.
 
+For mobile scans, one registered cloud can contain many panorama capture positions. Blue markers show
+the panorama positions recorded in the E57. Click a blue marker or choose its panorama to move the
+drawing camera to that capture position and open the matching image.
+
 Keep the source E57 available. If GoSurvey reports that an older attachment has stacked setups,
 reattach the E57 to browse its registered positions.
 

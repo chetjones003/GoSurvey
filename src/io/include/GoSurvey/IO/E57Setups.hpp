@@ -3,6 +3,7 @@
 #include "GoSurvey/PointCloud/Placement.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +23,7 @@ struct SetupImage {
   std::string guid;
   std::string name;
   bool panorama = false;
+  std::optional<pointcloud::Placement> panoramaPlacement;  ///< Camera pose in the cache frame, when recorded.
 };
 
 struct Setup {

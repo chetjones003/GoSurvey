@@ -59,6 +59,7 @@ public:
     std::size_t cloudIndex;
     std::weak_ptr<const CadPointCloud> cloud;
     ray3d::Vec3 cachePosition;
+    bool panorama = false;
   };
   void SetSetupMarkers(std::vector<SetupMarker> markers);
   std::function<void(int)> setupMarkerClicked;

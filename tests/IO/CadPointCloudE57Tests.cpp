@@ -129,6 +129,7 @@ TEST_CASE("E57 setup catalog locates scanners in the cache frame and associates 
     e57::Image2D image;
     image.guid = "panorama";
     image.associatedData3DGuid = "second";
+    image.pose.translation = {1025, 2027, 12};
     image.sphericalRepresentation.imageWidth = 4;
     image.sphericalRepresentation.imageHeight = 2;
     image.sphericalRepresentation.pixelWidth = 1.5;
@@ -153,6 +154,11 @@ TEST_CASE("E57 setup catalog locates scanners in the cache frame and associates 
   CHECK(setups[1].placement.origin[2] == Approx(3));
   REQUIRE(setups[1].images.size() == 1);
   CHECK(setups[1].images[0].panorama);
+  REQUIRE(setups[1].images[0].panoramaPlacement);
+  const auto &panorama = *setups[1].images[0].panoramaPlacement;
+  CHECK(panorama.origin[0] == Approx(27));
+  CHECK(panorama.origin[1] == Approx(-25));
+  CHECK(panorama.origin[2] == Approx(7));
   CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0], summary.sourceVersion) == imageBytes);
   const std::uint64_t differentVersion = summary.sourceVersion == 1 ? 2 : 1;
   CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0], differentVersion).empty());

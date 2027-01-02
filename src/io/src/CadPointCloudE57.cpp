@@ -181,8 +181,10 @@ Setups ReadSetups(const std::string &pathUtf8, std::vector<Setup> *catalog) {
         }
       }
     }
-    if (!byGuid.empty()) {
-      for (std::int64_t i = 0, count = reader.GetImage2DCount(); i < count; ++i) {
+    const std::int64_t imageCount = catalog ? reader.GetImage2DCount() : 0;
+    if (!byGuid.empty() && imageCount > 0) {
+      const auto images = reader.GetRawImages2D();
+      for (std::int64_t i = 0; i < imageCount; ++i) {
         try {
           e57::Image2D image;
           if (!reader.ReadImage2D(i, image)) continue;
@@ -192,7 +194,13 @@ Setups ReadSetups(const std::string &pathUtf8, std::vector<Setup> *catalog) {
                                 image.sphericalRepresentation.pngImageSize > 0 ||
                                 image.cylindricalRepresentation.jpegImageSize > 0 ||
                                 image.cylindricalRepresentation.pngImageSize > 0;
-          entries[match->second].images.push_back({i, image.guid, image.name, panorama});
+          SetupImage item{i, image.guid, image.name, panorama, std::nullopt};
+          const auto &p = image.pose.translation;
+          if (panorama && e57::StructureNode(images.get(i)).isDefined("pose") &&
+              std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+            item.panoramaPlacement = Relative(out.first, PlacementOf(image.pose));
+          }
+          entries[match->second].images.push_back(std::move(item));
         } catch (const e57::E57Exception &) {
           // An unreadable image header should not hide any of the scanner positions.
         }
