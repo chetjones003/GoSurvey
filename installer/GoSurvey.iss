@@ -110,8 +110,17 @@ Type: filesandordirs; Name: "{app}\resources\blocks"
 Type: filesandordirs; Name: "{app}\resources\field-code-templates"
 ; The licence texts are rebuilt each release (REQ-520), so a licence removed between releases must not linger.
 Type: filesandordirs; Name: "{app}\licenses"
-; Rebuild the bundled tutorial samples tree on upgrade so older flat sample files do not linger beside the numbered lesson folders.
-Type: filesandordirs; Name: "{app}\samples"
+; Remove only the nine legacy flat sample files from earlier releases so they do not linger beside
+; the numbered lesson folders without deleting any user-created files saved under {app}\samples.
+Type: files; Name: "{app}\samples\maple-topo.csv"
+Type: files; Name: "{app}\samples\maple-day2.csv"
+Type: files; Name: "{app}\samples\Site Design.dwg"
+Type: files; Name: "{app}\samples\Maple Drive Plat.pdf"
+Type: files; Name: "{app}\samples\topo-site-clean.csv"
+Type: files; Name: "{app}\samples\topo-site-field-review-test.csv"
+Type: files; Name: "{app}\samples\maple-control.rw5"
+Type: files; Name: "{app}\samples\road-control.rw5"
+Type: files; Name: "{app}\samples\riverside-network.dat"
 
 [Files]
 Source: "{#BuildDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
