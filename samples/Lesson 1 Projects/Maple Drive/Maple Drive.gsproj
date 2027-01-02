@@ -1,0 +1,156 @@
+{
+  "client": "Ridgeline Homes",
+  "formatVersion": 1,
+  "id": "d3b5395a-c6a6-4c50-8422-743dd5f01a0e",
+  "items": [
+    {
+      "associations": [],
+      "kind": "in-project",
+      "path": "Drawings/Existing Conditions.dwg"
+    },
+    {
+      "associations": [],
+      "kind": "in-project",
+      "path": "Drawings/Boundary.dwg"
+    },
+    {
+      "associations": [],
+      "kind": "in-project",
+      "path": "Drawings/Grading Plan.dwg"
+    },
+    {
+      "associations": [
+        "Drawings/Boundary.dwg"
+      ],
+      "kind": "in-project",
+      "path": "PDFs/Maple Drive Plat.pdf",
+      "placements": [
+        {
+          "dpi": 150.0,
+          "drawing": "Drawings/Boundary.dwg",
+          "fade": 1.0,
+          "layer": "",
+          "mirrored": false,
+          "page": 0,
+          "pageHeightPts": 1296.0,
+          "pageWidthPts": 1728.0,
+          "rotationDeg": 0.0,
+          "scale": 0.5555555555555556,
+          "showBackground": false,
+          "snapCircles": false,
+          "snapEnabled": true,
+          "snapLines": true,
+          "snapText": false,
+          "x": 20580.0,
+          "y": 9790.0
+        }
+      ]
+    }
+  ],
+  "jobNumber": "26-118",
+  "layout": {
+    "drawings": "Drawings",
+    "pdfs": "PDFs",
+    "pointClouds": "PointClouds",
+    "points": "Points",
+    "settings": "Settings",
+    "turnovers": "Turnovers"
+  },
+  "location": "Golden, Colorado",
+  "name": "Maple Drive",
+  "settings": {
+    "defaults": {
+      "angularUnits": "degrees",
+      "footDefinition": "usSurvey",
+      "markerNorthDeg": 90.0,
+      "markerX": 0.0,
+      "markerY": 0.0,
+      "objectLayers": [
+        {
+          "layer": "V-NODE",
+          "locked": false,
+          "modifier": "none",
+          "value": ""
+        },
+        {
+          "layer": "V-NODE-TEXT",
+          "locked": false,
+          "modifier": "none",
+          "value": ""
+        },
+        {
+          "layer": "C-TOPO",
+          "locked": false,
+          "modifier": "none",
+          "value": ""
+        },
+        {
+          "layer": "C-TOPO-FEAT",
+          "locked": false,
+          "modifier": "none",
+          "value": ""
+        },
+        {
+          "layer": "C-PIPE",
+          "locked": false,
+          "modifier": "none",
+          "value": ""
+        },
+        {
+          "layer": "C-PIPE-FITT",
+          "locked": false,
+          "modifier": "none",
+          "value": ""
+        },
+        {
+          "layer": "C-SOLID",
+          "locked": false,
+          "modifier": "none",
+          "value": ""
+        },
+        {
+          "layer": "C-ANNO-TABL",
+          "locked": false,
+          "modifier": "none",
+          "value": ""
+        }
+      ],
+      "onlineMap": "off",
+      "scaleInsertedObjects": true,
+      "setDrawingVariables": true,
+      "transform": {
+        "apply": false,
+        "applySeaLevel": false,
+        "computation": "referencePoint",
+        "elevation": 0.0,
+        "gridAzimuthDeg": 0.0,
+        "localAzimuthDeg": 0.0,
+        "refGrid": [
+          0.0,
+          0.0
+        ],
+        "refLocal": [
+          0.0,
+          0.0
+        ],
+        "refPointNumber": 0,
+        "rotGrid": [
+          0.0,
+          0.0
+        ],
+        "rotLocal": [
+          0.0,
+          0.0
+        ],
+        "rotPointNumber": 0,
+        "rotation": "toNorth",
+        "spheroidRadiusM": 0.0,
+        "toNorthDeg": 0.0,
+        "userScaleFactor": 1.0
+      },
+      "zone": ""
+    },
+    "linearUnits": 2,
+    "plotScale": 50.0
+  }
+}

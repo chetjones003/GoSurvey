@@ -1,0 +1,37 @@
+Lesson 9 Practice Pack — Transparent Commands & the Surveyor Calculator
+=======================================================================
+
+Files included:
+1. Lesson 9 Practice.dwg — Ready-to-use practice drawing containing:
+   - West area: Open canvas for the 4-call closed deed + Control Points 1 (CTRL) and 2 (BS)
+   - North-East area: Monument Points 101-104 (MON), Edge-of-Pavement Points 201-206 (EP1),
+     mixed site points (207 TREE, 208 HYDRANT, 209 FENCE, 210 BENCHMARK),
+     curved alignment "Oak Ave CL", and "Existing Ground" TIN surface with contours
+   - South-East area: 60' x 35' building footprint, 3 reference circles (including a 6.0' manhole),
+     a 45.00' reference line, and 2 creek monument markers
+
+2. Lesson 9 Points.csv — Source PNEZD point file (31 points) used to build the practice drawing.
+   If you import it into a blank drawing, turn Field-to-Finish OFF in the Import Points dialog.
+
+Key values used in the video:
+- 4-call closed deed (start at 40,40):
+  1. N15-30-00E  180.00
+  2. S74-30-00E  200.00
+  3. S15-30-00W  180.00
+  4. Close
+- Side Shot (Occupied: Pt 1, Backsight: Pt 2):
+  53-07-48 50 | 69-26-38 85.44 | 53-07-48 100 | 33-41-24 72.11 | Close
+- Point Number ranges:
+  101-104 (boundary)
+  201-210 EP1 (code-filtered edge of pavement)
+- Station & Offset on Oak Ave CL:
+  Light pole: 1+50 -25 (radius 4)
+  Sidewalk: 1+50 28 -> 2+50 28 -> 3+50 28
+- Inline Calculator expressions:
+  48/2 + 1.5
+  12'-7 1/2" + 3'-4"
+  end + [6, 5]
+  mid(end, end)
+  (cen + cen + cen) / 3
+  pld(end, end, 10)
+- Surveyor Calculator shortcut: Ctrl+8 (or command QUICKCALC / QC)

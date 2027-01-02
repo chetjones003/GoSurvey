@@ -1,0 +1,2 @@
+Copy this lesson folder to a writable workspace. Open Maple Drive/Maple Drive.gsproj for the prepared project.
+The maple-monday.csv file is the incoming point file shown in the project setup walkthrough.

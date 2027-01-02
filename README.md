@@ -36,7 +36,7 @@ Inside the app, press **F1** or type **`HELP`** to open the same manual.
 
 ## Sample drawings
 
-The Windows installer includes the tutorial sample files under `samples` in the GoSurvey install folder: `maple-topo.csv`, `maple-day2.csv`, `Site Design.dwg`, and `Maple Drive Plat.pdf` for the Importing, Exporting and Aligning tutorial; `topo-site-clean.csv` and `topo-site-field-review-test.csv` for the Field to Finish and Field Review tutorials; and `maple-control.rw5`, `road-control.rw5`, and `riverside-network.dat` for the Least Squares Adjustment tutorial.
+The Windows installer includes the practice files for Lessons 1–10 in numbered folders under `samples`, such as `Lesson 4 Field to Finish` and `Lesson 10 The PDF Viewer`. Folder names match the video titles in the [release tutorial playlist](https://www.youtube.com/playlist?list=PLP37K3vSvwN4). Copy the lesson folder to a writable location before editing the sample files.
 
 The [GoSurvey Feature Showcase](examples/GoSurvey-Feature-Showcase/) contains an authored project and
 separate drawings for geometry and survey objects, a 500-point mountainous TIN, grading, alignments,

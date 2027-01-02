@@ -106,9 +106,9 @@ FILES
   Drawings           Saved as .dwg files.
   Import / Export    DXF — compatible with AutoCAD and Civil 3D.
   Survey points      CSV import and export.
-  Tutorial samples   Open the samples folder inside your GoSurvey installation
-                     for the Maple Drive import/align files, Field to Finish
-                     practice CSVs, and Least Squares traverse/network files.
+  Tutorial samples   Open the samples folder inside your GoSurvey installation.
+                     Each numbered folder matches a lesson in the tutorial playlist.
+                     Copy a lesson folder to a writable location before editing.
 
 
 SUPPORT

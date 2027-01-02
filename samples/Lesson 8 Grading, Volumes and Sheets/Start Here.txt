@@ -1,0 +1,32 @@
+﻿Lesson 8 / Grading, Volumes and Sheets
+
+Import Maple Drive Grading.csv with column order P,N,E,Z,D.
+Group Ground uses EG*,GS*,SPOT*,CL*,EP*,FL*,TBC*,TOP*,TOE*,DITCH*.
+01 Existing Ground.dwg is a checkpoint before pad or parking work.
+02 Exhibit Start.dwg supplies the comparison surfaces and pre-built ANSI B (11" x 17") template borders on sheets C-101, C-102, and C-103.
+
+Both exercises start from a separate copy of Existing Ground.
+Home > Rectangle. For the first corner type 20030,10130 and press Enter.
+Type @80,80 and press Enter for an 80-foot length in X and 80-foot width in Y.
+Select one edge. On Home, open Create Ground Data and choose Create Feature Line from Objects.
+Enter PAD (or LOT for the second exercise), select Continuous in Line style, and click OK.
+Use Edit Elevations. Pad rows 1 through 4 are all 105.5 ft.
+Lot rows 1 through 4 are 102.5, 102, 102.5, and 103 ft.
+
+To make a section alignment, choose Home > Create Design > Alignment > Create Alignment from Objects.
+Pick the line near its start. Press Enter to finish picking, then Enter again to accept the direction.
+Enter the section name in the dialog, choose Standard style, clear Add curves and Erase existing entities, and click OK.
+
+Section A-A endpoints: 20015,10220 and 20475,10220. Grid origin: 20900,10280.
+Section B-B endpoints: 20015,10130 and 20475,10130. Grid origin: 20900,10020.
+Section C-C endpoints: 20100,10015 and 20100,10360. Grid origin: 21800,10280.
+Section D-D endpoints: 20210,10015 and 20210,10360. Grid origin: 21800,10020.
+Profile sampling every 5 ft, horizontal scale 1 and vertical scale 15.
+
+Sheets & Batch Plotting:
+- C-101, C-102, and C-103 already have ANSI B template borders and title blocks set up in 02 Exhibit Start.dwg.
+- Add multileaders A-A and B-B / SEE SHEET C-102, and C-C and D-D / SEE SHEET C-103 in model space.
+- Draw rectangular viewports (Layout > Rect VP) inside the template border on each sheet.
+- Double-click inside each viewport, click View > Extents, then use the mouse wheel to zoom and middle-mouse drag to pan until the view is close to what you want.
+- Double-click outside the border to return to paper space, select the viewport border, set Standard scale in Properties (1" = 50' for C-101 and C-102; 1" = 40' for C-103), and check Display locked.
+- Open Output > Batch Plot, keep all three sheets checked with Open PDF after plotting enabled, and save your multi-page PDF.
