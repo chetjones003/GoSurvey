@@ -53,6 +53,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorProjectSettings.cpp
   src/qt/EditorProjectAttach.cpp
   src/qt/EditorPointClouds.cpp
+  src/qt/EditorPointCloudSetups.cpp
   src/qt/EditorUpdate.cpp
   src/qt/EditorAutosave.cpp
   src/qt/EditorDialogs.cpp
@@ -169,6 +170,7 @@ set_source_files_properties(
   src/qt/EditorFieldReplay.cpp src/qt/EditorFieldLegend.cpp src/qt/EditorSurfaceCoverage.cpp src/qt/EditorRawObs.cpp src/qt/EditorClientStandard.cpp
   src/qt/EditorPointCloudChecks.cpp
   src/qt/EditorPointCloudFit.cpp
+  src/qt/EditorPointCloudSetups.cpp
   src/qt/SvgIconEngine.cpp
   src/qt/QtFileDialogs.cpp  # The Windows Shell headers must stay out of the unity batch.
   src/qt/ReleaseNotes.cpp  # Batched after files that include windows.h, whose macros break EditorWindow.hpp.

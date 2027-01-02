@@ -1,4 +1,5 @@
 #include "io/src/CadPointCloudE57.hpp"
+#include <GoSurvey/PointCloud/CacheStorage.hpp>
 
 #include <E57SimpleData.h>
 #include <E57SimpleReader.h>
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <unordered_map>
 
 namespace pointcloud_e57 {
 
@@ -151,12 +153,16 @@ std::int64_t QuickPointCountEstimate(const std::string &pathUtf8) {
   }
 }
 
-Setups ReadSetups(const std::string &pathUtf8) {
+Setups ReadSetups(const std::string &pathUtf8, std::vector<Setup> *catalog) {
   Setups out;
+  if (catalog) catalog->clear();
   if (pathUtf8.empty()) return out;
   try {
+    if (catalog) out.sourceVersion = pointcloudcache::SourceScanVersion(pathUtf8, false);
     e57::Reader reader(pathUtf8, e57::ReaderOptions{});
     if (!reader.IsOpen()) return out;
+    std::vector<Setup> entries;
+    std::unordered_map<std::string, std::size_t> byGuid;
     const std::int64_t scanCount = reader.GetData3DCount();
     for (std::int64_t scan = 0; scan < scanCount; ++scan) {
       e57::Data3D header;
@@ -166,12 +172,79 @@ Setups ReadSetups(const std::string &pathUtf8) {
         out.first = placed;
       else
         out.apart = out.apart || !(placed == out.first);
+      if (catalog) {
+        std::optional<pointcloud::Placement> scannerPose;
+        const auto &p = header.pose.translation;
+        if (e57::StructureNode(reader.GetRawData3D().get(scan)).isDefined("pose") &&
+            std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+          scannerPose = Relative(out.first, placed);
+        }
+        if (!header.guid.empty()) byGuid.try_emplace(header.guid, entries.size());
+        entries.push_back({scan + 1, header.name, scannerPose, {}});
+      }
+    }
+    const std::int64_t imageCount = catalog ? reader.GetImage2DCount() : 0;
+    if (!byGuid.empty() && imageCount > 0) {
+      const auto images = reader.GetRawImages2D();
+      for (std::int64_t i = 0; i < imageCount; ++i) {
+        try {
+          e57::Image2D image;
+          if (!reader.ReadImage2D(i, image)) continue;
+          const auto match = byGuid.find(image.associatedData3DGuid);
+          if (match == byGuid.end()) continue;
+          const bool panorama = image.sphericalRepresentation.jpegImageSize > 0 ||
+                                image.sphericalRepresentation.pngImageSize > 0 ||
+                                image.cylindricalRepresentation.jpegImageSize > 0 ||
+                                image.cylindricalRepresentation.pngImageSize > 0;
+          SetupImage item{i, image.guid, image.name, panorama, std::nullopt};
+          const auto &p = image.pose.translation;
+          if (panorama && e57::StructureNode(images.get(i)).isDefined("pose") &&
+              std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+            item.panoramaPlacement = Relative(out.first, PlacementOf(image.pose));
+          }
+          entries[match->second].images.push_back(std::move(item));
+        } catch (const e57::E57Exception &) {
+          // An unreadable image header should not hide any of the scanner positions.
+        }
+      }
     }
     reader.Close();
+    if (catalog) {
+      if (out.sourceVersion != pointcloudcache::SourceScanVersion(pathUtf8, false)) return {};
+      entries.erase(std::remove_if(entries.begin(), entries.end(), [](const Setup &setup) {
+        return !setup.placement && std::none_of(setup.images.begin(), setup.images.end(),
+            [](const SetupImage &image) { return image.panoramaPlacement.has_value(); });
+      }), entries.end());
+      *catalog = std::move(entries);
+    }
+    out.readable = true;
   } catch (...) {
     return {};
   }
   return out;
+}
+
+std::vector<std::uint8_t> ReadSetupImage(const std::string &pathUtf8, const SetupImage &image,
+                                       std::uint64_t sourceVersion) {
+  try {
+    if (sourceVersion != 0 && sourceVersion != pointcloudcache::SourceScanVersion(pathUtf8, false)) return {};
+    e57::Reader reader(pathUtf8, e57::ReaderOptions{});
+    if (!reader.IsOpen() || image.index < 0 || image.index >= reader.GetImage2DCount()) return {};
+    e57::Image2D header;
+    if (!reader.ReadImage2D(image.index, header) || header.guid != image.guid) return {};
+    e57::Image2DProjection projection;
+    e57::Image2DType type, mask, visual;
+    std::int64_t width = 0, height = 0, bytes = 0;
+    if (!reader.GetImage2DSizes(image.index, projection, type, width, height, bytes, mask, visual) ||
+        (type != e57::ImageJPEG && type != e57::ImagePNG) ||
+        bytes <= 0 || bytes > 128 * 1024 * 1024)
+      return {};
+    std::vector<std::uint8_t> data(static_cast<std::size_t>(bytes));
+    if (reader.ReadImage2DData(image.index, projection, type, data.data(), 0, bytes) != bytes) return {};
+    return data;
+  } catch (...) {
+    return {};
+  }
 }
 
 bool StreamE57File(const std::string &pathUtf8, std::int64_t chunkPointBudget,

@@ -367,6 +367,11 @@
       "status": "audited"
     },
     {
+      "path": "src/qt/EditorPointCloudSetups.cpp",
+      "system": "GoSurveyEditor",
+      "status": "audited"
+    },
+    {
       "path": "src/qt/EditorProjectSettings.cpp",
       "system": "GoSurveyEditor",
       "status": "audited"

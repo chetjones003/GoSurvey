@@ -1,6 +1,7 @@
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include <GoSurvey/Qt/ReleaseNotes.hpp>
 #include "EditorWindow.hpp"
+#include "app/ScannerSetups.hpp"
 #include "EditorCustomToolbars.hpp"
 #include "EditorViewFrameDialog.hpp"  // REQ-517.1
 #include "EditorSheetsDialog.hpp"  // REQ-518.1
@@ -1931,6 +1932,10 @@ void EditorWindow::RefreshToolspace() {
   toolspace::RefreshSelectionFooter(m_ToolspaceDock);
 }
 
+void EditorWindow::ShowPointCloudSetups() {
+  ShowScannerSetups(*this, m_State, *m_Viewport, [this] { Refresh(); });
+}
+
 void EditorWindow::Refresh() {
   if (m_Refreshing) return;
   m_Refreshing = true;
@@ -1974,6 +1979,7 @@ void EditorWindow::Refresh() {
   SyncAlignmentLayoutTools();  // REQ-485.1: the layout toolbar follows the alignment being laid out
   SyncFieldReplayDock();  // Issue #1869: timeline dock follows viewport clicks, imports, and tab switches
   SyncSurfaceCoverageDock();  // Issue #1870: coverage dock follows surface rebuilds and tab switches
+  SyncScannerSetups(*this);
   const QSignalBlocker tabBlock(m_Tabs);
   const int homeTabs = static_cast<int>(m_State.openProjects.size());
   const int tabCount = homeTabs + static_cast<int>(m_State.drawingTabs.size());

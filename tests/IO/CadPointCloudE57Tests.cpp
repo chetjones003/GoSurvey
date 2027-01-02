@@ -46,9 +46,11 @@ void RemoveWithRetry(const std::filesystem::path &path) {
 }
 
 /// Adds a scan with `count` points on a line, plus RGB colour, using the vendored writer.
-void AddScan(e57::Writer &writer, int count, const e57::RigidBodyTransform &pose) {
+void AddScan(e57::Writer &writer, int count, const e57::RigidBodyTransform &pose,
+             const char *guid = "") {
   e57::Data3D header;
   header.pose = pose;
+  header.guid = guid;
   header.pointFields.cartesianXField = true;
   header.pointFields.cartesianYField = true;
   header.pointFields.cartesianZField = true;
@@ -110,6 +112,73 @@ bool HasPointAt(const AppCommandState &st, const CadPointCloud &cloud, double x,
 }
 
 }  // namespace
+
+TEST_CASE("E57 setup catalog locates scanners in the cache frame and associates images by GUID",
+          "[pointcloud][e57]") {
+  const auto path = TempE57Path("gosurvey_test_setup_images.e57");
+  const std::vector<std::uint8_t> imageBytes{1, 2, 3, 4};
+  {
+    e57::Writer writer(path.string(), e57::WriterOptions{});
+    e57::RigidBodyTransform first, second;
+    first.translation = {1000, 2000, 5};
+    first.rotation = {std::sqrt(0.5), 0, 0, std::sqrt(0.5)};
+    second.translation = {1010, 2020, 8};
+    AddScan(writer, 2, first, "first");
+    AddScan(writer, 2, second, "second");
+    AddScan(writer, 2, e57::RigidBodyTransform::identity());
+    AddScan(writer, 2, e57::RigidBodyTransform::identity(), "unposed");
+    e57::Image2D image;
+    image.guid = "panorama";
+    image.associatedData3DGuid = "second";
+    image.pose.translation = {1025, 2027, 12};
+    image.sphericalRepresentation.imageWidth = 4;
+    image.sphericalRepresentation.imageHeight = 2;
+    image.sphericalRepresentation.pixelWidth = 1.5;
+    image.sphericalRepresentation.pixelHeight = 1.5;
+    image.sphericalRepresentation.jpegImageSize = imageBytes.size();
+    const auto index = writer.NewImage2D(image);
+    auto bytes = imageBytes;
+    writer.WriteImage2DData(index, e57::ImageJPEG, e57::ProjectionSpherical, bytes.data(), 0, bytes.size());
+    image.guid = "unposed-panorama";
+    image.associatedData3DGuid = "unposed";
+    const auto unposedIndex = writer.NewImage2D(image);
+    writer.WriteImage2DData(unposedIndex, e57::ImageJPEG, e57::ProjectionSpherical, bytes.data(), 0, bytes.size());
+    writer.Close();
+  }
+
+  std::vector<pointcloud_e57::Setup> setups;
+  const auto summary = pointcloud_e57::ReadSetups(path.string(), &setups);
+  REQUIRE(summary.readable);
+  REQUIRE(summary.sourceVersion != 0);
+  CHECK(summary.apart);
+  REQUIRE(setups.size() == 3);  // An unposed scan with no panorama position is omitted.
+  REQUIRE(setups[0].placement);
+  CHECK(setups[0].placement->isIdentity());
+  CHECK(setups[0].images.empty());
+  REQUIRE(setups[1].placement);
+  CHECK(setups[1].placement->origin[0] == Approx(20));
+  CHECK(setups[1].placement->origin[1] == Approx(-10));
+  CHECK(setups[1].placement->origin[2] == Approx(3));
+  REQUIRE(setups[1].images.size() == 1);
+  CHECK(setups[1].images[0].panorama);
+  REQUIRE(setups[1].images[0].panoramaPlacement);
+  const auto &panorama = *setups[1].images[0].panoramaPlacement;
+  CHECK(panorama.origin[0] == Approx(27));
+  CHECK(panorama.origin[1] == Approx(-25));
+  CHECK(panorama.origin[2] == Approx(7));
+  CHECK_FALSE(setups[2].placement);
+  REQUIRE(setups[2].images.size() == 1);
+  REQUIRE(setups[2].images[0].panoramaPlacement);
+  CHECK(setups[2].images[0].panoramaPlacement->origin[0] == Approx(27));
+  CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0], summary.sourceVersion) == imageBytes);
+  const std::uint64_t differentVersion = summary.sourceVersion == 1 ? 2 : 1;
+  CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0], differentVersion).empty());
+  auto wrongImage = setups[1].images[0];
+  wrongImage.guid = "changed";
+  CHECK(pointcloud_e57::ReadSetupImage(path.string(), wrongImage, summary.sourceVersion).empty());
+  RemoveWithRetry(path);
+  CHECK(pointcloud_e57::ReadSetupImage(path.string(), setups[1].images[0], summary.sourceVersion).empty());
+}
 
 TEST_CASE("ReadE57File: a known-good fixture round-trips point count and XYZ",
           "[pointcloud][e57]") {
@@ -189,6 +258,9 @@ TEST_CASE("An attached E57 is where its scans stood, in the units of the drawing
     CHECK(HasPointAt(in, cloud, 88080.0 * unitUsed, 434060.0 * unitUsed, 39.0 * unitUsed));
   };
   Attach(st, path);
+  std::vector<pointcloud_e57::Setup> setups;
+  const auto catalog = pointcloud_e57::ReadSetups(path.string(), &setups);
+  CHECK(catalog.sourceVersion == st.drawing.cadPointClouds.front()->scanVersion);
   inPlace(st, *st.drawing.cadPointClouds.front());
   CHECK(std::fabs(st.drawing.cadPointClouds.front()->placement.origin[1]) < 1000.0);  // near the drawing's own origin
   CHECK(st.pendingZoomExtents);

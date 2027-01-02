@@ -1640,6 +1640,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
   if (!m_Ready) painter.drawText(rect(), Qt::AlignCenter, m_Error);
   painter.setPen(QColor("#7593ad"));
   if (!paperSpace) painter.drawText(18, height() - 20, CadUcsIsWorld(m_State) ? "WCS" : "UCS");
+  if (!thumbnail) DrawSetupMarkers(painter);
   const viewcube::Scene cube = CubeScene();
   if (!paperSpace) PaintViewCube(painter, cube, m_PointerInside ? viewcube::HitTest(cube, m_Last.x(), m_Last.y()) : viewcube::Hit{});
   // PAN and ORBIT show their own native cursor (RefreshCommandCursor); painting the crosshair too would
@@ -1865,6 +1866,18 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
   setFocus();
   SyncSelectionBoxAnchor();
   m_NavDragRecordedHistory = false;
+  if (event->button() == Qt::LeftButton && event->modifiers() == Qt::NoModifier &&
+      !OverViewCube(event->position()) && !pointPick && !m_State.selBoxWaitingSecond &&
+      !m_State.entityGripMoveActive && !m_State.dimGripMoveActive && !m_State.mtextGripMoveActive &&
+      !m_State.mtextRichEditorOpen && !m_SurveyPointGripDrag &&
+      m_State.active == AppCommandState::Kind::None && setupMarkerClicked) {
+    m_PressedSetupMarker = SetupMarkerAt(event->position());
+    if (m_PressedSetupMarker >= 0) {
+      m_PendingIdleSelectionClick = false;
+      event->accept();
+      return;
+    }
+  }
   if (event->button() == Qt::LeftButton) {
     m_PendingIdleSelectionClick = false;
     m_LeftPressTime = event->timestamp();

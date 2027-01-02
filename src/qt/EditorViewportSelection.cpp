@@ -27,6 +27,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <utility>
 
 namespace {
 
@@ -746,6 +747,14 @@ void EditorViewport::SyncSelectionBoxAnchor() {
   m_State.selBoxAnchorScreenY = y;
 }
 void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
+  if (event->button() == Qt::LeftButton && m_PressedSetupMarker >= 0) {
+    const int marker = std::exchange(m_PressedSetupMarker, -1);
+    if (setupMarkerClicked && m_State.active == AppCommandState::Kind::None &&
+        SetupMarkerAt(event->position()) == marker)
+      setupMarkerClicked(marker);
+    event->accept();
+    return;
+  }
   if (m_SurveyPointGripDrag && event->button() == Qt::LeftButton) {
     if (QLineF(event->position(), m_SurveyPointGripDrag->press).length() >= 3) {
       UpdateSurveyPointGrip(event->position());

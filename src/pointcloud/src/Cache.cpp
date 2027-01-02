@@ -612,12 +612,31 @@ OpenResult Open(const std::string &cachePath, std::shared_ptr<const pointcloud::
   return res;
 }
 
-std::uint64_t ScanVersion(const OpenCache &cache) {
+namespace {
+
+std::uint64_t ScanVersionOf(const SourceStamp &stamp, bool hasClasses) {
   std::uint64_t h = 14695981039346656037ull;  // FNV-1a, by the word
-  for (const std::uint64_t v : {cache.stamp.sizeBytes, static_cast<std::uint64_t>(cache.stamp.mtimeTicks),
-                                static_cast<std::uint64_t>(cache.hasClasses)})
+  for (const std::uint64_t v : {stamp.sizeBytes, static_cast<std::uint64_t>(stamp.mtimeTicks),
+                                static_cast<std::uint64_t>(hasClasses)})
     h = (h ^ v) * 1099511628211ull;
   return h == 0 ? 1 : h;
+}
+
+}  // namespace
+
+std::uint64_t ScanVersion(const OpenCache &cache) {
+  return ScanVersionOf(cache.stamp, cache.hasClasses);
+}
+
+std::uint64_t SourceScanVersion(const std::string &sourcePath, bool hasClasses) {
+  std::error_code error;
+  const auto path = fs::u8path(sourcePath);
+  const auto size = fs::file_size(path, error);
+  if (error) return 0;
+  const auto mtime = fs::last_write_time(path, error);
+  if (error) return 0;
+  return ScanVersionOf({static_cast<std::uint64_t>(size), static_cast<std::int64_t>(mtime.time_since_epoch().count())},
+                       hasClasses);
 }
 
 std::string MissingClassLayer(const OpenCache &cache) {
