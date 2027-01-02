@@ -36,7 +36,7 @@ Inside the app, press **F1** or type **`HELP`** to open the same manual.
 
 ## Sample drawings
 
-The Windows installer includes the practice files for Lessons 1–11 in numbered folders under `samples`, such as `Lesson 4 Field to Finish` and `Lesson 11 3D Modeling`. Folder names match the video titles in the [release tutorial playlist](https://www.youtube.com/playlist?list=PLP37K3vSvwN4). Copy the lesson folder to a writable location before editing the sample files.
+The Windows installer includes the practice files for Lessons 1–12 in numbered folders under `samples`, such as `Lesson 4 Field to Finish` and `Lesson 12 Pipe Runs`. Folder names match the video titles in the [release tutorial playlist](https://www.youtube.com/playlist?list=PLP37K3vSvwN4). Copy the lesson folder to a writable location before editing the sample files.
 
 The [GoSurvey Feature Showcase](examples/GoSurvey-Feature-Showcase/) contains an authored project and
 separate drawings for geometry and survey objects, a 500-point mountainous TIN, grading, alignments,
