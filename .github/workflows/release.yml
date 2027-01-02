@@ -509,6 +509,9 @@ jobs:
                               'samples\Lesson 10 The PDF Viewer\Maple Drive Plan.pdf',
                               'samples\Lesson 10 The PDF Viewer\Pump House Slab.pdf',
                               'samples\Lesson 10 The PDF Viewer\Start Here.txt',
+                              'samples\Lesson 11 3D Modeling\3D Profiles Practice.dwg',
+                              'samples\Lesson 11 3D Modeling\Pump Foundation Finished.dwg',
+                              'samples\Lesson 11 3D Modeling\Start Here.txt',
                               'build\vc_redist.x64.exe')) {
             if (-not (Test-Path $path)) {
               throw "Expected $path in packaging inputs; offline installer would be incomplete."
