@@ -512,6 +512,9 @@ jobs:
                               'samples\Lesson 11 3D Modeling\3D Profiles Practice.dwg',
                               'samples\Lesson 11 3D Modeling\Pump Foundation Finished.dwg',
                               'samples\Lesson 11 3D Modeling\Start Here.txt',
+                              'samples\Lesson 12 Pipe Runs\Pump Yard Start.dwg',
+                              'samples\Lesson 12 Pipe Runs\Pump Yard Finished.dwg',
+                              'samples\Lesson 12 Pipe Runs\Start Here.txt',
                               'build\vc_redist.x64.exe')) {
             if (-not (Test-Path $path)) {
               throw "Expected $path in packaging inputs; offline installer would be incomplete."
